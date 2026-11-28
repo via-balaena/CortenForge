@@ -841,37 +841,27 @@ fn recompute_derived_changes_nothing_on_a_built_model() {
 /// The derived fields an edit reaches, printed for comparison; a field
 /// holding a NaN panics, so that two NaNs cannot compare equal.
 fn derived_fields(m: &sim_core::Model) -> Vec<(&'static str, String)> {
-    fn text<T: std::fmt::Debug + ?Sized>(name: &str, value: &T) -> String {
-        debug_text_without_nan(value).unwrap_or_else(|| panic!("{name} holds a NaN"))
-    }
-    vec![
-        ("dof_M0", text("dof_M0", &m.dof_M0)),
-        (
-            "body_subtreemass",
-            text("body_subtreemass", &m.body_subtreemass),
-        ),
-        (
-            "body_invweight0",
-            text("body_invweight0", &m.body_invweight0),
-        ),
-        ("dof_invweight0", text("dof_invweight0", &m.dof_invweight0)),
-        (
-            "tendon_invweight0",
-            text("tendon_invweight0", &m.tendon_invweight0),
-        ),
-        (
-            "stat_meaninertia",
-            text("stat_meaninertia", &m.stat_meaninertia),
-        ),
-        ("actuator_acc0", text("actuator_acc0", &m.actuator_acc0)),
-        ("tendon_length0", text("tendon_length0", &m.tendon_length0)),
-        ("geom_rbound", text("geom_rbound", &m.geom_rbound)),
-        ("geom_aabb", text("geom_aabb", &m.geom_aabb)),
-        (
-            "implicit_damping",
-            text("implicit_damping", &m.implicit_damping),
-        ),
-    ]
+    let fields: [(&'static str, &dyn std::fmt::Debug); 11] = [
+        ("dof_M0", &m.dof_M0),
+        ("body_subtreemass", &m.body_subtreemass),
+        ("body_invweight0", &m.body_invweight0),
+        ("dof_invweight0", &m.dof_invweight0),
+        ("tendon_invweight0", &m.tendon_invweight0),
+        ("stat_meaninertia", &m.stat_meaninertia),
+        ("actuator_acc0", &m.actuator_acc0),
+        ("tendon_length0", &m.tendon_length0),
+        ("geom_rbound", &m.geom_rbound),
+        ("geom_aabb", &m.geom_aabb),
+        ("implicit_damping", &m.implicit_damping),
+    ];
+    fields
+        .into_iter()
+        .map(|(name, value)| {
+            let text =
+                debug_text_without_nan(value).unwrap_or_else(|| panic!("{name} holds a NaN"));
+            (name, text)
+        })
+        .collect()
 }
 
 /// An edit of one primary field, then `recompute_derived`, gives the derived
@@ -978,7 +968,7 @@ fn recompute_derived_follows_a_damping_edit() {
 fn recompute_derived_restores_the_structural_fields() {
     let structural = |m: &sim_core::Model| {
         format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            "{:?} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {:?} {:?} {:?} {:?}",
             m.body_ancestor_joints,
             m.body_ancestor_mask,
             m.body_weldid,
@@ -992,7 +982,6 @@ fn recompute_derived_restores_the_structural_fields() {
             m.dof_treeid,
             m.tendon_tree,
             m.tree_sleep_policy,
-            m.dof_length
         )
     };
     let built = load_model(DERIVED).unwrap();
@@ -1012,8 +1001,12 @@ fn recompute_derived_restores_the_structural_fields() {
     cleared.tree_sleep_policy.clear();
     cleared.dof_length.clear();
     assert_ne!(structural(&cleared), structural(&built));
+    assert_ne!(cleared.dof_length, built.dof_length);
     cleared.recompute_derived().unwrap();
     assert_eq!(structural(&cleared), structural(&built));
+    // Compared as numbers, so that a NaN in both fails, as text it would not
+    // (ledger L279).
+    assert_eq!(cleared.dof_length, built.dof_length);
 }
 
 /// A range `check_ranges` refuses leaves the model as it was.

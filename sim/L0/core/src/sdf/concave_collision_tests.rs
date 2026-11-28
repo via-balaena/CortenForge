@@ -264,6 +264,7 @@ fn phase2a_tube_radial_constraint() {
     }
 }
 
+/// At one pose, the pin 1 mm along the bore from the tube's centre.
 #[test]
 fn phase2b_tube_allows_axial_slide() {
     let tube_grid = Arc::new(make_tube_grid(0.5));
@@ -280,9 +281,9 @@ fn phase2b_tube_allows_axial_slide() {
 
     let contacts = compute_shape_contact(&tube, &tube_pose, &pin, &pin_pose, 0.5, 50);
 
-    // No contact penetrates: each is in the margin zone (measured: none of
-    // 1,479 deeper than 0.01).
-    let penetrating = contacts.iter().filter(|c| c.penetration > 0.01).count();
+    // No contact penetrates: each is in the margin zone, of depth 0
+    // (measured: all 1,479).
+    let penetrating = contacts.iter().filter(|c| c.penetration > 0.0).count();
     assert_eq!(
         penetrating,
         0,
@@ -290,24 +291,10 @@ fn phase2b_tube_allows_axial_slide() {
         contacts.len()
     );
 
-    // The net force's axial part, against the sum of the contacts' forces,
-    // each weighted as `net_force_direction` weights it, is negligible
-    // (measured: 1.48e-3).
-    let weights: Vec<f64> = contacts
-        .iter()
-        .map(|c| max_or_nan(c.penetration, 0.001))
-        .collect();
-    let total: f64 = weights.iter().sum();
-    let net: Vector3<f64> = contacts
-        .iter()
-        .zip(&weights)
-        .map(|(c, w)| c.normal * *w)
-        .sum();
-    let axial = net.z.abs() / total;
-    assert!(
-        axial < 0.01,
-        "the net axial force is {axial:e} of the summed force"
-    );
+    // The contacts' unit normals' mean axial part is negligible (measured:
+    // 1.48e-3).
+    let axial = contacts.iter().map(|c| c.normal.z).sum::<f64>().abs() / contacts.len() as f64;
+    assert!(axial < 0.01, "the normals' mean axial part is {axial:e}");
 }
 
 #[test]

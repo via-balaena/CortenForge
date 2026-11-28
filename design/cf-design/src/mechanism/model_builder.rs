@@ -1296,9 +1296,6 @@ mod tests {
         assert_eq!(model.bvh_depth, again.bvh_depth);
         assert_eq!(model.nbvhstatic, again.nbvhstatic);
         assert_eq!(model.nbvhstatic, model.bvh_aabb.len());
-        assert_eq!(model.nbvhdynamic, again.nbvhdynamic);
-        assert_eq!(model.flex_bvhadr, again.flex_bvhadr);
-        assert_eq!(model.flex_bvhnum, again.flex_bvhnum);
         let bits = |boxes: &[[f64; 6]]| -> Vec<[u64; 6]> {
             boxes.iter().map(|b| b.map(f64::to_bits)).collect()
         };

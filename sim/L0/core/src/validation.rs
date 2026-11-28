@@ -4,7 +4,8 @@
 //! and produce pass/fail checks. Zero Bevy dependency — pure data structs
 //! with `println!` formatting. A NaN sample fails every tracker's check, and
 //! [`max_or_nan`], [`min_or_nan`] and [`max_abs_or_nan`] fold measurements so
-//! that a NaN reaches any other check.
+//! that a NaN reaches any other check; [`debug_text_without_nan`] compares two
+//! values' texts so that a NaN in them fails.
 //!
 //! # Usage
 //!
@@ -555,9 +556,11 @@ pub fn max_or_nan(a: f64, b: f64) -> f64 {
 /// The `{:#?}` text of `value`, or `None` if the text holds `NaN`.
 ///
 /// For comparing two values whole where they have no `PartialEq` (a `Model`,
-/// a `Data`): the text prints `NaN` for a NaN wherever the NaN is, so two
-/// values holding NaNs in the same fields would compare equal (ledger L279).
-/// A name or other text holding `NaN` reads `None` too.
+/// a `Data`): the text prints `NaN` for each NaN it shows, so two values
+/// holding NaNs in the same fields would compare equal (ledger L279). A
+/// value whose `Debug` hides its contents (a `Data`'s `plugin_data`, a
+/// `Model`'s plugin objects) is read by neither the text nor this. A name or
+/// other text holding `NaN` reads `None` too.
 #[must_use]
 pub fn debug_text_without_nan<T: std::fmt::Debug + ?Sized>(value: &T) -> Option<String> {
     let text = format!("{value:#?}");

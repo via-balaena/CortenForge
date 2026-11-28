@@ -806,7 +806,13 @@ impl ContactManifold {
         self.points
             .iter()
             .map(|p| p.penetration)
-            .fold(0.0, crate::validation::max_or_nan)
+            .fold(0.0, |deepest, p| {
+                if deepest.is_nan() || p.is_nan() {
+                    f64::NAN
+                } else {
+                    deepest.max(p)
+                }
+            })
     }
 
     /// Get the centroid of all contact points.
@@ -1168,6 +1174,8 @@ mod tests {
         }
         let separated = ContactManifold::from_points(vec![point(-0.01)]).unwrap();
         assert_eq!(separated.max_penetration(), 0.0);
+        let empty = ContactManifold::new(BodyId::new(0), BodyId::new(1));
+        assert_eq!(empty.max_penetration(), 0.0);
     }
 
     #[test]
