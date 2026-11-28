@@ -601,7 +601,8 @@ mod tests {
             model.tree_sleep_policy,
             vec![AutoNever, AutoAllowed, Never, AutoNever, AutoNever]
         );
-        let built = format!("{model:#?}");
+        let built =
+            sim_core::validation::debug_text_without_nan(&model).expect("the model holds no NaN");
         model.recompute_derived().expect("recompute");
         assert_eq!(
             format!("{model:#?}"),

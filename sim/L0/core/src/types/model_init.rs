@@ -1970,7 +1970,7 @@ mod joint_layout_tests {
         add_ball_joint(&mut m, b, "ball0");
         hinge(&mut m, b, "h0");
         finalize(&mut m);
-        let before = format!("{m:#?}");
+        let before = crate::validation::debug_text_without_nan(&m).expect("the model holds no NaN");
         assert_eq!(
             m.recompute_derived(),
             Err(ModelError::JointLayout(JointLayoutError::BallNotLast {
@@ -2102,7 +2102,7 @@ mod joint_layout_tests {
         assert_eq!(made(ActuatorDynamics::Integrator, 2, actuator), None);
         let mut m = model(ActuatorDynamics::Muscle, 0, None);
         m.jnt_damping[0] = 5.0;
-        let before = format!("{m:?}");
+        let before = crate::validation::debug_text_without_nan(&m).expect("the model holds no NaN");
         assert_eq!(
             m.recompute_derived(),
             Err(ModelError::Actuator(ActuatorError::ActivationCount {
@@ -2110,7 +2110,7 @@ mod joint_layout_tests {
                 act_num: 0,
             }))
         );
-        assert_eq!(format!("{m:?}"), before);
+        assert_eq!(format!("{m:#?}"), before);
     }
 
     /// The activation addresses `check_actuators` refuses, as MuJoCo's
@@ -2164,7 +2164,7 @@ mod joint_layout_tests {
         assert_eq!(motor.try_make_data().err(), None);
         let mut m = filters(1, &[3]);
         m.jnt_damping[0] = 5.0;
-        let before = format!("{m:?}");
+        let before = crate::validation::debug_text_without_nan(&m).expect("the model holds no NaN");
         assert_eq!(
             m.recompute_derived(),
             Err(ModelError::Actuator(ActuatorError::ActivationAddress {
@@ -2174,7 +2174,7 @@ mod joint_layout_tests {
                 na: 1,
             }))
         );
-        assert_eq!(format!("{m:?}"), before);
+        assert_eq!(format!("{m:#?}"), before);
     }
 
     /// The plugins `check_actuators` refuses, as MuJoCo's compiler

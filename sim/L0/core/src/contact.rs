@@ -799,13 +799,20 @@ impl ContactManifold {
         self.average_normal
     }
 
-    /// Get the deepest penetration in the manifold.
+    /// Get the deepest penetration in the manifold: 0 for a manifold of no
+    /// point or of separated points only, NaN if a point's penetration is NaN.
     #[must_use]
     pub fn max_penetration(&self) -> f64 {
         self.points
             .iter()
             .map(|p| p.penetration)
-            .fold(0.0, f64::max)
+            .fold(0.0, |deepest, p| {
+                if deepest.is_nan() || p.is_nan() {
+                    f64::NAN
+                } else {
+                    deepest.max(p)
+                }
+            })
     }
 
     /// Get the centroid of all contact points.
@@ -1148,6 +1155,28 @@ mod tests {
 
         let centroid = manifold.centroid().unwrap();
         assert_relative_eq!(centroid.x, 0.0, epsilon = 1e-10);
+    }
+
+    /// A NaN penetration anywhere in a manifold makes its deepest NaN, where
+    /// `f64::max` dropped it (ledger L276); a manifold of no point or of
+    /// separated points reads 0.
+    #[test]
+    fn a_nan_penetration_is_the_manifolds_deepest() {
+        let point = |penetration| ContactPoint {
+            position: Point3::new(0.0, 0.0, 0.0),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+            penetration,
+            body_a: BodyId::new(0),
+            body_b: BodyId::new(1),
+        };
+        for depths in [[f64::NAN, 0.02], [0.02, f64::NAN]] {
+            let manifold = ContactManifold::from_points(depths.map(point).to_vec()).unwrap();
+            assert!(manifold.max_penetration().is_nan(), "{depths:?}");
+        }
+        let separated = ContactManifold::from_points(vec![point(-0.01)]).unwrap();
+        assert_eq!(separated.max_penetration(), 0.0);
+        let empty = ContactManifold::new(BodyId::new(0), BodyId::new(1));
+        assert_eq!(empty.max_penetration(), 0.0);
     }
 
     #[test]

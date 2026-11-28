@@ -4,7 +4,9 @@
 //! and produce pass/fail checks. Zero Bevy dependency — pure data structs
 //! with `println!` formatting. A NaN sample fails every tracker's check, and
 //! [`max_or_nan`], [`min_or_nan`] and [`max_abs_or_nan`] fold measurements so
-//! that a NaN reaches any other check.
+//! that a NaN reaches any other check; [`debug_text_without_nan`] gives a
+//! value's text for a whole-value comparison, `None` where the text shows a
+//! NaN.
 //!
 //! # Usage
 //!
@@ -552,6 +554,20 @@ pub fn max_or_nan(a: f64, b: f64) -> f64 {
     }
 }
 
+/// The `{:#?}` text of `value`, or `None` if the text holds `NaN`.
+///
+/// For comparing two values whole where they have no `PartialEq` (a `Model`,
+/// a `Data`): the text prints `NaN` for each NaN it shows, so two values
+/// holding NaNs in the same fields would compare equal (ledger L279). A
+/// value whose `Debug` hides its contents (a `Data`'s `plugin_data`, a
+/// `Model`'s plugin objects) is read by neither the text nor this. A name or
+/// other text holding `NaN` reads `None` too.
+#[must_use]
+pub fn debug_text_without_nan<T: std::fmt::Debug + ?Sized>(value: &T) -> Option<String> {
+    let text = format!("{value:#?}");
+    (!text.contains("NaN")).then_some(text)
+}
+
 /// The smaller of `a` and `b`, or NaN when either is NaN: [`max_or_nan`] for
 /// `f64::min`.
 #[inline]
@@ -897,6 +913,20 @@ mod tests {
         assert_eq!(max_or_nan(-2.0, 3.0), 3.0);
         assert_eq!(min_or_nan(-2.0, 3.0), -2.0);
         assert_eq!(max_or_nan(f64::INFINITY, 3.0), f64::INFINITY);
+    }
+
+    /// Two values holding a NaN in the same field print the same text, so a
+    /// comparison of their texts passes; `debug_text_without_nan` reads `None`
+    /// for either, a value without a NaN its text.
+    #[test]
+    fn debug_text_without_nan_refuses_a_nan_the_text_hides() {
+        let (a, b) = ([1.0, f64::NAN], [1.0, f64::NAN]);
+        assert_eq!(format!("{a:#?}"), format!("{b:#?}"), "the texts are equal");
+        assert_eq!(debug_text_without_nan(&a), None);
+        assert_eq!(
+            debug_text_without_nan(&[1.0, f64::INFINITY]),
+            Some(format!("{:#?}", [1.0, f64::INFINITY]))
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@
 use approx::assert_relative_eq;
 use nalgebra::Vector3;
 use sim_core::batch::BatchSim;
-use sim_core::validation::{max_abs_or_nan, max_or_nan};
+use sim_core::validation::{debug_text_without_nan, max_abs_or_nan, max_or_nan};
 use sim_core::{BodyWrench, DISABLE_ISLAND, ENABLE_SLEEP, SleepPolicy, SleepState};
 use sim_mjcf::load_model;
 use std::sync::Arc;
@@ -119,7 +119,7 @@ fn sleep_init_mjcf() -> &'static str {
 #[test]
 fn reset_leaves_the_data_make_data_leaves_with_an_init_asleep_tree() {
     let model = load_model(sleep_init_mjcf()).expect("load");
-    let want = format!("{:#?}", model.make_data());
+    let want = debug_text_without_nan(&model.make_data()).expect("a fresh Data holds no NaN");
     let mut data = model.make_data();
     for _ in 0..50 {
         data.step(&model).expect("step");
