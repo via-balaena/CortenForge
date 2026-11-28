@@ -9,7 +9,7 @@
 //! This validates the Phase 4+ consolidation work.
 
 use approx::assert_relative_eq;
-use sim_core::validation::max_or_nan;
+use sim_core::validation::{debug_text_without_nan, max_or_nan};
 use sim_mjcf::load_model;
 
 /// Test: Simple pendulum loads and simulates correctly.
@@ -763,7 +763,7 @@ pub(super) fn scramble(data: &mut sim_core::Data) {
 #[test]
 fn reset_leaves_the_data_make_data_leaves() {
     let model = energy_pendulum();
-    let want = format!("{:#?}", model.make_data());
+    let want = debug_text_without_nan(&model.make_data()).expect("a fresh Data holds no NaN");
     let mut data = model.make_data();
     data.qpos[0] = f64::NAN;
     for _ in 0..6 {
@@ -832,26 +832,45 @@ const DERIVED: &str = r#"<mujoco model="derived">
 #[test]
 fn recompute_derived_changes_nothing_on_a_built_model() {
     let mut model = load_model(DERIVED).unwrap();
-    let before = format!("{model:#?}");
+    let before = debug_text_without_nan(&model).expect("the model holds no NaN");
     model.recompute_derived().unwrap();
     let after = format!("{model:#?}");
     assert!(after == before, "recompute_derived changed a built model");
 }
 
-/// The derived fields an edit reaches, printed for comparison.
+/// The derived fields an edit reaches, printed for comparison; a field
+/// holding a NaN panics, so that two NaNs cannot compare equal.
 fn derived_fields(m: &sim_core::Model) -> Vec<(&'static str, String)> {
+    fn text<T: std::fmt::Debug + ?Sized>(name: &str, value: &T) -> String {
+        debug_text_without_nan(value).unwrap_or_else(|| panic!("{name} holds a NaN"))
+    }
     vec![
-        ("dof_M0", format!("{:?}", m.dof_M0)),
-        ("body_subtreemass", format!("{:?}", m.body_subtreemass)),
-        ("body_invweight0", format!("{:?}", m.body_invweight0)),
-        ("dof_invweight0", format!("{:?}", m.dof_invweight0)),
-        ("tendon_invweight0", format!("{:?}", m.tendon_invweight0)),
-        ("stat_meaninertia", format!("{:?}", m.stat_meaninertia)),
-        ("actuator_acc0", format!("{:?}", m.actuator_acc0)),
-        ("tendon_length0", format!("{:?}", m.tendon_length0)),
-        ("geom_rbound", format!("{:?}", m.geom_rbound)),
-        ("geom_aabb", format!("{:?}", m.geom_aabb)),
-        ("implicit_damping", format!("{:?}", m.implicit_damping)),
+        ("dof_M0", text("dof_M0", &m.dof_M0)),
+        (
+            "body_subtreemass",
+            text("body_subtreemass", &m.body_subtreemass),
+        ),
+        (
+            "body_invweight0",
+            text("body_invweight0", &m.body_invweight0),
+        ),
+        ("dof_invweight0", text("dof_invweight0", &m.dof_invweight0)),
+        (
+            "tendon_invweight0",
+            text("tendon_invweight0", &m.tendon_invweight0),
+        ),
+        (
+            "stat_meaninertia",
+            text("stat_meaninertia", &m.stat_meaninertia),
+        ),
+        ("actuator_acc0", text("actuator_acc0", &m.actuator_acc0)),
+        ("tendon_length0", text("tendon_length0", &m.tendon_length0)),
+        ("geom_rbound", text("geom_rbound", &m.geom_rbound)),
+        ("geom_aabb", text("geom_aabb", &m.geom_aabb)),
+        (
+            "implicit_damping",
+            text("implicit_damping", &m.implicit_damping),
+        ),
     ]
 }
 
@@ -1004,7 +1023,7 @@ fn recompute_derived_refuses_a_backwards_limited_range() {
     model.jnt_limited[0] = true;
     model.jnt_range[0] = (1.0, -1.0);
     model.jnt_damping[0] = 5.0;
-    let before = format!("{model:#?}");
+    let before = debug_text_without_nan(&model).expect("the model holds no NaN");
     let refused = model.recompute_derived();
     assert!(
         matches!(

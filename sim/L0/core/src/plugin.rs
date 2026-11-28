@@ -833,7 +833,9 @@ mod tests {
         data.time = 3.0;
         data.plugin_state[0] = 10.0;
         data.reset(&model);
-        assert_eq!(format!("{data:#?}"), format!("{:#?}", model.make_data()));
+        let want = crate::validation::debug_text_without_nan(&model.make_data())
+            .expect("a fresh Data holds no NaN");
+        assert_eq!(format!("{data:#?}"), want);
     }
 
     /// `make_data` resets each plugin after `init`, as MuJoCo's `mj_makeData`

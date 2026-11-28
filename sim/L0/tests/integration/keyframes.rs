@@ -4,6 +4,7 @@
 
 use approx::assert_relative_eq;
 use sim_core::batch::BatchSim;
+use sim_core::validation::debug_text_without_nan;
 use sim_core::{ElementType, ResetError};
 use sim_mjcf::{MjcfError, load_model};
 use std::sync::Arc;
@@ -1154,7 +1155,8 @@ fn reset_to_keyframe_is_a_full_reset() {
     want.mocap_quat.copy_from_slice(&kf.mquat);
 
     data.reset_to_keyframe(&model, 0).unwrap();
-    let (got, want) = (format!("{data:#?}"), format!("{want:#?}"));
+    let want = debug_text_without_nan(&want).expect("the reset Data holds no NaN");
+    let got = format!("{data:#?}");
     assert!(
         got == want,
         "reset_to_keyframe differs from reset and the copy in: {:?}",
@@ -1181,7 +1183,7 @@ fn reset_to_keyframe_with_a_bad_index_leaves_data_unchanged() {
     let mut data = model.make_data();
     data.qpos[0] = 0.25;
     data.step(&model).unwrap();
-    let before = format!("{data:#?}");
+    let before = debug_text_without_nan(&data).expect("the Data holds no NaN");
     assert!(data.reset_to_keyframe(&model, 1).is_err());
     let after = format!("{data:#?}");
     assert!(

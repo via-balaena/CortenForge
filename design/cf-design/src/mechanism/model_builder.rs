@@ -954,9 +954,12 @@ fn generate(
     // ── Linkages: the loops the tree cannot hold ────────────────────
     emit_linkages(mechanism, &mut model, &part_to_body)?;
 
-    // Bounding geometry
+    // Bounding geometry: the bodies' and meshes' hierarchies, then the
+    // flexes', which sets `nbvhstatic` to the nodes before them, as
+    // `recompute_derived`, the factories and sim-mjcf do (ledger L284).
     model.compute_geom_bounding_radii();
     model.compute_body_bvhs();
+    model.compute_flex_bvhs();
 
     // Kinematic tree enumeration
     discover_kinematic_trees(&mut model);
@@ -1291,6 +1294,11 @@ mod tests {
         assert_eq!(model.bvh_child, again.bvh_child);
         assert_eq!(model.bvh_nodeid, again.bvh_nodeid);
         assert_eq!(model.bvh_depth, again.bvh_depth);
+        assert_eq!(model.nbvhstatic, again.nbvhstatic);
+        assert_eq!(model.nbvhstatic, model.bvh_aabb.len());
+        assert_eq!(model.nbvhdynamic, again.nbvhdynamic);
+        assert_eq!(model.flex_bvhadr, again.flex_bvhadr);
+        assert_eq!(model.flex_bvhnum, again.flex_bvhnum);
         let bits = |boxes: &[[f64; 6]]| -> Vec<[u64; 6]> {
             boxes.iter().map(|b| b.map(f64::to_bits)).collect()
         };

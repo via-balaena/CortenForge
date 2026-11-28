@@ -280,24 +280,34 @@ fn phase2b_tube_allows_axial_slide() {
 
     let contacts = compute_shape_contact(&tube, &tube_pose, &pin, &pin_pose, 0.5, 50);
 
-    // All contacts should be zero-depth (margin-zone only, no penetration)
+    // No contact penetrates: each is in the margin zone (measured: none of
+    // 1,479 deeper than 0.01).
     let penetrating = contacts.iter().filter(|c| c.penetration > 0.01).count();
-    eprintln!(
-        "  Phase 2b: {} total contacts, {} with penetration > 0.01",
-        contacts.len(),
-        penetrating
+    assert_eq!(
+        penetrating,
+        0,
+        "{penetrating} of {} contacts penetrate",
+        contacts.len()
     );
 
-    // Net axial force should be negligible (pin is centered radially)
-    if let Some(force_dir) = net_force_direction(&contacts) {
-        // Force should be radially symmetric → small net force
-        let radial = (force_dir.x * force_dir.x + force_dir.y * force_dir.y).sqrt();
-        let axial = force_dir.z.abs();
-        eprintln!(
-            "  Phase 2b: net force dir = ({:.3}, {:.3}, {:.3}), radial={:.3}, axial={:.3}",
-            force_dir.x, force_dir.y, force_dir.z, radial, axial
-        );
-    }
+    // The net force's axial part, against the sum of the contacts' forces,
+    // each weighted as `net_force_direction` weights it, is negligible
+    // (measured: 1.48e-3).
+    let weights: Vec<f64> = contacts
+        .iter()
+        .map(|c| max_or_nan(c.penetration, 0.001))
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let net: Vector3<f64> = contacts
+        .iter()
+        .zip(&weights)
+        .map(|(c, w)| c.normal * *w)
+        .sum();
+    let axial = net.z.abs() / total;
+    assert!(
+        axial < 0.01,
+        "the net axial force is {axial:e} of the summed force"
+    );
 }
 
 #[test]
