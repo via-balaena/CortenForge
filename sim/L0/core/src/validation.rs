@@ -4,8 +4,9 @@
 //! and produce pass/fail checks. Zero Bevy dependency — pure data structs
 //! with `println!` formatting. A NaN sample fails every tracker's check, and
 //! [`max_or_nan`], [`min_or_nan`] and [`max_abs_or_nan`] fold measurements so
-//! that a NaN reaches any other check; [`debug_text_without_nan`] compares two
-//! values' texts so that a NaN in them fails.
+//! that a NaN reaches any other check; [`debug_text_without_nan`] gives a
+//! value's text for a whole-value comparison, `None` where the text shows a
+//! NaN.
 //!
 //! # Usage
 //!

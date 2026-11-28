@@ -281,18 +281,18 @@ fn phase2b_tube_allows_axial_slide() {
 
     let contacts = compute_shape_contact(&tube, &tube_pose, &pin, &pin_pose, 0.5, 50);
 
-    // No contact penetrates: each is in the margin zone, of depth 0
-    // (measured: all 1,479).
-    let penetrating = contacts.iter().filter(|c| c.penetration > 0.0).count();
+    // Each contact is in the margin zone, of depth 0 (measured on macOS
+    // arm64: all 1,479); a NaN or negative depth fails it too.
+    let not_zero = contacts.iter().filter(|c| c.penetration != 0.0).count();
     assert_eq!(
-        penetrating,
+        not_zero,
         0,
-        "{penetrating} of {} contacts penetrate",
+        "{not_zero} of {} contacts are not of depth 0",
         contacts.len()
     );
 
-    // The contacts' unit normals' mean axial part is negligible (measured:
-    // 1.48e-3).
+    // The contacts' unit normals' mean axial part is negligible (measured on
+    // macOS arm64: 1.48e-3).
     let axial = contacts.iter().map(|c| c.normal.z).sum::<f64>().abs() / contacts.len() as f64;
     assert!(axial < 0.01, "the normals' mean axial part is {axial:e}");
 }

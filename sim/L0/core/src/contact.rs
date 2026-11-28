@@ -1158,7 +1158,8 @@ mod tests {
     }
 
     /// A NaN penetration anywhere in a manifold makes its deepest NaN, where
-    /// `f64::max` dropped it (ledger L276); separated points read 0.
+    /// `f64::max` dropped it (ledger L276); a manifold of no point or of
+    /// separated points reads 0.
     #[test]
     fn a_nan_penetration_is_the_manifolds_deepest() {
         let point = |penetration| ContactPoint {
