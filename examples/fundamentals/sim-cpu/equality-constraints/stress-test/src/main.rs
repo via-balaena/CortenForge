@@ -395,14 +395,14 @@ fn test_connect() -> (usize, usize) {
           <worldbody>
             <!-- Link1 origin at world origin — pivot point -->
             <body name="link1" pos="0 0 0">
-              <freejoint damping="0.01"/>
+              <freejoint/>
               <geom name="rod1" type="capsule" fromto="0 0 0 0 0 -0.5" size="0.03" mass="1"/>
               <geom name="ball1" type="sphere" pos="0 0 -0.5" size="0.06" mass="0.5"/>
             </body>
 
             <!-- Link2 origin at link1 tip (0, 0, -0.5) -->
             <body name="link2" pos="0 0 -0.5">
-              <freejoint damping="0.01"/>
+              <freejoint/>
               <geom name="rod2" type="capsule" fromto="0 0 0 0 0 -0.4" size="0.025" mass="0.8"/>
               <geom name="ball2" type="sphere" pos="0 0 -0.4" size="0.05" mass="0.3"/>
             </body>

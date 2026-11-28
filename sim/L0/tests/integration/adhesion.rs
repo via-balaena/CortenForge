@@ -257,13 +257,13 @@ fn ac5_multiple_contacts() {
 }
 
 // ============================================================================
-// AC6: Gear has no effect (body transmission ignores gear)
+// AC6: an adhesion's gear refused
 // ============================================================================
 
-/// Adhesion with gear="2" should produce identical moment/force as gear="1".
-/// MuJoCo's body transmission omits gear entirely.
+/// An adhesion's `gear`, which MuJoCo 3.5.0's schema refuses ("unrecognized
+/// attribute"), is refused, whatever its value.
 #[test]
-fn ac6_gear_has_no_effect() {
+fn ac6_an_adhesions_gear_is_refused() {
     let mjcf_gear1 = r#"
         <mujoco model="adhesion_gear1">
             <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -296,36 +296,11 @@ fn ac6_gear_has_no_effect() {
         </mujoco>
     "#;
 
-    let model1 = load_model(mjcf_gear1).expect("should load gear=1");
-    let mut data1 = model1.make_data();
-    data1.ctrl[0] = 1.0;
-    data1.forward(&model1).expect("forward failed");
-
-    let model2 = load_model(mjcf_gear2).expect("should load gear=2");
-    let mut data2 = model2.make_data();
-    data2.ctrl[0] = 1.0;
-    data2.forward(&model2).expect("forward failed");
-
-    // Moment should be identical regardless of gear
-    for dof in 0..model1.nv {
-        assert_relative_eq!(
-            data1.actuator_moment[0][dof],
-            data2.actuator_moment[0][dof],
-            epsilon = 1e-15,
-        );
-    }
-
-    // Forces should be identical
-    assert_relative_eq!(
-        data1.actuator_force[0],
-        data2.actuator_force[0],
-        epsilon = 1e-15
-    );
-    for dof in 0..model1.nv {
-        assert_relative_eq!(
-            data1.qfrc_actuator[dof],
-            data2.qfrc_actuator[dof],
-            epsilon = 1e-15,
+    for xml in [mjcf_gear1, mjcf_gear2] {
+        let err = load_model(xml).expect_err("refused").to_string();
+        assert!(
+            err.starts_with("unrecognized attribute 'gear' on <adhesion>"),
+            "{err}"
         );
     }
 }

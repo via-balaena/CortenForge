@@ -1245,7 +1245,8 @@ fn an_index_or_a_count_below_zero_or_with_a_fraction_is_refused() {
     // MuJoCo 3.5.0 refuses each in its own form (measured: a flex dim of -1,
     // "dim must be 1, 2 or 3"; a flex element id of -1, "elem vertex id out of
     // range"; a flexcomp count of -1, "Count too small"); a skin's child
-    // `<vertex>` is sim-mjcf's form. A skin face below zero, which MuJoCo
+    // `<vertex>`, which nothing reads, is refused by MuJoCo's schema. A skin
+    // face below zero, which MuJoCo
     // loads, is D-SKIN-FACE-NEGATIVE. A mesh face of -1 is refused when the
     // mesh is built, as MuJoCo refuses it (measured: "in face 0, vertex index
     // -1 does not exist").
@@ -1273,8 +1274,6 @@ fn an_index_or_a_count_below_zero_or_with_a_fraction_is_refused() {
             "count",
         ),
         (skin("0 1 -2", ""), "skin", "face"),
-        (skin("0 1 2", r#"<vertex id="-1" bone="0"/>"#), "vertex", "id"),
-        (skin("0 1 2", r#"<vertex id="0" bone="-1"/>"#), "vertex", "bone"),
     ];
     for (xml, element, attribute) in &cases {
         let err = refused(xml);
@@ -1285,8 +1284,11 @@ fn an_index_or_a_count_below_zero_or_with_a_fraction_is_refused() {
     }
     let err = refused(&flex("1", "0 1  1 2.0"));
     assert_bad_number(&err, "flex", "element");
-    let err = refused(&skin("0 1 2", r#"<vertex id="1.5" bone="0"/>"#));
-    assert_bad_number(&err, "vertex", "id");
+    let err = refused(&skin("0 1 2", r#"<vertex id="0" bone="0"/>"#));
+    assert!(
+        matches!(&err, MjcfError::UnknownElement { element, parent, .. } if element == "vertex" && parent == "skin"),
+        "{err}"
+    );
 }
 
 // ── non-finite numbers (book L06) ──

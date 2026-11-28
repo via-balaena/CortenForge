@@ -71,8 +71,8 @@ fn spec_d_t03_nhistory_formula_multi_dim() {
             </worldbody>
             <sensor>
                 <jointpos name="sp" joint="j1" nsample="5"/>
-                <framepos name="fp" site="s1" nsample="3"/>
-                <framequat name="fq" site="s1" nsample="1"/>
+                <framepos name="fp" objtype="site" objname="s1" nsample="3"/>
+                <framequat name="fq" objtype="site" objname="s1" nsample="1"/>
             </sensor>
         </mujoco>
     "#;
@@ -278,7 +278,7 @@ fn spec_d_t09_multi_sensor_historyadr() {
             <sensor>
                 <jointpos name="sp1" joint="j1" nsample="3"/>
                 <jointpos name="sp2" joint="j2" nsample="5"/>
-                <framepos name="fp" site="s1" nsample="2"/>
+                <framepos name="fp" objtype="site" objname="s1" nsample="2"/>
             </sensor>
         </mujoco>
     "#;
@@ -337,7 +337,7 @@ fn spec_d_t10_full_combination() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos name="fp" site="s1" nsample="5" interp="cubic" delay="0.02" interval="0.1"/>
+                <framepos name="fp" objtype="site" objname="s1" nsample="5" interp="cubic" delay="0.02" interval="0.1"/>
             </sensor>
         </mujoco>
     "#;
@@ -491,7 +491,7 @@ fn spec_d_t14_sensor_only_model() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos name="fp" site="s1" nsample="3"/>
+                <framepos name="fp" objtype="site" objname="s1" nsample="3"/>
             </sensor>
         </mujoco>
     "#;
@@ -521,7 +521,7 @@ fn spec_d_t15_build_regression() {
             <sensor>
                 <jointpos name="sp" joint="j1"/>
                 <jointvel name="sv" joint="j2"/>
-                <framepos name="fp" site="s1"/>
+                <framepos name="fp" objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -557,7 +557,7 @@ fn spec_d_t16_mixed_actuator_multidim_sensor() {
                 <motor joint="j1" nsample="4"/>
             </actuator>
             <sensor>
-                <framepos name="fp" site="s1" nsample="3"/>
+                <framepos name="fp" objtype="site" objname="s1" nsample="3"/>
             </sensor>
         </mujoco>
     "#;

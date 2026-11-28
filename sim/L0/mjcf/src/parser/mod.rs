@@ -17,6 +17,7 @@ mod flexcomp;
 mod keyframe;
 mod mesh_builtin;
 mod options;
+mod schema;
 mod sensor;
 mod tendon;
 
@@ -51,7 +52,9 @@ use self::tendon::parse_tendons;
 /// # Errors
 ///
 /// Returns an error if the XML is malformed, nested deeper than MuJoCo's XML
-/// reader takes, or missing required elements.
+/// reader takes, breaks MuJoCo 3.5.0's schema (an element or attribute it
+/// does not take, this crate's extensions aside, or an element it takes once
+/// written twice; `parser/schema`), or is missing required elements.
 pub fn parse_mjcf_str(xml: &str) -> Result<MjcfModel> {
     crate::stack::on_large_stack(|| parse_mjcf_unwrapped(xml))
 }
@@ -65,6 +68,7 @@ const XML_DEPTH_LIMIT: usize = 498;
 /// [`parse_mjcf_str`]'s work, on the caller's stack.
 pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
     check_xml_depth(xml)?;
+    schema::check(xml, &|offset| locate(xml, offset))?;
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let locate_at = |position: u64| locate(xml, offset_of(position, xml));

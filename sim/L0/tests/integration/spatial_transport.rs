@@ -75,7 +75,7 @@ fn t06_object_velocity_world_frame() {
         </body>
       </worldbody>
       <sensor>
-        <framelinvel site="s1"/>
+        <framelinvel objtype="site" objname="s1"/>
       </sensor>
     </mujoco>"#;
 

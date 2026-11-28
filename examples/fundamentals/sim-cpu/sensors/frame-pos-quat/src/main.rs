@@ -80,8 +80,8 @@ const MJCF: &str = r#"
     </worldbody>
 
     <sensor>
-        <framepos name="tip_pos" site="tip_site"/>
-        <framequat name="tip_quat" site="tip_site"/>
+        <framepos name="tip_pos" objtype="site" objname="tip_site"/>
+        <framequat name="tip_quat" objtype="site" objname="tip_site"/>
     </sensor>
 </mujoco>
 "#;

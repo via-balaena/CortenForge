@@ -1,0 +1,382 @@
+//! MuJoCo 3.5.0's MJCF schema check, run on a read document before the
+//! parser reads it, as `mjXReader::Parse` runs `mjXSchema::Check` on the
+//! whole tree before reading any element (`xml_native_reader.cc:961-973`).
+//!
+//! The schema is MuJoCo's own ([`mujoco_3_5_0`], generated from the pinned
+//! wheel's `mj_printSchema`), with this crate's extensions added
+//! ([`EXTENSIONS`]). The check is MuJoCo's (`xml_util.cc:474-580`): an
+//! element's attributes in the order written, then its child `body` (or
+//! `default`) elements, each in turn and whole, where its node is recursive,
+//! then each child in document order, each whole, then the count of each child
+//! the schema takes at most once. A child `frame` or `replicate` of a body
+//! stands for a body and is not checked, nor is anything below it, as in
+//! MuJoCo; the `worldbody` stands for the body node at the top.
+
+mod mujoco_3_5_0;
+
+use quick_xml::Reader;
+use quick_xml::events::Event;
+
+use crate::error::{MjcfError, Result};
+
+pub use mujoco_3_5_0::MUJOCO_3_5_0;
+
+/// How often a schema element may appear in its parent (MuJoCo's type codes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    /// `!`: exactly once.
+    One,
+    /// `?`: at most once.
+    AtMostOne,
+    /// `*`: any number of times.
+    Many,
+    /// `R`: any number of times, and in itself (a body in a body, a default
+    /// in a default).
+    Recursive,
+}
+
+/// One element of the schema: its name, how often it may appear, the
+/// attributes it takes and the elements it may hold.
+#[derive(Debug)]
+pub struct SchemaNode {
+    /// The element's name.
+    pub name: &'static str,
+    /// How often it may appear in its parent.
+    pub repeat: Repeat,
+    /// The attributes it takes.
+    pub attrs: &'static [&'static str],
+    /// The elements it may hold.
+    pub children: &'static [SchemaNode],
+}
+
+/// This crate's extensions to MuJoCo's schema, each on the schema path of the
+/// element that takes it (`mujoco/…`; a default, of any depth, at
+/// `mujoco/default`): an attribute, an attribute on every child, or a child
+/// element with its attributes. Each is read by the parser and has its row,
+/// of kind `extension`, in the divergence registry
+/// (`sim/L0/tests/assets/census/divergences.tsv`).
+pub static EXTENSIONS: &[Extension] = &[
+    // D-EQ-DISTANCE
+    Extension::Child {
+        path: "mujoco/equality",
+        node: SchemaNode {
+            name: "distance",
+            repeat: Repeat::Many,
+            attrs: &[
+                "active", "class", "distance", "geom1", "geom2", "name", "solimp", "solref",
+            ],
+            children: &[],
+        },
+    },
+    // D-MUSCLE-ACTEARLY
+    Extension::Attribute {
+        path: "mujoco/actuator/muscle",
+        attribute: "actearly",
+    },
+    Extension::Attribute {
+        path: "mujoco/default/muscle",
+        attribute: "actearly",
+    },
+    // D-SENSOR-DEFAULTS
+    Extension::Child {
+        path: "mujoco/default",
+        node: SchemaNode {
+            name: "sensor",
+            repeat: Repeat::AtMostOne,
+            attrs: &["cutoff", "noise", "user"],
+            children: &[],
+        },
+    },
+    Extension::EveryChildAttribute {
+        path: "mujoco/sensor",
+        attribute: "class",
+    },
+    // D-ACTUATOR-ACTLIMITED
+    Extension::Attribute {
+        path: "mujoco/actuator/position",
+        attribute: "actlimited",
+    },
+    Extension::Attribute {
+        path: "mujoco/actuator/position",
+        attribute: "actrange",
+    },
+    Extension::Attribute {
+        path: "mujoco/actuator/muscle",
+        attribute: "actlimited",
+    },
+    Extension::Attribute {
+        path: "mujoco/actuator/muscle",
+        attribute: "actrange",
+    },
+    // D-FLEX-BENDING-MODEL
+    Extension::Attribute {
+        path: "mujoco/deformable/flex/elasticity",
+        attribute: "bending_model",
+    },
+];
+
+/// An extension to MuJoCo's schema ([`EXTENSIONS`]).
+pub enum Extension {
+    /// An attribute on the element at `path`.
+    Attribute {
+        path: &'static str,
+        attribute: &'static str,
+    },
+    /// An attribute on every child of the element at `path`.
+    EveryChildAttribute {
+        path: &'static str,
+        attribute: &'static str,
+    },
+    /// A child element of the element at `path`.
+    Child {
+        path: &'static str,
+        node: SchemaNode,
+    },
+}
+
+/// An element of the document: its name, its attributes' names in the order
+/// written, its children, and the byte offset just after its start tag.
+struct Element {
+    name: String,
+    attrs: Vec<String>,
+    children: Vec<usize>,
+    end_of_tag: usize,
+}
+
+/// Check `xml` against the schema. The document has been read through
+/// already (its depth and attribute syntax checked), so a syntax error the
+/// reader meets here stops the check for the parser to report, as MuJoCo's
+/// XML parser refuses the document before its schema is checked.
+///
+/// # Errors
+/// The first fault MuJoCo's check meets, at the element it meets it on: an
+/// element the schema does not take in its parent
+/// ([`MjcfError::UnknownElement`]), an attribute it does not take on the
+/// element ([`MjcfError::UnknownAttribute`]), or an element it takes at most
+/// once written again ([`MjcfError::RepeatedElement`], at the second, where
+/// MuJoCo names the parent).
+pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Result<()> {
+    let Some((elements, root)) = read_tree(xml) else {
+        return Ok(());
+    };
+    let checker = Checker {
+        elements: &elements,
+        locate,
+    };
+    checker.check(root, &MUJOCO_3_5_0, "mujoco", 0)
+}
+
+/// The document's elements, and the root's index; `None` if the reader meets
+/// a syntax error or the document holds no element.
+fn read_tree(xml: &str) -> Option<(Vec<Element>, usize)> {
+    let mut reader = Reader::from_str(xml);
+    let mut elements: Vec<Element> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut root = None;
+    loop {
+        let event = reader.read_event().ok()?;
+        let end_of_tag = usize::try_from(reader.buffer_position()).unwrap_or(xml.len());
+        let (start, empty) = match event {
+            Event::Start(e) => (e, false),
+            Event::Empty(e) => (e, true),
+            Event::End(_) => {
+                open.pop();
+                continue;
+            }
+            Event::Eof => break,
+            _ => continue,
+        };
+        let name = String::from_utf8_lossy(start.name().as_ref()).into_owned();
+        let attrs = start
+            .attributes()
+            .filter_map(std::result::Result::ok)
+            .map(|a| String::from_utf8_lossy(a.key.as_ref()).into_owned())
+            .collect();
+        let index = elements.len();
+        elements.push(Element {
+            name,
+            attrs,
+            children: Vec::new(),
+            end_of_tag,
+        });
+        match open.last() {
+            Some(&parent) => elements[parent].children.push(index),
+            None => {
+                root.get_or_insert(index);
+            }
+        }
+        if !empty {
+            open.push(index);
+        }
+    }
+    root.map(|root| (elements, root))
+}
+
+struct Checker<'a> {
+    elements: &'a [Element],
+    locate: &'a dyn Fn(usize) -> crate::error::Location,
+}
+
+impl Checker<'_> {
+    /// MuJoCo's `mjXSchema::Check` of `element` against `node` at `level`
+    /// (the root at 0), `path` the node's schema path.
+    fn check(&self, element: usize, node: &SchemaNode, path: &str, level: usize) -> Result<()> {
+        let e = &self.elements[element];
+        let at = || (self.locate)(e.end_of_tag);
+        if let Some(attribute) = e.attrs.iter().find(|a| !takes_attribute(node, path, a)) {
+            return Err(MjcfError::unknown_attribute(&e.name, attribute).at(at()));
+        }
+        if node.repeat == Repeat::Recursive {
+            for &child in &e.children {
+                if self.elements[child].name == node.name {
+                    self.check(child, node, path, level + 1)?;
+                }
+            }
+        }
+        let children = children_of(node, path);
+        // Each schema child's count and its second element, if any.
+        let mut counts = vec![(0usize, None); children.len()];
+        for &child in &e.children {
+            let c = &self.elements[child];
+            // MuJoCo expands an `<include>` before it checks the schema; this
+            // crate reads one where it is (`include.rs`).
+            if c.name == "include" {
+                continue;
+            }
+            match children
+                .iter()
+                .position(|(sub, _)| name_matches(sub, &c.name, level + 1))
+            {
+                Some(i) => {
+                    let (sub, sub_path) = &children[i];
+                    self.check(child, sub, sub_path, level + 1)?;
+                    counts[i].0 += 1;
+                    if counts[i].0 == 2 {
+                        counts[i].1 = Some(child);
+                    }
+                }
+                None if node.repeat == Repeat::Recursive
+                    && name_matches(node, &c.name, level + 1) => {}
+                None => {
+                    return Err(MjcfError::unknown_element(&c.name, &e.name)
+                        .at((self.locate)(c.end_of_tag)));
+                }
+            }
+        }
+        for ((sub, _), (count, second)) in children.iter().zip(counts) {
+            if let (true, Some(second)) = (
+                matches!(sub.repeat, Repeat::One | Repeat::AtMostOne) && count > 1,
+                second,
+            ) {
+                let second = &self.elements[second];
+                return Err(MjcfError::repeated_element(&second.name, &e.name)
+                    .at((self.locate)(second.end_of_tag)));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// MuJoCo's `NameMatch`: an element of the node's name, and for the body node
+/// a `worldbody` at level 1 and a `frame` or `replicate` at any level from 1.
+fn name_matches(node: &SchemaNode, name: &str, level: usize) -> bool {
+    node.name == name
+        || node.name == "body"
+            && ((level == 1 && name == "worldbody")
+                || (level >= 1 && (name == "frame" || name == "replicate")))
+}
+
+fn takes_attribute(node: &SchemaNode, path: &str, attribute: &str) -> bool {
+    let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    node.attrs.contains(&attribute)
+        || EXTENSIONS.iter().any(|x| match x {
+            Extension::Attribute {
+                path: p,
+                attribute: a,
+            } => *p == path && *a == attribute,
+            Extension::EveryChildAttribute {
+                path: p,
+                attribute: a,
+            } => *p == parent && *a == attribute,
+            Extension::Child { .. } => false,
+        })
+}
+
+/// The node's children with their schema paths, MuJoCo's then this crate's.
+fn children_of<'n>(node: &'n SchemaNode, path: &str) -> Vec<(&'n SchemaNode, String)> {
+    let extended = EXTENSIONS.iter().filter_map(|x| match x {
+        Extension::Child { path: p, node } if *p == path => Some(node),
+        _ => None,
+    });
+    node.children
+        .iter()
+        .chain(extended)
+        .map(|sub| (sub, format!("{path}/{}", sub.name)))
+        .collect()
+}
+
+// A test's unwrap or expect is its assertion.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::{MUJOCO_3_5_0, Repeat, SchemaNode};
+
+    /// The generated tree is MuJoCo 3.5.0's printed schema
+    /// (`tests/assets/mujoco_schema_3.5.0.txt`), element for element: its
+    /// name (`(world)body` as `body`), repeat code and attributes, in order.
+    #[test]
+    fn schema_text_is_mujocos() {
+        let text = include_str!("../../../tests/assets/mujoco_schema_3.5.0.txt");
+        let mut printed: Vec<(usize, String, char, Vec<String>)> = Vec::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let indent = line.len() - line.trim_start().len();
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some(name), Some(code)) if code.starts_with('(') && code.len() == 3 => {
+                    let name = if name == "(world)body" { "body" } else { name };
+                    let code = code.chars().nth(1).unwrap();
+                    printed.push((
+                        indent / 3,
+                        name.to_owned(),
+                        code,
+                        words.map(str::to_owned).collect(),
+                    ));
+                }
+                (Some(first), second) => {
+                    let last = printed
+                        .last_mut()
+                        .expect("an element before its attributes");
+                    last.3.push(first.to_owned());
+                    last.3.extend(second.map(str::to_owned));
+                    last.3.extend(words.map(str::to_owned));
+                }
+                (None, _) => {}
+            }
+        }
+        let mut walked = Vec::new();
+        fn walk(
+            node: &SchemaNode,
+            depth: usize,
+            out: &mut Vec<(usize, String, char, Vec<String>)>,
+        ) {
+            let code = match node.repeat {
+                Repeat::One => '!',
+                Repeat::AtMostOne => '?',
+                Repeat::Many => '*',
+                Repeat::Recursive => 'R',
+            };
+            out.push((
+                depth,
+                node.name.to_owned(),
+                code,
+                node.attrs.iter().map(|a| (*a).to_owned()).collect(),
+            ));
+            for child in node.children {
+                walk(child, depth + 1, out);
+            }
+        }
+        walk(&MUJOCO_3_5_0, 0, &mut walked);
+        assert_eq!(walked.len(), 171);
+        assert_eq!(walked, printed);
+    }
+}

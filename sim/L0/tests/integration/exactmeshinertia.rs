@@ -1,13 +1,13 @@
-//! Acceptance tests for §23 `<compiler> exactmeshinertia` + Full Inertia Tensor Pipeline.
+//! Acceptance tests for §23's full inertia tensor pipeline, and
+//! `<compiler exactmeshinertia>`, which MuJoCo 3.5.0's schema refuses.
 //!
-//! Tests AC1–AC9 from the spec, covering:
-//! - Parser: default value, explicit true/false (AC1, AC2)
+//! Tests from the spec, covering:
+//! - `exactmeshinertia`, `true` or `false`, refused (AC1)
 //! - Unit cube mesh: analytical match (AC3)
 //! - Asymmetric mesh: off-diagonal terms, non-identity iquat (AC4)
 //! - Explicit `<inertial>` overrides mesh computation (AC5)
 //! - COM offset: parallel axis theorem correctness (AC6)
 //! - A zero-volume degenerate mesh refused (AC7)
-//! - `exactmeshinertia=true` == `exactmeshinertia=false` (AC8)
 //! - Multi-geom body: mixed mesh + primitive aggregation (AC9)
 //!
 //! Tolerance: 1e-6 for mass/inertia (floating-point accumulation over triangles).
@@ -24,67 +24,23 @@ const CUBE_FACES: &str =
     "0 2 1  0 3 2  4 5 6  4 6 7  0 1 5  0 5 4  2 3 7  2 7 6  0 4 7  0 7 3  1 2 6  1 6 5";
 
 // ============================================================================
-// AC1 — Parser: Default Value
+// AC1 — `exactmeshinertia` refused
 // ============================================================================
 
-/// AC1: When `<compiler>` omits `exactmeshinertia`, the field defaults to `false`.
+/// AC1: `<compiler exactmeshinertia>`, `true` or `false`, is refused, as MuJoCo
+/// 3.5.0's schema refuses it ("unrecognized attribute").
 #[test]
-fn ac1_parser_default_false() {
-    let mjcf = r#"
-        <mujoco>
-          <worldbody>
-            <body>
-              <inertial mass="1" pos="0 0 0" diaginertia="1 1 1"/>
-              <geom type="sphere" size="0.1"/>
-            </body>
-          </worldbody>
-        </mujoco>
-    "#;
-    // If this parses without error, the default was applied.
-    // We can't directly inspect compiler.exactmeshinertia from the Model,
-    // but we verify the model loads and the attribute doesn't cause errors.
-    let model = load_model(mjcf).expect("should parse with default exactmeshinertia");
-    assert_eq!(model.nbody, 2); // worldbody + 1 body
-}
-
-// ============================================================================
-// AC2 — Parser: Explicit True/False
-// ============================================================================
-
-/// AC2a: `exactmeshinertia="true"` parses without error.
-#[test]
-fn ac2a_parser_explicit_true() {
-    let mjcf = r#"
-        <mujoco>
-          <compiler exactmeshinertia="true"/>
-          <worldbody>
-            <body>
-              <inertial mass="1" pos="0 0 0" diaginertia="1 1 1"/>
-              <geom type="sphere" size="0.1"/>
-            </body>
-          </worldbody>
-        </mujoco>
-    "#;
-    let model = load_model(mjcf).expect("should parse with exactmeshinertia=true");
-    assert_eq!(model.nbody, 2);
-}
-
-/// AC2b: `exactmeshinertia="false"` parses without error.
-#[test]
-fn ac2b_parser_explicit_false() {
-    let mjcf = r#"
-        <mujoco>
-          <compiler exactmeshinertia="false"/>
-          <worldbody>
-            <body>
-              <inertial mass="1" pos="0 0 0" diaginertia="1 1 1"/>
-              <geom type="sphere" size="0.1"/>
-            </body>
-          </worldbody>
-        </mujoco>
-    "#;
-    let model = load_model(mjcf).expect("should parse with exactmeshinertia=false");
-    assert_eq!(model.nbody, 2);
+fn ac1_exactmeshinertia_is_refused() {
+    for value in ["true", "false"] {
+        let mjcf = format!(
+            r#"<mujoco><compiler exactmeshinertia="{value}"/><worldbody><body><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#
+        );
+        let err = load_model(&mjcf).expect_err("refused").to_string();
+        assert!(
+            err.starts_with("unrecognized attribute 'exactmeshinertia' on <compiler>"),
+            "{value}: {err}"
+        );
+    }
 }
 
 // ============================================================================
@@ -103,7 +59,6 @@ fn ac3_unit_cube_analytical_match() {
     let mjcf = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="cube" vertex="{}" face="{}"/>
           </asset>
@@ -157,7 +112,6 @@ fn ac4_asymmetric_mesh_off_diagonal() {
     let mjcf = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="wedge" vertex="{}" face="{}"/>
           </asset>
@@ -216,7 +170,6 @@ fn ac5_explicit_inertial_overrides_mesh() {
     let mjcf = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="cube" vertex="{}" face="{}"/>
           </asset>
@@ -266,7 +219,6 @@ fn ac6_com_offset_parallel_axis() {
     let mjcf_single = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="cube" vertex="{}" face="{}"/>
           </asset>
@@ -284,7 +236,6 @@ fn ac6_com_offset_parallel_axis() {
     let mjcf_pair = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="cube" vertex="{v}" face="{f}"/>
           </asset>
@@ -349,10 +300,9 @@ fn ac6_com_offset_parallel_axis() {
 // AC7 — Zero-Volume Degenerate Mesh Refused
 // ============================================================================
 
-/// AC7: A flat mesh is refused. MuJoCo 3.5.0 refuses this document: its
-/// schema has no `exactmeshinertia`, and without that the flat mesh's hull,
-/// which its colliding geom needs, fails in qhull ("qhull error"). This crate
-/// refuses it as MuJoCo does without `exactmeshinertia` (`mjCMesh::MakeGraph`).
+/// AC7: A flat mesh is refused. MuJoCo 3.5.0 refuses this document: the flat
+/// mesh's hull, which its colliding geom needs, fails in qhull ("qhull
+/// error"), and this crate refuses it so (`mjCMesh::MakeGraph`).
 /// Where the geom does not collide no hull is made, and the mesh is refused
 /// for its volume as MuJoCo refuses it (`mjCMesh::Process`, book
 /// Rigid-loading L35).
@@ -360,7 +310,6 @@ fn ac6_com_offset_parallel_axis() {
 fn ac7_zero_volume_degenerate_mesh_is_refused() {
     let mjcf = r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="flat" vertex="0 0 0  1 0 0  1 1 0  0 1 0"
                   face="0 1 2  0 2 3"/>
@@ -397,101 +346,6 @@ fn ac7_zero_volume_degenerate_mesh_is_refused() {
 }
 
 // ============================================================================
-// AC8 — exactmeshinertia=true == exactmeshinertia=false
-// ============================================================================
-
-/// AC8: Both `true` and `false` modes produce identical results (CortenForge
-/// uses the same exact algorithm for both).
-#[test]
-fn ac8_true_equals_false() {
-    let mjcf_true = format!(
-        r#"
-        <mujoco>
-          <compiler exactmeshinertia="true"/>
-          <asset>
-            <mesh name="cube" vertex="{}" face="{}"/>
-          </asset>
-          <worldbody>
-            <body name="cube_body">
-              <geom type="mesh" mesh="cube" density="1000"/>
-            </body>
-          </worldbody>
-        </mujoco>
-    "#,
-        CUBE_VERTICES, CUBE_FACES
-    );
-
-    let mjcf_false = format!(
-        r#"
-        <mujoco>
-          <compiler exactmeshinertia="false"/>
-          <asset>
-            <mesh name="cube" vertex="{}" face="{}"/>
-          </asset>
-          <worldbody>
-            <body name="cube_body">
-              <geom type="mesh" mesh="cube" density="1000"/>
-            </body>
-          </worldbody>
-        </mujoco>
-    "#,
-        CUBE_VERTICES, CUBE_FACES
-    );
-
-    let model_true = load_model(&mjcf_true).expect("should load with true");
-    let model_false = load_model(&mjcf_false).expect("should load with false");
-
-    // Identical mass
-    assert_relative_eq!(
-        model_true.body_mass[1],
-        model_false.body_mass[1],
-        epsilon = 1e-10
-    );
-
-    // Identical COM
-    assert_relative_eq!(
-        model_true.body_ipos[1].x,
-        model_false.body_ipos[1].x,
-        epsilon = 1e-10
-    );
-    assert_relative_eq!(
-        model_true.body_ipos[1].y,
-        model_false.body_ipos[1].y,
-        epsilon = 1e-10
-    );
-    assert_relative_eq!(
-        model_true.body_ipos[1].z,
-        model_false.body_ipos[1].z,
-        epsilon = 1e-10
-    );
-
-    // Identical inertia
-    assert_relative_eq!(
-        model_true.body_inertia[1].x,
-        model_false.body_inertia[1].x,
-        epsilon = 1e-10
-    );
-    assert_relative_eq!(
-        model_true.body_inertia[1].y,
-        model_false.body_inertia[1].y,
-        epsilon = 1e-10
-    );
-    assert_relative_eq!(
-        model_true.body_inertia[1].z,
-        model_false.body_inertia[1].z,
-        epsilon = 1e-10
-    );
-
-    // Identical iquat
-    let qt = &model_true.body_iquat[1];
-    let qf = &model_false.body_iquat[1];
-    assert_relative_eq!(qt.w, qf.w, epsilon = 1e-10);
-    assert_relative_eq!(qt.i, qf.i, epsilon = 1e-10);
-    assert_relative_eq!(qt.j, qf.j, epsilon = 1e-10);
-    assert_relative_eq!(qt.k, qf.k, epsilon = 1e-10);
-}
-
-// ============================================================================
 // AC9 — Multi-Geom Body: Mixed Mesh + Primitive
 // ============================================================================
 
@@ -502,7 +356,6 @@ fn ac9_multi_geom_mixed_mesh_primitive() {
     let mjcf = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="cube" vertex="{}" face="{}"/>
           </asset>
@@ -570,7 +423,6 @@ fn ac10_mesh_com_offset_propagation() {
     let mjcf = format!(
         r#"
         <mujoco>
-          <compiler exactmeshinertia="true"/>
           <asset>
             <mesh name="cube" vertex="{}" face="{}"/>
           </asset>

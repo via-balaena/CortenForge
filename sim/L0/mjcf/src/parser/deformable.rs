@@ -19,11 +19,9 @@ use super::attrs::{Attrs, skip_element};
 // ============================================================================
 
 /// Parse deformable section (contains skin and flex elements; `empty`: it
-/// closed itself, so it has none). A `<flexcomp>` in it is refused, as MuJoCo
-/// 3.5.0's schema refuses it ('unrecognized element'), where the reader meets
-/// it. MuJoCo's order beside another fault differs both ways, one kind per
-/// row of `refusal_order.rs`'s `SCHEMA_COSTS` and `REFUSAL_FIRST_COSTS`
-/// (ledgers L315, L353).
+/// closed itself, so it has none). A `<flexcomp>` in it is refused by MuJoCo
+/// 3.5.0's schema before the parser reads the document (`parser/schema`,
+/// 'unrecognized element'), and here too.
 pub(super) fn parse_deformable<R: BufRead>(
     reader: &mut Reader<R>,
     empty: bool,

@@ -58,7 +58,7 @@ fn test_framepos_sensor_site() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1"/>
+                <framepos objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
