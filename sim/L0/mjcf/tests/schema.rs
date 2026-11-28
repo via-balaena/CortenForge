@@ -83,3 +83,23 @@ fn each_document_meets_mujocos_schema_check() {
         }
     }
 }
+
+/// An `<include>` that reaches the parser unexpanded (`parse_mjcf_str` on a
+/// string; a file's are expanded before, `include.rs`) is refused as
+/// `load_model` refuses one, wherever it is written.
+#[test]
+fn an_unexpanded_include_is_refused() {
+    for xml in [
+        r#"<mujoco><include file="nope.xml"/></mujoco>"#,
+        r#"<mujoco><worldbody><include file="nope.xml"/></worldbody></mujoco>"#,
+        r#"<mujoco><default><include file="nope.xml"/></default></mujoco>"#,
+    ] {
+        let err = sim_mjcf::parse_mjcf_str(xml)
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            err.starts_with("include error: <include> elements require file-based loading"),
+            "{xml}: {err}"
+        );
+    }
+}

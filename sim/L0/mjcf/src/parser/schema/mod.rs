@@ -238,10 +238,11 @@ impl Checker<'_> {
         let mut counts = vec![(0usize, None); children.len()];
         for &child in &e.children {
             let c = &self.elements[child];
-            // MuJoCo expands an `<include>` before it checks the schema; this
-            // crate reads one where it is (`include.rs`).
+            // MuJoCo expands an `<include>` before it checks the schema, as
+            // this crate expands a file's (`include.rs`); one met here was not
+            // expanded.
             if c.name == "include" {
-                continue;
+                return Err(MjcfError::unexpanded_include().at((self.locate)(c.end_of_tag)));
             }
             match children
                 .iter()

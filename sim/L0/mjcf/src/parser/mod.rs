@@ -54,7 +54,8 @@ use self::tendon::parse_tendons;
 /// Returns an error if the XML is malformed, nested deeper than MuJoCo's XML
 /// reader takes, breaks MuJoCo 3.5.0's schema (an element or attribute it
 /// does not take, this crate's extensions aside, or an element it takes once
-/// written twice; `parser/schema`), or is missing required elements.
+/// written twice; `parser/schema`), holds an `<include>` (only a file's are
+/// expanded), or is missing required elements.
 pub fn parse_mjcf_str(xml: &str) -> Result<MjcfModel> {
     crate::stack::on_large_stack(|| parse_mjcf_unwrapped(xml))
 }
