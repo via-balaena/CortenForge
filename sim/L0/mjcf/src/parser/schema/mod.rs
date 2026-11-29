@@ -11,9 +11,10 @@
 //! the schema takes at most once, the last over-counted in the schema's order
 //! named. A child `frame` or `replicate` of a body stands for a body and is not
 //! checked, nor is anything below it, as in MuJoCo; the `worldbody` stands for
-//! the body node at the top. Before it, an `<include>` anywhere is refused:
-//! MuJoCo expands every include before it checks, and a string's are not
-//! expanded here (`include.rs` expands a file's).
+//! the body node at the top. Before it, an `<include>` in the root's subtree
+//! is refused: MuJoCo expands the root's includes before it checks
+//! (`xml.cc:286`), and a string's are not expanded here (`include.rs` expands
+//! a file's).
 
 mod mujoco_3_5_0;
 
@@ -151,7 +152,7 @@ struct Element {
 /// schema is checked.
 ///
 /// # Errors
-/// The document's first `<include>` ([`MjcfError::Include`]); otherwise the
+/// The root's subtree's first `<include>` ([`MjcfError::Include`]); otherwise the
 /// fault MuJoCo's check reports, at the element MuJoCo names: an element the
 /// schema does not take in its parent ([`MjcfError::UnknownElement`]), an
 /// attribute it does not take on the element ([`MjcfError::UnknownAttribute`]),
@@ -161,7 +162,7 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
     let Some((elements, root)) = read_tree(xml) else {
         return Ok(());
     };
-    if let Some(include) = elements.iter().find(|e| e.name == "include") {
+    if let Some(include) = first_include(&elements, root) {
         return Err(MjcfError::unexpanded_include().at(locate(include.end_of_tag)));
     }
     let checker = Checker {
@@ -216,6 +217,20 @@ fn read_tree(xml: &str) -> Option<(Vec<Element>, usize)> {
         }
     }
     root.map(|root| (elements, root))
+}
+
+/// The first `<include>` in `root`'s subtree, in document order: what follows
+/// the root, which MuJoCo does not read, is not looked at.
+fn first_include(elements: &[Element], root: usize) -> Option<&Element> {
+    let mut next = vec![root];
+    while let Some(i) = next.pop() {
+        let e = &elements[i];
+        if e.name == "include" {
+            return Some(e);
+        }
+        next.extend(e.children.iter().rev());
+    }
+    None
 }
 
 struct Checker<'a> {

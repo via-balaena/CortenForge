@@ -85,15 +85,19 @@ pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
     })
 }
 
-/// MuJoCo's XML reader's rules, read without recursing, in document order,
-/// before the schema is checked or an element read, as tinyxml2 parses the
-/// whole document before MuJoCo looks at it: an element nested past the
-/// limit, an attribute that is malformed (`size=`) or given twice, any other
-/// error the XML reader raises, and an element left open at the end, each
-/// refused where it is (`tests/schema.rs`, `tests/refusal_order.rs`).
+/// The document's XML, read without recursing, in document order, before the
+/// schema is checked or an element read, as tinyxml2 parses the whole
+/// document before MuJoCo looks at it: an element nested past MuJoCo's limit,
+/// an attribute that is malformed (`size=`) or given twice, any other error
+/// quick-xml raises (not tinyxml2's rules in every case: ledger L488), and an
+/// element left open at the end. An end tag closing another element, and the
+/// end with an element open, are named at that element's start, as tinyxml2
+/// names them; any other error where the reader met it (`tests/schema.rs`,
+/// `tests/refusal_order.rs`).
 fn check_xml_syntax(xml: &str) -> Result<()> {
     let mut reader = Reader::from_str(xml);
-    let mut open: Vec<String> = Vec::new();
+    // Each open element's name and the offset just after its start tag.
+    let mut open: Vec<(String, usize)> = Vec::new();
     loop {
         let event = reader.read_event();
         let after = usize::try_from(reader.buffer_position()).unwrap_or(xml.len());
@@ -103,7 +107,10 @@ fn check_xml_syntax(xml: &str) -> Result<()> {
             }
             Ok(Event::Start(e)) => {
                 Attrs::new(&e).map_err(|err| err.at(locate(xml, after)))?;
-                open.push(String::from_utf8_lossy(e.name().as_ref()).into_owned());
+                open.push((
+                    String::from_utf8_lossy(e.name().as_ref()).into_owned(),
+                    after,
+                ));
                 if open.len() > XML_DEPTH_LIMIT {
                     return Err(MjcfError::too_deep(XML_DEPTH_LIMIT).at(locate(xml, after)));
                 }
@@ -113,12 +120,20 @@ fn check_xml_syntax(xml: &str) -> Result<()> {
             }
             Ok(Event::Eof) => {
                 return match open.last() {
-                    Some(tag) => Err(MjcfError::eof_in(tag).at(locate(xml, xml.len()))),
+                    Some((tag, start)) => Err(MjcfError::eof_in(tag).at(locate(xml, *start))),
                     None => Ok(()),
                 };
             }
             Err(e) => {
-                let at = locate_syntax_error(xml, reader.error_position());
+                let at = match (&e, open.last()) {
+                    (
+                        quick_xml::Error::IllFormed(
+                            quick_xml::errors::IllFormedError::MismatchedEndTag { .. },
+                        ),
+                        Some((_, start)),
+                    ) => locate(xml, *start),
+                    _ => locate_syntax_error(xml, reader.error_position()),
+                };
                 return Err(MjcfError::xml(e).at(at));
             }
             Ok(_) => {}

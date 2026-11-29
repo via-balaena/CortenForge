@@ -1246,9 +1246,9 @@ fn an_index_or_a_count_below_zero_or_with_a_fraction_is_refused() {
     // "dim must be 1, 2 or 3"; a flex element id of -1, "elem vertex id out of
     // range"; a flexcomp count of -1, "Count too small"); a skin's child
     // `<vertex>`, which nothing reads, is refused by MuJoCo's schema. A skin
-    // face below zero, which MuJoCo loads, is D-SKIN-FACE-NEGATIVE. A mesh face of -1 is refused when the
-    // mesh is built, as MuJoCo refuses it (measured: "in face 0, vertex index
-    // -1 does not exist").
+    // face below zero, which MuJoCo loads, is D-SKIN-FACE-NEGATIVE. A mesh
+    // face of -1 is refused when the mesh is built, as MuJoCo refuses it
+    // (measured: "in face 0, vertex index -1 does not exist").
     let flex = |dim: &str, element: &str| {
         format!(
             r#"<mujoco><worldbody><body name="a" pos="0 0 1"></body><body name="b" pos="0.05 0 1"></body><body name="c" pos="0.1 0 1"></body></worldbody><deformable><flex name="f" dim="{dim}" body="a b c" element="{element}"></flex></deformable></mujoco>"#

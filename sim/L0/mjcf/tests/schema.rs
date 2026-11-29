@@ -101,12 +101,10 @@ const CASES: &[(&str, &str, &str, Option<&str>)] = &[
         Some("XML syntax error: unexpected EOF in worldbody"),
     ),
     (
-        "an end tag closing another element, after a child written twice: the syntax first",
-        r"<mujoco><option><flag/><flag/></option><worldbody></mujoco>",
+        "an element left open at the end, after a child written twice: the syntax first",
+        r"<mujoco><option><flag/><flag/></option><worldbody>",
         "XML parse error 14:",
-        Some(
-            "XML syntax error: ill-formed document: expected `</worldbody>`, but `</mujoco>` was found",
-        ),
+        Some("XML syntax error: unexpected EOF in worldbody"),
     ),
     (
         "a flexcomp's elasticity bending_model (the extension is a flex's)",
@@ -177,7 +175,9 @@ fn an_unexpanded_include_is_refused() {
 
 /// This crate's extensions (`parser/schema`'s `EXTENSIONS`) take what it
 /// reads: a distance equality's name, a class's sensor `user`, and one
-/// `<sensor>` in a class, as MuJoCo takes one of a kind there.
+/// `<sensor>` in a class, a second named at the class as MuJoCo names a second
+/// of a class's elements (the class parser refuses one too, named at the
+/// second, `parser/defaults.rs`: hence the whole message).
 #[test]
 fn the_extensions_take_what_this_crate_reads() {
     let model = load_model(
@@ -195,8 +195,33 @@ fn the_extensions_take_what_this_crate_reads() {
     )
     .expect_err("refused")
     .to_string();
-    assert!(
-        err.starts_with("element <sensor> written more than once in <default>"),
-        "{err}"
+    assert_eq!(
+        err,
+        "element <sensor> written more than once in <default> (line 1: default)"
     );
+}
+
+/// The end with an element open, and an end tag closing another element, are
+/// named at the open element's line, as MuJoCo 3.5.0 names them ("Line
+/// number=3", the `<body>`, both measured).
+#[test]
+fn a_syntax_error_at_an_open_element_is_named_at_its_line() {
+    let body = "<mujoco>\n  <worldbody>\n    <body>\n      <geom size=\"0.1\"/>\n";
+    for xml in [body.to_owned(), format!("{body}  </worldbody>\n</mujoco>")] {
+        let err = load_model(&xml).expect_err("refused").to_string();
+        assert!(err.ends_with("(line 3: worldbody > body)"), "{err}");
+    }
+}
+
+/// What follows the root is not read, as MuJoCo reads the root alone: an
+/// `<include>` after it, or in a second root, is not refused (MuJoCo 3.5.0
+/// loads both, measured).
+#[test]
+fn an_include_after_the_root_is_not_looked_at() {
+    for xml in [
+        r#"<mujoco><worldbody/></mujoco><include file="nope.xml"/>"#,
+        r#"<mujoco><worldbody/></mujoco><mujoco><include file="nope.xml"/></mujoco>"#,
+    ] {
+        assert!(sim_mjcf::parse_mjcf_str(xml).is_ok(), "{xml}");
+    }
 }
