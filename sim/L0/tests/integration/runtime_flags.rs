@@ -1532,13 +1532,13 @@ fn ac8_warmstart_disable() {
 }
 
 // ============================================================================
-// AC12: `passive` attribute silently ignored
+// AC12: `passive` attribute refused
 // ============================================================================
 
+/// `<flag passive>`, which MuJoCo 3.5.0's schema refuses ("unrecognized
+/// attribute": its flags are `spring` and `damper`), is refused.
 #[test]
-fn ac12_passive_attribute_ignored() {
-    // MuJoCo has a `passive` flag attribute but CortenForge uses spring/damper
-    // as separate flags. The `passive` attribute should be silently ignored.
+fn ac12_passive_attribute_refused() {
     let mjcf = r#"
         <mujoco model="passive_attr">
             <option>
@@ -1550,19 +1550,10 @@ fn ac12_passive_attribute_ignored() {
         </mujoco>
     "#;
 
-    let model = load_model(mjcf).expect("load");
-
-    // No disable flags should be set from `passive` attribute
-    // (Spring and damper have their own flags)
-    assert_eq!(
-        model.disableflags & DISABLE_SPRING,
-        0,
-        "passive=disable should not set DISABLE_SPRING"
-    );
-    assert_eq!(
-        model.disableflags & DISABLE_DAMPER,
-        0,
-        "passive=disable should not set DISABLE_DAMPER"
+    let err = load_model(mjcf).expect_err("refused").to_string();
+    assert!(
+        err.starts_with("unrecognized attribute 'passive' on <flag>"),
+        "{err}"
     );
 }
 

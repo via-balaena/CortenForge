@@ -1,0 +1,1 @@
+<mujoco><worldbody><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"><elasticity bending_model="bridson"/></flexcomp></worldbody></mujoco>

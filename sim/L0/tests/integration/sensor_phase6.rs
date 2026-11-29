@@ -55,9 +55,9 @@ fn t02_parser_reftype_refname_separated() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos name="fp_both" site="s1" reftype="body" refname="b1"/>
-                <framepos name="fp_refname_only" site="s1" refname="b1"/>
-                <framepos name="fp_reftype_only" site="s1" reftype="body"/>
+                <framepos name="fp_both" objtype="site" objname="s1" reftype="body" refname="b1"/>
+                <framepos name="fp_refname_only" objtype="site" objname="s1" refname="b1"/>
+                <framepos name="fp_reftype_only" objtype="site" objname="s1" reftype="body"/>
             </sensor>
         </mujoco>
     "#;
@@ -80,11 +80,11 @@ fn t02_parser_reftype_refname_separated() {
 }
 
 // ============================================================================
-// T3: Parser geom= attribute → AC3
+// T3: An objname naming a geom, with no objtype → Geom → AC3
 // ============================================================================
 
 #[test]
-fn t03_parser_geom_attribute() {
+fn t03_an_objname_naming_a_geom_is_the_geom() {
     let mjcf = r#"
         <mujoco model="t03">
             <worldbody>
@@ -94,13 +94,15 @@ fn t03_parser_geom_attribute() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos name="fp" geom="g1"/>
+                <framepos name="fp" objname="g1"/>
             </sensor>
         </mujoco>
     "#;
 
-    let parsed = sim_mjcf::parse_mjcf_str(mjcf).expect("parse");
-    assert_eq!(parsed.sensors[0].objname, Some("g1".to_string()));
+    // MuJoCo 3.5.0 requires the objtype; this crate finds the object by its
+    // name (registry D-FRAME-SENSOR-OBJTYPE).
+    let model = load_model(mjcf).expect("load");
+    assert_eq!(model.sensor_objtype[0], MjObjectType::Geom);
 }
 
 // ============================================================================
@@ -270,7 +272,7 @@ fn t07_body_framequat_mulquat() {
 }
 
 // ============================================================================
-// T8: Default inference body= → XBody → AC8
+// T8: An objname naming a body, with no objtype → XBody → AC8
 // ============================================================================
 
 #[test]
@@ -284,13 +286,14 @@ fn t08_default_inference_body_is_xbody() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos body="b1"/>
+                <framepos objname="b1"/>
             </sensor>
         </mujoco>
     "#;
 
+    // MuJoCo 3.5.0 requires the objtype; this crate finds the object by its
+    // name, a body as its xbody (registry D-FRAME-SENSOR-OBJTYPE).
     let model = load_model(mjcf).expect("load");
-    // body= without objtype → XBody (MuJoCo: mjOBJ_XBODY)
     assert_eq!(model.sensor_objtype[0], MjObjectType::XBody);
 }
 
@@ -520,7 +523,7 @@ fn t12_geom_framelinacc_matches_site() {
             </worldbody>
             <sensor>
                 <framelinacc name="fla_geom" objtype="geom" objname="g1"/>
-                <framelinacc name="fla_site" site="s1"/>
+                <framelinacc name="fla_site" objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -651,11 +654,13 @@ fn t16_builder_regression_touch_as_site() {
 }
 
 // ============================================================================
-// T17: Negative case — objtype ignored for Touch → AC18
+// T17: Negative case — objtype refused on Touch → AC18
 // ============================================================================
 
+/// A touch sensor's `objtype`, which MuJoCo 3.5.0's schema refuses
+/// ("unrecognized attribute"), is refused.
 #[test]
-fn t17_objtype_ignored_for_touch() {
+fn t17_objtype_refused_for_touch() {
     let mjcf = r#"
         <mujoco model="t17">
             <worldbody>
@@ -671,9 +676,11 @@ fn t17_objtype_ignored_for_touch() {
         </mujoco>
     "#;
 
-    let model = load_model(mjcf).expect("load");
-    // Touch ignores objtype — always resolves as Site
-    assert_eq!(model.sensor_objtype[0], MjObjectType::Site);
+    let err = load_model(mjcf).expect_err("refused").to_string();
+    assert!(
+        err.starts_with("unrecognized attribute 'objtype' on <touch>"),
+        "{err}"
+    );
 }
 
 // ============================================================================
@@ -753,7 +760,7 @@ fn t19_geom_framelinvel_matches_site() {
             </worldbody>
             <sensor>
                 <framelinvel name="flv_geom" objtype="geom" objname="g1"/>
-                <framelinvel name="flv_site" site="s1"/>
+                <framelinvel name="flv_site" objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -803,7 +810,7 @@ fn t20_geom_frameangvel_matches_site() {
             </worldbody>
             <sensor>
                 <frameangvel name="fav_geom" objtype="geom" objname="g1"/>
-                <frameangvel name="fav_site" site="s1"/>
+                <frameangvel name="fav_site" objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -854,7 +861,7 @@ fn t21_builder_resolves_reftype_site() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="site" refname="s_ref"/>
+                <framepos objtype="site" objname="s1" reftype="site" refname="s_ref"/>
             </sensor>
         </mujoco>
     "#;
@@ -882,7 +889,7 @@ fn t22_builder_default_no_reftype() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1"/>
+                <framepos objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -909,8 +916,8 @@ fn t30_sensor_dim_adr_invariance() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="site" refname="s2"/>
-                <framepos site="s2"/>
+                <framepos objtype="site" objname="s1" reftype="site" refname="s2"/>
+                <framepos objtype="site" objname="s2"/>
             </sensor>
         </mujoco>
     "#;
@@ -938,7 +945,7 @@ fn t31_invalid_reftype_error() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="invalid" refname="s1"/>
+                <framepos objtype="site" objname="s1" reftype="invalid" refname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -970,7 +977,7 @@ fn t32_unknown_refname_error() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="body" refname="nonexistent"/>
+                <framepos objtype="site" objname="s1" reftype="body" refname="nonexistent"/>
             </sensor>
         </mujoco>
     "#;
@@ -999,7 +1006,7 @@ fn t33_reftype_without_refname() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="body"/>
+                <framepos objtype="site" objname="s1" reftype="body"/>
             </sensor>
         </mujoco>
     "#;
@@ -1040,10 +1047,10 @@ fn t34_all_reftype_strings() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="site" refname="s_ref"/>
-                <framepos site="s1" reftype="body" refname="b1"/>
-                <framepos site="s1" reftype="xbody" refname="b1"/>
-                <framepos site="s1" reftype="geom" refname="g1"/>
+                <framepos objtype="site" objname="s1" reftype="site" refname="s_ref"/>
+                <framepos objtype="site" objname="s1" reftype="body" refname="b1"/>
+                <framepos objtype="site" objname="s1" reftype="xbody" refname="b1"/>
+                <framepos objtype="site" objname="s1" reftype="geom" refname="g1"/>
             </sensor>
         </mujoco>
     "#;
@@ -1078,7 +1085,7 @@ fn t23_framepos_relative_to_rotated_body() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="sB" reftype="xbody" refname="A"/>
+                <framepos objtype="site" objname="sB" reftype="xbody" refname="A"/>
             </sensor>
         </mujoco>
     "#;
@@ -1210,7 +1217,7 @@ fn t26_framelinvel_with_coriolis() {
                 </body>
             </worldbody>
             <sensor>
-                <framelinvel site="sB" reftype="xbody" refname="A"/>
+                <framelinvel objtype="site" objname="sB" reftype="xbody" refname="A"/>
             </sensor>
         </mujoco>
     "#;
@@ -1293,7 +1300,7 @@ fn t28_no_reftype_regression() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1"/>
+                <framepos objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -1331,8 +1338,8 @@ fn t35_world_body_as_reference() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="xbody" refname="world"/>
-                <framepos site="s1"/>
+                <framepos objtype="site" objname="s1" reftype="xbody" refname="world"/>
+                <framepos objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
@@ -1372,7 +1379,7 @@ fn t36_same_body_reference() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s_obj" reftype="site" refname="s_ref"/>
+                <framepos objtype="site" objname="s_obj" reftype="site" refname="s_ref"/>
             </sensor>
         </mujoco>
     "#;
@@ -1389,11 +1396,13 @@ fn t36_same_body_reference() {
 }
 
 // ============================================================================
-// T29: FrameLinAcc/FrameAngAcc unaffected by reftype → AC9
+// T29: FrameLinAcc/FrameAngAcc refuse a reftype → AC9
 // ============================================================================
 
+/// A `reftype` on a `<framelinacc>` or `<frameangacc>`, which MuJoCo 3.5.0's
+/// schema refuses ("unrecognized attribute"), is refused.
 #[test]
-fn t29_acc_unaffected_by_reftype() {
+fn t29_acc_refuses_a_reftype() {
     let mjcf = r#"
         <mujoco model="t29">
             <option gravity="0 0 -10"/>
@@ -1409,43 +1418,28 @@ fn t29_acc_unaffected_by_reftype() {
                 </body>
             </worldbody>
             <sensor>
-                <framelinacc site="s1" reftype="xbody" refname="b_ref"/>
-                <framelinacc site="s1"/>
-                <frameangacc site="s1" reftype="xbody" refname="b_ref"/>
-                <frameangacc site="s1"/>
+                <framelinacc objtype="site" objname="s1" reftype="xbody" refname="b_ref"/>
+                <framelinacc objtype="site" objname="s1"/>
+                <frameangacc objtype="site" objname="s1" reftype="xbody" refname="b_ref"/>
+                <frameangacc objtype="site" objname="s1"/>
             </sensor>
         </mujoco>
     "#;
 
-    let model = load_model(mjcf).expect("load");
-    let mut data = model.make_data();
-
-    let j1 = *model.jnt_name_to_id.get("j1").unwrap();
-    data.qvel[model.jnt_dof_adr[j1]] = 3.0;
-
-    data.forward(&model).expect("forward");
-
-    // FrameLinAcc with and without reftype should be identical (acc ignores reftype)
-    let adr_acc_ref = model.sensor_adr[0];
-    let adr_acc_none = model.sensor_adr[1];
-    for i in 0..3 {
-        assert_relative_eq!(
-            data.sensordata[adr_acc_ref + i],
-            data.sensordata[adr_acc_none + i],
-            epsilon = 1e-10,
-        );
-    }
-
-    // FrameAngAcc with and without reftype should be identical
-    let adr_angacc_ref = model.sensor_adr[2];
-    let adr_angacc_none = model.sensor_adr[3];
-    for i in 0..3 {
-        assert_relative_eq!(
-            data.sensordata[adr_angacc_ref + i],
-            data.sensordata[adr_angacc_none + i],
-            epsilon = 1e-10,
-        );
-    }
+    let err = load_model(mjcf).expect_err("refused").to_string();
+    assert!(
+        err.starts_with("unrecognized attribute 'reftype' on <framelinacc>"),
+        "{err}"
+    );
+    let angacc = mjcf.replace(
+        r#"<framelinacc objtype="site" objname="s1" reftype="xbody" refname="b_ref"/>"#,
+        "",
+    );
+    let err = load_model(&angacc).expect_err("refused").to_string();
+    assert!(
+        err.starts_with("unrecognized attribute 'reftype' on <frameangacc>"),
+        "{err}"
+    );
 }
 
 // ============================================================================
@@ -1472,7 +1466,7 @@ fn t37_framepos_relative_to_another_free_body() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="s1" reftype="xbody" refname="b_ref"/>
+                <framepos objtype="site" objname="s1" reftype="xbody" refname="b_ref"/>
             </sensor>
         </mujoco>
     "#;
@@ -1512,8 +1506,8 @@ fn t38_framepos_body_vs_xbody() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos site="sObj" reftype="body" refname="bRef"/>
-                <framepos site="sObj" reftype="xbody" refname="bRef"/>
+                <framepos objtype="site" objname="sObj" reftype="body" refname="bRef"/>
+                <framepos objtype="site" objname="sObj" reftype="xbody" refname="bRef"/>
             </sensor>
         </mujoco>
     "#;

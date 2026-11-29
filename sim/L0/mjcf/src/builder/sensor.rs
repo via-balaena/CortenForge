@@ -279,7 +279,8 @@ impl ModelBuilder {
     /// Returns (MjObjectType, objid) for a given sensor type and MJCF objname.
     ///
     /// `objtype_str` is the explicit `objtype` attribute from MJCF. Frame and
-    /// user sensors honor it; all other sensor types ignore it.
+    /// user sensors honor it; any other kind ignores it (a document cannot
+    /// give one: the schema check refuses it).
     fn resolve_sensor_object(
         &self,
         sensor_type: MjSensorType,
@@ -347,7 +348,6 @@ impl ModelBuilder {
             }
 
             // Touch: always site-based (MuJoCo: sensor_objtype = mjOBJ_SITE).
-            // objtype attribute is silently ignored for non-frame sensors.
             MjSensorType::Touch => {
                 let site_id = *self
                     .site_name_to_id
@@ -462,15 +462,14 @@ impl ModelBuilder {
         }
     }
 
-    /// Resolve a frame sensor object by name lookup heuristic.
-    ///
-    /// Priority: site → body (as XBody) → geom.
-    /// MuJoCo inference: `body=` → `mjOBJ_XBODY` (joint frame, NOT inertial frame).
+    /// A frame sensor's object found by its `objname` alone, as this crate
+    /// reads a frame sensor written with no `objtype` (registry
+    /// D-FRAME-SENSOR-OBJTYPE; MuJoCo 3.5.0 requires one): a site of the name,
+    /// then a body (its xbody, the body's frame), then a geom.
     fn resolve_frame_sensor_by_name(&self, name: &str) -> Result<(MjObjectType, usize)> {
         if let Some(&id) = self.site_name_to_id.get(name) {
             Ok((MjObjectType::Site, id))
         } else if let Some(&id) = self.body_name_to_id.get(name) {
-            // body= without objtype → XBody (MuJoCo: mjOBJ_XBODY)
             Ok((MjObjectType::XBody, id))
         } else if let Some(&id) = self.geom_name_to_id.get(name) {
             Ok((MjObjectType::Geom, id))

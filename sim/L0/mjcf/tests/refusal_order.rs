@@ -100,14 +100,11 @@
 //! crate names the flexcomp's, as it names a composite's; and a parse fault
 //! or an unknown class written after the flexcomp before Make's checks, as
 //! before: `FLEXCOMP_COSTS` (ledger L353).
-//! RL-8c's refusals of what MuJoCo 3.5.0's schema refuses (a `<flexcomp>` in
-//! `<deformable>`; on a `<flex>` the first written of the attributes this
-//! crate once read for its own flexcomp) are made where the reader meets
-//! them, so before every check made after parsing, as MuJoCo's schema walk
-//! makes them before any value is read; a fault the parser meets written
-//! before them is named first here: `SCHEMA_COSTS` (ledger L353); and
-//! `REFUSAL_FIRST_COSTS` pins each kind measured where MuJoCo names the other
-//! fault and this crate the refusal (ledgers L315, L353).
+//! A document's XML syntax is checked before its schema, and what MuJoCo
+//! 3.5.0's schema refuses is refused before the parser reads the document, as
+//! MuJoCo checks both before it reads a value (RL-12a); `REFUSAL_FIRST_COSTS`
+//! pins the one kind measured where MuJoCo names another fault: an extension
+//! this crate reads (ledgers L315, L353).
 //! RL-9b's refusal of `shellinertia` on a mesh or SDF geom runs with RL-6d's
 //! checks of a geom, after its condim and plane checks and before its
 //! negative mass, as MuJoCo orders it; a fault this crate meets as it reads
@@ -174,7 +171,12 @@
 //! after it) set a `<flexcomp>` in `<deformable>` or a `<flex>`'s refused
 //! attribute beside another fault: four in `TWO_FAULTS`, six in
 //! `SCHEMA_COSTS`; its review's (measured 2026-11-09) set one beside a fault
-//! MuJoCo names first: nine in `REFUSAL_FIRST_COSTS`.
+//! MuJoCo names first: nine in `REFUSAL_FIRST_COSTS`. RL-12a checks MuJoCo's
+//! schema before the parser reads the document, and its syntax before that,
+//! so the six and eight of the nine left for `TWO_FAULTS`, each named as
+//! MuJoCo names it, and `SCHEMA_COSTS` went; so did ten of `EQUALITY_COSTS`'
+//! seventeen, an attribute MuJoCo's schema refuses beside another fault
+//! (measured 2026-11-28).
 //! RL-9a's (measured 2026-11-09, its two-fault set of 95 documents: seven
 //! faults of a body's inertia and eleven others, each alone, and the 77
 //! pairs) set an `<inertial>`'s orientation alternative or a body's
@@ -2516,6 +2518,150 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "required attribute missing: 'joint'",
         "required attribute missing: 'objname' on <sensor> (sensor #0)",
     ),
+    (
+        "a parse fault before a deformable flexcomp",
+        r#"<mujoco><option timestep="abc"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized element",
+        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
+    ),
+    (
+        "a keyword before a deformable flexcomp",
+        r#"<mujoco><option integrator="sausage"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized element",
+        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
+    ),
+    (
+        "a frame's two orientations before a deformable flexcomp",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><frame euler="0 0 1" axisangle="0 0 1 1"><geom size="0.1"/></frame></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized element",
+        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
+    ),
+    (
+        "a parse fault before a flex's density",
+        r#"<mujoco><option timestep="abc"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'density'",
+        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
+    ),
+    (
+        "a keyword before a flex's density",
+        r#"<mujoco><option integrator="sausage"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'density'",
+        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
+    ),
+    (
+        "a frame's two orientations before a flex's density",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><frame euler="0 0 1" axisangle="0 0 1 1"><geom size="0.1"/></frame></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'density'",
+        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
+    ),
+    (
+        "an unknown element before a deformable flexcomp",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><blob/></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized element; Element 'blob', line 1",
+        "unrecognized element <blob> in <worldbody> (line 1: worldbody > blob)",
+    ),
+    (
+        "an unknown attribute on another element before a deformable flexcomp",
+        r#"<mujoco><option blob="1"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'blob'; Element 'option', line 1",
+        "unrecognized attribute 'blob' on <option> (line 1: option)",
+    ),
+    (
+        "an unknown attribute on the deformable holding a flexcomp",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable blob="1"><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'blob'; Element 'deformable', line 1",
+        "unrecognized attribute 'blob' on <deformable> (line 1: deformable)",
+    ),
+    (
+        "a repeated unique child of a flex before a deformable flexcomp",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1"><contact/><contact/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+        "Schema violation: unique element 'contact' found 2 times; Element 'flex', line 1",
+        "element <contact> written more than once in <flex> (line 1: deformable > flex 'f')",
+    ),
+    (
+        "an unknown element before a flex's density",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><blob/></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized element; Element 'blob', line 1",
+        "unrecognized element <blob> in <worldbody> (line 1: worldbody > blob)",
+    ),
+    (
+        "an unknown attribute of the same flex written before its density",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" blob="1" density="10"/></deformable></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'blob'; Element 'flex', line 1",
+        "unrecognized attribute 'blob' on <flex> (line 1: deformable > flex 'f')",
+    ),
+    (
+        "a connect's unknown attribute written before its relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" foo="1" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'foo'",
+        "unrecognized attribute 'foo' on <connect> (line 1: equality > connect)",
+    ),
+    (
+        "a connect's mixed form before a weld's polycoef",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" site2="s"/><weld body1="a" polycoef="0 1"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'polycoef'",
+        "unrecognized attribute 'polycoef' on <weld> (line 1: equality > weld)",
+    ),
+    (
+        "a geom's bad mass before a connect's relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="x"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'relpose'",
+        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
+    ),
+    (
+        "a geom's unknown attribute before a connect's relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1" foo="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'foo'",
+        "unrecognized attribute 'foo' on <geom> (line 1: worldbody > body 'a' > geom 'g')",
+    ),
+    (
+        "a motor's kp before a connect's relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'kp'",
+        "unrecognized attribute 'kp' on <motor> (line 1: actuator > motor)",
+    ),
+    (
+        "a default class's motor kp before a connect's relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><default><motor kp="1"/></default><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'kp'",
+        "unrecognized attribute 'kp' on <motor> (line 1: default > motor)",
+    ),
+    (
+        "a general actuator's kp before a connect's relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><general joint="h" kp="1"/></actuator><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'kp'",
+        "unrecognized attribute 'kp' on <general> (line 1: actuator > general)",
+    ),
+    (
+        "a position actuator's area before a connect's relpose",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><position joint="h" area="1"/></actuator><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'area'",
+        "unrecognized attribute 'area' on <position> (line 1: actuator > position)",
+    ),
+    (
+        "a motor's kp before a weld's polycoef",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><weld body1="a" polycoef="1"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'kp'",
+        "unrecognized attribute 'kp' on <motor> (line 1: actuator > motor)",
+    ),
+    (
+        "a motor's kp before a joint equality's torquescale",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><joint joint1="h" torquescale="1"/></equality></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'kp'",
+        "unrecognized attribute 'kp' on <motor> (line 1: actuator > motor)",
+    ),
+    (
+        "an end tag closing another element, after a deformable flexcomp",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable><worldbody></mujoco>"#,
+        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
+        "XML syntax error: ill-formed document: expected `</worldbody>`, but `</mujoco>` was found (line 1: worldbody)",
+    ),
+    (
+        "an end tag closing another element, after a flex's density",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable><worldbody></mujoco>"#,
+        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
+        "XML syntax error: ill-formed document: expected `</worldbody>`, but `</mujoco>` was found (line 1: worldbody)",
+    ),
 ];
 
 #[test]
@@ -3265,128 +3411,17 @@ fn a_flexcomp_fault_beside_another_is_named_as_ledgered() {
     assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
 
-/// Two faults, one refused as MuJoCo 3.5.0's schema refuses it (a `<flexcomp>`
-/// in `<deformable>`, or on a `<flex>` an attribute this crate once read for
-/// its own flexcomp), where this crate names a fault its parser meets written
-/// before it, and MuJoCo's schema, walking the whole document before any
-/// value is read, names the refused element or attribute: ledger L353 holds
-/// each. `(what, document, MuJoCo's reason, this crate's error)`, measured
-/// 2026-11-08 (RL-8c's two-fault set). Each of the other four attributes
-/// stands as `density` does.
-const SCHEMA_COSTS: &[(&str, &str, &str, &str)] = &[
-    (
-        "a parse fault before a deformable flexcomp",
-        r#"<mujoco><option timestep="abc"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized element",
-        "bad number \"abc\" in attribute 'timestep' on <option> (line 1: option)",
-    ),
-    (
-        "a keyword before a deformable flexcomp",
-        r#"<mujoco><option integrator="sausage"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized element",
-        "invalid keyword \"sausage\" in attribute 'integrator' on <option> (line 1: option)",
-    ),
-    (
-        "a frame's two orientations before a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><frame euler="0 0 1" axisangle="0 0 1 1"><geom size="0.1"/></frame></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized element",
-        "<frame> may set only one of: axisangle, euler (line 1: worldbody > frame)",
-    ),
-    (
-        "a parse fault before a flex's density",
-        r#"<mujoco><option timestep="abc"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'density'",
-        "bad number \"abc\" in attribute 'timestep' on <option> (line 1: option)",
-    ),
-    (
-        "a keyword before a flex's density",
-        r#"<mujoco><option integrator="sausage"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'density'",
-        "invalid keyword \"sausage\" in attribute 'integrator' on <option> (line 1: option)",
-    ),
-    (
-        "a frame's two orientations before a flex's density",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><frame euler="0 0 1" axisangle="0 0 1 1"><geom size="0.1"/></frame></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'density'",
-        "<frame> may set only one of: axisangle, euler (line 1: worldbody > frame)",
-    ),
-];
-
-#[test]
-fn a_schema_fault_beside_another_is_named_as_ledgered() {
-    let mut moved = Vec::new();
-    for &(what, xml, _mujoco, ours) in SCHEMA_COSTS {
-        match load_model(xml) {
-            Err(e) if e.to_string() == ours => {}
-            Err(e) => moved.push(format!("{what}: {e}")),
-            Ok(_) => moved.push(format!("{what}: loads")),
-        }
-    }
-    assert!(moved.is_empty(), "{}", moved.join("\n"));
-}
-
-/// Two faults, one refused as MuJoCo 3.5.0's schema refuses it (as in
-/// `SCHEMA_COSTS`), where MuJoCo names the other and this crate the refused
-/// element or attribute, one row per kind (ledgers L315, L353).
-/// `(what, document, MuJoCo's reason, this crate's error)`, measured
-/// 2026-11-09 (RL-8c's review). Each of the other four attributes stands as
-/// `density` does.
-const REFUSAL_FIRST_COSTS: &[(&str, &str, &str, &str)] = &[
-    (
-        "an unknown element before a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><blob/></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized element; Element 'blob', line 1",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-    (
-        "an unknown attribute on another element before a deformable flexcomp",
-        r#"<mujoco><option blob="1"/><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'blob'; Element 'option', line 1",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-    (
-        "an unknown attribute on the deformable holding a flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable blob="1"><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'blob'; Element 'deformable', line 1",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-    (
-        "a repeated unique child of a flex before a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1"><contact/><contact/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unique element 'contact' found 2 times; Element 'flex', line 1",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-    (
-        "an end tag closing another element, after a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable><worldbody></mujoco>"#,
-        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-    (
-        "an unknown element before a flex's density",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><blob/></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized element; Element 'blob', line 1",
-        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
-    ),
-    (
-        "an unknown attribute of the same flex written before its density",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" blob="1" density="10"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'blob'; Element 'flex', line 1",
-        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
-    ),
-    (
-        "an end tag closing another element, after a flex's density",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable><worldbody></mujoco>"#,
-        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
-        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
-    ),
-    (
-        "an extension attribute this crate reads, before a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="c" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="a b c" element="0 1 2"><elasticity elastic2d="bend" young="1e5" thickness="0.001" bending_model="bridson"/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'bending_model'; Element 'elasticity', line 1",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-];
+/// Two faults, one refused as MuJoCo 3.5.0's schema refuses it, where MuJoCo
+/// names the other and this crate the refused element (ledgers L315, L353):
+/// an extension this crate reads before a refused element. `(what, document,
+/// MuJoCo's reason, this crate's error)`, measured 2026-11-09 (RL-8c's
+/// review).
+const REFUSAL_FIRST_COSTS: &[(&str, &str, &str, &str)] = &[(
+    "an extension attribute this crate reads, before a deformable flexcomp",
+    r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="c" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="a b c" element="0 1 2"><elasticity elastic2d="bend" young="1e5" thickness="0.001" bending_model="bridson"/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+    "Schema violation: unrecognized attribute: 'bending_model'; Element 'elasticity', line 1",
+    "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
+)];
 
 #[test]
 fn a_fault_named_first_by_mujoco_beside_a_refusal_is_named_as_ledgered() {
@@ -3961,15 +3996,11 @@ fn a_fromto_beside_a_missing_mesh_is_named_as_ledgered() {
 /// Two faults, one an equality's refusal Rigid-loading PR RL-10d made, where
 /// this crate names the other fault than MuJoCo 3.5.0 (ledger L353): the
 /// scalar-joint refusal, made in the builder's late block by its rule since
-/// RL-6a, after the build's check of an element MuJoCo checks after it; an
-/// equality's attribute that another element of `<equality>` takes, refused
-/// where the parser reads it, before a fault this crate finds when it builds
-/// an element written earlier (an actuator kind's attribute, which MuJoCo's
-/// schema, walking the document in order, names first), or after a fault the
-/// parser meets earlier where MuJoCo's schema names the later schema fault;
-/// and a weld's form, checked where the parser reads it, before its class is
-/// looked up. `(what, document, MuJoCo's reason, this crate's error)`,
-/// measured 2026-11-26 (RL-10d's fix-diff pass).
+/// RL-6a, after the build's check of an element MuJoCo checks after it; and a
+/// weld's form, checked where the parser reads it, before its class is looked
+/// up. `(what, document, MuJoCo's reason, this crate's error)`, measured
+/// 2026-11-26 (RL-10d's fix-diff pass); its rows of an attribute MuJoCo's
+/// schema refuses left for `TWO_FAULTS` when RL-12a checked the schema first.
 const EQUALITY_COSTS: &[(&str, &str, &str, &str)] = &[
     (
         "a ball joint's coupling before a joint equality naming an unknown joint",
@@ -4006,66 +4037,6 @@ const EQUALITY_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="m"><option timestep="0.002"/><size nuser_tendon="1"/><worldbody><body name="a" pos="0 0 1"><joint name="j1" type="ball"/><geom name="ga" type="capsule" fromto="0 0 0 0.3 0 0" size="0.02"/><site name="s1" pos="0.1 0 0"/></body><body name="b" pos="0.6 0 1"><joint name="j2" type="hinge" axis="0 1 0"/><geom name="gb" type="capsule" fromto="0 0 0 0.3 0.05 0" size="0.02"/><site name="s2" pos="0.1 0 0"/></body></worldbody><equality><joint joint1="j1" joint2="j2"/></equality><tendon><spatial user="1 2"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
         "only HINGE and SLIDE joint allowed in constraint",
         "invalid user on <tendon>: user data exceeds nuser_tendon=1",
-    ),
-    (
-        "a connect's unknown attribute written before its relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" foo="1" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'foo'",
-        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
-    ),
-    (
-        "a connect's mixed form before a weld's polycoef",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" site2="s"/><weld body1="a" polycoef="0 1"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'polycoef'",
-        "invalid site2 on <connect>: body and site semantics cannot be mixed (line 1: equality > connect)",
-    ),
-    (
-        "a geom's bad mass before a connect's relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="x"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'relpose'",
-        "bad number \"x\" in attribute 'mass' on <geom> (line 1: worldbody > body 'a' > geom 'g')",
-    ),
-    (
-        "a geom's unknown attribute before a connect's relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1" foo="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'foo'",
-        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
-    ),
-    (
-        "a motor's kp before a connect's relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'kp'",
-        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
-    ),
-    (
-        "a default class's motor kp before a connect's relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><default><motor kp="1"/></default><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'kp'",
-        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
-    ),
-    (
-        "a general actuator's kp before a connect's relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><general joint="h" kp="1"/></actuator><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'kp'",
-        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
-    ),
-    (
-        "a position actuator's area before a connect's relpose",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><position joint="h" area="1"/></actuator><equality><connect body1="a" anchor="0 0 0" relpose="0 0 0 1 0 0 0"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'area'",
-        "unrecognized attribute 'relpose' on <connect> (line 1: equality > connect)",
-    ),
-    (
-        "a motor's kp before a weld's polycoef",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><weld body1="a" polycoef="1"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'kp'",
-        "unrecognized attribute 'polycoef' on <weld> (line 1: equality > weld)",
-    ),
-    (
-        "a motor's kp before a joint equality's torquescale",
-        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><joint joint1="h" torquescale="1"/></equality></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'kp'",
-        "unrecognized attribute 'torquescale' on <joint> (line 1: equality > joint)",
     ),
     (
         "a weld's unknown class beside its mixed form",

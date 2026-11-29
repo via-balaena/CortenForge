@@ -699,9 +699,7 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 /// if `<include` is detected in the XML.
 pub fn load_model(xml: &str) -> Result<Model> {
     if xml.contains("<include") {
-        return Err(MjcfError::include(
-            "<include> elements require file-based loading; use load_model_from_file() instead",
-        ));
+        return Err(MjcfError::unexpanded_include());
     }
     crate::stack::on_large_stack(|| {
         let mjcf = crate::parser::parse_mjcf_unwrapped(xml)?;
@@ -1549,8 +1547,9 @@ mod tests {
         assert!(result.is_err(), "string API should reject includes");
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("include"),
-            "error should mention include: {err}"
+            err.to_string()
+                .starts_with("include error: <include> elements require file-based loading"),
+            "{err}"
         );
     }
 

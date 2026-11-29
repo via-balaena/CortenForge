@@ -352,11 +352,12 @@ fn t13_ellipsoid_solid_volume_fix() {
 }
 
 // ============================================================================
-// T14: exactmeshinertia deprecation → AC14
+// T14: exactmeshinertia refused → AC14
 // ============================================================================
 
+/// `exactmeshinertia`, which MuJoCo 3.5.0's schema refuses, is refused.
 #[test]
-fn t14_exactmeshinertia_deprecation() {
+fn t14_exactmeshinertia_is_refused() {
     let mjcf = format!(
         r#"<mujoco>
   <compiler exactmeshinertia="true"/>
@@ -366,8 +367,11 @@ fn t14_exactmeshinertia_deprecation() {
   </body></worldbody>
 </mujoco>"#
     );
-    // Should parse without error (warning emitted)
-    assert!(load_model(&mjcf).is_ok());
+    let err = load_model(&mjcf).expect_err("refused").to_string();
+    assert!(
+        err.starts_with("unrecognized attribute 'exactmeshinertia' on <compiler>"),
+        "{err}"
+    );
 }
 
 // ============================================================================

@@ -236,7 +236,7 @@ fn test_parse_vector3() {
 // ========================================================================
 
 #[test]
-fn test_parse_option_all_attributes() {
+fn test_parse_option_attributes() {
     let xml = r#"
             <mujoco model="test">
                 <option
@@ -258,8 +258,6 @@ fn test_parse_option_all_attributes() {
                     magnetic="0.1 0.2 0.3"
                     density="1.2"
                     viscosity="0.01"
-                    nconmax="500"
-                    njmax="1000"
                     o_margin="0.002"
                 />
                 <worldbody/>
@@ -295,10 +293,6 @@ fn test_parse_option_all_attributes() {
     assert_relative_eq!(opt.magnetic.x, 0.1, epsilon = 1e-10);
     assert_relative_eq!(opt.density, 1.2, epsilon = 1e-10);
     assert_relative_eq!(opt.viscosity, 0.01, epsilon = 1e-10);
-
-    // Constraint limits
-    assert_eq!(opt.nconmax, 500);
-    assert_eq!(opt.njmax, 1000);
 
     // Overrides
     assert_relative_eq!(opt.o_margin, 0.002, epsilon = 1e-10);
@@ -2411,9 +2405,10 @@ fn t4_plugin_sub_element_on_body() {
     assert!(pref.config.is_empty());
 }
 
-// T4 variant: Plugin sub-element on actuator
+// T4 variant: Plugin sub-element on actuator, which MuJoCo 3.5.0's schema
+// refuses (an actuator plugin is `<actuator><plugin>`)
 #[test]
-fn t4_plugin_sub_element_on_actuator() {
+fn t4_plugin_sub_element_on_actuator_is_refused() {
     let xml = r#"
             <mujoco model="actuator_plugin_test">
                 <worldbody>
@@ -2429,16 +2424,17 @@ fn t4_plugin_sub_element_on_actuator() {
                 </actuator>
             </mujoco>
         "#;
-    let model = parse_mjcf_str(xml).expect("should parse actuator plugin");
-    assert_eq!(model.actuators.len(), 1);
-    assert!(model.actuators[0].plugin.is_some());
-    let pref = model.actuators[0].plugin.as_ref().unwrap();
-    assert_eq!(pref.plugin, "test.actuator");
+    let err = parse_mjcf_str(xml).expect_err("refused");
+    assert!(
+        matches!(&err, MjcfError::UnknownElement { element, parent, .. } if element == "plugin" && parent == "general"),
+        "{err}"
+    );
 }
 
-// T4 variant: Plugin sub-element on sensor
+// T4 variant: Plugin sub-element on sensor, which MuJoCo 3.5.0's schema
+// refuses (a sensor plugin is `<sensor><plugin>`)
 #[test]
-fn t4_plugin_sub_element_on_sensor() {
+fn t4_plugin_sub_element_on_sensor_is_refused() {
     let xml = r#"
             <mujoco model="sensor_plugin_test">
                 <worldbody>
@@ -2454,11 +2450,11 @@ fn t4_plugin_sub_element_on_sensor() {
                 </sensor>
             </mujoco>
         "#;
-    let model = parse_mjcf_str(xml).expect("should parse sensor plugin");
-    assert_eq!(model.sensors.len(), 1);
-    assert!(model.sensors[0].plugin.is_some());
-    let pref = model.sensors[0].plugin.as_ref().unwrap();
-    assert_eq!(pref.plugin, "test.sensor");
+    let err = parse_mjcf_str(xml).expect_err("refused");
+    assert!(
+        matches!(&err, MjcfError::UnknownElement { element, parent, .. } if element == "plugin" && parent == "user"),
+        "{err}"
+    );
 }
 
 // T2 variant: Plugin ref with instance attribute

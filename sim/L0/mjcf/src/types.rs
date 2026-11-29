@@ -486,7 +486,8 @@ pub struct MjcfCompiler {
     pub usethread: bool,
     /// Use exact mesh inertia computation (signed tetrahedron decomposition).
     /// When false, same exact algorithm is used (CortenForge always uses exact).
-    /// Parsed for MJCF round-trip fidelity.
+    /// A document cannot set it: the schema check refuses the attribute
+    /// (`parser/schema`, ledger L489).
     pub exactmeshinertia: bool,
 }
 
@@ -3576,9 +3577,8 @@ pub struct MjcfTendon {
     /// Damping coefficient.
     pub damping: Option<f64>,
     /// Armature, an inertia along the tendon (MuJoCo's `tendon_armature`; 0
-    /// unwritten). Read on the element only: a class's `armature` is dropped
-    /// here, where MuJoCo's `<default>` schema has none and refuses the
-    /// document.
+    /// unwritten). Read on the element only: MuJoCo's `<default>` schema has
+    /// none, and the schema check refuses a class's.
     pub armature: Option<f64>,
     /// Friction loss.
     pub frictionloss: Option<f64>,

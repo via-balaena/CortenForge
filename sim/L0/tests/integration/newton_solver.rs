@@ -746,7 +746,7 @@ fn build_multi_sphere_mjcf(n_bodies: usize) -> String {
     let mut mjcf = String::from(
         r#"<mujoco model="multi_sphere">
             <option gravity="0 0 -9.81" solver="Newton" cone="elliptic"
-                    solver_iterations="100" tolerance="1e-8"/>
+                    tolerance="1e-8"/>
             <worldbody>
                 <geom type="plane" size="50 50 0.1"/>"#,
     );
@@ -901,7 +901,7 @@ fn build_coupled_chain_mjcf(n_bodies: usize) -> String {
     let mut mjcf = String::from(
         r#"<mujoco model="coupled_chain">
             <option gravity="0 0 -9.81" solver="Newton" cone="elliptic"
-                    solver_iterations="100" tolerance="1e-8"/>
+                    tolerance="1e-8"/>
             <worldbody>
                 <geom type="plane" size="50 50 0.1"/>"#,
     );

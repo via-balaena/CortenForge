@@ -57,7 +57,7 @@ const MJCF: &str = r#"
 
   <worldbody>
     <body name="link" pos="0 0 0">
-      <freejoint damping="0.01"/>
+      <freejoint/>
       <geom name="rod" type="capsule" fromto="0 0 0 0 0 -0.5" size="0.03" mass="1"/>
       <geom name="ball" type="sphere" pos="0 0 -0.5" size="0.06" mass="0.5"/>
     </body>

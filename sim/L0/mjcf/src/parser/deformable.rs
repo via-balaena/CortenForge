@@ -19,11 +19,9 @@ use super::attrs::{Attrs, skip_element};
 // ============================================================================
 
 /// Parse deformable section (contains skin and flex elements; `empty`: it
-/// closed itself, so it has none). A `<flexcomp>` in it is refused, as MuJoCo
-/// 3.5.0's schema refuses it ('unrecognized element'), where the reader meets
-/// it. MuJoCo's order beside another fault differs both ways, one kind per
-/// row of `refusal_order.rs`'s `SCHEMA_COSTS` and `REFUSAL_FIRST_COSTS`
-/// (ledgers L315, L353).
+/// closed itself, so it has none). A `<flexcomp>` in it is refused by MuJoCo
+/// 3.5.0's schema before the parser reads the document (`parser/schema`,
+/// 'unrecognized element'), and here too.
 pub(super) fn parse_deformable<R: BufRead>(
     reader: &mut Reader<R>,
     empty: bool,
@@ -68,10 +66,8 @@ pub(super) fn parse_deformable<R: BufRead>(
 /// once read for its own flexcomp (`mass`, `density`, `inertiabox`, `scale`,
 /// `quat`, `file`: the first written, before any of this `<flex>`'s values is
 /// read, as MuJoCo's schema names it; other faults beside it:
-/// [`parse_deformable`]), before a missing `body` or `element`, as here; a bad
-/// attribute value read here before a refused child is refused first here,
-/// the child first by MuJoCo's schema (Rigid-loading L47). `empty`: it closed
-/// itself, so it has no children.
+/// [`parse_deformable`]), before a missing `body` or `element`, as here.
+/// `empty`: it closed itself, so it has no children.
 pub(super) fn parse_flex<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
@@ -271,8 +267,7 @@ pub(super) fn parse_flex_elasticity_attrs(e: &BytesStart, flex: &mut MjcfFlex) -
         flex.elastic2d = elastic2d;
     }
     // §42B S4: bending_model, an extension attribute, written only beside
-    // `elastic2d` bend or both. MuJoCo's schema refuses a second
-    // `<elasticity>`; this parser does not (ledger L315).
+    // `elastic2d` bend or both.
     if let Some(model) = a.keyword("bending_model", keywords::bending_model)? {
         if !flex.elastic2d.bends() {
             return Err(MjcfError::invalid_value(

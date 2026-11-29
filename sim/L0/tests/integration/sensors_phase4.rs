@@ -218,7 +218,7 @@ fn d04_framelinacc_includes_gravity() {
         </body>
       </worldbody>
       <sensor>
-        <framelinacc site="s1"/>
+        <framelinacc objtype="site" objname="s1"/>
       </sensor>
     </mujoco>"#;
 
@@ -252,7 +252,7 @@ fn d05_frameangacc_hinge() {
         </body>
       </worldbody>
       <sensor>
-        <frameangacc site="s1"/>
+        <frameangacc objtype="site" objname="s1"/>
       </sensor>
     </mujoco>"#;
 
@@ -512,8 +512,8 @@ fn d09_acc_sensor_world_body_finite() {
         </body>
       </worldbody>
       <sensor>
-        <framelinacc site="world_site"/>
-        <frameangacc site="world_site"/>
+        <framelinacc objtype="site" objname="world_site"/>
+        <frameangacc objtype="site" objname="world_site"/>
       </sensor>
     </mujoco>"#;
 
@@ -856,7 +856,7 @@ fn a04_framelinvel_site_offset() {
         </body>
       </worldbody>
       <sensor>
-        <framelinvel site="off_site"/>
+        <framelinvel objtype="site" objname="off_site"/>
       </sensor>
     </mujoco>"#;
 
@@ -892,7 +892,7 @@ fn a05_framelinvel_body_origin() {
         </body>
       </worldbody>
       <sensor>
-        <framelinvel site="origin"/>
+        <framelinvel objtype="site" objname="origin"/>
       </sensor>
     </mujoco>"#;
 
@@ -929,7 +929,7 @@ fn a06_kinetic_energy_consistency() {
         </body>
       </worldbody>
       <sensor>
-        <framelinvel site="s1"/>
+        <framelinvel objtype="site" objname="s1"/>
       </sensor>
     </mujoco>"#;
 
@@ -972,8 +972,8 @@ fn a07_vel_sensor_world_body_zero() {
       </worldbody>
       <sensor>
         <velocimeter site="world_site"/>
-        <framelinvel site="world_site"/>
-        <frameangvel site="world_site"/>
+        <framelinvel objtype="site" objname="world_site"/>
+        <frameangvel objtype="site" objname="world_site"/>
       </sensor>
     </mujoco>"#;
 
@@ -1011,7 +1011,7 @@ fn a08_vel_sensor_zero_mass_no_nan() {
       </worldbody>
       <sensor>
         <velocimeter site="s1"/>
-        <framelinvel site="s1"/>
+        <framelinvel objtype="site" objname="s1"/>
       </sensor>
     </mujoco>"#;
 
