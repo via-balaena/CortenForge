@@ -236,7 +236,7 @@ fn test_parse_vector3() {
 // ========================================================================
 
 #[test]
-fn test_parse_option_all_attributes() {
+fn test_parse_option_attributes() {
     let xml = r#"
             <mujoco model="test">
                 <option
@@ -293,8 +293,6 @@ fn test_parse_option_all_attributes() {
     assert_relative_eq!(opt.magnetic.x, 0.1, epsilon = 1e-10);
     assert_relative_eq!(opt.density, 1.2, epsilon = 1e-10);
     assert_relative_eq!(opt.viscosity, 0.01, epsilon = 1e-10);
-
-    // Constraint limits
 
     // Overrides
     assert_relative_eq!(opt.o_margin, 0.002, epsilon = 1e-10);

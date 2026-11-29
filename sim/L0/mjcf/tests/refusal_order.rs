@@ -100,12 +100,11 @@
 //! crate names the flexcomp's, as it names a composite's; and a parse fault
 //! or an unknown class written after the flexcomp before Make's checks, as
 //! before: `FLEXCOMP_COSTS` (ledger L353).
-//! What MuJoCo 3.5.0's schema refuses is refused before the parser reads the
-//! document, as MuJoCo checks its schema before it reads a value (RL-12a);
-//! `REFUSAL_FIRST_COSTS` pins each kind measured where MuJoCo names another
-//! fault: an end tag closing another element, which MuJoCo's XML parser
-//! refuses first and this crate's does not, and an extension this crate reads
-//! (ledgers L315, L353).
+//! A document's XML syntax is checked before its schema, and what MuJoCo
+//! 3.5.0's schema refuses is refused before the parser reads the document, as
+//! MuJoCo checks both before it reads a value (RL-12a); `REFUSAL_FIRST_COSTS`
+//! pins the one kind measured where MuJoCo names another fault: an extension
+//! this crate reads (ledgers L315, L353).
 //! RL-9b's refusal of `shellinertia` on a mesh or SDF geom runs with RL-6d's
 //! checks of a geom, after its condim and plane checks and before its
 //! negative mass, as MuJoCo orders it; a fault this crate meets as it reads
@@ -173,11 +172,11 @@
 //! attribute beside another fault: four in `TWO_FAULTS`, six in
 //! `SCHEMA_COSTS`; its review's (measured 2026-11-09) set one beside a fault
 //! MuJoCo names first: nine in `REFUSAL_FIRST_COSTS`. RL-12a checks MuJoCo's
-//! schema before the parser reads the document, so the six and six of the
-//! nine left for `TWO_FAULTS`, each named as MuJoCo names it, and
-//! `SCHEMA_COSTS` went; so did ten of `EQUALITY_COSTS`' seventeen, an
-//! attribute MuJoCo's schema refuses beside another fault (measured
-//! 2026-11-28).
+//! schema before the parser reads the document, and its syntax before that,
+//! so the six and eight of the nine left for `TWO_FAULTS`, each named as
+//! MuJoCo names it, and `SCHEMA_COSTS` went; so did ten of `EQUALITY_COSTS`'
+//! seventeen, an attribute MuJoCo's schema refuses beside another fault
+//! (measured 2026-11-28).
 //! RL-9a's (measured 2026-11-09, its two-fault set of 95 documents: seven
 //! faults of a body's inertia and eleven others, each alone, and the 77
 //! pairs) set an `<inertial>`'s orientation alternative or a body's
@@ -2577,7 +2576,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a repeated unique child of a flex before a deformable flexcomp",
         r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1"><contact/><contact/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
         "Schema violation: unique element 'contact' found 2 times; Element 'flex', line 1",
-        "element <contact> written more than once in <flex> (line 1: deformable > flex 'f' > contact)",
+        "element <contact> written more than once in <flex> (line 1: deformable > flex 'f')",
     ),
     (
         "an unknown element before a flex's density",
@@ -2650,6 +2649,18 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="m"><option timestep="0.002"/><worldbody><body name="a" pos="0.3 0 1"><freejoint/><geom name="g" type="box" size="0.1 0.05 0.02" mass="1"/><site name="s" pos="-0.1 0 0"/></body><body name="c" pos="0 0 2"><joint name="h" type="hinge"/><geom size="0.05"/></body></worldbody><actuator><motor joint="h" kp="1"/></actuator><equality><joint joint1="h" torquescale="1"/></equality></mujoco>"#,
         "Schema violation: unrecognized attribute: 'kp'",
         "unrecognized attribute 'kp' on <motor> (line 1: actuator > motor)",
+    ),
+    (
+        "an end tag closing another element, after a deformable flexcomp",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable><worldbody></mujoco>"#,
+        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
+        "XML syntax error: ill-formed document: expected `</worldbody>`, but `</mujoco>` was found (line 1: worldbody)",
+    ),
+    (
+        "an end tag closing another element, after a flex's density",
+        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable><worldbody></mujoco>"#,
+        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
+        "XML syntax error: ill-formed document: expected `</worldbody>`, but `</mujoco>` was found (line 1: worldbody)",
     ),
 ];
 
@@ -3401,31 +3412,16 @@ fn a_flexcomp_fault_beside_another_is_named_as_ledgered() {
 }
 
 /// Two faults, one refused as MuJoCo 3.5.0's schema refuses it, where MuJoCo
-/// names the other and this crate the refused element or attribute, one row
-/// per kind (ledgers L315, L353): an end tag closing another element, which
-/// MuJoCo's XML parser refuses before its schema is checked, and an extension
-/// this crate reads before a refused element. `(what, document, MuJoCo's
-/// reason, this crate's error)`, measured 2026-11-09 (RL-8c's review).
-const REFUSAL_FIRST_COSTS: &[(&str, &str, &str, &str)] = &[
-    (
-        "an end tag closing another element, after a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable><worldbody></mujoco>"#,
-        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-    (
-        "an end tag closing another element, after a flex's density",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="1" body="a b" element="0 1" density="10"/></deformable><worldbody></mujoco>"#,
-        "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
-        "unrecognized attribute 'density' on <flex> (line 1: deformable > flex 'f')",
-    ),
-    (
-        "an extension attribute this crate reads, before a deformable flexcomp",
-        r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="c" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="a b c" element="0 1 2"><elasticity elastic2d="bend" young="1e5" thickness="0.001" bending_model="bridson"/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
-        "Schema violation: unrecognized attribute: 'bending_model'; Element 'elasticity', line 1",
-        "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
-    ),
-];
+/// names the other and this crate the refused element (ledgers L315, L353):
+/// an extension this crate reads before a refused element. `(what, document,
+/// MuJoCo's reason, this crate's error)`, measured 2026-11-09 (RL-8c's
+/// review).
+const REFUSAL_FIRST_COSTS: &[(&str, &str, &str, &str)] = &[(
+    "an extension attribute this crate reads, before a deformable flexcomp",
+    r#"<mujoco><worldbody><body name="a"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="b" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="c" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="a b c" element="0 1 2"><elasticity elastic2d="bend" young="1e5" thickness="0.001" bending_model="bridson"/></flex><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></deformable></mujoco>"#,
+    "Schema violation: unrecognized attribute: 'bending_model'; Element 'elasticity', line 1",
+    "unrecognized element <flexcomp> in <deformable> (line 1: deformable > flexcomp 'c')",
+)];
 
 #[test]
 fn a_fault_named_first_by_mujoco_beside_a_refusal_is_named_as_ledgered() {

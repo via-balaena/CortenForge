@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><include file="nope.xml"/></frame></worldbody></mujoco>

@@ -1,0 +1,1 @@
+<mujoco><worldbody><body><joint name="j" type="hinge"/><geom name="g1" size="0.1"/></body><body pos="1 0 0"><geom name="g2" size="0.1"/></body></worldbody><equality><distance name="d" geom1="g1" geom2="g2" distance="0.5"/></equality></mujoco>

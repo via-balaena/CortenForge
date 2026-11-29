@@ -9,6 +9,7 @@
 //! - COM offset: parallel axis theorem correctness (AC6)
 //! - A zero-volume degenerate mesh refused (AC7)
 //! - Multi-geom body: mixed mesh + primitive aggregation (AC9)
+//! - A mesh's centroid off its origin carried into the body's COM (AC10)
 //!
 //! Tolerance: 1e-6 for mass/inertia (floating-point accumulation over triangles).
 

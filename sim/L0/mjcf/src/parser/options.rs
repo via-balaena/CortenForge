@@ -422,8 +422,8 @@ fn parse_compiler_attrs(e: &BytesStart, compiler: &mut MjcfCompiler) -> Result<(
         compiler.alignfree = alignfree;
     }
 
-    // A13. exactmeshinertia: not a MuJoCo 3.5.0 attribute (its schema refuses
-    // it, book L47); read, warned about and given no effect.
+    // A13. exactmeshinertia: not a MuJoCo 3.5.0 attribute; the schema check
+    // refuses it before this read (`parser/schema`, ledger L489).
     if let Some(emi) = a.boolean("exactmeshinertia")? {
         compiler.exactmeshinertia = emi;
         tracing::warn!(
@@ -458,7 +458,6 @@ pub(super) fn parse_flag_attrs(e: &BytesStart, flag: &mut MjcfFlag) -> Result<()
     flag.limit = parse_flag("limit", flag.limit)?;
     flag.contact = parse_flag("contact", flag.contact)?;
     // MuJoCo 3.3.6+ split `passive` into independent `spring` + `damper`.
-    // `passive` is silently ignored (unrecognized attributes are skipped).
     flag.spring = parse_flag("spring", flag.spring)?;
     flag.damper = parse_flag("damper", flag.damper)?;
     flag.gravity = parse_flag("gravity", flag.gravity)?;

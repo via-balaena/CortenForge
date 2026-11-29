@@ -1,7 +1,7 @@
 //! MuJoCo 3.5.0's schema check (`parser/schema`), as `mjXSchema::Check` makes
-//! it: each document's outcome printed by MuJoCo 3.5.0 on the census's oracle
-//! (2026-11-28), and this crate's error, which names the same element or
-//! attribute.
+//! it, and the XML syntax checked before it: each document's outcome printed
+//! by MuJoCo 3.5.0 on the census's oracle (2026-11-28), and this crate's
+//! error, which names the same element or attribute.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -70,6 +70,62 @@ const CASES: &[(&str, &str, &str, Option<&str>)] = &[
         "Schema violation: unrecognized attribute: 'bogus'",
         Some("unrecognized attribute 'bogus' on <geom>"),
     ),
+    (
+        "two children each written twice: the last in the schema's order",
+        r"<mujoco><visual><global/><global/><quality/><quality/></visual></mujoco>",
+        "Schema violation: unique element 'quality' found 2 times",
+        Some("element <quality> written more than once in <visual>"),
+    ),
+    (
+        "a child written twice before an unknown one: the unknown one",
+        r"<mujoco><visual><global/><global/><bogus/></visual></mujoco>",
+        "Schema violation: unrecognized element",
+        Some("unrecognized element <bogus> in <visual>"),
+    ),
+    (
+        "a worldbody below the top",
+        r#"<mujoco><worldbody><body><worldbody/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        "Schema violation: unrecognized element",
+        Some("unrecognized element <worldbody> in <body>"),
+    ),
+    (
+        "a frame under the root, checked as a body",
+        r#"<mujoco><frame bogus="1"/></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'bogus'",
+        Some("unrecognized attribute 'bogus' on <frame>"),
+    ),
+    (
+        "an element left open at the end, beside a schema fault: the syntax first",
+        r"<mujoco><worldbody><gemo/>",
+        "XML parse error 15:",
+        Some("XML syntax error: unexpected EOF in worldbody"),
+    ),
+    (
+        "an end tag closing another element, after a child written twice: the syntax first",
+        r"<mujoco><option><flag/><flag/></option><worldbody></mujoco>",
+        "XML parse error 14:",
+        Some(
+            "XML syntax error: ill-formed document: expected `</worldbody>`, but `</mujoco>` was found",
+        ),
+    ),
+    (
+        "a flexcomp's elasticity bending_model (the extension is a flex's)",
+        r#"<mujoco><worldbody><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"><elasticity bending_model="bridson"/></flexcomp></worldbody></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'bending_model'",
+        Some("unrecognized attribute 'bending_model' on <elasticity>"),
+    ),
+    (
+        "a class's muscle lengthrange",
+        r#"<mujoco><default><muscle lengthrange="0 1"/></default></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'lengthrange'",
+        Some("unrecognized attribute 'lengthrange' on <muscle>"),
+    ),
+    (
+        "a class's position actlimited (the extension is an actuator's)",
+        r#"<mujoco><default><position actlimited="true"/></default></mujoco>"#,
+        "Schema violation: unrecognized attribute: 'actlimited'",
+        Some("unrecognized attribute 'actlimited' on <position>"),
+    ),
 ];
 
 #[test]
@@ -84,15 +140,30 @@ fn each_document_meets_mujocos_schema_check() {
     }
 }
 
+/// A child written twice is named at its parent's line, as MuJoCo 3.5.0 names
+/// it ("Element 'option', line 2").
+#[test]
+fn a_repeated_child_is_named_at_its_parents_line() {
+    let err = load_model("<mujoco>\n  <option>\n    <flag/>\n    <flag/>\n  </option>\n</mujoco>")
+        .expect_err("refused")
+        .to_string();
+    assert!(err.ends_with("(line 2: option)"), "{err}");
+}
+
 /// An `<include>` that reaches the parser unexpanded (`parse_mjcf_str` on a
 /// string; a file's are expanded before, `include.rs`) is refused as
-/// `load_model` refuses one, wherever it is written.
+/// `load_model` refuses one, wherever it is written, a frame's subtree
+/// included, and before a schema fault written ahead of it, as MuJoCo expands
+/// every include before it checks the schema.
 #[test]
 fn an_unexpanded_include_is_refused() {
     for xml in [
         r#"<mujoco><include file="nope.xml"/></mujoco>"#,
         r#"<mujoco><worldbody><include file="nope.xml"/></worldbody></mujoco>"#,
         r#"<mujoco><default><include file="nope.xml"/></default></mujoco>"#,
+        r#"<mujoco><worldbody><frame><include file="nope.xml"/></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body><include file="nope.xml"/><geom size="0.1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><bogus/><include file="nope.xml"/></mujoco>"#,
     ] {
         let err = sim_mjcf::parse_mjcf_str(xml)
             .expect_err("refused")
@@ -102,4 +173,30 @@ fn an_unexpanded_include_is_refused() {
             "{xml}: {err}"
         );
     }
+}
+
+/// This crate's extensions (`parser/schema`'s `EXTENSIONS`) take what it
+/// reads: a distance equality's name, a class's sensor `user`, and one
+/// `<sensor>` in a class, as MuJoCo takes one of a kind there.
+#[test]
+fn the_extensions_take_what_this_crate_reads() {
+    let model = load_model(
+        r#"<mujoco><worldbody><body><joint name="j" type="hinge"/><geom name="g1" size="0.1"/></body><body pos="1 0 0"><geom name="g2" size="0.1"/></body></worldbody><equality><distance name="d" geom1="g1" geom2="g2" distance="0.5"/></equality></mujoco>"#,
+    )
+    .expect("loads");
+    assert_eq!(model.eq_name, [Some("d".to_owned())]);
+    let model = load_model(
+        r#"<mujoco><default><sensor user="1 2"/></default><worldbody><body><joint name="j" type="hinge"/><geom name="g1" size="0.1"/></body><body pos="1 0 0"><geom name="g2" size="0.1"/></body></worldbody><sensor><jointpos joint="j"/></sensor></mujoco>"#,
+    )
+    .expect("loads");
+    assert_eq!(model.sensor_user, [vec![1.0, 2.0]]);
+    let err = load_model(
+        r#"<mujoco><default><sensor noise="0.1"/><sensor noise="0.2"/></default><worldbody><body><joint name="j" type="hinge"/><geom name="g1" size="0.1"/></body><body pos="1 0 0"><geom name="g2" size="0.1"/></body></worldbody></mujoco>"#,
+    )
+    .expect_err("refused")
+    .to_string();
+    assert!(
+        err.starts_with("element <sensor> written more than once in <default>"),
+        "{err}"
+    );
 }

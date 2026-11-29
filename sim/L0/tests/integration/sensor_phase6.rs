@@ -80,11 +80,11 @@ fn t02_parser_reftype_refname_separated() {
 }
 
 // ============================================================================
-// T3: Parser geom= attribute → AC3
+// T3: An objname naming a geom, with no objtype → Geom → AC3
 // ============================================================================
 
 #[test]
-fn t03_parser_geom_attribute() {
+fn t03_an_objname_naming_a_geom_is_the_geom() {
     let mjcf = r#"
         <mujoco model="t03">
             <worldbody>
@@ -94,13 +94,15 @@ fn t03_parser_geom_attribute() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos name="fp" objtype="geom" objname="g1"/>
+                <framepos name="fp" objname="g1"/>
             </sensor>
         </mujoco>
     "#;
 
-    let parsed = sim_mjcf::parse_mjcf_str(mjcf).expect("parse");
-    assert_eq!(parsed.sensors[0].objname, Some("g1".to_string()));
+    // MuJoCo 3.5.0 requires the objtype; this crate finds the object by its
+    // name (registry D-FRAME-SENSOR-OBJTYPE).
+    let model = load_model(mjcf).expect("load");
+    assert_eq!(model.sensor_objtype[0], MjObjectType::Geom);
 }
 
 // ============================================================================
@@ -270,7 +272,7 @@ fn t07_body_framequat_mulquat() {
 }
 
 // ============================================================================
-// T8: Default inference body= → XBody → AC8
+// T8: An objname naming a body, with no objtype → XBody → AC8
 // ============================================================================
 
 #[test]
@@ -284,13 +286,14 @@ fn t08_default_inference_body_is_xbody() {
                 </body>
             </worldbody>
             <sensor>
-                <framepos objtype="xbody" objname="b1"/>
+                <framepos objname="b1"/>
             </sensor>
         </mujoco>
     "#;
 
+    // MuJoCo 3.5.0 requires the objtype; this crate finds the object by its
+    // name, a body as its xbody (registry D-FRAME-SENSOR-OBJTYPE).
     let model = load_model(mjcf).expect("load");
-    // body= without objtype → XBody (MuJoCo: mjOBJ_XBODY)
     assert_eq!(model.sensor_objtype[0], MjObjectType::XBody);
 }
 

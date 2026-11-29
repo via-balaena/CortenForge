@@ -68,7 +68,7 @@ const XML_DEPTH_LIMIT: usize = 498;
 
 /// [`parse_mjcf_str`]'s work, on the caller's stack.
 pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
-    check_xml_depth(xml)?;
+    check_xml_syntax(xml)?;
     schema::check(xml, &|offset| locate(xml, offset))?;
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -85,14 +85,15 @@ pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
     })
 }
 
-/// MuJoCo's XML reader's depth rule and its attribute syntax, read without
-/// recursing, in document order: an element nested past the limit, or an
-/// attribute that is malformed (`size=`) or given twice, is refused where it
-/// is, as tinyxml2 refuses it (measured). Any other error the XML reader
-/// raises ends the check, for the parser to report.
-fn check_xml_depth(xml: &str) -> Result<()> {
+/// MuJoCo's XML reader's rules, read without recursing, in document order,
+/// before the schema is checked or an element read, as tinyxml2 parses the
+/// whole document before MuJoCo looks at it: an element nested past the
+/// limit, an attribute that is malformed (`size=`) or given twice, any other
+/// error the XML reader raises, and an element left open at the end, each
+/// refused where it is (`tests/schema.rs`, `tests/refusal_order.rs`).
+fn check_xml_syntax(xml: &str) -> Result<()> {
     let mut reader = Reader::from_str(xml);
-    let mut depth = 0usize;
+    let mut open: Vec<String> = Vec::new();
     loop {
         let event = reader.read_event();
         let after = usize::try_from(reader.buffer_position()).unwrap_or(xml.len());
@@ -102,13 +103,24 @@ fn check_xml_depth(xml: &str) -> Result<()> {
             }
             Ok(Event::Start(e)) => {
                 Attrs::new(&e).map_err(|err| err.at(locate(xml, after)))?;
-                depth += 1;
-                if depth > XML_DEPTH_LIMIT {
+                open.push(String::from_utf8_lossy(e.name().as_ref()).into_owned());
+                if open.len() > XML_DEPTH_LIMIT {
                     return Err(MjcfError::too_deep(XML_DEPTH_LIMIT).at(locate(xml, after)));
                 }
             }
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Eof) | Err(_) => return Ok(()),
+            Ok(Event::End(_)) => {
+                open.pop();
+            }
+            Ok(Event::Eof) => {
+                return match open.last() {
+                    Some(tag) => Err(MjcfError::eof_in(tag).at(locate(xml, xml.len()))),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => {
+                let at = locate_syntax_error(xml, reader.error_position());
+                return Err(MjcfError::xml(e).at(at));
+            }
             Ok(_) => {}
         }
     }

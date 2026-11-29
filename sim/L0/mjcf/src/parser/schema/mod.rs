@@ -4,13 +4,16 @@
 //!
 //! The schema is MuJoCo's own ([`mujoco_3_5_0`], generated from the pinned
 //! wheel's `mj_printSchema`), with this crate's extensions added
-//! ([`EXTENSIONS`]). The check is MuJoCo's (`xml_util.cc:474-580`): an
+//! ([`EXTENSIONS`]). The check is MuJoCo's (`xml_util.cc:474-589`): an
 //! element's attributes in the order written, then its child `body` (or
 //! `default`) elements, each in turn and whole, where its node is recursive,
 //! then each child in document order, each whole, then the count of each child
-//! the schema takes at most once. A child `frame` or `replicate` of a body
-//! stands for a body and is not checked, nor is anything below it, as in
-//! MuJoCo; the `worldbody` stands for the body node at the top.
+//! the schema takes at most once, the last over-counted in the schema's order
+//! named. A child `frame` or `replicate` of a body stands for a body and is not
+//! checked, nor is anything below it, as in MuJoCo; the `worldbody` stands for
+//! the body node at the top. Before it, an `<include>` anywhere is refused:
+//! MuJoCo expands every include before it checks, and a string's are not
+//! expanded here (`include.rs` expands a file's).
 
 mod mujoco_3_5_0;
 
@@ -143,22 +146,24 @@ struct Element {
     end_of_tag: usize,
 }
 
-/// Check `xml` against the schema. The document has been read through
-/// already (its depth and attribute syntax checked), so a syntax error the
-/// reader meets here stops the check for the parser to report, as MuJoCo's
-/// XML parser refuses the document before its schema is checked.
+/// Check `xml` against the schema. Its syntax has been checked already
+/// (`check_xml_syntax`), as MuJoCo's XML parser refuses a document before its
+/// schema is checked.
 ///
 /// # Errors
-/// The first fault MuJoCo's check meets, at the element it meets it on: an
-/// element the schema does not take in its parent
-/// ([`MjcfError::UnknownElement`]), an attribute it does not take on the
-/// element ([`MjcfError::UnknownAttribute`]), or an element it takes at most
-/// once written again ([`MjcfError::RepeatedElement`], at the second, where
-/// MuJoCo names the parent).
+/// The document's first `<include>` ([`MjcfError::Include`]); otherwise the
+/// fault MuJoCo's check reports, at the element MuJoCo names: an element the
+/// schema does not take in its parent ([`MjcfError::UnknownElement`]), an
+/// attribute it does not take on the element ([`MjcfError::UnknownAttribute`]),
+/// or an element it takes at most once written again, at the parent
+/// ([`MjcfError::RepeatedElement`]).
 pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Result<()> {
     let Some((elements, root)) = read_tree(xml) else {
         return Ok(());
     };
+    if let Some(include) = elements.iter().find(|e| e.name == "include") {
+        return Err(MjcfError::unexpanded_include().at(locate(include.end_of_tag)));
+    }
     let checker = Checker {
         elements: &elements,
         locate,
@@ -166,8 +171,9 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
     checker.check(root, &MUJOCO_3_5_0, "mujoco", 0)
 }
 
-/// The document's elements, and the root's index; `None` if the reader meets
-/// a syntax error or the document holds no element.
+/// The document's elements in document order, and the root's index; `None`
+/// if the reader meets a syntax error (refused before, by `check_xml_syntax`)
+/// or the document holds no element.
 fn read_tree(xml: &str) -> Option<(Vec<Element>, usize)> {
     let mut reader = Reader::from_str(xml);
     let mut elements: Vec<Element> = Vec::new();
@@ -234,16 +240,9 @@ impl Checker<'_> {
             }
         }
         let children = children_of(node, path);
-        // Each schema child's count and its second element, if any.
-        let mut counts = vec![(0usize, None); children.len()];
+        let mut counts = vec![0usize; children.len()];
         for &child in &e.children {
             let c = &self.elements[child];
-            // MuJoCo expands an `<include>` before it checks the schema, as
-            // this crate expands a file's (`include.rs`); one met here was not
-            // expanded.
-            if c.name == "include" {
-                return Err(MjcfError::unexpanded_include().at((self.locate)(c.end_of_tag)));
-            }
             match children
                 .iter()
                 .position(|(sub, _)| name_matches(sub, &c.name, level + 1))
@@ -251,10 +250,7 @@ impl Checker<'_> {
                 Some(i) => {
                     let (sub, sub_path) = &children[i];
                     self.check(child, sub, sub_path, level + 1)?;
-                    counts[i].0 += 1;
-                    if counts[i].0 == 2 {
-                        counts[i].1 = Some(child);
-                    }
+                    counts[i] += 1;
                 }
                 None if node.repeat == Repeat::Recursive
                     && name_matches(node, &c.name, level + 1) => {}
@@ -264,17 +260,15 @@ impl Checker<'_> {
                 }
             }
         }
-        for ((sub, _), (count, second)) in children.iter().zip(counts) {
-            if let (true, Some(second)) = (
-                matches!(sub.repeat, Repeat::One | Repeat::AtMostOne) && count > 1,
-                second,
-            ) {
-                let second = &self.elements[second];
-                return Err(MjcfError::repeated_element(&second.name, &e.name)
-                    .at((self.locate)(second.end_of_tag)));
-            }
+        // MuJoCo writes its message over for each child counted too often and
+        // reports the last, at the parent (`xml_util.cc:559-587`).
+        let mut over = children.iter().zip(counts).filter(|((sub, _), count)| {
+            matches!(sub.repeat, Repeat::One | Repeat::AtMostOne) && *count > 1
+        });
+        match over.next_back() {
+            Some(((sub, _), _)) => Err(MjcfError::repeated_element(sub.name, &e.name).at(at())),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -379,5 +373,8 @@ mod tests {
         walk(&MUJOCO_3_5_0, 0, &mut walked);
         assert_eq!(walked.len(), 171);
         assert_eq!(walked, printed);
+        // Only the root is `!`, so MuJoCo's "element 'x' is required", which
+        // the check does not make, cannot be reached in 3.5.0.
+        assert!(walked[1..].iter().all(|(_, _, code, _)| *code != '!'));
     }
 }
