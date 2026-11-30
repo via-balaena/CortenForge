@@ -615,6 +615,13 @@ fn each_tendon_limit_and_spring_length_is_mujocos() {
 /// `checklimited` names `range` and `limited` for this pair too.
 const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
+        "f16_force_limit_beside_automatic_range",
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j0" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/><body pos="0 0 -0.5"><joint name="j1" type="hinge" range="1 -1"/><geom size="0.1"/></body></body></worldbody></mujoco>"#,
+        // MuJoCo loads both; this crate names D-AUTO-RANGE's first, then the
+        // force limit's (refusal_order.rs).
+        Expect::Automatic("an automatic `limited` needs `range`"),
+    ),
+    (
         "a_auto_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
         Expect::Refused(

@@ -628,6 +628,13 @@ fn build_cable_joint(composite: &MjcfComposite, name: &str, is_first: bool) -> O
         stiffness: template.and_then(|t| t.stiffness),
         limited: template.and_then(|t| t.limited),
         range: template.and_then(|t| t.range).map(|r| (r[0], r[1])),
+        // Every cable joint, a free first one included, takes these from
+        // the composite's joint (AddCableBody, `user_composite.cc`).
+        solref_limit: template.and_then(|t| t.solreflimit),
+        solimp_limit: template.and_then(|t| t.solimplimit),
+        solreffriction: template.and_then(|t| t.solreffriction),
+        solimpfriction: template.and_then(|t| t.solimpfriction),
+        margin: template.and_then(|t| t.margin),
         ..Default::default()
     })
 }

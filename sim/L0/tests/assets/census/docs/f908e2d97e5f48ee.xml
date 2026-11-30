@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><body pos="0 0 1"><joint type="hinge" foo="1" align="true"/><geom size="0.1"/></body></frame></worldbody></mujoco>

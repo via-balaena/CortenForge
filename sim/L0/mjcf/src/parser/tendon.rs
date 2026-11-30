@@ -67,52 +67,56 @@ pub(super) fn parse_tendon<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 let name_bytes = e.name().as_ref().to_vec();
-                let a = Attrs::new(e)?;
-                match name_bytes.as_slice() {
-                    b"site" => {
-                        // Site reference for spatial tendon path
-                        let site = a
-                            .string("site")
-                            .ok_or_else(|| MjcfError::missing_attribute("site", "site"))?;
-                        tendon.path_elements.push(SpatialPathElement::Site { site });
-                    }
-                    b"joint" => {
-                        if tendon.tendon_type == MjcfTendonType::Spatial {
-                            return Err(MjcfError::invalid_model(
-                                "a <spatial> tendon's path takes sites, geoms and pulleys, \
-                                 not a <joint>; a <fixed> tendon couples joints",
-                            ));
+                let kind = match tendon.tendon_type {
+                    MjcfTendonType::Spatial => "spatial",
+                    MjcfTendonType::Fixed => "fixed",
+                };
+                let path = format!(
+                    "mujoco/tendon/{kind}/{}",
+                    String::from_utf8_lossy(&name_bytes)
+                );
+                Attrs::read(e, &path, |a| {
+                    match name_bytes.as_slice() {
+                        b"site" => {
+                            // Site reference for spatial tendon path
+                            let site = a
+                                .string("site")
+                                .ok_or_else(|| MjcfError::missing_attribute("site", "site"))?;
+                            tendon.path_elements.push(SpatialPathElement::Site { site });
                         }
-                        // Joint reference for fixed tendon
-                        let joint = a
-                            .string("joint")
-                            .ok_or_else(|| MjcfError::missing_attribute("joint", "joint"))?;
-                        let coef = a
-                            .real("coef")?
-                            .ok_or_else(|| MjcfError::missing_attribute("joint", "coef"))?;
-                        tendon.joints.push((joint, coef));
+                        b"joint" => {
+                            // Joint reference for fixed tendon
+                            let joint = a
+                                .string("joint")
+                                .ok_or_else(|| MjcfError::missing_attribute("joint", "joint"))?;
+                            let coef = a
+                                .real("coef")?
+                                .ok_or_else(|| MjcfError::missing_attribute("joint", "coef"))?;
+                            tendon.joints.push((joint, coef));
+                        }
+                        b"geom" => {
+                            // Wrapping geom reference for spatial tendon path
+                            let geom = a
+                                .string("geom")
+                                .ok_or_else(|| MjcfError::missing_attribute("geom", "geom"))?;
+                            let sidesite = a.string("sidesite");
+                            tendon
+                                .path_elements
+                                .push(SpatialPathElement::Geom { geom, sidesite });
+                        }
+                        b"pulley" => {
+                            // Pulley element for spatial tendon path
+                            let divisor = a
+                                .real("divisor")?
+                                .ok_or_else(|| MjcfError::missing_attribute("pulley", "divisor"))?;
+                            tendon
+                                .path_elements
+                                .push(SpatialPathElement::Pulley { divisor });
+                        }
+                        _ => {}
                     }
-                    b"geom" => {
-                        // Wrapping geom reference for spatial tendon path
-                        let geom = a
-                            .string("geom")
-                            .ok_or_else(|| MjcfError::missing_attribute("geom", "geom"))?;
-                        let sidesite = a.string("sidesite");
-                        tendon
-                            .path_elements
-                            .push(SpatialPathElement::Geom { geom, sidesite });
-                    }
-                    b"pulley" => {
-                        // Pulley element for spatial tendon path
-                        let divisor = a
-                            .real("divisor")?
-                            .ok_or_else(|| MjcfError::missing_attribute("pulley", "divisor"))?;
-                        tendon
-                            .path_elements
-                            .push(SpatialPathElement::Pulley { divisor });
-                    }
-                    _ => {}
-                }
+                    Ok(())
+                })?;
                 skip_element(reader, &name_bytes, child_empty)?;
             }
             Ok(Event::End(ref e)) => {
@@ -138,67 +142,75 @@ pub(super) fn parse_tendon_attrs(
     e: &BytesStart,
     tendon_type: MjcfTendonType,
 ) -> Result<MjcfTendon> {
-    let a = Attrs::new(e)?;
-    let mut tendon = MjcfTendon {
-        tendon_type,
-        ..Default::default()
-    };
+    Attrs::read_shared(
+        e,
+        &format!(
+            "mujoco/tendon/{}",
+            String::from_utf8_lossy(e.name().as_ref())
+        ),
+        |a| {
+            let mut tendon = MjcfTendon {
+                tendon_type,
+                ..Default::default()
+            };
 
-    tendon.name = a.string("name").unwrap_or_default();
-    tendon.class = a.string("class");
+            tendon.name = a.string("name").unwrap_or_default();
+            tendon.class = a.string("class");
 
-    if let Some(pair) = a.array::<2>("range")? {
-        tendon.range = Some(pair.into());
-    }
-    if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
-        tendon.actuatorfrcrange = Some(pair.into());
-    }
+            if let Some(pair) = a.array::<2>("range")? {
+                tendon.range = Some(pair.into());
+            }
+            if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
+                tendon.actuatorfrcrange = Some(pair.into());
+            }
 
-    tendon.limited = a.tf_auto("limited")?;
-    tendon.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
+            tendon.limited = a.tf_auto("limited")?;
+            tendon.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
 
-    tendon.stiffness = a.real("stiffness")?;
-    tendon.damping = a.real("damping")?;
-    tendon.armature = a.real("armature")?;
-    tendon.frictionloss = a.real("frictionloss")?;
+            tendon.stiffness = a.real("stiffness")?;
+            tendon.damping = a.real("damping")?;
+            tendon.armature = a.real("armature")?;
+            tendon.frictionloss = a.real("frictionloss")?;
 
-    // B2: Parse springlength (1 or 2 values)
-    if let Some(sl) = a.prefix::<2>("springlength")? {
-        tendon.springlength = springlength(sl.given());
-        // The element's own, which no class replaces, refused where this
-        // crate refused it before book L21; a class's once applied
-        // (`validation.rs`).
-        if let Some((low, high)) = tendon.springlength
-            && low > high
-        {
-            return Err(MjcfError::invalid_value(
-                "tendon",
-                "springlength",
-                "invalid springlength in tendon",
-            ));
-        }
-    }
+            // B2: Parse springlength (1 or 2 values)
+            if let Some(sl) = a.prefix::<2>("springlength")? {
+                tendon.springlength = springlength(sl.given());
+                // The element's own, which no class replaces, refused where this
+                // crate refused it before book L21; a class's once applied
+                // (`validation.rs`).
+                if let Some((low, high)) = tendon.springlength
+                    && low > high
+                {
+                    return Err(MjcfError::invalid_value(
+                        "tendon",
+                        "springlength",
+                        "invalid springlength in tendon",
+                    ));
+                }
+            }
 
-    tendon.width = a.real("width")?;
-    tendon.group = a.int("group")?;
-    tendon.rgba = a.vec4("rgba")?;
+            tendon.width = a.real("width")?;
+            tendon.group = a.int("group")?;
+            tendon.rgba = a.vec4("rgba")?;
 
-    // Solver parameters
-    tendon.solref_limit = a.prefix("solreflimit")?;
-    tendon.solimp_limit = a.prefix("solimplimit")?;
-    tendon.margin = a.real("margin")?;
+            // Solver parameters
+            tendon.solref_limit = a.prefix("solreflimit")?;
+            tendon.solimp_limit = a.prefix("solimplimit")?;
+            tendon.margin = a.real("margin")?;
 
-    // Friction loss solver parameters
-    tendon.solreffriction = a.prefix("solreffriction")?;
-    tendon.solimpfriction = a.prefix("solimpfriction")?;
+            // Friction loss solver parameters
+            tendon.solreffriction = a.prefix("solreffriction")?;
+            tendon.solimpfriction = a.prefix("solimpfriction")?;
 
-    // Rendering
-    tendon.material = a.string("material");
-    if let Some(user) = a.vector("user")? {
-        tendon.user = user;
-    }
+            // Rendering
+            tendon.material = a.string("material");
+            if let Some(user) = a.vector("user")? {
+                tendon.user = user;
+            }
 
-    Ok(tendon)
+            Ok(tendon)
+        },
+    )
 }
 
 /// A tendon's `springlength` from its values: one is both ends, two are low

@@ -32,9 +32,10 @@ pub(super) fn parse_extension<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"plugin" {
-                    let plugin_name = Attrs::new(e)?
-                        .string("plugin")
-                        .ok_or_else(|| MjcfError::missing_attribute("plugin", "plugin"))?;
+                    let plugin_name = Attrs::read(e, "mujoco/extension/plugin", |a| {
+                        a.string("plugin")
+                            .ok_or_else(|| MjcfError::missing_attribute("plugin", "plugin"))
+                    })?;
                     let mut ep = MjcfExtensionPlugin {
                         plugin: plugin_name,
                         instances: Vec::new(),
@@ -73,10 +74,16 @@ pub(super) fn parse_extension_plugin<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"instance" {
-                    let name = Attrs::new(e)?
-                        .string("name")
-                        .ok_or_else(|| MjcfError::missing_attribute("instance", "name"))?;
-                    let config = parse_plugin_config(reader, b"instance", child_empty)?;
+                    let name = Attrs::read(e, "mujoco/extension/plugin/instance", |a| {
+                        a.string("name")
+                            .ok_or_else(|| MjcfError::missing_attribute("instance", "name"))
+                    })?;
+                    let config = parse_plugin_config(
+                        reader,
+                        b"instance",
+                        child_empty,
+                        "mujoco/extension/plugin/instance",
+                    )?;
                     ep.instances.push(MjcfPluginInstance { name, config });
                 } else {
                     skip_element(reader, e.name().as_ref(), child_empty)?;
@@ -100,6 +107,7 @@ pub(super) fn parse_plugin_config<R: BufRead>(
     reader: &mut Reader<R>,
     parent_tag: &[u8],
     empty: bool,
+    path: &str,
 ) -> Result<Vec<MjcfPluginConfig>> {
     let mut configs = Vec::new();
     let mut seen_keys = std::collections::HashSet::new();
@@ -112,19 +120,22 @@ pub(super) fn parse_plugin_config<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"config" {
-                    let key = Attrs::new(e)?
-                        .string("key")
-                        .ok_or_else(|| MjcfError::missing_attribute("config", "key"))?;
-                    if !seen_keys.insert(key.clone()) {
-                        return Err(MjcfError::invalid_value(
-                            "config",
-                            "key",
-                            format!("duplicate config key: {key}"),
-                        ));
-                    }
-                    let value = Attrs::new(e)?
-                        .string("value")
-                        .ok_or_else(|| MjcfError::missing_attribute("config", "value"))?;
+                    let (key, value) = Attrs::read(e, &format!("{path}/config"), |a| {
+                        let key = a
+                            .string("key")
+                            .ok_or_else(|| MjcfError::missing_attribute("config", "key"))?;
+                        if !seen_keys.insert(key.clone()) {
+                            return Err(MjcfError::invalid_value(
+                                "config",
+                                "key",
+                                format!("duplicate config key: {key}"),
+                            ));
+                        }
+                        let value = a
+                            .string("value")
+                            .ok_or_else(|| MjcfError::missing_attribute("config", "value"))?;
+                        Ok((key, value))
+                    })?;
                     configs.push(MjcfPluginConfig { key, value });
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
@@ -147,12 +158,15 @@ pub(super) fn parse_plugin_ref<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
     empty: bool,
+    path: &str,
 ) -> Result<MjcfPluginRef> {
-    let plugin = Attrs::new(start)?
-        .string("plugin")
-        .ok_or_else(|| MjcfError::missing_attribute("plugin", "plugin"))?;
-    let instance = Attrs::new(start)?.string("instance");
-    let config = parse_plugin_config(reader, b"plugin", empty)?;
+    let (plugin, instance) = Attrs::read(start, path, |a| {
+        let plugin = a
+            .string("plugin")
+            .ok_or_else(|| MjcfError::missing_attribute("plugin", "plugin"))?;
+        Ok((plugin, a.string("instance")))
+    })?;
+    let config = parse_plugin_config(reader, b"plugin", empty, path)?;
 
     // Validation: can't have both instance reference and inline config
     if instance.is_some() && !config.is_empty() {

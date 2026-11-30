@@ -34,7 +34,7 @@ pub(super) fn parse_flexcomp<R: BufRead>(
         read_edge(edge, &mut fc)?;
     }
     if let Some(elasticity) = &children.elasticity {
-        parse_flex_elasticity_attrs(elasticity, &mut fc.flex)?;
+        parse_flex_elasticity_attrs(elasticity, "mujoco/body/flexcomp/elasticity", &mut fc.flex)?;
     }
     // `:2789-2791`, before the contact is read.
     if fc.flex.elastic2d.stretches() && fc.flex.edge_equality.is_some() {
@@ -45,20 +45,22 @@ pub(super) fn parse_flexcomp<R: BufRead>(
         ));
     }
     if let Some(contact) = &children.contact {
-        parse_flex_contact_attrs(contact, &mut fc.flex)?;
+        parse_flex_contact_attrs(contact, "mujoco/body/flexcomp/contact", &mut fc.flex)?;
     }
     for pin in &children.pins {
-        let a = Attrs::new(pin)?;
-        for (name, list) in [
-            ("id", &mut fc.pins.id),
-            ("range", &mut fc.pins.range),
-            ("grid", &mut fc.pins.grid),
-            ("gridrange", &mut fc.pins.gridrange),
-        ] {
-            if let Some(values) = a.int_vector(name)? {
-                list.extend(values);
+        Attrs::read(pin, "mujoco/body/flexcomp/pin", |a| {
+            for (name, list) in [
+                ("id", &mut fc.pins.id),
+                ("range", &mut fc.pins.range),
+                ("grid", &mut fc.pins.grid),
+                ("gridrange", &mut fc.pins.gridrange),
+            ] {
+                if let Some(values) = a.int_vector(name)? {
+                    list.extend(values);
+                }
             }
-        }
+            Ok(())
+        })?;
     }
     fc.plugin = children.plugin;
     Ok(fc)
@@ -66,81 +68,85 @@ pub(super) fn parse_flexcomp<R: BufRead>(
 
 /// The flexcomp's attributes, in `OneFlexcomp`'s order (`:2711-2766`).
 fn read_attributes(e: &BytesStart) -> Result<MjcfFlexcomp> {
-    let a = Attrs::new(e)?;
-    let mut fc = MjcfFlexcomp {
-        name: a
-            .string("name")
-            .ok_or_else(|| MjcfError::missing_attribute("flexcomp", "name"))?,
-        ..MjcfFlexcomp::default()
-    };
-    if let Some(kind) = a.keyword("type", keywords::flexcomp_type)? {
-        fc.kind = kind;
-    }
-    if let Some(count) = a.int_array::<3>("count")? {
-        fc.count = count;
-    }
-    if let Some(spacing) = a.array::<3>("spacing")? {
-        fc.spacing = spacing;
-    }
-    if let Some(scale) = a.array::<3>("scale")? {
-        fc.scale = scale;
-    }
-    if let Some(mass) = a.real("mass")? {
-        fc.mass = mass;
-    }
-    if let Some(inertiabox) = a.real("inertiabox")? {
-        fc.inertiabox = inertiabox;
-    }
-    fc.file = a.string("file");
-    // `material` (any text), `rgba` and `flatskin`: read, not kept (a
-    // `<flex>`'s are not).
-    a.array::<4>("rgba")?;
-    a.boolean("flatskin")?;
-    if let Some(dim) = a.int("dim")? {
-        fc.dim = dim;
-    }
-    if let Some(radius) = a.real("radius")? {
-        fc.flex.radius = radius;
-    }
-    if let Some(group) = a.int("group")? {
-        fc.flex.group = group;
-    }
-    fc.origin = a.array::<3>("origin")?;
-    if fc.origin.is_none() && fc.kind == FlexcompType::Mesh && fc.dim == 3 {
-        return Err(MjcfError::invalid_value(
-            "flexcomp",
-            "origin",
-            "origin must be specified for mesh flexcomps if dim=3",
-        ));
-    }
-    if let Some(pos) = a.vec3("pos")? {
-        fc.pos = pos;
-    }
-    // As written: MuJoCo reads a flexcomp's `quat` with `ReadAttr`, not
-    // `ReadQuat`, so a zero one loads (it turns nothing, `mjuu_rotVecQuat`).
-    if let Some(quat) = a.vec4("quat")? {
-        fc.quat = quat;
-    }
-    a.one_orientation()?;
-    fc.axisangle = a.vec4("axisangle")?;
-    fc.xyaxes = a.array::<6>("xyaxes")?;
-    fc.zaxis = a.vec3("zaxis")?;
-    fc.euler = a.vec3("euler")?;
-    if let Some(rigid) = a.boolean("rigid")? {
-        fc.rigid = rigid;
-    }
-    if let Some(point) = a.vector("point")? {
-        fc.point = point;
-    }
-    if let Some(element) = a.int_vector("element")? {
-        fc.element = element;
-    }
-    // `texcoord`: read, not kept.
-    a.vector("texcoord")?;
-    if let Some(dof) = a.keyword("dof", keywords::flexcomp_dof)? {
-        fc.dof = dof;
-    }
-    Ok(fc)
+    Attrs::read(e, "mujoco/body/flexcomp", |a| {
+        // How the flex it makes is drawn, which this crate does not draw: no
+        // effect (book L47); MuJoCo checks the material's name (ledger L315).
+        a.pass_over(&["material"]);
+        let mut fc = MjcfFlexcomp {
+            name: a
+                .string("name")
+                .ok_or_else(|| MjcfError::missing_attribute("flexcomp", "name"))?,
+            ..MjcfFlexcomp::default()
+        };
+        if let Some(kind) = a.keyword("type", keywords::flexcomp_type)? {
+            fc.kind = kind;
+        }
+        if let Some(count) = a.int_array::<3>("count")? {
+            fc.count = count;
+        }
+        if let Some(spacing) = a.array::<3>("spacing")? {
+            fc.spacing = spacing;
+        }
+        if let Some(scale) = a.array::<3>("scale")? {
+            fc.scale = scale;
+        }
+        if let Some(mass) = a.real("mass")? {
+            fc.mass = mass;
+        }
+        if let Some(inertiabox) = a.real("inertiabox")? {
+            fc.inertiabox = inertiabox;
+        }
+        fc.file = a.string("file");
+        // `material` (any text), `rgba` and `flatskin`: read, not kept (a
+        // `<flex>`'s are not).
+        a.array::<4>("rgba")?;
+        a.boolean("flatskin")?;
+        if let Some(dim) = a.int("dim")? {
+            fc.dim = dim;
+        }
+        if let Some(radius) = a.real("radius")? {
+            fc.flex.radius = radius;
+        }
+        if let Some(group) = a.int("group")? {
+            fc.flex.group = group;
+        }
+        fc.origin = a.array::<3>("origin")?;
+        if fc.origin.is_none() && fc.kind == FlexcompType::Mesh && fc.dim == 3 {
+            return Err(MjcfError::invalid_value(
+                "flexcomp",
+                "origin",
+                "origin must be specified for mesh flexcomps if dim=3",
+            ));
+        }
+        if let Some(pos) = a.vec3("pos")? {
+            fc.pos = pos;
+        }
+        // As written: MuJoCo reads a flexcomp's `quat` with `ReadAttr`, not
+        // `ReadQuat`, so a zero one loads (it turns nothing, `mjuu_rotVecQuat`).
+        if let Some(quat) = a.vec4("quat")? {
+            fc.quat = quat;
+        }
+        a.one_orientation()?;
+        fc.axisangle = a.vec4("axisangle")?;
+        fc.xyaxes = a.array::<6>("xyaxes")?;
+        fc.zaxis = a.vec3("zaxis")?;
+        fc.euler = a.vec3("euler")?;
+        if let Some(rigid) = a.boolean("rigid")? {
+            fc.rigid = rigid;
+        }
+        if let Some(point) = a.vector("point")? {
+            fc.point = point;
+        }
+        if let Some(element) = a.int_vector("element")? {
+            fc.element = element;
+        }
+        // `texcoord`: read, not kept.
+        a.vector("texcoord")?;
+        if let Some(dof) = a.keyword("dof", keywords::flexcomp_dof)? {
+            fc.dof = dof;
+        }
+        Ok(fc)
+    })
 }
 
 /// The children MuJoCo reads, each kept to be read in its order: the first
@@ -194,24 +200,25 @@ fn read_children<R: BufRead>(reader: &mut Reader<R>) -> Result<Children> {
 /// The flexcomp's `<edge>` (`:2768-2776`): the equality it asks for, that
 /// equality's `solref` and `solimp`, then its passive stiffness and damping.
 fn read_edge(e: &BytesStart, fc: &mut MjcfFlexcomp) -> Result<()> {
-    let a = Attrs::new(e)?;
-    let equality = a.keyword("equality", keywords::flex_edge_equality)?;
-    let (solref, solimp) = (a.prefix("solref")?, a.prefix("solimp")?);
-    if let Some(stiffness) = a.real("stiffness")? {
-        fc.flex.edge_stiffness = stiffness;
-    }
-    if let Some(damping) = a.real("damping")? {
-        fc.flex.edge_damping = damping;
-    }
-    let vertices = match equality {
-        None | Some(keywords::FlexEdgeEquality::None) => return Ok(()),
-        Some(keywords::FlexEdgeEquality::Edges) => false,
-        Some(keywords::FlexEdgeEquality::Vertices) => true,
-    };
-    fc.flex.edge_equality = Some(MjcfFlexcompEdgeEquality {
-        solref,
-        solimp,
-        vertices,
-    });
-    Ok(())
+    Attrs::read(e, "mujoco/body/flexcomp/edge", |a| {
+        let equality = a.keyword("equality", keywords::flex_edge_equality)?;
+        let (solref, solimp) = (a.prefix("solref")?, a.prefix("solimp")?);
+        if let Some(stiffness) = a.real("stiffness")? {
+            fc.flex.edge_stiffness = stiffness;
+        }
+        if let Some(damping) = a.real("damping")? {
+            fc.flex.edge_damping = damping;
+        }
+        let vertices = match equality {
+            None | Some(keywords::FlexEdgeEquality::None) => return Ok(()),
+            Some(keywords::FlexEdgeEquality::Edges) => false,
+            Some(keywords::FlexEdgeEquality::Vertices) => true,
+        };
+        fc.flex.edge_equality = Some(MjcfFlexcompEdgeEquality {
+            solref,
+            solimp,
+            vertices,
+        });
+        Ok(())
+    })
 }

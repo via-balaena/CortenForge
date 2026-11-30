@@ -312,6 +312,61 @@ fn takes_attribute(node: &SchemaNode, path: &str, attribute: &str) -> bool {
         })
 }
 
+/// What the element at a schema path takes: its node's attributes and this
+/// crate's extensions, or, for a frame, what MuJoCo's reader reads of it.
+pub enum Taken<'n> {
+    /// The element of `node` at `path`.
+    Node { node: &'n SchemaNode, path: String },
+    /// A `<frame>`, which the schema does not hold (a body stands for it,
+    /// unchecked): its name, `childclass`, position and orientation, as
+    /// MuJoCo 3.5.0's reader reads them (`xml_native_reader.cc:3628-3655`).
+    Frame,
+}
+
+impl Taken<'_> {
+    /// Whether the element takes `attribute`.
+    pub(crate) fn takes(&self, attribute: &str) -> bool {
+        match self {
+            Self::Node { node, path } => takes_attribute(node, path, attribute),
+            Self::Frame => [
+                "name",
+                "childclass",
+                "pos",
+                "quat",
+                "axisangle",
+                "xyaxes",
+                "zaxis",
+                "euler",
+            ]
+            .contains(&attribute),
+        }
+    }
+}
+
+/// What the element at schema path `path` takes (`mujoco/body/joint`: a body
+/// of any depth at `mujoco/body`, a default of any depth at
+/// `mujoco/default`, a frame at `mujoco/body/frame`), or `None` where no
+/// element is.
+pub fn at(path: &str) -> Option<Taken<'static>> {
+    if path == "mujoco/body/frame" {
+        return Some(Taken::Frame);
+    }
+    let mut segments = path.split('/');
+    if segments.next() != Some(MUJOCO_3_5_0.name) {
+        return None;
+    }
+    let mut node: &'static SchemaNode = &MUJOCO_3_5_0;
+    let mut at = MUJOCO_3_5_0.name.to_owned();
+    for segment in segments {
+        let (child, child_path) = children_of(node, &at)
+            .into_iter()
+            .find(|(child, _)| child.name == segment)?;
+        node = child;
+        at = child_path;
+    }
+    Some(Taken::Node { node, path: at })
+}
+
 /// The node's children with their schema paths, MuJoCo's then this crate's.
 fn children_of<'n>(node: &'n SchemaNode, path: &str) -> Vec<(&'n SchemaNode, String)> {
     let extended = EXTENSIONS.iter().filter_map(|x| match x {

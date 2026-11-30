@@ -33,9 +33,7 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                 let child_empty = matches!(event, Event::Empty(_));
                 match e.name().as_ref() {
                     b"body" => {
-                        worldbody
-                            .children
-                            .push(parse_body(reader, e, child_empty, true)?);
+                        worldbody.children.push(parse_body(reader, e, child_empty)?);
                         worldbody.items.push(MjcfItem::Body);
                     }
                     b"geom" => {
@@ -65,8 +63,13 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                         worldbody.items.push(MjcfItem::Flexcomp);
                     }
                     tag @ (b"camera" | b"light") => {
-                        // Its `target` alone: this crate makes no camera or light.
-                        let target = Attrs::new(e)?.string("target").filter(|t| !t.is_empty());
+                        // Its `target` alone: this crate makes no camera or light, which
+                        // it accepts with no effect (book L47).
+                        let path = format!("mujoco/body/{}", String::from_utf8_lossy(tag));
+                        let target = Attrs::read(e, &path, |a| {
+                            a.no_effect();
+                            Ok(a.string("target").filter(|t| !t.is_empty()))
+                        })?;
                         if tag == b"camera" {
                             worldbody.camera_targets.extend(target);
                         } else {
@@ -92,15 +95,10 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
 }
 
 /// Parse body element (`empty`: it closed itself, so it has no children).
-/// `schema_checked`: whether MuJoCo 3.5.0's schema checks the body's
-/// elements' attributes, which it does for a body the world body or a
-/// checked body holds and for none in a `<frame>`'s subtree (`mjXSchema::Check`
-/// recurses only into child `<body>` elements, `xml_util.cc:516-525`).
 pub(super) fn parse_body<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
     empty: bool,
-    schema_checked: bool,
 ) -> Result<MjcfBody> {
     let mut body = parse_body_attrs(start)?;
     if empty {
@@ -115,16 +113,13 @@ pub(super) fn parse_body<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 match e.name().as_ref() {
                     b"body" => {
-                        body.children
-                            .push(parse_body(reader, e, child_empty, schema_checked)?);
+                        body.children.push(parse_body(reader, e, child_empty)?);
                         body.items.push(MjcfItem::Body);
                     }
                     tag @ (b"joint" | b"freejoint") => {
                         // <freejoint/> is MuJoCo shorthand for <joint type="free"/>
                         let mut joint = if tag == b"joint" {
-                            parse_leaf(reader, e, child_empty, |e| {
-                                parse_joint_attrs(e, schema_checked)
-                            })?
+                            parse_leaf(reader, e, child_empty, parse_joint_attrs)?
                         } else {
                             parse_leaf(reader, e, child_empty, parse_freejoint_attrs)?
                         };
@@ -168,10 +163,22 @@ pub(super) fn parse_body<R: BufRead>(
                         body.flexcomps.push(parse_flexcomp(reader, e, child_empty)?);
                         body.items.push(MjcfItem::Flexcomp);
                     }
-                    b"plugin" => body.plugin = Some(parse_plugin_ref(reader, e, child_empty)?),
+                    b"plugin" => {
+                        body.plugin = Some(parse_plugin_ref(
+                            reader,
+                            e,
+                            child_empty,
+                            "mujoco/body/plugin",
+                        )?);
+                    }
                     tag @ (b"camera" | b"light") => {
-                        // Its `target` alone: this crate makes no camera or light.
-                        let target = Attrs::new(e)?.string("target").filter(|t| !t.is_empty());
+                        // Its `target` alone: this crate makes no camera or light, which
+                        // it accepts with no effect (book L47).
+                        let path = format!("mujoco/body/{}", String::from_utf8_lossy(tag));
+                        let target = Attrs::read(e, &path, |a| {
+                            a.no_effect();
+                            Ok(a.string("target").filter(|t| !t.is_empty()))
+                        })?;
                         if tag == b"camera" {
                             body.camera_targets.extend(target);
                         } else {
@@ -200,237 +207,229 @@ pub(super) fn parse_body_attrs(e: &BytesStart) -> Result<MjcfBody> {
     // contract (body.rs:127, 200 — name lookup and Option<String> mapping
     // both use is_empty() as the anonymous sentinel). The previous "unnamed"
     // placeholder collided across multiple anonymous bodies.
-    let a = Attrs::new(e)?;
-    let name = a.string("name").unwrap_or_default();
-    let mut body = MjcfBody::new(name);
+    Attrs::read(e, "mujoco/body", |a| {
+        let name = a.string("name").unwrap_or_default();
+        let mut body = MjcfBody::new(name);
 
-    if let Some(pos) = a.vec3("pos")? {
-        body.pos = pos;
-    }
-    if let Some(quat) = a.quat("quat")? {
-        body.quat = quat;
-    }
-    a.one_orientation()?;
-    body.euler = a.vec3("euler")?;
-    body.axisangle = a.vec4("axisangle")?;
-    body.xyaxes = a.array("xyaxes")?;
-    body.zaxis = a.vec3("zaxis")?;
-    body.childclass = a.string("childclass");
-    if let Some(mocap) = a.boolean("mocap")? {
-        body.mocap = mocap;
-    }
-    body.sleep = a.keyword_text("sleep", keywords::body_sleep)?;
-    if let Some(gc) = a.real("gravcomp")? {
-        body.gravcomp = Some(gc);
-    }
-    if let Some(user) = a.vector("user")? {
-        body.user = user;
-    }
+        if let Some(pos) = a.vec3("pos")? {
+            body.pos = pos;
+        }
+        if let Some(quat) = a.quat("quat")? {
+            body.quat = quat;
+        }
+        a.one_orientation()?;
+        body.euler = a.vec3("euler")?;
+        body.axisangle = a.vec4("axisangle")?;
+        body.xyaxes = a.array("xyaxes")?;
+        body.zaxis = a.vec3("zaxis")?;
+        body.childclass = a.string("childclass");
+        if let Some(mocap) = a.boolean("mocap")? {
+            body.mocap = mocap;
+        }
+        body.sleep = a.keyword_text("sleep", keywords::body_sleep)?;
+        if let Some(gc) = a.real("gravcomp")? {
+            body.gravcomp = Some(gc);
+        }
+        if let Some(user) = a.vector("user")? {
+            body.user = user;
+        }
 
-    Ok(body)
+        Ok(body)
+    })
 }
 
-/// Parse joint attributes; `align` refused where MuJoCo 3.5.0's schema
-/// checks the joint (`schema_checked`, [`parse_body`]).
-pub(super) fn parse_joint_attrs(e: &BytesStart, schema_checked: bool) -> Result<MjcfJoint> {
-    let a = Attrs::new(e)?;
-    if schema_checked {
-        refuse_joint_align(&a)?;
-    }
-    let mut joint = MjcfJoint::default();
+/// Parse joint attributes. MuJoCo 3.5.0's schema refuses `align` on a
+/// `<joint>` it checks; in a `<frame>`'s subtree, which it does not check,
+/// its reader passes it over, and so does this one.
+pub(super) fn parse_joint_attrs(e: &BytesStart) -> Result<MjcfJoint> {
+    Attrs::read(e, "mujoco/body/joint", |a| {
+        let mut joint = MjcfJoint::default();
 
-    joint.name = a.string("name").unwrap_or_default();
-    joint.class = a.string("class");
+        joint.name = a.string("name").unwrap_or_default();
+        joint.class = a.string("class");
 
-    joint.joint_type = a.keyword("type", MjcfJointType::from_str)?;
+        joint.joint_type = a.keyword("type", MjcfJointType::from_str)?;
 
-    joint.pos = a.vec3("pos")?;
-    joint.axis = a.vec3("axis")?;
-    joint.limited = a.tf_auto("limited")?;
-    joint.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
-    if let Some(pair) = a.array::<2>("range")? {
-        joint.range = Some(pair.into());
-    }
-    if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
-        joint.actuatorfrcrange = Some(pair.into());
-    }
-    joint.ref_pos = a.real("ref")?;
-    joint.spring_ref = a.real("springref")?;
-    joint.damping = a.real("damping")?;
-    joint.stiffness = a.real("stiffness")?;
-    joint.armature = a.real("armature")?;
-    joint.frictionloss = a.real("frictionloss")?;
-    joint.group = a.int("group")?;
+        joint.pos = a.vec3("pos")?;
+        joint.axis = a.vec3("axis")?;
+        joint.limited = a.tf_auto("limited")?;
+        joint.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
+        if let Some(pair) = a.array::<2>("range")? {
+            joint.range = Some(pair.into());
+        }
+        if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
+            joint.actuatorfrcrange = Some(pair.into());
+        }
+        joint.ref_pos = a.real("ref")?;
+        joint.spring_ref = a.real("springref")?;
+        joint.damping = a.real("damping")?;
+        joint.stiffness = a.real("stiffness")?;
+        joint.armature = a.real("armature")?;
+        joint.frictionloss = a.real("frictionloss")?;
+        joint.group = a.int("group")?;
 
-    // Joint limit solver parameters: solreflimit=[timeconst, dampratio],
-    // solimplimit=[d0, d_width, width, midpoint, power]
-    joint.solref_limit = a.prefix("solreflimit")?;
-    joint.solimp_limit = a.prefix("solimplimit")?;
+        // Joint limit solver parameters: solreflimit=[timeconst, dampratio],
+        // solimplimit=[d0, d_width, width, midpoint, power]
+        joint.solref_limit = a.prefix("solreflimit")?;
+        joint.solimp_limit = a.prefix("solimplimit")?;
 
-    // Joint friction loss solver parameters: solreffriction=[timeconst, dampratio],
-    // solimpfriction=[d0, d_width, width, midpoint, power]
-    joint.solreffriction = a.prefix("solreffriction")?;
-    joint.solimpfriction = a.prefix("solimpfriction")?;
+        // Joint friction loss solver parameters: solreffriction=[timeconst, dampratio],
+        // solimpfriction=[d0, d_width, width, midpoint, power]
+        joint.solreffriction = a.prefix("solreffriction")?;
+        joint.solimpfriction = a.prefix("solimpfriction")?;
 
-    // Gravity compensation routing (S4.2a).
-    joint.actuatorgravcomp = a.boolean("actuatorgravcomp")?;
+        // Gravity compensation routing (S4.2a).
+        joint.actuatorgravcomp = a.boolean("actuatorgravcomp")?;
 
-    joint.margin = a.real("margin")?;
-    if let Some(user) = a.vector("user")? {
-        joint.user = user;
-    }
+        joint.margin = a.real("margin")?;
+        if let Some(user) = a.vector("user")? {
+            joint.user = user;
+        }
 
-    Ok(joint)
-}
-
-/// `align` on a `<joint>`, which MuJoCo 3.5.0's schema refuses in a
-/// `<default>` and in a body it checks ("unrecognized attribute",
-/// `xml_native_reader.cc:159-163`, `:265-269`): only a `<freejoint>` takes it.
-/// Its reader never reads a `<joint>`'s `align`, so in a `<frame>`'s subtree,
-/// which the schema does not check, the attribute loads and does nothing.
-pub(super) fn refuse_joint_align(a: &Attrs) -> Result<()> {
-    if a.has("align") {
-        return Err(MjcfError::unknown_attribute("joint", "align"));
-    }
-    Ok(())
+        Ok(joint)
+    })
 }
 
 /// Parse freejoint attributes: a free joint MuJoCo 3.5.0 makes without
 /// defaults (`mjs_addFreeJoint`), so no class reaches it; it reads `name`,
 /// `group` and `align` (`xml_native_reader.cc:3569-3576`).
 pub(super) fn parse_freejoint_attrs(e: &BytesStart) -> Result<MjcfJoint> {
-    let a = Attrs::new(e)?;
-    let mut joint = MjcfJoint::default();
-    joint.joint_type = Some(MjcfJointType::Free);
-    joint.freejoint = true;
-    joint.name = a.string("name").unwrap_or_default();
-    joint.group = a.int("group")?;
-    joint.align = a.tf_auto("align")?;
-    Ok(joint)
+    Attrs::read(e, "mujoco/body/freejoint", |a| {
+        let mut joint = MjcfJoint::default();
+        joint.joint_type = Some(MjcfJointType::Free);
+        joint.freejoint = true;
+        joint.name = a.string("name").unwrap_or_default();
+        joint.group = a.int("group")?;
+        joint.align = a.tf_auto("align")?;
+        Ok(joint)
+    })
 }
 
 /// Parse geom attributes only.
 pub(super) fn parse_geom_attrs(e: &BytesStart) -> Result<MjcfGeom> {
-    let a = Attrs::new(e)?;
-    let mut geom = MjcfGeom::default();
+    Attrs::read(e, "mujoco/body/geom", |a| {
+        let mut geom = MjcfGeom::default();
 
-    geom.name = a.string("name");
-    geom.class = a.string("class");
+        geom.name = a.string("name");
+        geom.class = a.string("class");
 
-    geom.geom_type = a.keyword("type", MjcfGeomType::from_str)?;
+        geom.geom_type = a.keyword("type", MjcfGeomType::from_str)?;
 
-    geom.pos = a.vec3("pos")?;
-    geom.quat = a.quat("quat")?;
-    a.one_orientation()?;
-    geom.euler = a.vec3("euler")?;
-    geom.axisangle = a.vec4("axisangle")?;
-    geom.xyaxes = a.array("xyaxes")?;
-    geom.zaxis = a.vec3("zaxis")?;
-    // One up to three numbers (MuJoCo's `exact = false`), over its class's.
-    geom.size = a.prefix("size")?;
-    geom.fromto = a.array("fromto")?;
-    geom.friction = a.prefix("friction")?;
-    geom.density = a.real("density")?;
-    geom.mass = a.real("mass")?;
+        geom.pos = a.vec3("pos")?;
+        geom.quat = a.quat("quat")?;
+        a.one_orientation()?;
+        geom.euler = a.vec3("euler")?;
+        geom.axisangle = a.vec4("axisangle")?;
+        geom.xyaxes = a.array("xyaxes")?;
+        geom.zaxis = a.vec3("zaxis")?;
+        // One up to three numbers (MuJoCo's `exact = false`), over its class's.
+        geom.size = a.prefix("size")?;
+        geom.fromto = a.array("fromto")?;
+        geom.friction = a.prefix("friction")?;
+        geom.density = a.real("density")?;
+        geom.mass = a.real("mass")?;
 
-    geom.rgba = a.vec4("rgba")?;
-    geom.contype = a.int("contype")?;
-    geom.conaffinity = a.int("conaffinity")?;
-    geom.condim = a.int("condim")?;
-    geom.mesh = a.string("mesh");
-    geom.hfield = a.string("hfield");
+        geom.rgba = a.vec4("rgba")?;
+        geom.contype = a.int("contype")?;
+        geom.conaffinity = a.int("conaffinity")?;
+        geom.condim = a.int("condim")?;
+        geom.mesh = a.string("mesh");
+        geom.hfield = a.string("hfield");
 
-    // Contact solver parameters: solref=[timeconst, dampratio],
-    // solimp=[d0, d_width, width, midpoint, power].
-    // When two geoms collide, their params are combined via mj_contactParam:
-    // friction = element-wise max, solref/solimp = solmix-weighted average, condim = max.
-    geom.solref = a.prefix("solref")?;
-    geom.solimp = a.prefix("solimp")?;
+        // Contact solver parameters: solref=[timeconst, dampratio],
+        // solimp=[d0, d_width, width, midpoint, power].
+        // When two geoms collide, their params are combined via mj_contactParam:
+        // friction = element-wise max, solref/solimp = solmix-weighted average, condim = max.
+        geom.solref = a.prefix("solref")?;
+        geom.solimp = a.prefix("solimp")?;
 
-    // Contact parameter combination attributes (MuJoCo mj_contactParam)
-    geom.priority = a.int("priority")?;
-    geom.solmix = a.real("solmix")?;
-    geom.margin = a.real("margin")?;
-    geom.gap = a.real("gap")?;
-    geom.group = a.int("group")?;
-    geom.material = a.string("material");
+        // Contact parameter combination attributes (MuJoCo mj_contactParam)
+        geom.priority = a.int("priority")?;
+        geom.solmix = a.real("solmix")?;
+        geom.margin = a.real("margin")?;
+        geom.gap = a.real("gap")?;
+        geom.group = a.int("group")?;
+        geom.material = a.string("material");
 
-    // Fluid force parameters
-    geom.fluidshape = a.keyword("fluidshape", keywords::fluid_shape)?;
-    geom.fluidcoef = a.prefix("fluidcoef")?;
-    if let Some(user) = a.vector("user")? {
-        geom.user = user;
-    }
+        // Fluid force parameters
+        geom.fluidshape = a.keyword("fluidshape", keywords::fluid_shape)?;
+        geom.fluidcoef = a.prefix("fluidcoef")?;
+        if let Some(user) = a.vector("user")? {
+            geom.user = user;
+        }
 
-    // Parse shellinertia (boolean attribute)
-    geom.shellinertia = a.boolean("shellinertia")?;
-    geom.fitscale = a.real("fitscale")?;
+        // Parse shellinertia (boolean attribute)
+        geom.shellinertia = a.boolean("shellinertia")?;
+        geom.fitscale = a.real("fitscale")?;
 
-    Ok(geom)
+        Ok(geom)
+    })
 }
 
 /// Parse inertial attributes only.
 pub(super) fn parse_inertial_attrs(e: &BytesStart) -> Result<MjcfInertial> {
-    let a = Attrs::new(e)?;
-    let mut inertial = MjcfInertial::default();
+    Attrs::read(e, "mujoco/body/inertial", |a| {
+        let mut inertial = MjcfInertial::default();
 
-    // MuJoCo requires both (`xml_native_reader.cc`, measured: "required
-    // attribute missing"); an empty value is a missing one.
-    inertial.pos = a
-        .vec3("pos")?
-        .ok_or_else(|| MjcfError::missing_attribute("inertial", "pos"))?;
-    if let Some(quat) = a.quat("quat")? {
-        inertial.quat = quat;
-    }
-    let orientation = a.one_orientation()?;
-    inertial.euler = a.vec3("euler")?;
-    inertial.axisangle = a.vec4("axisangle")?;
-    inertial.xyaxes = a.array("xyaxes")?;
-    inertial.zaxis = a.vec3("zaxis")?;
-    inertial.mass = a
-        .real("mass")?
-        .ok_or_else(|| MjcfError::missing_attribute("inertial", "mass"))?;
-    inertial.diaginertia = a.vec3("diaginertia")?;
-    inertial.fullinertia = a.array("fullinertia")?;
-    // MuJoCo's reader refuses a `fullinertia` beside any orientation, a
-    // `quat` counted when written (`xml_native_reader.cc:3534-3537`).
-    if orientation && inertial.fullinertia.is_some() {
-        return Err(MjcfError::invalid_value(
-            "inertial",
-            "fullinertia",
-            "fullinertia and inertial orientation cannot both be specified",
-        ));
-    }
+        // MuJoCo requires both (`xml_native_reader.cc`, measured: "required
+        // attribute missing"); an empty value is a missing one.
+        inertial.pos = a
+            .vec3("pos")?
+            .ok_or_else(|| MjcfError::missing_attribute("inertial", "pos"))?;
+        if let Some(quat) = a.quat("quat")? {
+            inertial.quat = quat;
+        }
+        let orientation = a.one_orientation()?;
+        inertial.euler = a.vec3("euler")?;
+        inertial.axisangle = a.vec4("axisangle")?;
+        inertial.xyaxes = a.array("xyaxes")?;
+        inertial.zaxis = a.vec3("zaxis")?;
+        inertial.mass = a
+            .real("mass")?
+            .ok_or_else(|| MjcfError::missing_attribute("inertial", "mass"))?;
+        inertial.diaginertia = a.vec3("diaginertia")?;
+        inertial.fullinertia = a.array("fullinertia")?;
+        // MuJoCo's reader refuses a `fullinertia` beside any orientation, a
+        // `quat` counted when written (`xml_native_reader.cc:3534-3537`).
+        if orientation && inertial.fullinertia.is_some() {
+            return Err(MjcfError::invalid_value(
+                "inertial",
+                "fullinertia",
+                "fullinertia and inertial orientation cannot both be specified",
+            ));
+        }
 
-    Ok(inertial)
+        Ok(inertial)
+    })
 }
 
 /// Parse site attributes only.
 pub(super) fn parse_site_attrs(e: &BytesStart) -> Result<MjcfSite> {
-    let a = Attrs::new(e)?;
-    let mut site = MjcfSite::default();
+    Attrs::read(e, "mujoco/body/site", |a| {
+        let mut site = MjcfSite::default();
 
-    site.name = a.string("name").unwrap_or_default();
-    site.class = a.string("class");
+        site.name = a.string("name").unwrap_or_default();
+        site.class = a.string("class");
 
-    site.site_type = a.keyword_text("type", MjcfGeomType::from_str)?;
-    site.pos = a.vec3("pos")?;
-    site.quat = a.quat("quat")?;
-    a.one_orientation()?;
-    site.euler = a.vec3("euler")?;
-    site.axisangle = a.vec4("axisangle")?;
-    site.xyaxes = a.array("xyaxes")?;
-    site.zaxis = a.vec3("zaxis")?;
-    site.fromto = a.array("fromto")?;
-    site.size = a.prefix("size")?;
-    site.rgba = a.vec4("rgba")?;
-    site.group = a.int("group")?;
-    site.material = a.string("material");
-    if let Some(user) = a.vector("user")? {
-        site.user = user;
-    }
+        site.site_type = a.keyword_text("type", MjcfGeomType::from_str)?;
+        site.pos = a.vec3("pos")?;
+        site.quat = a.quat("quat")?;
+        a.one_orientation()?;
+        site.euler = a.vec3("euler")?;
+        site.axisangle = a.vec4("axisangle")?;
+        site.xyaxes = a.array("xyaxes")?;
+        site.zaxis = a.vec3("zaxis")?;
+        site.fromto = a.array("fromto")?;
+        site.size = a.prefix("size")?;
+        site.rgba = a.vec4("rgba")?;
+        site.group = a.int("group")?;
+        site.material = a.string("material");
+        if let Some(user) = a.vector("user")? {
+            site.user = user;
+        }
 
-    Ok(site)
+        Ok(site)
+    })
 }
 
 /// Parse frame element (`empty`: it closed itself, so it has no children).
@@ -451,9 +450,7 @@ pub(super) fn parse_frame<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 match e.name().as_ref() {
                     b"body" => {
-                        frame
-                            .bodies
-                            .push(parse_body(reader, e, child_empty, false)?);
+                        frame.bodies.push(parse_body(reader, e, child_empty)?);
                         frame.items.push(MjcfItem::Body);
                     }
                     b"geom" => {
@@ -487,8 +484,13 @@ pub(super) fn parse_frame<R: BufRead>(
                             "skipping <{}> inside <frame>: camera/light not yet supported",
                             String::from_utf8_lossy(tag)
                         );
-                        // Its `target` alone: this crate makes no camera or light.
-                        let target = Attrs::new(e)?.string("target").filter(|t| !t.is_empty());
+                        // Its `target` alone: this crate makes no camera or light, which
+                        // it accepts with no effect (book L47).
+                        let path = format!("mujoco/body/{}", String::from_utf8_lossy(tag));
+                        let target = Attrs::read(e, &path, |a| {
+                            a.no_effect();
+                            Ok(a.string("target").filter(|t| !t.is_empty()))
+                        })?;
                         if tag == b"camera" {
                             frame.camera_targets.extend(target);
                         } else {
@@ -543,13 +545,14 @@ fn parse_geom<R: BufRead>(reader: &mut Reader<R>, e: &BytesStart, empty: bool) -
                 let child_empty = matches!(event, Event::Empty(_));
                 let name = c.name().as_ref().to_vec();
                 if name == b"plugin" {
-                    let a = Attrs::new(c)?;
-                    geom.plugin = Some(MjcfPluginRef {
-                        plugin: a.string("plugin").unwrap_or_default(),
-                        instance: a.string("instance"),
-                        config: Vec::new(),
-                        active: true,
-                    });
+                    geom.plugin = Some(Attrs::read(c, "mujoco/body/geom/plugin", |a| {
+                        Ok(MjcfPluginRef {
+                            plugin: a.string("plugin").unwrap_or_default(),
+                            instance: a.string("instance"),
+                            config: Vec::new(),
+                            active: true,
+                        })
+                    })?);
                 }
                 skip_element(reader, &name, child_empty)?;
             }
@@ -578,23 +581,24 @@ fn parse_leaf<R: BufRead, T>(
 
 /// Parse frame attributes only.
 pub(super) fn parse_frame_attrs(e: &BytesStart) -> Result<MjcfFrame> {
-    let a = Attrs::new(e)?;
-    let mut frame = MjcfFrame::default();
+    Attrs::read(e, "mujoco/body/frame", |a| {
+        let mut frame = MjcfFrame::default();
 
-    frame.name = a.string("name");
-    frame.childclass = a.string("childclass");
+        frame.name = a.string("name");
+        frame.childclass = a.string("childclass");
 
-    if let Some(pos) = a.vec3("pos")? {
-        frame.pos = pos;
-    }
-    if let Some(quat) = a.quat("quat")? {
-        frame.quat = quat;
-    }
-    a.one_orientation()?;
-    frame.euler = a.vec3("euler")?;
-    frame.axisangle = a.vec4("axisangle")?;
-    frame.xyaxes = a.array("xyaxes")?;
-    frame.zaxis = a.vec3("zaxis")?;
+        if let Some(pos) = a.vec3("pos")? {
+            frame.pos = pos;
+        }
+        if let Some(quat) = a.quat("quat")? {
+            frame.quat = quat;
+        }
+        a.one_orientation()?;
+        frame.euler = a.vec3("euler")?;
+        frame.axisangle = a.vec4("axisangle")?;
+        frame.xyaxes = a.array("xyaxes")?;
+        frame.zaxis = a.vec3("zaxis")?;
 
-    Ok(frame)
+        Ok(frame)
+    })
 }

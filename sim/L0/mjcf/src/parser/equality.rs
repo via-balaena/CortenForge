@@ -81,218 +81,153 @@ pub(super) fn parse_equality<R: BufRead>(
     Ok(equality)
 }
 
-/// Every attribute MuJoCo 3.5.0's schema gives an element of `<equality>`
-/// (`xml_native_reader.cc:356-368`).
-const EQUALITY_ATTRIBUTES: [&str; 18] = [
-    "name",
-    "class",
-    "body1",
-    "body2",
-    "anchor",
-    "site1",
-    "site2",
-    "relpose",
-    "torquescale",
-    "joint1",
-    "joint2",
-    "polycoef",
-    "tendon1",
-    "tendon2",
-    "flex",
-    "active",
-    "solref",
-    "solimp",
-];
-
-/// The attributes MuJoCo 3.5.0's schema gives each element of `<equality>`.
-const CONNECT_TAKES: &[&str] = &[
-    "name", "class", "body1", "body2", "anchor", "site1", "site2", "active", "solref", "solimp",
-];
-const WELD_TAKES: &[&str] = &[
-    "name",
-    "class",
-    "body1",
-    "body2",
-    "relpose",
-    "anchor",
-    "site1",
-    "site2",
-    "active",
-    "solref",
-    "solimp",
-    "torquescale",
-];
-const JOINT_TAKES: &[&str] = &[
-    "name", "class", "joint1", "joint2", "polycoef", "active", "solref", "solimp",
-];
-const TENDON_TAKES: &[&str] = &[
-    "name", "class", "tendon1", "tendon2", "polycoef", "active", "solref", "solimp",
-];
-const FLEX_TAKES: &[&str] = &["name", "class", "flex", "active", "solref", "solimp"];
-
-/// Refuses an attribute another element of `<equality>` takes and `element`
-/// does not ([`EQUALITY_ATTRIBUTES`], `takes`), as MuJoCo 3.5.0's schema
-/// refuses it ("Schema violation: unrecognized attribute", measured on each
-/// element), the first such one written. An attribute no element of
-/// `<equality>` takes is not checked here.
-fn refuse_foreign_attributes(a: &Attrs, element: &str, takes: &[&str]) -> Result<()> {
-    let foreign: Vec<&str> = EQUALITY_ATTRIBUTES
-        .iter()
-        .copied()
-        .filter(|attribute| !takes.contains(attribute))
-        .collect();
-    match a.first_of(&foreign) {
-        Some(attribute) => Err(MjcfError::unknown_attribute(element, attribute)),
-        None => Ok(()),
-    }
-}
-
 /// Parse connect constraint attributes.
 pub(super) fn parse_connect_attrs(e: &BytesStart) -> Result<MjcfConnect> {
-    let a = Attrs::new(e)?;
-    refuse_foreign_attributes(&a, "connect", CONNECT_TAKES)?;
-    let mut connect = MjcfConnect::default();
+    Attrs::read(e, "mujoco/equality/connect", |a| {
+        let mut connect = MjcfConnect::default();
 
-    connect.name = a.string("name");
-    connect.class = a.string("class");
+        connect.name = a.string("name");
+        connect.class = a.string("class");
 
-    connect.body1 = a.string("body1");
-    connect.body2 = a.string("body2");
-    connect.anchor = a.vec3("anchor")?;
-    connect.site1 = a.string("site1");
-    connect.site2 = a.string("site2");
-    crate::builder::equality::connect_form(&connect)?;
+        connect.body1 = a.string("body1");
+        connect.body2 = a.string("body2");
+        connect.anchor = a.vec3("anchor")?;
+        connect.site1 = a.string("site1");
+        connect.site2 = a.string("site2");
+        crate::builder::equality::connect_form(&connect)?;
 
-    // Parse solver parameters
-    connect.solimp = a.prefix("solimp")?;
-    connect.solref = a.prefix("solref")?;
+        // Parse solver parameters
+        connect.solimp = a.prefix("solimp")?;
+        connect.solref = a.prefix("solref")?;
 
-    // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
-    connect.active = a.boolean("active")?;
+        // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
+        connect.active = a.boolean("active")?;
 
-    Ok(connect)
+        Ok(connect)
+    })
 }
 
 /// Parse weld constraint attributes.
 pub(super) fn parse_weld_attrs(e: &BytesStart) -> Result<MjcfWeld> {
-    let a = Attrs::new(e)?;
-    refuse_foreign_attributes(&a, "weld", WELD_TAKES)?;
-    let mut weld = MjcfWeld::default();
+    Attrs::read(e, "mujoco/equality/weld", |a| {
+        let mut weld = MjcfWeld::default();
 
-    weld.name = a.string("name");
-    weld.class = a.string("class");
+        weld.name = a.string("name");
+        weld.class = a.string("class");
 
-    weld.body1 = a.string("body1");
-    weld.body2 = a.string("body2");
-    weld.site1 = a.string("site1");
-    weld.site2 = a.string("site2");
-    weld.anchor = a.vec3("anchor")?;
-    // relpose: [x y z qw qx qy qz]
-    weld.relpose = a.array("relpose")?;
-    crate::builder::equality::weld_form(&weld)?;
-    weld.torquescale = a.real("torquescale")?;
+        weld.body1 = a.string("body1");
+        weld.body2 = a.string("body2");
+        weld.site1 = a.string("site1");
+        weld.site2 = a.string("site2");
+        weld.anchor = a.vec3("anchor")?;
+        // relpose: [x y z qw qx qy qz]
+        weld.relpose = a.array("relpose")?;
+        crate::builder::equality::weld_form(&weld)?;
+        weld.torquescale = a.real("torquescale")?;
 
-    // Parse solver parameters
-    weld.solimp = a.prefix("solimp")?;
-    weld.solref = a.prefix("solref")?;
+        // Parse solver parameters
+        weld.solimp = a.prefix("solimp")?;
+        weld.solref = a.prefix("solref")?;
 
-    // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
-    weld.active = a.boolean("active")?;
+        // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
+        weld.active = a.boolean("active")?;
 
-    Ok(weld)
+        Ok(weld)
+    })
 }
 
 /// Parse joint equality constraint attributes.
 pub(super) fn parse_joint_equality_attrs(e: &BytesStart) -> Result<MjcfJointEquality> {
-    let a = Attrs::new(e)?;
-    refuse_foreign_attributes(&a, "joint", JOINT_TAKES)?;
-    let mut joint_eq = MjcfJointEquality::default();
+    Attrs::read(e, "mujoco/equality/joint", |a| {
+        let mut joint_eq = MjcfJointEquality::default();
 
-    joint_eq.name = a.string("name");
-    joint_eq.class = a.string("class");
+        joint_eq.name = a.string("name");
+        joint_eq.class = a.string("class");
 
-    // joint1 is required
-    joint_eq.joint1 = a
-        .string("joint1")
-        .ok_or_else(|| MjcfError::missing_attribute("joint", "joint1"))?;
+        // joint1 is required
+        joint_eq.joint1 = a
+            .string("joint1")
+            .ok_or_else(|| MjcfError::missing_attribute("joint", "joint1"))?;
 
-    // joint2 is optional (for coupling constraints)
-    joint_eq.joint2 = a.string("joint2");
+        // joint2 is optional (for coupling constraints)
+        joint_eq.joint2 = a.string("joint2");
 
-    // Parse polycoef (polynomial coefficients for coupling)
-    if let Some(polycoef) = polycoef::<11>(&a)? {
-        joint_eq.polycoef = polycoef;
-    }
+        // Parse polycoef (polynomial coefficients for coupling)
+        if let Some(polycoef) = polycoef::<11>(a)? {
+            joint_eq.polycoef = polycoef;
+        }
 
-    // Parse solver parameters
-    joint_eq.solimp = a.prefix("solimp")?;
-    joint_eq.solref = a.prefix("solref")?;
+        // Parse solver parameters
+        joint_eq.solimp = a.prefix("solimp")?;
+        joint_eq.solref = a.prefix("solref")?;
 
-    // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
-    joint_eq.active = a.boolean("active")?;
+        // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
+        joint_eq.active = a.boolean("active")?;
 
-    Ok(joint_eq)
+        Ok(joint_eq)
+    })
 }
 
 /// Parse distance constraint attributes.
 pub(super) fn parse_distance_attrs(e: &BytesStart) -> Result<MjcfDistance> {
-    let a = Attrs::new(e)?;
-    let mut distance = MjcfDistance::default();
+    Attrs::read(e, "mujoco/equality/distance", |a| {
+        let mut distance = MjcfDistance::default();
 
-    distance.name = a.string("name");
-    distance.class = a.string("class");
+        distance.name = a.string("name");
+        distance.class = a.string("class");
 
-    // geom1 is required
-    distance.geom1 = a
-        .string("geom1")
-        .ok_or_else(|| MjcfError::missing_attribute("distance", "geom1"))?;
+        // geom1 is required
+        distance.geom1 = a
+            .string("geom1")
+            .ok_or_else(|| MjcfError::missing_attribute("distance", "geom1"))?;
 
-    // geom2 is optional (defaults to world origin)
-    distance.geom2 = a.string("geom2");
+        // geom2 is optional (defaults to world origin)
+        distance.geom2 = a.string("geom2");
 
-    // Parse target distance
-    distance.distance = a.real("distance")?;
+        // Parse target distance
+        distance.distance = a.real("distance")?;
 
-    // Parse solver parameters
-    distance.solimp = a.prefix("solimp")?;
-    distance.solref = a.prefix("solref")?;
+        // Parse solver parameters
+        distance.solimp = a.prefix("solimp")?;
+        distance.solref = a.prefix("solref")?;
 
-    // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
-    distance.active = a.boolean("active")?;
+        // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
+        distance.active = a.boolean("active")?;
 
-    Ok(distance)
+        Ok(distance)
+    })
 }
 
 /// Parse tendon equality constraint attributes.
 pub(super) fn parse_tendon_equality_attrs(e: &BytesStart) -> Result<MjcfTendonEquality> {
-    let a = Attrs::new(e)?;
-    refuse_foreign_attributes(&a, "tendon", TENDON_TAKES)?;
-    let mut ten_eq = MjcfTendonEquality::default();
+    Attrs::read(e, "mujoco/equality/tendon", |a| {
+        let mut ten_eq = MjcfTendonEquality::default();
 
-    ten_eq.name = a.string("name");
-    ten_eq.class = a.string("class");
+        ten_eq.name = a.string("name");
+        ten_eq.class = a.string("class");
 
-    // tendon1 is required
-    ten_eq.tendon1 = a
-        .string("tendon1")
-        .ok_or_else(|| MjcfError::missing_attribute("tendon", "tendon1"))?;
+        // tendon1 is required
+        ten_eq.tendon1 = a
+            .string("tendon1")
+            .ok_or_else(|| MjcfError::missing_attribute("tendon", "tendon1"))?;
 
-    // tendon2 is optional (for coupling constraints)
-    ten_eq.tendon2 = a.string("tendon2");
+        // tendon2 is optional (for coupling constraints)
+        ten_eq.tendon2 = a.string("tendon2");
 
-    // Parse polycoef (polynomial coefficients for coupling)
-    if let Some(polycoef) = polycoef::<5>(&a)? {
-        ten_eq.polycoef = polycoef;
-    }
+        // Parse polycoef (polynomial coefficients for coupling)
+        if let Some(polycoef) = polycoef::<5>(a)? {
+            ten_eq.polycoef = polycoef;
+        }
 
-    // Parse solver parameters
-    ten_eq.solimp = a.prefix("solimp")?;
-    ten_eq.solref = a.prefix("solref")?;
+        // Parse solver parameters
+        ten_eq.solimp = a.prefix("solimp")?;
+        ten_eq.solref = a.prefix("solref")?;
 
-    // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
-    ten_eq.active = a.boolean("active")?;
+        // Parse active flag (Option<bool>: None = not set, cascaded from defaults)
+        ten_eq.active = a.boolean("active")?;
 
-    Ok(ten_eq)
+        Ok(ten_eq)
+    })
 }
 
 /// Parse a flex equality constraint's attributes (`<equality><flex>`, or
@@ -302,20 +237,27 @@ pub(super) fn parse_flex_equality_attrs(
     e: &BytesStart,
     vertices: bool,
 ) -> Result<MjcfFlexEquality> {
-    let a = Attrs::new(e)?;
-    let element = if vertices { "flexvert" } else { "flex" };
-    refuse_foreign_attributes(&a, element, FLEX_TAKES)?;
-    Ok(MjcfFlexEquality {
-        name: a.string("name"),
-        class: a.string("class"),
-        flex: a
-            .string("flex")
-            .ok_or_else(|| MjcfError::missing_attribute(element, "flex"))?,
-        solimp: a.prefix("solimp")?,
-        solref: a.prefix("solref")?,
-        active: a.boolean("active")?,
-        vertices,
-    })
+    Attrs::read(
+        e,
+        &format!(
+            "mujoco/equality/{}",
+            String::from_utf8_lossy(e.name().as_ref())
+        ),
+        |a| {
+            let element = if vertices { "flexvert" } else { "flex" };
+            Ok(MjcfFlexEquality {
+                name: a.string("name"),
+                class: a.string("class"),
+                flex: a
+                    .string("flex")
+                    .ok_or_else(|| MjcfError::missing_attribute(element, "flex"))?,
+                solimp: a.prefix("solimp")?,
+                solref: a.prefix("solref")?,
+                active: a.boolean("active")?,
+                vertices,
+            })
+        },
+    )
 }
 
 /// `polycoef`: one up to `N` coefficients, the ones not given MuJoCo's

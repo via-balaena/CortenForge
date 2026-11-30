@@ -103,10 +103,10 @@ fn check_xml_syntax(xml: &str) -> Result<()> {
         let after = usize::try_from(reader.buffer_position()).unwrap_or(xml.len());
         match event {
             Ok(Event::Empty(e)) => {
-                Attrs::new(&e).map_err(|err| err.at(locate(xml, after)))?;
+                Attrs::peek(&e).map_err(|err| err.at(locate(xml, after)))?;
             }
             Ok(Event::Start(e)) => {
-                Attrs::new(&e).map_err(|err| err.at(locate(xml, after)))?;
+                Attrs::peek(&e).map_err(|err| err.at(locate(xml, after)))?;
                 open.push((
                     String::from_utf8_lossy(e.name().as_ref()).into_owned(),
                     after,
@@ -215,7 +215,7 @@ fn show_path(path: &[String]) -> String {
 /// An element's tag, with its name when it has one (`body 'a'`).
 fn segment(e: &BytesStart) -> String {
     let tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-    match Attrs::new(e).ok().and_then(|a| a.string("name")) {
+    match Attrs::peek(e).ok().and_then(|a| a.string("name")) {
         Some(name) => format!("{tag} '{name}'"),
         None => tag,
     }
@@ -273,9 +273,10 @@ fn parse_mujoco<R: BufRead>(
 ) -> Result<MjcfModel> {
     // A model without a `model` attribute takes MuJoCo 3.5.0's default name
     // (`user_model.cc:158`); `model=""` names it "" (measured).
-    let name = Attrs::new(start)?
-        .string("model")
-        .unwrap_or_else(|| crate::types::DEFAULT_MODEL_NAME.to_string());
+    let name = Attrs::read(start, "mujoco", |a| {
+        Ok(a.string("model")
+            .unwrap_or_else(|| crate::types::DEFAULT_MODEL_NAME.to_string()))
+    })?;
     let mut model = MjcfModel::new(name);
     if empty {
         return Ok(model);

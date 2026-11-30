@@ -4685,3 +4685,13 @@ ceb4784d689afa18	sim/L0/mjcf/tests/limits.rs:810
 e31c5df68310ad47	sim/L0/mjcf/tests/refusal_order.rs:2689
 f822682a64b04ee0	sim/L0/mjcf/tests/limits.rs:817
 f8f2d677755d30cd	sim/L0/mjcf/tests/limits.rs:668
+1dc83f25c3b9fb07	sim/L0/mjcf/tests/read_tracking.rs:29
+636147758f25c618	sim/L0/mjcf/tests/read_tracking.rs:30
+6f54612c23f40c38	sim/L0/mjcf/tests/read_tracking.rs:50
+787aec0680c0b638	sim/L0/mjcf/tests/read_tracking.rs:49
+7db13e8c1ca8c8de	sim/L0/mjcf/tests/read_tracking.rs:55
+a59f325870301db5	sim/L0/mjcf/tests/read_tracking.rs:58
+bb9a02ccd0b016ab	sim/L0/mjcf/tests/limits.rs:619
+cc4532eaff8ffbe9	sim/L0/mjcf/tests/read_tracking.rs:52
+d3ca8dc12179dcb2	sim/L0/mjcf/tests/read_tracking.rs:70
+f908e2d97e5f48ee	sim/L0/mjcf/tests/read_tracking.rs:40

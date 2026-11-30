@@ -10,7 +10,6 @@ use crate::keywords;
 use crate::types::{MjcfSensor, MjcfSensorType};
 
 use super::attrs::{Attrs, is_c_space, skip_element};
-use super::extension::parse_plugin_ref;
 
 // ============================================================================
 // Sensor parsing
@@ -34,9 +33,10 @@ pub(super) fn parse_sensors<R: BufRead>(
                 let elem_name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 let sensor_type = MjcfSensorType::from_str(&elem_name)
                     .ok_or_else(|| unread_sensor(&elem_name))?;
-                let mut sensor = parse_sensor_attrs(e, sensor_type)?;
-                // Parse children (may contain <plugin> sub-element)
-                parse_sensor_children(reader, elem_name.as_bytes(), &mut sensor, child_empty)?;
+                let sensor = parse_sensor_attrs(e, sensor_type)?;
+                // MuJoCo 3.5.0's schema gives a sensor no child but a plugin
+                // sensor's <config>, and this crate refuses a plugin sensor.
+                skip_element(reader, elem_name.as_bytes(), child_empty)?;
                 sensors.push(sensor);
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"sensor" => break,
@@ -120,137 +120,111 @@ pub(super) fn parse_sensor_attrs(
     e: &BytesStart,
     sensor_type: MjcfSensorType,
 ) -> Result<MjcfSensor> {
-    let a = Attrs::new(e)?;
-    let mut sensor = MjcfSensor {
-        sensor_type,
-        ..Default::default()
-    };
+    Attrs::read_shared(
+        e,
+        &format!(
+            "mujoco/sensor/{}",
+            String::from_utf8_lossy(e.name().as_ref())
+        ),
+        |a| {
+            let mut sensor = MjcfSensor {
+                sensor_type,
+                ..Default::default()
+            };
 
-    sensor.name = a.string("name").unwrap_or_default();
-    sensor.class = a.string("class");
+            sensor.name = a.string("name").unwrap_or_default();
+            sensor.class = a.string("class");
 
-    // Different sensor types use different attribute names for their target
-    sensor.objname = a
-        .string("joint")
-        .or_else(|| a.string("site"))
-        .or_else(|| a.string("body"))
-        .or_else(|| a.string("geom"))
-        .or_else(|| a.string("tendon"))
-        .or_else(|| a.string("actuator"))
-        .or_else(|| a.string("objname"));
+            // Different sensor types use different attribute names for their target
+            sensor.objname = a
+                .string("joint")
+                .or_else(|| a.string("site"))
+                .or_else(|| a.string("body"))
+                .or_else(|| a.string("geom"))
+                .or_else(|| a.string("tendon"))
+                .or_else(|| a.string("actuator"))
+                .or_else(|| a.string("objname"));
 
-    // Dual-object attributes for distance/normal/fromto sensors
-    if matches!(
-        sensor_type,
-        MjcfSensorType::Distance | MjcfSensorType::Normal | MjcfSensorType::Fromto
-    ) {
-        sensor.geom1 = a.string("geom1");
-        sensor.geom2 = a.string("geom2");
-        sensor.body1 = a.string("body1");
-        sensor.body2 = a.string("body2");
+            // Dual-object attributes for distance/normal/fromto sensors
+            if matches!(
+                sensor_type,
+                MjcfSensorType::Distance | MjcfSensorType::Normal | MjcfSensorType::Fromto
+            ) {
+                sensor.geom1 = a.string("geom1");
+                sensor.geom2 = a.string("geom2");
+                sensor.body1 = a.string("body1");
+                sensor.body2 = a.string("body2");
 
-        // Strict XOR validation: exactly one of {geom1, body1} required
-        let has_obj1 = sensor.geom1.is_some() || sensor.body1.is_some();
-        let has_both_obj1 = sensor.geom1.is_some() && sensor.body1.is_some();
-        if !has_obj1 || has_both_obj1 {
-            tracing::warn!(
-                "sensor '{}': exactly one of (geom1, body1) must be specified",
-                sensor.name
-            );
-        }
+                // Strict XOR validation: exactly one of {geom1, body1} required
+                let has_obj1 = sensor.geom1.is_some() || sensor.body1.is_some();
+                let has_both_obj1 = sensor.geom1.is_some() && sensor.body1.is_some();
+                if !has_obj1 || has_both_obj1 {
+                    tracing::warn!(
+                        "sensor '{}': exactly one of (geom1, body1) must be specified",
+                        sensor.name
+                    );
+                }
 
-        // Strict XOR validation: exactly one of {geom2, body2} required
-        let has_obj2 = sensor.geom2.is_some() || sensor.body2.is_some();
-        let has_both_obj2 = sensor.geom2.is_some() && sensor.body2.is_some();
-        if !has_obj2 || has_both_obj2 {
-            tracing::warn!(
-                "sensor '{}': exactly one of (geom2, body2) must be specified",
-                sensor.name
-            );
-        }
-    }
-
-    // Explicit object type (frame and user sensors — builder validates)
-    sensor.objtype = a.string("objtype");
-
-    // Separate reftype and refname (previously conflated)
-    sensor.reftype = a.string("reftype");
-    sensor.refname = a.string("refname");
-
-    sensor.noise = a.real("noise")?;
-    sensor.cutoff = a.real("cutoff")?;
-
-    if let Some(user) = a.vector("user")? {
-        sensor.user = user;
-    }
-
-    sensor.nsample = a.int("nsample")?;
-    sensor.interp = a.keyword_text("interp", keywords::interp)?;
-    sensor.delay = a.real("delay")?;
-    // MuJoCo reads `period [phase]` (`exact = false`); the phase is read with
-    // the rest of delay and history (book L48), the period here.
-    sensor.interval = a
-        .prefix::<2>("interval")?
-        .map(|interval| interval.given()[0]);
-
-    if sensor_type == MjcfSensorType::Rangefinder {
-        // MuJoCo's reader checks the attachment before the data
-        // (`xml_native_reader.cc:4097-4101`).
-        if a.has("site") == a.has("camera") {
-            return Err(MjcfError::invalid_value(
-                "rangefinder",
-                "site",
-                "rangefinder requires exactly one of 'site' or 'camera'",
-            ));
-        }
-        check_ray_data(&a)?;
-    }
-    if sensor_type == MjcfSensorType::User {
-        sensor.dim = a.int("dim")?;
-        sensor.needstage = a.string("needstage");
-        sensor.datatype = a.string("datatype");
-        crate::builder::sensor::user_sensor_read_checks(
-            sensor.objtype.as_deref(),
-            sensor.objname.as_deref(),
-            sensor.dim,
-            sensor.needstage.as_deref(),
-            sensor.datatype.as_deref(),
-        )?;
-    }
-
-    Ok(sensor)
-}
-
-/// Parse children of a sensor element (may contain `<plugin>` sub-element;
-/// `empty`: the sensor closed itself, so it has none).
-pub(super) fn parse_sensor_children<R: BufRead>(
-    reader: &mut Reader<R>,
-    parent_tag: &[u8],
-    sensor: &mut MjcfSensor,
-    empty: bool,
-) -> Result<()> {
-    if empty {
-        return Ok(());
-    }
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
-                let child_empty = matches!(event, Event::Empty(_));
-                if e.name().as_ref() == b"plugin" {
-                    sensor.plugin = Some(parse_plugin_ref(reader, e, child_empty)?);
-                } else {
-                    skip_element(reader, e.name().as_ref(), child_empty)?;
+                // Strict XOR validation: exactly one of {geom2, body2} required
+                let has_obj2 = sensor.geom2.is_some() || sensor.body2.is_some();
+                let has_both_obj2 = sensor.geom2.is_some() && sensor.body2.is_some();
+                if !has_obj2 || has_both_obj2 {
+                    tracing::warn!(
+                        "sensor '{}': exactly one of (geom2, body2) must be specified",
+                        sensor.name
+                    );
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == parent_tag => break,
-            Ok(Event::Eof) => {
-                return Err(MjcfError::eof_in(String::from_utf8_lossy(parent_tag)));
+
+            // Explicit object type (frame and user sensors — builder validates)
+            sensor.objtype = a.string("objtype");
+
+            // Separate reftype and refname (previously conflated)
+            sensor.reftype = a.string("reftype");
+            sensor.refname = a.string("refname");
+
+            sensor.noise = a.real("noise")?;
+            sensor.cutoff = a.real("cutoff")?;
+
+            if let Some(user) = a.vector("user")? {
+                sensor.user = user;
             }
-            Ok(_) => {}
-            Err(e) => return Err(MjcfError::xml(e)),
-        }
-        buf.clear();
-    }
-    Ok(())
+
+            sensor.nsample = a.int("nsample")?;
+            sensor.interp = a.keyword_text("interp", keywords::interp)?;
+            sensor.delay = a.real("delay")?;
+            // MuJoCo reads `period [phase]` (`exact = false`); the phase is read with
+            // the rest of delay and history (book L48), the period here.
+            sensor.interval = a
+                .prefix::<2>("interval")?
+                .map(|interval| interval.given()[0]);
+
+            if sensor_type == MjcfSensorType::Rangefinder {
+                // MuJoCo's reader checks the attachment before the data
+                // (`xml_native_reader.cc:4097-4101`).
+                if a.has("site") == a.has("camera") {
+                    return Err(MjcfError::invalid_value(
+                        "rangefinder",
+                        "site",
+                        "rangefinder requires exactly one of 'site' or 'camera'",
+                    ));
+                }
+                check_ray_data(a)?;
+            }
+            if sensor_type == MjcfSensorType::User {
+                sensor.dim = a.int("dim")?;
+                sensor.needstage = a.string("needstage");
+                sensor.datatype = a.string("datatype");
+                crate::builder::sensor::user_sensor_read_checks(
+                    sensor.objtype.as_deref(),
+                    sensor.objname.as_deref(),
+                    sensor.dim,
+                    sensor.needstage.as_deref(),
+                    sensor.datatype.as_deref(),
+                )?;
+            }
+
+            Ok(sensor)
+        },
+    )
 }

@@ -53,9 +53,10 @@ fn parse_tuple<R: BufRead>(
     e: &BytesStart,
     empty: bool,
 ) -> Result<MjcfTuple> {
-    let name = Attrs::new(e)?
-        .string("name")
-        .ok_or_else(|| MjcfError::missing_attribute("tuple", "name"))?;
+    let name = Attrs::read(e, "mujoco/custom/tuple", |a| {
+        a.string("name")
+            .ok_or_else(|| MjcfError::missing_attribute("tuple", "name"))
+    })?;
     let mut tuple = MjcfTuple {
         name,
         elements: Vec::new(),
@@ -69,13 +70,18 @@ fn parse_tuple<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"element" {
-                    let a = Attrs::new(e)?;
-                    let objtype = a
-                        .string("objtype")
-                        .ok_or_else(|| MjcfError::missing_attribute("element", "objtype"))?;
-                    let objname = a
-                        .string("objname")
-                        .ok_or_else(|| MjcfError::missing_attribute("element", "objname"))?;
+                    let (objtype, objname) = Attrs::read(e, "mujoco/custom/tuple/element", |a| {
+                        // Its `prm`, which sim-core keeps nowhere, has no effect
+                        // (D-TUPLE-UNCHECKED).
+                        a.pass_over(&["prm"]);
+                        let objtype = a
+                            .string("objtype")
+                            .ok_or_else(|| MjcfError::missing_attribute("element", "objtype"))?;
+                        let objname = a
+                            .string("objname")
+                            .ok_or_else(|| MjcfError::missing_attribute("element", "objname"))?;
+                        Ok((objtype, objname))
+                    })?;
                     tuple.elements.push(MjcfTupleElement { objtype, objname });
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;

@@ -50,17 +50,18 @@ pub(super) fn parse_keyframes<R: BufRead>(
 
 /// Parse attributes of a single `<key>` element.
 pub(super) fn parse_key_attrs(e: &BytesStart) -> Result<MjcfKeyframe> {
-    let a = Attrs::new(e)?;
-    let mut kf = MjcfKeyframe::default();
+    Attrs::read(e, "mujoco/keyframe/key", |a| {
+        let mut kf = MjcfKeyframe::default();
 
-    kf.name = a.string("name").unwrap_or_default();
-    kf.time = a.real("time")?.unwrap_or(0.0);
-    kf.qpos = a.vector("qpos")?;
-    kf.qvel = a.vector("qvel")?;
-    kf.act = a.vector("act")?;
-    kf.ctrl = a.vector("ctrl")?;
-    kf.mpos = a.vector("mpos")?;
-    kf.mquat = a.vector("mquat")?;
+        kf.name = a.string("name").unwrap_or_default();
+        kf.time = a.real("time")?.unwrap_or(0.0);
+        kf.qpos = a.vector("qpos")?;
+        kf.qvel = a.vector("qvel")?;
+        kf.act = a.vector("act")?;
+        kf.ctrl = a.vector("ctrl")?;
+        kf.mpos = a.vector("mpos")?;
+        kf.mquat = a.vector("mquat")?;
 
-    Ok(kf)
+        Ok(kf)
+    })
 }

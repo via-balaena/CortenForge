@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2482
+# agree_floor 2489
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -532,6 +532,7 @@
 1db55aebe24c5058	ours-refused	divergence=D-OPTION-TIMESTEP
 1db7441b43fc8209	both-refuse
 1dbc1aa4d80758f3	agree
+1dc83f25c3b9fb07	ours-refused	divergence=D-UNREAD-ATTRIBUTE
 1dd022d80c047df3	both-refuse
 1de2df5e6cfba237	agree
 1df6da8cb4de1a9c	both-refuse
@@ -1787,6 +1788,7 @@
 6342adaf75be64c3	agree
 6343fad7d79d7b23	agree
 6357e1f66d602d0e	both-refuse
+636147758f25c618	ours-refused	divergence=D-UNREAD-ATTRIBUTE
 636654b6553c14e1	both-refuse
 6369216c6a77046c	agree
 636fc5d54faed8c4	agree
@@ -2005,6 +2007,7 @@
 6f4a3725d6ce0d06	agree
 6f4bf93fb5dae03c	both-refuse
 6f4e3d98e3cdd6f3	both-refuse
+6f54612c23f40c38	agree
 6f56af0b49a5d4ed	agree
 6f5af74b5dc59346	agree
 6f685a768ff198cd	both-refuse
@@ -2167,6 +2170,7 @@
 7858e718ebb9a5fa	agree
 7863273519d4e725	both-refuse
 7865a80cd0160194	both-refuse
+787aec0680c0b638	agree
 789db92de7acd240	mj-refuses	divergence=D-FRAME-SENSOR-OBJTYPE
 78e2a93b0c711bc8	both-refuse
 78fbda1f88441799	agree
@@ -2251,6 +2255,7 @@
 7d9749f4d69ce186	agree
 7da3d52c5be24536	agree
 7dacdd0453660dca	agree
+7db13e8c1ca8c8de	agree
 7dc520b04e1680c8	both-refuse
 7de1c0e574aa1af1	agree
 7e0cb1d4bae00a92	agree
@@ -2920,6 +2925,7 @@ a53df2b96f2a34e4	both-refuse
 a54eb1102c8502e8	both-refuse
 a55c1bdb63dee0b2	both-refuse
 a580d05fa8f53dd9	agree
+a59f325870301db5	agree
 a5ad3977670cfd06	e1:t0:ncon	divergence=D-FIT-ELLIPSOID-PLANE
 a5addcac3e6fcaa6	agree
 a5b83a0cb0d5a4da	agree
@@ -3305,6 +3311,7 @@ bb7fe0bbb5914ec0	ours-refused	divergence=D-AUTO-RANGE
 bb82a5f4cf3d0bbe	agree
 bb8ae7362684356d	agree
 bb8d0186e200a1f3	both-refuse
+bb9a02ccd0b016ab	ours-refused	divergence=D-AUTO-RANGE
 bb9fa64c52ad06aa	both-refuse
 bba0b02d5524c735	agree
 bbdccdfebd2ba65e	mj-refuses
@@ -3611,6 +3618,7 @@ cc0476fa66b8e878	agree
 cc0802ce6edb2b18	both-refuse
 cc0ea94d49c808ea	both-refuse
 cc24287a964cb513	both-refuse
+cc4532eaff8ffbe9	agree
 cc46beb00c65e8f9	agree
 cc56ed180bc81143	agree
 cc5e6acdb07e29c4	agree
@@ -3754,6 +3762,7 @@ d341c1b22bf92030	agree
 d39bad6c5073ce22	agree
 d3ace5a2c6d55e58	both-refuse
 d3c89649c7f573ce	agree
+d3ca8dc12179dcb2	agree
 d3dac07527d15855	both-refuse
 d3f22eb080e3760c	both-refuse
 d3f385a26f8b4630	agree
@@ -4430,6 +4439,7 @@ f8d264db87f2e485	agree
 f8e019b5144ff49c	agree
 f8f2d677755d30cd	agree
 f8f976349a07401c	both-refuse
+f908e2d97e5f48ee	agree
 f92cb20398502e6d	both-refuse
 f933847483f45d7e	agree
 f935e97a66c86ac6	agree
