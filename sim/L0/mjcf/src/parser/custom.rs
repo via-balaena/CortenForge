@@ -12,7 +12,7 @@ use std::io::BufRead;
 use crate::error::{MjcfError, Result};
 use crate::types::{MjcfTuple, MjcfTupleElement};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 /// The tuples of a `<custom>` section (`empty`: it closed itself, so it has
 /// none).
@@ -32,6 +32,11 @@ pub(super) fn parse_custom<R: BufRead>(
                 if e.name().as_ref() == b"tuple" {
                     tuples.push(parse_tuple(reader, e, child_empty)?);
                 } else {
+                    // A <numeric> or a <text>, user data sim-core keeps nowhere:
+                    // refused as not supported (book L47, A4 §4).
+                    if let Some(error) = unread_child("mujoco/custom", e.name().as_ref()) {
+                        return Err(error);
+                    }
                     skip_element(reader, e.name().as_ref(), child_empty)?;
                 }
             }
@@ -83,6 +88,8 @@ fn parse_tuple<R: BufRead>(
                         Ok((objtype, objname))
                     })?;
                     tuple.elements.push(MjcfTupleElement { objtype, objname });
+                } else if let Some(error) = unread_child("mujoco/custom/tuple", e.name().as_ref()) {
+                    return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

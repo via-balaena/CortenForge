@@ -9,7 +9,7 @@ use crate::keywords;
 
 use crate::types::{MjcfActuator, MjcfActuatorType, Prefix};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 /// Parse actuators element (`empty`: it closed itself, so it has none).
 pub(super) fn parse_actuators<R: BufRead>(
@@ -34,6 +34,11 @@ pub(super) fn parse_actuators<R: BufRead>(
                     skip_element(reader, elem_name.as_bytes(), child_empty)?;
                     actuators.push(actuator);
                 } else {
+                    // A kind this crate makes no actuator of (a plugin
+                    // actuator, ledger L492): refused, not dropped.
+                    if let Some(error) = unread_child("mujoco/actuator", e.name().as_ref()) {
+                        return Err(error);
+                    }
                     skip_element(reader, e.name().as_ref(), child_empty)?;
                 }
             }

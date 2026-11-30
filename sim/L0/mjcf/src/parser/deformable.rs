@@ -12,7 +12,7 @@ use crate::keywords;
 
 use crate::types::{MjcfFlex, MjcfSkin, MjcfSkinBone};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 // ============================================================================
 // Deformable / Skin parsing
@@ -40,10 +40,12 @@ pub(super) fn parse_deformable<R: BufRead>(
                 match e.name().as_ref() {
                     b"skin" => skins.push(parse_skin(reader, e, child_empty)?),
                     b"flex" => flex_bodies.push(parse_flex(reader, e, child_empty)?),
-                    b"flexcomp" => {
-                        return Err(MjcfError::unknown_element("flexcomp", "deformable"));
+                    name => {
+                        if let Some(error) = unread_child("mujoco/deformable", name) {
+                            return Err(error);
+                        }
+                        skip_element(reader, name, child_empty)?;
                     }
-                    name => skip_element(reader, name, child_empty)?,
                 }
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"deformable" => break,
@@ -135,13 +137,11 @@ fn read_flex_children<R: BufRead>(reader: &mut Reader<R>, flex: &mut MjcfFlex) -
                         parse_flex_elasticity_attrs(e, "mujoco/deformable/flex/elasticity", flex)?;
                     }
                     b"edge" => parse_flex_edge_attrs(e, flex)?,
-                    name @ (b"vertex" | b"element" | b"pin") => {
-                        return Err(MjcfError::unknown_element(
-                            String::from_utf8_lossy(name),
-                            "flex",
-                        ));
+                    other => {
+                        if let Some(error) = unread_child("mujoco/deformable/flex", other) {
+                            return Err(error);
+                        }
                     }
-                    _ => {}
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }
@@ -338,6 +338,10 @@ pub(super) fn parse_skin<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"bone" {
                     skin.bones.push(parse_skin_bone_attrs(e)?);
+                } else if let Some(error) =
+                    unread_child("mujoco/deformable/skin", e.name().as_ref())
+                {
+                    return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

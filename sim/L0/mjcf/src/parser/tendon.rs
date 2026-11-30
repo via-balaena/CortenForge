@@ -8,7 +8,7 @@ use crate::error::{MjcfError, Result};
 
 use crate::types::{MjcfTendon, MjcfTendonType, SpatialPathElement};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 // ============================================================================
 // Tendon parsing
@@ -33,7 +33,9 @@ pub(super) fn parse_tendons<R: BufRead>(
                 if let Some(tendon_type) = MjcfTendonType::from_str(&elem_name) {
                     tendons.push(parse_tendon(reader, e, tendon_type, child_empty)?);
                 } else {
-                    // Unknown tendon type, skip it
+                    if let Some(error) = unread_child("mujoco/tendon", e.name().as_ref()) {
+                        return Err(error);
+                    }
                     skip_element(reader, e.name().as_ref(), child_empty)?;
                 }
             }
@@ -71,6 +73,15 @@ pub(super) fn parse_tendon<R: BufRead>(
                     MjcfTendonType::Spatial => "spatial",
                     MjcfTendonType::Fixed => "fixed",
                 };
+                let known = matches!(
+                    (kind, name_bytes.as_slice()),
+                    ("spatial", b"site" | b"geom" | b"pulley") | ("fixed", b"joint")
+                );
+                if !known
+                    && let Some(error) = unread_child(&format!("mujoco/tendon/{kind}"), &name_bytes)
+                {
+                    return Err(error);
+                }
                 let path = format!(
                     "mujoco/tendon/{kind}/{}",
                     String::from_utf8_lossy(&name_bytes)

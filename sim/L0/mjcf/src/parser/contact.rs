@@ -8,7 +8,7 @@ use crate::error::{MjcfError, Result};
 
 use crate::types::{MjcfContact, MjcfContactExclude, MjcfContactPair};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 /// Parse `<contact>` element containing `<pair>` and `<exclude>` children
 /// (`empty`: it closed itself, so it has none).
@@ -29,7 +29,11 @@ pub(super) fn parse_contact<R: BufRead>(
                 match e.name().as_ref() {
                     b"pair" => contact.pairs.push(parse_contact_pair_attrs(e)?),
                     b"exclude" => contact.excludes.push(parse_contact_exclude_attrs(e)?),
-                    _ => {}
+                    other => {
+                        if let Some(error) = unread_child("mujoco/contact", other) {
+                            return Err(error);
+                        }
+                    }
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

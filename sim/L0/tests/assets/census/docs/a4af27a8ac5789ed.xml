@@ -1,0 +1,1 @@
+<mujoco><extension><plugin plugin="mujoco.pid"><instance name="p"><config key="kp" value="1"/></instance></plugin></extension><worldbody><body><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><plugin joint="j" instance="p"/></actuator></mujoco>

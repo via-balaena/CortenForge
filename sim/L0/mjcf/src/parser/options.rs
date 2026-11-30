@@ -14,7 +14,7 @@ use crate::types::{
 
 use sim_core::{LengthRangeMode, LengthRangeOpt};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 use crate::error::ValueCount;
 
 /// A `<statistic>`'s values read onto `statistic`, as MuJoCo 3.5.0's reader
@@ -119,6 +119,8 @@ pub(super) fn parse_option<R: BufRead>(
                 // Handle flag element
                 if e.name().as_ref() == b"flag" {
                     parse_flag_attrs(e, &mut option.flag)?;
+                } else if let Some(error) = unread_child("mujoco/option", e.name().as_ref()) {
+                    return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }
@@ -284,6 +286,8 @@ pub(super) fn parse_compiler<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"lengthrange" {
                     parse_lengthrange_attrs(e, &mut compiler.lengthrange)?;
+                } else if let Some(error) = unread_child("mujoco/compiler", e.name().as_ref()) {
+                    return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

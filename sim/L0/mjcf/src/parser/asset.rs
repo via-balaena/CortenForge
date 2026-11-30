@@ -9,7 +9,7 @@ use crate::keywords;
 
 use crate::types::{MjcfHfield, MjcfMesh};
 
-use super::attrs::{Attrs, parse_maxhullvert, skip_element};
+use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
 use super::mesh_builtin::{self, MeshBuiltin};
 
 /// Parse asset element (contains mesh, texture, material definitions;
@@ -42,9 +42,17 @@ pub(super) fn parse_asset<R: BufRead>(
                         hfields.push(parse_hfield_attrs(e)?);
                         skip_element(reader, b"hfield", child_empty)?;
                     }
-                    // Skip other asset types (texture, material, etc.)
+                    // How a model is drawn, which this crate does not draw:
+                    // accepted with no effect (book L47).
+                    tag @ (b"texture" | b"material" | b"skin") => {
+                        let tag = tag.to_vec();
+                        skip_element(reader, &tag, child_empty)?;
+                    }
                     other => {
                         let other = other.to_vec();
+                        if let Some(error) = unread_child("mujoco/asset", &other) {
+                            return Err(error);
+                        }
                         skip_element(reader, &other, child_empty)?;
                     }
                 }

@@ -12,7 +12,7 @@ use crate::types::{
     MjcfPluginRef, MjcfSite,
 };
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 use super::composite::parse_composite;
 use super::extension::parse_plugin_ref;
 use super::flexcomp::parse_flexcomp;
@@ -77,8 +77,22 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                         }
                         skip_element(reader, tag, child_empty)?;
                     }
+                    // MuJoCo 3.5.0's reader refuses these in the world body
+                    // (`xml_native_reader.cc:3523-3528`, `:3545`, `:3558`; ledgers
+                    // L251, L410).
+                    b"joint" | b"freejoint" => {
+                        return Err(MjcfError::invalid_model("World body cannot have joints"));
+                    }
+                    b"inertial" => {
+                        return Err(MjcfError::invalid_model("World body cannot have inertia"));
+                    }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
-                    name => skip_element(reader, name, child_empty)?,
+                    name => {
+                        if let Some(error) = unread_child("mujoco/body", name) {
+                            return Err(error);
+                        }
+                        skip_element(reader, name, child_empty)?;
+                    }
                 }
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"worldbody" => break,
@@ -187,7 +201,12 @@ pub(super) fn parse_body<R: BufRead>(
                         skip_element(reader, tag, child_empty)?;
                     }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
-                    name => skip_element(reader, name, child_empty)?,
+                    name => {
+                        if let Some(error) = unread_child("mujoco/body", name) {
+                            return Err(error);
+                        }
+                        skip_element(reader, name, child_empty)?;
+                    }
                 }
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"body" => break,
@@ -505,7 +524,12 @@ pub(super) fn parse_frame<R: BufRead>(
                         )));
                     }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
-                    name => skip_element(reader, name, child_empty)?,
+                    name => {
+                        if let Some(error) = unread_child("mujoco/body/frame", name) {
+                            return Err(error);
+                        }
+                        skip_element(reader, name, child_empty)?;
+                    }
                 }
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"frame" => break,
@@ -553,6 +577,8 @@ fn parse_geom<R: BufRead>(reader: &mut Reader<R>, e: &BytesStart, empty: bool) -
                             active: true,
                         })
                     })?);
+                } else if let Some(error) = unread_child("mujoco/body/geom", &name) {
+                    return Err(error);
                 }
                 skip_element(reader, &name, child_empty)?;
             }

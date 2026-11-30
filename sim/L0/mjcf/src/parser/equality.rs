@@ -11,7 +11,7 @@ use crate::types::{
     MjcfTendonEquality, MjcfWeld,
 };
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 /// Parse equality constraints element (`empty`: it closed itself, so it has
 /// none).
@@ -66,7 +66,11 @@ pub(super) fn parse_equality<R: BufRead>(
                         equality.flexes.push(flex_eq);
                         equality.order.push((EqualityKind::Flex, idx));
                     }
-                    _ => {}
+                    other => {
+                        if let Some(error) = unread_child("mujoco/equality", other) {
+                            return Err(error);
+                        }
+                    }
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

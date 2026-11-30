@@ -6,7 +6,11 @@
 //! the parser only in a frame's subtree, which MuJoCo's schema does not check
 //! and its reader passes over; it is passed over here too. Every document
 //! below was loaded by MuJoCo 3.5.0 on the census's oracle (2026-11-30): each
-//! loads there.
+//! loads there, but where a test says MuJoCo refuses it. The same for
+//! elements (the `_` arms): a child the schema takes that no arm reads is
+//! refused (`D-UNREAD-ELEMENT`), one accepted with no effect has its arm,
+//! and in a frame's subtree an unknown child is refused where MuJoCo's
+//! reader refuses it (a body's, a frame's) and passed over elsewhere.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -76,4 +80,107 @@ fn a_cables_joints_take_the_composite_joints_margin_and_solver_parameters() {
     assert_eq!(model.jnt_solimp, vec![[0.8, 0.9, 0.01, 0.5, 2.0]; 3]);
     assert_eq!(model.dof_solref, vec![[0.03, 1.5]; 9]);
     assert_eq!(model.dof_solimp, vec![[0.7, 0.85, 0.02, 0.4, 3.0]; 9]);
+}
+
+// ── Elements (book L47's `_` arms) ─────────────────────────────────────────
+
+/// Whether `error` is the refusal of an element this crate does not read.
+fn is_unread_element(error: &MjcfError, element: &str) -> bool {
+    matches!(error, MjcfError::Unsupported { .. })
+        && error.to_string().contains(&format!("<{element}> in"))
+        && error.to_string().contains("D-UNREAD-ELEMENT")
+}
+
+#[test]
+fn an_element_this_crate_does_not_read_is_refused() {
+    // MuJoCo 3.5.0 loads each: a plugin actuator (nu 1; ledger L492), a
+    // numeric and a text (user data), a model asset with its file.
+    for (xml, element) in [
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.pid"><instance name="p"><config key="kp" value="1"/></instance></plugin></extension><worldbody><body><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><plugin joint="j" instance="p"/></actuator></mujoco>"#,
+            "plugin",
+        ),
+        (
+            r#"<mujoco><custom><numeric name="n" data="1 2"/></custom><worldbody/></mujoco>"#,
+            "numeric",
+        ),
+        (
+            r#"<mujoco><custom><text name="t" data="hi"/></custom><worldbody/></mujoco>"#,
+            "text",
+        ),
+    ] {
+        let error = load_model(xml).unwrap_err();
+        assert!(is_unread_element(&error, element), "{element}: {error}");
+    }
+}
+
+#[test]
+fn the_world_body_is_refused_what_mujoco_refuses_it() {
+    // MuJoCo 3.5.0's words, measured on each.
+    for (xml, words) in [
+        (
+            r#"<mujoco><worldbody><joint type="hinge"/><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "World body cannot have joints",
+        ),
+        (
+            r#"<mujoco><worldbody><freejoint/><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "World body cannot have joints",
+        ),
+        (
+            r#"<mujoco><worldbody><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "World body cannot have inertia",
+        ),
+        (
+            r#"<mujoco><worldbody pos="0 0 1"><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "World body cannot have attributes",
+        ),
+        (
+            r#"<mujoco><default><default class="c"/></default><worldbody childclass="c"><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "World body cannot have attributes",
+        ),
+    ] {
+        let error = load_model(xml).unwrap_err().to_string();
+        assert!(error.contains(words), "{xml}: {error}");
+    }
+}
+
+#[test]
+fn in_a_frames_subtree_an_unknown_child_is_refused_where_mujoco_refuses_it() {
+    // MuJoCo 3.5.0: "unrecognized model element 'bogus'" in a frame and in
+    // a body below one; it loads one in a composite, a flexcomp, a geom, a
+    // site or a joint below a frame.
+    for xml in [
+        "<mujoco><worldbody><frame><bogus/></frame></worldbody></mujoco>",
+        r#"<mujoco><worldbody><frame><body><geom size="0.1"/><bogus/></body></frame></worldbody></mujoco>"#,
+    ] {
+        let error = load_model(xml).unwrap_err();
+        assert!(
+            matches!(&error, MjcfError::UnknownElement { element, .. } if element == "bogus"),
+            "{xml}: {error}"
+        );
+    }
+    for xml in [
+        r#"<mujoco><worldbody><frame><composite type="cable" count="4 1 1" curve="s" size="1" prefix="c"><joint kind="main" damping="0.1"/><geom type="capsule" size=".01" mass="0.1"/><bogus/></composite></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"><bogus/></flexcomp></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body><geom size="0.1"><bogus/></geom></body></frame></worldbody></mujoco>"#,
+    ] {
+        load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
+    }
+}
+
+#[test]
+fn what_is_accepted_with_no_effect_loads() {
+    // MuJoCo 3.5.0 loads each; a <body> or a <frame> at the top is read by
+    // neither (no body, no geom).
+    for xml in [
+        r#"<mujoco><visual><global fovy="45"/><quality shadowsize="1024"/></visual><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><texture name="t" type="2d" builtin="checker" width="8" height="8"/><material name="m" texture="t"/></asset><worldbody><geom size="0.1" material="m"/></worldbody></mujoco>"#,
+        r#"<mujoco><default><camera fovy="30"/><light diffuse="1 1 1"/><material shininess="0.5"/></default><worldbody/></mujoco>"#,
+        r#"<mujoco><body name="b"><geom size="0.1"/></body></mujoco>"#,
+        r#"<mujoco><frame name="f"><geom size="0.1"/></frame></mujoco>"#,
+    ] {
+        load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
+    }
+    let model = load_model(r#"<mujoco><body name="b"><geom size="0.1"/></body></mujoco>"#).unwrap();
+    assert_eq!((model.nbody, model.ngeom), (1, 0));
 }

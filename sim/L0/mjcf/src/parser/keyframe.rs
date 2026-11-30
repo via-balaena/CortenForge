@@ -8,7 +8,7 @@ use crate::error::{MjcfError, Result};
 
 use crate::types::MjcfKeyframe;
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 // ============================================================================
 // Keyframe parsing
@@ -32,6 +32,8 @@ pub(super) fn parse_keyframes<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"key" {
                     keyframes.push(parse_key_attrs(e)?);
+                } else if let Some(error) = unread_child("mujoco/keyframe", e.name().as_ref()) {
+                    return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

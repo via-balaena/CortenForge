@@ -15,7 +15,7 @@ use crate::types::{
     MjcfSensorDefaults, MjcfSiteDefaults, MjcfTendonDefaults,
 };
 
-use super::attrs::{Attrs, parse_maxhullvert, skip_element};
+use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
 
 /// Parse default element and its nested defaults (`empty`: it closed itself,
 /// so it has none; the class is still defined, as MuJoCo 3.5.0 adds a class
@@ -108,7 +108,14 @@ fn read_class_element(default: &mut MjcfDefault, e: &BytesStart) -> Result<()> {
         b"equality" => {
             default.equality = Some(parse_equality_defaults(e)?);
         }
-        _ => {}
+        // How a camera, a light or a material looks, which this crate does
+        // not draw: accepted with no effect (book L47).
+        b"camera" | b"light" | b"material" => {}
+        other => {
+            if let Some(error) = unread_child("mujoco/default", other) {
+                return Err(error);
+            }
+        }
     }
     Ok(())
 }

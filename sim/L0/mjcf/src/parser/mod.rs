@@ -34,7 +34,7 @@ use crate::types::{EqualityKind, MjcfModel};
 
 use self::actuator::parse_actuators;
 use self::asset::parse_asset;
-use self::attrs::{Attrs, skip_element};
+use self::attrs::{Attrs, skip_element, unread_child};
 use self::body::parse_worldbody;
 use self::contact::parse_contact;
 use self::custom::parse_custom;
@@ -343,6 +343,13 @@ fn parse_section<R: BufRead>(
             model.hfields.extend(hfields);
         }
         b"worldbody" => {
+            // MuJoCo 3.5.0's reader refuses any attribute of the world body
+            // (`xml_native_reader.cc:3508`; ledger L251).
+            if e.attributes().next().is_some() {
+                return Err(MjcfError::invalid_model(
+                    "World body cannot have attributes",
+                ));
+            }
             let wb = parse_worldbody(reader, empty)?;
             // Merge: append its children, geoms, sites, frames, composites and
             // flexcomps, and their order, to the existing worldbody's
@@ -422,8 +429,19 @@ fn parse_section<R: BufRead>(
             parse_statistic_attrs(e, &mut model.statistic)?;
             skip_element(reader, b"statistic", empty)?;
         }
-        // Skip other elements
-        name => skip_element(reader, name, empty)?,
+        // How a model is drawn, which this crate does not draw: accepted
+        // with no effect (book L47).
+        b"visual" => skip_element(reader, b"visual", empty)?,
+        // MuJoCo 3.5.0's reader reads the world body by its name; a <body> or a
+        // <frame> at the top passes its schema as the body node and is not
+        // read (measured: it loads with neither body nor geom).
+        tag @ (b"body" | b"frame") => skip_element(reader, tag, empty)?,
+        other => {
+            if let Some(error) = unread_child("mujoco", other) {
+                return Err(error);
+            }
+            skip_element(reader, other, empty)?;
+        }
     }
     Ok(())
 }

@@ -15,7 +15,7 @@ use crate::error::{MjcfError, Result};
 use crate::keywords;
 use crate::types::{FlexcompType, MjcfFlexcomp, MjcfFlexcompEdgeEquality};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 use super::deformable::{parse_flex_contact_attrs, parse_flex_elasticity_attrs};
 
 /// A `<flexcomp>` element (`empty`: it closed itself, so it has no children).
@@ -183,7 +183,11 @@ fn read_children<R: BufRead>(reader: &mut Reader<R>) -> Result<Children> {
                     }
                     b"pin" => children.pins.push(owned),
                     b"plugin" => children.plugin = true,
-                    _ => {}
+                    other => {
+                        if let Some(error) = unread_child("mujoco/body/flexcomp", other) {
+                            return Err(error);
+                        }
+                    }
                 }
                 skip_element(reader, &name, child_empty)?;
             }

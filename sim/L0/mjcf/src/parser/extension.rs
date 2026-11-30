@@ -10,7 +10,7 @@ use crate::types::{
     MjcfExtension, MjcfExtensionPlugin, MjcfPluginConfig, MjcfPluginInstance, MjcfPluginRef,
 };
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 // ============================================================================
 // §66: Plugin/Extension Parsing
@@ -43,6 +43,9 @@ pub(super) fn parse_extension<R: BufRead>(
                     parse_extension_plugin(reader, &mut ep, child_empty)?;
                     ext.plugins.push(ep);
                 } else {
+                    if let Some(error) = unread_child("mujoco/extension", e.name().as_ref()) {
+                        return Err(error);
+                    }
                     skip_element(reader, e.name().as_ref(), child_empty)?;
                 }
             }
@@ -86,6 +89,10 @@ pub(super) fn parse_extension_plugin<R: BufRead>(
                     )?;
                     ep.instances.push(MjcfPluginInstance { name, config });
                 } else {
+                    if let Some(error) = unread_child("mujoco/extension/plugin", e.name().as_ref())
+                    {
+                        return Err(error);
+                    }
                     skip_element(reader, e.name().as_ref(), child_empty)?;
                 }
             }
@@ -137,6 +144,8 @@ pub(super) fn parse_plugin_config<R: BufRead>(
                         Ok((key, value))
                     })?;
                     configs.push(MjcfPluginConfig { key, value });
+                } else if let Some(error) = unread_child(path, e.name().as_ref()) {
+                    return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }

@@ -367,6 +367,27 @@ pub fn at(path: &str) -> Option<Taken<'static>> {
     Some(Taken::Node { node, path: at })
 }
 
+/// Whether MuJoCo 3.5.0's schema, with this crate's extensions, takes an
+/// element `name` as a child of the element at schema path `parent` (as
+/// MuJoCo's `NameMatch` matches it: a body takes a body, a frame and a
+/// replicate, at any depth), or `None` where no element is at `parent`.
+pub fn takes_child(parent: &str, name: &str) -> Option<bool> {
+    let Taken::Node { node, path } = at(parent)? else {
+        // A frame's children are a body's (MuJoCo's reader reads them as
+        // its body's).
+        return takes_child("mujoco/body", name);
+    };
+    let body_like = node.name == "body" && matches!(name, "body" | "frame" | "replicate");
+    let recursive = node.repeat == Repeat::Recursive && node.name == name;
+    Some(
+        body_like
+            || recursive
+            || children_of(node, &path)
+                .iter()
+                .any(|(child, _)| child.name == name),
+    )
+}
+
 /// The node's children with their schema paths, MuJoCo's then this crate's.
 fn children_of<'n>(node: &'n SchemaNode, path: &str) -> Vec<(&'n SchemaNode, String)> {
     let extended = EXTENSIONS.iter().filter_map(|x| match x {

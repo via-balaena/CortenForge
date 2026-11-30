@@ -619,6 +619,31 @@ pub(super) fn parse_maxhullvert(n: i32) -> Result<i32> {
     }
 }
 
+/// The verdict on child `tag` of the element at schema path `parent`, which no
+/// arm of its reader takes. Where MuJoCo 3.5.0's schema takes it there, this
+/// crate does not read it: refused rather than dropped without a word (book
+/// L47; registry `D-UNREAD-ELEMENT`). Where it does not, the element is in a
+/// frame's subtree, which the schema does not check: MuJoCo's reader refuses
+/// a body's or a frame's unknown child ("unrecognized model element", ledger
+/// L490) and passes over any other element's (`None`; measured: a composite's,
+/// a flexcomp's, a geom's, a site's and a joint's).
+pub(super) fn unread_child(parent: &str, tag: &[u8]) -> Option<MjcfError> {
+    let tag = String::from_utf8_lossy(tag);
+    let parent_tag = parent.rsplit('/').next().unwrap_or(parent);
+    match super::schema::takes_child(parent, &tag) {
+        Some(true) => Some(MjcfError::unsupported(format!(
+            "<{tag}> in <{parent_tag}> (registry D-UNREAD-ELEMENT)"
+        ))),
+        Some(false) if matches!(parent, "mujoco/body" | "mujoco/body/frame") => {
+            Some(MjcfError::unknown_element(tag, parent_tag))
+        }
+        Some(false) => None,
+        None => Some(MjcfError::xml(format!(
+            "no element at schema path {parent} (an internal error)"
+        ))),
+    }
+}
+
 /// Read past an element just opened, children and all, to its end tag. A
 /// self-closing element (`empty`: its event was [`Event::Empty`]) was the
 /// whole element, so nothing is read.

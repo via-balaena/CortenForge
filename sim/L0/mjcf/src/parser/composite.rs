@@ -11,7 +11,7 @@ use crate::types::{
     CompositeGeom, CompositeJoint, CompositeShape, CompositeSite, MjcfComposite, MjcfGeomType,
 };
 
-use super::attrs::{Attrs, is_c_space, skip_element};
+use super::attrs::{Attrs, is_c_space, skip_element, unread_child};
 
 // ============================================================================
 // Composite parsing
@@ -103,7 +103,13 @@ fn parse_composite_children<R: BufRead>(
                     b"joint" => joint = Some(parse_composite_joint_attrs(child)?),
                     b"geom" => geom = Some(parse_composite_geom_attrs(child)?),
                     b"site" => site = Some(parse_composite_site_attrs(child)?),
-                    _ => {}
+                    // A cable's skin is drawn, not simulated: no effect (book L47).
+                    b"skin" => {}
+                    other => {
+                        if let Some(error) = unread_child("mujoco/body/composite", other) {
+                            return Err(error);
+                        }
+                    }
                 }
                 skip_element(reader, child.name().as_ref(), child_empty)?;
             }

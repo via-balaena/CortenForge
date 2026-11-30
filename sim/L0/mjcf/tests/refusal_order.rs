@@ -3994,6 +3994,40 @@ fn a_fitted_size_beside_a_fault_checked_after_the_build_is_named_as_ledgered() {
     assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
 
+/// Two faults, one an element MuJoCo 3.5.0 reads and this crate refuses as
+/// one it does not read (a `<custom><numeric>`, registry
+/// `D-UNREAD-ELEMENT`; book L47), the other a height field's: MuJoCo's
+/// reader names the numeric's data, this crate the numeric, as its parser
+/// meets it. `(what, document, MuJoCo 3.5.0's reason, this crate's error)`,
+/// measured 2026-11-14, this crate's words 2026-11-30 (RL-12a2 C3).
+const UNREAD_ELEMENT_COSTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "a height field with no data beside numeric size",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
+        "attribute 'data' has too much data",
+        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): <numeric> in <custom> (registry D-UNREAD-ELEMENT) (line 1: custom > numeric 'n')",
+    ),
+    (
+        "a height field's top of 0 beside numeric size",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
+        "attribute 'data' has too much data",
+        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): <numeric> in <custom> (registry D-UNREAD-ELEMENT) (line 1: custom > numeric 'n')",
+    ),
+];
+
+#[test]
+fn an_element_this_crate_does_not_read_beside_another_fault_is_named_as_ledgered() {
+    let mut moved = Vec::new();
+    for &(what, xml, _mujoco, ours) in UNREAD_ELEMENT_COSTS {
+        match load_model(xml) {
+            Err(e) if e.to_string() == ours => {}
+            Err(e) => moved.push(format!("{what}: {e}")),
+            Ok(_) => moved.push(format!("{what}: loads")),
+        }
+    }
+    assert!(moved.is_empty(), "{}", moved.join("\n"));
+}
+
 /// Two faults in one geom, a height field it names but is not, and a fault
 /// MuJoCo 3.5.0 checks before that: its condim, or a mesh or SDF geom's
 /// missing mesh (`user_objects.cc:3651-3664`). This crate checks the height
@@ -4153,12 +4187,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "unknown site 'nope' (actuator #0)",
     ),
     (
-        "a height field with no data beside numeric size",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
-        "attribute 'data' has too much data",
-        "hfield not specified (hfield 'h')",
-    ),
-    (
         "a height field with no data beside skin bone",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><deformable><skin vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="nope" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="1"/></skin></deformable></mujoco>"#,
         "unknown body 'nope' in skin",
@@ -4193,12 +4221,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor site="nope"/></actuator></mujoco>"#,
         "size parameter is not positive in hfield",
         "unknown site 'nope' (actuator #0)",
-    ),
-    (
-        "a height field's top of 0 beside numeric size",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
-        "attribute 'data' has too much data",
-        "size parameter is not positive in hfield (hfield 'h')",
     ),
     (
         "a height field's top of 0 beside skin bone",
