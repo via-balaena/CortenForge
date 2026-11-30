@@ -407,6 +407,33 @@ fn children_of<'n>(node: &'n SchemaNode, path: &str) -> Vec<(&'n SchemaNode, Str
 mod tests {
     use super::{MUJOCO_3_5_0, Repeat, SchemaNode};
 
+    /// `takes_child` answers as MuJoCo 3.5.0's schema with `NameMatch`: a
+    /// body takes a body, a frame and a replicate, and a frame takes what a
+    /// body takes; a recursive node takes itself; no element at the path is
+    /// `None`. The parser's arms read each of these before asking, so only
+    /// this test reaches them.
+    #[test]
+    fn takes_child_answers_as_mujocos_schema() {
+        use super::takes_child;
+        for child in ["body", "frame", "replicate", "geom", "joint", "flexcomp"] {
+            assert_eq!(
+                takes_child("mujoco/body", child),
+                Some(true),
+                "body, {child}"
+            );
+            assert_eq!(
+                takes_child("mujoco/body/frame", child),
+                Some(true),
+                "frame, {child}"
+            );
+        }
+        assert_eq!(takes_child("mujoco/default", "default"), Some(true));
+        assert_eq!(takes_child("mujoco/custom", "numeric"), Some(true));
+        assert_eq!(takes_child("mujoco/body", "bogus"), Some(false));
+        assert_eq!(takes_child("mujoco/body", "default"), Some(false));
+        assert_eq!(takes_child("mujoco/geom", "body"), None);
+    }
+
     /// The generated tree is MuJoCo 3.5.0's printed schema
     /// (`tests/assets/mujoco_schema_3.5.0.txt`), element for element: its
     /// name (`(world)body` as `body`), repeat code and attributes, in order.

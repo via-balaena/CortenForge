@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use sim_core::{ActuatorDynamics, FlexBendingType, GainType, Integrator, Model};
+use sim_core::{ActuatorDynamics, BiasType, FlexBendingType, GainType, Integrator, Model};
 use sim_mjcf::{MjcfError, load_model};
 
 fn load(xml: &str) -> Model {
@@ -232,14 +232,32 @@ fn an_actuators_keywords_are_read_when_written() {
 
 #[test]
 fn hillmuscle_and_millardmuscle_are_extensions() {
-    // MuJoCo 3.5.0 refuses `hillmuscle` (measured); sim-mjcf implements both.
-    let m = load(
-        r#"<mujoco><worldbody><body><joint name="j" range="-1 1"/><geom size="0.1"/></body></worldbody>
-        <actuator><general joint="j" dyntype="hillmuscle" gaintype="hillmuscle"
-            biastype="hillmuscle" lengthrange="0.1 0.5"/></actuator></mujoco>"#,
-    );
-    assert_eq!(m.actuator_dyntype[0], ActuatorDynamics::HillMuscle);
-    assert_eq!(m.actuator_gaintype[0], GainType::HillMuscle);
+    // MuJoCo 3.5.0 refuses each as a dyntype, a gaintype and a biastype
+    // ("invalid keyword", measured); sim-mjcf implements both (registry
+    // D-HILLMUSCLE, D-MILLARDMUSCLE).
+    for (word, dynamics, gain, bias) in [
+        (
+            "hillmuscle",
+            ActuatorDynamics::HillMuscle,
+            GainType::HillMuscle,
+            BiasType::HillMuscle,
+        ),
+        (
+            "millardmuscle",
+            ActuatorDynamics::MillardMuscle,
+            GainType::MillardMuscle,
+            BiasType::MillardMuscle,
+        ),
+    ] {
+        let m = load(&format!(
+            r#"<mujoco><worldbody><body><joint name="j" range="-1 1"/><geom size="0.1"/></body></worldbody>
+        <actuator><general joint="j" dyntype="{word}" gaintype="{word}"
+            biastype="{word}" lengthrange="0.1 0.5"/></actuator></mujoco>"#
+        ));
+        assert_eq!(m.actuator_dyntype[0], dynamics, "{word}");
+        assert_eq!(m.actuator_gaintype[0], gain, "{word}");
+        assert_eq!(m.actuator_biastype[0], bias, "{word}");
+    }
 }
 
 #[test]

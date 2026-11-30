@@ -122,7 +122,7 @@
 05732efc8fedd337	both-refuse
 057dd30451fb7c8e	both-refuse
 057ff37072813640	agree
-05879ff081030785	mj-refuses
+05879ff081030785	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 058dc5822ba73cab	agree
 05a795942438ffdf	agree
 05b1f2d2e5c199e1	agree
@@ -304,8 +304,8 @@
 105a8756f97bfdae	agree
 1063629777fba373	both-refuse
 106723dd6f695962	both-refuse
-106a5628ac7df292	mj-refuses
-106da4fe4fa450d8	mj-refuses
+106a5628ac7df292	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
+106da4fe4fa450d8	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 107302b3a42d4647	both-refuse
 107e51ecee0158fc	agree
 108398e1fa9f380a	both-refuse
@@ -330,7 +330,7 @@
 11b5b9bba9b71c49	agree
 11beabb117c3d1e6	agree
 11c09d44bd2ef843	both-refuse
-11ce1fd51d2db2e8	mj-refuses
+11ce1fd51d2db2e8	mj-refuses	divergence=D-HILLMUSCLE
 11d15f269f210f88	both-refuse
 11e0a6cf9b1bcd61	model:meaninertia;dyn:e1:t0:qM	divergence=D-FUSESTATIC-INERTIA
 11f9bf3806782bba	both-refuse
@@ -417,7 +417,7 @@
 1727b317e2a03b20	both-refuse
 17469a218afd0e01	both-refuse
 174897dbe8137ea8	both-refuse
-1759959a213193c4	mj-refuses
+1759959a213193c4	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 175d84d47376441f	both-refuse
 17630b31b441aa5e	agree
 176a72e12af48cf4	both-refuse
@@ -456,7 +456,7 @@
 19774ccc118815cb	agree
 197c964948cf1c3c	both-refuse
 19849e313a0d2680	both-refuse
-198643ede2d6359e	mj-refuses
+198643ede2d6359e	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 1996d91dc0a3bb25	both-refuse
 19ca76658d5d2072	agree
 19d6e335d11b81f2	agree
@@ -581,7 +581,7 @@
 2084726d71be95bf	agree
 20883ec72736dcf2	agree
 208cf64b2790668d	both-refuse
-2093f0e0d09dce79	mj-refuses
+2093f0e0d09dce79	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 20b0b7a89a91346c	agree
 20b95213ed0f993a	agree
 20c754f771d9ddb9	agree
@@ -681,9 +681,9 @@
 263f733b2df7d3fe	agree
 2669f9b5f8094489	agree
 26747e04612e4515	agree
-26a2f4d642297627	mj-refuses
+26a2f4d642297627	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 26bec9121ecc4e3c	both-refuse
-26d13bc8aebd466d	mj-refuses
+26d13bc8aebd466d	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 26d223bffa0fba77	both-refuse
 26d50238928f5214	both-refuse
 26ed9457c6a029b0	both-refuse
@@ -1010,7 +1010,7 @@
 377c225c5274f76d	agree
 37854801a242f2c8	agree
 3789283d29995e70	agree
-3791c77794cb10d8	mj-refuses
+3791c77794cb10d8	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 3797cb0ec0c1dd95	agree
 37b438e3a82a23dc	both-refuse
 37c1009c333de726	both-refuse
@@ -1122,7 +1122,7 @@
 3df752217951424e	e1:s1:qfrc_passive
 3e109bc2de81d878	both-refuse
 3e13343b89c6f925	both-refuse
-3e2816c5fef90b61	mj-refuses
+3e2816c5fef90b61	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 3e29ffcd368a2888	agree
 3e44bb327552da94	both-refuse
 3e46b75adc8f9ba0	agree
@@ -1173,7 +1173,7 @@
 4091f28623926cb9	agree
 4094aa40a505efb2	agree
 409558989dd00087	both-refuse
-4096253fce88265b	mj-refuses
+4096253fce88265b	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 40a1be20e0e63216	both-refuse
 40b62acce7a6ef70	agree
 40ce9929294d8a35	agree
@@ -1190,7 +1190,7 @@
 416ee581ad566ad5	agree
 418134605ce793a0	agree
 419622959e10e2fb	both-refuse
-419de3b7f49a0aa0	mj-refuses
+419de3b7f49a0aa0	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 419ec3ee542d747e	both-refuse
 41a6de1f98f6a605	both-refuse
 41bb4969109010a8	agree
@@ -1270,7 +1270,7 @@
 461ed61006059e21	both-refuse
 46490dd788520658	both-refuse
 465b3151cb515f79	ours-refused	divergence=D-INERTIAL-NEGATIVE
-466562c517bc1019	mj-refuses
+466562c517bc1019	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 466629bcee074964	agree
 4672a3a04e79c6d4	both-refuse
 4674d1210adce34d	agree
@@ -1304,14 +1304,14 @@
 47ec68dbf4312aba	agree
 48033a20432b5ec0	agree
 48101294a5897790	both-refuse
-48298119f0c2da7d	mj-refuses
+48298119f0c2da7d	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 4838e12430e8f41f	both-refuse
 483f0713227a7031	agree
 487a60aae8deb61a	agree
 489c05cc90883178	both-refuse
 48b37a0f93d1556c	both-refuse
 48c9cb154294222e	agree
-48ce1388c9b50df7	mj-refuses
+48ce1388c9b50df7	mj-refuses	divergence=D-HILLMUSCLE
 48cf2dad58b51253	both-refuse
 48d701f735429e78	agree
 48d8a7c7d7957cfb	ours-refused	divergence=D-INERTIAL-NEGATIVE
@@ -1375,7 +1375,7 @@
 4b626386c1f35db4	agree
 4b6b8d1889965849	agree
 4b7579e501061655	both-refuse
-4b9c30ee89d26a76	mj-refuses
+4b9c30ee89d26a76	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 4bb98583e2b52879	agree
 4bfaf02ef80eee0d	agree
 4c004a2783de7978	agree
@@ -1418,7 +1418,7 @@
 4e448f284344f9a2	agree
 4e4b32ecd7a5cf01	agree
 4e4f866538d5b2a0	agree
-4e6971f6e1e2e357	mj-refuses
+4e6971f6e1e2e357	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 4e7a00bf8fdf974a	agree
 4ea6c4e3b1af36f6	both-refuse
 4ebf2a9a2c8fe1d7	agree
@@ -1441,14 +1441,14 @@
 4f9d6f85106c0a98	agree
 4fa9e7bdbeec9cd5	agree
 4faa80d140116451	agree
-4fadf0ddf2f42bb3	mj-refuses
+4fadf0ddf2f42bb3	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 4fb4f8eb234c8498	both-refuse
 4fbdf12799947081	both-refuse
 4fc1a71b85cc96b5	agree
 4fd7a6d65f25999c	both-refuse
 4fe2e0f27726d313	ours-refused	divergence=D-MESH-PLUGIN
 4fecd8edabcfd74f	agree
-4fef736d09093dd5	mj-refuses
+4fef736d09093dd5	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 4ff6ca8308ec34f2	agree
 4fff47cc6838c493	agree
 500431ebe162f5db	both-refuse
@@ -1462,12 +1462,12 @@
 5061ffc1849714ed	ours-refused	divergence=D-GAINPRM-10
 50824a6c9cf878b1	agree
 508d86673bdbbd8a	agree
-50a3c621075052c9	mj-refuses
+50a3c621075052c9	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 50a73ec074eca82a	agree
 50b377c85791d521	mj-refuses	divergence=D-TUPLE-UNCHECKED
 50c88def0c4fa154	ours-refused	divergence=D-CYLINDER-BIAS
 50e8bae1bd8f8a30	both-refuse
-50f5067f7a478c93	mj-refuses
+50f5067f7a478c93	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 5105b899a187b919	agree
 5109e580b58a0c4b	agree
 511972900f0e963c	both-refuse
@@ -1501,7 +1501,7 @@
 5312a1ccb4f38c18	agree
 53183e718a617ff9	agree
 5338ff8b0c9639a7	agree
-53476880200e30c6	mj-refuses
+53476880200e30c6	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 53541c18d291ef99	both-refuse
 53566d0d40059e99	agree
 53684568e608aaaf	agree
@@ -1540,7 +1540,7 @@
 54d6c24efea3932e	both-refuse
 550dfad5c93f0087	agree
 552aaa234ea31fa0	agree
-552e93597d2da3d6	mj-refuses
+552e93597d2da3d6	mj-refuses	divergence=D-HILLMUSCLE
 55339927d5892559	both-refuse
 555aa9a9aa2ed3d5	agree
 5569c3f4d8f98d78	agree
@@ -1983,9 +1983,9 @@
 6de9904ace0c3271	both-refuse
 6dee214ef0ad9142	agree
 6def76e400ccf072	agree
-6e29526239b0ca5c	mj-refuses
+6e29526239b0ca5c	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 6e3535ed2c38667a	agree
-6e39c167a1be2552	mj-refuses
+6e39c167a1be2552	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 6e3cc74d7d8cb7c7	both-refuse
 6e449c5793a22124	agree
 6e47c18632532f53	agree
@@ -2093,7 +2093,7 @@
 7383eacded26ba80	both-refuse
 739b2abd562b6ebe	agree
 73a181a6f0d79389	agree
-73a406cd4632bb4e	mj-refuses
+73a406cd4632bb4e	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 73bbb6739b2e0f42	agree
 73c247b5027fccff	agree
 73dbf8abb982efc9	agree
@@ -2184,7 +2184,7 @@
 78fbda1f88441799	agree
 7910f25b8a43be4d	both-refuse
 792220dc91570774	both-refuse
-792eec1beaeea7d5	mj-refuses
+792eec1beaeea7d5	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 7936d001235c039b	agree
 793f1d5b89ccb72a	both-refuse
 793f66f05a130486	agree
@@ -2567,7 +2567,7 @@
 9002bf87e780686f	both-refuse
 9002fe8a45c0148e	agree
 90066d8b00aec14c	agree
-901a39cbd201301c	mj-refuses
+901a39cbd201301c	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 901a8ad78c37be30	both-refuse
 901ffffa67631a39	both-refuse
 903625b2f3646d1f	both-refuse
@@ -2737,7 +2737,7 @@
 99af8f7142a8a86d	both-refuse
 99b1fb09f39f8f96	agree
 99bcee914d100760	agree
-99c698b70d9622b7	mj-refuses
+99c698b70d9622b7	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 99cacfea74cdb20c	agree
 99ce1293bbcf26d9	both-refuse
 99d914080a77f850	both-refuse
@@ -3058,7 +3058,7 @@ ab6a4203100d8161	both-refuse
 ab6f31f784cbac8a	agree
 ab7ce1ce41adfcaa	agree
 ab7f0ce5c0212232	agree
-ab806169a3a3dae6	mj-refuses
+ab806169a3a3dae6	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 ab90cf891e091af4	agree
 ab94ae83e3064884	both-refuse
 ab9f387a63357f44	agree
@@ -3165,13 +3165,13 @@ b1c8420bf2644f95	ours-refused	divergence=D-DAMPER-CLASS-KV
 b1c98533bab61764	both-refuse
 b1e85c15e3ff25d5	both-refuse
 b1f0077db210fee8	agree
-b1f13f4eac5239b5	mj-refuses
+b1f13f4eac5239b5	mj-refuses	divergence=D-HILLMUSCLE
 b200949e39efc513	both-refuse
 b20bb365655b0bde	agree
 b21889fe1f7476d6	ours-refused	divergence=D-FLEX-CONDIM-RANGE
 b24afa817bb97c81	both-refuse
 b24ecea649b6d31c	agree
-b25bb57e15046bae	mj-refuses
+b25bb57e15046bae	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 b25d517531ed42e4	agree
 b261306c936b2d3e	agree
 b26a81b924f19019	agree
@@ -3197,7 +3197,7 @@ b30cd38d92d48c53	agree
 b31c45a9a91f683c	both-refuse
 b336e2a589710cac	both-refuse
 b33abfa794630776	agree
-b35dbea3d5481bdc	mj-refuses
+b35dbea3d5481bdc	mj-refuses	divergence=D-HILLMUSCLE
 b362333cc00eec5e	both-refuse
 b38e4a6c90e91be2	both-refuse
 b393413fc2006184	agree
@@ -3295,7 +3295,7 @@ b92a1343aee5a8a5	agree
 b936240a2677c8de	agree
 b9404589bc11ba05	both-refuse
 b94150ea462b53d6	agree
-b9473c3886b661b4	mj-refuses
+b9473c3886b661b4	mj-refuses	divergence=D-HILLMUSCLE
 b966ecdb810d9e91	both-refuse
 b989dc7a956654f6	both-refuse
 b98ce49917e325bb	both-refuse
@@ -3328,7 +3328,7 @@ bb8d0186e200a1f3	both-refuse
 bb9a02ccd0b016ab	ours-refused	divergence=D-AUTO-RANGE
 bb9fa64c52ad06aa	both-refuse
 bba0b02d5524c735	agree
-bbdccdfebd2ba65e	mj-refuses
+bbdccdfebd2ba65e	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 bbe1cc9d0340b673	agree
 bbf9d97a7ff2cece	agree
 bc0675a5c017dbad	both-refuse
@@ -3436,7 +3436,7 @@ c1ee4c19880ddc0b	agree
 c2011360de0ea3f6	agree
 c202dabe27fc2c2b	ours-refused	divergence=D-AUTO-RANGE
 c212957428e75cc3	agree
-c2215e1c57fb51f3	mj-refuses
+c2215e1c57fb51f3	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 c229b22b887addbf	both-refuse
 c23923e14e0890cf	agree
 c244dff7177ba9f4	both-refuse
@@ -3536,7 +3536,7 @@ c6e205dac479b3a2	agree
 c6e476bc2f52e9dc	agree
 c6e91165d98f9e43	agree
 c71ecb680d6fae07	agree
-c7229ce8135df2fb	mj-refuses
+c7229ce8135df2fb	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 c73322fe722675f3	agree
 c74387b71e75d469	both-refuse
 c748aa245dd07eb7	agree
@@ -3598,7 +3598,7 @@ c9dc03204051238d	agree
 c9ded1b6da906ddb	agree
 c9fbd67b252728f7	agree
 ca02e9ea5a076b6f	agree
-ca37817f35fcf4b3	mj-refuses
+ca37817f35fcf4b3	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 ca44c0466416c589	agree
 ca5a8806109ac20f	mj-refuses	divergence=D-CABLE-TWO-BODY
 ca61fc9ae71cd4ab	agree
@@ -3828,7 +3828,7 @@ d6718572ae5c8d5e	both-refuse
 d69021dc30ab8b49	mj-refuses	divergence=D-FLEX-BENDING-MODEL
 d6a9b2226866cadf	agree
 d6ba5fbfb97dac44	agree
-d6c45b072765e48f	mj-refuses
+d6c45b072765e48f	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 d6ce5586c3a5bd13	agree
 d6ce8144027a1358	agree
 d6d7031332a2c358	agree
@@ -3982,7 +3982,7 @@ de6ca1167044aa56	agree
 deba3c3eea96d83d	agree
 debd43062f6f5574	both-refuse
 dec026ed88edf9c7	both-refuse
-dec8258847fffc60	mj-refuses
+dec8258847fffc60	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 dede2afcb5e45fea	both-refuse
 dedfcc471e1d1cfe	agree
 dedfd11225e8180c	both-refuse
@@ -4071,7 +4071,7 @@ e43367e1bdad3dd7	agree
 e43b2c6e955bb0f4	both-refuse
 e444799b96854463	agree
 e4449d643899354a	agree
-e45a188fecdaba59	mj-refuses
+e45a188fecdaba59	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 e480d4d91bea2f47	agree
 e494f680b9630d07	agree
 e497d8c608acb94c	both-refuse
@@ -4171,7 +4171,7 @@ e8c7216ab271dbe2	both-refuse
 e8deb62ecb10795d	both-refuse
 e8e1a40d5c2d2b19	both-refuse
 e8ed413c1250b3c9	both-refuse
-e900aff16c405f74	mj-refuses
+e900aff16c405f74	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 e913446988ab4acd	agree
 e92bfe873004239b	agree
 e93f1926c278363a	both-refuse
@@ -4480,7 +4480,7 @@ fa05af96246149a5	agree
 fa1670856b72726c	agree
 fa26353557800171	agree
 fa269544d05e54a8	agree
-fa7328a07177aff1	mj-refuses
+fa7328a07177aff1	mj-refuses	divergence=D-HILLMUSCLE
 fa790cfc22cd486d	agree
 fa87332351621115	both-refuse
 fa8ac49104436b7c	both-refuse
