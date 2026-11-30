@@ -4765,6 +4765,11 @@ pub struct MjcfModel {
     /// Keyframes for quick state reset.
     #[cfg_attr(feature = "serde", serde(default))]
     pub keyframes: Vec<MjcfKeyframe>,
+    /// `<size nkey>`, the last one written: MuJoCo 3.5.0 adds unnamed
+    /// keyframes, each an empty `<key/>`'s, after the written ones until
+    /// there are this many (`user_model.cc:4858-4861`); 0 or less adds none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub nkey: i32,
     /// Per-element user data sizes from `<size>` element.
     /// Number of user data floats per body. -1 = auto-size (default), >= 0 = explicit.
     pub nuser_body: i32,
@@ -4861,6 +4866,7 @@ impl Default for MjcfModel {
             skins: Vec::new(),
             flex: Vec::new(),
             keyframes: Vec::new(),
+            nkey: 0,
             nuser_body: -1,
             nuser_jnt: -1,
             nuser_geom: -1,

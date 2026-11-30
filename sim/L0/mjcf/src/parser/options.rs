@@ -58,10 +58,13 @@ pub(super) fn parse_statistic_attrs(e: &BytesStart, statistic: &mut MjcfStatisti
 pub(super) fn parse_size_attrs(e: &BytesStart, model: &mut MjcfModel) -> Result<()> {
     Attrs::read(e, "mujoco/size", |a| {
         // The sizes of MuJoCo's arena (`memory`, `njmax`, `nconmax`,
-        // `nstack`: registry D-ARENA), its preallocated keyframes and its
-        // user data, none of which sim-core keeps: accepted with no effect
-        // (book L47). MuJoCo's reader checks their values (ledger L315).
-        a.pass_over(&["memory", "njmax", "nconmax", "nstack", "nkey", "nuserdata"]);
+        // `nstack`: registry D-ARENA) and of its user data, which sim-core
+        // does not keep: accepted with no effect (book L47). MuJoCo's
+        // reader checks their values (ledger L315).
+        a.pass_over(&["memory", "njmax", "nconmax", "nstack", "nuserdata"]);
+        if let Some(n) = a.int("nkey")? {
+            model.nkey = n;
+        }
         let nuser = |name: &str| match a.int(name)? {
             Some(n) if n < -1 => Err(MjcfError::invalid_value(
                 "size",

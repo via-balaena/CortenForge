@@ -50,8 +50,8 @@ fn what_the_schema_does_not_take_in_a_frames_subtree_is_passed_over() {
 #[test]
 fn what_has_no_effect_here_is_passed_over() {
     for xml in [
-        // <size>: MuJoCo's arena, keyframes and user data (D-ARENA).
-        r#"<mujoco><size memory="10M" nkey="1" nuserdata="2"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        // <size>: MuJoCo's arena (D-ARENA) and its user data.
+        r#"<mujoco><size memory="10M" nuserdata="2"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
         r#"<mujoco><size njmax="100" nconmax="50" nstack="100000"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
         // Saving a model, which this crate does not.
         r#"<mujoco><compiler saveinertial="true"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
@@ -64,6 +64,45 @@ fn what_has_no_effect_here_is_passed_over() {
     ] {
         load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
     }
+}
+
+#[test]
+fn size_nkey_adds_the_keyframes_mujoco_adds() {
+    // MuJoCo 3.5.0 (measured): unnamed keys after the written ones until
+    // there are `nkey`, the last <size> to write it deciding; a negative
+    // or a smaller one adds none.
+    let body = r#"<worldbody><body mocap="true" pos="0 0 2"><geom size="0.1" contype="0" conaffinity="0"/></body><body pos="0 0 1"><joint name="j" type="slide"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator>"#;
+    let key = r#"<keyframe><key name="a" qpos="0.5" time="2"/></keyframe>"#;
+    for (size, keys, n) in [
+        (r#"<size nkey="-3"/>"#, "", 0),
+        (r#"<size nkey="1"/>"#, key, 1),
+        (r#"<size nkey="3"/>"#, key, 3),
+        (r#"<size nkey="2"/><size memory="1M"/>"#, "", 2),
+        (r#"<size nkey="3"/><size nkey="1"/>"#, "", 1),
+    ] {
+        let model = load_model(&format!("<mujoco>{size}{body}{keys}</mujoco>")).unwrap();
+        assert_eq!(model.nkeyframe, n, "{size}{keys}");
+    }
+    // MuJoCo's keys for <size nkey="3"/> beside key `a`: `a`, then two
+    // unnamed, each qpos 0, time 0, ctrl 0, the mocap body at (0, 0, 2)
+    // with the identity quaternion.
+    let model = load_model(&format!("<mujoco><size nkey=\"3\"/>{body}{key}</mujoco>")).unwrap();
+    assert_eq!(
+        (model.keyframes[0].name.as_str(), model.keyframes[0].time),
+        ("a", 2.0)
+    );
+    assert_eq!(model.keyframes[0].qpos.as_slice(), [0.5]);
+    for k in &model.keyframes[1..] {
+        assert_eq!((k.name.as_str(), k.time), ("", 0.0));
+        assert_eq!(k.qpos.as_slice(), [0.0]);
+        assert_eq!(k.ctrl.as_slice(), [0.0]);
+        assert_eq!(k.mpos[0].as_slice(), [0.0, 0.0, 2.0]);
+        assert_eq!(
+            (k.mquat[0].w, k.mquat[0].i, k.mquat[0].j, k.mquat[0].k),
+            (1.0, 0.0, 0.0, 0.0)
+        );
+    }
+    assert!(!model.keyframe_name_to_id.contains_key(""));
 }
 
 #[test]

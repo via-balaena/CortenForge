@@ -516,9 +516,16 @@ fn model_from_mjcf_unwrapped(
     // Collect into a temporary Vec first — calling resolve_keyframe(&model)
     // borrows model immutably, which conflicts with model.keyframes.push()
     // (mutable borrow). Collecting then assigning avoids the overlap.
+    // `<size nkey>`: MuJoCo 3.5.0 adds unnamed keyframes, each an empty
+    // `<key/>`'s, after the written ones (`user_model.cc:4858-4861`).
+    let empty = MjcfKeyframe::default();
+    let added = usize::try_from(mjcf.nkey)
+        .unwrap_or(0)
+        .saturating_sub(mjcf.keyframes.len());
     model.keyframes = mjcf
         .keyframes
         .iter()
+        .chain(std::iter::repeat_n(&empty, added))
         .enumerate()
         .map(|(i, kf)| {
             resolve_keyframe(kf, &model).map_err(|e| {
