@@ -150,8 +150,12 @@ pub(super) fn parse_tendon_attrs(
     if let Some(pair) = a.array::<2>("range")? {
         tendon.range = Some(pair.into());
     }
+    if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
+        tendon.actuatorfrcrange = Some(pair.into());
+    }
 
     tendon.limited = a.tf_auto("limited")?;
+    tendon.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
 
     tendon.stiffness = a.real("stiffness")?;
     tendon.damping = a.real("damping")?;

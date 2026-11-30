@@ -43,7 +43,7 @@ use self::deformable::parse_deformable;
 use self::equality::parse_equality;
 use self::extension::parse_extension;
 use self::keyframe::parse_keyframes;
-use self::options::{parse_compiler, parse_option, parse_size_attrs};
+use self::options::{parse_compiler, parse_option, parse_size_attrs, parse_statistic_attrs};
 use self::sensor::parse_sensors;
 use self::tendon::parse_tendons;
 
@@ -416,6 +416,11 @@ fn parse_section<R: BufRead>(
             model.extensions.push(ext);
         }
         b"custom" => model.tuples.extend(parse_custom(reader, empty)?),
+        // The schema takes any number, with no children.
+        b"statistic" => {
+            parse_statistic_attrs(e, &mut model.statistic)?;
+            skip_element(reader, b"statistic", empty)?;
+        }
         // Skip other elements
         name => skip_element(reader, name, empty)?,
     }

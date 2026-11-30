@@ -120,6 +120,7 @@ pub(super) fn parse_joint_defaults(e: &BytesStart) -> Result<MjcfJointDefaults> 
     defaults.joint_type = a.keyword("type", MjcfJointType::from_str)?;
     defaults.pos = a.vec3("pos")?;
     defaults.limited = a.tf_auto("limited")?;
+    defaults.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
     defaults.axis = a.vec3("axis")?;
     defaults.ref_pos = a.real("ref")?;
     defaults.spring_ref = a.real("springref")?;
@@ -130,6 +131,9 @@ pub(super) fn parse_joint_defaults(e: &BytesStart) -> Result<MjcfJointDefaults> 
     defaults.group = a.int("group")?;
     if let Some(pair) = a.array::<2>("range")? {
         defaults.range = Some(pair.into());
+    }
+    if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
+        defaults.actuatorfrcrange = Some(pair.into());
     }
     defaults.solref_limit = a.prefix("solreflimit")?;
     defaults.solimp_limit = a.prefix("solimplimit")?;

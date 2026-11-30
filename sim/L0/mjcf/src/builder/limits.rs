@@ -2,9 +2,11 @@
 //! activation `limited` and `range`, as MuJoCo 3.5.0 resolves and checks them
 //! (`user_objects.cc`: `islimited` `:184-189`, `checklimited` `:171-181`, the
 //! joint's checks `:2895-2924`, the tendon's `:6412-6421`, the actuator's
-//! `:6868-6894`). A joint's and a tendon's `actuatorfrclimited` and
-//! `actuatorfrcrange`, which this crate does not read, are not among them
-//! (ledger L315).
+//! `:6868-6894`), and a joint's and a tendon's actuator force
+//! (`actuatorfrclimited`, `actuatorfrcrange`: the joint's `:2926-2943`, the
+//! tendon's `:6423-6436`), which sim-core cannot limit: where it would, the
+//! model is refused after the keyframes (`D-ACTUATORFRCRANGE`,
+//! `ModelBuilder::actuator_force_limit_fault`).
 //!
 //! [`resolve`] decides whether a pair limits and finds its first fault; the
 //! builder records the fault and names it later (book L21, ledger L363): a
@@ -23,8 +25,12 @@ use crate::types::TfAuto;
 pub enum Pair {
     /// A joint's `limited` and `range`, of its kind.
     Joint(MjJointType),
+    /// A joint's `actuatorfrclimited` and `actuatorfrcrange`, of its kind.
+    JointActuatorForce(MjJointType),
     /// A tendon's `limited` and `range`.
     Tendon,
+    /// A tendon's `actuatorfrclimited` and `actuatorfrcrange`.
+    TendonActuatorForce,
     /// An actuator's `ctrllimited` and `ctrlrange`.
     Ctrl,
     /// An actuator's `forcelimited` and `forcerange`.
@@ -37,19 +43,37 @@ impl Pair {
     /// MuJoCo's word for the element, as its errors write it.
     fn entity(self) -> &'static str {
         match self {
-            Self::Joint(_) => "joint",
-            Self::Tendon => "tendon",
+            Self::Joint(_) | Self::JointActuatorForce(_) => "joint",
+            Self::Tendon | Self::TendonActuatorForce => "tendon",
             Self::Ctrl | Self::Force | Self::Act => "actuator",
         }
     }
 
-    /// The prefix of the pair's two attributes (`ctrl` for `ctrllimited`).
+    /// The prefix MuJoCo's `checklimited` writes in its message (`ctrl` for
+    /// `ctrllimited`): none for an actuator force pair, as MuJoCo passes none
+    /// (`user_objects.cc:2935`, `:6426`).
     fn prefix(self) -> &'static str {
         match self {
-            Self::Joint(_) | Self::Tendon => "",
+            Self::Joint(_)
+            | Self::JointActuatorForce(_)
+            | Self::Tendon
+            | Self::TendonActuatorForce => "",
             Self::Ctrl => "ctrl",
             Self::Force => "force",
             Self::Act => "act",
+        }
+    }
+
+    /// The pair's two attributes as written (`ctrllimited`, `ctrlrange`).
+    fn attributes(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Joint(_) | Self::Tendon => ("limited", "range"),
+            Self::JointActuatorForce(_) | Self::TendonActuatorForce => {
+                ("actuatorfrclimited", "actuatorfrcrange")
+            }
+            Self::Ctrl => ("ctrllimited", "ctrlrange"),
+            Self::Force => ("forcelimited", "forcerange"),
+            Self::Act => ("actlimited", "actrange"),
         }
     }
 
@@ -58,7 +82,11 @@ impl Pair {
     fn not_increasing(self) -> &'static str {
         match self {
             Self::Joint(_) => "range[0] should be smaller than range[1] in joint",
+            Self::JointActuatorForce(_) => {
+                "actfrcrange[0] should be smaller than actfrcrange[1] in joint"
+            }
             Self::Tendon => "invalid limits in tendon",
+            Self::TendonActuatorForce => "invalid actuatorfrcrange in tendon",
             Self::Ctrl => "invalid control range for actuator",
             Self::Force => "invalid force range for actuator",
             Self::Act => "invalid actrange for actuator",
@@ -83,6 +111,9 @@ pub enum LimitFault {
     NotIncreasing,
     /// A limited ball joint's range whose first bound is not 0.
     BallLowerNotZero,
+    /// A limited tendon's actuator force range that does not hold 0
+    /// (`user_objects.cc:6434-6436`).
+    ExcludesZero,
 }
 
 impl LimitFault {
@@ -96,7 +127,7 @@ impl LimitFault {
     /// The error for this fault in `pair`, with MuJoCo's words.
     pub fn error(self, pair: Pair) -> MjcfError {
         let (entity, prefix) = (pair.entity(), pair.prefix());
-        let attribute = format!("{prefix}range");
+        let (limited, range) = pair.attributes();
         let reason = match self {
             Self::RangeWithoutLimited => format!(
                 "{entity} has `{prefix}range` but not `{prefix}limited`. set the \
@@ -104,13 +135,13 @@ impl LimitFault {
                  (\"true\" or \"false\"), or remove the `{prefix}range` attribute."
             ),
             Self::AutomaticNotIncreasing => format!(
-                "an automatic `{prefix}limited` needs `{prefix}range` with range[0] < range[1] \
+                "an automatic `{limited}` needs `{range}` with range[0] < range[1] \
                  (MuJoCo leaves it unlimited, D-AUTO-RANGE)"
             ),
-            Self::NotIncreasing => pair.not_increasing().to_owned(),
+            Self::NotIncreasing | Self::ExcludesZero => pair.not_increasing().to_owned(),
             Self::BallLowerNotZero => "range[0] should be 0 in ball joint".to_owned(),
         };
-        MjcfError::invalid_value(entity, attribute, reason)
+        MjcfError::invalid_value(entity, range, reason)
     }
 }
 
@@ -125,21 +156,31 @@ pub struct Limit {
 
 /// A pair's `limited` as written (`None` unwritten) and its `range` (`None`
 /// unwritten, MuJoCo's `0 0`), under `<compiler autolimits>`, as MuJoCo
-/// resolves it: limited when written `true`, or when unwritten or `auto` and
-/// the range increases; a free joint never.
+/// resolves it: limited when written `true`, or when `auto` (unwritten, but
+/// for a tendon's actuator force, which MuJoCo leaves `false`) and the range
+/// increases; a free joint never, nor a free or ball joint's actuator force
+/// (`user_objects.cc:2927-2929`).
 pub fn resolve(
     pair: Pair,
     written: Option<TfAuto>,
     range: Option<(f64, f64)>,
     autolimits: bool,
 ) -> Limit {
-    if pair == Pair::Joint(MjJointType::Free) {
+    if matches!(
+        pair,
+        Pair::Joint(MjJointType::Free)
+            | Pair::JointActuatorForce(MjJointType::Free | MjJointType::Ball)
+    ) {
         return Limit {
             limited: false,
             fault: None,
         };
     }
     let (lo, hi) = range.unwrap_or((0.0, 0.0));
+    let written = match (pair, written) {
+        (Pair::TendonActuatorForce, None) => Some(TfAuto::False),
+        (_, written) => written,
+    };
     let automatic = matches!(written, None | Some(TfAuto::Auto));
     #[allow(clippy::float_cmp)] // MuJoCo's test: a range of exactly 0 0 is none.
     let has_range = !(lo == 0.0 && hi == 0.0);
@@ -154,6 +195,8 @@ pub fn resolve(
         Some(LimitFault::BallLowerNotZero)
     } else if limited && !ball && !increasing {
         Some(LimitFault::NotIncreasing)
+    } else if limited && pair == Pair::TendonActuatorForce && (lo > 0.0 || hi < 0.0) {
+        Some(LimitFault::ExcludesZero)
     } else {
         None
     };
@@ -241,28 +284,32 @@ impl super::ModelBuilder {
     /// actuator's, located as the element.
     pub fn automatic_range_fault(&self) -> Option<MjcfError> {
         let automatic = Some(LimitFault::AutomaticNotIncreasing);
-        let joint = (0..self.jnt_type.len()).find(|&j| self.jnt_limit_fault[j] == automatic);
-        if let Some(j) = joint {
-            let body = self.jnt_body[j];
-            let at = Location::nth(ElementKind::Joint, self.jnt_name[j].as_deref(), j).within_nth(
-                ElementKind::Body,
-                self.body_name[body].as_deref(),
-                body,
-            );
-            return Some(
-                LimitFault::AutomaticNotIncreasing
-                    .error(Pair::Joint(self.jnt_type[j]))
-                    .at(at),
-            );
+        let joint = (0..self.jnt_type.len()).find_map(|j| {
+            let kind = self.jnt_type[j];
+            if self.jnt_limit_fault[j] == automatic {
+                Some((j, Pair::Joint(kind)))
+            } else if self.jnt_actfrc_fault[j] == automatic {
+                Some((j, Pair::JointActuatorForce(kind)))
+            } else {
+                None
+            }
+        });
+        if let Some((j, pair)) = joint {
+            let at = self.joint_in_body(j);
+            return Some(LimitFault::AutomaticNotIncreasing.error(pair).at(at));
         }
-        let tendon = (0..self.tendon_type.len()).find(|&t| self.tendon_limit_fault[t] == automatic);
-        if let Some(t) = tendon {
+        let tendon = (0..self.tendon_type.len()).find_map(|t| {
+            if self.tendon_limit_fault[t] == automatic {
+                Some((t, Pair::Tendon))
+            } else if self.tendon_actfrc_fault[t] == automatic {
+                Some((t, Pair::TendonActuatorForce))
+            } else {
+                None
+            }
+        });
+        if let Some((t, pair)) = tendon {
             let at = Location::nth(ElementKind::Tendon, self.tendon_name[t].as_deref(), t);
-            return Some(
-                LimitFault::AutomaticNotIncreasing
-                    .error(Pair::Tendon)
-                    .at(at),
-            );
+            return Some(LimitFault::AutomaticNotIncreasing.error(pair).at(at));
         }
         self.actuator_automatic
             .iter()
@@ -274,6 +321,36 @@ impl super::ModelBuilder {
                     LimitFault::AutomaticNotIncreasing.error(pair).at(at)
                 })
             })
+    }
+
+    /// The first actuator force limit MuJoCo makes and sim-core cannot keep
+    /// (`D-ACTUATORFRCRANGE`): a joint's, in the order they were built, then
+    /// a tendon's, located as the element.
+    pub fn actuator_force_limit_fault(&self) -> Option<MjcfError> {
+        let (feature, at) = if let Some(j) = self.jnt_actfrc_limited.iter().position(|&l| l) {
+            ("a joint's", self.joint_in_body(j))
+        } else {
+            let t = self.tendon_actfrc_limited.iter().position(|&l| l)?;
+            let at = Location::nth(ElementKind::Tendon, self.tendon_name[t].as_deref(), t);
+            ("a tendon's", at)
+        };
+        Some(
+            MjcfError::unsupported(format!(
+                "{feature} actuator force limit (actuatorfrclimited, actuatorfrcrange; registry \
+                 D-ACTUATORFRCRANGE)"
+            ))
+            .at(at),
+        )
+    }
+
+    /// Joint `j`, located within its body.
+    fn joint_in_body(&self, j: usize) -> Location {
+        let body = self.jnt_body[j];
+        Location::nth(ElementKind::Joint, self.jnt_name[j].as_deref(), j).within_nth(
+            ElementKind::Body,
+            self.body_name[body].as_deref(),
+            body,
+        )
     }
 }
 

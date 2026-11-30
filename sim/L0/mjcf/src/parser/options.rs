@@ -1,4 +1,4 @@
-//! `<option>`, `<compiler>`, `<size>`, and `<flag>` parsing.
+//! `<option>`, `<compiler>`, `<size>`, `<statistic>` and `<flag>` parsing.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -9,13 +9,44 @@ use crate::keywords;
 
 use crate::types::{
     MjcfCompiler, MjcfConeType, MjcfFlag, MjcfIntegrator, MjcfJacobianType, MjcfModel, MjcfOption,
-    MjcfSolverType,
+    MjcfSolverType, MjcfStatistic,
 };
 
 use sim_core::{LengthRangeMode, LengthRangeOpt};
 
 use super::attrs::{Attrs, skip_element};
 use crate::error::ValueCount;
+
+/// A `<statistic>`'s values read onto `statistic`, as MuJoCo 3.5.0's reader
+/// reads them (`mjXReader::Statistic`, `xml_native_reader.cc`): `meaninertia`,
+/// `meanmass`, `meansize`, `extent`, an `extent` not above zero refused
+/// ("extent must be strictly positive"), then `center`; each it does not
+/// write keeps its value, as MuJoCo's schema takes many `<statistic>`s and
+/// its reader writes only what each writes (measured: `<statistic
+/// extent="1"/><statistic extent="2"/>` has extent 2). A written
+/// `meaninertia` is refused once the model is built
+/// (`D-STATISTIC-MEANINERTIA`); the others have no effect.
+pub(super) fn parse_statistic_attrs(e: &BytesStart, statistic: &mut MjcfStatistic) -> Result<()> {
+    let a = Attrs::new(e)?;
+    let meaninertia = a.real("meaninertia")?;
+    let meanmass = a.real("meanmass")?;
+    let meansize = a.real("meansize")?;
+    let extent = a.real("extent")?;
+    if extent.is_some_and(|extent| extent <= 0.0) {
+        return Err(MjcfError::invalid_value(
+            "statistic",
+            "extent",
+            "extent must be strictly positive",
+        ));
+    }
+    let center = a.vec3("center")?;
+    statistic.meaninertia = meaninertia.or(statistic.meaninertia);
+    statistic.meanmass = meanmass.or(statistic.meanmass);
+    statistic.meansize = meansize.or(statistic.meansize);
+    statistic.extent = extent.or(statistic.extent);
+    statistic.center = center.or(statistic.center);
+    Ok(())
+}
 
 /// Parse `<size>` element attributes into MjcfModel nuser_* fields.
 /// Multiple `<size>` elements merge with last-writer-wins per attribute.

@@ -101,6 +101,14 @@ impl ModelBuilder {
         );
         self.jnt_limited.push(limit.limited);
         self.jnt_limit_fault.push(limit.fault);
+        let force = limits::resolve(
+            Pair::JointActuatorForce(jnt_type),
+            joint.actuatorfrclimited,
+            joint.actuatorfrcrange,
+            self.compiler.autolimits,
+        );
+        self.jnt_actfrc_limited.push(force.limited);
+        self.jnt_actfrc_fault.push(force.fault);
 
         // A hinge's and a ball's range are angles: converted from degrees
         // when the compiler reads degrees (the default) and the joint is
@@ -224,7 +232,8 @@ impl ModelBuilder {
     /// MuJoCo 3.5.0's checks of a body's joints, as `mjCJoint::Compile` and
     /// `mjCBody::Compile` make them: joint
     /// by joint, its `limited` and `range` ([`limits::resolve`],
-    /// `user_objects.cc:2895-2914`), then a hinge's or a slide's axis too
+    /// `user_objects.cc:2895-2914`), its actuator force's (`:2926-2943`), then
+    /// a hinge's or a slide's axis too
     /// small to make unit (`:2957-2960`); then the body's more than 6 degrees
     /// of freedom, then a ball or a hinge after a ball (`:2522-2537`). Run
     /// by [`Self::check_bodies`], after the body's geoms.
@@ -240,6 +249,11 @@ impl ModelBuilder {
             };
             if let Some(fault) = self.jnt_limit_fault[j].filter(|&f| f.is_mujocos()) {
                 return Err(fault.error(Pair::Joint(self.jnt_type[j])).at(at()));
+            }
+            if let Some(fault) = self.jnt_actfrc_fault[j].filter(|&f| f.is_mujocos()) {
+                return Err(fault
+                    .error(Pair::JointActuatorForce(self.jnt_type[j]))
+                    .at(at()));
             }
             if self.jnt_axis_too_small[j] {
                 return Err(MjcfError::invalid_value("joint", "axis", "axis too small").at(at()));

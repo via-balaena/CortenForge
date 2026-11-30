@@ -251,6 +251,12 @@ impl DefaultResolver {
             if result.range.is_none() {
                 result.range = defaults.range;
             }
+            if result.actuatorfrclimited.is_none() {
+                result.actuatorfrclimited = defaults.actuatorfrclimited;
+            }
+            if result.actuatorfrcrange.is_none() {
+                result.actuatorfrcrange = defaults.actuatorfrcrange;
+            }
             result.solref_limit = over(result.solref_limit, defaults.solref_limit);
             result.solimp_limit = over(result.solimp_limit, defaults.solimp_limit);
             result.solreffriction = over(result.solreffriction, defaults.solreffriction);
@@ -642,6 +648,8 @@ impl DefaultResolver {
                 solreffriction: over(c.solreffriction, p.solreffriction),
                 solimpfriction: over(c.solimpfriction, p.solimpfriction),
                 actuatorgravcomp: c.actuatorgravcomp.or(p.actuatorgravcomp),
+                actuatorfrclimited: c.actuatorfrclimited.or(p.actuatorfrclimited),
+                actuatorfrcrange: c.actuatorfrcrange.or(p.actuatorfrcrange),
                 margin: c.margin.or(p.margin),
                 user: c.user.clone().or_else(|| p.user.clone()),
             }),

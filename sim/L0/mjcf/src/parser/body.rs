@@ -247,8 +247,12 @@ pub(super) fn parse_joint_attrs(e: &BytesStart, schema_checked: bool) -> Result<
     joint.pos = a.vec3("pos")?;
     joint.axis = a.vec3("axis")?;
     joint.limited = a.tf_auto("limited")?;
+    joint.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
     if let Some(pair) = a.array::<2>("range")? {
         joint.range = Some(pair.into());
+    }
+    if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
+        joint.actuatorfrcrange = Some(pair.into());
     }
     joint.ref_pos = a.real("ref")?;
     joint.spring_ref = a.real("springref")?;

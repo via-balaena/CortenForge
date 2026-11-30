@@ -794,6 +794,15 @@ pub struct MjcfJointDefaults {
     pub solimpfriction: Option<Prefix<5>>,
     /// Gravity compensation routing via actuator.
     pub actuatorgravcomp: Option<bool>,
+    /// Whether the actuator force on the joint is limited; `None` as `Auto`
+    /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
+    /// sim-core has no actuator force limit: a joint it limits is refused
+    /// (registry `D-ACTUATORFRCRANGE`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrclimited: Option<TfAuto>,
+    /// The actuator force range [lower, upper].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrcrange: Option<(f64, f64)>,
     /// Joint limit activation margin.
     pub margin: Option<f64>,
     /// Per-element user data for default class inheritance.
@@ -1644,6 +1653,15 @@ pub struct MjcfJoint {
     pub solimpfriction: Option<Prefix<5>>,
     /// If true, gravcomp routes through `qfrc_actuator` instead of `qfrc_passive`.
     pub actuatorgravcomp: Option<bool>,
+    /// Whether the actuator force on the joint is limited; `None` as `Auto`
+    /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
+    /// sim-core has no actuator force limit: a joint it limits is refused
+    /// (registry `D-ACTUATORFRCRANGE`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrclimited: Option<TfAuto>,
+    /// The actuator force range [lower, upper].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrcrange: Option<(f64, f64)>,
     /// Joint limit activation margin.
     pub margin: Option<f64>,
     /// Body this joint belongs to (set during parsing).
@@ -1676,6 +1694,8 @@ impl Default for MjcfJoint {
             solreffriction: None,
             solimpfriction: None,
             actuatorgravcomp: None,
+            actuatorfrclimited: None,
+            actuatorfrcrange: None,
             margin: None,
             body: None,
             user: Vec::new(),
@@ -3572,6 +3592,15 @@ pub struct MjcfTendon {
     pub range: Option<(f64, f64)>,
     /// Whether range limits are enabled; `None` as `Auto` ([`TfAuto`]).
     pub limited: Option<TfAuto>,
+    /// Whether the actuator force on the tendon is limited; `None` as
+    /// `False`, MuJoCo 3.5.0's tendon default (`mjs_defaultTendon` sets
+    /// none). sim-core has no actuator force limit: a tendon it limits is
+    /// refused (registry `D-ACTUATORFRCRANGE`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrclimited: Option<TfAuto>,
+    /// The actuator force range [lower, upper].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrcrange: Option<(f64, f64)>,
     /// Stiffness coefficient.
     pub stiffness: Option<f64>,
     /// Damping coefficient.
@@ -3621,6 +3650,8 @@ impl Default for MjcfTendon {
             tendon_type: MjcfTendonType::default(),
             range: None,
             limited: None,
+            actuatorfrclimited: None,
+            actuatorfrcrange: None,
             stiffness: None,
             damping: None,
             armature: None,
@@ -4822,6 +4853,33 @@ pub struct MjcfModel {
     /// no element is checked (registry `D-TUPLE-UNCHECKED`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub tuples: Vec<MjcfTuple>,
+    /// The `<statistic>` section's values, as written.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub statistic: MjcfStatistic,
+}
+
+/// A `<statistic>`'s values, each `None` where unwritten.
+///
+/// They are read as MuJoCo 3.5.0's reader reads them
+/// (`mjXReader::Statistic`), an `extent` not above zero refused. MuJoCo's
+/// compiler puts each written one in place of the one it computes
+/// (`user_model.cc:5142-5146`); of them only `meaninertia` reaches the
+/// physics (the solvers' scale), and sim-core computes its own, so a written
+/// `meaninertia` is refused (registry `D-STATISTIC-MEANINERTIA`) and the
+/// others have no effect.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfStatistic {
+    /// The mean diagonal of the mass matrix at `qpos0`.
+    pub meaninertia: Option<f64>,
+    /// The mean mass of the moving bodies.
+    pub meanmass: Option<f64>,
+    /// The mean size of the moving bodies.
+    pub meansize: Option<f64>,
+    /// The model's extent, above zero.
+    pub extent: Option<f64>,
+    /// The model's centre.
+    pub center: Option<Vector3<f64>>,
 }
 
 /// A `<custom><tuple>`, its elements as written.
@@ -4876,6 +4934,7 @@ impl Default for MjcfModel {
             nuser_sensor: -1,
             extensions: Vec::new(),
             tuples: Vec::new(),
+            statistic: MjcfStatistic::default(),
         }
     }
 }
