@@ -2865,12 +2865,14 @@ fn sleep_can_change(model: &Model, data: &Data) -> bool {
 ///
 /// It returns pure FD instead when `data` has an active constraint row (a
 /// contact, a limit, an equality, friction loss): the analytic columns hold no
-/// constraint-force derivative. It reads the constraint rows the caller's
-/// last forward pass left in `data`, as it reads the mass matrix. And when a
+/// constraint-force derivative. It reads the constraint rows and
+/// `qfrc_actuator` the caller's last forward pass left in `data`, as it reads
+/// the mass matrix. And when a
 /// step from `data` can wake a tree or put one to sleep (a tree asleep, or one
 /// on the last step of its countdown), which the analytic columns do not see;
 /// when an actuator's control is bad or outside a ctrlrange the step clamps it
-/// to; and for the models `implicit_analytic_incomplete` and
+/// to; where an actuator force limit acts (`force_limit_acts`); and for the
+/// models `implicit_analytic_incomplete` and
 /// `forces_outside_the_analytic_columns` name.
 ///
 /// See module-level docs for the four-phase strategy.

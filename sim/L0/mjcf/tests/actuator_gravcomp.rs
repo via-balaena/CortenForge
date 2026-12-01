@@ -22,6 +22,9 @@ const ACTUATION_DISABLED: &str = r#"<mujoco><option><flag actuation="disable"/><
 /// [`WITH_ACTUATOR`] with gravity disabled.
 const GRAVITY_DISABLED: &str = r#"<mujoco><option><flag gravity="disable"/></option><worldbody><body pos="0 0 1" gravcomp="1"><joint name="j" type="hinge" axis="0 1 0" actuatorgravcomp="true"/><geom size="0.1" pos="0.3 0 0" mass="2"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0 0 0"/></actuator></mujoco>"#;
 
+/// [`WITH_ACTUATOR`] with sleep enabled (its tree awake).
+const SLEEP_ENABLED: &str = r#"<mujoco><option><flag sleep="enable"/></option><worldbody><body pos="0 0 1" gravcomp="1"><joint name="j" type="hinge" axis="0 1 0" actuatorgravcomp="true"/><geom size="0.1" pos="0.3 0 0" mass="2"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0 0 0"/></actuator></mujoco>"#;
+
 /// `qfrc_actuator`, `qfrc_passive` and `qacc` after a forward pass.
 fn forces(xml: &str) -> (f64, f64, f64) {
     let model = load_model(xml).expect("loads");
@@ -38,6 +41,15 @@ fn close(got: f64, want: f64) -> bool {
 #[test]
 fn an_actuator_takes_the_joints_gravity_compensation() {
     let (actuator, passive, qacc) = forces(WITH_ACTUATOR);
+    assert!(close(actuator, -5.886), "qfrc_actuator {actuator}");
+    assert!(passive == 0.0, "qfrc_passive {passive}");
+    assert!(close(qacc, 0.0), "qacc {qacc}");
+}
+
+/// With sleep enabled the routing is MuJoCo's too.
+#[test]
+fn with_sleep_enabled_an_actuator_takes_it_too() {
+    let (actuator, passive, qacc) = forces(SLEEP_ENABLED);
     assert!(close(actuator, -5.886), "qfrc_actuator {actuator}");
     assert!(passive == 0.0, "qfrc_passive {passive}");
     assert!(close(qacc, 0.0), "qacc {qacc}");

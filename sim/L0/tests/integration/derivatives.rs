@@ -3159,6 +3159,10 @@ fn hybrid_takes_finite_differences_where_a_force_limit_binds() {
             r#"<mujoco><option integrator="Euler" timestep="0.002"/><worldbody><body pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0" actuatorfrcrange="-0.4 0.4"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/><body pos="0.3 0 0"><joint name="j2" type="hinge" axis="0 1 0" actuatorfrcrange="-0.3 0.2"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/></body></body></worldbody><actuator><general joint="j1" gainprm="2 0 -1.5" biastype="affine" biasprm="0.1 -1 -0.7"/><position joint="j2" kp="5" kv="0.3"/></actuator></mujoco>"#,
         ),
         (
+            "a clipped hinge below a free body (its dof 6, not its index 1)",
+            r#"<mujoco><option integrator="Euler" timestep="0.002"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><body pos="0 0 -0.3"><joint name="h" type="hinge" axis="0 1 0" actuatorfrcrange="-0.4 0.4"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/></body></body></worldbody><actuator><general joint="h" gainprm="2 0 -1.5" biastype="affine" biasprm="0.1 -1 -0.7"/></actuator></mujoco>"#,
+        ),
+        (
             "a scaled tendon",
             r#"<mujoco><option integrator="Euler" timestep="0.002"/><worldbody><body pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/><body pos="0.3 0 0"><joint name="j2" type="hinge" axis="0 1 0"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-0.5 0.6"><joint joint="j1" coef="1"/><joint joint="j2" coef="-0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="1 0 -0.8" biastype="affine" biasprm="0 -0.5 -0.4"/><general tendon="t" gear="2" gainprm="0.7" biastype="affine" biasprm="0.2 0 -0.3"/></actuator></mujoco>"#,
         ),

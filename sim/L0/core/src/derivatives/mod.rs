@@ -286,12 +286,14 @@ fn check_fd_integrator(model: &Model) -> Result<(), StepError> {
 /// `hybrid::implicit_analytic_incomplete` or
 /// `hybrid::forces_outside_the_analytic_columns` names), uses hybrid analytical+FD
 /// (Phase D), which itself takes pure FD when `data` holds an active
-/// constraint row, a step from it can change a tree's sleep state, or an
-/// actuator's control is bad or outside a ctrlrange the step clamps it to;
+/// constraint row, a step from it can change a tree's sleep state, an
+/// actuator's control is bad or outside a ctrlrange the step clamps it to, or
+/// an actuator force limit acts;
 /// otherwise pure finite differences (Phase A). Both refuse
 /// RK4, as MuJoCo's `mjd_transitionFD` does.
 ///
-/// The hybrid reads the constraint rows the caller's last forward pass left in
+/// The hybrid reads the constraint rows and `qfrc_actuator` the caller's last
+/// forward pass left in
 /// `data`: call `forward()` at the state first. A `Data` moved since, or never
 /// forwarded, holds the old rows or none.
 ///
