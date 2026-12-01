@@ -59,7 +59,7 @@ pub use muscle::{
 #[allow(unused_imports)]
 pub(crate) use actuation::{
     MomentRows, acts_through_moment, actuator_ctrl_input, ball_free_transmission,
-    mj_actuator_velocity, mj_fwd_actuation, mj_gravcomp_to_actuator, mj_transmission_body_dispatch,
+    mj_actuator_velocity, mj_fwd_actuation, mj_transmission_body_dispatch,
     mj_transmission_joint_tendon, mj_transmission_site, mj_transmission_slidercrank,
 };
 #[allow(unused_imports)]
@@ -623,10 +623,6 @@ impl Data {
     fn forward_acc(&mut self, model: &Model, compute_sensors: bool) -> Result<(), StepError> {
         // ========== Acceleration Stage ==========
         actuation::mj_fwd_actuation(model, self);
-
-        // S4.2a: Route gravcomp → qfrc_actuator for jnt_actgravcomp joints.
-        // qfrc_gravcomp comes from the velocity stage's passive forces.
-        actuation::mj_gravcomp_to_actuator(model, self);
 
         // ImplicitSpringDamper's solves are over every dof; a sleeping dof
         // keeps its acceleration, as the other integrators' solves over the

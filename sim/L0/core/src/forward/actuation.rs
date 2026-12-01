@@ -759,7 +759,13 @@ pub fn actuator_ctrl_input(model: &Model, data: &Data, i: usize) -> f64 {
 ///    one's 0 too;
 /// 6. the forces mapped to joint forces through the transmissions, none
 ///    through a moment the last position stage left empty
-///    (`Data::actuator_moment_empty`, MuJoCo's empty row).
+///    (`Data::actuator_moment_empty`, MuJoCo's empty row);
+/// 7. each `jnt_actgravcomp` joint's gravity compensation added
+///    (`:548-562`).
+///
+/// With no actuator, or actuation disabled, `qfrc_actuator` is zeroed and
+/// no pass runs (`:288-291`): a joint's gravity compensation then reaches
+/// it through neither `qfrc_actuator` nor `qfrc_passive`, as MuJoCo's.
 ///
 /// MuJoCo scales the forces of a tendon's actuators to the tendon's
 /// actuator force range between passes 4 and 5 (`:508-538`) and clamps
@@ -1073,6 +1079,9 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
             }
         }
     }
+
+    // --- 7. Gravity compensation routed to the joints (`:548-562`) ---
+    gravcomp_to_actuator(model, data);
 }
 
 /// The plugin instance whose actuator `i` is, if any. A model built in code
@@ -1081,19 +1090,12 @@ pub fn actuator_plugin(model: &Model, i: usize) -> Option<usize> {
     model.actuator_plugin.get(i).copied().flatten()
 }
 
-/// Route gravcomp forces to `qfrc_actuator` for joints with `jnt_actgravcomp`.
-///
-/// Must run AFTER `mj_fwd_passive()` (which computes `qfrc_gravcomp` via
-/// `mj_gravcomp()`). Called from `forward_core()` in pipeline order.
-/// Gated on `DISABLE_GRAVITY` and `DISABLE_ACTUATION` — in MuJoCo this
-/// routing lives inside `mj_fwdActuation()`, so disabling actuation
-/// implicitly skips it. We gate explicitly since it's a separate function.
-pub fn mj_gravcomp_to_actuator(model: &Model, data: &mut Data) {
-    if model.ngravcomp == 0
-        || disabled(model, DISABLE_GRAVITY)
-        || disabled(model, DISABLE_ACTUATION)
-        || model.gravity.norm() < MIN_VAL
-    {
+/// Add each `jnt_actgravcomp` joint's gravity compensation
+/// (`qfrc_gravcomp`, which the velocity stage's passive forces computed)
+/// to `qfrc_actuator`, where gravity is on and a body has gravcomp: the
+/// last pass of [`mj_fwd_actuation`], so past its early return.
+fn gravcomp_to_actuator(model: &Model, data: &mut Data) {
+    if model.ngravcomp == 0 || disabled(model, DISABLE_GRAVITY) || model.gravity.norm() < MIN_VAL {
         return;
     }
     for jnt in 0..model.njnt {

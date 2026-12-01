@@ -4735,3 +4735,7 @@ c26ce7363ab81435	sim/L0/mjcf/tests/read_tracking.rs:283
 c34b024bd490f286	sim/L0/mjcf/tests/limits.rs:861
 f341385356af3916	sim/L0/mjcf/tests/read_tracking.rs:282
 ea4ec32b75f99389	sim/L0/mjcf/tests/read_tracking.rs:76
+961855865dcb4019	sim/L0/mjcf/tests/actuator_gravcomp.rs:12
+9914eab92f45e474	sim/L0/mjcf/tests/actuator_gravcomp.rs:21
+ada3f3bc3df21302	sim/L0/mjcf/tests/actuator_gravcomp.rs:15
+bcb7c71bc835a185	sim/L0/mjcf/tests/actuator_gravcomp.rs:18
