@@ -1,6 +1,6 @@
 //! A joint's `actuatorgravcomp`: its body's gravity compensation reaches the
-//! joint through `qfrc_actuator`, as the last pass of MuJoCo 3.5.0's
-//! `mj_fwdActuation` adds it (`engine_forward.c:548-562`), past its early
+//! joint through `qfrc_actuator`, as MuJoCo 3.5.0's `mj_fwdActuation` adds
+//! it after the transmission (`engine_forward.c:548-562`), past its early
 //! return (`:288-291`): with no actuator, or actuation disabled, the joint
 //! gets none, through `qfrc_actuator` or `qfrc_passive`. Each value is
 //! MuJoCo's for the same document.

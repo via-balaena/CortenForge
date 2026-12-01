@@ -220,8 +220,9 @@ pub struct Model {
     pub jnt_name: Vec<Option<String>>,
     /// Visualization group (0–5) for each joint. Used by renderers for group-based filtering.
     pub jnt_group: Vec<i32>,
-    /// Per-joint flag: if true, gravcomp routes through `qfrc_actuator`
-    /// instead of `qfrc_passive`. Parsed from `<joint actuatorgravcomp="true"/>`.
+    /// Per-joint flag: if true, gravcomp routes through `qfrc_actuator`, not
+    /// `qfrc_passive`: with no actuator, or actuation disabled, it reaches
+    /// neither, as MuJoCo's. Parsed from `<joint actuatorgravcomp="true"/>`.
     pub jnt_actgravcomp: Vec<bool>,
     /// Whether the joint's actuator force is limited (MuJoCo's
     /// `jnt_actfrclimited`): the actuation's last pass clips its first dof's

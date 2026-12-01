@@ -235,7 +235,8 @@ impl ModelBuilder {
 
     /// MuJoCo 3.5.0's checks of a body's joints, as `mjCJoint::Compile` and
     /// `mjCBody::Compile` make them: joint
-    /// by joint, its `limited` and `range` ([`limits::resolve`],
+    /// by joint, its `springdamper` (`user_objects.cc:2888-2891`), its
+    /// `limited` and `range` ([`limits::resolve`],
     /// `user_objects.cc:2895-2914`), its actuator force's (`:2926-2943`), then
     /// a hinge's or a slide's axis too
     /// small to make unit (`:2957-2960`); then the body's more than 6 degrees

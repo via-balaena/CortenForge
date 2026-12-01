@@ -31,7 +31,8 @@ impl ModelBuilder {
         model.compute_implicit_params();
         model.compute_history_addresses();
 
-        // Tendon and actuator derived parameters. These build a `Data` and run
+        // Tendon and actuator derived parameters, and the joints' springs and
+        // dampers from `springdamper`. These build a `Data` and run
         // the pipeline on it, so a joint layout or a range `try_make_data`
         // refuses skips them: a slide after a ball, which the loader refuses
         // once the keyframes are resolved, and a range `check_ranges` refuses

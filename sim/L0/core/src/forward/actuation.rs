@@ -1173,8 +1173,8 @@ pub fn actuator_plugin(model: &Model, i: usize) -> Option<usize> {
 
 /// Add each `jnt_actgravcomp` joint's gravity compensation
 /// (`qfrc_gravcomp`, which the velocity stage's passive forces computed)
-/// to `qfrc_actuator`, where gravity is on and a body has gravcomp: the
-/// last pass of [`mj_fwd_actuation`], so past its early return.
+/// to `qfrc_actuator`, where gravity is on and a body has gravcomp: pass 7
+/// of [`mj_fwd_actuation`], past its early return.
 fn gravcomp_to_actuator(model: &Model, data: &mut Data) {
     // MuJoCo routes it under any nonzero gravity (`engine_forward.c:548`).
     if model.ngravcomp == 0 || disabled(model, DISABLE_GRAVITY) || model.gravity.norm() == 0.0 {

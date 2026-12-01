@@ -274,6 +274,9 @@ stored unclamped.
 ### Phase 3: Transmission (Force → Generalized Forces)
 
 ```python
+    # before the clamp, where an actuator the force pass computes acts through a
+    # limited tendon: each limited tendon's actuators' forces summed, and where
+    # the sum is nonzero and outside tendon_actfrcrange each scaled by bound/sum
     force = clamp(force, forcerange[i])   # enforce forcelimited
     actuator_force[i] = force
 
@@ -290,6 +293,10 @@ stored unclamped.
         for dof in range(nv):
             if actuator_moment[i][dof] != 0:
                 qfrc_actuator[dof] += actuator_moment[i][dof] * force
+
+# after every actuator: each jnt_actgravcomp joint's qfrc_gravcomp added (gravity on
+# and nonzero), then each limited joint's first dof clipped to jnt_actfrcrange
+# (mju_clip); none of it with nu == 0 or actuation disabled (qfrc_actuator zeroed)
 ```
 
 ### Model Build: `compute_actuator_params()`

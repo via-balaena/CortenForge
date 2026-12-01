@@ -245,8 +245,8 @@ fn limit_attrs(limit: &UrdfJointLimit, autolimits: bool) -> String {
 /// its magnitude where above 0, as MuJoCo 3.5.0's importer reads it
 /// (`xml_urdf.cc:510-516`) on the joint it makes first (a planar joint's
 /// `_TX`). Its `actuatorfrclimited` is left to the compiler, which limits
-/// it under `autolimits` (a free or a ball joint never) and refuses it
-/// without, as MuJoCo's does. Written with `{:?}`, which reads back exact.
+/// it under `autolimits` (a free or a ball joint never) and refuses a
+/// hinge's or a slide's without, as MuJoCo's does. Written with `{:?}`, which reads back exact.
 fn effort_attrs(limit: &UrdfJointLimit) -> String {
     let effort = limit.effort.abs();
     if effort > 0.0 {

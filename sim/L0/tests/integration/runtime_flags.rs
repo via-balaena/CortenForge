@@ -945,8 +945,8 @@ fn ac24_gravcomp_routing() {
     assert_relative_eq!(data.qfrc_actuator[0], 0.0, epsilon = 1e-12);
 
     // With jnt_actgravcomp=true and an actuator: gravcomp → qfrc_actuator
-    // (not qfrc_passive), the last pass of MuJoCo 3.5.0's `mj_fwdActuation`
-    // (`engine_forward.c:548-562`).
+    // (not qfrc_passive), as MuJoCo 3.5.0's `mj_fwdActuation` adds it after
+    // the transmission (`engine_forward.c:548-562`).
     let mjcf_actuated = r#"
         <mujoco model="gravcomp_routing_actuated">
             <option gravity="0 0 -9.81" timestep="0.001"/>
