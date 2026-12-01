@@ -130,6 +130,7 @@ pub(super) fn parse_joint_defaults(e: &BytesStart) -> Result<MjcfJointDefaults> 
         defaults.limited = a.tf_auto("limited")?;
         defaults.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
         defaults.axis = a.vec3("axis")?;
+        defaults.springdamper = a.array::<2>("springdamper")?;
         defaults.ref_pos = a.real("ref")?;
         defaults.spring_ref = a.real("springref")?;
         defaults.damping = a.real("damping")?;

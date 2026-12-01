@@ -4629,16 +4629,16 @@ const CASES: &[(&str, Expect)] = &[
         r#"<robot name="r"><mujoco><size nuser_jnt="-3" nuser_body="-2"/></mujoco><link name="base"><inertial><mass value="2"/><inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><link name="arm"><inertial><origin xyz="0.1 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0.1"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><joint name="j" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.5" rpy="0.3 0 0"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="2" velocity="1"/></joint></robot>"#,
         Expect::Refused("invalid nuser_body on <size>: must be >= -1, got -2"),
     ),
+    // MuJoCo: "Error: joint has `range` but not `limited`. set the autolimits="true" compiler option, specify `limited` explicitly ("true" or "false"), or remove the `range` attribute." (an effort alone: the actuator force range)
+    (
+        r#"<robot name="r"><mujoco><compiler autolimits="false"/></mujoco><link name="base"><inertial><mass value="2"/><inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><link name="arm"><inertial><origin xyz="0.1 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0.1"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><joint name="j" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.5" rpy="0.3 0 0"/><axis xyz="0 1 0"/><limit effort="2" velocity="1"/></joint></robot>"#,
+        Expect::Refused("joint has `range` but not `limited`"),
+    ),
 ];
 
 /// Documents whose load status this crate and MuJoCo 3.5.0's import do not
 /// share, each with the row that holds it and whether it loads here.
 const DIVERGENT: &[(&str, &str, bool)] = &[
-    (
-        r#"<robot name="r"><mujoco><compiler autolimits="false"/></mujoco><link name="base"><inertial><mass value="2"/><inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><link name="arm"><inertial><origin xyz="0.1 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0.1"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><joint name="j" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.5" rpy="0.3 0 0"/><axis xyz="0 1 0"/><limit effort="2" velocity="1"/></joint></robot>"#,
-        "D-URDF-EFFORT",
-        true,
-    ),
     (
         r#"<robot name="r"><mujoco><option timestep="-0.01"/></mujoco><link name="base"><inertial><mass value="2"/><inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><link name="arm"><inertial><origin xyz="0.1 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0.1"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><joint name="j" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.5" rpy="0.3 0 0"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="2" velocity="1"/></joint></robot>"#,
         "D-OPTION-TIMESTEP",

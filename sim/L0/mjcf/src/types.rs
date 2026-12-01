@@ -761,6 +761,11 @@ pub struct MjcfJointDefaults {
     pub damping: Option<f64>,
     /// Spring stiffness.
     pub stiffness: Option<f64>,
+    /// The spring's time constant and damping ratio, from which MuJoCo's
+    /// compiler makes the joint's stiffness and damping (`AutoSpringDamper`,
+    /// `Model::auto_spring_damper`); `0 0`, its default, makes none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub springdamper: Option<[f64; 2]>,
     /// Armature (rotor inertia).
     pub armature: Option<f64>,
     /// Friction loss.
@@ -781,8 +786,6 @@ pub struct MjcfJointDefaults {
     pub actuatorgravcomp: Option<bool>,
     /// Whether the actuator force on the joint is limited; `None` as `Auto`
     /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
-    /// sim-core has no actuator force limit: a joint it limits is refused
-    /// (registry `D-ACTUATORFRCRANGE`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub actuatorfrclimited: Option<TfAuto>,
     /// The actuator force range [lower, upper].
@@ -1621,6 +1624,11 @@ pub struct MjcfJoint {
     pub damping: Option<f64>,
     /// Spring stiffness.
     pub stiffness: Option<f64>,
+    /// The spring's time constant and damping ratio, from which MuJoCo's
+    /// compiler makes the joint's stiffness and damping (`AutoSpringDamper`,
+    /// `Model::auto_spring_damper`); `0 0`, its default, makes none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub springdamper: Option<[f64; 2]>,
     /// Armature (rotor inertia) - added to diagonal of inertia matrix.
     pub armature: Option<f64>,
     /// Friction loss.
@@ -1640,8 +1648,6 @@ pub struct MjcfJoint {
     pub actuatorgravcomp: Option<bool>,
     /// Whether the actuator force on the joint is limited; `None` as `Auto`
     /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
-    /// sim-core has no actuator force limit: a joint it limits is refused
-    /// (registry `D-ACTUATORFRCRANGE`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub actuatorfrclimited: Option<TfAuto>,
     /// The actuator force range [lower, upper].
@@ -1671,6 +1677,7 @@ impl Default for MjcfJoint {
             spring_ref: None,
             damping: None,
             stiffness: None,
+            springdamper: None,
             armature: None,
             frictionloss: None,
             group: None,
@@ -3591,8 +3598,7 @@ pub struct MjcfTendon {
     pub limited: Option<TfAuto>,
     /// Whether the actuator force on the tendon is limited; `None` as
     /// `False`, MuJoCo 3.5.0's tendon default (`mjs_defaultTendon` sets
-    /// none). sim-core has no actuator force limit: a tendon it limits is
-    /// refused (registry `D-ACTUATORFRCRANGE`).
+    /// none).
     #[cfg_attr(feature = "serde", serde(default))]
     pub actuatorfrclimited: Option<TfAuto>,
     /// The actuator force range [lower, upper].

@@ -755,16 +755,22 @@ pub fn actuator_ctrl_input(model: &Model, data: &Data, i: usize) -> f64 {
 /// 2. the actuator plugins' activation derivatives;
 /// 3. every actuator's force from its gain, input and bias, but a plugin's;
 /// 4. the actuator plugins' forces;
+///    4b. the forces of the actuators acting through a tendon whose actuator
+///    force is limited scaled into its range (`:508-538`), where one this
+///    pass's skips did not skip acts through one;
 /// 5. every actuator's force clamped to its range, a sleeping or disabled
 ///    one's 0 too;
 /// 6. the forces mapped to joint forces through the transmissions, none
 ///    through a moment the last position stage left empty
-///    (`Data::actuator_moment_empty`, MuJoCo's empty row).
+///    (`Data::actuator_moment_empty`, MuJoCo's empty row);
+/// 7. each `jnt_actgravcomp` joint's gravity compensation added
+///    (`:548-562`);
+/// 8. each limited joint's first dof clipped to its actuator force range
+///    (`:565-566`).
 ///
-/// MuJoCo scales the forces of a tendon's actuators to the tendon's
-/// actuator force range between passes 4 and 5 (`:508-538`) and clamps
-/// `qfrc_actuator` to the joints' after the mapping (`:565-566`); sim-core's
-/// model has no field for either (`actuatorfrcrange`).
+/// With no actuator, or actuation disabled, `qfrc_actuator` is zeroed and
+/// no pass runs (`:288-291`): a joint's gravity compensation then reaches
+/// it through neither `qfrc_actuator` nor `qfrc_passive`, as MuJoCo's.
 ///
 /// A dynamics callback runs in the first pass, before any force (each is 0
 /// then); a gain or bias callback in the third, after every activation
@@ -862,10 +868,14 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
     }
 
     // --- 3. Forces: gain * input + bias (`:391-488`) ---
+    let mut tendon_frclimited = false;
     for (i, &ctrl) in controls.iter().enumerate() {
         // A plugin's actuator's force is the plugin's (pass 4).
         if asleep(data, i) || actuator_disabled(model, i) || actuator_plugin(model, i).is_some() {
             continue;
+        }
+        if !tendon_frclimited && model.actuator_trntype[i] == ActuatorTransmission::Tendon {
+            tendon_frclimited = tendon_force_range(model, model.actuator_trnid[i][0]).is_some();
         }
 
         let length = data.actuator_length[i];
@@ -1017,6 +1027,11 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
         }
     }
 
+    // --- 4b. A limited tendon's actuators' forces scaled into its range ---
+    if tendon_frclimited {
+        scale_tendon_forces(model, data);
+    }
+
     // --- 5. Every actuator's force clamped to its range (`:540-541`) ---
     for i in 0..model.nu {
         let (lo, hi) = model.actuator_forcerange[i];
@@ -1073,6 +1088,81 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
             }
         }
     }
+
+    // --- 7. Gravity compensation routed to the joints (`:548-562`) ---
+    gravcomp_to_actuator(model, data);
+
+    // --- 8. Each limited joint's first dof clipped to its range (`:565-566`) ---
+    let joints = model
+        .jnt_actfrclimited
+        .iter()
+        .zip(&model.jnt_actfrcrange)
+        .zip(&model.jnt_dof_adr);
+    for ((&limited, &(lo, hi)), &dof) in joints {
+        if limited {
+            data.qfrc_actuator[dof] = clip(data.qfrc_actuator[dof], lo, hi);
+        }
+    }
+}
+
+/// MuJoCo's `mju_clip` (`engine_util_misc.c:1306-1314`): its two comparisons,
+/// so a `NaN` passes through, where `f64::clamp` would return it too but
+/// panics on a `NaN` bound.
+fn clip(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+/// Tendon `t`'s actuator force range, where it is limited.
+fn tendon_force_range(model: &Model, t: usize) -> Option<(f64, f64)> {
+    match (
+        model.tendon_actfrclimited.get(t),
+        model.tendon_actfrcrange.get(t),
+    ) {
+        (Some(true), Some(&range)) => Some(range),
+        _ => None,
+    }
+}
+
+/// Scale the forces of the actuators acting through each tendon whose
+/// actuator force is limited so that their sum lies in its range, as
+/// MuJoCo's `mj_fwdActuation` does (`engine_forward.c:508-538`): each by the
+/// bound over the sum, where the sum is nonzero and outside the range.
+fn scale_tendon_forces(model: &Model, data: &mut Data) {
+    let tendon = |i: usize| {
+        if model.actuator_trntype[i] != ActuatorTransmission::Tendon {
+            return None;
+        }
+        let t = model.actuator_trnid[i][0];
+        tendon_force_range(model, t).map(|range| (t, range))
+    };
+    let mut total = vec![0.0; model.ntendon];
+    for i in 0..model.nu {
+        if let Some((t, _)) = tendon(i)
+            && let Some(sum) = total.get_mut(t)
+        {
+            *sum += data.actuator_force[i];
+        }
+    }
+    for i in 0..model.nu {
+        let Some((t, (lo, hi))) = tendon(i) else {
+            continue;
+        };
+        let sum = total.get(t).copied().unwrap_or(0.0);
+        if sum == 0.0 {
+            continue;
+        }
+        if sum < lo {
+            data.actuator_force[i] *= lo / sum;
+        } else if sum > hi {
+            data.actuator_force[i] *= hi / sum;
+        }
+    }
 }
 
 /// The plugin instance whose actuator `i` is, if any. A model built in code
@@ -1081,19 +1171,13 @@ pub fn actuator_plugin(model: &Model, i: usize) -> Option<usize> {
     model.actuator_plugin.get(i).copied().flatten()
 }
 
-/// Route gravcomp forces to `qfrc_actuator` for joints with `jnt_actgravcomp`.
-///
-/// Must run AFTER `mj_fwd_passive()` (which computes `qfrc_gravcomp` via
-/// `mj_gravcomp()`). Called from `forward_core()` in pipeline order.
-/// Gated on `DISABLE_GRAVITY` and `DISABLE_ACTUATION` — in MuJoCo this
-/// routing lives inside `mj_fwdActuation()`, so disabling actuation
-/// implicitly skips it. We gate explicitly since it's a separate function.
-pub fn mj_gravcomp_to_actuator(model: &Model, data: &mut Data) {
-    if model.ngravcomp == 0
-        || disabled(model, DISABLE_GRAVITY)
-        || disabled(model, DISABLE_ACTUATION)
-        || model.gravity.norm() < MIN_VAL
-    {
+/// Add each `jnt_actgravcomp` joint's gravity compensation
+/// (`qfrc_gravcomp`, which the velocity stage's passive forces computed)
+/// to `qfrc_actuator`, where gravity is on and a body has gravcomp: pass 7
+/// of [`mj_fwd_actuation`], past its early return.
+fn gravcomp_to_actuator(model: &Model, data: &mut Data) {
+    // MuJoCo routes it under any nonzero gravity (`engine_forward.c:548`).
+    if model.ngravcomp == 0 || disabled(model, DISABLE_GRAVITY) || model.gravity.norm() == 0.0 {
         return;
     }
     for jnt in 0..model.njnt {

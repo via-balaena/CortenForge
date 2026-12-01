@@ -151,19 +151,18 @@ Phases 5–13. Remaining gaps tracked as DT items in POST_V1_ROADMAP.md.
 
 Load and validate models from established sources.
 
-**Status (measured 2026-11-30 at Rigid-loading RL-12a2's head, each file through
-`load_model_from_file` in its own process):** 176 of the two submodules' 253 `.xml`
-files (two of dm_control's are schema descriptions, not MJCF) load: 131 of
-mujoco_menagerie's 188 and 45 of dm_control's 65. MuJoCo 3.5.0 loads 238 of the 253
-(183 and 55), and we load 176 of those; we refuse 62 it loads: 47 for a joint's or
-tendon's actuator force limit (`D-ACTUATORFRCRANGE`); 8 for a joint's `springdamper`
-(`D-UNREAD-ATTRIBUTE`); 4 for `<flag nativeccd="disable">` (`D-NATIVECCD`); 2 for a
-plugin actuator (`D-UNREAD-ELEMENT`); 1 for a model asset, read only for `<attach>`
-(`D-UNREAD-ELEMENT`, `D-ATTACH`); each refused rather than dropped. 15 files are
-refused by both. Before RL-12a2 (main `ae0540e7`, measured the same way) 237 loaded.
-No test requires the submodules to load (one sim-mjcf test, behind the `hfields`
-feature, opens a Menagerie scene if it is there and accepts a failure), and CI does
-not check them out. The tables below give each model's result.
+**Status (measured 2026-12-01 at Rigid-loading RL-12a2b's head, each file through
+`load_model_from_file` in its own process):** 231 of the two submodules' 253 `.xml`
+files (two of dm_control's are schema descriptions, not MJCF) load: 180 of
+mujoco_menagerie's 188 and 51 of dm_control's 65. MuJoCo 3.5.0 loads 238 of the 253
+(183 and 55), and we load 231 of those; we refuse 7 it loads: 4 for `<flag
+nativeccd="disable">` (`D-NATIVECCD`); 2 for a plugin actuator (`D-UNREAD-ELEMENT`);
+1 for a model asset, read only for `<attach>` (`D-UNREAD-ELEMENT`, `D-ATTACH`); each
+refused rather than dropped. 15 files are refused by both. Before RL-12a2b (main
+`1ed133b1`, measured the same way) 176 loaded. No test requires the submodules to
+load (one sim-mjcf test, behind the `hfields` feature, opens a Menagerie scene if it
+is there and accepts a failure), and CI does not check them out. The tables below
+give each model's result.
 
 **Implementation:** git submodules `sim/L0/tests/assets/mujoco_menagerie/` and
 `sim/L0/tests/assets/dm_control/`.
@@ -179,7 +178,7 @@ https://github.com/google-deepmind/mujoco_menagerie
 | `unitree_go1` | Quadruped | yes | Walking robot |
 | `unitree_go2` | Quadruped | yes | Walking robot |
 | `unitree_h1` | Humanoid | yes | Full humanoid |
-| `unitree_g1` | Humanoid | no (of its 6 files, 6 for a joint's or tendon's actuator force limit (`D-ACTUATORFRCRANGE`)) | Compact humanoid |
+| `unitree_g1` | Humanoid | yes | Compact humanoid |
 | `shadow_hand` | Dexterous hand | 4 of its 5 files (the others: 1 refused by MuJoCo too) | High-DOF hand |
 | `robotiq_2f85` | Gripper | yes | 2-finger gripper |
 | `anymal_c` | Quadruped | yes | `anybotics_anymal_c` |
@@ -188,7 +187,7 @@ https://github.com/google-deepmind/mujoco_menagerie
 | `robotis_op3` | Humanoid | yes | Small humanoid |
 | `google_robot` | Mobile manip | yes | Google robot |
 | `google_barkour` | Quadruped | yes | Barkour robot |
-| `aloha` | Dual arm | no (of its 6 files, 4 refused by MuJoCo too; 2 for a joint's or tendon's actuator force limit (`D-ACTUATORFRCRANGE`)) | Bimanual robot |
+| `aloha` | Dual arm | 2 of its 6 files (the others: 4 refused by MuJoCo too) | Bimanual robot |
 
 #### DeepMind Control Suite
 https://github.com/google-deepmind/dm_control
@@ -211,7 +210,7 @@ https://github.com/google-deepmind/dm_control
 | `swimmer` | swimmer6 | yes (a template: dm_control adds the links in Python) | Multi-link swimmer |
 | `walker` | walk | yes | Bipedal walker |
 | `quadruped` | walk | yes (since Rigid-loading RL-11b: its height field's counts with no elevation, as MuJoCo loads them) | 4-legged walker |
-| `dog` | run | no (a joint's `springdamper` (`D-UNREAD-ATTRIBUTE`)) | Realistic dog |
+| `dog` | run | yes | Realistic dog |
 | `stacker` | stack | yes | Block stacking |
 | `lqr` | control | yes (a template: dm_control adds the bodies in Python) | LQR benchmark |
 

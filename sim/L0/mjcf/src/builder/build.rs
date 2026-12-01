@@ -20,7 +20,8 @@ impl ModelBuilder {
     /// Build a physics-ready [`Model`] from the fully-populated builder.
     ///
     /// Orchestrates model assembly and all post-construction computations.
-    pub(crate) fn build(self) -> Model {
+    pub(crate) fn build(mut self) -> Model {
+        let springdamper = std::mem::take(&mut self.jnt_springdamper);
         let mut model = self.assemble_model();
 
         // Structural pre-computation
@@ -30,7 +31,8 @@ impl ModelBuilder {
         model.compute_implicit_params();
         model.compute_history_addresses();
 
-        // Tendon and actuator derived parameters. These build a `Data` and run
+        // Tendon and actuator derived parameters, and the joints' springs and
+        // dampers from `springdamper`. These build a `Data` and run
         // the pipeline on it, so a joint layout or a range `try_make_data`
         // refuses skips them: a slide after a ball, which the loader refuses
         // once the keyframes are resolved, and a range `check_ranges` refuses
@@ -46,6 +48,9 @@ impl ModelBuilder {
             model.compute_actuator_params();
             model.compute_stat_meaninertia();
             model.compute_invweight0();
+            // MuJoCo's compiler runs `AutoSpringDamper` after `mj_setConst`
+            // (`user_model.cc:5128-5129`).
+            model.auto_spring_damper(&springdamper);
         }
         // The equality data `mj_setConst` completes at `qpos0`, which reads
         // the position stage only: a range `check_ranges` refuses, which the
@@ -179,6 +184,8 @@ impl ModelBuilder {
             jnt_name: self.jnt_name,
             jnt_group: self.jnt_group,
             jnt_actgravcomp: self.jnt_actgravcomp,
+            jnt_actfrclimited: self.jnt_actfrc_limited,
+            jnt_actfrcrange: self.jnt_actfrc_range,
             jnt_margin: self.jnt_margin,
 
             dof_body: self.dof_body,
@@ -402,6 +409,8 @@ impl ModelBuilder {
             tendon_type: self.tendon_type,
             tendon_range: self.tendon_range,
             tendon_limited: self.tendon_limited,
+            tendon_actfrclimited: self.tendon_actfrc_limited,
+            tendon_actfrcrange: self.tendon_actfrc_range,
             tendon_stiffness: self.tendon_stiffness,
             tendon_damping: self.tendon_damping,
             tendon_armature: self.tendon_armature,

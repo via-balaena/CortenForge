@@ -220,9 +220,21 @@ pub struct Model {
     pub jnt_name: Vec<Option<String>>,
     /// Visualization group (0–5) for each joint. Used by renderers for group-based filtering.
     pub jnt_group: Vec<i32>,
-    /// Per-joint flag: if true, gravcomp routes through `qfrc_actuator`
-    /// instead of `qfrc_passive`. Parsed from `<joint actuatorgravcomp="true"/>`.
+    /// Per-joint flag: if true, gravcomp routes through `qfrc_actuator`, not
+    /// `qfrc_passive`: with no actuator, or actuation disabled, it reaches
+    /// neither, as MuJoCo's. Parsed from `<joint actuatorgravcomp="true"/>`.
     pub jnt_actgravcomp: Vec<bool>,
+    /// Whether the joint's actuator force is limited (MuJoCo's
+    /// `jnt_actfrclimited`): the actuation's last pass clips its first dof's
+    /// `qfrc_actuator`, the actuators' forces and the gravity compensation
+    /// summed, to [`Self::jnt_actfrcrange`]. MuJoCo's compiler limits no
+    /// ball or free joint. A model built in code may leave it empty: no
+    /// joint is limited.
+    pub jnt_actfrclimited: Vec<bool>,
+    /// The joint's actuator force range (lower, upper), read where
+    /// [`Self::jnt_actfrclimited`]: from MJCF as written, `(0, 0)` when none,
+    /// as MuJoCo stores it.
+    pub jnt_actfrcrange: Vec<(f64, f64)>,
     /// Joint limit activation margin. Constraint activated when dist < margin.
     /// MuJoCo ref: `m->jnt_margin[i]` in `mj_instantiateLimit()`.
     pub jnt_margin: Vec<f64>,
@@ -845,6 +857,16 @@ pub struct Model {
     pub tendon_range: Vec<(f64, f64)>,
     /// Whether tendon has length limits.
     pub tendon_limited: Vec<bool>,
+    /// Whether the tendon's actuator force is limited (MuJoCo's
+    /// `tendon_actfrclimited`): the forces of the actuators acting through
+    /// it are scaled so that their sum lies in [`Self::tendon_actfrcrange`],
+    /// before each actuator's own `actuator_forcerange`. A model built in
+    /// code may leave it empty: no tendon is limited.
+    pub tendon_actfrclimited: Vec<bool>,
+    /// The tendon's actuator force range (lower, upper), read where
+    /// [`Self::tendon_actfrclimited`]: from MJCF as written, `(0, 0)` when
+    /// none.
+    pub tendon_actfrcrange: Vec<(f64, f64)>,
     /// Tendon stiffness (force per unit length).
     pub tendon_stiffness: Vec<f64>,
     /// Tendon damping coefficient.

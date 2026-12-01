@@ -345,11 +345,9 @@ impl UrdfJointType {
 
 /// Joint limits from `<limit>` element.
 ///
-/// **Note on effort and velocity:** These are parsed from URDF but not mapped
-/// to MJCF joint attributes. MuJoCo 3.5.0's importer makes a nonzero `effort`
-/// the joint's actuator force range, plus and minus its magnitude, which this
-/// crate's model does not have (`D-URDF-EFFORT`); it does not read `velocity`.
-/// Both are kept for inspection and do not affect the compiled Model.
+/// A nonzero `effort` is the joint's actuator force range, plus and minus
+/// its magnitude, as MuJoCo 3.5.0's importer makes it; `velocity`, which
+/// its importer does not read, is kept for inspection and affects nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct UrdfJointLimit {
@@ -357,7 +355,8 @@ pub struct UrdfJointLimit {
     pub lower: Option<f64>,
     /// Upper position limit (rad or m), when written. Mapped to MJCF `range`.
     pub upper: Option<f64>,
-    /// Maximum effort (N or Nm). Parsed but not mapped — see struct docs.
+    /// Maximum effort (N or Nm): the joint's actuator force range, see the
+    /// struct docs.
     pub effort: f64,
     /// Maximum velocity (rad/s or m/s). Parsed but not mapped — see struct docs.
     pub velocity: f64,

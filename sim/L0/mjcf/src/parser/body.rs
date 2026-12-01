@@ -273,6 +273,9 @@ pub(super) fn parse_joint_attrs(e: &BytesStart) -> Result<MjcfJoint> {
         joint.axis = a.vec3("axis")?;
         joint.limited = a.tf_auto("limited")?;
         joint.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
+        // After `limited` and `actuatorfrclimited`, which MuJoCo's `OneJoint`
+        // reads before it (`xml_native_reader.cc:1804-1813`).
+        joint.springdamper = a.array::<2>("springdamper")?;
         if let Some(pair) = a.array::<2>("range")? {
             joint.range = Some(pair.into());
         }

@@ -207,7 +207,8 @@ const CASES: &[(&str, Expect)] = &[
             nuser: [0, 0, 0, 0, 0, 0, 0],
         }),
     ),
-    // a spherical joint's effort loads (the unlimited force range MuJoCo stores is not compared: D-URDF-EFFORT)
+    // a spherical joint's effort loads (its force range, stored and not limited
+    // as MuJoCo's, is `converter.rs` `an_effort_is_the_joints_actuator_force_range`'s)
     (
         r#"<robot name="r"><link name="base"><inertial><origin xyz="0 0 0"/><mass value="2"/><inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/></inertial><collision><geometry><box size="0.1 0.1 0.1"/></geometry></collision></link><link name="arm"><inertial><origin xyz="0.1 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><geometry><box size="0.1 0.1 0.1"/></geometry></collision></link><joint name="j" type="spherical"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.5"/><axis xyz="0 1 0"/><limit lower="0" upper="0.5" effort="3" velocity="1"/></joint></robot>"#,
         Expect::Loads(&Model {

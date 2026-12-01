@@ -29,19 +29,6 @@ fn is_unread(error: &MjcfError, attribute: &str) -> bool {
 }
 
 #[test]
-fn an_attribute_this_crate_does_not_read_is_refused() {
-    // MuJoCo 3.5.0 sets the joint's stiffness and damping from it
-    // (`AutoSpringDamper`); sim-mjcf does not.
-    for xml in [
-        r#"<mujoco><worldbody><body pos="0 0 1"><joint type="hinge" springdamper="0.1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        r#"<mujoco><default><joint springdamper="0.1 1"/></default><worldbody><body pos="0 0 1"><joint type="hinge"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-    ] {
-        let error = load_model(xml).unwrap_err();
-        assert!(is_unread(&error, "springdamper"), "{error}");
-    }
-}
-
-#[test]
 fn in_a_frames_subtree_what_mujocos_reader_reads_beyond_its_schema_is_refused() {
     // MuJoCo 3.5.0 loads each and reads the attribute (measured: the class's
     // geom mass 7 and friction 0.3, where this crate made 4.19 and 1; the

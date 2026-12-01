@@ -17,10 +17,9 @@
 //! leaves unlimited, is refused (`D-AUTO-RANGE`), with the words of its
 //! pair. A joint's and a tendon's actuator force (`actuatorfrclimited`,
 //! `actuatorfrcrange`; measured 2026-11-30) is resolved and checked as
-//! MuJoCo's, with its words; where MuJoCo limits it, which sim-core cannot,
-//! the model is refused after the keyframes, with this crate's other
-//! refusals of what MuJoCo loads (`D-ACTUATORFRCRANGE`), and where MuJoCo keeps no limit it loads but
-//! where `D-AUTO-RANGE` or `D-NONFINITE` refuses it.
+//! MuJoCo's, with its words, and each load gives MuJoCo's
+//! `jnt_actfrclimited`, `jnt_actfrcrange`, `tendon_actfrclimited` and
+//! `tendon_actfrcrange` (measured 2026-12-01).
 
 // The values are MuJoCo's, printed to the last digit; some are fractions of pi.
 #![allow(
@@ -51,9 +50,12 @@ enum Expect {
         range: &'static [(f64, f64)],
         lengthspring: &'static [[f64; 2]],
     },
-    /// MuJoCo loads it and limits no actuator force: it loads, and its data
-    /// is made.
-    Loads,
+    /// MuJoCo loads it with these joints' and tendons' actuator force limits,
+    /// `(limited, range)` each, and its data is made.
+    Forces {
+        joints: &'static [(bool, (f64, f64))],
+        tendons: &'static [(bool, (f64, f64))],
+    },
     /// MuJoCo loads it with these actuators' ranges, `None` where unlimited.
     Actuators {
         ctrl: &'static [Option<(f64, f64)>],
@@ -314,6 +316,38 @@ const JOINTS: &[(&str, &str, Expect)] = &[
     ),
 ];
 
+/// The model's joints' and tendons' actuator force limits are `joints` and
+/// `tendons`, `(limited, range)` each, bit for bit, and its data is made.
+fn check_forces(
+    name: &str,
+    model: &sim_core::Model,
+    joints: &[(bool, (f64, f64))],
+    tendons: &[(bool, (f64, f64))],
+) {
+    let got = |limited: &[bool], range: &[(f64, f64)]| {
+        limited.iter().copied().zip(bits(range)).collect::<Vec<_>>()
+    };
+    let want = |pairs: &[(bool, (f64, f64))]| {
+        pairs
+            .iter()
+            .map(|&(l, r)| (l, bits(&[r])[0]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        got(&model.jnt_actfrclimited, &model.jnt_actfrcrange),
+        want(joints),
+        "{name}: joints"
+    );
+    assert_eq!(
+        got(&model.tendon_actfrclimited, &model.tendon_actfrcrange),
+        want(tendons),
+        "{name}: tendons"
+    );
+    model
+        .try_make_data()
+        .unwrap_or_else(|e| panic!("{name}: make_data {e}"));
+}
+
 /// Each document loads, or is refused, as `expected` says.
 fn check(cases: &[(&str, &str, Expect)]) {
     for (name, xml, expected) in cases {
@@ -333,11 +367,9 @@ fn check(cases: &[(&str, &str, Expect)]) {
                     "{name}: expected '{words}', got '{error}'"
                 );
             }
-            Expect::Loads => {
+            Expect::Forces { joints, tendons } => {
                 let model = loaded.unwrap_or_else(|e| panic!("{name}: {e}"));
-                model
-                    .try_make_data()
-                    .unwrap_or_else(|e| panic!("{name}: make_data {e}"));
+                check_forces(name, &model, joints, tendons);
             }
             Expect::Joints { limited, range } => {
                 let model = loaded.unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -618,21 +650,25 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
         "f16_force_limit_beside_automatic_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j0" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/><body pos="0 0 -0.5"><joint name="j1" type="hinge" range="1 -1"/><geom size="0.1"/></body></body></worldbody></mujoco>"#,
-        // MuJoCo loads both; this crate names D-AUTO-RANGE's first, then the
-        // force limit's (this case pins the order).
+        // MuJoCo loads it; this crate refuses the automatic range
+        // (D-AUTO-RANGE).
         Expect::Automatic("an automatic `limited` needs `range`"),
     ),
     (
         "a_auto_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(true, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "b_false_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrclimited="false" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "c_true_norange",
@@ -659,85 +695,122 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
         "f2_noautolimits_false",
         r#"<mujoco><compiler autolimits="false"/><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrclimited="false" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "g_ball_true",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="ball" actuatorfrclimited="true"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0))],
+            tendons: &[],
+        },
     ),
     (
         "g2_ball_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="ball" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "h_free_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="free" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "h2_slide_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="slide" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(true, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "i_class",
         r#"<mujoco><default><default class="k"><joint actuatorfrcrange="-2 2"/></default></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" class="k"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(true, (-2.0, 2.0))],
+            tendons: &[],
+        },
     ),
     (
         "i2_class_unused",
         r#"<mujoco><default><default class="k"><joint actuatorfrcrange="-2 2"/></default></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" /><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0))],
+            tendons: &[],
+        },
     ),
     (
         "i3_root_default",
         r#"<mujoco><default><joint actuatorfrcrange="-2 2"/></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" /><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(true, (-2.0, 2.0))],
+            tendons: &[],
+        },
     ),
     (
         "i4_nested_class",
         r#"<mujoco><default><default class="p"><joint actuatorfrcrange="-2 2"/><default class="k"><joint damping="1"/></default></default></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" class="k"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(true, (-2.0, 2.0))],
+            tendons: &[],
+        },
     ),
     (
         "i5_nested_class_limited_false",
         r#"<mujoco><default><default class="p"><joint actuatorfrcrange="-2 2"/><default class="k"><joint actuatorfrclimited="false"/></default></default></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" class="k"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (-2.0, 2.0))],
+            tendons: &[],
+        },
     ),
     (
         "j_fixed_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (-1.0, 1.0))],
+        },
     ),
     (
         "j2_spatial_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><spatial name="t" actuatorfrcrange="-1 1"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (-1.0, 1.0))],
+        },
     ),
     (
         "k_fixed_positive",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="0.5 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (0.5, 1.0))],
+        },
     ),
     (
         "k2_fixed_negative",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="-1 -0.5"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (-1.0, -0.5))],
+        },
     ),
     (
         "k3_fixed_zero_lo",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="0 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (0.0, 1.0))],
+        },
     ),
     (
         "l_spatial_true_norange",
@@ -747,12 +820,18 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
         "l2_fixed_backwards_auto",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="1 -1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (1.0, -1.0))],
+        },
     ),
     (
         "m_tendon_noautolimits",
         r#"<mujoco><compiler autolimits="false"/><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(false, (-1.0, 1.0))],
+        },
     ),
     (
         "n_keyword_bad",
@@ -787,14 +866,18 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
         "s_free_true",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="free" actuatorfrclimited="true"/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0))],
+            tendons: &[],
+        },
     ),
     (
         "t_auto_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="auto" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(true, (-1.0, 1.0))],
+        },
     ),
     (
         "t_auto_noautolimits",
@@ -816,9 +899,10 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
         "t_true_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(true, (-1.0, 1.0))],
+        },
     ),
     (
         "t_true_positive",
@@ -828,9 +912,10 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
     (
         "t_true_zero_hi",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 0"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(true, (-1.0, 0.0))],
+        },
     ),
     (
         "t_fixed_true_negative",
@@ -844,25 +929,30 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint name="j2" type="hinge"/><geom size="0.1"/><site name="s2" pos="0 0.1 0"/></body></body></worldbody><tendon><spatial name="t" actuatorfrclimited="true" actuatorfrcrange="0 1"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
         // MuJoCo loads it limited (tendon_actfrclimited [1]): a range from 0
         // holds 0 (review RB-1).
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(false, (0.0, 0.0)), (false, (0.0, 0.0))],
+            tendons: &[(true, (0.0, 1.0))],
+        },
     ),
     (
         "f_hinge_auto_excludes_zero",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="h" type="hinge" actuatorfrcrange="0.5 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
         // MuJoCo loads it limited (jnt_actfrclimited [1]): a joint's range
         // need not hold 0, only a tendon's (review RB-1).
-        Expect::Refused(
-            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
-        ),
+        Expect::Forces {
+            joints: &[(true, (0.5, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "i_nested_parent_false_child_range",
         r#"<mujoco><default><default class="p"><joint actuatorfrclimited="false"/><default class="c"><joint actuatorfrcrange="-1 1"/></default></default></default><worldbody><body pos="0 0 1"><joint type="hinge" class="c"/><geom size="0.1"/></body></worldbody></mujoco>"#,
         // MuJoCo loads it unlimited (jnt_actfrclimited [0]): the child takes
         // its parent's `false` (review RB-2).
-        Expect::Loads,
+        Expect::Forces {
+            joints: &[(false, (-1.0, 1.0))],
+            tendons: &[],
+        },
     ),
     (
         "i_nested_parent_true_child_backwards",

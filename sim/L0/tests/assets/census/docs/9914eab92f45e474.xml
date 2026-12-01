@@ -1,0 +1,1 @@
+<mujoco><option><flag gravity="disable"/></option><worldbody><body pos="0 0 1" gravcomp="1"><joint name="j" type="hinge" axis="0 1 0" actuatorgravcomp="true"/><geom size="0.1" pos="0.3 0 0" mass="2"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0 0 0"/></actuator></mujoco>

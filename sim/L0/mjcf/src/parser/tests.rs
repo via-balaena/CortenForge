@@ -2561,6 +2561,28 @@ fn a_read_of_what_the_schema_does_not_take_there_is_flagged() {
     }));
 }
 
+/// An attribute MuJoCo's schema takes at the path that the reader neither
+/// reads nor passes over refuses the document (`D-UNREAD-ATTRIBUTE`), and
+/// one it passes over does not: the guard's main branch, which every
+/// reader of this crate now satisfies.
+#[test]
+fn a_schema_attribute_the_reader_does_not_take_is_refused() {
+    let e = quick_xml::events::BytesStart::from_content(r#"geom size="1" mass="2""#, 4);
+    let error = Attrs::read(&e, "mujoco/body/geom", |a| Ok(a.string("size"))).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("attribute 'mass' on <geom> (registry D-UNREAD-ATTRIBUTE)"),
+        "{error}"
+    );
+    let size = Attrs::read(&e, "mujoco/body/geom", |a| {
+        a.pass_over(&["mass"]);
+        Ok(a.string("size"))
+    })
+    .unwrap();
+    assert_eq!(size.as_deref(), Some("1"));
+}
+
 /// A reader several elements share reads what an element's schema does not
 /// take as absent: a motor has no `actdim`, which a `<general>` takes.
 #[test]

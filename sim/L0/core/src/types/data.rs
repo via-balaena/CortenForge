@@ -240,7 +240,6 @@ pub struct Data {
     /// Separated from `qfrc_passive` for derivative computation.
     pub qfrc_fluid: DVector<f64>,
     /// Gravity compensation forces (length `nv`), zeroed each step.
-    /// Stored separately for future `jnt_actgravcomp` routing.
     pub qfrc_gravcomp: DVector<f64>,
     /// Constraint forces (contacts + joint limits) (length `nv`).
     pub qfrc_constraint: DVector<f64>,

@@ -199,6 +199,8 @@ impl Model {
             jnt_name: vec![],
             jnt_group: vec![],
             jnt_actgravcomp: vec![],
+            jnt_actfrclimited: vec![],
+            jnt_actfrcrange: vec![],
             jnt_margin: vec![],
 
             // DOFs (empty)
@@ -409,6 +411,8 @@ impl Model {
             nwrap: 0,
             tendon_range: vec![],
             tendon_limited: vec![],
+            tendon_actfrclimited: vec![],
+            tendon_actfrcrange: vec![],
             tendon_stiffness: vec![],
             tendon_damping: vec![],
             tendon_armature: vec![],
@@ -603,6 +607,8 @@ impl Model {
     ///   activation range when limited: `lower < upper` (MuJoCo 3.5.0
     ///   `user_objects.cc:2909`, `:6419`, `:6889`);
     /// - a limited ball joint: `lower == 0` (`:2912`);
+    /// - a joint's limited actuator force range: `lower < upper` (`:2941`);
+    ///   a tendon's: `lower < upper`, holding 0 (`:6431-6435`);
     /// - an actuator's ctrl and force range: `lower < upper` (`:6883-6888`).
     ///   They have no `limited` flag here; an unlimited one is stored as
     ///   `(-inf, inf)`, so these two may have infinite bounds.
@@ -629,6 +635,27 @@ impl Model {
             if limited && !valid {
                 return Err(RangeError {
                     field: "jnt_range",
+                    index,
+                });
+            }
+        }
+        let joint_forces = self.jnt_actfrclimited.iter().zip(&self.jnt_actfrcrange);
+        for (index, (&limited, &range)) in joint_forces.enumerate() {
+            if limited && !finite_and_increasing(range) {
+                return Err(RangeError {
+                    field: "jnt_actfrcrange",
+                    index,
+                });
+            }
+        }
+        let tendon_forces = self
+            .tendon_actfrclimited
+            .iter()
+            .zip(&self.tendon_actfrcrange);
+        for (index, (&limited, &(lo, hi))) in tendon_forces.enumerate() {
+            if limited && !(finite_and_increasing((lo, hi)) && lo <= 0.0 && hi >= 0.0) {
+                return Err(RangeError {
+                    field: "tendon_actfrcrange",
                     index,
                 });
             }
@@ -1396,6 +1423,36 @@ impl Model {
                 _ => {}
             }
         }
+    }
+
+    /// MuJoCo's `AutoSpringDamper` (3.5.0 `user_model.cc:2337-2373`), which
+    /// its compiler runs after `mj_setConst` and before the length ranges:
+    /// each joint whose `springdamper` (time constant, damping ratio) is
+    /// positive in both gets, from its dofs' `dof_invweight0`,
+    /// `inertia = ndof / Σ dof_invweight0`, `jnt_stiffness = inertia /
+    /// (tc·tc·dr·dr)` and, on `jnt_damping` and each dof's `dof_damping`,
+    /// `2·inertia / tc`, each divisor at least `mjMINVAL`; the implicit
+    /// parameters are derived again. Call it after
+    /// [`Self::compute_invweight0`]; [`Self::recompute_derived`] does not, as
+    /// `mj_setConst` does not.
+    pub fn auto_spring_damper(&mut self, springdamper: &[[f64; 2]]) {
+        use crate::types::validation::MIN_VAL;
+        for (j, &[timeconst, dampratio]) in springdamper.iter().enumerate().take(self.njnt) {
+            if timeconst <= 0.0 || dampratio <= 0.0 {
+                continue;
+            }
+            let adr = self.jnt_dof_adr[j];
+            let dofs = adr..adr + self.jnt_type[j].nv();
+            let sum: f64 = self.dof_invweight0[dofs.clone()].iter().sum();
+            #[allow(clippy::cast_precision_loss)] // at most 6 dofs
+            let inertia = dofs.len() as f64 / MIN_VAL.max(sum);
+            let stiffness = inertia / MIN_VAL.max(timeconst * timeconst * dampratio * dampratio);
+            let damping = 2.0 * inertia / MIN_VAL.max(timeconst);
+            self.jnt_stiffness[j] = stiffness;
+            self.jnt_damping[j] = damping;
+            self.dof_damping[dofs].fill(damping);
+        }
+        self.compute_implicit_params();
     }
 
     /// Compute `body_invweight0`, `dof_invweight0`, and `tendon_invweight0`.
@@ -2325,6 +2382,106 @@ mod joint_layout_tests {
             set_joint(&mut m, true, range);
             assert_eq!(m.check_ranges(), want, "ball {case}");
         }
+    }
+
+    #[test]
+    fn check_ranges_refuses_each_invalid_actuator_force_range() {
+        type Edit = fn(&mut Model);
+        let refused = |field| Err(RangeError { field, index: 0 });
+        let chain: [(&str, Edit, Result<(), RangeError>); 10] = [
+            ("joint", |m| set_joint_force(m, true, (-1.0, 1.0)), Ok(())),
+            // A joint's need not hold 0 (MuJoCo 3.5.0 loads it).
+            (
+                "joint above 0",
+                |m| set_joint_force(m, true, (0.5, 1.0)),
+                Ok(()),
+            ),
+            (
+                "joint backwards",
+                |m| set_joint_force(m, true, (1.0, -1.0)),
+                refused("jnt_actfrcrange"),
+            ),
+            (
+                "joint infinite",
+                |m| set_joint_force(m, true, (0.0, f64::INFINITY)),
+                refused("jnt_actfrcrange"),
+            ),
+            (
+                "joint unlimited backwards",
+                |m| set_joint_force(m, false, (1.0, -1.0)),
+                Ok(()),
+            ),
+            (
+                "tendon to 0",
+                |m| add_tendon_force(m, true, (-1.0, 0.0)),
+                Ok(()),
+            ),
+            (
+                "tendon above 0",
+                |m| add_tendon_force(m, true, (0.5, 1.0)),
+                refused("tendon_actfrcrange"),
+            ),
+            (
+                "tendon below 0",
+                |m| add_tendon_force(m, true, (-1.0, -0.5)),
+                refused("tendon_actfrcrange"),
+            ),
+            (
+                "tendon backwards",
+                |m| add_tendon_force(m, true, (1.0, -1.0)),
+                refused("tendon_actfrcrange"),
+            ),
+            (
+                "tendon unlimited above 0",
+                |m| add_tendon_force(m, false, (0.5, 1.0)),
+                Ok(()),
+            ),
+        ];
+        for (case, edit, want) in chain {
+            let mut m = crate::test_fixtures::hinge_chain(1);
+            edit(&mut m);
+            assert_eq!(m.check_ranges(), want, "{case}");
+        }
+    }
+
+    /// `auto_spring_damper` skips a pair not positive in both, as MuJoCo's
+    /// `AutoSpringDamper` (`user_model.cc:2348-2351`), makes the stiffness and
+    /// damping of the dofs' mean inverse weight and derives the implicit
+    /// parameters again, and floors a zero sum of inverse weights at mjMINVAL.
+    #[test]
+    fn auto_spring_damper_skips_floors_and_derives_again() {
+        use crate::types::validation::MIN_VAL;
+        let mut m = crate::test_fixtures::hinge_chain(1);
+        let bits = |m: &Model| {
+            (
+                m.jnt_stiffness[0].to_bits(),
+                m.jnt_damping[0].to_bits(),
+                m.dof_damping[0].to_bits(),
+                m.implicit_damping[0].to_bits(),
+            )
+        };
+        let before = bits(&m);
+        m.auto_spring_damper(&[[1.0, 0.0]]);
+        assert_eq!(bits(&m), before, "a ratio of 0 is skipped");
+        let inertia = 1.0 / m.dof_invweight0[0];
+        m.auto_spring_damper(&[[0.5, 2.0]]);
+        let damping = (2.0 * inertia / 0.5).to_bits();
+        let stiffness = (inertia / (0.5 * 0.5 * 2.0 * 2.0)).to_bits();
+        assert_eq!(bits(&m), (stiffness, damping, damping, damping));
+        m.dof_invweight0[0] = 0.0;
+        m.auto_spring_damper(&[[1.0, 1.0]]);
+        assert_eq!(m.jnt_stiffness[0].to_bits(), (1.0 / MIN_VAL).to_bits());
+    }
+
+    fn set_joint_force(m: &mut Model, limited: bool, range: (f64, f64)) {
+        m.jnt_actfrclimited[0] = limited;
+        m.jnt_actfrcrange[0] = range;
+    }
+
+    /// Only `check_ranges` reads these two arrays here; the model has no tendon.
+    fn add_tendon_force(m: &mut Model, limited: bool, range: (f64, f64)) {
+        m.tendon_actfrclimited.push(limited);
+        m.tendon_actfrcrange.push(range);
     }
 
     fn set_joint(m: &mut Model, limited: bool, range: (f64, f64)) {

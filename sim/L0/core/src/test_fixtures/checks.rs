@@ -35,6 +35,8 @@ pub fn short_arrays(m: &Model) -> (Vec<String>, Vec<&'static str>) {
     check("jnt_name", m.jnt_name.len(), m.njnt);
     check("jnt_group", m.jnt_group.len(), m.njnt);
     check("jnt_actgravcomp", m.jnt_actgravcomp.len(), m.njnt);
+    check("jnt_actfrclimited", m.jnt_actfrclimited.len(), m.njnt);
+    check("jnt_actfrcrange", m.jnt_actfrcrange.len(), m.njnt);
     check("jnt_margin", m.jnt_margin.len(), m.njnt);
     check("jnt_user", m.jnt_user.len(), m.njnt);
     check("dof_treeid", m.dof_treeid.len(), m.nv);
@@ -123,6 +125,12 @@ pub fn short_arrays(m: &Model) -> (Vec<String>, Vec<&'static str>) {
     check("site_sameframe", m.site_sameframe.len(), m.nsite);
     check("tendon_range", m.tendon_range.len(), m.ntendon);
     check("tendon_limited", m.tendon_limited.len(), m.ntendon);
+    check(
+        "tendon_actfrclimited",
+        m.tendon_actfrclimited.len(),
+        m.ntendon,
+    );
+    check("tendon_actfrcrange", m.tendon_actfrcrange.len(), m.ntendon);
     check("tendon_stiffness", m.tendon_stiffness.len(), m.ntendon);
     check("tendon_damping", m.tendon_damping.len(), m.ntendon);
     check("tendon_armature", m.tendon_armature.len(), m.ntendon);

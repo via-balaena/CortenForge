@@ -944,8 +944,26 @@ fn ac24_gravcomp_routing() {
     assert_relative_eq!(data.qfrc_passive[0], gravcomp_val, epsilon = 1e-10);
     assert_relative_eq!(data.qfrc_actuator[0], 0.0, epsilon = 1e-12);
 
-    // With jnt_actgravcomp=true: gravcomp → qfrc_actuator (not qfrc_passive)
-    let mut model2 = load_model(mjcf).expect("load");
+    // With jnt_actgravcomp=true and an actuator: gravcomp → qfrc_actuator
+    // (not qfrc_passive), as MuJoCo 3.5.0's `mj_fwdActuation` adds it after
+    // the transmission (`engine_forward.c:548-562`).
+    let mjcf_actuated = r#"
+        <mujoco model="gravcomp_routing_actuated">
+            <option gravity="0 0 -9.81" timestep="0.001"/>
+            <worldbody>
+                <body name="link" pos="0 0 1">
+                    <joint name="hinge" type="hinge" axis="0 1 0"/>
+                    <geom type="sphere" size="0.1" mass="2.0" pos="0.5 0 0"
+                          contype="0" conaffinity="0"/>
+                    <inertial pos="0.5 0 0" mass="2.0" diaginertia="0.008 0.008 0.008"/>
+                </body>
+            </worldbody>
+            <actuator>
+                <motor joint="hinge"/>
+            </actuator>
+        </mujoco>
+    "#;
+    let mut model2 = load_model(mjcf_actuated).expect("load");
     model2.body_gravcomp[1] = 1.0;
     model2.ngravcomp = 1;
     model2.jnt_actgravcomp[0] = true;
@@ -959,8 +977,21 @@ fn ac24_gravcomp_routing() {
     // Gravcomp IS in actuator
     assert_relative_eq!(data2.qfrc_actuator[0], gravcomp_val2, epsilon = 1e-12);
 
+    // With no actuator, MuJoCo's actuation returns before routing it
+    // (`:288-291`): the joint gets none, through either path (measured on
+    // MuJoCo 3.5.0, 2026-12-01).
+    let mut model_bare = load_model(mjcf).expect("load");
+    model_bare.body_gravcomp[1] = 1.0;
+    model_bare.ngravcomp = 1;
+    model_bare.jnt_actgravcomp[0] = true;
+    let mut data_bare = model_bare.make_data();
+    data_bare.forward(&model_bare).expect("forward");
+    assert_relative_eq!(data_bare.qfrc_gravcomp[0], gravcomp_val, epsilon = 1e-12);
+    assert_relative_eq!(data_bare.qfrc_passive[0], 0.0, epsilon = 1e-12);
+    assert_relative_eq!(data_bare.qfrc_actuator[0], 0.0, epsilon = 1e-12);
+
     // With DISABLE_GRAVITY: neither path produces gravcomp
-    let mut model3 = load_model(mjcf).expect("load");
+    let mut model3 = load_model(mjcf_actuated).expect("load");
     model3.body_gravcomp[1] = 1.0;
     model3.ngravcomp = 1;
     model3.jnt_actgravcomp[0] = true;

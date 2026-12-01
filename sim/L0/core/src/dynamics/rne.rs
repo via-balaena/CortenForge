@@ -11,7 +11,7 @@ use crate::dynamics::spatial::{
 };
 use crate::jacobian::mj_apply_ft;
 use crate::linalg::mji_dot6;
-use crate::types::{DISABLE_GRAVITY, Data, ENABLE_SLEEP, MIN_VAL, Model};
+use crate::types::{DISABLE_GRAVITY, Data, ENABLE_SLEEP, Model};
 
 /// The bias force `qfrc_bias`, gravity's and the velocities' (Coriolis,
 /// centrifugal, gyroscopic) generalized force, as MuJoCo's `mj_rne` with
@@ -91,10 +91,11 @@ pub fn mj_rne(model: &Model, data: &mut Data) {
 ///
 /// Returns `true` if any gravcomp was applied (for conditional routing).
 pub fn mj_gravcomp(model: &Model, data: &mut Data) -> bool {
-    // S4.2: Guard — no gravcomp bodies, gravity disabled, or near-zero gravity.
+    // No gravcomp bodies, gravity disabled, or no gravity: MuJoCo tests the
+    // norm for 0 (`engine_passive.c:496`).
     if model.ngravcomp == 0
         || model.disableflags & DISABLE_GRAVITY != 0
-        || model.gravity.norm() < MIN_VAL
+        || model.gravity.norm() == 0.0
     {
         return false;
     }

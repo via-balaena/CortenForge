@@ -1,0 +1,1 @@
+<mujoco><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><body pos="0 0 -0.4"><joint name="j" type="hinge" axis="0 1 0" springdamper="0.1 1"/><geom size="0.05" pos="0 0 -0.2"/></body></body></worldbody></mujoco>
