@@ -834,6 +834,9 @@ pub struct ModelBuilder {
     /// (`user_objects.cc:2906-2924`).
     pub(crate) jnt_range: Vec<(f64, f64)>,
     pub(crate) jnt_stiffness: Vec<f64>,
+    /// Each joint's `springdamper` (time constant, damping ratio), `0 0`
+    /// when unwritten, which `build` gives `Model::auto_spring_damper`.
+    pub(crate) jnt_springdamper: Vec<[f64; 2]>,
     pub(crate) jnt_springref: Vec<f64>,
     pub(crate) jnt_damping: Vec<f64>,
     pub(crate) jnt_solref: Vec<[f64; 2]>,

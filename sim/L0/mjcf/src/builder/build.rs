@@ -20,7 +20,8 @@ impl ModelBuilder {
     /// Build a physics-ready [`Model`] from the fully-populated builder.
     ///
     /// Orchestrates model assembly and all post-construction computations.
-    pub(crate) fn build(self) -> Model {
+    pub(crate) fn build(mut self) -> Model {
+        let springdamper = std::mem::take(&mut self.jnt_springdamper);
         let mut model = self.assemble_model();
 
         // Structural pre-computation
@@ -46,6 +47,9 @@ impl ModelBuilder {
             model.compute_actuator_params();
             model.compute_stat_meaninertia();
             model.compute_invweight0();
+            // MuJoCo's compiler runs `AutoSpringDamper` after `mj_setConst`
+            // (`user_model.cc:5128-5129`).
+            model.auto_spring_damper(&springdamper);
         }
         // The equality data `mj_setConst` completes at `qpos0`, which reads
         // the position stage only: a range `check_ranges` refuses, which the

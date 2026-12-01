@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2549
+# agree_floor 2566
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -464,6 +464,7 @@
 198643ede2d6359e	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 1996d91dc0a3bb25	both-refuse
 19ca76658d5d2072	agree
+19d02fc6b426f001	agree
 19d6e335d11b81f2	agree
 19e2a2d46a432f7d	agree
 19e3be870d4be122	agree
@@ -539,7 +540,7 @@
 1db55aebe24c5058	ours-refused	divergence=D-OPTION-TIMESTEP
 1db7441b43fc8209	both-refuse
 1dbc1aa4d80758f3	agree
-1dc83f25c3b9fb07	ours-refused	divergence=D-UNREAD-ATTRIBUTE
+1dc83f25c3b9fb07	agree
 1dd022d80c047df3	both-refuse
 1de2df5e6cfba237	agree
 1df6da8cb4de1a9c	both-refuse
@@ -709,6 +710,7 @@
 27a59585c2db7378	both-refuse
 27cdfde2dad0e192	agree
 27d661d3d6404203	agree
+27da51c6b65a5455	agree
 27e7c90e6aa3bcc6	both-refuse
 27f58dd720ffee31	agree
 27f81313d0aae3b6	agree
@@ -909,6 +911,7 @@
 31fe9796893b55d5	both-refuse
 320274394e0aa6e9	agree
 3204f47acac703d4	both-refuse
+321c2c798a72af7c	agree
 321df670bd494b21	agree
 32498ed2666fe87c	agree
 32563b7a35e74a77	agree
@@ -991,6 +994,7 @@
 35f61021e045835d	both-refuse
 35f68395837baaab	agree
 35fb7b50188fd4c8	agree
+361176cad2c2bb1d	agree
 36411f48e3c00665	agree
 36596d66155aaefc	both-refuse
 366e702357dbd447	agree
@@ -1120,6 +1124,7 @@
 3d34193ebbded764	ours-refused	divergence=D-CYLINDER-BIAS
 3d37cf3ab7b6d937	agree
 3d5489a79cb9d87a	agree
+3d5ab524ce7608c9	agree
 3d5ec744687f709c	both-refuse
 3d5f3aa0a24104f2	agree
 3d6bb4bc909dfe45	agree
@@ -1810,7 +1815,7 @@
 6342adaf75be64c3	agree
 6343fad7d79d7b23	agree
 6357e1f66d602d0e	both-refuse
-636147758f25c618	ours-refused	divergence=D-UNREAD-ATTRIBUTE
+636147758f25c618	agree
 636654b6553c14e1	both-refuse
 6369216c6a77046c	agree
 636fc5d54faed8c4	agree
@@ -2080,6 +2085,7 @@
 7162084029ce8589	agree
 716349689a79f5ad	agree
 7163fb82297cd303	both-refuse
+7180cd28ff97275e	agree
 7190e6587789000b	agree
 71b9f49f097bc26d	both-refuse
 71c801e63f136cea	agree
@@ -2143,6 +2149,7 @@
 74c562a4eff50782	agree
 74cd7f7bfdce0060	agree
 74e932c6d9ca76c8	both-refuse
+74f094a254b2ff22	agree
 74fc4f742bcf37d7	agree
 74fd8f9bc2ee2367	agree
 74ffebf8ef708db0	both-refuse
@@ -2157,6 +2164,7 @@
 75718991ee7b182e	agree
 757feade498de95d	both-refuse
 759575869199f37f	agree
+759a876edaf9b905	agree
 759dce39a7e99521	both-refuse
 759e8e12c5607713	agree
 75a1330888ba3024	both-refuse
@@ -2185,6 +2193,7 @@
 76fec8498442f3ad	agree
 77094ad605953893	agree
 772aec50296b7787	agree
+775d39ada976a966	both-refuse
 776e9eaac77c0bf5	ours-refused	divergence=D-FLEX-VERTEX-BODY
 777168f761ba0f27	ours-refused	divergence=D-MUSCLE-SENTINEL
 777b16de46ce7cca	agree
@@ -2424,6 +2433,7 @@
 8507ec0185b5a4fb	agree
 8519350ad4829c60	agree
 8526166516caea82	both-refuse
+852dba31533b7405	agree
 85351e930f995a08	agree
 85766904c1bb4ce9	agree
 85804ad330ace3c1	agree
@@ -2602,6 +2612,7 @@
 901a8ad78c37be30	both-refuse
 901ffffa67631a39	both-refuse
 903625b2f3646d1f	both-refuse
+905bd035d6b0106e	agree
 905e9f1691a59878	agree
 905f84a1dd8f013b	agree
 906df83639b3d73e	both-refuse
@@ -2829,6 +2840,7 @@
 9d3c0ef2be386738	agree
 9d59937264910330	both-refuse
 9d616c20a1e3f8e8	agree
+9d7cd971b740b94f	both-refuse
 9d7fc10b787bf009	e1:s1:qfrc_passive
 9d8dec678d4c56fa	agree
 9dbb83a6384c8ed7	agree
@@ -3110,6 +3122,7 @@ ac6acd80d23d3eb7	agree
 ac8305d88078ad9e	both-refuse
 ac856ff125db870a	agree
 ac946d043670b208	both-refuse
+ac9d0825f2fb3003	agree
 ac9fb901320daf4e	both-refuse
 acb09740d91d2fa8	both-refuse
 acc4afec3cd242d7	agree
@@ -3155,6 +3168,7 @@ aeed2155d7ad2495	agree
 af29464e8c060446	agree
 af31582a6b281881	agree
 af3775ea5c5c922b	agree
+af4a7e9d8c29edd1	both-refuse
 af4fc784f0351e05	agree
 af7a950254e769f6	agree
 af91c317dd4441f4	both-refuse
@@ -3242,6 +3256,7 @@ b39f1afefdef0302	both-refuse
 b3bfbd9e62056edb	agree
 b3e629c6452a160c	both-refuse
 b3eb2ad3b9a19a27	agree
+b3f2c313b2172fd5	both-refuse
 b41c65dacd876410	both-refuse
 b43751a230dfccae	agree
 b45866f998d74d40	both-refuse
@@ -3715,6 +3730,7 @@ cd92a1110e1db789	ours-refused	divergence=D-INERTIAL-NEGATIVE
 cdb28f03523c238f	ours-refused	divergence=D-FLEXCOMP-FORM
 cdb98c6b8d0412bc	both-refuse
 cdbc826015488ba5	both-refuse
+cdd1be729ca1922e	agree
 cde6bfec3384a434	agree
 cdfdb35ace739d28	agree
 ce0a5cddb73498a4	agree
@@ -3969,6 +3985,7 @@ db6267a818b27a26	agree
 db67a96924974249	both-refuse
 db7670fb8dfc67bf	agree
 db7b2a4beee4fcbd	agree
+db7c005232f97ae0	agree
 db8091021b67be7d	both-refuse
 dbc74eee1da5b220	both-refuse
 dbcb5171dde4ea49	agree
@@ -4107,6 +4124,7 @@ e34ad18642fd0757	both-refuse
 e351b18d78a82e49	agree
 e3786dbdb6c4e6c5	agree
 e37ed170307f7722	agree
+e386107cfab287f2	agree
 e3917949bb024769	both-refuse
 e3974f600179a1bc	both-refuse
 e3a4756f9bee0b9e	both-refuse
@@ -4189,6 +4207,7 @@ e7be545c578f66fb	both-refuse
 e7c78effda9d93aa	agree
 e7d0591875da22c7	agree
 e7d2560c382fba73	agree
+e7d7ab4435d399f7	agree
 e7e340ec20f0087f	agree
 e7eccb4d1a49ff51	both-refuse
 e7f2491c0d2b5138	agree
@@ -4484,6 +4503,7 @@ f7c5fb43726332b3	agree
 f7d1a8a1467cd89a	both-refuse
 f7d307b4d288627b	agree
 f7fa6f4424c0f640	agree
+f7fc80333827b712	both-refuse
 f7fd30f2e729d528	agree
 f7fdbcd7a023d6ac	agree
 f7ff3e5a7626cd8e	agree

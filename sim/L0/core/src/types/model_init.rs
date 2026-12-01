@@ -1425,6 +1425,36 @@ impl Model {
         }
     }
 
+    /// MuJoCo's `AutoSpringDamper` (3.5.0 `user_model.cc:2337-2373`), which
+    /// its compiler runs after `mj_setConst` and before the length ranges:
+    /// each joint whose `springdamper` (time constant, damping ratio) is
+    /// positive in both gets, from its dofs' `dof_invweight0`,
+    /// `inertia = ndof / Σ dof_invweight0`, `jnt_stiffness = inertia /
+    /// (tc·tc·dr·dr)` and, on `jnt_damping` and each dof's `dof_damping`,
+    /// `2·inertia / tc`, each divisor at least `mjMINVAL`; the implicit
+    /// parameters are derived again. Call it after
+    /// [`Self::compute_invweight0`]; [`Self::recompute_derived`] does not, as
+    /// `mj_setConst` does not.
+    pub fn auto_spring_damper(&mut self, springdamper: &[[f64; 2]]) {
+        use crate::types::validation::MIN_VAL;
+        for (j, &[timeconst, dampratio]) in springdamper.iter().enumerate().take(self.njnt) {
+            if timeconst <= 0.0 || dampratio <= 0.0 {
+                continue;
+            }
+            let adr = self.jnt_dof_adr[j];
+            let dofs = adr..adr + self.jnt_type[j].nv();
+            let sum: f64 = self.dof_invweight0[dofs.clone()].iter().sum();
+            #[allow(clippy::cast_precision_loss)] // at most 6 dofs
+            let inertia = dofs.len() as f64 / MIN_VAL.max(sum);
+            let stiffness = inertia / MIN_VAL.max(timeconst * timeconst * dampratio * dampratio);
+            let damping = 2.0 * inertia / MIN_VAL.max(timeconst);
+            self.jnt_stiffness[j] = stiffness;
+            self.jnt_damping[j] = damping;
+            self.dof_damping[dofs].fill(damping);
+        }
+        self.compute_implicit_params();
+    }
+
     /// Compute `body_invweight0`, `dof_invweight0`, and `tendon_invweight0`.
     ///
     /// MuJoCo ref: `setInertia()` in `engine_setconst.c`.

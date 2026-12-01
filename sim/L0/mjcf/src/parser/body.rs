@@ -271,6 +271,7 @@ pub(super) fn parse_joint_attrs(e: &BytesStart) -> Result<MjcfJoint> {
 
         joint.pos = a.vec3("pos")?;
         joint.axis = a.vec3("axis")?;
+        joint.springdamper = a.array::<2>("springdamper")?;
         joint.limited = a.tf_auto("limited")?;
         joint.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
         if let Some(pair) = a.array::<2>("range")? {

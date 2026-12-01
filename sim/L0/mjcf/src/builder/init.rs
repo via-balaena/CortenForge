@@ -56,6 +56,7 @@ impl ModelBuilder {
             jnt_actfrc_range: vec![],
             jnt_actfrc_fault: vec![],
             jnt_stiffness: vec![],
+            jnt_springdamper: vec![],
             jnt_springref: vec![],
             jnt_damping: vec![],
             jnt_solref: vec![],

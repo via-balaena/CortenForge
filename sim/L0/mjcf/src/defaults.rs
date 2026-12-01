@@ -257,6 +257,9 @@ impl DefaultResolver {
             if result.actuatorfrcrange.is_none() {
                 result.actuatorfrcrange = defaults.actuatorfrcrange;
             }
+            if result.springdamper.is_none() {
+                result.springdamper = defaults.springdamper;
+            }
             result.solref_limit = over(result.solref_limit, defaults.solref_limit);
             result.solimp_limit = over(result.solimp_limit, defaults.solimp_limit);
             result.solreffriction = over(result.solreffriction, defaults.solreffriction);
@@ -639,6 +642,7 @@ impl DefaultResolver {
                 spring_ref: c.spring_ref.or(p.spring_ref),
                 damping: c.damping.or(p.damping),
                 stiffness: c.stiffness.or(p.stiffness),
+                springdamper: c.springdamper.or(p.springdamper),
                 armature: c.armature.or(p.armature),
                 frictionloss: c.frictionloss.or(p.frictionloss),
                 group: c.group.or(p.group),

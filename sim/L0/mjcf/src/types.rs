@@ -761,6 +761,11 @@ pub struct MjcfJointDefaults {
     pub damping: Option<f64>,
     /// Spring stiffness.
     pub stiffness: Option<f64>,
+    /// The spring's time constant and damping ratio, from which MuJoCo's
+    /// compiler makes the joint's stiffness and damping (`AutoSpringDamper`,
+    /// `Model::auto_spring_damper`); `0 0`, its default, makes none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub springdamper: Option<[f64; 2]>,
     /// Armature (rotor inertia).
     pub armature: Option<f64>,
     /// Friction loss.
@@ -1619,6 +1624,11 @@ pub struct MjcfJoint {
     pub damping: Option<f64>,
     /// Spring stiffness.
     pub stiffness: Option<f64>,
+    /// The spring's time constant and damping ratio, from which MuJoCo's
+    /// compiler makes the joint's stiffness and damping (`AutoSpringDamper`,
+    /// `Model::auto_spring_damper`); `0 0`, its default, makes none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub springdamper: Option<[f64; 2]>,
     /// Armature (rotor inertia) - added to diagonal of inertia matrix.
     pub armature: Option<f64>,
     /// Friction loss.
@@ -1667,6 +1677,7 @@ impl Default for MjcfJoint {
             spring_ref: None,
             damping: None,
             stiffness: None,
+            springdamper: None,
             armature: None,
             frictionloss: None,
             group: None,

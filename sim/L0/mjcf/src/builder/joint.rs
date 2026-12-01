@@ -126,6 +126,8 @@ impl ModelBuilder {
             (lo, hi)
         });
         self.jnt_stiffness.push(joint.stiffness.unwrap_or(0.0));
+        self.jnt_springdamper
+            .push(joint.springdamper.unwrap_or([0.0, 0.0]));
 
         // ref_pos and spring_ref: angle-valued for hinge joints only.
         // Ball joint ref is a quaternion, not angle-valued.
@@ -249,6 +251,17 @@ impl ModelBuilder {
                     body,
                 )
             };
+            // MuJoCo 3.5.0's `mjCJoint::Compile` checks it first
+            // (`user_objects.cc:2888-2891`).
+            let [timeconst, dampratio] = self.jnt_springdamper[j];
+            if (timeconst != 0.0 || dampratio != 0.0) && (timeconst <= 0.0 || dampratio <= 0.0) {
+                return Err(MjcfError::invalid_value(
+                    "joint",
+                    "springdamper",
+                    "when defined, springdamper values must be positive in joint",
+                )
+                .at(at()));
+            }
             if let Some(fault) = self.jnt_limit_fault[j].filter(|&f| f.is_mujocos()) {
                 return Err(fault.error(Pair::Joint(self.jnt_type[j])).at(at()));
             }
