@@ -312,14 +312,29 @@ fn takes_attribute(node: &SchemaNode, path: &str, attribute: &str) -> bool {
         })
 }
 
-/// What the element at a schema path takes: its node's attributes and this
-/// crate's extensions, or, for a frame, what MuJoCo's reader reads of it.
+/// What MuJoCo 3.5.0's reader reads at a schema path beyond its schema's
+/// attributes there. Such an attribute reaches a reader only in a frame's
+/// subtree, which the schema does not check (elsewhere the schema refuses
+/// it first): `GetClass` reads `class` on each child of a body or a frame,
+/// a body included (`xml_native_reader.cc:3518`, `:4558-4570`), and
+/// `OneComposite` reads `limited` from the composite element itself
+/// (`:2669`). Counted as taken, so the guard refuses each, which this crate
+/// does not read (registry `D-UNREAD-ATTRIBUTE`).
+const READER_ONLY: &[(&str, &str)] = &[
+    ("mujoco/body", "class"),
+    ("mujoco/body/composite", "limited"),
+];
+
+/// What the element at a schema path takes: its node's attributes, this
+/// crate's extensions and [`READER_ONLY`], or, for a frame, what MuJoCo's
+/// reader reads of it.
 pub enum Taken<'n> {
     /// The element of `node` at `path`.
     Node { node: &'n SchemaNode, path: String },
     /// A `<frame>`, which the schema does not hold (a body stands for it,
-    /// unchecked): its name, `childclass`, position and orientation, as
-    /// MuJoCo 3.5.0's reader reads them (`xml_native_reader.cc:3628-3655`).
+    /// unchecked): its name, `childclass`, position and orientation
+    /// (`xml_native_reader.cc:3628-3655`) and its `class` (`GetClass`,
+    /// `:3518`), as MuJoCo 3.5.0's reader reads them.
     Frame,
 }
 
@@ -327,10 +342,14 @@ impl Taken<'_> {
     /// Whether the element takes `attribute`.
     pub(crate) fn takes(&self, attribute: &str) -> bool {
         match self {
-            Self::Node { node, path } => takes_attribute(node, path, attribute),
+            Self::Node { node, path } => {
+                takes_attribute(node, path, attribute)
+                    || READER_ONLY.contains(&(path.as_str(), attribute))
+            }
             Self::Frame => [
                 "name",
                 "childclass",
+                "class",
                 "pos",
                 "quat",
                 "axisangle",

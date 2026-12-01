@@ -3,8 +3,10 @@
 //! is read, or passed over for a reason its reader gives, or the document is
 //! refused (registry `D-UNREAD-ATTRIBUTE`), so no attribute the schema takes
 //! is dropped without a word. An attribute the schema does not take reaches
-//! the parser only in a frame's subtree, which MuJoCo's schema does not check
-//! and its reader passes over; it is passed over here too. Every document
+//! the parser only in a frame's subtree, which MuJoCo's schema does not
+//! check: one MuJoCo's reader reads there (a frame's or a body's `class`, a
+//! composite's `limited`) is refused, any other passed over, as its reader
+//! passes it over. Every document
 //! below was loaded by MuJoCo 3.5.0 on the census's oracle (2026-11-30): each
 //! loads there, but where a test says MuJoCo refuses it. The same for
 //! elements (the `_` arms): a child the schema takes that no arm reads is
@@ -36,6 +38,30 @@ fn an_attribute_this_crate_does_not_read_is_refused() {
     ] {
         let error = load_model(xml).unwrap_err();
         assert!(is_unread(&error, "springdamper"), "{error}");
+    }
+}
+
+#[test]
+fn in_a_frames_subtree_what_mujocos_reader_reads_beyond_its_schema_is_refused() {
+    // MuJoCo 3.5.0 loads each and reads the attribute (measured: the class's
+    // geom mass 7 and friction 0.3, where this crate made 4.19 and 1; the
+    // joints' range [0, 0.5], where this crate made [0, 0.0087]).
+    for (xml, attribute) in [
+        (
+            r#"<mujoco><default><default class="c"><geom mass="7" friction="0.3"/><joint stiffness="5" damping="2"/></default></default><worldbody><body><freejoint/><frame class="c"><geom size=".1"/></frame></body></worldbody></mujoco>"#,
+            "class",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><geom mass="7" friction="0.3"/><joint stiffness="5" damping="2"/></default></default><worldbody><frame><body class="c"><joint type="hinge"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+            "class",
+        ),
+        (
+            r#"<mujoco><worldbody><frame><composite type="cable" curve="s" count="4 1 1" size="1" initial="none" limited="false"><joint kind="main" range="0 0.5"/><geom type="capsule" size=".01"/></composite></frame></worldbody></mujoco>"#,
+            "limited",
+        ),
+    ] {
+        let error = load_model(xml).unwrap_err();
+        assert!(is_unread(&error, attribute), "{attribute}: {error}");
     }
 }
 

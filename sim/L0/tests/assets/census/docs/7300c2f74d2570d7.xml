@@ -1,0 +1,1 @@
+<mujoco><default><default class="c"><geom mass="7" friction="0.3"/><joint stiffness="5" damping="2"/></default></default><worldbody><frame><body class="c"><joint type="hinge"/><geom size=".1"/></body></frame></worldbody></mujoco>

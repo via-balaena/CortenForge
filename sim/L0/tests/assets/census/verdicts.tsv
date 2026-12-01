@@ -548,6 +548,7 @@
 1e46eb6fba86d708	both-refuse
 1e52d0b2d128c84a	both-refuse
 1e575627c892ebd7	agree
+1e5ae5d686cb593b	ours-refused	divergence=D-UNREAD-ATTRIBUTE
 1e6d0a86185fbeca	both-refuse
 1e78b5bd98f89f81	agree
 1e7aa253ab67c7af	both-refuse
@@ -1807,6 +1808,7 @@
 6473f0489dcdeefd	both-refuse
 6486c8d75bea13b6	agree
 6495c9d767c1d0d5	agree
+64a6f288db197140	ours-refused	divergence=D-UNREAD-ATTRIBUTE
 64ae6249487ca0c5	agree
 64b37f91d39da7f8	both-refuse
 64b69f3385946a1d	both-refuse
@@ -2082,6 +2084,7 @@
 72edb5284af54017	both-refuse
 72f6679cab61c223	agree
 72f88dcfa7841ae5	both-refuse
+7300c2f74d2570d7	ours-refused	divergence=D-UNREAD-ATTRIBUTE
 7307be0ca84b33f9	agree
 730a1ae036df567a	both-refuse
 7312a8557b0c905c	agree

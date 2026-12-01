@@ -4715,3 +4715,6 @@ e3de0de8336bc928	sim/L0/mjcf/tests/read_tracking.rs:176
 9d616c20a1e3f8e8	sim/L0/mjcf/tests/read_tracking.rs:54
 0424298e9428d334	sim/L0/mjcf/tests/read_tracking.rs:144
 43f60c79749789ec	sim/L0/mjcf/tests/read_tracking.rs:218
+1e5ae5d686cb593b	sim/L0/mjcf/tests/read_tracking.rs:51
+64a6f288db197140	sim/L0/mjcf/tests/read_tracking.rs:59
+7300c2f74d2570d7	sim/L0/mjcf/tests/read_tracking.rs:55
