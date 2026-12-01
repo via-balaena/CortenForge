@@ -151,19 +151,16 @@ Phases 5–13. Remaining gaps tracked as DT items in POST_V1_ROADMAP.md.
 
 Load and validate models from established sources.
 
-**Status (measured 2026-10-20, each file through `load_model_from_file` in its own
-process):** 53 of the two submodules' 253 MJCF files load: 17 of mujoco_menagerie's
-188 and 36 of dm_control's 65. MuJoCo 3.5.0 loads 238 of the 253 (183 and 55),
-and we load 52 of those (17 and 35); of the 200 files we do not load, 14 are
-files MuJoCo refuses too, and we load one it refuses
-(`dm_control/mjcf/test_assets/test_model.xml`: MuJoCo, "mass and inertia of
-moving bodies must be larger than mjMINVAL"). The rest are loader gaps: most of
-Menagerie's on `mesh '': duplicate mesh name`, many of the control suite's on a
-single-value `friction`. Since Rigid-loading RL-6d (measured 2026-11-02),
-`test_model.xml` is refused as MuJoCo refuses it, for the same body; since
-Rigid-loading RL-11b (measured 2026-11-26), dm_control's `suite/quadruped.xml`
-loads, its height field's counts with no elevation read as MuJoCo reads them;
-the other counts are still 2026-10-20's. No test requires the submodules to load (one sim-mjcf test, behind
+**Status (measured 2026-11-30 at Rigid-loading RL-12a2's head, each file through
+`load_model_from_file` in its own process):** 176 of the two submodules' 253 MJCF
+files load: 131 of mujoco_menagerie's 188 and 45 of dm_control's 65. MuJoCo 3.5.0
+loads 238 of the 253 (183 and 55), and we load 176 of those; we refuse 62 it loads:
+47 for a joint's or tendon's actuator force limit (`D-ACTUATORFRCRANGE`); 8 for a
+joint's `springdamper` (`D-UNREAD-ATTRIBUTE`); 4 for `<flag nativeccd="disable">`
+(`D-NATIVECCD`); 2 for a plugin actuator (`D-UNREAD-ELEMENT`); 1 for a model asset,
+read only for `<attach>` (`D-UNREAD-ELEMENT`, `D-ATTACH`); each refused rather than
+dropped. 15 files are refused by both. Before RL-12a2 (main `ae0540e7`, measured the
+same way) 237 loaded. No test requires the submodules to load (one sim-mjcf test, behind
 the `hfields` feature, opens a Menagerie scene if it is there and accepts a
 failure), and CI does not check them out. The tables below give each model's
 result.
@@ -176,22 +173,22 @@ https://github.com/google-deepmind/mujoco_menagerie
 
 | Model | Category | Loads | Notes |
 |-------|----------|--------|-------|
-| `franka_emika_panda` | Robot arm | no | 7-DOF manipulator |
-| `universal_robots_ur5e` | Robot arm | no | Industrial arm |
-| `kuka_iiwa_14` | Robot arm | no | 7-DOF arm |
-| `unitree_go1` | Quadruped | no | Walking robot |
-| `unitree_go2` | Quadruped | no | Walking robot |
-| `unitree_h1` | Humanoid | no | Full humanoid |
-| `unitree_g1` | Humanoid | no | Compact humanoid |
-| `shadow_hand` | Dexterous hand | no | High-DOF hand |
-| `robotiq_2f85` | Gripper | no | 2-finger gripper |
-| `anymal_c` | Quadruped | no | `anybotics_anymal_c` |
-| `anymal_b` | Quadruped | no | `anybotics_anymal_b` |
+| `franka_emika_panda` | Robot arm | yes | 7-DOF manipulator |
+| `universal_robots_ur5e` | Robot arm | yes | Industrial arm |
+| `kuka_iiwa_14` | Robot arm | yes | 7-DOF arm |
+| `unitree_go1` | Quadruped | yes | Walking robot |
+| `unitree_go2` | Quadruped | yes | Walking robot |
+| `unitree_h1` | Humanoid | yes | Full humanoid |
+| `unitree_g1` | Humanoid | no (of its 6 files, 6 for a joint's or tendon's actuator force limit (`D-ACTUATORFRCRANGE`)) | Compact humanoid |
+| `shadow_hand` | Dexterous hand | 4 of its 5 files (the others: 1 refused by MuJoCo too) | High-DOF hand |
+| `robotiq_2f85` | Gripper | yes | 2-finger gripper |
+| `anymal_c` | Quadruped | yes | `anybotics_anymal_c` |
+| `anymal_b` | Quadruped | yes | `anybotics_anymal_b` |
 | `agility_digit` | Humanoid | — | Not in the submodule; its `agility_cassie` loads (2 of 2 files) |
-| `robotis_op3` | Humanoid | no | Small humanoid |
-| `google_robot` | Mobile manip | no | Google robot |
-| `google_barkour` | Quadruped | 5 of its 10 files | Barkour robot |
-| `aloha` | Dual arm | no | Bimanual robot |
+| `robotis_op3` | Humanoid | yes | Small humanoid |
+| `google_robot` | Mobile manip | yes | Google robot |
+| `google_barkour` | Quadruped | yes | Barkour robot |
+| `aloha` | Dual arm | no (of its 6 files, 4 refused by MuJoCo too; 2 for a joint's or tendon's actuator force limit (`D-ACTUATORFRCRANGE`)) | Bimanual robot |
 
 #### DeepMind Control Suite
 https://github.com/google-deepmind/dm_control
@@ -205,17 +202,17 @@ https://github.com/google-deepmind/dm_control
 | `finger` | spin | yes | Object manipulation |
 | `fish` | swim | yes | 3D swimming |
 | `hopper` | hop | yes | Single-leg hopper |
-| `humanoid` | walk | no (single-value `friction`) | Full humanoid |
-| `humanoid_CMU` | walk | no (single-value `friction`) | CMU humanoid |
-| `manipulator` | bring_ball | no (single-value `friction`) | Arm with objects |
+| `humanoid` | walk | yes | Full humanoid |
+| `humanoid_CMU` | walk | yes | CMU humanoid |
+| `manipulator` | bring_ball | yes | Arm with objects |
 | `pendulum` | swingup | yes | Single pendulum |
 | `point_mass` | easy | yes | 2D navigation |
 | `reacher` | easy | yes | Planar arm |
 | `swimmer` | swimmer6 | yes (a template: dm_control adds the links in Python) | Multi-link swimmer |
 | `walker` | walk | yes | Bipedal walker |
 | `quadruped` | walk | yes (since Rigid-loading RL-11b: its height field's counts with no elevation, as MuJoCo loads them) | 4-legged walker |
-| `dog` | run | no (single-value `friction`) | Realistic dog |
-| `stacker` | stack | no (single-value `friction`) | Block stacking |
+| `dog` | run | no (a joint's `springdamper` (`D-UNREAD-ATTRIBUTE`)) | Realistic dog |
+| `stacker` | stack | yes | Block stacking |
 | `lqr` | control | yes (a template: dm_control adds the bodies in Python) | LQR benchmark |
 
 ---
