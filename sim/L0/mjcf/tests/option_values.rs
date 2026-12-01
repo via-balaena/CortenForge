@@ -253,6 +253,8 @@ fn nativeccd_disable_is_refused() {
     for options in [
         &["nativeccd=\"disable\""][..],
         &["nativeccd=\"enable\"", "nativeccd=\"disable\""],
+        // A later `<option>` writing another flag keeps it disabled.
+        &["nativeccd=\"disable\"", "energy=\"enable\""],
     ] {
         let error = load_model(&flagged(options)).unwrap_err();
         assert!(is_nativeccd(&error), "{options:?}: {error}");

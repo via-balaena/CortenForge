@@ -240,10 +240,9 @@ impl Attrs {
     /// writes one is refused, not loaded without it (book L47's read-tracking
     /// guard; registry `D-UNREAD-ATTRIBUTE`). An attribute the schema does not
     /// take there reaches the parser only in a frame's subtree, which
-    /// MuJoCo's schema does not check: one MuJoCo's reader reads there is
-    /// taken too (a frame's or a body's `class`, a composite's `limited`), so
-    /// refused; any other its reader passes over, and so does this one. A
-    /// fault `read` finds comes first, as MuJoCo's reader meets it.
+    /// MuJoCo's schema does not check: a frame's or a body's `class` is taken
+    /// there too, so refused ([`super::schema::Taken`]); any other is passed
+    /// over. A fault `read` finds comes first, as MuJoCo's reader meets it.
     pub(super) fn read<T>(
         e: &BytesStart,
         path: &str,
@@ -354,7 +353,7 @@ impl Attrs {
     pub(super) fn text(&self, name: &str) -> Option<&str> {
         // What the element does not take at the read's path reads as absent:
         // the schema refused it before the parser ran, but in a frame's
-        // subtree, where MuJoCo's reader passes it over too. A reader of one
+        // subtree. A reader of one
         // element that asks for one reads it nowhere: the guard's other
         // direction (book L47; ledger L489) flags it in a debug build.
         if let Some(at) = &self.taken_at

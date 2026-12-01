@@ -313,17 +313,12 @@ fn takes_attribute(node: &SchemaNode, path: &str, attribute: &str) -> bool {
 }
 
 /// What MuJoCo 3.5.0's reader reads at a schema path beyond its schema's
-/// attributes there. Such an attribute reaches a reader only in a frame's
-/// subtree, which the schema does not check (elsewhere the schema refuses
-/// it first): `GetClass` reads `class` on each child of a body or a frame,
-/// a body included (`xml_native_reader.cc:3518`, `:4558-4570`), and
-/// `OneComposite` reads `limited` from the composite element itself
-/// (`:2669`). Counted as taken, so the guard refuses each, which this crate
+/// attributes there and changes its model by: a body's `class`, its
+/// children's default (`GetClass`, `xml_native_reader.cc:3518`,
+/// `:4558-4570`). Reached only in a frame's subtree, which the schema does
+/// not check; counted as taken, so the guard refuses it, which this crate
 /// does not read (registry `D-UNREAD-ATTRIBUTE`).
-const READER_ONLY: &[(&str, &str)] = &[
-    ("mujoco/body", "class"),
-    ("mujoco/body/composite", "limited"),
-];
+const READER_ONLY: &[(&str, &str)] = &[("mujoco/body", "class")];
 
 /// What the element at a schema path takes: its node's attributes, this
 /// crate's extensions and [`READER_ONLY`], or, for a frame, what MuJoCo's

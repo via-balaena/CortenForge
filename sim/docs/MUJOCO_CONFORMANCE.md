@@ -81,7 +81,7 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | `<option>` | ✓ | ✓ | Full: timestep, gravity, integrator, solver, cone, jacobian, wind, flags, etc. |
 | `<size>` | ✓ | ⚠️ | `nkey` and the `nuser_*` sizes read; the arena's sizes and `nuserdata` accepted with no effect |
 | `<visual>` | ✓ | ❌ | L1 concern (sim-bevy) |
-| `<statistic>` | ✓ | ⚠️ | Computed; a written `meaninertia` refused (D-STATISTIC-MEANINERTIA), the other values accepted with no effect |
+| `<statistic>` | ✓ | ⚠️ | `meaninertia` computed, a written one refused (D-STATISTIC-MEANINERTIA); the other values accepted with no effect |
 | `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for 7 element types (geom, joint, site, tendon, sensor, mesh, pair); 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
 | `<custom>` | ✓ | ⚠️ | Tuples read (D-TUPLE-UNCHECKED); numerics and texts accepted with no effect (D-CUSTOM-NUMERIC-TEXT) |
 | `<extension>` | ✓ | ❌ | Plugin system, low priority |

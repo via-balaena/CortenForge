@@ -63,6 +63,16 @@ pub(super) fn parse_composite<R: BufRead>(
         } else {
             parse_composite_children(reader)?
         };
+        // MuJoCo 3.5.0 reads the composite's own `limited` for each `<joint>`
+        // child (`OneComposite`, `xml_native_reader.cc:2669`), its schema
+        // not taking it: reached only in a frame's subtree. Beside a joint
+        // it is refused, which this crate does not read
+        // (D-UNREAD-ATTRIBUTE); with none, MuJoCo does not read it either.
+        if joint.is_some() && Attrs::peek(e)?.text("limited").is_some() {
+            return Err(MjcfError::unsupported(
+                "attribute 'limited' on <composite> (registry D-UNREAD-ATTRIBUTE)",
+            ));
+        }
 
         Ok(MjcfComposite {
             prefix,

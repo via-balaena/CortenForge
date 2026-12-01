@@ -4,9 +4,9 @@
 //! refused (registry `D-UNREAD-ATTRIBUTE`), so no attribute the schema takes
 //! is dropped without a word. An attribute the schema does not take reaches
 //! the parser only in a frame's subtree, which MuJoCo's schema does not
-//! check: one MuJoCo's reader reads there (a frame's or a body's `class`, a
-//! composite's `limited`) is refused, any other passed over, as its reader
-//! passes it over. Every document
+//! check: a frame's or a body's `class`, and a composite's `limited` beside a
+//! `<joint>`, which MuJoCo's reader reads there, are refused; any other is
+//! passed over. Every document
 //! below was loaded by MuJoCo 3.5.0 on the census's oracle (2026-11-30): each
 //! loads there, but where a test says MuJoCo refuses it. The same for
 //! elements (the `_` arms): a child the schema takes that no arm reads is
@@ -71,6 +71,9 @@ fn what_the_schema_does_not_take_in_a_frames_subtree_is_passed_over() {
         r#"<mujoco><worldbody><frame><body pos="0 0 1"><joint type="hinge" foo="1" align="true"/><geom size="0.1"/></body></frame></worldbody></mujoco>"#,
     )
     .unwrap();
+    // A composite's `limited` with no `<joint>` child, which MuJoCo's reader
+    // reads only for a joint (it loads this; review F-2).
+    load_model(r#"<mujoco><worldbody><frame><composite type="cable" curve="s" count="4 1 1" size="1" initial="none" limited="false"><geom type="capsule" size=".01"/></composite></frame></worldbody></mujoco>"#).unwrap();
 }
 
 #[test]
@@ -152,7 +155,8 @@ fn a_cables_joints_take_the_composite_joints_margin_and_solver_parameters() {
     assert_eq!(model.dof_solref, vec![[0.03, 1.5]; 9]);
     assert_eq!(model.dof_solimp, vec![[0.7, 0.85, 0.02, 0.4, 3.0]; 9]);
     // A free first joint takes them too (MuJoCo 3.5.0: jnt_margin 0.01,
-    // jnt_solref [0.03, 1.1], its dofs' dof_solref [0.04, 0.9]; review RB-4).
+    // jnt_solref [0.03, 1.1], jnt_solimp [0.8, 0.9, 0.002, 0.4, 3], its dofs'
+    // dof_solref [0.04, 0.9] and dof_solimp [0.7, 0.8, 0.003, 0.6, 2]).
     let model = load_model(
         r#"<mujoco><worldbody><geom type="plane" size="2 2 0.1"/><composite type="cable" curve="s" count="5 1 1" size="1" initial="free" ><joint kind="main" margin="0.01" solreflimit="0.03 1.1" solimplimit="0.8 0.9 0.002 0.4 3" solreffriction="0.04 0.9" solimpfriction="0.7 0.8 0.003 0.6 2" frictionloss="0.1" damping="0.2" armature="0.01" stiffness="0.5"/><geom type="capsule" size=".02" density="300"/></composite></worldbody></mujoco>"#,
     )
@@ -163,6 +167,8 @@ fn a_cables_joints_take_the_composite_joints_margin_and_solver_parameters() {
         (0.01, [0.03, 1.1])
     );
     assert_eq!(model.dof_solref[..6], [[0.04, 0.9]; 6]);
+    assert_eq!(model.jnt_solimp[..1], [[0.8, 0.9, 0.002, 0.4, 3.0]]);
+    assert_eq!(model.dof_solimp[..6], [[0.7, 0.8, 0.003, 0.6, 2.0]; 6]);
 }
 
 // ── Elements (book L47's `_` arms) ─────────────────────────────────────────
