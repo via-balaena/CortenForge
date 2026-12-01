@@ -664,16 +664,12 @@ impl Default for MjcfOption {
             regularization: 1e-6,
             friction_smoothing: 1000.0,
 
-            // Constraint solver tuning
-
             // Physics environment
             gravity: Vector3::new(0.0, 0.0, -9.81), // Z-up convention
             wind: Vector3::zeros(),
             magnetic: Vector3::new(0.0, -0.5, 0.0),
             density: 0.0,
             viscosity: 0.0,
-
-            // Constraint limits
 
             // Overrides, used under `<flag override>`
             o_margin: 0.0,
@@ -4813,9 +4809,9 @@ pub struct MjcfModel {
 pub struct MjcfStatistic {
     /// The mean diagonal of the mass matrix at `qpos0`.
     pub meaninertia: Option<f64>,
-    /// The mean mass of the moving bodies.
+    /// The mean mass of the bodies but the world.
     pub meanmass: Option<f64>,
-    /// The mean size of the moving bodies.
+    /// The mean size of the bodies but the world.
     pub meansize: Option<f64>,
     /// The model's extent, above zero.
     pub extent: Option<f64>,

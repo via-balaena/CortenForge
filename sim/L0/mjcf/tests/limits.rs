@@ -19,7 +19,8 @@
 //! `actuatorfrcrange`; measured 2026-11-30) is resolved and checked as
 //! MuJoCo's, with its words; where MuJoCo limits it, which sim-core cannot,
 //! the model is refused after the keyframes, with this crate's other
-//! refusals of what MuJoCo loads (`D-ACTUATORFRCRANGE`), and where MuJoCo keeps no limit it loads.
+//! refusals of what MuJoCo loads (`D-ACTUATORFRCRANGE`), and where MuJoCo keeps no limit it loads but
+//! where `D-AUTO-RANGE` or `D-NONFINITE` refuses it.
 
 // The values are MuJoCo's, printed to the last digit; some are fractions of pi.
 #![allow(
@@ -618,7 +619,7 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
         "f16_force_limit_beside_automatic_range",
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j0" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/><body pos="0 0 -0.5"><joint name="j1" type="hinge" range="1 -1"/><geom size="0.1"/></body></body></worldbody></mujoco>"#,
         // MuJoCo loads both; this crate names D-AUTO-RANGE's first, then the
-        // force limit's (refusal_order.rs).
+        // force limit's (this case pins the order).
         Expect::Automatic("an automatic `limited` needs `range`"),
     ),
     (

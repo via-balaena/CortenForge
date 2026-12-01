@@ -226,8 +226,8 @@
 //! keyframes, after `D-AUTO-RANGE`'s, as this crate's other refusals of what
 //! MuJoCo loads do: beside a tendon's limits MuJoCo refuses, the tendon's
 //! is named (`TWO_FAULTS`); a length range MuJoCo
-//! cannot compute (`LIMITATION_COSTS`) and a sleeping tree, which this
-//! crate checks after them, are not (ledger L353). MuJoCo's own faults of an actuator force pair are
+//! cannot compute is not (`LIMITATION_COSTS`; ledger L353). Their order
+//! among themselves is not pinned here (ledger L498). MuJoCo's own faults of an actuator force pair are
 //! named with its joint's range, before the joint's axis, and with its
 //! tendon's range (`limits.rs`).
 

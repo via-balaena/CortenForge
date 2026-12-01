@@ -249,7 +249,7 @@ fn is_nativeccd(error: &MjcfError) -> bool {
 #[test]
 fn nativeccd_disable_is_refused() {
     // MuJoCo 3.5.0 loads each with mjDSBL_NATIVECCD set: the last
-    // `<option>` writes the flag.
+    // `<option>` that writes the flag decides it.
     for options in [
         &["nativeccd=\"disable\""][..],
         &["nativeccd=\"enable\"", "nativeccd=\"disable\""],

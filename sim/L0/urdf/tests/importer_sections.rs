@@ -21,9 +21,10 @@
 //! holds (`memory`, `nuserdata`, `nconmax`, `njmax`, `nstack`, `nuser_cam`),
 //! `nuser_site`, `nuser_tendon`, `nuser_actuator` and `nuser_sensor` (a
 //! URDF makes no object of those kinds, and with none MuJoCo keeps the
-//! written count where sim-mjcf has 0: ledger L461), `nkey` (ledger L455),
-//! `<lengthrange>`'s options (a URDF makes no actuator), and the `nativeccd` flag (making its
-//! `Data` panics here, D-NATIVECCD).
+//! written count where sim-mjcf has 0: ledger L461), `nkey` (read since
+//! Rigid-loading RL-12a2; no case writes it), `<lengthrange>`'s options (a
+//! URDF makes no actuator), and the `nativeccd` flag (sim-mjcf refuses a
+//! model that disables it at load, D-NATIVECCD).
 
 // The values are MuJoCo's, printed to the last digit.
 #![allow(clippy::unwrap_used, clippy::unreadable_literal)]

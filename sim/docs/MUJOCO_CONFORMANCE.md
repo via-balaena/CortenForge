@@ -76,14 +76,14 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | Element | MuJoCo | sim-mjcf | Notes |
 |---------|--------|----------|-------|
 | `<mujoco>` | ✓ | ✓ | Root element |
-| `<compiler>` | ✓ | ✓ | Full: angle, eulerseq, meshdir/texturedir/assetdir, autolimits, inertiafromgeom, boundmass/boundinertia, balanceinertia, settotalmass, strippath, discardvisual, fusestatic, coordinate, exactmeshinertia |
+| `<compiler>` | ✓ | ✓ | Full: angle, eulerseq, meshdir/texturedir/assetdir, autolimits, inertiafromgeom, boundmass/boundinertia, balanceinertia, settotalmass, strippath, discardvisual, fusestatic, coordinate |
 | `<include>` | ✓ | ⚠️ | Pre-parse XML expansion with recursive includes, duplicate detection, path resolution relative to main model; an included file's assets are found only from the main model's directory, and an include's own `file` is not read with `\` as a separator or `..` reduced by its text, as MuJoCo reads it |
 | `<option>` | ✓ | ✓ | Full: timestep, gravity, integrator, solver, cone, jacobian, wind, flags, etc. |
-| `<size>` | ✓ | ⚠️ | Memory hints, may not apply |
+| `<size>` | ✓ | ⚠️ | `nkey` and the `nuser_*` sizes read; the arena's sizes and `nuserdata` accepted with no effect |
 | `<visual>` | ✓ | ❌ | L1 concern (sim-bevy) |
-| `<statistic>` | ✓ | ❌ | Auto-computed |
+| `<statistic>` | ✓ | ⚠️ | Computed; a written `meaninertia` refused (D-STATISTIC-MEANINERTIA), the other values accepted with no effect |
 | `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for 7 element types (geom, joint, site, tendon, sensor, mesh, pair); 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
-| `<custom>` | ✓ | ❌ | User data, low priority |
+| `<custom>` | ✓ | ⚠️ | Tuples read (D-TUPLE-UNCHECKED); numerics and texts accepted with no effect (D-CUSTOM-NUMERIC-TEXT) |
 | `<extension>` | ✓ | ❌ | Plugin system, low priority |
 | `<asset>` | ✓ | ⚠️ | Mesh, texture refs |
 | `<worldbody>` | ✓ | ✓ | Body hierarchy, `<frame>` element (pose composition, childclass, recursive nesting) |
@@ -152,18 +152,18 @@ Phases 5–13. Remaining gaps tracked as DT items in POST_V1_ROADMAP.md.
 Load and validate models from established sources.
 
 **Status (measured 2026-11-30 at Rigid-loading RL-12a2's head, each file through
-`load_model_from_file` in its own process):** 176 of the two submodules' 253 MJCF
-files load: 131 of mujoco_menagerie's 188 and 45 of dm_control's 65. MuJoCo 3.5.0
-loads 238 of the 253 (183 and 55), and we load 176 of those; we refuse 62 it loads:
-47 for a joint's or tendon's actuator force limit (`D-ACTUATORFRCRANGE`); 8 for a
-joint's `springdamper` (`D-UNREAD-ATTRIBUTE`); 4 for `<flag nativeccd="disable">`
-(`D-NATIVECCD`); 2 for a plugin actuator (`D-UNREAD-ELEMENT`); 1 for a model asset,
-read only for `<attach>` (`D-UNREAD-ELEMENT`, `D-ATTACH`); each refused rather than
-dropped. 15 files are refused by both. Before RL-12a2 (main `ae0540e7`, measured the
-same way) 237 loaded. No test requires the submodules to load (one sim-mjcf test, behind
-the `hfields` feature, opens a Menagerie scene if it is there and accepts a
-failure), and CI does not check them out. The tables below give each model's
-result.
+`load_model_from_file` in its own process):** 176 of the two submodules' 253 `.xml`
+files (two of dm_control's are schema descriptions, not MJCF) load: 131 of
+mujoco_menagerie's 188 and 45 of dm_control's 65. MuJoCo 3.5.0 loads 238 of the 253
+(183 and 55), and we load 176 of those; we refuse 62 it loads: 47 for a joint's or
+tendon's actuator force limit (`D-ACTUATORFRCRANGE`); 8 for a joint's `springdamper`
+(`D-UNREAD-ATTRIBUTE`); 4 for `<flag nativeccd="disable">` (`D-NATIVECCD`); 2 for a
+plugin actuator (`D-UNREAD-ELEMENT`); 1 for a model asset, read only for `<attach>`
+(`D-UNREAD-ELEMENT`, `D-ATTACH`); each refused rather than dropped. 15 files are
+refused by both. Before RL-12a2 (main `ae0540e7`, measured the same way) 237 loaded.
+No test requires the submodules to load (one sim-mjcf test, behind the `hfields`
+feature, opens a Menagerie scene if it is there and accepts a failure), and CI does
+not check them out. The tables below give each model's result.
 
 **Implementation:** git submodules `sim/L0/tests/assets/mujoco_menagerie/` and
 `sim/L0/tests/assets/dm_control/`.

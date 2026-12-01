@@ -3,9 +3,9 @@
 //! its attributes in that order, then its first `<edge>`, its first
 //! `<elasticity>`, the two checked together, its first `<contact>`, every
 //! `<pin>` and its `<plugin>`, in that order whatever order the document
-//! writes them in. Its visual attributes (`material`, `rgba`, `flatskin`,
-//! `texcoord`) are read for their form and not kept, as a `<flex>`'s are
-//! not. The builder makes it (`builder::flexcomp`).
+//! writes them in. Its `rgba`, `flatskin` and `texcoord` are read for their
+//! form and not kept, its `material` passed over (a `<flex>`'s are all
+//! passed over). The builder makes it (`builder::flexcomp`).
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -97,8 +97,7 @@ fn read_attributes(e: &BytesStart) -> Result<MjcfFlexcomp> {
             fc.inertiabox = inertiabox;
         }
         fc.file = a.string("file");
-        // `material` (any text), `rgba` and `flatskin`: read, not kept (a
-        // `<flex>`'s are not).
+        // `rgba` and `flatskin`: read for their form, not kept.
         a.array::<4>("rgba")?;
         a.boolean("flatskin")?;
         if let Some(dim) = a.int("dim")? {
