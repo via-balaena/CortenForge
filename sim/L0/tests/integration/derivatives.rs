@@ -3144,6 +3144,41 @@ fn hybrid_takes_finite_differences_under_an_active_constraint() {
     assert!(max_abs_or_nan(&(&hybrid.A - &fd.A)) < 1e-9);
 }
 
+/// Where a joint's actuator force clip or a tendon's actuator force scaling
+/// binds at the nominal state, the forward pass acts on another force than
+/// the analytic columns' moment times gain (`mj_fwdActuation`,
+/// `engine_forward.c:508-538`, `:565-566`): the hybrid takes finite
+/// differences, which equal MuJoCo 3.5.0's `mjd_transitionFD` (measured,
+/// RL-12a2b review RA-1: on the joint document MuJoCo's `B` is all 0, the
+/// controls having no effect through the clipped dofs).
+#[test]
+fn hybrid_takes_finite_differences_where_a_force_limit_binds() {
+    let cases = [
+        (
+            "two clipped joints",
+            r#"<mujoco><option integrator="Euler" timestep="0.002"/><worldbody><body pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0" actuatorfrcrange="-0.4 0.4"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/><body pos="0.3 0 0"><joint name="j2" type="hinge" axis="0 1 0" actuatorfrcrange="-0.3 0.2"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/></body></body></worldbody><actuator><general joint="j1" gainprm="2 0 -1.5" biastype="affine" biasprm="0.1 -1 -0.7"/><position joint="j2" kp="5" kv="0.3"/></actuator></mujoco>"#,
+        ),
+        (
+            "a scaled tendon",
+            r#"<mujoco><option integrator="Euler" timestep="0.002"/><worldbody><body pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/><body pos="0.3 0 0"><joint name="j2" type="hinge" axis="0 1 0"/><geom type="capsule" size="0.05" fromto="0 0 0 0.3 0 0" mass="1"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-0.5 0.6"><joint joint="j1" coef="1"/><joint joint="j2" coef="-0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="1 0 -0.8" biastype="affine" biasprm="0 -0.5 -0.4"/><general tendon="t" gear="2" gainprm="0.7" biastype="affine" biasprm="0.2 0 -0.3"/></actuator></mujoco>"#,
+        ),
+    ];
+    let cfg = DerivativeConfig::default();
+    for (name, xml) in cases {
+        let model = sim_mjcf::load_model(xml).expect("load");
+        let mut data = model.make_data();
+        data.ctrl.fill(1.0);
+        data.forward(&model).unwrap();
+        assert!(data.efc_type.is_empty(), "{name}: no constraint row");
+        let fd = mjd_transition_fd(&model, &data, &cfg).unwrap();
+        let hybrid = mjd_transition_hybrid(&model, &data, &cfg).unwrap();
+        assert_eq!(hybrid.A, fd.A, "{name}");
+        assert_eq!(hybrid.B, fd.B, "{name}");
+        let default = mjd_transition(&model, &data, &cfg).unwrap();
+        assert_eq!(default.B, fd.B, "{name}: mjd_transition");
+    }
+}
+
 /// MuJoCo 3.5.0's `mjd_inverseFD` takes every column through `mj_inverseSkip`,
 /// which fires no control callback (`engine_inverse.c:184-245`), so the
 /// inverse reads `ctrl` as the caller left it. At a joint limit the constraint

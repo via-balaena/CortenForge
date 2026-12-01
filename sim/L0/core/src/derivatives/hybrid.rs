@@ -241,6 +241,36 @@ fn actuator_left_out(model: &Model, data: &Data, i: usize) -> bool {
     (lo > f64::NEG_INFINITY || hi < f64::INFINITY) && (force <= lo || force >= hi)
 }
 
+/// Whether an actuator force limit acts on the nominal state: a limited
+/// joint's `qfrc_actuator` at or past a bound (after the clip a clipped dof
+/// holds its bound), or a limited tendon an actuator acts through (taken to
+/// act: after the scaling and the force range, a sum's rounding leaves no
+/// exact trace of whether the scaling bound). The analytic columns hold the
+/// derivative of the unlimited force, so they are wrong where one acts.
+fn force_limit_acts(model: &Model, data: &Data) -> bool {
+    if model.nu == 0 || disabled(model, DISABLE_ACTUATION) {
+        return false;
+    }
+    let joints = model
+        .jnt_actfrclimited
+        .iter()
+        .zip(&model.jnt_actfrcrange)
+        .zip(&model.jnt_dof_adr);
+    let clipped = joints.into_iter().any(|((&limited, &(lo, hi)), &dof)| {
+        let force = data.qfrc_actuator[dof];
+        limited && (force <= lo || force >= hi)
+    });
+    clipped
+        || (0..model.nu).any(|i| {
+            model.actuator_trntype[i] == ActuatorTransmission::Tendon
+                && model
+                    .tendon_actfrclimited
+                    .get(model.actuator_trnid[i][0])
+                    .copied()
+                    .unwrap_or(false)
+        })
+}
+
 /// Whether actuator `i`'s gain or bias is a user's, whose derivatives are
 /// unknown here: [`mjd_actuator_pos`] leaves the actuator out.
 fn user_gain_or_bias(model: &Model, i: usize) -> bool {
@@ -2904,6 +2934,13 @@ pub fn mjd_transition_hybrid(
         is_bad(actuator_ctrl_input(model, data, i))
             || (clamps && !(lo..=hi).contains(&data.ctrl[i]))
     }) {
+        return mjd_transition_fd(model, data, config);
+    }
+    // A joint's actuator force clip or a tendon's actuator force scaling
+    // that acts at the nominal state makes the forward pass act on another
+    // force than the analytic columns' moment times gain (`mj_fwdActuation`,
+    // `engine_forward.c:508-538`, `:565-566`); pure FD sees it.
+    if force_limit_acts(model, data) {
         return mjd_transition_fd(model, data, config);
     }
 

@@ -4784,3 +4784,5 @@ db7c005232f97ae0	sim/L0/mjcf/tests/springdamper.rs:67
 e386107cfab287f2	sim/L0/mjcf/tests/springdamper.rs:123
 e7d7ab4435d399f7	sim/L0/mjcf/tests/springdamper.rs:32
 f7fc80333827b712	sim/L0/mjcf/tests/springdamper.rs:150
+3a71953117794cb0	sim/L0/tests/integration/derivatives.rs:3159
+d40da0ebc77a0746	sim/L0/tests/integration/derivatives.rs:3163
