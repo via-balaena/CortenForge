@@ -132,20 +132,17 @@ fn is_unread_element(error: &MjcfError, element: &str) -> bool {
 
 #[test]
 fn an_element_this_crate_does_not_read_is_refused() {
-    // MuJoCo 3.5.0 loads each: a plugin actuator (nu 1; ledger L492), a
-    // numeric and a text (user data), a model asset with its file.
+    // MuJoCo 3.5.0 loads each: a plugin actuator (nu 1; ledger L492), and
+    // a model asset whose file holds a model (measured: it adds no body
+    // until an <attach> names it, registry D-ATTACH).
     for (xml, element) in [
         (
             r#"<mujoco><extension><plugin plugin="mujoco.pid"><instance name="p"><config key="kp" value="1"/></instance></plugin></extension><worldbody><body><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><plugin joint="j" instance="p"/></actuator></mujoco>"#,
             "plugin",
         ),
         (
-            r#"<mujoco><custom><numeric name="n" data="1 2"/></custom><worldbody/></mujoco>"#,
-            "numeric",
-        ),
-        (
-            r#"<mujoco><custom><text name="t" data="hi"/></custom><worldbody/></mujoco>"#,
-            "text",
+            r#"<mujoco><asset><model name="m" file="sub.xml"/></asset><worldbody/></mujoco>"#,
+            "model",
         ),
     ] {
         let error = load_model(xml).unwrap_err();
@@ -210,13 +207,15 @@ fn in_a_frames_subtree_an_unknown_child_is_refused_where_mujoco_refuses_it() {
 #[test]
 fn what_is_accepted_with_no_effect_loads() {
     // MuJoCo 3.5.0 loads each; a <body> or a <frame> at the top is read by
-    // neither (no body, no geom).
+    // neither (no body, no geom); a numeric and a text are user data
+    // (registry D-CUSTOM-NUMERIC-TEXT).
     for xml in [
         r#"<mujoco><visual><global fovy="45"/><quality shadowsize="1024"/></visual><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t" type="2d" builtin="checker" width="8" height="8"/><material name="m" texture="t"/></asset><worldbody><geom size="0.1" material="m"/></worldbody></mujoco>"#,
         r#"<mujoco><default><camera fovy="30"/><light diffuse="1 1 1"/><material shininess="0.5"/></default><worldbody/></mujoco>"#,
         r#"<mujoco><body name="b"><geom size="0.1"/></body></mujoco>"#,
         r#"<mujoco><frame name="f"><geom size="0.1"/></frame></mujoco>"#,
+        r#"<mujoco><custom><numeric name="n" data="1 2"/><text name="t" data="hi"/></custom><worldbody/></mujoco>"#,
     ] {
         load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
     }

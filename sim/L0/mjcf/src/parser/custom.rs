@@ -1,9 +1,9 @@
 //! `<custom>`: its tuples, each element's object type and name, read for
 //! the bodies `fusestatic` keeps and the geoms `discardvisual` keeps (MuJoCo
 //! 3.5.0 resolves a tuple's elements before it fuses a body and keeps a geom
-//! one names, `user_model.cc:4254`, `user_objects.cc:7918`). Its numerics and
-//! texts are skipped, and no element is checked (registry
-//! `D-TUPLE-UNCHECKED`).
+//! one names, `user_model.cc:4254`, `user_objects.cc:7918`), and no element
+//! is checked (registry `D-TUPLE-UNCHECKED`). Its numerics and texts are
+//! accepted with no effect (registry `D-CUSTOM-NUMERIC-TEXT`).
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -31,9 +31,12 @@ pub(super) fn parse_custom<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"tuple" {
                     tuples.push(parse_tuple(reader, e, child_empty)?);
+                } else if matches!(e.name().as_ref(), b"numeric" | b"text") {
+                    // User data, which sim-core does not keep and no API
+                    // reads: accepted with no effect (registry
+                    // D-CUSTOM-NUMERIC-TEXT).
+                    skip_element(reader, e.name().as_ref(), child_empty)?;
                 } else {
-                    // A <numeric> or a <text>, user data sim-core keeps nowhere:
-                    // refused as not supported (book L47, A4 §4).
                     if let Some(error) = unread_child("mujoco/custom", e.name().as_ref()) {
                         return Err(error);
                     }
