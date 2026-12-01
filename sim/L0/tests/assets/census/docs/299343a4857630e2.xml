@@ -1,0 +1,1 @@
+<mujoco><asset><material name="m"/></asset><worldbody><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" material="m"/></worldbody></mujoco>

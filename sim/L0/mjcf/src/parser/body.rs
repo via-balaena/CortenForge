@@ -12,7 +12,7 @@ use crate::types::{
     MjcfPluginRef, MjcfSite,
 };
 
-use super::attrs::{Attrs, skip_element, unread_child};
+use super::attrs::{Attrs, skip_element, unread_child, unread_child_of};
 use super::composite::parse_composite;
 use super::extension::parse_plugin_ref;
 use super::flexcomp::parse_flexcomp;
@@ -88,7 +88,7 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                     }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
                     name => {
-                        if let Some(error) = unread_child("mujoco/body", name) {
+                        if let Some(error) = unread_child_of("mujoco/body", "worldbody", name) {
                             return Err(error);
                         }
                         skip_element(reader, name, child_empty)?;

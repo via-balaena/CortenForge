@@ -831,6 +831,45 @@ const ACTUATOR_FORCES: &[(&str, &str, Expect)] = &[
             "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
         ),
     ),
+    (
+        "t_fixed_true_negative",
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint name="j2" type="hinge"/><geom size="0.1"/><site name="s2" pos="0 0.1 0"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 -0.5"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
+        // MuJoCo refuses a limited tendon force range that excludes 0 below
+        // it too (review RB-1).
+        Expect::Refused("invalid actuatorfrcrange in tendon"),
+    ),
+    (
+        "t_spatial_true_zero_lo",
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint name="j2" type="hinge"/><geom size="0.1"/><site name="s2" pos="0 0.1 0"/></body></body></worldbody><tendon><spatial name="t" actuatorfrclimited="true" actuatorfrcrange="0 1"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+        // MuJoCo loads it limited (tendon_actfrclimited [1]): a range from 0
+        // holds 0 (review RB-1).
+        Expect::Refused(
+            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
+        ),
+    ),
+    (
+        "f_hinge_auto_excludes_zero",
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="h" type="hinge" actuatorfrcrange="0.5 1"/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        // MuJoCo loads it limited (jnt_actfrclimited [1]): a joint's range
+        // need not hold 0, only a tendon's (review RB-1).
+        Expect::Refused(
+            "actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE)",
+        ),
+    ),
+    (
+        "i_nested_parent_false_child_range",
+        r#"<mujoco><default><default class="p"><joint actuatorfrclimited="false"/><default class="c"><joint actuatorfrcrange="-1 1"/></default></default></default><worldbody><body pos="0 0 1"><joint type="hinge" class="c"/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        // MuJoCo loads it unlimited (jnt_actfrclimited [0]): the child takes
+        // its parent's `false` (review RB-2).
+        Expect::Loads,
+    ),
+    (
+        "i_nested_parent_true_child_backwards",
+        r#"<mujoco><default><default class="p"><joint actuatorfrclimited="true"/><default class="c"><joint actuatorfrcrange="1 -1"/></default></default></default><worldbody><body pos="0 0 1"><joint type="hinge" class="c"/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        // MuJoCo refuses it, the child taking its parent's `true` (review
+        // RB-2).
+        Expect::Refused("actfrcrange[0] should be smaller than actfrcrange[1] in joint"),
+    ),
 ];
 
 #[test]

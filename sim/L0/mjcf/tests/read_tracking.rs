@@ -84,6 +84,12 @@ fn what_has_no_effect_here_is_passed_over() {
         // How a mesh is drawn; `params` without `builtin`, which MuJoCo does
         // not read either.
         r#"<mujoco><asset><material name="m"/><mesh name="me" material="m" smoothnormal="true" params="1 2" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><body><geom type="mesh" mesh="me"/></body></worldbody></mujoco>"#,
+        // How a flex, a flexcomp's flex and a skin are drawn (review RA-5).
+        r#"<mujoco><asset><material name="m"/></asset><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" material="m" rgba="1 0 0 1" flatskin="true"/></deformable></mujoco>"#,
+        r#"<mujoco><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" texcoord="0 0 1 0 1 1 0 1"/></deformable></mujoco>"#,
+        r#"<mujoco><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" elemtexcoord="1"/></deformable></mujoco>"#,
+        r#"<mujoco><asset><material name="m"/></asset><worldbody><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" material="m"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody><deformable><skin group="1" texcoord="1 0 0 0 1 0" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></deformable></mujoco>"#,
         // A cable's joint's type, axis and fixed-constraint parameters, which
         // change nothing in MuJoCo's cable (measured: every model array).
         r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" prefix="c"><joint kind="main" damping="0.1" type="hinge" axis="1 0 0" solreffix="0.05 2" solimpfix="0.8 0.9 0.01 0.5 2"/><geom type="capsule" size=".01" mass="0.1"/></composite></worldbody></mujoco>"#,
@@ -145,6 +151,18 @@ fn a_cables_joints_take_the_composite_joints_margin_and_solver_parameters() {
     assert_eq!(model.jnt_solimp, vec![[0.8, 0.9, 0.01, 0.5, 2.0]; 3]);
     assert_eq!(model.dof_solref, vec![[0.03, 1.5]; 9]);
     assert_eq!(model.dof_solimp, vec![[0.7, 0.85, 0.02, 0.4, 3.0]; 9]);
+    // A free first joint takes them too (MuJoCo 3.5.0: jnt_margin 0.01,
+    // jnt_solref [0.03, 1.1], its dofs' dof_solref [0.04, 0.9]; review RB-4).
+    let model = load_model(
+        r#"<mujoco><worldbody><geom type="plane" size="2 2 0.1"/><composite type="cable" curve="s" count="5 1 1" size="1" initial="free" ><joint kind="main" margin="0.01" solreflimit="0.03 1.1" solimplimit="0.8 0.9 0.002 0.4 3" solreffriction="0.04 0.9" solimpfriction="0.7 0.8 0.003 0.6 2" frictionloss="0.1" damping="0.2" armature="0.01" stiffness="0.5"/><geom type="capsule" size=".02" density="300"/></composite></worldbody></mujoco>"#,
+    )
+    .unwrap();
+    assert_eq!(model.jnt_type[0], sim_core::MjJointType::Free);
+    assert_eq!(
+        (model.jnt_margin[0], model.jnt_solref[0]),
+        (0.01, [0.03, 1.1])
+    );
+    assert_eq!(model.dof_solref[..6], [[0.04, 0.9]; 6]);
 }
 
 // ── Elements (book L47's `_` arms) ─────────────────────────────────────────
@@ -158,9 +176,12 @@ fn is_unread_element(error: &MjcfError, element: &str) -> bool {
 
 #[test]
 fn an_element_this_crate_does_not_read_is_refused() {
-    // MuJoCo 3.5.0 loads each: a plugin actuator (nu 1; ledger L492), and
-    // a model asset whose file holds a model (measured: it adds no body
-    // until an <attach> names it, registry D-ATTACH).
+    // MuJoCo 3.5.0 loads each but the model asset: a plugin actuator (nu 1;
+    // ledger L492), a composite's, the world body's and a frame's plugin
+    // (nbody 4, 2, 2; review RA-3). It loads a model asset whose file holds
+    // a model (measured: no body until an <attach> names it, D-ATTACH);
+    // this one's file is absent, and this crate refuses the element
+    // before any file is opened (review RW-2).
     for (xml, element) in [
         (
             r#"<mujoco><extension><plugin plugin="mujoco.pid"><instance name="p"><config key="kp" value="1"/></instance></plugin></extension><worldbody><body><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><plugin joint="j" instance="p"/></actuator></mujoco>"#,
@@ -170,9 +191,24 @@ fn an_element_this_crate_does_not_read_is_refused() {
             r#"<mujoco><asset><model name="m" file="sub.xml"/></asset><worldbody/></mujoco>"#,
             "model",
         ),
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><composite type="cable" curve="s" count="4 1 1" size="1" initial="none"><plugin plugin="mujoco.elasticity.cable"><config key="twist" value="1e6"/><config key="bend" value="1e9"/></plugin><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+            "plugin",
+        ),
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><plugin plugin="mujoco.elasticity.cable"><config key="twist" value="1e6"/><config key="bend" value="1e9"/></plugin><body><freejoint/><geom size=".1"/></body></worldbody></mujoco>"#,
+            "plugin",
+        ),
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><body><freejoint/><frame><plugin plugin="mujoco.elasticity.cable"><config key="twist" value="1e6"/><config key="bend" value="1e9"/></plugin></frame><geom size=".1"/></body></worldbody></mujoco>"#,
+            "plugin",
+        ),
     ] {
         let error = load_model(xml).unwrap_err();
         assert!(is_unread_element(&error, element), "{element}: {error}");
+        if xml.contains("<worldbody><plugin") {
+            assert!(error.to_string().contains("in <worldbody>"), "{error}");
+        }
     }
 }
 
@@ -242,6 +278,9 @@ fn what_is_accepted_with_no_effect_loads() {
         r#"<mujoco><body name="b"><geom size="0.1"/></body></mujoco>"#,
         r#"<mujoco><frame name="f"><geom size="0.1"/></frame></mujoco>"#,
         r#"<mujoco><custom><numeric name="n" data="1 2"/><text name="t" data="hi"/></custom><worldbody/></mujoco>"#,
+        // A skin among the assets and a cable's skin (review RA-5).
+        r#"<mujoco><asset><skin name="sk" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" prefix="cx"><joint kind="main" damping="0.1"/><geom type="capsule" size=".01" mass="0.1"/><skin group="1"/></composite></worldbody></mujoco>"#,
     ] {
         load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
     }

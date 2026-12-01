@@ -1,0 +1,1 @@
+<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><body><freejoint/><frame><plugin plugin="mujoco.elasticity.cable"><config key="twist" value="1e6"/><config key="bend" value="1e9"/></plugin></frame><geom size=".1"/></body></worldbody></mujoco>

@@ -630,8 +630,13 @@ pub(super) fn parse_maxhullvert(n: i32) -> Result<i32> {
 /// L490) and passes over any other element's (`None`; measured: a composite's,
 /// a flexcomp's, a geom's, a site's and a joint's).
 pub(super) fn unread_child(parent: &str, tag: &[u8]) -> Option<MjcfError> {
+    unread_child_of(parent, parent.rsplit('/').next().unwrap_or(parent), tag)
+}
+
+/// [`unread_child`], its words naming the parent `parent_tag`: the world
+/// body's children are a body's, the element `<worldbody>` (review RA-3).
+pub(super) fn unread_child_of(parent: &str, parent_tag: &str, tag: &[u8]) -> Option<MjcfError> {
     let tag = String::from_utf8_lossy(tag);
-    let parent_tag = parent.rsplit('/').next().unwrap_or(parent);
     match super::schema::takes_child(parent, &tag) {
         Some(true) => Some(MjcfError::unsupported(format!(
             "<{tag}> in <{parent_tag}> (registry D-UNREAD-ELEMENT)"
