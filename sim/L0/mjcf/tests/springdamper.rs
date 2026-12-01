@@ -124,6 +124,20 @@ const LOADS: &[(&str, &str, &[f64], &[f64])] = &[
         &[39.37462792499209],
         &[7.874925584998419],
     ),
+    (
+        "nested_inherit",
+        // a child class's pair, its parent's
+        r#"<mujoco><default><default class="p"><joint springdamper="0.4 0.5" stiffness="3"/><default class="c"><joint damping="7"/></default></default></default><worldbody><geom type="plane" size="5 5 .1"/><body pos="0 0 2"><joint class="c" type="hinge"/><geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.05"/></body></worldbody></mujoco>"#,
+        &[0.11126473981463852],
+        &[0.02225294796292771],
+    ),
+    (
+        "tiny_values",
+        // a time constant and a ratio of 1e-20: each divisor at least mjMINVAL
+        r#"<mujoco><default></default><worldbody><geom type="plane" size="5 5 .1"/><body pos="0 0 2"><joint type="hinge" springdamper="1e-20 1"/><geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.05"/></body><body pos="1 0 2"><joint type="hinge" springdamper="1 1e-20"/><geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.05"/></body></worldbody></mujoco>"#,
+        &[4450589592585.542, 4450589592585.542],
+        &[8901179185171.084, 0.008901179185171084],
+    ),
 ];
 
 /// `(case, document, this crate's words, MuJoCo's)`: MuJoCo's own for the
@@ -164,6 +178,20 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" springdamper="0 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody></mujoco>"#,
         "when defined, springdamper values must be positive in joint",
         "when defined, springdamper values must be positive in joint",
+    ),
+    (
+        "before_a_backwards_range",
+        // checked before the joint's range
+        r#"<mujoco><default></default><worldbody><geom type="plane" size="5 5 .1"/><body pos="0 0 2" ><joint type="hinge" springdamper="-1 1" limited="true" range="1 0"/><geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.05"/></body></worldbody></mujoco>"#,
+        "when defined, springdamper values must be positive in joint",
+        "when defined, springdamper values must be positive in joint",
+    ),
+    (
+        "read_after_limited",
+        // read after `limited`, as MuJoCo's `OneJoint`: its fault named
+        r#"<mujoco><default></default><worldbody><geom type="plane" size="5 5 .1"/><body pos="0 0 2" ><joint type="hinge" springdamper="1" limited="maybe"/><geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.05"/></body></worldbody></mujoco>"#,
+        "invalid keyword \"maybe\" in attribute 'limited'",
+        "invalid keyword: 'maybe'",
     ),
 ];
 

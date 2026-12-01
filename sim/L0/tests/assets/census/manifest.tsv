@@ -4795,3 +4795,7 @@ acac058aa611728c	sim/L0/mjcf/tests/actuator_force_limit.rs:211
 c54b9fa371cf891d	sim/L0/mjcf/tests/actuator_force_limit.rs:218
 d8b1751d9a20db3b	sim/L0/mjcf/tests/actuator_force_limit.rs:204
 dfd6c237ac415cf1	sim/L0/mjcf/tests/actuator_force_limit.rs:197
+0c219fd172a41c7e	sim/L0/mjcf/tests/springdamper.rs:192
+7ca186bc89c63ec3	sim/L0/mjcf/tests/springdamper.rs:185
+9a2aaae0615e9bd2	sim/L0/mjcf/tests/springdamper.rs:137
+9e34a9e57aa75513	sim/L0/mjcf/tests/springdamper.rs:130

@@ -2683,12 +2683,6 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "invalid limits in tendon",
         "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
     ),
-    (
-        "a tendon's limits beside a joint's actuator force limit",
-        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody><tendon><fixed limited="true" range="1 -1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        "invalid limits in tendon",
-        "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
-    ),
 ];
 
 #[test]

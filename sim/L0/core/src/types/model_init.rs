@@ -2444,6 +2444,35 @@ mod joint_layout_tests {
         }
     }
 
+    /// `auto_spring_damper` skips a pair not positive in both, as MuJoCo's
+    /// `AutoSpringDamper` (`user_model.cc:2348-2351`), makes the stiffness and
+    /// damping of the dofs' mean inverse weight and derives the implicit
+    /// parameters again, and floors a zero sum of inverse weights at mjMINVAL.
+    #[test]
+    fn auto_spring_damper_skips_floors_and_derives_again() {
+        use crate::types::validation::MIN_VAL;
+        let mut m = crate::test_fixtures::hinge_chain(1);
+        let bits = |m: &Model| {
+            (
+                m.jnt_stiffness[0].to_bits(),
+                m.jnt_damping[0].to_bits(),
+                m.dof_damping[0].to_bits(),
+                m.implicit_damping[0].to_bits(),
+            )
+        };
+        let before = bits(&m);
+        m.auto_spring_damper(&[[1.0, 0.0]]);
+        assert_eq!(bits(&m), before, "a ratio of 0 is skipped");
+        let inertia = 1.0 / m.dof_invweight0[0];
+        m.auto_spring_damper(&[[0.5, 2.0]]);
+        let damping = (2.0 * inertia / 0.5).to_bits();
+        let stiffness = (inertia / (0.5 * 0.5 * 2.0 * 2.0)).to_bits();
+        assert_eq!(bits(&m), (stiffness, damping, damping, damping));
+        m.dof_invweight0[0] = 0.0;
+        m.auto_spring_damper(&[[1.0, 1.0]]);
+        assert_eq!(m.jnt_stiffness[0].to_bits(), (1.0 / MIN_VAL).to_bits());
+    }
+
     fn set_joint_force(m: &mut Model, limited: bool, range: (f64, f64)) {
         m.jnt_actfrclimited[0] = limited;
         m.jnt_actfrcrange[0] = range;
