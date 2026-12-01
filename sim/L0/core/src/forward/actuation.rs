@@ -1176,7 +1176,8 @@ pub fn actuator_plugin(model: &Model, i: usize) -> Option<usize> {
 /// to `qfrc_actuator`, where gravity is on and a body has gravcomp: the
 /// last pass of [`mj_fwd_actuation`], so past its early return.
 fn gravcomp_to_actuator(model: &Model, data: &mut Data) {
-    if model.ngravcomp == 0 || disabled(model, DISABLE_GRAVITY) || model.gravity.norm() < MIN_VAL {
+    // MuJoCo routes it under any nonzero gravity (`engine_forward.c:548`).
+    if model.ngravcomp == 0 || disabled(model, DISABLE_GRAVITY) || model.gravity.norm() == 0.0 {
         return;
     }
     for jnt in 0..model.njnt {

@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2568
+# agree_floor 2577
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -990,6 +990,7 @@
 35c6148537661de5	agree
 35d0f86b8cd8c281	agree
 35e74b9dc034bf86	agree
+35edcc163cddc9ab	agree
 35efa684785f039e	agree
 35f61021e045835d	both-refuse
 35f68395837baaab	agree
@@ -1057,6 +1058,7 @@
 393a286d88043d0b	agree
 393b9e7e02bda483	agree
 393fedd05ed8ae45	agree
+39513e05515ed037	agree
 39530582ccee2c48	agree
 3953ade2cf5452d1	agree
 3956540f8d553508	agree
@@ -1200,6 +1202,7 @@
 410521b31f1cd299	agree
 41138d35535a797d	both-refuse
 4114a4db80768455	agree
+413bdd0a6ef5f356	agree
 4143ce5c09be9678	agree
 414c748042926dd9	agree
 415c830337c1ca7e	agree
@@ -1571,6 +1574,7 @@
 55a625bc3aa2a1d0	both-refuse
 55b30a4a39d9103d	both-refuse
 55c86d432b36e4de	both-refuse
+55d67531bdbc5245	agree
 55ff5798204d7010	both-refuse
 560ba7043018cbec	e1:s1:qfrc_passive
 560cfecd72ecf7e7	agree
@@ -2001,6 +2005,7 @@
 6d3de651b3f7a571	both-refuse
 6d6e589c0b60e74c	agree
 6d8148b0f0e5d47a	both-refuse
+6d9170d14558a859	agree
 6dab2f507783c394	both-refuse
 6db3146c2bb54c60	both-refuse
 6db9978b9623f326	agree
@@ -3125,6 +3130,7 @@ ac856ff125db870a	agree
 ac946d043670b208	both-refuse
 ac9d0825f2fb3003	agree
 ac9fb901320daf4e	both-refuse
+acac058aa611728c	agree
 acb09740d91d2fa8	both-refuse
 acc4afec3cd242d7	agree
 acd0c369bc624144	both-refuse
@@ -3556,6 +3562,7 @@ c509b21bed158b2e	agree
 c51d4d1c6f045f04	agree
 c54528fe0317c391	both-refuse
 c548953b36ca4fec	agree
+c54b9fa371cf891d	agree
 c54ddd39eb4c8ae6	both-refuse
 c5548f6e8037d9a3	agree
 c55514720214d921	both-refuse
@@ -3933,6 +3940,7 @@ d870d1d35a32712c	both-refuse
 d8710a2541d989ce	agree
 d88e68f3ee4b4672	agree
 d8ac8f7bceab188e	ours-refused	known=eulerseq-letters
+d8b1751d9a20db3b	agree
 d8b69d1745dbf844	both-refuse
 d8b90db6834fd79c	agree
 d922dd77f09865f4	mj-stops	divergence=D-FUSESTATIC-PAIR-GEOM
@@ -4068,6 +4076,7 @@ df920996e01dcf04	agree
 dfb7000fea0d2eb9	both-refuse
 dfbd8ab3086d2254	agree
 dfcab89d4c815bc5	both-refuse
+dfd6c237ac415cf1	agree
 dfde93de54545f73	agree
 dfe93ba07003a181	ours-refused	divergence=D-AUTO-RANGE
 dff5292bdcee9b5b	both-refuse

@@ -1,0 +1,1 @@
+<mujoco><worldbody><body pos="0 0 1" gravcomp="1"><joint name="b" type="ball" actuatorgravcomp="true"/><geom size="0.1" pos="0.3 0.1 0" mass="2"/></body><body pos="1 0 1"><joint name="h" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="h"/></actuator></mujoco>
