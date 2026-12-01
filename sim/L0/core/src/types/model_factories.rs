@@ -515,6 +515,10 @@ impl Model {
 fn recompute(model: &mut Model) {
     model.jnt_group.resize(model.njnt, 0);
     model.jnt_actgravcomp.resize(model.njnt, false);
+    model.jnt_actfrclimited.resize(model.njnt, false);
+    model.jnt_actfrcrange.resize(model.njnt, (0.0, 0.0));
+    model.tendon_actfrclimited.resize(model.ntendon, false);
+    model.tendon_actfrcrange.resize(model.ntendon, (0.0, 0.0));
     model.jnt_margin.resize(model.njnt, 0.0);
     model.jnt_user.resize(model.njnt, Vec::new());
     model.dof_solref.resize(model.nv, DEFAULT_SOLREF);

@@ -1,0 +1,229 @@
+//! A joint's and a tendon's actuator force limit (`actuatorfrclimited`,
+//! `actuatorfrcrange`), as MuJoCo 3.5.0's `mj_fwdActuation` applies it: the
+//! forces of the actuators acting through a limited tendon scaled so their
+//! sum lies in its range, before each actuator's own force range
+//! (`engine_forward.c:508-541`); each limited joint's first dof's
+//! `qfrc_actuator` clipped to its range after the gravity compensation
+//! (`:548-566`). Each force comes from an actuator's affine bias (its gain
+//! 0), so both engines see it at a control of 0; each value is MuJoCo's
+//! `actuator_force` and `qfrc_actuator` after a forward pass on the same
+//! document (measured 2026-12-01). Which pairs are limited, and the faults of
+//! a pair, are `limits.rs`'s.
+
+#![allow(clippy::expect_used, clippy::unreadable_literal)]
+
+use sim_mjcf::load_model;
+
+/// `(case, document, MuJoCo's actuator_force, MuJoCo's qfrc_actuator)`.
+const CASES: &[(&str, &str, &[f64], &[f64])] = &[
+    (
+        "joint_over",
+        // a joint's force over its range: clipped to the upper bound
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="5 0 0" /></actuator></mujoco>"#,
+        &[5.0],
+        &[1.0],
+    ),
+    (
+        "joint_under",
+        // under it: the lower bound
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="-5 0 0" /></actuator></mujoco>"#,
+        &[-5.0],
+        &[-1.0],
+    ),
+    (
+        "joint_inside",
+        // inside it: kept
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0.5 0 0" /></actuator></mujoco>"#,
+        &[0.5],
+        &[0.5],
+    ),
+    (
+        "range_excludes_zero_other_actuator",
+        // a range above 0 on a joint no actuator drives, beside one that does: its bound
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="1 2"/><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><actuator><general joint="j2" gainprm="0" biastype="affine" biasprm="0.3 0 0" /></actuator></mujoco>"#,
+        &[0.3],
+        &[1.0, 0.3],
+    ),
+    (
+        "range_excludes_zero_no_actuator",
+        // the same with no actuator: none, the actuation not run
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="1 2"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody></mujoco>"#,
+        &[],
+        &[0.0],
+    ),
+    (
+        "actuation_disabled",
+        // actuation disabled: none
+        r#"<mujoco><option><flag actuation="disable"/></option><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="5 0 0" /></actuator></mujoco>"#,
+        &[0.0],
+        &[0.0],
+    ),
+    (
+        "gravcomp_clamped",
+        // the gravity compensation routed to the joint, then clipped
+        r#"<mujoco><worldbody><body pos="0 0 1" gravcomp="1"><joint name="j" type="hinge" axis="0 1 0" actuatorgravcomp="true" actuatorfrcrange="-0.5 0.5"/><geom size="0.1" pos="0.3 0 0" mass="2"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0 0 0" /></actuator></mujoco>"#,
+        &[0.0],
+        &[-0.5],
+    ),
+    (
+        "gravcomp_no_actuator_limited",
+        // a limited joint's gravity compensation with no actuator: none
+        r#"<mujoco><worldbody><body pos="0 0 1" gravcomp="1"><joint name="j" type="hinge" axis="0 1 0" actuatorgravcomp="true" actuatorfrcrange="-0.5 0.5"/><geom size="0.1" pos="0.3 0 0" mass="2"/></body></worldbody></mujoco>"#,
+        &[],
+        &[0.0],
+    ),
+    (
+        "tendon_scaled",
+        // a tendon's actuators summing over its range: each scaled by the bound over the sum
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="3 0 0" /><general tendon="t" gainprm="0" biastype="affine" biasprm="1 0 0" /></actuator></mujoco>"#,
+        &[0.75, 0.25],
+        &[1.0, 0.5],
+    ),
+    (
+        "tendon_total_zero",
+        // summing to 0: kept
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="1 0 0" /><general tendon="t" gainprm="0" biastype="affine" biasprm="-1 0 0" /></actuator></mujoco>"#,
+        &[1.0, -1.0],
+        &[0.0, 0.0],
+    ),
+    (
+        "tendon_then_forcerange",
+        // scaled before each actuator's own force range
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="3 0 0" forcerange="-0.5 0.5"/><general tendon="t" gainprm="0" biastype="affine" biasprm="1 0 0" /></actuator></mujoco>"#,
+        &[0.5, 0.25],
+        &[0.75, 0.375],
+    ),
+    (
+        "tendon_inside",
+        // summing inside the range: kept
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="0.3 0 0" /><general tendon="t" gainprm="0" biastype="affine" biasprm="0.2 0 0" /></actuator></mujoco>"#,
+        &[0.3, 0.2],
+        &[0.5, 0.25],
+    ),
+    (
+        "tendon_under",
+        // summing under it: scaled by the lower bound over the sum
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="-3 0 0" /><general tendon="t" gainprm="0" biastype="affine" biasprm="1 0 0" /></actuator></mujoco>"#,
+        &[-1.5, 0.5],
+        &[-1.0, -0.5],
+    ),
+    (
+        "spatial_tendon",
+        // a spatial tendon's actuator
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0"/><geom size="0.1" pos="0 0 -0.3"/><site name="s1" pos="0.1 0 0"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0"/><geom size="0.1"/><site name="s2" pos="0.1 0 -0.2"/></body></body></worldbody><tendon><spatial name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><site site="s1"/><site site="s2"/></spatial></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="4 0 0" /></actuator></mujoco>"#,
+        &[1.0],
+        &[0.0, 0.1],
+    ),
+    (
+        "slide",
+        // a slide joint
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="slide" axis="1 0 0" actuatorfrcrange="-2 2"/><geom size="0.1"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="7 0 0" /></actuator></mujoco>"#,
+        &[7.0],
+        &[2.0],
+    ),
+    (
+        "joint_limit_via_tendon",
+        // a limited joint driven through an unlimited tendon
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" ><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="4 0 0" /></actuator></mujoco>"#,
+        &[4.0],
+        &[1.0, 2.0],
+    ),
+    (
+        "class",
+        // a class's range
+        r#"<mujoco><default><default class="k"><joint actuatorfrcrange="-0.25 0.25"/></default></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" class="k"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="5 0 0" /></actuator></mujoco>"#,
+        &[5.0],
+        &[0.25],
+    ),
+    (
+        "gear",
+        // an actuator's gear: the joint force clipped, not the actuator's
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0.8 0 0" gear="2"/></actuator></mujoco>"#,
+        &[0.8],
+        &[1.0],
+    ),
+    (
+        "two_actuators_one_joint",
+        // two actuators on one joint: their sum clipped
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="0.8 0 0" /><general joint="j" gainprm="0" biastype="affine" biasprm="0.7 0 0" /></actuator></mujoco>"#,
+        &[0.8, 0.7],
+        &[1.0],
+    ),
+    (
+        "site_transmission",
+        // a site transmission's force on a limited joint
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-0.1 0.1"/><joint name="j2" type="hinge" axis="1 0 0"/><geom size="0.1" pos="0 0 -0.3"/><site name="s" pos="0 0 -0.3"/></body></worldbody><actuator><general site="s" gainprm="0" biastype="affine" biasprm="3 0 0" gear="1 0 0 0 0 0"/></actuator></mujoco>"#,
+        &[3.0],
+        &[-0.1, 0.0],
+    ),
+    (
+        "tendon_and_joint_both",
+        // a limited tendon's scaled force and a joint actuator's on a limited joint
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="3 0 0" /><general joint="j" gainprm="0" biastype="affine" biasprm="2 0 0" /></actuator></mujoco>"#,
+        &[1.0, 2.0],
+        &[1.0, 0.5],
+    ),
+    (
+        "two_tendons",
+        // two limited tendons, each scaled by its own range
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/><body pos="0 0 -0.5"><joint name="j2" type="hinge" axis="0 1 0" /><geom size="0.1" pos="0 0 -0.3"/></body></body></worldbody><tendon><fixed name="t" actuatorfrclimited="true" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/><joint joint="j2" coef="0.5"/></fixed><fixed name="u" actuatorfrclimited="true" actuatorfrcrange="-2 2"><joint joint="j2" coef="1"/></fixed></tendon><actuator><general tendon="t" gainprm="0" biastype="affine" biasprm="3 0 0" /><general tendon="u" gainprm="0" biastype="affine" biasprm="3 0 0" /></actuator></mujoco>"#,
+        &[1.0, 2.0],
+        &[1.0, 2.5],
+    ),
+    (
+        "autolimits_false_limited_true",
+        // limited written true under autolimits="false"
+        r#"<mujoco><compiler autolimits="false"/><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrclimited="true" actuatorfrcrange="-1 1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="5 0 0" /></actuator></mujoco>"#,
+        &[5.0],
+        &[1.0],
+    ),
+    (
+        "implicitfast",
+        // under implicitfast
+        r#"<mujoco><option integrator="implicitfast"/><worldbody><body pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" actuatorfrcrange="-1 1" damping="0.1"/><geom size="0.1" pos="0 0 -0.3"/></body></worldbody><actuator><general joint="j" gainprm="0" biastype="affine" biasprm="5 0 0" /></actuator></mujoco>"#,
+        &[5.0],
+        &[1.0],
+    ),
+];
+
+/// Within 1e-12 of MuJoCo's, relative above 1; false for a `NaN`.
+fn close(got: &[f64], want: &[f64]) -> bool {
+    got.len() == want.len()
+        && got
+            .iter()
+            .zip(want)
+            .all(|(g, w)| (g - w).abs() <= 1e-12 * w.abs().max(1.0))
+}
+
+#[test]
+fn each_actuator_force_is_mujocos() {
+    let mut differ = Vec::new();
+    for &(case, xml, force, qfrc) in CASES {
+        let model = load_model(xml).expect(case);
+        let mut data = model.make_data();
+        data.forward(&model).expect(case);
+        let got_force = data.actuator_force.clone();
+        let got_qfrc: Vec<f64> = data.qfrc_actuator.iter().copied().collect();
+        if !close(&got_force, force) || !close(&got_qfrc, qfrc) {
+            differ.push(format!(
+                "{case}: actuator_force {got_force:?} (MuJoCo {force:?}), qfrc_actuator {got_qfrc:?} (MuJoCo {qfrc:?})"
+            ));
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// A limited joint beside a muscle's length range MuJoCo cannot compute: the
+/// length range is named, as MuJoCo names it (the limit is not a refusal).
+#[test]
+fn a_limited_joint_beside_a_length_range_mujoco_cannot_compute_names_the_range() {
+    let xml = r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody><actuator><muscle joint="j"/></actuator></mujoco>"#;
+    let error = load_model(xml)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(
+        error.starts_with("Lengthrange computation did not converge in actuator 0:"),
+        "{error}"
+    );
+}

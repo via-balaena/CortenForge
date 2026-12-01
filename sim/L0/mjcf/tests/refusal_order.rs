@@ -221,8 +221,7 @@
 //! which main refused while parsing), each named as MuJoCo names it
 //! (measured 2026-11-26). RL-12a2's refusals of what MuJoCo does and
 //! sim-core cannot (`<flag nativeccd="disable">`, `D-NATIVECCD`; a written
-//! `<statistic meaninertia>`, `D-STATISTIC-MEANINERTIA`; a joint's, then a
-//! tendon's, actuator force limit, `D-ACTUATORFRCRANGE`) run after the
+//! `<statistic meaninertia>`, `D-STATISTIC-MEANINERTIA`) run after the
 //! keyframes, after `D-AUTO-RANGE`'s, as this crate's other refusals of what
 //! MuJoCo loads do: beside a tendon's limits MuJoCo refuses, the tendon's
 //! is named (`TWO_FAULTS`); a length range MuJoCo
@@ -3440,8 +3439,8 @@ fn a_flexcomp_fault_beside_another_is_named_as_ledgered() {
 }
 
 /// Two faults, one a refusal of what MuJoCo 3.5.0 loads and sim-core cannot
-/// do (RL-12a2: `D-NATIVECCD`, `D-STATISTIC-MEANINERTIA`,
-/// `D-ACTUATORFRCRANGE`), the other a length range MuJoCo cannot compute,
+/// do (RL-12a2: `D-NATIVECCD`, `D-STATISTIC-MEANINERTIA`), the other a
+/// length range MuJoCo cannot compute,
 /// which this crate computes after it on a model it takes: MuJoCo names the
 /// length range, this crate its refusal (ledger L353). `(what, document,
 /// MuJoCo's reason, this crate's error)`, measured 2026-11-30.
@@ -3457,12 +3456,6 @@ const LIMITATION_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><statistic meaninertia="2"/><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><muscle joint="j"/></actuator></mujoco>"#,
         "Lengthrange computation did not converge in actuator 0:",
         "not supported by sim-mjcf (valid in MuJoCo 3.5.0): a written <statistic meaninertia>: sim-core computes its own (registry D-STATISTIC-MEANINERTIA)",
-    ),
-    (
-        "a joint's actuator force limit beside a muscle's length range MuJoCo cannot compute",
-        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" actuatorfrcrange="-1 1"/><geom size="0.1"/></body></worldbody><actuator><muscle joint="j"/></actuator></mujoco>"#,
-        "Lengthrange computation did not converge in actuator 0:",
-        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): a joint's actuator force limit (actuatorfrclimited, actuatorfrcrange; registry D-ACTUATORFRCRANGE) (joint 'j' in body #1)",
     ),
 ];
 

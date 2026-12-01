@@ -781,8 +781,6 @@ pub struct MjcfJointDefaults {
     pub actuatorgravcomp: Option<bool>,
     /// Whether the actuator force on the joint is limited; `None` as `Auto`
     /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
-    /// sim-core has no actuator force limit: a joint it limits is refused
-    /// (registry `D-ACTUATORFRCRANGE`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub actuatorfrclimited: Option<TfAuto>,
     /// The actuator force range [lower, upper].
@@ -1640,8 +1638,6 @@ pub struct MjcfJoint {
     pub actuatorgravcomp: Option<bool>,
     /// Whether the actuator force on the joint is limited; `None` as `Auto`
     /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
-    /// sim-core has no actuator force limit: a joint it limits is refused
-    /// (registry `D-ACTUATORFRCRANGE`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub actuatorfrclimited: Option<TfAuto>,
     /// The actuator force range [lower, upper].
@@ -3591,8 +3587,7 @@ pub struct MjcfTendon {
     pub limited: Option<TfAuto>,
     /// Whether the actuator force on the tendon is limited; `None` as
     /// `False`, MuJoCo 3.5.0's tendon default (`mjs_defaultTendon` sets
-    /// none). sim-core has no actuator force limit: a tendon it limits is
-    /// refused (registry `D-ACTUATORFRCRANGE`).
+    /// none).
     #[cfg_attr(feature = "serde", serde(default))]
     pub actuatorfrclimited: Option<TfAuto>,
     /// The actuator force range [lower, upper].

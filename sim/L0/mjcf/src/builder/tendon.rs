@@ -40,6 +40,8 @@ impl ModelBuilder {
                 self.compiler.autolimits,
             );
             self.tendon_actfrc_limited.push(force.limited);
+            self.tendon_actfrc_range
+                .push(tendon.actuatorfrcrange.unwrap_or((0.0, 0.0)));
             self.tendon_actfrc_fault.push(force.fault);
             self.tendon_stiffness.push(tendon.stiffness.unwrap_or(0.0));
             self.tendon_damping.push(tendon.damping.unwrap_or(0.0));

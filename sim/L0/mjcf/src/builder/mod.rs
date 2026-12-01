@@ -486,7 +486,6 @@ fn model_from_mjcf_unwrapped(
     builder.check_moving_body_mass()?;
     builder.check_free_joints_on_top_level()?;
     let automatic = builder.automatic_range_fault();
-    let force_limit = builder.actuator_force_limit_fault();
     let flex_equality = builder.flex_equality_fault.take();
     // Of the flexcomps refused after the keyframes, the first in document
     // order (flex order), whichever stage found it; the type refused when made
@@ -552,8 +551,7 @@ fn model_from_mjcf_unwrapped(
     // an automatic range that does not increase (`D-AUTO-RANGE`, which
     // MuJoCo leaves unlimited), what sim-core cannot do that MuJoCo does:
     // `<flag nativeccd="disable">` (`D-NATIVECCD`), a written `<statistic
-    // meaninertia>` (`D-STATISTIC-MEANINERTIA`), a joint's, then a tendon's,
-    // actuator force limit (`D-ACTUATORFRCRANGE`); an `<inertial>`'s negative
+    // meaninertia>` (`D-STATISTIC-MEANINERTIA`); an `<inertial>`'s negative
     // mass or moment
     // (`D-INERTIAL-NEGATIVE`, which MuJoCo raises to its bounds), the first
     // body-level flexcomp in document order of a form sim-core does not take
@@ -588,9 +586,6 @@ fn model_from_mjcf_unwrapped(
             "a written <statistic meaninertia>: sim-core computes its own (registry \
              D-STATISTIC-MEANINERTIA)",
         ));
-    }
-    if let Some(error) = force_limit {
-        return Err(error);
     }
     if let Some(error) = negative_inertial {
         return Err(error);
@@ -828,10 +823,11 @@ pub struct ModelBuilder {
     /// Each joint's first `limited`/`range` fault, which `check_body_joints`
     /// refuses.
     pub(crate) jnt_limit_fault: Vec<Option<limits::LimitFault>>,
-    /// Whether MuJoCo limits each joint's actuator force, which sim-core
-    /// cannot (`D-ACTUATORFRCRANGE`), and its first fault, which
+    /// Whether MuJoCo limits each joint's actuator force, its range as
+    /// written (`0 0` when unwritten), and its first fault, which
     /// `check_body_joints` refuses.
     pub(crate) jnt_actfrc_limited: Vec<bool>,
+    pub(crate) jnt_actfrc_range: Vec<(f64, f64)>,
     pub(crate) jnt_actfrc_fault: Vec<Option<limits::LimitFault>>,
     /// Each joint's range as MuJoCo compiles it: `0 0` when unwritten, and in
     /// radians only for a limited hinge or ball in degrees
@@ -1053,10 +1049,11 @@ pub struct ModelBuilder {
     /// Each tendon's first `limited`/`range` fault, which `check_tendons`
     /// refuses.
     pub(crate) tendon_limit_fault: Vec<Option<limits::LimitFault>>,
-    /// Whether MuJoCo limits each tendon's actuator force, which sim-core
-    /// cannot (`D-ACTUATORFRCRANGE`), and its first fault, which
+    /// Whether MuJoCo limits each tendon's actuator force, its range as
+    /// written (`0 0` when unwritten), and its first fault, which
     /// `check_tendons` refuses.
     pub(crate) tendon_actfrc_limited: Vec<bool>,
+    pub(crate) tendon_actfrc_range: Vec<(f64, f64)>,
     pub(crate) tendon_actfrc_fault: Vec<Option<limits::LimitFault>>,
     pub(crate) tendon_stiffness: Vec<f64>,
     pub(crate) tendon_damping: Vec<f64>,

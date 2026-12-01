@@ -108,6 +108,8 @@ impl ModelBuilder {
             self.compiler.autolimits,
         );
         self.jnt_actfrc_limited.push(force.limited);
+        self.jnt_actfrc_range
+            .push(joint.actuatorfrcrange.unwrap_or((0.0, 0.0)));
         self.jnt_actfrc_fault.push(force.fault);
 
         // A hinge's and a ball's range are angles: converted from degrees

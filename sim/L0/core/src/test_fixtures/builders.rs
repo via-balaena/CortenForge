@@ -822,6 +822,10 @@ pub fn finalize(model: &mut Model) {
     model.actuator_user.resize(model.nu, Vec::new());
     model.actuator_plugin.resize(model.nu, None);
     model.site_user.resize(model.nsite, Vec::new());
+    model.jnt_actfrclimited.resize(model.njnt, false);
+    model.jnt_actfrcrange.resize(model.njnt, (0.0, 0.0));
+    model.tendon_actfrclimited.resize(model.ntendon, false);
+    model.tendon_actfrcrange.resize(model.ntendon, (0.0, 0.0));
     if model.check_joint_layout().is_ok() {
         if let Err(e) = model.recompute_derived() {
             panic!("finalize: {e}");

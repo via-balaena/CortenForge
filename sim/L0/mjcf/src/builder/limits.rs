@@ -4,9 +4,8 @@
 //! joint's checks `:2895-2924`, the tendon's `:6412-6421`, the actuator's
 //! `:6868-6894`), and a joint's and a tendon's actuator force
 //! (`actuatorfrclimited`, `actuatorfrcrange`: the joint's `:2926-2943`, the
-//! tendon's `:6423-6436`), which sim-core cannot limit: where it would, the
-//! model is refused after the keyframes (`D-ACTUATORFRCRANGE`,
-//! `ModelBuilder::actuator_force_limit_fault`).
+//! tendon's `:6423-6436`), which the model keeps (`jnt_actfrclimited`,
+//! `tendon_actfrclimited`) and sim-core's actuation applies.
 //!
 //! [`resolve`] decides whether a pair limits and finds its first fault; the
 //! builder records the fault and names it later (book L21, ledger L363): a
@@ -321,26 +320,6 @@ impl super::ModelBuilder {
                     LimitFault::AutomaticNotIncreasing.error(pair).at(at)
                 })
             })
-    }
-
-    /// The first actuator force limit MuJoCo makes and sim-core cannot keep
-    /// (`D-ACTUATORFRCRANGE`): a joint's, in the order they were built, then
-    /// a tendon's, located as the element.
-    pub fn actuator_force_limit_fault(&self) -> Option<MjcfError> {
-        let (feature, at) = if let Some(j) = self.jnt_actfrc_limited.iter().position(|&l| l) {
-            ("a joint's", self.joint_in_body(j))
-        } else {
-            let t = self.tendon_actfrc_limited.iter().position(|&l| l)?;
-            let at = Location::nth(ElementKind::Tendon, self.tendon_name[t].as_deref(), t);
-            ("a tendon's", at)
-        };
-        Some(
-            MjcfError::unsupported(format!(
-                "{feature} actuator force limit (actuatorfrclimited, actuatorfrcrange; registry \
-                 D-ACTUATORFRCRANGE)"
-            ))
-            .at(at),
-        )
     }
 
     /// Joint `j`, located within its body.

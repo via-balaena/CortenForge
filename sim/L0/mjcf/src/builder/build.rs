@@ -179,6 +179,8 @@ impl ModelBuilder {
             jnt_name: self.jnt_name,
             jnt_group: self.jnt_group,
             jnt_actgravcomp: self.jnt_actgravcomp,
+            jnt_actfrclimited: self.jnt_actfrc_limited,
+            jnt_actfrcrange: self.jnt_actfrc_range,
             jnt_margin: self.jnt_margin,
 
             dof_body: self.dof_body,
@@ -402,6 +404,8 @@ impl ModelBuilder {
             tendon_type: self.tendon_type,
             tendon_range: self.tendon_range,
             tendon_limited: self.tendon_limited,
+            tendon_actfrclimited: self.tendon_actfrc_limited,
+            tendon_actfrcrange: self.tendon_actfrc_range,
             tendon_stiffness: self.tendon_stiffness,
             tendon_damping: self.tendon_damping,
             tendon_armature: self.tendon_armature,

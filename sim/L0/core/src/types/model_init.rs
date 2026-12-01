@@ -199,6 +199,8 @@ impl Model {
             jnt_name: vec![],
             jnt_group: vec![],
             jnt_actgravcomp: vec![],
+            jnt_actfrclimited: vec![],
+            jnt_actfrcrange: vec![],
             jnt_margin: vec![],
 
             // DOFs (empty)
@@ -409,6 +411,8 @@ impl Model {
             nwrap: 0,
             tendon_range: vec![],
             tendon_limited: vec![],
+            tendon_actfrclimited: vec![],
+            tendon_actfrcrange: vec![],
             tendon_stiffness: vec![],
             tendon_damping: vec![],
             tendon_armature: vec![],
@@ -603,6 +607,8 @@ impl Model {
     ///   activation range when limited: `lower < upper` (MuJoCo 3.5.0
     ///   `user_objects.cc:2909`, `:6419`, `:6889`);
     /// - a limited ball joint: `lower == 0` (`:2912`);
+    /// - a joint's limited actuator force range: `lower < upper` (`:2941`);
+    ///   a tendon's: `lower < upper`, holding 0 (`:6431-6435`);
     /// - an actuator's ctrl and force range: `lower < upper` (`:6883-6888`).
     ///   They have no `limited` flag here; an unlimited one is stored as
     ///   `(-inf, inf)`, so these two may have infinite bounds.
@@ -629,6 +635,27 @@ impl Model {
             if limited && !valid {
                 return Err(RangeError {
                     field: "jnt_range",
+                    index,
+                });
+            }
+        }
+        let joint_forces = self.jnt_actfrclimited.iter().zip(&self.jnt_actfrcrange);
+        for (index, (&limited, &range)) in joint_forces.enumerate() {
+            if limited && !finite_and_increasing(range) {
+                return Err(RangeError {
+                    field: "jnt_actfrcrange",
+                    index,
+                });
+            }
+        }
+        let tendon_forces = self
+            .tendon_actfrclimited
+            .iter()
+            .zip(&self.tendon_actfrcrange);
+        for (index, (&limited, &(lo, hi))) in tendon_forces.enumerate() {
+            if limited && !(finite_and_increasing((lo, hi)) && lo <= 0.0 && hi >= 0.0) {
+                return Err(RangeError {
+                    field: "tendon_actfrcrange",
                     index,
                 });
             }
@@ -2325,6 +2352,77 @@ mod joint_layout_tests {
             set_joint(&mut m, true, range);
             assert_eq!(m.check_ranges(), want, "ball {case}");
         }
+    }
+
+    #[test]
+    fn check_ranges_refuses_each_invalid_actuator_force_range() {
+        type Edit = fn(&mut Model);
+        let refused = |field| Err(RangeError { field, index: 0 });
+        let chain: [(&str, Edit, Result<(), RangeError>); 10] = [
+            ("joint", |m| set_joint_force(m, true, (-1.0, 1.0)), Ok(())),
+            // A joint's need not hold 0 (MuJoCo 3.5.0 loads it).
+            (
+                "joint above 0",
+                |m| set_joint_force(m, true, (0.5, 1.0)),
+                Ok(()),
+            ),
+            (
+                "joint backwards",
+                |m| set_joint_force(m, true, (1.0, -1.0)),
+                refused("jnt_actfrcrange"),
+            ),
+            (
+                "joint infinite",
+                |m| set_joint_force(m, true, (0.0, f64::INFINITY)),
+                refused("jnt_actfrcrange"),
+            ),
+            (
+                "joint unlimited backwards",
+                |m| set_joint_force(m, false, (1.0, -1.0)),
+                Ok(()),
+            ),
+            (
+                "tendon to 0",
+                |m| add_tendon_force(m, true, (-1.0, 0.0)),
+                Ok(()),
+            ),
+            (
+                "tendon above 0",
+                |m| add_tendon_force(m, true, (0.5, 1.0)),
+                refused("tendon_actfrcrange"),
+            ),
+            (
+                "tendon below 0",
+                |m| add_tendon_force(m, true, (-1.0, -0.5)),
+                refused("tendon_actfrcrange"),
+            ),
+            (
+                "tendon backwards",
+                |m| add_tendon_force(m, true, (1.0, -1.0)),
+                refused("tendon_actfrcrange"),
+            ),
+            (
+                "tendon unlimited above 0",
+                |m| add_tendon_force(m, false, (0.5, 1.0)),
+                Ok(()),
+            ),
+        ];
+        for (case, edit, want) in chain {
+            let mut m = crate::test_fixtures::hinge_chain(1);
+            edit(&mut m);
+            assert_eq!(m.check_ranges(), want, "{case}");
+        }
+    }
+
+    fn set_joint_force(m: &mut Model, limited: bool, range: (f64, f64)) {
+        m.jnt_actfrclimited[0] = limited;
+        m.jnt_actfrcrange[0] = range;
+    }
+
+    /// Only `check_ranges` reads these two arrays here; the model has no tendon.
+    fn add_tendon_force(m: &mut Model, limited: bool, range: (f64, f64)) {
+        m.tendon_actfrclimited.push(limited);
+        m.tendon_actfrcrange.push(range);
     }
 
     fn set_joint(m: &mut Model, limited: bool, range: (f64, f64)) {
