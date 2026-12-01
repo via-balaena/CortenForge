@@ -241,6 +241,21 @@ fn limit_attrs(limit: &UrdfJointLimit, autolimits: bool) -> String {
     format!(r#"{limited} range="{lower} {upper}""#)
 }
 
+/// A `<limit effort>` as the joint's actuator force range, plus and minus
+/// its magnitude where above 0, as MuJoCo 3.5.0's importer reads it
+/// (`xml_urdf.cc:510-516`) on the joint it makes first (a planar joint's
+/// `_TX`). Its `actuatorfrclimited` is left to the compiler, which limits
+/// it under `autolimits` (a free or a ball joint never) and refuses it
+/// without, as MuJoCo's does. Written with `{:?}`, which reads back exact.
+fn effort_attrs(limit: &UrdfJointLimit) -> String {
+    let effort = limit.effort.abs();
+    if effort > 0.0 {
+        format!(r#" actuatorfrcrange="{:?} {effort:?}""#, -effort)
+    } else {
+        String::new()
+    }
+}
+
 /// A `<dynamics>`'s damping and friction as MJCF attributes, each where
 /// positive.
 fn dynamics_attrs(joint: &UrdfJoint) -> String {
@@ -871,6 +886,9 @@ impl<'a> Converter<'a> {
         {
             attrs.push_str(&limit_attrs(limit, autolimits));
         }
+        if let Some(limit) = &joint.limit {
+            attrs.push_str(&effort_attrs(limit));
+        }
         attrs.push_str(&dynamics_attrs(joint));
 
         self.write_line(&format!("<joint {attrs}/>"));
@@ -891,7 +909,8 @@ impl<'a> Converter<'a> {
     /// Write a planar joint as MuJoCo 3.5.0's URDF importer builds it
     /// (`xml_urdf.cc`): slides `_TX` and `_TY` along the first two columns of
     /// the rotation taking z to the joint's axis, then a hinge `_RZ` about the
-    /// axis. The `<limit>` limits `_TX` alone; the `<dynamics>` goes on all
+    /// axis. The `<limit>` limits `_TX` alone, its effort too; the
+    /// `<dynamics>` goes on all
     /// three.
     fn convert_planar_joint(&mut self, joint: &UrdfJoint) -> Result<()> {
         let (tx, ty) = planar_axes(&joint.axis);
@@ -900,7 +919,7 @@ impl<'a> Converter<'a> {
         let limit = joint
             .limit
             .as_ref()
-            .map(|l| limit_attrs(l, autolimits))
+            .map(|l| limit_attrs(l, autolimits) + &effort_attrs(l))
             .unwrap_or_default();
         let dynamics = dynamics_attrs(joint);
         let name = escape(&joint.name);
@@ -1474,12 +1493,14 @@ mod tests {
         .expect("conversion should succeed");
 
         assert!(mjcf.contains(r#"name="c" type="hinge""#));
-        // No range at all: an automatic one, written without `limited`,
-        // would be limited, clamping free rotation.
+        // No position range at all: an automatic one, written without
+        // `limited`, would be limited, clamping free rotation. (Its effort is
+        // the actuator force range, as MuJoCo's importer makes it.)
         assert!(
-            !mjcf.contains("range=") && !mjcf.contains("limited="),
+            !mjcf.contains(" range=") && !mjcf.contains(" limited="),
             "continuous joints are unbounded; a range would clamp free rotation: {mjcf}"
         );
+        assert!(mjcf.contains(r#" actuatorfrcrange="-10.0 10.0""#), "{mjcf}");
     }
 
     /// Damping and friction are emitted only when positive — the zero default
@@ -1966,24 +1987,131 @@ mod tests {
         }
     }
 
-    /// A `<limit effort>` is parsed and not mapped: MuJoCo 3.5.0's importer
-    /// makes it the joint's actuator force range, ±|effort| where above 0
-    /// (measured: effort 5 gives `jnt_actfrcrange` (-5, 5)), which this
-    /// crate's model does not have (`D-URDF-EFFORT`).
+    /// A joint's actuator force limits, `(limited, range)` each.
+    type Forces = &'static [(bool, (f64, f64))];
+
+    /// `an_effort_is_the_joints_actuator_force_range`'s cases: `(case, URDF,
+    /// MuJoCo's joints' limits, or `None` where it refuses)`.
+    fn effort_cases() -> [(&'static str, String, Option<Forces>); 14] {
+        let robot = |kind: &str, limit: &str, head: &str| {
+            format!(
+                r#"<robot name="r">{head}<link name="base"/>{}<joint name="j" type="{kind}"><parent link="base"/><child link="a"/><origin xyz="0 0 0.5"/><axis xyz="0 1 0"/>{limit}</joint></robot>"#,
+                massive_link("a", "")
+            )
+        };
+        let range = |effort: &str| {
+            format!(r#"<limit lower="-1" upper="1" effort="{effort}" velocity="1"/>"#)
+        };
+        let noauto = r#"<mujoco><compiler autolimits="false"/></mujoco>"#;
+        [
+            (
+                "revolute",
+                robot("revolute", &range("5"), ""),
+                Some(&[(true, (-5.0, 5.0))]),
+            ),
+            (
+                "negative",
+                robot("revolute", &range("-5"), ""),
+                Some(&[(true, (-5.0, 5.0))]),
+            ),
+            (
+                "zero",
+                robot("revolute", &range("0"), ""),
+                Some(&[(false, (0.0, 0.0))]),
+            ),
+            (
+                "an effort alone",
+                robot("revolute", r#"<limit effort="2.5"/>"#, ""),
+                Some(&[(true, (-2.5, 2.5))]),
+            ),
+            (
+                "continuous",
+                robot("continuous", r#"<limit effort="3" velocity="1"/>"#, ""),
+                Some(&[(true, (-3.0, 3.0))]),
+            ),
+            (
+                "prismatic",
+                robot("prismatic", &range("7"), ""),
+                Some(&[(true, (-7.0, 7.0))]),
+            ),
+            (
+                "planar",
+                robot("planar", &range("4"), ""),
+                Some(&[
+                    (true, (-4.0, 4.0)),
+                    (false, (0.0, 0.0)),
+                    (false, (0.0, 0.0)),
+                ]),
+            ),
+            (
+                "floating",
+                robot("floating", r#"<limit effort="6"/>"#, ""),
+                Some(&[(false, (-6.0, 6.0))]),
+            ),
+            (
+                "spherical",
+                robot("spherical", r#"<limit effort="6"/>"#, ""),
+                Some(&[(false, (-6.0, 6.0))]),
+            ),
+            (
+                "fixed",
+                robot("fixed", r#"<limit effort="6"/>"#, ""),
+                Some(&[]),
+            ),
+            (
+                "tiny",
+                robot("revolute", &range("1e-300"), ""),
+                Some(&[(true, (-1e-300, 1e-300))]),
+            ),
+            (
+                "autolimits false, an effort alone",
+                robot("revolute", r#"<limit effort="2"/>"#, noauto),
+                None,
+            ),
+            (
+                "autolimits false, planar",
+                robot("planar", r#"<limit effort="4"/>"#, noauto),
+                None,
+            ),
+            (
+                "autolimits false, floating",
+                robot("floating", r#"<limit effort="6"/>"#, noauto),
+                Some(&[(false, (-6.0, 6.0))]),
+            ),
+        ]
+    }
+
+    /// A `<limit effort>` is the joint's actuator force range, ±|effort|
+    /// where above 0, on the joint MuJoCo 3.5.0's importer makes first (a
+    /// planar joint's `_TX`), its limit left to the compiler: a free or a
+    /// ball joint keeps it unlimited, and under `autolimits="false"` a
+    /// hinge's or a slide's is refused, as MuJoCo refuses it. Each expectation
+    /// is MuJoCo's for the same joint (measured 2026-12-01).
     #[test]
-    fn an_effort_is_parsed_and_not_mapped() {
-        let urdf = format!(
-            r#"<robot name="r"><link name="base"/>{}<joint name="j" type="revolute"><parent link="base"/><child link="a"/><axis xyz="0 0 1"/><limit lower="-1" upper="1" effort="5" velocity="1"/></joint></robot>"#,
-            massive_link("a", "")
-        );
-        let robot = crate::parser::parse_urdf_str(&urdf).expect("parses");
-        let limit = robot.joints[0].limit.as_ref().expect("a limit");
-        assert_eq!(limit.effort.to_bits(), 5.0_f64.to_bits());
-        let mjcf = urdf_to_mjcf(&urdf).expect("converts");
-        assert!(
-            !mjcf.contains("actuatorfrc") && !mjcf.contains("5\""),
-            "{mjcf}"
-        );
+    fn an_effort_is_the_joints_actuator_force_range() {
+        let bits = |l: bool, (a, b): (f64, f64)| (l, a.to_bits(), b.to_bits());
+        for (case, urdf, want) in effort_cases() {
+            let loaded = crate::load_urdf_model(&urdf);
+            assert_eq!(loaded.is_ok(), want.is_some(), "{case}: {loaded:?}");
+            match (loaded, want) {
+                (Ok(model), Some(want)) => {
+                    let got: Vec<_> = model
+                        .jnt_actfrclimited
+                        .iter()
+                        .zip(&model.jnt_actfrcrange)
+                        .map(|(&l, &r)| bits(l, r))
+                        .collect();
+                    let want: Vec<_> = want.iter().map(|&(l, r)| bits(l, r)).collect();
+                    assert_eq!(got, want, "{case}");
+                }
+                (Err(e), _) => assert!(
+                    e.to_string()
+                        .contains("joint has `range` but not `limited`"),
+                    "{case}: {e}"
+                ),
+                (Ok(_), None) => {}
+            }
+        }
     }
 
     /// A geom of a mesh file's second scale, met again, names that scale's
