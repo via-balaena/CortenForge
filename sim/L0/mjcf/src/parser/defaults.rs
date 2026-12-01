@@ -15,7 +15,7 @@ use crate::types::{
     MjcfSensorDefaults, MjcfSiteDefaults, MjcfTendonDefaults,
 };
 
-use super::attrs::{Attrs, parse_maxhullvert, skip_element};
+use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
 
 /// Parse default element and its nested defaults (`empty`: it closed itself,
 /// so it has none; the class is still defined, as MuJoCo 3.5.0 adds a class
@@ -26,7 +26,9 @@ pub(super) fn parse_default<R: BufRead>(
     parent_class: Option<String>,
     empty: bool,
 ) -> Result<Vec<MjcfDefault>> {
-    let class = Attrs::new(start)?.string("class").unwrap_or_default();
+    let class = Attrs::read(start, "mujoco/default", |a| {
+        Ok(a.string("class").unwrap_or_default())
+    })?;
     let mut default = MjcfDefault {
         class: class.clone(),
         parent_class,
@@ -106,218 +108,244 @@ fn read_class_element(default: &mut MjcfDefault, e: &BytesStart) -> Result<()> {
         b"equality" => {
             default.equality = Some(parse_equality_defaults(e)?);
         }
-        _ => {}
+        // How a camera, a light or a material looks, which this crate does
+        // not draw: accepted with no effect (book L47).
+        b"camera" | b"light" | b"material" => {}
+        other => {
+            if let Some(error) = unread_child("mujoco/default", other) {
+                return Err(error);
+            }
+        }
     }
     Ok(())
 }
 
 /// Parse joint defaults.
 pub(super) fn parse_joint_defaults(e: &BytesStart) -> Result<MjcfJointDefaults> {
-    let a = Attrs::new(e)?;
-    super::body::refuse_joint_align(&a)?;
-    let mut defaults = MjcfJointDefaults::default();
+    Attrs::read(e, "mujoco/default/joint", |a| {
+        let mut defaults = MjcfJointDefaults::default();
 
-    defaults.joint_type = a.keyword("type", MjcfJointType::from_str)?;
-    defaults.pos = a.vec3("pos")?;
-    defaults.limited = a.tf_auto("limited")?;
-    defaults.axis = a.vec3("axis")?;
-    defaults.ref_pos = a.real("ref")?;
-    defaults.spring_ref = a.real("springref")?;
-    defaults.damping = a.real("damping")?;
-    defaults.stiffness = a.real("stiffness")?;
-    defaults.armature = a.real("armature")?;
-    defaults.frictionloss = a.real("frictionloss")?;
-    defaults.group = a.int("group")?;
-    if let Some(pair) = a.array::<2>("range")? {
-        defaults.range = Some(pair.into());
-    }
-    defaults.solref_limit = a.prefix("solreflimit")?;
-    defaults.solimp_limit = a.prefix("solimplimit")?;
-    defaults.solreffriction = a.prefix("solreffriction")?;
-    defaults.solimpfriction = a.prefix("solimpfriction")?;
-    defaults.actuatorgravcomp = a.boolean("actuatorgravcomp")?;
-    defaults.margin = a.real("margin")?;
-    defaults.user = a.vector("user")?;
+        defaults.joint_type = a.keyword("type", MjcfJointType::from_str)?;
+        defaults.pos = a.vec3("pos")?;
+        defaults.limited = a.tf_auto("limited")?;
+        defaults.actuatorfrclimited = a.tf_auto("actuatorfrclimited")?;
+        defaults.axis = a.vec3("axis")?;
+        defaults.ref_pos = a.real("ref")?;
+        defaults.spring_ref = a.real("springref")?;
+        defaults.damping = a.real("damping")?;
+        defaults.stiffness = a.real("stiffness")?;
+        defaults.armature = a.real("armature")?;
+        defaults.frictionloss = a.real("frictionloss")?;
+        defaults.group = a.int("group")?;
+        if let Some(pair) = a.array::<2>("range")? {
+            defaults.range = Some(pair.into());
+        }
+        if let Some(pair) = a.array::<2>("actuatorfrcrange")? {
+            defaults.actuatorfrcrange = Some(pair.into());
+        }
+        defaults.solref_limit = a.prefix("solreflimit")?;
+        defaults.solimp_limit = a.prefix("solimplimit")?;
+        defaults.solreffriction = a.prefix("solreffriction")?;
+        defaults.solimpfriction = a.prefix("solimpfriction")?;
+        defaults.actuatorgravcomp = a.boolean("actuatorgravcomp")?;
+        defaults.margin = a.real("margin")?;
+        defaults.user = a.vector("user")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// Parse geom defaults.
 pub(super) fn parse_geom_defaults(e: &BytesStart) -> Result<MjcfGeomDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfGeomDefaults::default();
+    Attrs::read(e, "mujoco/default/geom", |a| {
+        let mut defaults = MjcfGeomDefaults::default();
 
-    defaults.geom_type = a.keyword("type", MjcfGeomType::from_str)?;
-    defaults.friction = a.prefix("friction")?;
-    defaults.density = a.real("density")?;
-    defaults.mass = a.real("mass")?;
+        defaults.geom_type = a.keyword("type", MjcfGeomType::from_str)?;
+        defaults.friction = a.prefix("friction")?;
+        defaults.density = a.real("density")?;
+        defaults.mass = a.real("mass")?;
 
-    defaults.rgba = a.vec4("rgba")?;
-    defaults.contype = a.int("contype")?;
-    defaults.conaffinity = a.int("conaffinity")?;
-    defaults.condim = a.int("condim")?;
-    defaults.priority = a.int("priority")?;
-    defaults.solmix = a.real("solmix")?;
-    defaults.margin = a.real("margin")?;
-    defaults.gap = a.real("gap")?;
-    defaults.solref = a.prefix("solref")?;
-    defaults.solimp = a.prefix("solimp")?;
-    defaults.group = a.int("group")?;
-    defaults.pos = a.vec3("pos")?;
-    defaults.quat = a.quat("quat")?;
-    a.one_orientation()?;
-    defaults.euler = a.vec3("euler")?;
-    defaults.axisangle = a.vec4("axisangle")?;
-    defaults.xyaxes = a.array("xyaxes")?;
-    defaults.zaxis = a.vec3("zaxis")?;
+        defaults.rgba = a.vec4("rgba")?;
+        defaults.contype = a.int("contype")?;
+        defaults.conaffinity = a.int("conaffinity")?;
+        defaults.condim = a.int("condim")?;
+        defaults.priority = a.int("priority")?;
+        defaults.solmix = a.real("solmix")?;
+        defaults.margin = a.real("margin")?;
+        defaults.gap = a.real("gap")?;
+        defaults.solref = a.prefix("solref")?;
+        defaults.solimp = a.prefix("solimp")?;
+        defaults.group = a.int("group")?;
+        defaults.pos = a.vec3("pos")?;
+        defaults.quat = a.quat("quat")?;
+        a.one_orientation()?;
+        defaults.euler = a.vec3("euler")?;
+        defaults.axisangle = a.vec4("axisangle")?;
+        defaults.xyaxes = a.array("xyaxes")?;
+        defaults.zaxis = a.vec3("zaxis")?;
 
-    defaults.size = a.prefix("size")?;
-    // Exotic geom defaults
-    defaults.fromto = a.array("fromto")?;
-    defaults.mesh = a.string("mesh");
-    defaults.hfield = a.string("hfield");
-    defaults.fitscale = a.real("fitscale")?;
+        defaults.size = a.prefix("size")?;
+        // Exotic geom defaults
+        defaults.fromto = a.array("fromto")?;
+        defaults.mesh = a.string("mesh");
+        defaults.hfield = a.string("hfield");
+        defaults.fitscale = a.real("fitscale")?;
 
-    // Rendering
-    defaults.material = a.string("material");
+        // Rendering
+        defaults.material = a.string("material");
 
-    // Fluid force parameters
-    defaults.fluidshape = a.keyword("fluidshape", keywords::fluid_shape)?;
-    defaults.fluidcoef = a.prefix("fluidcoef")?;
-    defaults.user = a.vector("user")?;
-    defaults.shellinertia = a.boolean("shellinertia")?;
+        // Fluid force parameters
+        defaults.fluidshape = a.keyword("fluidshape", keywords::fluid_shape)?;
+        defaults.fluidcoef = a.prefix("fluidcoef")?;
+        defaults.user = a.vector("user")?;
+        defaults.shellinertia = a.boolean("shellinertia")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// A default class's actuator element: its values, as an actuator's
 /// ([`super::actuator::actuator_values`]).
 pub(super) fn parse_actuator_defaults(e: &BytesStart) -> Result<MjcfActuator> {
-    let a = Attrs::new(e)?;
-    let kind = MjcfActuatorType::from_str(a.element())
-        .ok_or_else(|| MjcfError::unsupported(format!("a default <{}>", a.element())))?;
-    super::actuator::actuator_values(&a, kind)
+    Attrs::read_shared(
+        e,
+        &format!(
+            "mujoco/default/{}",
+            String::from_utf8_lossy(e.name().as_ref())
+        ),
+        |a| {
+            let kind = MjcfActuatorType::from_str(a.element())
+                .ok_or_else(|| MjcfError::unsupported(format!("a default <{}>", a.element())))?;
+            super::actuator::actuator_values(a, kind)
+        },
+    )
 }
 
 /// Parse tendon defaults.
 pub(super) fn parse_tendon_defaults(e: &BytesStart) -> Result<MjcfTendonDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfTendonDefaults::default();
+    Attrs::read(e, "mujoco/default/tendon", |a| {
+        let mut defaults = MjcfTendonDefaults::default();
 
-    if let Some(pair) = a.array::<2>("range")? {
-        defaults.range = Some(pair.into());
-    }
-    defaults.limited = a.tf_auto("limited")?;
-    defaults.stiffness = a.real("stiffness")?;
-    defaults.damping = a.real("damping")?;
-    defaults.frictionloss = a.real("frictionloss")?;
+        if let Some(pair) = a.array::<2>("range")? {
+            defaults.range = Some(pair.into());
+        }
+        defaults.limited = a.tf_auto("limited")?;
+        defaults.stiffness = a.real("stiffness")?;
+        defaults.damping = a.real("damping")?;
+        defaults.frictionloss = a.real("frictionloss")?;
 
-    // B3: Parse springlength in defaults
-    if let Some(sl) = a.prefix::<2>("springlength")? {
-        defaults.springlength = super::tendon::springlength(sl.given());
-    }
+        // B3: Parse springlength in defaults
+        if let Some(sl) = a.prefix::<2>("springlength")? {
+            defaults.springlength = super::tendon::springlength(sl.given());
+        }
 
-    defaults.width = a.real("width")?;
+        defaults.width = a.real("width")?;
 
-    defaults.rgba = a.vec4("rgba")?;
-    defaults.group = a.int("group")?;
+        defaults.rgba = a.vec4("rgba")?;
+        defaults.group = a.int("group")?;
 
-    // Solver parameters
-    defaults.solref_limit = a.prefix("solreflimit")?;
-    defaults.solimp_limit = a.prefix("solimplimit")?;
-    defaults.margin = a.real("margin")?;
+        // Solver parameters
+        defaults.solref_limit = a.prefix("solreflimit")?;
+        defaults.solimp_limit = a.prefix("solimplimit")?;
+        defaults.margin = a.real("margin")?;
 
-    // Friction loss solver parameters
-    defaults.solreffriction = a.prefix("solreffriction")?;
-    defaults.solimpfriction = a.prefix("solimpfriction")?;
+        // Friction loss solver parameters
+        defaults.solreffriction = a.prefix("solreffriction")?;
+        defaults.solimpfriction = a.prefix("solimpfriction")?;
 
-    // Rendering
-    defaults.material = a.string("material");
-    defaults.user = a.vector("user")?;
+        // Rendering
+        defaults.material = a.string("material");
+        defaults.user = a.vector("user")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// Parse sensor defaults.
 pub(super) fn parse_sensor_defaults(e: &BytesStart) -> Result<MjcfSensorDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfSensorDefaults::default();
+    Attrs::read(e, "mujoco/default/sensor", |a| {
+        let mut defaults = MjcfSensorDefaults::default();
 
-    defaults.noise = a.real("noise")?;
-    defaults.cutoff = a.real("cutoff")?;
+        defaults.noise = a.real("noise")?;
+        defaults.cutoff = a.real("cutoff")?;
 
-    defaults.user = a.vector("user")?;
+        defaults.user = a.vector("user")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// Parse mesh defaults.
 pub(super) fn parse_mesh_defaults(e: &BytesStart) -> Result<MjcfMeshDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfMeshDefaults::default();
+    Attrs::read(e, "mujoco/default/mesh", |a| {
+        let mut defaults = MjcfMeshDefaults::default();
 
-    defaults.scale = a.vec3("scale")?;
+        defaults.scale = a.vec3("scale")?;
 
-    if let Some(n) = a.int("maxhullvert")? {
-        defaults.maxhullvert = Some(parse_maxhullvert(n)?);
-    }
+        if let Some(n) = a.int("maxhullvert")? {
+            defaults.maxhullvert = Some(parse_maxhullvert(n)?);
+        }
 
-    defaults.inertia = a.keyword("inertia", keywords::mesh_inertia)?;
+        defaults.inertia = a.keyword("inertia", keywords::mesh_inertia)?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// Parse site defaults.
 pub(super) fn parse_site_defaults(e: &BytesStart) -> Result<MjcfSiteDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfSiteDefaults::default();
+    Attrs::read(e, "mujoco/default/site", |a| {
+        let mut defaults = MjcfSiteDefaults::default();
 
-    defaults.site_type = a.keyword_text("type", MjcfGeomType::from_str)?;
-    defaults.size = a.prefix("size")?;
-    defaults.rgba = a.vec4("rgba")?;
-    defaults.group = a.int("group")?;
-    defaults.pos = a.vec3("pos")?;
-    defaults.quat = a.quat("quat")?;
-    a.one_orientation()?;
-    defaults.euler = a.vec3("euler")?;
-    defaults.axisangle = a.vec4("axisangle")?;
-    defaults.xyaxes = a.array("xyaxes")?;
-    defaults.zaxis = a.vec3("zaxis")?;
-    defaults.fromto = a.array("fromto")?;
+        defaults.site_type = a.keyword_text("type", MjcfGeomType::from_str)?;
+        defaults.size = a.prefix("size")?;
+        defaults.rgba = a.vec4("rgba")?;
+        defaults.group = a.int("group")?;
+        defaults.pos = a.vec3("pos")?;
+        defaults.quat = a.quat("quat")?;
+        a.one_orientation()?;
+        defaults.euler = a.vec3("euler")?;
+        defaults.axisangle = a.vec4("axisangle")?;
+        defaults.xyaxes = a.array("xyaxes")?;
+        defaults.zaxis = a.vec3("zaxis")?;
+        defaults.fromto = a.array("fromto")?;
 
-    // Rendering
-    defaults.material = a.string("material");
-    defaults.user = a.vector("user")?;
+        // Rendering
+        defaults.material = a.string("material");
+        defaults.user = a.vector("user")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// Parse pair defaults from `<default><pair .../>`.
 pub(super) fn parse_pair_defaults(e: &BytesStart) -> Result<MjcfPairDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfPairDefaults::default();
+    Attrs::read(e, "mujoco/default/pair", |a| {
+        let mut defaults = MjcfPairDefaults::default();
 
-    defaults.condim = a.int("condim")?;
-    defaults.margin = a.real("margin")?;
-    defaults.gap = a.real("gap")?;
+        defaults.condim = a.int("condim")?;
+        defaults.margin = a.real("margin")?;
+        defaults.gap = a.real("gap")?;
 
-    defaults.friction = a.prefix("friction")?;
-    defaults.solref = a.prefix("solref")?;
-    defaults.solreffriction = a.prefix("solreffriction")?;
-    defaults.solimp = a.prefix("solimp")?;
+        defaults.friction = a.prefix("friction")?;
+        defaults.solref = a.prefix("solref")?;
+        defaults.solreffriction = a.prefix("solreffriction")?;
+        defaults.solimp = a.prefix("solimp")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }
 
 /// Parse `<default><equality>` attributes: active, solref, solimp.
 /// MuJoCo ref: `OneEquality()` in `xml_native_reader.cc` (defaults context).
 pub(super) fn parse_equality_defaults(e: &BytesStart) -> Result<MjcfEqualityDefaults> {
-    let a = Attrs::new(e)?;
-    let mut defaults = MjcfEqualityDefaults::default();
+    Attrs::read(e, "mujoco/default/equality", |a| {
+        let mut defaults = MjcfEqualityDefaults::default();
 
-    defaults.active = a.boolean("active")?;
-    defaults.solref = a.prefix("solref")?;
-    defaults.solimp = a.prefix("solimp")?;
+        defaults.active = a.boolean("active")?;
+        defaults.solref = a.prefix("solref")?;
+        defaults.solimp = a.prefix("solimp")?;
 
-    Ok(defaults)
+        Ok(defaults)
+    })
 }

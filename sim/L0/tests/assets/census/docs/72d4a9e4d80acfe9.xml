@@ -1,0 +1,1 @@
+<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><spatial name="t" actuatorfrclimited="true"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>

@@ -484,11 +484,6 @@ pub struct MjcfCompiler {
     // Deferred attributes (stored, no behavior yet):
     /// Enable multi-threaded compilation.
     pub usethread: bool,
-    /// Use exact mesh inertia computation (signed tetrahedron decomposition).
-    /// When false, same exact algorithm is used (CortenForge always uses exact).
-    /// A document cannot set it: the schema check refuses the attribute
-    /// (`parser/schema`, ledger L489).
-    pub exactmeshinertia: bool,
 }
 
 impl Default for MjcfCompiler {
@@ -513,7 +508,6 @@ impl Default for MjcfCompiler {
             lengthrange: sim_core::LengthRangeOpt::default(),
             usethread: true,
             alignfree: false,
-            exactmeshinertia: false,
         }
     }
 }
@@ -590,9 +584,13 @@ pub struct MjcfOption {
     // ========== Constraint Solver Tuning ==========
     /// Base regularization for PGS constraint matrix diagonal (default: 1e-6).
     /// CFM scales as `regularization + (1 - impedance) * regularization * 100`.
+    /// Not an MJCF attribute: MuJoCo 3.5.0's schema refuses it on `<option>`,
+    /// so only a model built in code sets it.
     pub regularization: f64,
 
     /// Friction smoothing factor — sharpness of tanh transition (default: 1000.0).
+    /// Not an MJCF attribute: MuJoCo 3.5.0's schema refuses it on `<option>`,
+    /// so only a model built in code sets it.
     pub friction_smoothing: f64,
 
     // ========== Physics Environment ==========
@@ -610,13 +608,6 @@ pub struct MjcfOption {
 
     /// Medium viscosity (default: 0 = disabled).
     pub viscosity: f64,
-
-    // ========== Constraint Limits ==========
-    /// Maximum number of contacts (0 = unlimited, default: 0).
-    pub nconmax: usize,
-
-    /// Maximum number of constraint pairs (0 = unlimited, default: 0).
-    pub njmax: usize,
 
     // ========== Overrides ==========
     /// The margin every contact takes under `<flag override>`: MuJoCo's
@@ -670,8 +661,6 @@ impl Default for MjcfOption {
             cone: MjcfConeType::default(),
             jacobian: MjcfJacobianType::default(),
             impratio: 1.0,
-
-            // Constraint solver tuning
             regularization: 1e-6,
             friction_smoothing: 1000.0,
 
@@ -681,10 +670,6 @@ impl Default for MjcfOption {
             magnetic: Vector3::new(0.0, -0.5, 0.0),
             density: 0.0,
             viscosity: 0.0,
-
-            // Constraint limits
-            nconmax: 0,
-            njmax: 0,
 
             // Overrides, used under `<flag override>`
             o_margin: 0.0,
@@ -794,6 +779,15 @@ pub struct MjcfJointDefaults {
     pub solimpfriction: Option<Prefix<5>>,
     /// Gravity compensation routing via actuator.
     pub actuatorgravcomp: Option<bool>,
+    /// Whether the actuator force on the joint is limited; `None` as `Auto`
+    /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
+    /// sim-core has no actuator force limit: a joint it limits is refused
+    /// (registry `D-ACTUATORFRCRANGE`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrclimited: Option<TfAuto>,
+    /// The actuator force range [lower, upper].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrcrange: Option<(f64, f64)>,
     /// Joint limit activation margin.
     pub margin: Option<f64>,
     /// Per-element user data for default class inheritance.
@@ -1644,6 +1638,15 @@ pub struct MjcfJoint {
     pub solimpfriction: Option<Prefix<5>>,
     /// If true, gravcomp routes through `qfrc_actuator` instead of `qfrc_passive`.
     pub actuatorgravcomp: Option<bool>,
+    /// Whether the actuator force on the joint is limited; `None` as `Auto`
+    /// ([`TfAuto`]), MuJoCo 3.5.0's joint default (`user_init.c:101`).
+    /// sim-core has no actuator force limit: a joint it limits is refused
+    /// (registry `D-ACTUATORFRCRANGE`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrclimited: Option<TfAuto>,
+    /// The actuator force range [lower, upper].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrcrange: Option<(f64, f64)>,
     /// Joint limit activation margin.
     pub margin: Option<f64>,
     /// Body this joint belongs to (set during parsing).
@@ -1676,6 +1679,8 @@ impl Default for MjcfJoint {
             solreffriction: None,
             solimpfriction: None,
             actuatorgravcomp: None,
+            actuatorfrclimited: None,
+            actuatorfrcrange: None,
             margin: None,
             body: None,
             user: Vec::new(),
@@ -2668,6 +2673,21 @@ pub struct CompositeJoint {
     pub limited: Option<TfAuto>,
     /// Position limit range [lower, upper].
     pub range: Option<[f64; 2]>,
+    /// Solver reference of the joint's limit, given to every cable joint.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub solreflimit: Option<Prefix<2>>,
+    /// Solver impedance of the joint's limit, given to every cable joint.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub solimplimit: Option<Prefix<5>>,
+    /// Solver reference of the joint's friction loss, given to every cable joint.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub solreffriction: Option<Prefix<2>>,
+    /// Solver impedance of the joint's friction loss, given to every cable joint.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub solimpfriction: Option<Prefix<5>>,
+    /// Limit activation margin, given to every cable joint.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub margin: Option<f64>,
 }
 
 /// Template for a cable's boundary sites (from `<site>` child), the four
@@ -3341,8 +3361,6 @@ pub struct MjcfActuator {
     pub dynprm: Option<Prefix<10>>,
     /// Per-element user data from `user="..."` attribute.
     pub user: Vec<f64>,
-    /// Plugin reference (plugin-controlled actuator). §66.
-    pub plugin: Option<MjcfPluginRef>,
 }
 
 impl Default for MjcfActuator {
@@ -3400,7 +3418,6 @@ impl Default for MjcfActuator {
             biasprm: None,
             dynprm: None,
             user: Vec::new(),
-            plugin: None,
         }
     }
 }
@@ -3572,6 +3589,15 @@ pub struct MjcfTendon {
     pub range: Option<(f64, f64)>,
     /// Whether range limits are enabled; `None` as `Auto` ([`TfAuto`]).
     pub limited: Option<TfAuto>,
+    /// Whether the actuator force on the tendon is limited; `None` as
+    /// `False`, MuJoCo 3.5.0's tendon default (`mjs_defaultTendon` sets
+    /// none). sim-core has no actuator force limit: a tendon it limits is
+    /// refused (registry `D-ACTUATORFRCRANGE`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrclimited: Option<TfAuto>,
+    /// The actuator force range [lower, upper].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub actuatorfrcrange: Option<(f64, f64)>,
     /// Stiffness coefficient.
     pub stiffness: Option<f64>,
     /// Damping coefficient.
@@ -3621,6 +3647,8 @@ impl Default for MjcfTendon {
             tendon_type: MjcfTendonType::default(),
             range: None,
             limited: None,
+            actuatorfrclimited: None,
+            actuatorfrcrange: None,
             stiffness: None,
             damping: None,
             armature: None,
@@ -4026,8 +4054,6 @@ pub struct MjcfSensor {
     /// Sampling interval (period) in seconds. MuJoCo: `mjsSensor_::interval`.
     /// Default: None (builder treats as 0.0). Phase is always 0.0.
     pub interval: Option<f64>,
-    /// Plugin reference (plugin-controlled sensor). §66.
-    pub plugin: Option<MjcfPluginRef>,
     /// A user sensor's number of values (required on `<user>`, 0 or more).
     pub dim: Option<i32>,
     /// A user sensor's stage keyword (MuJoCo's `needstage`: `pos`, `vel` or
@@ -4059,7 +4085,6 @@ impl Default for MjcfSensor {
             interp: None,
             delay: None,
             interval: None,
-            plugin: None,
             dim: None,
             needstage: None,
             datatype: None,
@@ -4241,29 +4266,6 @@ impl MjcfSkinBone {
     }
 }
 
-/// A vertex weight within a skin element.
-///
-/// Each `<vertex>` in a MuJoCo `<skin>` element specifies which bone(s)
-/// influence a particular vertex and with what weight.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct MjcfSkinVertex {
-    /// Vertex index in the mesh.
-    pub id: usize,
-    /// Index of the bone within the skin's bone list.
-    pub bone: usize,
-    /// Weight of this bone's influence on the vertex (0.0 to 1.0).
-    pub weight: f64,
-}
-
-impl MjcfSkinVertex {
-    /// Create a new skin vertex weight.
-    #[must_use]
-    pub const fn new(id: usize, bone: usize, weight: f64) -> Self {
-        Self { id, bone, weight }
-    }
-}
-
 /// A skinned mesh from `<skin>` element.
 ///
 /// MuJoCo `<skin>` elements define visual meshes that are deformed based on
@@ -4286,14 +4288,10 @@ impl MjcfSkinVertex {
 pub struct MjcfSkin {
     /// Skin name.
     pub name: String,
-    /// Associated mesh asset name (optional).
-    pub mesh: Option<String>,
     /// Material name for rendering (optional).
     pub material: Option<String>,
     /// Bones (body references) that influence this skin.
     pub bones: Vec<MjcfSkinBone>,
-    /// Vertex weights defining bone influences.
-    pub vertices: Vec<MjcfSkinVertex>,
     /// Embedded vertex positions (if not using mesh asset).
     /// Format: flat array of xyz coordinates.
     pub vertex_positions: Option<Vec<f64>>,
@@ -4310,10 +4308,8 @@ impl Default for MjcfSkin {
     fn default() -> Self {
         Self {
             name: String::new(),
-            mesh: None,
             material: None,
             bones: Vec::new(),
-            vertices: Vec::new(),
             vertex_positions: None,
             faces: None,
             rgba: Vector4::new(0.5, 0.5, 0.5, 1.0),
@@ -4332,13 +4328,6 @@ impl MjcfSkin {
         }
     }
 
-    /// Set the mesh asset reference.
-    #[must_use]
-    pub fn with_mesh(mut self, mesh: impl Into<String>) -> Self {
-        self.mesh = Some(mesh.into());
-        self
-    }
-
     /// Set the material reference.
     #[must_use]
     pub fn with_material(mut self, material: impl Into<String>) -> Self {
@@ -4350,13 +4339,6 @@ impl MjcfSkin {
     #[must_use]
     pub fn with_bone(mut self, bone: MjcfSkinBone) -> Self {
         self.bones.push(bone);
-        self
-    }
-
-    /// Add a vertex weight.
-    #[must_use]
-    pub fn with_vertex(mut self, id: usize, bone: usize, weight: f64) -> Self {
-        self.vertices.push(MjcfSkinVertex::new(id, bone, weight));
         self
     }
 
@@ -4372,12 +4354,6 @@ impl MjcfSkin {
         self.bones.len()
     }
 
-    /// Get the number of vertex weights.
-    #[must_use]
-    pub fn num_vertex_weights(&self) -> usize {
-        self.vertices.len()
-    }
-
     /// Get embedded vertices as Point3 array.
     #[must_use]
     pub fn vertices_as_points(&self) -> Vec<Point3<f64>> {
@@ -4386,19 +4362,6 @@ impl MjcfSkin {
                 .map(|c| Point3::new(c[0], c[1], c[2]))
                 .collect()
         })
-    }
-
-    /// Collect all vertex weights grouped by vertex ID.
-    ///
-    /// Returns a map from vertex index to list of (bone_index, weight) pairs.
-    #[must_use]
-    pub fn weights_by_vertex(&self) -> std::collections::HashMap<usize, Vec<(usize, f64)>> {
-        let mut map: std::collections::HashMap<usize, Vec<(usize, f64)>> =
-            std::collections::HashMap::new();
-        for v in &self.vertices {
-            map.entry(v.id).or_default().push((v.bone, v.weight));
-        }
-        map
     }
 }
 
@@ -4798,6 +4761,11 @@ pub struct MjcfModel {
     /// Keyframes for quick state reset.
     #[cfg_attr(feature = "serde", serde(default))]
     pub keyframes: Vec<MjcfKeyframe>,
+    /// `<size nkey>`, the last one written: MuJoCo 3.5.0 adds unnamed
+    /// keyframes, each an empty `<key/>`'s, after the written ones until
+    /// there are this many (`user_model.cc:4858-4861`); 0 or less adds none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub nkey: i32,
     /// Per-element user data sizes from `<size>` element.
     /// Number of user data floats per body. -1 = auto-size (default), >= 0 = explicit.
     pub nuser_body: i32,
@@ -4822,6 +4790,33 @@ pub struct MjcfModel {
     /// no element is checked (registry `D-TUPLE-UNCHECKED`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub tuples: Vec<MjcfTuple>,
+    /// The `<statistic>` section's values, as written.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub statistic: MjcfStatistic,
+}
+
+/// A `<statistic>`'s values, each `None` where unwritten.
+///
+/// They are read as MuJoCo 3.5.0's reader reads them
+/// (`mjXReader::Statistic`), an `extent` not above zero refused. MuJoCo's
+/// compiler puts each written one in place of the one it computes
+/// (`user_model.cc:5142-5146`); of them only `meaninertia` reaches the
+/// physics (the solvers' scale), and sim-core computes its own, so a written
+/// `meaninertia` is refused (registry `D-STATISTIC-MEANINERTIA`) and the
+/// others have no effect.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfStatistic {
+    /// The mean diagonal of the mass matrix at `qpos0`.
+    pub meaninertia: Option<f64>,
+    /// The mean mass of the bodies but the world.
+    pub meanmass: Option<f64>,
+    /// The mean size of the bodies but the world.
+    pub meansize: Option<f64>,
+    /// The model's extent, above zero.
+    pub extent: Option<f64>,
+    /// The model's centre.
+    pub center: Option<Vector3<f64>>,
 }
 
 /// A `<custom><tuple>`, its elements as written.
@@ -4867,6 +4862,7 @@ impl Default for MjcfModel {
             skins: Vec::new(),
             flex: Vec::new(),
             keyframes: Vec::new(),
+            nkey: 0,
             nuser_body: -1,
             nuser_jnt: -1,
             nuser_geom: -1,
@@ -4876,6 +4872,7 @@ impl Default for MjcfModel {
             nuser_sensor: -1,
             extensions: Vec::new(),
             tuples: Vec::new(),
+            statistic: MjcfStatistic::default(),
         }
     }
 }

@@ -23,7 +23,7 @@ use sim_core::{
     ENABLE_ENERGY, ENABLE_FWDINV, ENABLE_INVDISCRETE, ENABLE_MULTICCD, ENABLE_OVERRIDE,
     ENABLE_SLEEP, MakeDataError,
 };
-use sim_mjcf::load_model;
+use sim_mjcf::{MjcfError, load_model};
 
 const TOLERANCE: f64 = 1e-8;
 const NSTEPS: usize = 10;
@@ -349,23 +349,29 @@ flag_test!(
 // The goldens a test cannot tell from the baseline
 // ============================================================================
 
-/// The flag golden's model with `<flag nativeccd="disable"/>` loads, with
-/// `DISABLE_NATIVECCD` set, and cannot make a `Data`: MuJoCo then collides
-/// convex pairs with libccd, which sim-core does not port (registry
-/// `D-NATIVECCD`). Its 3.4.0 golden stays below, among those within
-/// tolerance of the baseline.
+/// The flag golden's model with `<flag nativeccd="disable"/>` is refused at
+/// load, and its model with `DISABLE_NATIVECCD` set in code cannot make a
+/// `Data`: MuJoCo then collides convex pairs with libccd, which sim-core does
+/// not port (registry `D-NATIVECCD`; book L47, Q66). Its 3.4.0 golden stays
+/// below, among those within tolerance of the baseline.
 #[test]
 fn golden_disable_nativeccd_is_refused() {
     let xml = std::fs::read_to_string(golden_path("flag_golden_test.xml"))
         .expect("failed to read golden model XML");
     let option = r#"<option gravity="0 0 -9.81" timestep="0.002"/>"#;
     assert_eq!(xml.matches(option).count(), 1, "the golden's option");
-    let xml = xml.replace(
+    let flagged = xml.replace(
         option,
         r#"<option gravity="0 0 -9.81" timestep="0.002"><flag nativeccd="disable"/></option>"#,
     );
-    let model = load_model(&xml).expect("failed to load golden model");
-    assert_ne!(model.disableflags & DISABLE_NATIVECCD, 0);
+    let refused = load_model(&flagged).expect_err("the flag is refused at load");
+    assert!(
+        matches!(&refused, MjcfError::Unsupported { .. })
+            && refused.to_string().contains("D-NATIVECCD"),
+        "{refused}"
+    );
+    let mut model = load_model(&xml).expect("failed to load golden model");
+    model.disableflags |= DISABLE_NATIVECCD;
     assert!(matches!(
         model.try_make_data(),
         Err(MakeDataError::Unsupported { .. })

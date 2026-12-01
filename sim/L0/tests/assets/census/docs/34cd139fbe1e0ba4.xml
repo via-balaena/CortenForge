@@ -1,0 +1,1 @@
+<mujoco><default><joint actuatorfrcrange="-2 2"/></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" /><geom size="0.1"/></body></worldbody></mujoco>

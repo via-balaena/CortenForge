@@ -9,8 +9,7 @@ use crate::keywords;
 
 use crate::types::{MjcfActuator, MjcfActuatorType, Prefix};
 
-use super::attrs::{Attrs, skip_element};
-use super::extension::parse_plugin_ref;
+use super::attrs::{Attrs, skip_element, unread_child};
 
 /// Parse actuators element (`empty`: it closed itself, so it has none).
 pub(super) fn parse_actuators<R: BufRead>(
@@ -29,16 +28,17 @@ pub(super) fn parse_actuators<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 let elem_name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 if let Some(actuator_type) = MjcfActuatorType::from_str(&elem_name) {
-                    let mut actuator = parse_actuator_attrs(e, actuator_type)?;
-                    // Parse children (may contain <plugin> sub-element)
-                    parse_actuator_children(
-                        reader,
-                        elem_name.as_bytes(),
-                        &mut actuator,
-                        child_empty,
-                    )?;
+                    let actuator = parse_actuator_attrs(e, actuator_type)?;
+                    // MuJoCo 3.5.0's schema gives an actuator no child but a
+                    // plugin actuator's <config>, refused before.
+                    skip_element(reader, elem_name.as_bytes(), child_empty)?;
                     actuators.push(actuator);
                 } else {
+                    // A kind this crate makes no actuator of (a plugin
+                    // actuator, ledger L492): refused, not dropped.
+                    if let Some(error) = unread_child("mujoco/actuator", e.name().as_ref()) {
+                        return Err(error);
+                    }
                     skip_element(reader, e.name().as_ref(), child_empty)?;
                 }
             }
@@ -103,19 +103,27 @@ pub(super) fn parse_actuator_attrs(
     e: &BytesStart,
     actuator_type: MjcfActuatorType,
 ) -> Result<MjcfActuator> {
-    let a = Attrs::new(e)?;
-    let mut actuator = actuator_values(&a, actuator_type)?;
-    actuator.name = a.string("name").unwrap_or_default();
-    actuator.class = a.string("class");
-    actuator.joint = a.string("joint");
-    actuator.site = a.string("site");
-    actuator.tendon = a.string("tendon");
-    actuator.body = a.string("body");
-    actuator.refsite = a.string("refsite");
-    actuator.jointinparent = a.string("jointinparent");
-    actuator.cranksite = a.string("cranksite");
-    actuator.slidersite = a.string("slidersite");
-    Ok(actuator)
+    Attrs::read_shared(
+        e,
+        &format!(
+            "mujoco/actuator/{}",
+            String::from_utf8_lossy(e.name().as_ref())
+        ),
+        |a| {
+            let mut actuator = actuator_values(a, actuator_type)?;
+            actuator.name = a.string("name").unwrap_or_default();
+            actuator.class = a.string("class");
+            actuator.joint = a.string("joint");
+            actuator.site = a.string("site");
+            actuator.tendon = a.string("tendon");
+            actuator.body = a.string("body");
+            actuator.refsite = a.string("refsite");
+            actuator.jointinparent = a.string("jointinparent");
+            actuator.cranksite = a.string("cranksite");
+            actuator.slidersite = a.string("slidersite");
+            Ok(actuator)
+        },
+    )
 }
 
 /// The values an actuator element writes, in a default class or not (MuJoCo
@@ -205,39 +213,4 @@ pub(super) fn actuator_values(a: &Attrs, actuator_type: MjcfActuatorType) -> Res
         actuator.user = user;
     }
     Ok(actuator)
-}
-
-/// Parse children of an actuator element (may contain `<plugin>` sub-element;
-/// `empty`: the actuator closed itself, so it has none).
-pub(super) fn parse_actuator_children<R: BufRead>(
-    reader: &mut Reader<R>,
-    parent_tag: &[u8],
-    actuator: &mut MjcfActuator,
-    empty: bool,
-) -> Result<()> {
-    if empty {
-        return Ok(());
-    }
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
-                let child_empty = matches!(event, Event::Empty(_));
-                if e.name().as_ref() == b"plugin" {
-                    actuator.plugin = Some(parse_plugin_ref(reader, e, child_empty)?);
-                } else {
-                    // Unknown child — skip
-                    skip_element(reader, e.name().as_ref(), child_empty)?;
-                }
-            }
-            Ok(Event::End(ref e)) if e.name().as_ref() == parent_tag => break,
-            Ok(Event::Eof) => {
-                return Err(MjcfError::eof_in(String::from_utf8_lossy(parent_tag)));
-            }
-            Ok(_) => {}
-            Err(e) => return Err(MjcfError::xml(e)),
-        }
-        buf.clear();
-    }
-    Ok(())
 }

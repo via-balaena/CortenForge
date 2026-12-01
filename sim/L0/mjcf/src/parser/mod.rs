@@ -34,7 +34,7 @@ use crate::types::{EqualityKind, MjcfModel};
 
 use self::actuator::parse_actuators;
 use self::asset::parse_asset;
-use self::attrs::{Attrs, skip_element};
+use self::attrs::{Attrs, skip_element, unread_child};
 use self::body::parse_worldbody;
 use self::contact::parse_contact;
 use self::custom::parse_custom;
@@ -43,7 +43,7 @@ use self::deformable::parse_deformable;
 use self::equality::parse_equality;
 use self::extension::parse_extension;
 use self::keyframe::parse_keyframes;
-use self::options::{parse_compiler, parse_option, parse_size_attrs};
+use self::options::{parse_compiler, parse_option, parse_size_attrs, parse_statistic_attrs};
 use self::sensor::parse_sensors;
 use self::tendon::parse_tendons;
 
@@ -103,10 +103,10 @@ fn check_xml_syntax(xml: &str) -> Result<()> {
         let after = usize::try_from(reader.buffer_position()).unwrap_or(xml.len());
         match event {
             Ok(Event::Empty(e)) => {
-                Attrs::new(&e).map_err(|err| err.at(locate(xml, after)))?;
+                Attrs::peek(&e).map_err(|err| err.at(locate(xml, after)))?;
             }
             Ok(Event::Start(e)) => {
-                Attrs::new(&e).map_err(|err| err.at(locate(xml, after)))?;
+                Attrs::peek(&e).map_err(|err| err.at(locate(xml, after)))?;
                 open.push((
                     String::from_utf8_lossy(e.name().as_ref()).into_owned(),
                     after,
@@ -215,7 +215,7 @@ fn show_path(path: &[String]) -> String {
 /// An element's tag, with its name when it has one (`body 'a'`).
 fn segment(e: &BytesStart) -> String {
     let tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-    match Attrs::new(e).ok().and_then(|a| a.string("name")) {
+    match Attrs::peek(e).ok().and_then(|a| a.string("name")) {
         Some(name) => format!("{tag} '{name}'"),
         None => tag,
     }
@@ -273,9 +273,10 @@ fn parse_mujoco<R: BufRead>(
 ) -> Result<MjcfModel> {
     // A model without a `model` attribute takes MuJoCo 3.5.0's default name
     // (`user_model.cc:158`); `model=""` names it "" (measured).
-    let name = Attrs::new(start)?
-        .string("model")
-        .unwrap_or_else(|| crate::types::DEFAULT_MODEL_NAME.to_string());
+    let name = Attrs::read(start, "mujoco", |a| {
+        Ok(a.string("model")
+            .unwrap_or_else(|| crate::types::DEFAULT_MODEL_NAME.to_string()))
+    })?;
     let mut model = MjcfModel::new(name);
     if empty {
         return Ok(model);
@@ -342,6 +343,13 @@ fn parse_section<R: BufRead>(
             model.hfields.extend(hfields);
         }
         b"worldbody" => {
+            // MuJoCo 3.5.0's reader refuses any attribute of the world body
+            // (`xml_native_reader.cc:3508`; ledger L251).
+            if e.attributes().next().is_some() {
+                return Err(MjcfError::invalid_model(
+                    "World body cannot have attributes",
+                ));
+            }
             let wb = parse_worldbody(reader, empty)?;
             // Merge: append its children, geoms, sites, frames, composites and
             // flexcomps, and their order, to the existing worldbody's
@@ -416,8 +424,24 @@ fn parse_section<R: BufRead>(
             model.extensions.push(ext);
         }
         b"custom" => model.tuples.extend(parse_custom(reader, empty)?),
-        // Skip other elements
-        name => skip_element(reader, name, empty)?,
+        // The schema takes any number, with no children.
+        b"statistic" => {
+            parse_statistic_attrs(e, &mut model.statistic)?;
+            skip_element(reader, b"statistic", empty)?;
+        }
+        // How a model is drawn, which this crate does not draw: accepted
+        // with no effect (book L47).
+        b"visual" => skip_element(reader, b"visual", empty)?,
+        // MuJoCo 3.5.0's reader reads the world body by its name; a <body> or a
+        // <frame> at the top passes its schema as the body node and is not
+        // read (measured: it loads with neither body nor geom).
+        tag @ (b"body" | b"frame") => skip_element(reader, tag, empty)?,
+        other => {
+            if let Some(error) = unread_child("mujoco", other) {
+                return Err(error);
+            }
+            skip_element(reader, other, empty)?;
+        }
     }
     Ok(())
 }

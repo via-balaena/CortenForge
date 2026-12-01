@@ -1,0 +1,1 @@
+<mujoco><size njmax="100" nconmax="50" nstack="100000"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>

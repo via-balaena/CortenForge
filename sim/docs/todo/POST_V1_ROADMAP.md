@@ -193,7 +193,7 @@ DT-181 added during derivatives examples (sensor FD optimization).
 | DT-126 | T1 | Camera user data (`cam_user`/`nuser_cam`) -- per-camera user data (8th element type for `user` attribute) | 10b |
 | DT-127 | T1 | ~~Mixed-sign `solref` validation -- `(solref[0] > 0) ^ (solref[1] > 0)` triggers MuJoCo warning and default replacement. Not validated in CortenForge.~~ **Done** -- Rigid-physics chunk 3d-2 (book P37) | 10c |
 | DT-135 | T1 | `needhull_` collision-only hull trigger -- compute convex hulls only for meshes used in collision. Conformance-neutral. | ROADMAP_V1 |
-| DT-139 | T1 | `exactmeshinertia` attribute full removal -- match MuJoCo 3.5.0 schema rejection (currently parsed + warn) | ROADMAP_V1 |
+| DT-139 | T1 | ~~`exactmeshinertia` attribute full removal -- match MuJoCo 3.5.0 schema rejection~~ ✅ refused by the schema check (Rigid-loading RL-12a1), its field removed (RL-12a2) | ROADMAP_V1 |
 | DT-144 | T2 | ~~Prism-based hfield collision for flex vertices -- currently uses point-sampling. MuJoCo uses prism-based GJK.~~ **Done** -- a height field against a flex element through its prisms, as `mjc_HFieldElem` | 10i |
 | DT-160 | T1 | Additional FK reference fields -- `xmat`, `geom_xpos`, `geom_xmat`, `site_xpos`. Extend conformance reference and add Layer B tests. | 10j |
 | DT-175 | T1 | Thread margin into mesh collision helpers -- `mesh_collide.rs` receives margin but does not propagate into sub-helpers | Cleanup |

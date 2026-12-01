@@ -9,7 +9,7 @@ use crate::keywords;
 
 use crate::types::{MjcfHfield, MjcfMesh};
 
-use super::attrs::{Attrs, parse_maxhullvert, skip_element};
+use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
 use super::mesh_builtin::{self, MeshBuiltin};
 
 /// Parse asset element (contains mesh, texture, material definitions;
@@ -42,9 +42,17 @@ pub(super) fn parse_asset<R: BufRead>(
                         hfields.push(parse_hfield_attrs(e)?);
                         skip_element(reader, b"hfield", child_empty)?;
                     }
-                    // Skip other asset types (texture, material, etc.)
+                    // How a model is drawn, which this crate does not draw:
+                    // accepted with no effect (book L47).
+                    tag @ (b"texture" | b"material" | b"skin") => {
+                        let tag = tag.to_vec();
+                        skip_element(reader, &tag, child_empty)?;
+                    }
                     other => {
                         let other = other.to_vec();
+                        if let Some(error) = unread_child("mujoco/asset", &other) {
+                            return Err(error);
+                        }
                         skip_element(reader, &other, child_empty)?;
                     }
                 }
@@ -93,46 +101,55 @@ fn skip_noting_plugin<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Result
 
 /// Parse mesh attributes only.
 pub(super) fn parse_mesh_attrs(e: &BytesStart) -> Result<MjcfMesh> {
-    let a = Attrs::new(e)?;
-    let mut mesh = MjcfMesh::default();
+    Attrs::read(e, "mujoco/asset/mesh", |a| {
+        let mut mesh = MjcfMesh::default();
 
-    mesh.name = a.string("name").unwrap_or_default();
-    mesh.class = a.string("class");
-    mesh.file = a.string("file");
-    mesh.content_type = a.string("content_type");
+        mesh.name = a.string("name").unwrap_or_default();
+        mesh.class = a.string("class");
+        mesh.file = a.string("file");
+        mesh.content_type = a.string("content_type");
 
-    // In MuJoCo 3.5.0's `OneMesh` order (`xml_native_reader.cc:1568-1619`),
-    // so of two attributes that do not read, the one it names is named:
-    // the transform, the inertia mode, `maxhullvert`, then the written data.
-    if let Some(refpos) = a.vec3("refpos")? {
-        mesh.refpos = refpos;
-    }
-    if let Some(refquat) = a.array::<4>("refquat")? {
-        mesh.refquat = refquat;
-    }
-    mesh.scale = a.vec3("scale")?;
-    mesh.inertia = a.keyword("inertia", keywords::mesh_inertia)?;
-    if let Some(n) = a.int("maxhullvert")? {
-        mesh.maxhullvert = Some(parse_maxhullvert(n)?);
-    }
+        // In MuJoCo 3.5.0's `OneMesh` order (`xml_native_reader.cc:1568-1619`),
+        // so of two attributes that do not read, the one it names is named:
+        // the transform, the inertia mode, `maxhullvert`, then the written data.
+        if let Some(refpos) = a.vec3("refpos")? {
+            mesh.refpos = refpos;
+        }
+        if let Some(refquat) = a.array::<4>("refquat")? {
+            mesh.refquat = refquat;
+        }
+        mesh.scale = a.vec3("scale")?;
+        mesh.inertia = a.keyword("inertia", keywords::mesh_inertia)?;
+        if let Some(n) = a.int("maxhullvert")? {
+            mesh.maxhullvert = Some(parse_maxhullvert(n)?);
+        }
 
-    // The written vertices, normals, texture coordinates and faces, each
-    // checked when the mesh is built: a face's vertex index, negative or
-    // not, then too (`CheckInitialMesh`, `user_mesh.cc:1835-1841`).
-    mesh.vertex = a.vector("vertex")?;
-    mesh.normal = a.vector("normal")?;
-    mesh.texcoord = a.vector("texcoord")?;
-    let face = a.int_vector("face")?;
+        // The written vertices, normals, texture coordinates and faces, each
+        // checked when the mesh is built: a face's vertex index, negative or
+        // not, then too (`CheckInitialMesh`, `user_mesh.cc:1835-1841`).
+        mesh.vertex = a.vector("vertex")?;
+        mesh.normal = a.vector("normal")?;
+        mesh.texcoord = a.vector("texcoord")?;
+        let face = a.int_vector("face")?;
 
-    let made_faces = match a.keyword("builtin", MeshBuiltin::from_keyword)? {
-        Some(builtin) => make_builtin(&mut mesh, builtin, &a)?,
-        None => false,
-    };
-    if !made_faces {
-        mesh.face = face;
-    }
+        let made_faces = if let Some(builtin) = a.keyword("builtin", MeshBuiltin::from_keyword)? {
+            make_builtin(&mut mesh, builtin, a)?
+        } else {
+            // MuJoCo 3.5.0's reader reads `params` only for a built-in
+            // mesh (`xml_native_reader.cc:1621-1634`).
+            a.pass_over(&["params"]);
+            false
+        };
+        // How the mesh is drawn, which this crate does not draw: no effect
+        // (book L47). MuJoCo's reader checks the keyword and the material's
+        // name (ledgers L315, L410).
+        a.pass_over(&["material", "smoothnormal"]);
+        if !made_faces {
+            mesh.face = face;
+        }
 
-    Ok(mesh)
+        Ok(mesh)
+    })
 }
 
 /// A built-in mesh made into `mesh` as MuJoCo 3.5.0's reader has
@@ -187,37 +204,41 @@ fn make_builtin(mesh: &mut MjcfMesh, builtin: MeshBuiltin, a: &Attrs) -> Result<
 /// builder compiles its data (`compile_hfield`), refusing one with none
 /// ("hfield not specified"), and its sizes, as MuJoCo's compiler does.
 pub(super) fn parse_hfield_attrs(e: &BytesStart) -> Result<MjcfHfield> {
-    let a = Attrs::new(e)?;
-    // Unwritten, the name is the file's (the builder's `name_assets`).
-    let name = a.string("name").unwrap_or_default();
-    let content_type = a.string("content_type");
-    let file = a.string("file");
-    let nrow = a.int("nrow")?.unwrap_or(0);
-    let ncol = a.int("ncol")?.unwrap_or(0);
-    let size = a
-        .array::<4>("size")?
-        .ok_or_else(|| MjcfError::missing_attribute("hfield", "size"))?;
-    let elevation = if file.is_none() && nrow > 0 && ncol > 0 {
-        let elevation = a.vector("elevation")?;
-        let cells = usize::try_from(i64::from(nrow) * i64::from(ncol)).ok();
-        if elevation.as_ref().is_some_and(|e| Some(e.len()) != cells) {
-            return Err(MjcfError::invalid_value(
-                "hfield",
-                "elevation",
-                "elevation data length must match nrow*ncol",
-            ));
-        }
-        elevation
-    } else {
-        None
-    };
-    Ok(MjcfHfield {
-        name,
-        size,
-        nrow,
-        ncol,
-        elevation,
-        file,
-        content_type,
+    Attrs::read(e, "mujoco/asset/hfield", |a| {
+        // Unwritten, the name is the file's (the builder's `name_assets`).
+        let name = a.string("name").unwrap_or_default();
+        let content_type = a.string("content_type");
+        let file = a.string("file");
+        let nrow = a.int("nrow")?.unwrap_or(0);
+        let ncol = a.int("ncol")?.unwrap_or(0);
+        let size = a
+            .array::<4>("size")?
+            .ok_or_else(|| MjcfError::missing_attribute("hfield", "size"))?;
+        let elevation = if file.is_none() && nrow > 0 && ncol > 0 {
+            let elevation = a.vector("elevation")?;
+            let cells = usize::try_from(i64::from(nrow) * i64::from(ncol)).ok();
+            if elevation.as_ref().is_some_and(|e| Some(e.len()) != cells) {
+                return Err(MjcfError::invalid_value(
+                    "hfield",
+                    "elevation",
+                    "elevation data length must match nrow*ncol",
+                ));
+            }
+            elevation
+        } else {
+            // MuJoCo 3.5.0's reader does not read it here either
+            // (`xml_native_reader.cc:3434`): a file's data or no cells.
+            a.pass_over(&["elevation"]);
+            None
+        };
+        Ok(MjcfHfield {
+            name,
+            size,
+            nrow,
+            ncol,
+            elevation,
+            file,
+            content_type,
+        })
     })
 }

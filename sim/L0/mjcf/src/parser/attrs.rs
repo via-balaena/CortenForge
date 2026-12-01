@@ -25,6 +25,7 @@
 use nalgebra::{Vector3, Vector4};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use std::cell::Cell;
 use std::io::BufRead;
 use std::num::IntErrorKind;
 
@@ -221,13 +222,108 @@ fn names_nan_with_payload(token: &str) -> bool {
 pub(super) struct Attrs {
     element: String,
     list: Vec<(String, String)>,
+    /// Whether each attribute of `list` has been taken: read, or passed
+    /// over for a reason its reader gives ([`Attrs::pass_over`],
+    /// [`Attrs::no_effect`]).
+    taken: Vec<Cell<bool>>,
+    /// What the element takes at the schema path it is read at
+    /// ([`Attrs::read`]); `None` for a peek.
+    taken_at: Option<super::schema::Taken<'static>>,
+    /// Whether the reader serves several elements ([`Attrs::read_shared`]).
+    shared: bool,
 }
 
 impl Attrs {
+    /// Reads `e`'s attributes with `read`, then refuses the first attribute,
+    /// in the order written, that MuJoCo 3.5.0's schema takes at `path`
+    /// ([`super::schema::at`]) and `read` did not take: a document that
+    /// writes one is refused, not loaded without it (book L47's read-tracking
+    /// guard; registry `D-UNREAD-ATTRIBUTE`). An attribute the schema does not
+    /// take there reaches the parser only in a frame's subtree, which
+    /// MuJoCo's schema does not check: a frame's or a body's `class` is taken
+    /// there too, so refused ([`super::schema::Taken`]); any other is passed
+    /// over. A fault `read` finds comes first, as MuJoCo's reader meets it.
+    pub(super) fn read<T>(
+        e: &BytesStart,
+        path: &str,
+        read: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        Self::read_at(e, path, false, read)
+    }
+
+    /// [`Attrs::read`] for a reader that serves several elements (each
+    /// actuator kind, each sensor kind, both tendons, a flex's and a
+    /// flexcomp's contact and elasticity), each at its own schema path: an
+    /// attribute the element's schema does not take reads as absent, as it
+    /// is in every document the schema checked, so one reader holds the
+    /// union of its elements' attributes and the schema picks each one's.
+    pub(super) fn read_shared<T>(
+        e: &BytesStart,
+        path: &str,
+        read: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        Self::read_at(e, path, true, read)
+    }
+
+    fn read_at<T>(
+        e: &BytesStart,
+        path: &str,
+        shared: bool,
+        read: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        let taken_at = super::schema::at(path).ok_or_else(|| {
+            MjcfError::xml(format!(
+                "no element at schema path {path} (an internal error)"
+            ))
+        })?;
+        let mut a = Self::new(e)?;
+        a.taken_at = Some(taken_at);
+        a.shared = shared;
+        let value = read(&a)?;
+        let taken_at = a.taken_at.as_ref();
+        match a
+            .list
+            .iter()
+            .zip(&a.taken)
+            .find(|((name, _), taken)| !taken.get() && taken_at.is_some_and(|t| t.takes(name)))
+        {
+            Some(((name, _), _)) => Err(MjcfError::unsupported(format!(
+                "attribute '{name}' on <{}> (registry D-UNREAD-ATTRIBUTE)",
+                a.element
+            ))),
+            None => Ok(value),
+        }
+    }
+
+    /// `e`'s attributes for a look at one or two of them (an element's name
+    /// in a message, a class's name), not its reading: nothing is checked.
+    pub(super) fn peek(e: &BytesStart) -> Result<Self> {
+        Self::new(e)
+    }
+
+    /// Marks `names` taken without reading them: an attribute this crate
+    /// passes over as MuJoCo 3.5.0's reader does, or one with no effect here;
+    /// each caller says which, and why.
+    pub(super) fn pass_over(&self, names: &[&str]) {
+        for ((name, _), taken) in self.list.iter().zip(&self.taken) {
+            if names.contains(&name.as_str()) {
+                taken.set(true);
+            }
+        }
+    }
+
+    /// Marks every attribute taken: an element accepted with no effect
+    /// (book L47's third verdict), whose reader says so.
+    pub(super) fn no_effect(&self) {
+        for taken in &self.taken {
+            taken.set(true);
+        }
+    }
+
     /// Reads every attribute of `e`. A malformed attribute (`size=`) or one
     /// given twice is an XML error, as tinyxml2's `XML_ERROR_PARSING_ATTRIBUTE`
     /// is in MuJoCo (measured).
-    pub(super) fn new(e: &BytesStart) -> Result<Self> {
+    fn new(e: &BytesStart) -> Result<Self> {
         let element = String::from_utf8_lossy(e.name().as_ref()).into_owned();
         let mut list = Vec::new();
         for attr in e.attributes() {
@@ -238,7 +334,14 @@ impl Attrs {
                 unescape(raw),
             ));
         }
-        Ok(Self { element, list })
+        let taken = list.iter().map(|_| Cell::new(false)).collect();
+        Ok(Self {
+            element,
+            list,
+            taken,
+            taken_at: None,
+            shared: false,
+        })
     }
 
     /// The element's tag.
@@ -248,10 +351,24 @@ impl Attrs {
 
     /// The attribute's text, as written but for its entities.
     pub(super) fn text(&self, name: &str) -> Option<&str> {
-        self.list
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
+        // What the element does not take at the read's path reads as absent:
+        // the schema refused it before the parser ran, but in a frame's
+        // subtree. A reader of one
+        // element that asks for one reads it nowhere: the guard's other
+        // direction (book L47; ledger L489) flags it in a debug build.
+        if let Some(at) = &self.taken_at
+            && !at.takes(name)
+        {
+            debug_assert!(
+                self.shared,
+                "<{}> asks for '{name}', which MuJoCo 3.5.0's schema does not take there",
+                self.element
+            );
+            return None;
+        }
+        let i = self.list.iter().position(|(key, _)| key == name)?;
+        self.taken[i].set(true);
+        Some(self.list[i].1.as_str())
     }
 
     /// The attribute's text, owned.
@@ -288,15 +405,6 @@ impl Attrs {
     /// Whether the attribute is written.
     pub(super) fn has(&self, name: &str) -> bool {
         self.text(name).is_some()
-    }
-
-    /// Of `names`, the first the element writes, in its document order (the
-    /// one MuJoCo's schema names of two it refuses).
-    pub(super) fn first_of(&self, names: &[&str]) -> Option<&str> {
-        self.list
-            .iter()
-            .map(|(key, _)| key.as_str())
-            .find(|key| names.contains(key))
     }
 
     /// A boolean, MuJoCo's `bool_map` keyword: exactly `false` or `true`.
@@ -509,6 +617,36 @@ pub(super) fn parse_maxhullvert(n: i32) -> Result<i32> {
             "maxhullvert",
             "maxhullvert must be larger than 3",
         ))
+    }
+}
+
+/// The verdict on child `tag` of the element at schema path `parent`, which no
+/// arm of its reader takes. Where MuJoCo 3.5.0's schema takes it there, this
+/// crate does not read it: refused rather than dropped without a word (book
+/// L47; registry `D-UNREAD-ELEMENT`). Where it does not, the element is in a
+/// frame's subtree, which the schema does not check: MuJoCo's reader refuses
+/// a body's or a frame's unknown child ("unrecognized model element", ledger
+/// L490) and passes over any other element's (`None`; measured: a composite's,
+/// a flexcomp's, a geom's, a site's and a joint's).
+pub(super) fn unread_child(parent: &str, tag: &[u8]) -> Option<MjcfError> {
+    unread_child_of(parent, parent.rsplit('/').next().unwrap_or(parent), tag)
+}
+
+/// [`unread_child`], its words naming the parent `parent_tag`: the world
+/// body's children are a body's, the element `<worldbody>` (review RA-3).
+pub(super) fn unread_child_of(parent: &str, parent_tag: &str, tag: &[u8]) -> Option<MjcfError> {
+    let tag = String::from_utf8_lossy(tag);
+    match super::schema::takes_child(parent, &tag) {
+        Some(true) => Some(MjcfError::unsupported(format!(
+            "<{tag}> in <{parent_tag}> (registry D-UNREAD-ELEMENT)"
+        ))),
+        Some(false) if matches!(parent, "mujoco/body" | "mujoco/body/frame") => {
+            Some(MjcfError::unknown_element(tag, parent_tag))
+        }
+        Some(false) => None,
+        None => Some(MjcfError::xml(format!(
+            "no element at schema path {parent} (an internal error)"
+        ))),
     }
 }
 

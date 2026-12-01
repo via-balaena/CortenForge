@@ -312,6 +312,96 @@ fn takes_attribute(node: &SchemaNode, path: &str, attribute: &str) -> bool {
         })
 }
 
+/// What MuJoCo 3.5.0's reader reads at a schema path beyond its schema's
+/// attributes there and changes its model by: a body's `class`, its
+/// children's default (`GetClass`, `xml_native_reader.cc:3518`,
+/// `:4558-4570`). Reached only in a frame's subtree, which the schema does
+/// not check; counted as taken, so the guard refuses it, which this crate
+/// does not read (registry `D-UNREAD-ATTRIBUTE`).
+const READER_ONLY: &[(&str, &str)] = &[("mujoco/body", "class")];
+
+/// What the element at a schema path takes: its node's attributes, this
+/// crate's extensions and [`READER_ONLY`], or, for a frame, what MuJoCo's
+/// reader reads of it.
+pub enum Taken<'n> {
+    /// The element of `node` at `path`.
+    Node { node: &'n SchemaNode, path: String },
+    /// A `<frame>`, which the schema does not hold (a body stands for it,
+    /// unchecked): its name, `childclass`, position and orientation
+    /// (`xml_native_reader.cc:3628-3655`) and its `class` (`GetClass`,
+    /// `:3518`), as MuJoCo 3.5.0's reader reads them.
+    Frame,
+}
+
+impl Taken<'_> {
+    /// Whether the element takes `attribute`.
+    pub(crate) fn takes(&self, attribute: &str) -> bool {
+        match self {
+            Self::Node { node, path } => {
+                takes_attribute(node, path, attribute)
+                    || READER_ONLY.contains(&(path.as_str(), attribute))
+            }
+            Self::Frame => [
+                "name",
+                "childclass",
+                "class",
+                "pos",
+                "quat",
+                "axisangle",
+                "xyaxes",
+                "zaxis",
+                "euler",
+            ]
+            .contains(&attribute),
+        }
+    }
+}
+
+/// What the element at schema path `path` takes (`mujoco/body/joint`: a body
+/// of any depth at `mujoco/body`, a default of any depth at
+/// `mujoco/default`, a frame at `mujoco/body/frame`), or `None` where no
+/// element is.
+pub fn at(path: &str) -> Option<Taken<'static>> {
+    if path == "mujoco/body/frame" {
+        return Some(Taken::Frame);
+    }
+    let mut segments = path.split('/');
+    if segments.next() != Some(MUJOCO_3_5_0.name) {
+        return None;
+    }
+    let mut node: &'static SchemaNode = &MUJOCO_3_5_0;
+    let mut at = MUJOCO_3_5_0.name.to_owned();
+    for segment in segments {
+        let (child, child_path) = children_of(node, &at)
+            .into_iter()
+            .find(|(child, _)| child.name == segment)?;
+        node = child;
+        at = child_path;
+    }
+    Some(Taken::Node { node, path: at })
+}
+
+/// Whether MuJoCo 3.5.0's schema, with this crate's extensions, takes an
+/// element `name` as a child of the element at schema path `parent` (as
+/// MuJoCo's `NameMatch` matches it: a body takes a body, a frame and a
+/// replicate, at any depth), or `None` where no element is at `parent`.
+pub fn takes_child(parent: &str, name: &str) -> Option<bool> {
+    let Taken::Node { node, path } = at(parent)? else {
+        // A frame's children are a body's (MuJoCo's reader reads them as
+        // its body's).
+        return takes_child("mujoco/body", name);
+    };
+    let body_like = node.name == "body" && matches!(name, "body" | "frame" | "replicate");
+    let recursive = node.repeat == Repeat::Recursive && node.name == name;
+    Some(
+        body_like
+            || recursive
+            || children_of(node, &path)
+                .iter()
+                .any(|(child, _)| child.name == name),
+    )
+}
+
 /// The node's children with their schema paths, MuJoCo's then this crate's.
 fn children_of<'n>(node: &'n SchemaNode, path: &str) -> Vec<(&'n SchemaNode, String)> {
     let extended = EXTENSIONS.iter().filter_map(|x| match x {
@@ -330,6 +420,33 @@ fn children_of<'n>(node: &'n SchemaNode, path: &str) -> Vec<(&'n SchemaNode, Str
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::{MUJOCO_3_5_0, Repeat, SchemaNode};
+
+    /// `takes_child` answers as MuJoCo 3.5.0's schema with `NameMatch`: a
+    /// body takes a body, a frame and a replicate, and a frame takes what a
+    /// body takes; a recursive node takes itself; no element at the path is
+    /// `None`. The parser's arms read each of these before asking, so only
+    /// this test reaches them.
+    #[test]
+    fn takes_child_answers_as_mujocos_schema() {
+        use super::takes_child;
+        for child in ["body", "frame", "replicate", "geom", "joint", "flexcomp"] {
+            assert_eq!(
+                takes_child("mujoco/body", child),
+                Some(true),
+                "body, {child}"
+            );
+            assert_eq!(
+                takes_child("mujoco/body/frame", child),
+                Some(true),
+                "frame, {child}"
+            );
+        }
+        assert_eq!(takes_child("mujoco/default", "default"), Some(true));
+        assert_eq!(takes_child("mujoco/custom", "numeric"), Some(true));
+        assert_eq!(takes_child("mujoco/body", "bogus"), Some(false));
+        assert_eq!(takes_child("mujoco/body", "default"), Some(false));
+        assert_eq!(takes_child("mujoco/geom", "body"), None);
+    }
 
     /// The generated tree is MuJoCo 3.5.0's printed schema
     /// (`tests/assets/mujoco_schema_3.5.0.txt`), element for element: its

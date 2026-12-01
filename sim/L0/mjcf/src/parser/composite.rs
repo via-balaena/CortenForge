@@ -11,7 +11,7 @@ use crate::types::{
     CompositeGeom, CompositeJoint, CompositeShape, CompositeSite, MjcfComposite, MjcfGeomType,
 };
 
-use super::attrs::{Attrs, is_c_space, skip_element};
+use super::attrs::{Attrs, is_c_space, skip_element, unread_child};
 
 // ============================================================================
 // Composite parsing
@@ -24,59 +24,70 @@ pub(super) fn parse_composite<R: BufRead>(
     e: &BytesStart,
     empty: bool,
 ) -> Result<MjcfComposite> {
-    let a = Attrs::new(e)?;
-    let prefix = a.string("prefix").unwrap_or_default();
+    Attrs::read(e, "mujoco/body/composite", |a| {
+        let prefix = a.string("prefix").unwrap_or_default();
 
-    let comp_type = a
-        .keyword("type", keywords::composite_type)?
-        .ok_or_else(|| MjcfError::missing_attribute("composite", "type"))?;
+        let comp_type = a
+            .keyword("type", keywords::composite_type)?
+            .ok_or_else(|| MjcfError::missing_attribute("composite", "type"))?;
 
-    // One up to three counts, the rest 1 (MuJoCo reads three with `exact =
-    // false`).
-    let mut count = [1, 1, 1];
-    if let Some(given) = a.int_vector("count")? {
-        if given.len() > 3 {
-            return Err(a.wrong_count("count", ValueCount::AtMost(3), given.len()));
+        // One up to three counts, the rest 1 (MuJoCo reads three with `exact =
+        // false`).
+        let mut count = [1, 1, 1];
+        if let Some(given) = a.int_vector("count")? {
+            if given.len() > 3 {
+                return Err(a.wrong_count("count", ValueCount::AtMost(3), given.len()));
+            }
+            count[..given.len()].copy_from_slice(&given);
         }
-        count[..given.len()].copy_from_slice(&given);
-    }
 
-    let offset = a.array::<3>("offset")?.unwrap_or([0.0; 3]);
-    let quat = a.array::<4>("quat")?.unwrap_or([1.0, 0.0, 0.0, 0.0]);
+        let offset = a.array::<3>("offset")?.unwrap_or([0.0; 3]);
+        let quat = a.array::<4>("quat")?.unwrap_or([1.0, 0.0, 0.0, 0.0]);
 
-    let initial = a.string("initial").unwrap_or_else(|| "ball".to_string());
+        let initial = a.string("initial").unwrap_or_else(|| "ball".to_string());
 
-    let size = a
-        .prefix::<3>("size")?
-        .map_or([1.0, 0.0, 0.0], |size| size.over([1.0, 0.0, 0.0]));
+        let size = a
+            .prefix::<3>("size")?
+            .map_or([1.0, 0.0, 0.0], |size| size.over([1.0, 0.0, 0.0]));
 
-    let curve = if let Some(s) = a.text("curve") {
-        parse_curve_shapes(&a, s)?
-    } else {
-        [CompositeShape::Zero; 3]
-    };
+        let curve = if let Some(s) = a.text("curve") {
+            parse_curve_shapes(a, s)?
+        } else {
+            [CompositeShape::Zero; 3]
+        };
 
-    let uservert = a.vector("vertex")?.unwrap_or_default();
+        let uservert = a.vector("vertex")?.unwrap_or_default();
 
-    let (joint, geom, site) = if empty {
-        (None, None, None)
-    } else {
-        parse_composite_children(reader)?
-    };
+        let (joint, geom, site) = if empty {
+            (None, None, None)
+        } else {
+            parse_composite_children(reader)?
+        };
+        // MuJoCo 3.5.0 reads the composite's own `limited` for each `<joint>`
+        // child (`OneComposite`, `xml_native_reader.cc:2669`), its schema
+        // not taking it: reached only in a frame's subtree. Beside a joint
+        // it is refused, which this crate does not read
+        // (D-UNREAD-ATTRIBUTE); with none, MuJoCo does not read it either.
+        if joint.is_some() && Attrs::peek(e)?.text("limited").is_some() {
+            return Err(MjcfError::unsupported(
+                "attribute 'limited' on <composite> (registry D-UNREAD-ATTRIBUTE)",
+            ));
+        }
 
-    Ok(MjcfComposite {
-        prefix,
-        comp_type,
-        count,
-        offset,
-        quat,
-        initial,
-        curve,
-        size,
-        uservert,
-        joint,
-        geom,
-        site,
+        Ok(MjcfComposite {
+            prefix,
+            comp_type,
+            count,
+            offset,
+            quat,
+            initial,
+            curve,
+            size,
+            uservert,
+            joint,
+            geom,
+            site,
+        })
     })
 }
 
@@ -102,7 +113,13 @@ fn parse_composite_children<R: BufRead>(
                     b"joint" => joint = Some(parse_composite_joint_attrs(child)?),
                     b"geom" => geom = Some(parse_composite_geom_attrs(child)?),
                     b"site" => site = Some(parse_composite_site_attrs(child)?),
-                    _ => {}
+                    // A cable's skin is drawn, not simulated: no effect (book L47).
+                    b"skin" => {}
+                    other => {
+                        if let Some(error) = unread_child("mujoco/body/composite", other) {
+                            return Err(error);
+                        }
+                    }
                 }
                 skip_element(reader, child.name().as_ref(), child_empty)?;
             }
@@ -123,33 +140,43 @@ fn parse_composite_children<R: BufRead>(
 /// default 0.005 for each, element-wise (`ReadAttr` with `exact` false), its
 /// `group`, `material` and `rgba` (`xml_native_reader.cc`, OneComposite).
 pub(super) fn parse_composite_site_attrs(e: &BytesStart) -> Result<CompositeSite> {
-    let a = Attrs::new(e)?;
-    Ok(CompositeSite {
-        size: a
-            .prefix::<3>("size")?
-            .map_or([0.005; 3], |size| size.over([0.005; 3])),
-        group: a.int("group")?,
-        material: a.string("material"),
-        rgba: a.array("rgba")?,
+    Attrs::read(e, "mujoco/body/composite/site", |a| {
+        Ok(CompositeSite {
+            size: a
+                .prefix::<3>("size")?
+                .map_or([0.005; 3], |size| size.over([0.005; 3])),
+            group: a.int("group")?,
+            material: a.string("material"),
+            rgba: a.array("rgba")?,
+        })
     })
 }
 
 /// Parse attributes of a `<composite><joint kind="main">` child. `kind` is
 /// required, and `main` is MuJoCo's one kind (`jkind_map`).
 pub(super) fn parse_composite_joint_attrs(e: &BytesStart) -> Result<CompositeJoint> {
-    let a = Attrs::new(e)?;
-    a.keyword("kind", |s| (s == "main").then_some(()))?
-        .ok_or_else(|| MjcfError::missing_attribute("joint", "kind"))?;
-    Ok(CompositeJoint {
-        group: a.int("group")?,
-        stiffness: a.real("stiffness")?,
-        damping: a.real("damping")?,
-        armature: a.real("armature")?,
-        frictionloss: a.real("frictionloss")?,
-        // MuJoCo reads this from the <composite> element, which may not hold
-        // it, so a written value is never read (D-COMPOSITE-JOINT-LIMITED).
-        limited: a.tf_auto("limited")?,
-        range: a.array("range")?,
+    Attrs::read(e, "mujoco/body/composite/joint", |a| {
+        a.keyword("kind", |s| (s == "main").then_some(()))?
+            .ok_or_else(|| MjcfError::missing_attribute("joint", "kind"))?;
+        // MuJoCo 3.5.0 makes only a cable, whose joints these change nothing
+        // in (measured: every model array equal with and without each).
+        a.pass_over(&["type", "axis", "solreffix", "solimpfix"]);
+        Ok(CompositeJoint {
+            group: a.int("group")?,
+            solreflimit: a.prefix("solreflimit")?,
+            solimplimit: a.prefix("solimplimit")?,
+            solreffriction: a.prefix("solreffriction")?,
+            solimpfriction: a.prefix("solimpfriction")?,
+            stiffness: a.real("stiffness")?,
+            damping: a.real("damping")?,
+            armature: a.real("armature")?,
+            frictionloss: a.real("frictionloss")?,
+            // MuJoCo reads this from the <composite> element, which may not hold
+            // it, so a written value is never read (D-COMPOSITE-JOINT-LIMITED).
+            limited: a.tf_auto("limited")?,
+            range: a.array("range")?,
+            margin: a.real("margin")?,
+        })
     })
 }
 
@@ -159,33 +186,34 @@ pub(super) fn parse_composite_joint_attrs(e: &BytesStart) -> Result<CompositeJoi
 /// (`MakeCable`, `user_composite.cc:249-254`) and the size check a size of 0
 /// (`checksize`), so a cable's geom must write its type and its size.
 pub(super) fn parse_composite_geom_attrs(e: &BytesStart) -> Result<CompositeGeom> {
-    let a = Attrs::new(e)?;
-    let geom_type = a
-        .keyword("type", MjcfGeomType::from_str)?
-        .unwrap_or(MjcfGeomType::Sphere);
+    Attrs::read(e, "mujoco/body/composite/geom", |a| {
+        let geom_type = a
+            .keyword("type", MjcfGeomType::from_str)?
+            .unwrap_or(MjcfGeomType::Sphere);
 
-    let size = a
-        .prefix::<3>("size")?
-        .map_or([0.0; 3], |size| size.over([0.0; 3]));
+        let size = a
+            .prefix::<3>("size")?
+            .map_or([0.0; 3], |size| size.over([0.0; 3]));
 
-    Ok(CompositeGeom {
-        geom_type,
-        size,
-        rgba: a.array("rgba")?,
-        contype: a.int("contype")?,
-        conaffinity: a.int("conaffinity")?,
-        condim: a.int("condim")?,
-        group: a.int("group")?,
-        friction: a.prefix("friction")?,
-        mass: a.real("mass")?,
-        density: a.real("density")?,
-        solmix: a.real("solmix")?,
-        solref: a.prefix("solref")?,
-        solimp: a.prefix("solimp")?,
-        margin: a.real("margin")?,
-        gap: a.real("gap")?,
-        material: a.string("material"),
-        priority: a.int("priority")?,
+        Ok(CompositeGeom {
+            geom_type,
+            size,
+            rgba: a.array("rgba")?,
+            contype: a.int("contype")?,
+            conaffinity: a.int("conaffinity")?,
+            condim: a.int("condim")?,
+            group: a.int("group")?,
+            friction: a.prefix("friction")?,
+            mass: a.real("mass")?,
+            density: a.real("density")?,
+            solmix: a.real("solmix")?,
+            solref: a.prefix("solref")?,
+            solimp: a.prefix("solimp")?,
+            margin: a.real("margin")?,
+            gap: a.real("gap")?,
+            material: a.string("material"),
+            priority: a.int("priority")?,
+        })
     })
 }
 

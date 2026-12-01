@@ -1,0 +1,1 @@
+<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="ball" actuatorfrclimited="true"/><geom size="0.1"/></body></worldbody></mujoco>

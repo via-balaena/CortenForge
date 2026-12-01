@@ -1,0 +1,1 @@
+<mujoco><default><camera fovy="30"/><light diffuse="1 1 1"/><material shininess="0.5"/></default><worldbody/></mujoco>

@@ -33,6 +33,14 @@ impl ModelBuilder {
             );
             self.tendon_limited.push(limit.limited);
             self.tendon_limit_fault.push(limit.fault);
+            let force = limits::resolve(
+                Pair::TendonActuatorForce,
+                tendon.actuatorfrclimited,
+                tendon.actuatorfrcrange,
+                self.compiler.autolimits,
+            );
+            self.tendon_actfrc_limited.push(force.limited);
+            self.tendon_actfrc_fault.push(force.fault);
             self.tendon_stiffness.push(tendon.stiffness.unwrap_or(0.0));
             self.tendon_damping.push(tendon.damping.unwrap_or(0.0));
             self.tendon_armature.push(tendon.armature.unwrap_or(0.0));
@@ -202,6 +210,11 @@ impl ModelBuilder {
             }
             if let Some(fault) = self.tendon_limit_fault[t].filter(|&f| f.is_mujocos()) {
                 return Err(fault.error(Pair::Tendon).at(self.tendon_location(t)));
+            }
+            if let Some(fault) = self.tendon_actfrc_fault[t].filter(|&f| f.is_mujocos()) {
+                return Err(fault
+                    .error(Pair::TendonActuatorForce)
+                    .at(self.tendon_location(t)));
             }
         }
         Ok(())

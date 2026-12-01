@@ -1,0 +1,1 @@
+<mujoco><option><flag nativeccd="disable"/></option><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><muscle joint="j"/></actuator></mujoco>

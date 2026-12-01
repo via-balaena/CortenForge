@@ -8,7 +8,7 @@ use crate::error::{MjcfError, Result};
 
 use crate::types::{MjcfContact, MjcfContactExclude, MjcfContactPair};
 
-use super::attrs::{Attrs, skip_element};
+use super::attrs::{Attrs, skip_element, unread_child};
 
 /// Parse `<contact>` element containing `<pair>` and `<exclude>` children
 /// (`empty`: it closed itself, so it has none).
@@ -29,7 +29,11 @@ pub(super) fn parse_contact<R: BufRead>(
                 match e.name().as_ref() {
                     b"pair" => contact.pairs.push(parse_contact_pair_attrs(e)?),
                     b"exclude" => contact.excludes.push(parse_contact_exclude_attrs(e)?),
-                    _ => {}
+                    other => {
+                        if let Some(error) = unread_child("mujoco/contact", other) {
+                            return Err(error);
+                        }
+                    }
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
             }
@@ -48,42 +52,44 @@ pub(super) fn parse_contact<R: BufRead>(
 
 /// Parse attributes of a `<contact><pair .../>` element.
 pub(super) fn parse_contact_pair_attrs(e: &BytesStart) -> Result<MjcfContactPair> {
-    let a = Attrs::new(e)?;
-    let geom1 = a
-        .string("geom1")
-        .ok_or_else(|| MjcfError::missing_attribute("pair", "geom1"))?;
-    let geom2 = a
-        .string("geom2")
-        .ok_or_else(|| MjcfError::missing_attribute("pair", "geom2"))?;
+    Attrs::read(e, "mujoco/contact/pair", |a| {
+        let geom1 = a
+            .string("geom1")
+            .ok_or_else(|| MjcfError::missing_attribute("pair", "geom1"))?;
+        let geom2 = a
+            .string("geom2")
+            .ok_or_else(|| MjcfError::missing_attribute("pair", "geom2"))?;
 
-    Ok(MjcfContactPair {
-        name: a.string("name"),
-        class: a.string("class"),
-        geom1,
-        geom2,
-        condim: a.int("condim")?,
-        friction: a.prefix("friction")?,
-        solref: a.prefix("solref")?,
-        solreffriction: a.prefix("solreffriction")?,
-        solimp: a.prefix("solimp")?,
-        margin: a.real("margin")?,
-        gap: a.real("gap")?,
+        Ok(MjcfContactPair {
+            name: a.string("name"),
+            class: a.string("class"),
+            geom1,
+            geom2,
+            condim: a.int("condim")?,
+            friction: a.prefix("friction")?,
+            solref: a.prefix("solref")?,
+            solreffriction: a.prefix("solreffriction")?,
+            solimp: a.prefix("solimp")?,
+            margin: a.real("margin")?,
+            gap: a.real("gap")?,
+        })
     })
 }
 
 /// Parse attributes of a `<contact><exclude .../>` element.
 pub(super) fn parse_contact_exclude_attrs(e: &BytesStart) -> Result<MjcfContactExclude> {
-    let a = Attrs::new(e)?;
-    let body1 = a
-        .string("body1")
-        .ok_or_else(|| MjcfError::missing_attribute("exclude", "body1"))?;
-    let body2 = a
-        .string("body2")
-        .ok_or_else(|| MjcfError::missing_attribute("exclude", "body2"))?;
+    Attrs::read(e, "mujoco/contact/exclude", |a| {
+        let body1 = a
+            .string("body1")
+            .ok_or_else(|| MjcfError::missing_attribute("exclude", "body1"))?;
+        let body2 = a
+            .string("body2")
+            .ok_or_else(|| MjcfError::missing_attribute("exclude", "body2"))?;
 
-    Ok(MjcfContactExclude {
-        name: a.string("name"),
-        body1,
-        body2,
+        Ok(MjcfContactExclude {
+            name: a.string("name"),
+            body1,
+            body2,
+        })
     })
 }

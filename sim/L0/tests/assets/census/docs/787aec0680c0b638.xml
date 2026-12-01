@@ -1,0 +1,1 @@
+<mujoco><size memory="10M" nkey="1" nuserdata="2"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>

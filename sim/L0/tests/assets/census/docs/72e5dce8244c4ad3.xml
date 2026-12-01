@@ -1,0 +1,1 @@
+<mujoco><compiler autolimits="false"/><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/><site name="s1"/><body pos="0 0 -0.5"><joint type="hinge"/><geom size="0.1"/><site name="s2"/></body></body></worldbody><tendon><fixed name="t" actuatorfrcrange="-1 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>

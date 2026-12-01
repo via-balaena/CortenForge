@@ -1,17 +1,21 @@
 //! `<option>` values as MuJoCo 3.5.0 loads them (book L28; ledger L24, L131).
 //!
 //! MuJoCo's reader and compiler check no `<option>` number but
-//! `actuatorgroupdisable`'s groups (`xml_native_reader.cc:1181-1229`), so
-//! every document here loads in
-//! MuJoCo 3.5.0 (measured) and keeps what it writes. This crate refuses a
-//! timestep that is not above zero (`D-OPTION-TIMESTEP`) and keeps a negative
-//! count as zero (`D-OPTION-NEGATIVE-COUNT`). The whole documents are in the
-//! parity census, which runs each against MuJoCo's.
+//! `actuatorgroupdisable`'s groups (`xml_native_reader.cc:1181-1229`), so every
+//! document here loads in MuJoCo 3.5.0 (measured) and keeps what it writes.
+//! This crate refuses a timestep that is not above zero (`D-OPTION-TIMESTEP`)
+//! and keeps a negative count as zero (`D-OPTION-NEGATIVE-COUNT`). A `<flag
+//! nativeccd="disable">`, with which MuJoCo collides convex pairs with libccd,
+//! which sim-core does not port, is refused after the keyframes, with this
+//! crate's other refusals of what MuJoCo loads (book L47, Q66; `D-NATIVECCD`).
+//! The whole documents are in the parity census, which runs each against
+//! MuJoCo's.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::float_cmp)]
 
 use sim_core::Model;
-use sim_mjcf::{MjcfError, load_model};
+use sim_mjcf::{MjcfError, load_model, model_from_mjcf, parse_mjcf_str};
+use std::fmt::Write;
 
 /// A box resting on a plane, under an `<option>` with `attributes`.
 fn resting(attributes: &str) -> String {
@@ -223,4 +227,42 @@ fn a_negative_override_margin_is_kept() {
 </mujoco>"#,
     );
     assert_eq!(within, (-0.01, 1, vec![-0.01]));
+}
+
+/// A free box under one `<option>` section for each of `flags`, a `<flag>`'s
+/// attributes.
+fn flagged(flags: &[&str]) -> String {
+    let mut options = String::new();
+    for flag in flags {
+        write!(options, "<option><flag {flag}/></option>").unwrap();
+    }
+    format!(
+        r#"<mujoco>{options}<worldbody><body pos="0 0 1"><freejoint/><geom type="box" size="0.1 0.1 0.1"/></body></worldbody></mujoco>"#
+    )
+}
+
+/// Whether `error` is the refusal of `<flag nativeccd="disable">`.
+fn is_nativeccd(error: &MjcfError) -> bool {
+    matches!(error, MjcfError::Unsupported { .. }) && error.to_string().contains("D-NATIVECCD")
+}
+
+#[test]
+fn nativeccd_disable_is_refused() {
+    // MuJoCo 3.5.0 loads each with mjDSBL_NATIVECCD set: the last
+    // `<option>` that writes the flag decides it.
+    for options in [
+        &["nativeccd=\"disable\""][..],
+        &["nativeccd=\"enable\"", "nativeccd=\"disable\""],
+        // A later `<option>` writing another flag keeps it disabled.
+        &["nativeccd=\"disable\"", "energy=\"enable\""],
+    ] {
+        let error = load_model(&flagged(options)).unwrap_err();
+        assert!(is_nativeccd(&error), "{options:?}: {error}");
+    }
+    // MuJoCo 3.5.0 loads it with the flag clear.
+    load_model(&flagged(&["nativeccd=\"disable\"", "nativeccd=\"enable\""])).unwrap();
+    // A model built in code is refused alike.
+    let mjcf = parse_mjcf_str(&flagged(&["nativeccd=\"disable\""])).unwrap();
+    let error = model_from_mjcf(&mjcf, None).unwrap_err();
+    assert!(is_nativeccd(&error), "{error}");
 }

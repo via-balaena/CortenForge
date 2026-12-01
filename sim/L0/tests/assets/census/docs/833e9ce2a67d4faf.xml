@@ -1,0 +1,1 @@
+<mujoco><default><default class="p"><joint actuatorfrcrange="-2 2"/><default class="k"><joint damping="1"/></default></default></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge" class="k"/><geom size="0.1"/></body></worldbody></mujoco>

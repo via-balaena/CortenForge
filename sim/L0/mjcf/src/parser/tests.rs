@@ -220,7 +220,7 @@ fn test_parse_vector3() {
         r#"geom pos="1.0 2.0 3.0" axis="  1   2   3  ""#,
         4,
     );
-    let a = Attrs::new(&e).expect("attributes");
+    let a = Attrs::peek(&e).expect("attributes");
     let v = a.vec3("pos").expect("should parse").expect("present");
     assert_relative_eq!(v.x, 1.0, epsilon = 1e-10);
     assert_relative_eq!(v.y, 2.0, epsilon = 1e-10);
@@ -2531,4 +2531,44 @@ fn t3_duplicate_config_key_rejected() {
         err.contains("duplicate config key"),
         "expected 'duplicate config key' error, got: {err}"
     );
+}
+
+// ── The read-tracking guard (book L47) ─────────────────────────────────────
+
+/// A read at a schema path that names no element is refused on every
+/// document, so a mistyped path cannot leave the guard checking nothing.
+#[test]
+fn a_read_at_a_path_naming_no_element_is_refused() {
+    let e = quick_xml::events::BytesStart::from_content(r#"geom size="1""#, 4);
+    let error = Attrs::read(&e, "mujoco/body/nope", |a| Ok(a.string("size"))).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("no element at schema path mujoco/body/nope"),
+        "{error}"
+    );
+}
+
+/// A reader of one element that asks for an attribute its schema does not
+/// take reads it nowhere: a debug build flags it (ledger L489).
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "asks for 'bogus'")]
+fn a_read_of_what_the_schema_does_not_take_there_is_flagged() {
+    let e = quick_xml::events::BytesStart::from_content(r#"geom size="1""#, 4);
+    drop(Attrs::read(&e, "mujoco/body/geom", |a| {
+        Ok(a.string("bogus"))
+    }));
+}
+
+/// A reader several elements share reads what an element's schema does not
+/// take as absent: a motor has no `actdim`, which a `<general>` takes.
+#[test]
+fn a_shared_read_of_what_the_schema_does_not_take_there_is_absent() {
+    let e = quick_xml::events::BytesStart::from_content(r#"motor actdim="1""#, 5);
+    let actdim = Attrs::read_shared(&e, "mujoco/actuator/motor", |a| a.int("actdim")).unwrap();
+    assert_eq!(actdim, None);
+    let e = quick_xml::events::BytesStart::from_content(r#"general actdim="1""#, 7);
+    let actdim = Attrs::read_shared(&e, "mujoco/actuator/general", |a| a.int("actdim")).unwrap();
+    assert_eq!(actdim, Some(1));
 }
