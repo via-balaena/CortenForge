@@ -26,8 +26,9 @@
 //! repeated before a later name in the tree), this crate names the other
 //! (ledger L353).
 //!
-//! This crate does not read a camera, light, material, texture or `<custom>`
-//! element, so their names are not checked (ledger L376). A mesh's and a
+//! A body's cameras and lights are checked after its sites (ledger L376).
+//! A material's, a texture's and a `<custom>` element's names are not
+//! checked (ledger L376; a tuple's: `D-TUPLE-UNCHECKED`). A mesh's and a
 //! height field's written names are checked before any other, before the
 //! classes are applied (`builder::mesh::check_written_names`), then the
 //! names they take from their files (`builder::mesh::name_assets`), which
@@ -62,7 +63,8 @@ impl Seen {
 /// this order, MuJoCo 3.5.0's between sections: the contact pairs, then
 /// exclusions; the flexes, then skins; the equalities in document order; the
 /// tendons, actuators, sensors and keyframes; then the world's tree, each
-/// body, then its joints, geoms and sites, then its child bodies (MuJoCo
+/// body, then its joints, geoms, sites, cameras and lights, then its child
+/// bodies (MuJoCo
 /// reads a body's elements in document order); then the
 /// `frames` ([`frame_names`]); then the extension's plugin instances, which
 /// MuJoCo checks only when it compiles.
@@ -136,7 +138,8 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
     Ok(())
 }
 
-/// A body's joints', geoms' and sites' names, for [`check_names`].
+/// A body's joints', geoms', sites', cameras' and lights' names, for
+/// [`check_names`].
 fn body_elements(body: &MjcfBody, seen: &mut Seen) -> Result<()> {
     let at = |kind, name: &str| Location::named(kind, name).in_body(&body.name);
     for joint in &body.joints {
@@ -151,6 +154,16 @@ fn body_elements(body: &MjcfBody, seen: &mut Seen) -> Result<()> {
     for site in &body.sites {
         seen.add(ElementKind::Site, &site.name, || {
             at(ElementKind::Site, &site.name)
+        })?;
+    }
+    for camera in &body.cameras {
+        seen.add(ElementKind::Camera, &camera.name, || {
+            at(ElementKind::Camera, &camera.name)
+        })?;
+    }
+    for light in &body.lights {
+        seen.add(ElementKind::Light, &light.name, || {
+            at(ElementKind::Light, &light.name)
         })?;
     }
     Ok(())

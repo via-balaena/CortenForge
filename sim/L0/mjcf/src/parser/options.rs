@@ -1,10 +1,11 @@
-//! `<option>`, `<compiler>`, `<size>`, `<statistic>` and `<flag>` parsing.
+//! `<option>`, `<compiler>`, `<size>`, `<statistic>`, `<visual>` and `<flag>`
+//! parsing.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::io::BufRead;
 
-use crate::error::{MjcfError, Result};
+use crate::error::{Location, MjcfError, Result};
 use crate::keywords;
 
 use crate::types::{
@@ -49,23 +50,65 @@ pub(super) fn parse_statistic_attrs(e: &BytesStart, statistic: &mut MjcfStatisti
     })
 }
 
-/// Parse `<size>` element attributes into MjcfModel nuser_* fields.
-/// Multiple `<size>` elements merge with last-writer-wins per attribute.
-/// Each `nuser_` below -1 is refused, the first in the order MuJoCo 3.5.0's
-/// reader reads them (`xml_native_reader.cc:1408-1430`), `nuser_cam`
-/// included, which this crate checks and does not keep (DT-126); the parser
-/// keeps the refusal until the document is read (`parse_mujoco`).
-pub(super) fn parse_size_attrs(e: &BytesStart, model: &mut MjcfModel) -> Result<()> {
+/// What the `<size>` elements read so far wrote of the arena's sizes, which
+/// a later `<size>`'s `nstack` and `njmax` are checked against, as MuJoCo
+/// 3.5.0's reader checks them against its spec's values.
+pub(super) struct SizeSeen {
+    /// Whether a `memory` other than the default is held: MuJoCo keeps the
+    /// last size written (an `int64`, so 2^64 - 1 is its default, -1),
+    /// and a written `-1` leaves it as it was.
+    memory: bool,
+    /// The last `nstack` written, -1 until one is.
+    nstack: i32,
+    /// The last `njmax` written, -1 until one is.
+    njmax: i32,
+}
+
+impl Default for SizeSeen {
+    fn default() -> Self {
+        Self {
+            memory: false,
+            nstack: -1,
+            njmax: -1,
+        }
+    }
+}
+
+/// A `<size>` element read onto `model` as MuJoCo 3.5.0's reader reads it
+/// (`mjXReader::Size`, `xml_native_reader.cc:1279-1431`), in its order:
+/// `memory` ([`memory_size`]), `nuserdata`, `nkey`, `nconmax` (below -1
+/// refused), `nstack` and `njmax`, then each `nuser_` (below -1 refused,
+/// `nuser_cam` included, which this crate keeps for a camera's user data and
+/// makes no camera of, DT-126). An `nstack` or `njmax` is refused where the
+/// one an earlier `<size>` wrote is below -1 (MuJoCo tests the value it holds
+/// before it reads this one, `s->nstack`, so the first written below -1 is
+/// not refused) and, but for -1, beside a `memory` held (`seen`). Every value
+/// is an integer as `ReadAttrInt` reads one. Multiple `<size>` elements
+/// merge, last writer winning per attribute; the parser keeps a refusal
+/// until the document is read (`parse_mujoco`). The arena's sizes
+/// (`memory`, `nconmax`, `nstack`, `njmax`) have no effect here (registry
+/// `D-ARENA`), nor has `nuserdata`, a negative one refused once the model is
+/// built, where MuJoCo makes its mjData (`D-USERDATA`).
+pub(super) fn parse_size_attrs(
+    e: &BytesStart,
+    model: &mut MjcfModel,
+    seen: &mut SizeSeen,
+) -> Result<()> {
     Attrs::read(e, "mujoco/size", |a| {
-        // The sizes of MuJoCo's arena (`memory`, `njmax`, `nconmax`,
-        // `nstack`: registry D-ARENA) and of its user data, which sim-core
-        // does not keep: accepted with no effect (book L47). MuJoCo's
-        // reader checks their values (ledger L315).
-        a.pass_over(&["memory", "njmax", "nconmax", "nstack", "nuserdata"]);
+        if let Some(text) = a.text("memory") {
+            let size = memory_size(text)
+                .ok_or_else(|| MjcfError::invalid_value("size", "memory", MEMORY_EXPECTED))?;
+            if let Some(bytes) = size {
+                seen.memory = bytes != u64::MAX;
+            }
+        }
+        if let Some(n) = a.int("nuserdata")? {
+            model.nuserdata = n;
+        }
         if let Some(n) = a.int("nkey")? {
             model.nkey = n;
         }
-        let nuser = |name: &str| match a.int(name)? {
+        let at_least_minus_one = |name: &str| match a.int(name)? {
             Some(n) if n < -1 => Err(MjcfError::invalid_value(
                 "size",
                 name,
@@ -73,30 +116,309 @@ pub(super) fn parse_size_attrs(e: &BytesStart, model: &mut MjcfModel) -> Result<
             )),
             value => Ok(value),
         };
-        if let Some(val) = nuser("nuser_body")? {
+        at_least_minus_one("nconmax")?;
+        for (name, held) in [("nstack", &mut seen.nstack), ("njmax", &mut seen.njmax)] {
+            let Some(n) = a.int(name)? else {
+                continue;
+            };
+            if *held < -1 {
+                return Err(MjcfError::invalid_value(
+                    "size",
+                    name,
+                    format!("{name} must be >= -1 (an earlier <size> wrote {held})"),
+                ));
+            }
+            if n != -1 && seen.memory {
+                return Err(MjcfError::invalid_value(
+                    "size",
+                    name,
+                    format!("either 'memory' and '{name}' attribute can be specified, not both"),
+                ));
+            }
+            *held = n;
+        }
+        if let Some(val) = at_least_minus_one("nuser_body")? {
             model.nuser_body = val;
         }
-        if let Some(val) = nuser("nuser_jnt")? {
+        if let Some(val) = at_least_minus_one("nuser_jnt")? {
             model.nuser_jnt = val;
         }
-        if let Some(val) = nuser("nuser_geom")? {
+        if let Some(val) = at_least_minus_one("nuser_geom")? {
             model.nuser_geom = val;
         }
-        if let Some(val) = nuser("nuser_site")? {
+        if let Some(val) = at_least_minus_one("nuser_site")? {
             model.nuser_site = val;
         }
-        nuser("nuser_cam")?;
-        if let Some(val) = nuser("nuser_tendon")? {
+        if let Some(val) = at_least_minus_one("nuser_cam")? {
+            model.nuser_cam = val;
+        }
+        if let Some(val) = at_least_minus_one("nuser_tendon")? {
             model.nuser_tendon = val;
         }
-        if let Some(val) = nuser("nuser_actuator")? {
+        if let Some(val) = at_least_minus_one("nuser_actuator")? {
             model.nuser_actuator = val;
         }
-        if let Some(val) = nuser("nuser_sensor")? {
+        if let Some(val) = at_least_minus_one("nuser_sensor")? {
             model.nuser_sensor = val;
         }
         Ok(())
     })
+}
+
+/// How MuJoCo 3.5.0's reader reads one attribute of a `<visual>` child.
+#[derive(Clone, Copy)]
+enum Visual {
+    /// One integer, as `ReadAttrInt` reads it.
+    Int,
+    /// A keyword of `bool_map`: exactly `false` or `true`.
+    Bool,
+    /// Exactly this many numbers, each a `float`.
+    Real(usize),
+}
+
+/// Each `<visual>` child's attributes in the order MuJoCo 3.5.0's reader reads
+/// them (`xml_native_reader.cc:3165-3276`), with how it reads each.
+const VISUAL: [(&str, &[(&str, Visual)]); 6] = {
+    use Visual::{Bool, Int, Real};
+    [
+        (
+            "global",
+            &[
+                ("cameraid", Int),
+                ("orthographic", Bool),
+                ("fovy", Real(1)),
+                ("ipd", Real(1)),
+                ("azimuth", Real(1)),
+                ("elevation", Real(1)),
+                ("linewidth", Real(1)),
+                ("glow", Real(1)),
+                ("offwidth", Int),
+                ("offheight", Int),
+                ("realtime", Real(1)),
+                ("ellipsoidinertia", Bool),
+                ("bvactive", Bool),
+            ],
+        ),
+        (
+            "quality",
+            &[
+                ("shadowsize", Int),
+                ("offsamples", Int),
+                ("numslices", Int),
+                ("numstacks", Int),
+                ("numquads", Int),
+            ],
+        ),
+        (
+            "headlight",
+            &[
+                ("ambient", Real(3)),
+                ("diffuse", Real(3)),
+                ("specular", Real(3)),
+                ("active", Int),
+            ],
+        ),
+        (
+            "map",
+            &[
+                ("stiffness", Real(1)),
+                ("stiffnessrot", Real(1)),
+                ("force", Real(1)),
+                ("torque", Real(1)),
+                ("alpha", Real(1)),
+                ("fogstart", Real(1)),
+                ("fogend", Real(1)),
+                ("znear", Real(1)),
+                ("zfar", Real(1)),
+                ("haze", Real(1)),
+                ("shadowclip", Real(1)),
+                ("shadowscale", Real(1)),
+                ("actuatortendon", Real(1)),
+            ],
+        ),
+        (
+            "scale",
+            &[
+                ("forcewidth", Real(1)),
+                ("contactwidth", Real(1)),
+                ("contactheight", Real(1)),
+                ("connect", Real(1)),
+                ("com", Real(1)),
+                ("camera", Real(1)),
+                ("light", Real(1)),
+                ("selectpoint", Real(1)),
+                ("jointlength", Real(1)),
+                ("jointwidth", Real(1)),
+                ("actuatorlength", Real(1)),
+                ("actuatorwidth", Real(1)),
+                ("framelength", Real(1)),
+                ("framewidth", Real(1)),
+                ("constraint", Real(1)),
+                ("slidercrank", Real(1)),
+                ("frustum", Real(1)),
+            ],
+        ),
+        (
+            "rgba",
+            &[
+                ("fog", Real(4)),
+                ("haze", Real(4)),
+                ("force", Real(4)),
+                ("inertia", Real(4)),
+                ("joint", Real(4)),
+                ("actuator", Real(4)),
+                ("actuatornegative", Real(4)),
+                ("actuatorpositive", Real(4)),
+                ("com", Real(4)),
+                ("camera", Real(4)),
+                ("light", Real(4)),
+                ("selectpoint", Real(4)),
+                ("connect", Real(4)),
+                ("contactpoint", Real(4)),
+                ("contactforce", Real(4)),
+                ("contactfriction", Real(4)),
+                ("contacttorque", Real(4)),
+                ("contactgap", Real(4)),
+                ("rangefinder", Real(4)),
+                ("constraint", Real(4)),
+                ("slidercrank", Real(4)),
+                ("crankbroken", Real(4)),
+                ("frustum", Real(4)),
+                ("bv", Real(4)),
+                ("bvactive", Real(4)),
+            ],
+        ),
+    ]
+};
+
+/// A `<visual>` section read as MuJoCo 3.5.0's reader reads it
+/// (`mjXReader::Visual`, `xml_native_reader.cc:3152-3283`): how a model is
+/// drawn, which this crate does not draw (book L47's accepted-with-no-effect
+/// kinds; registry `D-VISUAL`), each child's values read in MuJoCo's order,
+/// types and counts ([`VISUAL`]) and dropped. A `realtime` not above 0 is
+/// refused, and so is a `znear` not above 0, in MuJoCo's words, each where
+/// MuJoCo checks it (a NaN passes both). The schema takes each child once per
+/// section and any number of sections.
+///
+/// The section is read to its end whatever its children hold, so that the
+/// document can be read on: its first fault, located by `locate_at` (a
+/// reader position), is returned once its end is read (`Ok(Some(fault))`),
+/// for the caller to name in MuJoCo's order of sections; `Err` is a fault
+/// in the XML itself.
+pub(super) fn parse_visual<R: BufRead>(
+    reader: &mut Reader<R>,
+    empty: bool,
+    locate_at: &dyn Fn(u64) -> Location,
+) -> Result<Option<MjcfError>> {
+    if empty {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    let mut fault: Option<MjcfError> = None;
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
+                let child_empty = matches!(event, Event::Empty(_));
+                let tag = e.name().as_ref().to_vec();
+                let child = String::from_utf8_lossy(&tag).into_owned();
+                let read = match VISUAL.iter().find(|(name, _)| *name == child) {
+                    Some((_, attributes)) => read_visual_child(e, &child, attributes).err(),
+                    None => unread_child("mujoco/visual", &tag),
+                };
+                if let Some(error) = read
+                    && fault.is_none()
+                {
+                    let at = locate_at(reader.buffer_position());
+                    fault = Some(error.with_location_if_unknown(at));
+                }
+                skip_element(reader, &tag, child_empty)?;
+            }
+            Ok(Event::End(ref e)) if e.name().as_ref() == b"visual" => break,
+            Ok(Event::Eof) => return Err(MjcfError::eof_in("visual")),
+            Ok(_) => {}
+            Err(e) => return Err(MjcfError::xml(e)),
+        }
+        buf.clear();
+    }
+    Ok(fault)
+}
+
+/// One `<visual>` child's attributes, read as [`parse_visual`] says.
+fn read_visual_child(e: &BytesStart, child: &str, attributes: &[(&str, Visual)]) -> Result<()> {
+    Attrs::read(e, &format!("mujoco/visual/{child}"), |a| {
+        for &(name, how) in attributes {
+            match how {
+                Visual::Int => {
+                    a.int(name)?;
+                }
+                Visual::Bool => {
+                    a.boolean(name)?;
+                }
+                Visual::Real(count) => {
+                    let Some(values) = a.vector(name)? else {
+                        continue;
+                    };
+                    if values.len() != count {
+                        return Err(a.wrong_count(name, ValueCount::Exactly(count), values.len()));
+                    }
+                    let message = match (child, name) {
+                        ("global", "realtime") => "realtime must be greater than 0",
+                        ("map", "znear") => "znear must be strictly positive",
+                        _ => continue,
+                    };
+                    if values[0] <= 0.0 {
+                        return Err(MjcfError::invalid_value(child, name, message));
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// MuJoCo 3.5.0's words for a `memory` it cannot read.
+const MEMORY_EXPECTED: &str = "unsigned integer with an optional suffix {K,M,G,T,P,E} is \
+     expected in attribute 'memory' (or the size specified is too big)";
+
+/// A `<size memory>` as MuJoCo 3.5.0's reader reads it
+/// (`xml_native_reader.cc:1281-1365`): one word between spaces, which is
+/// exactly `-1` (`Some(None)`: the default, nothing written), or an unsigned
+/// integer as an `istream` reads one (a leading `+` taken, no `-`) with at
+/// most one suffix letter `K` `M` `G` `T` `P` `E`, in either case, shifting
+/// it by 10 to 60 bits (`Some(Some(bytes))`); `None` for anything else, or a
+/// size past 64 bits (measured on each form: `1Z`, `abc`, `-5`, `-0`,
+/// `1.5M`, `1MB`, `1 M`, `""`, `K`, `0x10`, `1e3` refused; `+1M`, ` 1M `,
+/// `-1`, `1k`, `1024` read).
+#[allow(clippy::option_option)] // the attribute's fault, its default, its size
+fn memory_size(text: &str) -> Option<Option<u64>> {
+    let mut words = text
+        .split(super::attrs::is_c_space)
+        .filter(|w| !w.is_empty());
+    let word = words.next()?;
+    if words.next().is_some() {
+        return None;
+    }
+    if word == "-1" {
+        return Some(None);
+    }
+    let unsigned = word.strip_prefix('+').unwrap_or(word);
+    let digits = unsigned.len()
+        - unsigned
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len();
+    let (number, suffix) = unsigned.split_at(digits);
+    let base: u64 = number.parse().ok()?;
+    let shift = match suffix {
+        "" => 0,
+        "K" | "k" => 10,
+        "M" | "m" => 20,
+        "G" | "g" => 30,
+        "T" | "t" => 40,
+        "P" | "p" => 50,
+        "E" | "e" => 60,
+        _ => return None,
+    };
+    (base <= (u64::MAX << shift) >> shift).then_some(Some(base << shift))
 }
 
 /// An `<option>` element, read onto `option`: MuJoCo reads every `<option>`,

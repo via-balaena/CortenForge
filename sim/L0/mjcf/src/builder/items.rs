@@ -3,7 +3,8 @@
 //! frames and composites where they are written.
 
 use crate::types::{
-    MjcfBody, MjcfComposite, MjcfFlexcomp, MjcfFrame, MjcfGeom, MjcfItem, MjcfJoint, MjcfSite,
+    MjcfBody, MjcfCamera, MjcfComposite, MjcfFlexcomp, MjcfFrame, MjcfGeom, MjcfItem, MjcfJoint,
+    MjcfLight, MjcfSite,
 };
 
 /// One element of a body or a frame, owned.
@@ -16,6 +17,8 @@ pub(super) enum Element {
     Composite(MjcfComposite),
     // Boxed: a flexcomp is the largest element by far.
     Flexcomp(Box<MjcfFlexcomp>),
+    Camera(MjcfCamera),
+    Light(MjcfLight),
 }
 
 /// What a body or a frame holds, moved out of it: each kind's list and the
@@ -30,6 +33,8 @@ pub(super) struct Contents {
     frames: Vec<MjcfFrame>,
     composites: Vec<MjcfComposite>,
     flexcomps: Vec<MjcfFlexcomp>,
+    cameras: Vec<MjcfCamera>,
+    lights: Vec<MjcfLight>,
 }
 
 impl Contents {
@@ -44,6 +49,8 @@ impl Contents {
             frames: std::mem::take(&mut body.frames),
             composites: std::mem::take(&mut body.composites),
             flexcomps: std::mem::take(&mut body.flexcomps),
+            cameras: std::mem::take(&mut body.cameras),
+            lights: std::mem::take(&mut body.lights),
         }
     }
 
@@ -57,13 +64,15 @@ impl Contents {
             frames: std::mem::take(&mut frame.frames),
             composites: std::mem::take(&mut frame.composites),
             flexcomps: std::mem::take(&mut frame.flexcomps),
+            cameras: std::mem::take(&mut frame.cameras),
+            lights: std::mem::take(&mut frame.lights),
             ..Self::default()
         }
     }
 
     /// Its elements in the order `items` gives them, then each element no
-    /// entry reaches, each list in its own order, frames, composites and then
-    /// flexcomps last (`MjcfBody::items`).
+    /// entry reaches, each list in its own order, frames, composites,
+    /// flexcomps, then cameras and lights last (`MjcfBody::items`).
     pub(super) fn into_elements(self) -> Vec<Element> {
         let Self {
             items,
@@ -74,6 +83,8 @@ impl Contents {
             frames,
             composites,
             flexcomps,
+            cameras,
+            lights,
         } = self;
         let mut joints = joints.into_iter();
         let mut geoms = geoms.into_iter();
@@ -82,6 +93,8 @@ impl Contents {
         let mut frames = frames.into_iter();
         let mut composites = composites.into_iter();
         let mut flexcomps = flexcomps.into_iter();
+        let mut cameras = cameras.into_iter();
+        let mut lights = lights.into_iter();
         let mut elements: Vec<Element> = items
             .iter()
             .filter_map(|item| match item {
@@ -92,6 +105,8 @@ impl Contents {
                 MjcfItem::Frame => frames.next().map(Element::Frame),
                 MjcfItem::Composite => composites.next().map(Element::Composite),
                 MjcfItem::Flexcomp => flexcomps.next().map(|f| Element::Flexcomp(Box::new(f))),
+                MjcfItem::Camera => cameras.next().map(Element::Camera),
+                MjcfItem::Light => lights.next().map(Element::Light),
             })
             .collect();
         elements.extend(joints.map(Element::Joint));
@@ -101,6 +116,8 @@ impl Contents {
         elements.extend(frames.map(Element::Frame));
         elements.extend(composites.map(Element::Composite));
         elements.extend(flexcomps.map(|f| Element::Flexcomp(Box::new(f))));
+        elements.extend(cameras.map(Element::Camera));
+        elements.extend(lights.map(Element::Light));
         elements
     }
 
@@ -135,6 +152,14 @@ impl Contents {
                 self.flexcomps.push(*flexcomp);
                 MjcfItem::Flexcomp
             }
+            Element::Camera(camera) => {
+                self.cameras.push(camera);
+                MjcfItem::Camera
+            }
+            Element::Light(light) => {
+                self.lights.push(light);
+                MjcfItem::Light
+            }
         };
         self.items.push(item);
     }
@@ -155,6 +180,8 @@ impl Contents {
         body.frames = self.frames;
         body.composites = self.composites;
         body.flexcomps = self.flexcomps;
+        body.cameras = self.cameras;
+        body.lights = self.lights;
     }
 
     /// The elements put back into `frame`, whose lists `take_from_frame`
@@ -168,6 +195,8 @@ impl Contents {
         frame.frames = self.frames;
         frame.composites = self.composites;
         frame.flexcomps = self.flexcomps;
+        frame.cameras = self.cameras;
+        frame.lights = self.lights;
     }
 }
 
@@ -196,6 +225,8 @@ mod tests {
                 Element::Frame(f) => format!("frame {}", f.name.as_deref().unwrap_or("")),
                 Element::Composite(c) => format!("composite {}", c.prefix),
                 Element::Flexcomp(f) => format!("flexcomp {}", f.name),
+                Element::Camera(c) => format!("camera {}", c.name),
+                Element::Light(l) => format!("light {}", l.name),
             })
             .collect()
     }

@@ -66,9 +66,6 @@ fn what_the_schema_does_not_take_in_a_frames_subtree_is_passed_over() {
 #[test]
 fn what_has_no_effect_here_is_passed_over() {
     for xml in [
-        // <size>: MuJoCo's arena (D-ARENA) and its user data.
-        r#"<mujoco><size memory="10M" nuserdata="2"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        r#"<mujoco><size njmax="100" nconmax="50" nstack="100000"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
         // Saving a model, which this crate does not.
         r#"<mujoco><compiler saveinertial="true"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
         // How a mesh is drawn; `params` without `builtin`, which MuJoCo does

@@ -5,9 +5,12 @@
   <option timestep="0.002" gravity="0 0 -9.81" integrator="RK4">
     <flag warmstart="disable"/>
   </option>
+  <size nuserdata="1" nuser_cam="3"/>
   <default>
     <geom friction="0.8 0.01 0.001" fitscale="1.5"/>
     <joint damping="0.1" armature="0.01"/>
+    <camera fovy="30" zaxis="0 1 1"/>
+    <light dir="0 1 -1"/>
     <default class="arm">
       <geom type="capsule" size="0.05 0.2" fitscale="0.9"/>
       <joint type="hinge" axis="0 1 0" range="-1 1"/>
@@ -22,7 +25,7 @@
   <worldbody>
     <geom name="floor" type="plane" size="5 5 0.1"/>
     <geom name="ground" type="hfield" hfield="hf" pos="3 0 0"/>
-    <camera name="watch" mode="targetbody" target="base" pos="2 2 2"/>
+    <camera name="watch" mode="targetbody" target="base" pos="2 2 2" sensorsize="1 1" resolution="10 10" focal="0.5 0.5" principalpixel="1 2" user="1 2"/>
     <body name="base" pos="0 0 1" quat="1 0 0 0">
       <freejoint name="root" align="true"/>
       <geom name="fitted" type="box" mesh="tet" fitscale="2"/>

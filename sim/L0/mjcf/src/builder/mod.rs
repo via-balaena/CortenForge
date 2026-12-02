@@ -36,6 +36,7 @@ mod select;
 pub mod sensor;
 mod sleep;
 pub mod tendon;
+mod view;
 
 use nalgebra::{DVector, UnitQuaternion, Vector3};
 use sim_core::{
@@ -382,16 +383,20 @@ fn model_from_mjcf_unwrapped(
     // (`SetNuser`, `user_model.cc:4926`) and compiles every body before it
     // fuses (`:4931-4938`). The user data's refusal is returned where this
     // crate checks user data, below, and the bodies' and the cameras' and
-    // lights' targets' with the checks RL-6a added; a sum of inertias
-    // refused as the bodies fuse comes after both. Of two faults, this crate
-    // can name another than MuJoCo, which checks each body's user data and
-    // targets in its turn (ledger L353).
+    // lights' (`view::camera_light_fault`) with the checks RL-6a added; a sum
+    // of inertias refused as the bodies fuse comes after both. Of two faults,
+    // this crate can name another than MuJoCo, which checks each body's user
+    // data, cameras and lights in its turn (ledger L353).
     let tree_user = builder.finalize_tree_user_data(&mjcf);
     builder.apply_mass_pipeline(1);
-    let tree_fault = builder
-        .check_bodies(0)
-        .err()
-        .or_else(|| fuse::target_fault(&mjcf.worldbody, &builder.body_name_to_id));
+    let tree_fault = builder.check_bodies(0).err().or_else(|| {
+        view::camera_light_fault(
+            &mjcf.worldbody,
+            &builder.body_name_to_id,
+            &mjcf.compiler,
+            mjcf.nuser_cam,
+        )
+    });
     if let Some(references) = &fuse_references
         && let Err(fault) = builder.fuse_static(references)
     {
@@ -430,7 +435,14 @@ fn model_from_mjcf_unwrapped(
         return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
     }
 
-    // Process sensors (must be after bodies, joints, tendons, actuators)
+    // Process sensors (must be after bodies, joints, tendons, actuators), the
+    // tree's cameras named for a frame sensor of one
+    let mut cameras = vec![&mjcf.worldbody];
+    while let Some(body) = cameras.pop() {
+        let named = body.cameras.iter().filter(|c| !c.name.is_empty());
+        builder.camera_names.extend(named.map(|c| c.name.clone()));
+        cameras.extend(&body.children);
+    }
     if let Err(e) = builder.process_sensors(&mjcf.sensors) {
         return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
     }
@@ -487,6 +499,7 @@ fn model_from_mjcf_unwrapped(
     builder.check_free_joints_on_top_level()?;
     let automatic = builder.automatic_range_fault();
     let flex_equality = builder.flex_equality_fault.take();
+    let camera_sensor = builder.camera_sensor_fault.take();
     // Of the flexcomps refused after the keyframes, the first in document
     // order (flex order), whichever stage found it; the type refused when made
     // (gmsh) has been named before any of them.
@@ -541,6 +554,20 @@ fn model_from_mjcf_unwrapped(
         .map(|(i, kf)| (kf.name.clone(), i))
         .collect();
 
+    // A negative `<size nuserdata>`, refused where MuJoCo 3.5.0 makes its
+    // mjData, after the keyframes and before `mj_setConst`'s checks ("could
+    // not create mjData", `mj_makeRawData`, `user_model.cc:5113-5116`;
+    // measured, beside a tendon's sleep policy below).
+    if mjcf.nuserdata < 0 {
+        return Err(MjcfError::invalid_value(
+            "size",
+            "nuserdata",
+            format!(
+                "could not create mjData: must be >= 0, got {}",
+                mjcf.nuserdata
+            ),
+        ));
+    }
     // An explicit `allowed` or `init` on a tree a coupling tendon reaches,
     // refused as `mj_setConst` refuses it, after the keyframes and before
     // the refusals below, which MuJoCo does not make.
@@ -568,8 +595,9 @@ fn model_from_mjcf_unwrapped(
     // `D-FLEX-TET-ELASTICITY`, which MuJoCo computes), an edge of three
     // triangles in a flex that bends (`D-FLEX-BEND-NONMANIFOLD`), a
     // pair naming a geom "" where the model has an unnamed geom
-    // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it); every check above has
-    // taken MuJoCo's value.
+    // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it), a frame sensor of a
+    // camera or in a camera's frame (`D-FRAME-SENSOR-CAMERA`, which MuJoCo
+    // makes); every check above has taken MuJoCo's value.
     joint::check_ball_then_slide(&model)?;
     tendon::check_fixed_tendon_armature(&model)?;
     if let Some(error) = automatic {
@@ -600,6 +628,9 @@ fn model_from_mjcf_unwrapped(
         return Err(error);
     }
     if let Some(error) = flex_equality {
+        return Err(error);
+    }
+    if let Some(error) = camera_sensor {
         return Err(error);
     }
     flex::check_flex_condims(&mjcf.flex)?;
@@ -1039,6 +1070,13 @@ pub struct ModelBuilder {
     /// The first flexcomp flex sim-core does not take (rule (c)), built with
     /// every vertex fixed and refused after the keyframes, with its flex id.
     pub(crate) flexcomp_fault: Option<(usize, MjcfError)>,
+    /// The model's cameras' names, which a frame sensor's `objname` or
+    /// `refname` names where its type is `camera`.
+    pub(crate) camera_names: HashSet<String>,
+    /// The first frame sensor of a camera, or in a camera's frame, which
+    /// MuJoCo makes and this crate refuses after the keyframes
+    /// (`D-FRAME-SENSOR-CAMERA`).
+    pub(crate) camera_sensor_fault: Option<MjcfError>,
     /// The jointless bodies made for pinned flexcomp points, in id order:
     /// MuJoCo has no such body, so the mass pipeline's bounds skip them.
     pub(crate) flex_stand_ins: Vec<usize>,

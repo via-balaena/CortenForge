@@ -1,0 +1,1 @@
+<mujoco><visual><map znear="0"/></visual><size nuser_cam="-2"/><default><geom type="bad"/></default><worldbody/></mujoco>

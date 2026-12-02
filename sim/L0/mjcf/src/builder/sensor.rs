@@ -282,7 +282,7 @@ impl ModelBuilder {
     /// user sensors honor it; any other kind ignores it (a document cannot
     /// give one: the schema check refuses it).
     fn resolve_sensor_object(
-        &self,
+        &mut self,
         sensor_type: MjSensorType,
         objname: Option<&str>,
         objtype_str: Option<&str>,
@@ -407,13 +407,25 @@ impl ModelBuilder {
                                 .ok_or_else(|| MjcfError::undefined(ElementKind::Geom, name))?;
                             Ok((MjObjectType::Geom, id))
                         }
+                        // sim-core keeps no camera (D-CAMERA), whose pose
+                        // MuJoCo's frame sensors read (`engine_sensor.c:112-114`):
+                        // a camera the model does not hold is MuJoCo's
+                        // fault, one it holds is refused after the keyframes
+                        // ([`Self::camera_sensor_fault`]), the sensor built
+                        // meanwhile on the world body, never on another
+                        // object of the camera's name.
                         "camera" => {
-                            // DT-120: Camera deferred. Warn and fall through to heuristic.
-                            warn!(
-                                "objtype='camera' not yet supported (DT-120); \
-                                 falling back to name heuristic for sensor"
-                            );
-                            self.resolve_frame_sensor_by_name(name)
+                            if !self.camera_names.contains(name) {
+                                return Err(MjcfError::invalid_model(format!(
+                                    "unrecognized name '{name}' of sensorized object"
+                                )));
+                            }
+                            self.camera_sensor_fault.get_or_insert_with(|| {
+                                MjcfError::unsupported(
+                                    "a frame sensor of a camera (registry D-FRAME-SENSOR-CAMERA)",
+                                )
+                            });
+                            Ok((MjObjectType::XBody, 0))
                         }
                         other => Err(MjcfError::invalid_keyword("sensor", "objtype", other)),
                     }
@@ -522,7 +534,7 @@ impl ModelBuilder {
     ///   (site → body as XBody → geom priority)
     /// - Both present → dispatch on reftype string, look up refname
     fn resolve_reference_object(
-        &self,
+        &mut self,
         reftype_str: Option<&str>,
         refname: Option<&str>,
     ) -> Result<(MjObjectType, usize)> {
@@ -559,12 +571,20 @@ impl ModelBuilder {
                     .ok_or_else(|| MjcfError::undefined(ElementKind::Geom, name))?;
                 Ok((MjObjectType::Geom, id))
             }
+            // As a frame sensor of a camera is: MuJoCo's fault where the
+            // model holds no such camera, else refused after the keyframes,
+            // not dropped (`engine_sensor.c:138-140`; D-FRAME-SENSOR-CAMERA).
             Some("camera") => {
-                // DT-120: Camera not yet implemented. Warn and ignore.
-                warn!(
-                    "reftype='camera' not yet supported (DT-120); \
-                     ignoring reftype/refname for sensor"
-                );
+                if !self.camera_names.contains(name) {
+                    return Err(MjcfError::invalid_model(format!(
+                        "unrecognized name '{name}' of object"
+                    )));
+                }
+                self.camera_sensor_fault.get_or_insert_with(|| {
+                    MjcfError::unsupported(
+                        "a frame sensor in a camera's frame (registry D-FRAME-SENSOR-CAMERA)",
+                    )
+                });
                 Ok((MjObjectType::None, 0))
             }
             Some(other) => Err(MjcfError::invalid_keyword("sensor", "reftype", other)),

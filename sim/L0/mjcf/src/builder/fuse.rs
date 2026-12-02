@@ -25,8 +25,8 @@ use super::ModelBuilder;
 use super::eig3::full_inertia;
 use super::frame::frame_accum_child;
 use super::mass::{MJ_MINVAL, global_inertia, off_center};
-use crate::error::{ElementKind, Location, MjcfError, Result};
-use crate::types::{MjcfBody, MjcfModel, MjcfSensor, MjcfSensorType, SpatialPathElement};
+use crate::error::{MjcfError, Result};
+use crate::types::{MjcfModel, MjcfSensor, MjcfSensorType, SpatialPathElement};
 
 /// The names `FuseStatic` resolves before it fuses a named body
 /// (`user_model.cc:4243-4254`): a body whose name one of them needs, or one
@@ -74,10 +74,10 @@ impl FuseReferences {
         let mut stack = vec![&mjcf.worldbody];
         while let Some(body) = stack.pop() {
             bodies.extend(
-                body.camera_targets
+                body.cameras
                     .iter()
-                    .chain(&body.light_targets)
-                    .cloned(),
+                    .filter_map(|c| c.target.clone())
+                    .chain(body.lights.iter().filter_map(|l| l.target.clone())),
             );
             body_names.insert(body.name.as_str());
             site_names.extend(body.sites.iter().map(|site| site.name.as_str()));
@@ -165,32 +165,6 @@ fn sensor_bodies(sensor: &MjcfSensor, names_a_body: impl Fn(&str) -> bool) -> Ve
         _ => {}
     }
     names
-}
-
-/// MuJoCo 3.5.0's refusal of a camera's or a light's target that names no
-/// body ("unknown target body in camera", "… in light",
-/// `user_objects.cc:4073-4082`, `:4240-4257`): the first in the tree's
-/// preorder, a body's cameras before its lights. `bodies` is the tree's body
-/// name map. MuJoCo makes it in the turn of the body holding it (`:4111`,
-/// `:4281`); this crate makes it after every body's own checks, so of it and
-/// another fault this crate names the other (ledger L353).
-pub fn target_fault(world: &MjcfBody, bodies: &HashMap<String, usize>) -> Option<MjcfError> {
-    let mut stack = vec![world];
-    while let Some(body) = stack.pop() {
-        for (targets, of) in [
-            (&body.camera_targets, "camera"),
-            (&body.light_targets, "light"),
-        ] {
-            if targets.iter().any(|t| !bodies.contains_key(t)) {
-                return Some(
-                    MjcfError::invalid_model(format!("unknown target body in {of}"))
-                        .at(Location::named(ElementKind::Body, &body.name)),
-                );
-            }
-        }
-        stack.extend(body.children.iter().rev());
-    }
-    None
 }
 
 /// A body as `FuseStatic` moves it: its children, geoms and sites in its

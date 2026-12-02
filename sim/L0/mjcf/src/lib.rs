@@ -211,13 +211,14 @@ pub use parser::parse_mjcf_str;
 pub use types::{
     AngleUnit, CompositeGeom, CompositeJoint, CompositeShape, CompositeSite, CompositeType,
     EqualityKind, FlexcompDof, FlexcompType, FluidShape, InertiaFromGeom, MjcfActuator,
-    MjcfActuatorType, MjcfBody, MjcfCompiler, MjcfComposite, MjcfConeType, MjcfConnect,
+    MjcfActuatorType, MjcfBody, MjcfCamera, MjcfCompiler, MjcfComposite, MjcfConeType, MjcfConnect,
     MjcfDefault, MjcfDistance, MjcfEquality, MjcfEqualityDefaults, MjcfFlag, MjcfFlexcomp,
     MjcfFlexcompPins, MjcfFrame, MjcfGeom, MjcfGeomDefaults, MjcfGeomType, MjcfInertial,
     MjcfIntegrator, MjcfItem, MjcfJacobianType, MjcfJoint, MjcfJointDefaults, MjcfJointEquality,
-    MjcfJointType, MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfOption, MjcfSensorDefaults, MjcfSite,
-    MjcfSiteDefaults, MjcfSolverType, MjcfStatistic, MjcfTendon, MjcfTendonDefaults,
-    MjcfTendonType, MjcfTuple, MjcfTupleElement, MjcfWeld, Prefix, SpatialPathElement, TfAuto,
+    MjcfJointType, MjcfLight, MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfOption,
+    MjcfSensorDefaults, MjcfSite, MjcfSiteDefaults, MjcfSolverType, MjcfStatistic, MjcfTendon,
+    MjcfTendonDefaults, MjcfTendonType, MjcfTuple, MjcfTupleElement, MjcfWeld, Prefix,
+    SpatialPathElement, TfAuto,
 };
 pub use validation::{ValidationResult, validate};
 
