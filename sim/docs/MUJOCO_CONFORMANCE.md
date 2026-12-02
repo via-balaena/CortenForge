@@ -85,7 +85,7 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for geoms, joints, sites, tendons, sensors, meshes, pairs, equalities, cameras, lights and materials; 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
 | `<custom>` | ✓ | ⚠️ | Tuples read (D-TUPLE-UNCHECKED); numerics and texts accepted with no effect (D-CUSTOM-NUMERIC-TEXT) |
 | `<extension>` | ✓ | ❌ | Plugin system, low priority |
-| `<asset>` | ✓ | ⚠️ | Meshes and height fields made; materials, textures and skins (and `<deformable>` skins) read and checked as MuJoCo's reader and compiler check them before a file is opened, every name that refers to a material or a texture looked up where MuJoCo looks it up, with no effect but a material's alpha, which a rangefinder's ray reads (D-MATERIAL, D-TEXTURE, D-SKIN, D-DISCARDVISUAL-REFERENCE); the files a texture or a skin names are not opened (ledger L501) |
+| `<asset>` | ✓ | ⚠️ | Meshes and height fields made; materials, textures and skins (and `<deformable>` skins) read and checked as MuJoCo's reader and compiler check them, a texture's and a skin's files opened and read as their format, every name that refers to a material or a texture looked up where MuJoCo looks it up, with no effect but a material's alpha, which a rangefinder's ray reads (D-MATERIAL, D-TEXTURE, D-SKIN, D-DISCARDVISUAL-REFERENCE); a file next to an included file not looked for there, as a mesh's (ledger L426) |
 | `<worldbody>` | ✓ | ✓ | Body hierarchy, `<frame>` element (pose composition, childclass, recursive nesting); cameras and lights read and checked as MuJoCo's reader and compiler read and check them, with no effect (D-CAMERA, D-LIGHT) |
 | `<contact>` | ✓ | ✓ | `<pair>`, `<exclude>`, contype/conaffinity bitmasks |
 | `<equality>` | ✓ | ✓ | Equality constraints |
@@ -138,7 +138,7 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 **Action items:**
 - [x] Implement `<compiler>` element (Phase 3 item #18 — `angle`, `meshdir`, `texturedir`) — Done: all A1–A12 attributes
 - [ ] Implement `body/@xyaxes` and `body/@zaxis` orientation parsing
-- [ ] Resolve remaining ⚠️ items: `<size>`, `<visual>`, `<asset>` (the files a texture or a skin names, ledger L501)
+- [ ] Resolve remaining ⚠️ items: `<size>`, `<visual>`, `<asset>` (materials, textures and skins checked, not made)
 - [x] Document intentional ❌ omissions (`<extension>`) in `sim/docs/ARCHITECTURE.md`
 - [x] Add parsing tests for each ✓ attribute — Phase 7 comprehensive parsing tests
 

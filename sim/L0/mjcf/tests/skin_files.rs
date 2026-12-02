@@ -125,12 +125,19 @@ fn a_skin_files_fault_is_refused_in_mujocos_words() {
         // SKN-14 to SKN-21.
         (Vec::new(), "' is empty"),
         (vec![0; 8], "missing header in SKN file '"),
+        (vec![0; 12], "missing header in SKN file '"),
         (
             header([3, 0, -1, 1]),
             "negative size in header of SKN file '",
         ),
         (header([3, 0, 1, 1]), "insufficient data in SKN file '"),
-        (cut(good(), 40), "', bone 0"),
+        // Its vertices, not its face.
+        (
+            [header([3, 0, 1, 1]), vec![0; 36]].concat(),
+            "insufficient data in SKN file '…' (skin",
+        ),
+        // A bone's record short of its 18 words, its vertex count among them.
+        (cut(good(), 40), "insufficient data in SKN file '…', bone 0"),
         (
             skn(3, 0, 1, &[("b", &[], &[])]),
             "vertex count must be positive in SKN file '",
@@ -162,10 +169,17 @@ fn a_skin_files_fault_is_refused_in_mujocos_words() {
             "vertex 2 must have positive total weight in skin",
         ),
     ];
+    // Each part of `words` between `…` in the error, in order.
     for (bytes, words) in cases {
         let error = outcome(&[("s.skn", bytes)], "", r#"name="s" file="s.skn""#)
             .unwrap_or_else(|| panic!("{words}: loads"));
-        assert!(error.contains(words), "{words}: {error}");
+        let mut rest = error.as_str();
+        for part in words.split('…') {
+            let at = rest
+                .find(part)
+                .unwrap_or_else(|| panic!("{words}: {error}"));
+            rest = &rest[at + part.len()..];
+        }
     }
     let error = outcome(&[], "", r#"name="s" file="missing.skn""#).unwrap();
     assert!(

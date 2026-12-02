@@ -1160,7 +1160,7 @@ data.step(&model).expect("should step");
 
 **Limitations:**
 - Composite bodies not supported
-- Textures, materials and skins read and checked, not made (a material's alpha reaches a rangefinder's ray); the files a texture or a skin names are not opened (meshes are loaded)
+- Textures, materials and skins read and checked, not made (a material's alpha reaches a rangefinder's ray); a texture's and a skin's files opened and read as MuJoCo reads them (Rigid-loading PR RL-12a3b2)
 
 **Files:** `sim-mjcf/src/lib.rs`, `parser.rs`, `types.rs`, `builder/`, `validation.rs`, `config.rs`, `include.rs`
 
@@ -1655,7 +1655,7 @@ Focus: Large standalone features, each potentially its own PR.
 | ~~Tendon coupling constraints~~ | §10 Equality | Low | ✅ **COMPLETED** | Pipeline `EqualityType::Tendon` + `extract_tendon_equality_jacobian()` in unified solver; two-tendon polynomial coupling + single-tendon lock (§37) |
 | ~~Flex edge constraints~~ | §10 Equality, §11 Deformables | Low | ✅ **COMPLETED** | Unified flex equality rows (`EqualityType::Flex`) in `assemble_unified_constraints()` (§6B) |
 | ~~SDF collision~~ | §4 Collision, §5 Geoms | High | ✅ **COMPLETED** | All 10 shape combinations implemented (see §5 notes) |
-| Skinned meshes | §11 Deformables | High | **Partial** | Read and checked as MuJoCo 3.5.0 checks them (Rigid-loading PR RL-12a3b); not made or drawn, a skin's file not opened (ledger L501) |
+| Skinned meshes | §11 Deformables | High | **Partial** | Read and checked as MuJoCo 3.5.0 checks them (Rigid-loading PR RL-12a3b); not made or drawn; its `.skn` file read and checked (RL-12a3b2) |
 | ~~Multi-threading~~ | §12 Performance | Medium | ✅ **Active** | Island-parallel solving removed in Phase 3; `BatchSim::step_all()` now uses rayon `par_iter_mut` for cross-environment parallelism; see [future_work_3 #9](./todo/future_work_3.md) |
 | ~~MJB binary format~~ | §13 Model Format | Low | ✅ **COMPLETED** | Faster loading via bincode serialization |
 

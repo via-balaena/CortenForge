@@ -527,8 +527,10 @@ sim-mjcf/src/builder/
 ├── flexcomp.rs     # <flexcomp>, made as MuJoCo's mjCFlexcomp::Make makes it
 ├── mass.rs         # Mass computation + post-processing
 ├── mesh.rs         # Mesh asset processing
+├── png.rs          # A PNG's header and image (a height field's, a texture's)
 ├── asset.rs        # Asset path resolution (mesh, height field and texture files)
-├── skin.rs         # A skin written in the document, as mjCSkin::Compile checks it
+├── skin.rs         # A skin and its .skn file, as mjCSkin::Compile and LoadSKN read them
+├── texture.rs      # A texture and its files, as mjCTexture::Compile reads them
 ├── discard.rs      # discardvisual, after every element is built and checked
 ├── fuse.rs         # fusestatic, as MuJoCo's FuseStatic, after every body is built
 ├── select.rs       # every body, geom and site array taken in a new order
