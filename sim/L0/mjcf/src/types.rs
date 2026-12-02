@@ -739,6 +739,12 @@ pub struct MjcfDefault {
     pub pair: Option<MjcfPairDefaults>,
     /// Default equality constraint parameters.
     pub equality: Option<MjcfEqualityDefaults>,
+    /// Its `<camera>`: one with no name, class or target ([`MjcfCamera`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub camera: Option<MjcfCamera>,
+    /// Its `<light>`: one with no name, class, target or texture.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub light: Option<MjcfLight>,
 }
 
 /// Default joint parameters.
@@ -1738,6 +1744,125 @@ impl MjcfJoint {
 // Site (Marker)
 // ============================================================================
 
+/// A `<camera>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `OneCamera` reads it (`xml_native_reader.cc:1949-2005`). This
+/// crate makes no camera (book L47's accepted-with-no-effect kinds; registry
+/// `D-CAMERA`): it keeps what MuJoCo's compiler checks of one
+/// (`mjCCamera::Compile`, `user_objects.cc:4087-4161`) and reads every other
+/// attribute to drop it. A class's camera has no name, class or target.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfCamera {
+    /// Its name; empty for none.
+    pub name: String,
+    /// Its `class`; `None` for its holder's `childclass`.
+    pub class: Option<String>,
+    /// The body it names as its `target`; an empty one is none.
+    pub target: Option<String>,
+    /// Its `euler`, one of the four alternative orientations, of which a
+    /// document writes at most one.
+    pub euler: Option<Vector3<f64>>,
+    /// Its `axisangle`.
+    pub axisangle: Option<Vector4<f64>>,
+    /// Its `xyaxes`.
+    pub xyaxes: Option<[f64; 6]>,
+    /// Its `zaxis`.
+    pub zaxis: Option<Vector3<f64>>,
+    /// Its vertical field of view, in degrees.
+    pub fovy: Option<f64>,
+    /// Its `sensorsize`, each a `float` in MuJoCo.
+    pub sensorsize: Option<[f64; 2]>,
+    /// Its `resolution`, in pixels.
+    pub resolution: Option<[i32; 2]>,
+    /// Its `focal`, each a `float`.
+    pub focal: Option<[f64; 2]>,
+    /// Its `focalpixel`, each a `float`.
+    pub focalpixel: Option<[f64; 2]>,
+    /// Its `principal`, each a `float`.
+    pub principal: Option<[f64; 2]>,
+    /// Its `principalpixel`, each a `float`.
+    pub principalpixel: Option<[f64; 2]>,
+    /// Its `user` data. A class's does not reach the camera it applies to
+    /// (measured on MuJoCo 3.5.0: the camera's user data stays zero).
+    pub user: Option<Vec<f64>>,
+}
+
+impl MjcfCamera {
+    /// This camera, or class's camera, with what it does not write taken from
+    /// `inherited` (its class's, or the class's parent's): each value it
+    /// writes kept, its alternative orientation over the inherited one as
+    /// MuJoCo keeps one (`defaults::alternative_over`); its name,
+    /// class, target and user data its own.
+    #[must_use]
+    pub fn over(&self, inherited: &Self) -> Self {
+        let (euler, axisangle, xyaxes, zaxis) = crate::defaults::alternative_over(
+            (self.euler, self.axisangle, self.xyaxes, self.zaxis),
+            (
+                inherited.euler,
+                inherited.axisangle,
+                inherited.xyaxes,
+                inherited.zaxis,
+            ),
+        );
+        Self {
+            name: self.name.clone(),
+            class: self.class.clone(),
+            target: self.target.clone(),
+            euler,
+            axisangle,
+            xyaxes,
+            zaxis,
+            fovy: self.fovy.or(inherited.fovy),
+            sensorsize: self.sensorsize.or(inherited.sensorsize),
+            resolution: self.resolution.or(inherited.resolution),
+            focal: self.focal.or(inherited.focal),
+            focalpixel: self.focalpixel.or(inherited.focalpixel),
+            principal: self.principal.or(inherited.principal),
+            principalpixel: self.principalpixel.or(inherited.principalpixel),
+            user: self.user.clone(),
+        }
+    }
+}
+
+/// A `<light>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `OneLight` reads it (`xml_native_reader.cc:2008-2058`). This crate
+/// makes no light (book L47's accepted-with-no-effect kinds; registry
+/// `D-LIGHT`): it keeps what MuJoCo's compiler checks of one
+/// (`mjCLight::Compile`, `user_objects.cc:4262-4282`) and reads every other
+/// attribute to drop it. A class's light has no name, class, target or
+/// texture.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfLight {
+    /// Its name; empty for none.
+    pub name: String,
+    /// Its `class`; `None` for its holder's `childclass`.
+    pub class: Option<String>,
+    /// The body it names as its `target`; an empty one is none.
+    pub target: Option<String>,
+    /// The texture it names; an empty one is none.
+    pub texture: Option<String>,
+    /// Its direction.
+    pub dir: Option<Vector3<f64>>,
+}
+
+impl MjcfLight {
+    /// This light, or class's light, with what it does not write taken from
+    /// `inherited`, as [`MjcfCamera::over`] takes a camera's.
+    #[must_use]
+    pub fn over(&self, inherited: &Self) -> Self {
+        Self {
+            name: self.name.clone(),
+            class: self.class.clone(),
+            target: self.target.clone(),
+            texture: self.texture.clone(),
+            dir: self.dir.or(inherited.dir),
+        }
+    }
+}
+
 /// Site from `<site>` element.
 ///
 /// Sites are markers and attachment points: they make no contacts, but a
@@ -2586,17 +2711,16 @@ pub struct MjcfFrame {
     /// document writes them, one entry each, as [`MjcfBody::items`] lists a
     /// body's: the frame's contents take its place among its holder's.
     pub items: Vec<MjcfItem>,
-    /// The bodies its cameras name as their `target`, and its lights
-    /// (`light_targets`): this crate makes no camera or light, and reads
-    /// them for the target alone, which MuJoCo 3.5.0 refuses where it names
-    /// no body ("unknown target body in camera", `user_objects.cc:4073-4082`)
-    /// and resolves before it fuses a body (`user_model.cc:4245-4246`), so
-    /// that `fusestatic` keeps a body one names.
+    /// Its cameras, in the order written: this crate makes no camera (book
+    /// L47's accepted-with-no-effect kinds; registry `D-CAMERA`) and keeps
+    /// what MuJoCo 3.5.0's compiler checks of each ([`MjcfCamera`]). A
+    /// camera's target is resolved before `fusestatic` fuses a body
+    /// (`user_model.cc:4245-4246`), so that it keeps a body one names.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub camera_targets: Vec<String>,
-    /// The bodies its lights name as their `target` (`camera_targets`).
+    pub cameras: Vec<MjcfCamera>,
+    /// Its lights, kept as its cameras are ([`MjcfLight`]; `D-LIGHT`).
     #[cfg_attr(feature = "serde", serde(default))]
-    pub light_targets: Vec<String>,
+    pub lights: Vec<MjcfLight>,
 }
 
 impl Default for MjcfFrame {
@@ -2617,8 +2741,8 @@ impl Default for MjcfFrame {
             composites: Vec::new(),
             flexcomps: Vec::new(),
             items: Vec::new(),
-            camera_targets: Vec::new(),
-            light_targets: Vec::new(),
+            cameras: Vec::new(),
+            lights: Vec::new(),
         }
     }
 }
@@ -2999,17 +3123,16 @@ pub struct MjcfBody {
     /// body's pose (`:2474`) and before it fuses static bodies
     /// (`user_model.cc:4932-4937`). `None` as read.
     pub pose_as_written: Option<(Vector3<f64>, Vector4<f64>)>,
-    /// The bodies its cameras name as their `target`, and its lights
-    /// (`light_targets`): this crate makes no camera or light, and reads
-    /// them for the target alone, which MuJoCo 3.5.0 refuses where it names
-    /// no body ("unknown target body in camera", `user_objects.cc:4073-4082`)
-    /// and resolves before it fuses a body (`user_model.cc:4245-4246`), so
-    /// that `fusestatic` keeps a body one names.
+    /// Its cameras, in the order written: this crate makes no camera (book
+    /// L47's accepted-with-no-effect kinds; registry `D-CAMERA`) and keeps
+    /// what MuJoCo 3.5.0's compiler checks of each ([`MjcfCamera`]). A
+    /// camera's target is resolved before `fusestatic` fuses a body
+    /// (`user_model.cc:4245-4246`), so that it keeps a body one names.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub camera_targets: Vec<String>,
-    /// The bodies its lights name as their `target` (`camera_targets`).
+    pub cameras: Vec<MjcfCamera>,
+    /// Its lights, kept as its cameras are ([`MjcfLight`]; `D-LIGHT`).
     #[cfg_attr(feature = "serde", serde(default))]
-    pub light_targets: Vec<String>,
+    pub lights: Vec<MjcfLight>,
     /// Explicit inertial properties.
     pub inertial: Option<MjcfInertial>,
     /// Joints attached to this body.
@@ -3067,8 +3190,8 @@ impl Default for MjcfBody {
             xyaxes: None,
             zaxis: None,
             pose_as_written: None,
-            camera_targets: Vec::new(),
-            light_targets: Vec::new(),
+            cameras: Vec::new(),
+            lights: Vec::new(),
             inertial: None,
             joints: Vec::new(),
             geoms: Vec::new(),

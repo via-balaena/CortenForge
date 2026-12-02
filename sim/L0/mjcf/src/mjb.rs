@@ -64,6 +64,10 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 
 /// Current MJB format version.
 ///
+/// 38 since Rigid-loading PR RL-12a3a's fourth commit: `MjcfBody` and
+/// `MjcfFrame` hold `cameras` and `lights` (`MjcfCamera`, `MjcfLight`) in
+/// place of `camera_targets` and `light_targets`, and `MjcfDefault` took
+/// `camera` and `light`.
 /// 37 since Rigid-loading PR RL-12a3a: `MjcfModel` took `nuserdata`.
 /// 36 since Rigid-loading PR RL-12a2b's fourth commit: `MjcfJoint` and
 /// `MjcfJointDefaults` took `springdamper`.
@@ -132,7 +136,7 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 /// one below mjMINVAL is refused (Rigid-loading PR RL-3b): a version-6 file
 /// holds 0.0 there for a flexcomp that did not write it. 6 since `MjcfFlex`
 /// took `vertex_bodies` (Rigid-loading L10).
-pub const MJB_VERSION: u32 = 37;
+pub const MJB_VERSION: u32 = 38;
 
 /// Header size in bytes (magic + version + flags).
 pub const MJB_HEADER_SIZE: usize = 12;

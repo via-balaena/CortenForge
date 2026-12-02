@@ -43,10 +43,10 @@ use nalgebra::{Vector3, Vector4};
 use crate::actuator_spec::{ActuatorSpec, Writer};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    MjcfActuator, MjcfContactPair, MjcfDefault, MjcfEqualityDefaults, MjcfGeom, MjcfGeomDefaults,
-    MjcfJoint, MjcfJointDefaults, MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfPairDefaults,
-    MjcfSensor, MjcfSensorDefaults, MjcfSite, MjcfSiteDefaults, MjcfTendon, MjcfTendonDefaults,
-    Prefix,
+    MjcfActuator, MjcfCamera, MjcfContactPair, MjcfDefault, MjcfEqualityDefaults, MjcfGeom,
+    MjcfGeomDefaults, MjcfJoint, MjcfJointDefaults, MjcfLight, MjcfMesh, MjcfMeshDefaults,
+    MjcfModel, MjcfPairDefaults, MjcfSensor, MjcfSensorDefaults, MjcfSite, MjcfSiteDefaults,
+    MjcfTendon, MjcfTendonDefaults, Prefix,
 };
 
 /// The name `class` and `childclass` may give the main class, which a
@@ -404,6 +404,30 @@ impl DefaultResolver {
         Ok(spec)
     }
 
+    /// A camera with its class's camera under it ([`MjcfCamera::over`]).
+    ///
+    /// # Errors
+    ///
+    /// [`MjcfError::UnknownClass`] for a class no `<default>` makes.
+    pub fn apply_to_camera(&self, camera: &MjcfCamera) -> Result<MjcfCamera> {
+        Ok(match &self.class(camera.class.as_deref())?.camera {
+            Some(class) => camera.over(class),
+            None => camera.clone(),
+        })
+    }
+
+    /// A light with its class's light under it ([`MjcfLight::over`]).
+    ///
+    /// # Errors
+    ///
+    /// [`MjcfError::UnknownClass`] for a class no `<default>` makes.
+    pub fn apply_to_light(&self, light: &MjcfLight) -> Result<MjcfLight> {
+        Ok(match &self.class(light.class.as_deref())?.light {
+            Some(class) => light.over(class),
+            None => light.clone(),
+        })
+    }
+
     /// Apply defaults to a site, returning a new site with defaults applied.
     ///
     /// # Errors
@@ -622,6 +646,14 @@ impl DefaultResolver {
                 parent.equality.as_ref(),
                 child.equality.as_ref(),
             ),
+            camera: match (&parent.camera, &child.camera) {
+                (Some(p), Some(c)) => Some(c.over(p)),
+                (p, c) => c.clone().or_else(|| p.clone()),
+            },
+            light: match (&parent.light, &child.light) {
+                (Some(p), Some(c)) => Some(c.over(p)),
+                (p, c) => c.clone().or_else(|| p.clone()),
+            },
         }
     }
 

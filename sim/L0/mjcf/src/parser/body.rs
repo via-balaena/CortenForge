@@ -16,6 +16,7 @@ use super::attrs::{Attrs, skip_element, unread_child, unread_child_of};
 use super::composite::parse_composite;
 use super::extension::parse_plugin_ref;
 use super::flexcomp::parse_flexcomp;
+use super::view::{read_camera, read_light};
 
 /// Parse worldbody element (`empty`: it closed itself, so it has no children).
 pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Result<MjcfBody> {
@@ -62,20 +63,15 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                             .push(parse_flexcomp(reader, e, child_empty)?);
                         worldbody.items.push(MjcfItem::Flexcomp);
                     }
-                    tag @ (b"camera" | b"light") => {
-                        // Its `target` alone: this crate makes no camera or light, which
-                        // it accepts with no effect (book L47).
-                        let path = format!("mujoco/body/{}", String::from_utf8_lossy(tag));
-                        let target = Attrs::read(e, &path, |a| {
-                            a.no_effect();
-                            Ok(a.string("target").filter(|t| !t.is_empty()))
-                        })?;
-                        if tag == b"camera" {
-                            worldbody.camera_targets.extend(target);
-                        } else {
-                            worldbody.light_targets.extend(target);
-                        }
-                        skip_element(reader, tag, child_empty)?;
+                    // Accepted with no effect (book L47), read as MuJoCo's
+                    // reader reads them (`super::view`).
+                    b"camera" => {
+                        worldbody.cameras.push(read_camera(e, false)?);
+                        skip_element(reader, b"camera", child_empty)?;
+                    }
+                    b"light" => {
+                        worldbody.lights.push(read_light(e, false)?);
+                        skip_element(reader, b"light", child_empty)?;
                     }
                     // MuJoCo 3.5.0's reader refuses these in the world body
                     // (`xml_native_reader.cc:3523-3528`, `:3545`, `:3558`; ledgers
@@ -185,20 +181,15 @@ pub(super) fn parse_body<R: BufRead>(
                             "mujoco/body/plugin",
                         )?);
                     }
-                    tag @ (b"camera" | b"light") => {
-                        // Its `target` alone: this crate makes no camera or light, which
-                        // it accepts with no effect (book L47).
-                        let path = format!("mujoco/body/{}", String::from_utf8_lossy(tag));
-                        let target = Attrs::read(e, &path, |a| {
-                            a.no_effect();
-                            Ok(a.string("target").filter(|t| !t.is_empty()))
-                        })?;
-                        if tag == b"camera" {
-                            body.camera_targets.extend(target);
-                        } else {
-                            body.light_targets.extend(target);
-                        }
-                        skip_element(reader, tag, child_empty)?;
+                    // Accepted with no effect (book L47), read as MuJoCo's
+                    // reader reads them (`super::view`).
+                    b"camera" => {
+                        body.cameras.push(read_camera(e, false)?);
+                        skip_element(reader, b"camera", child_empty)?;
+                    }
+                    b"light" => {
+                        body.lights.push(read_light(e, false)?);
+                        skip_element(reader, b"light", child_empty)?;
                     }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
                     name => {
@@ -501,24 +492,15 @@ pub(super) fn parse_frame<R: BufRead>(
                             .push(parse_flexcomp(reader, e, child_empty)?);
                         frame.items.push(MjcfItem::Flexcomp);
                     }
-                    tag @ (b"camera" | b"light") => {
-                        tracing::warn!(
-                            "skipping <{}> inside <frame>: camera/light not yet supported",
-                            String::from_utf8_lossy(tag)
-                        );
-                        // Its `target` alone: this crate makes no camera or light, which
-                        // it accepts with no effect (book L47).
-                        let path = format!("mujoco/body/{}", String::from_utf8_lossy(tag));
-                        let target = Attrs::read(e, &path, |a| {
-                            a.no_effect();
-                            Ok(a.string("target").filter(|t| !t.is_empty()))
-                        })?;
-                        if tag == b"camera" {
-                            frame.camera_targets.extend(target);
-                        } else {
-                            frame.light_targets.extend(target);
-                        }
-                        skip_element(reader, tag, child_empty)?;
+                    // Accepted with no effect (book L47), read as MuJoCo's
+                    // reader reads them (`super::view`).
+                    b"camera" => {
+                        frame.cameras.push(read_camera(e, false)?);
+                        skip_element(reader, b"camera", child_empty)?;
+                    }
+                    b"light" => {
+                        frame.lights.push(read_light(e, false)?);
+                        skip_element(reader, b"light", child_empty)?;
                     }
                     tag @ (b"joint" | b"freejoint" | b"inertial") => {
                         return Err(MjcfError::unsupported(format!(

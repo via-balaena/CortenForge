@@ -16,7 +16,8 @@ use crate::actuator_spec::ActuatorSpec;
 use crate::defaults::DefaultResolver;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    EqualityKind, MjcfBody, MjcfEquality, MjcfFrame, MjcfGeom, MjcfModel, MjcfSite,
+    EqualityKind, MjcfBody, MjcfCamera, MjcfEquality, MjcfFrame, MjcfGeom, MjcfLight, MjcfModel,
+    MjcfSite,
 };
 
 /// A body or frame still to visit, with the `childclass` its contents take
@@ -201,6 +202,8 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                     frames,
                     children,
                     flexcomps,
+                    cameras,
+                    lights,
                     ..
                 } = body;
                 if let Some(cc) = childclass.as_deref() {
@@ -219,6 +222,7 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                 }
                 apply_to_geoms(geoms, resolver, effective.as_deref(), name)?;
                 apply_to_sites(sites, resolver, effective.as_deref(), name)?;
+                apply_to_cameras_and_lights(cameras, lights, resolver, effective.as_deref(), name)?;
                 for flexcomp in flexcomps.iter_mut() {
                     flexcomp.class.clone_from(&effective);
                 }
@@ -250,6 +254,13 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                 let effective = frame.childclass.clone().or(inherited);
                 apply_to_geoms(&mut frame.geoms, resolver, effective.as_deref(), &body)?;
                 apply_to_sites(&mut frame.sites, resolver, effective.as_deref(), &body)?;
+                apply_to_cameras_and_lights(
+                    &mut frame.cameras,
+                    &mut frame.lights,
+                    resolver,
+                    effective.as_deref(),
+                    &body,
+                )?;
                 for flexcomp in &mut frame.flexcomps {
                     flexcomp.class.clone_from(&body_class);
                 }
@@ -286,6 +297,32 @@ fn apply_to_geoms(
             Location::named(ElementKind::Geom, geom.name.as_deref().unwrap_or("")).in_body(body);
         *geom = resolver.apply_to_geom(geom).map_err(|e| e.at(at.clone()))?;
         resolve_geom_fromto(geom).map_err(|e| e.with_location_if_unknown(at))?;
+    }
+    Ok(())
+}
+
+/// Each camera, then each light, of `body` (directly or in one of its
+/// frames) given its class: its own, else `childclass`.
+fn apply_to_cameras_and_lights(
+    cameras: &mut [MjcfCamera],
+    lights: &mut [MjcfLight],
+    resolver: &DefaultResolver,
+    childclass: Option<&str>,
+    body: &str,
+) -> Result<()> {
+    for camera in cameras {
+        if camera.class.is_none() {
+            camera.class = childclass.map(str::to_string);
+        }
+        let at = Location::named(ElementKind::Camera, &camera.name).in_body(body);
+        *camera = resolver.apply_to_camera(camera).map_err(|e| e.at(at))?;
+    }
+    for light in lights {
+        if light.class.is_none() {
+            light.class = childclass.map(str::to_string);
+        }
+        let at = Location::named(ElementKind::Light, &light.name).in_body(body);
+        *light = resolver.apply_to_light(light).map_err(|e| e.at(at))?;
     }
     Ok(())
 }

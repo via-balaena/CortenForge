@@ -74,10 +74,10 @@ impl FuseReferences {
         let mut stack = vec![&mjcf.worldbody];
         while let Some(body) = stack.pop() {
             bodies.extend(
-                body.camera_targets
+                body.cameras
                     .iter()
-                    .chain(&body.light_targets)
-                    .cloned(),
+                    .filter_map(|c| c.target.clone())
+                    .chain(body.lights.iter().filter_map(|l| l.target.clone())),
             );
             body_names.insert(body.name.as_str());
             site_names.extend(body.sites.iter().map(|site| site.name.as_str()));
@@ -177,11 +177,16 @@ fn sensor_bodies(sensor: &MjcfSensor, names_a_body: impl Fn(&str) -> bool) -> Ve
 pub fn target_fault(world: &MjcfBody, bodies: &HashMap<String, usize>) -> Option<MjcfError> {
     let mut stack = vec![world];
     while let Some(body) = stack.pop() {
-        for (targets, of) in [
-            (&body.camera_targets, "camera"),
-            (&body.light_targets, "light"),
+        let cameras = body.cameras.iter().filter_map(|c| c.target.as_ref());
+        let lights = body.lights.iter().filter_map(|l| l.target.as_ref());
+        for (mut targets, of) in [
+            (
+                Box::new(cameras) as Box<dyn Iterator<Item = &String>>,
+                "camera",
+            ),
+            (Box::new(lights), "light"),
         ] {
-            if targets.iter().any(|t| !bodies.contains_key(t)) {
+            if targets.any(|t| !bodies.contains_key(t)) {
                 return Some(
                     MjcfError::invalid_model(format!("unknown target body in {of}"))
                         .at(Location::named(ElementKind::Body, &body.name)),

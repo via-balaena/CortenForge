@@ -389,6 +389,10 @@ pub enum ElementKind {
     Geom,
     /// `<site>`.
     Site,
+    /// `<camera>`.
+    Camera,
+    /// `<light>`.
+    Light,
     /// `<mesh>`.
     Mesh,
     /// `<hfield>`.
@@ -425,6 +429,8 @@ impl fmt::Display for ElementKind {
             Self::Joint => "joint",
             Self::Geom => "geom",
             Self::Site => "site",
+            Self::Camera => "camera",
+            Self::Light => "light",
             Self::Mesh => "mesh",
             Self::Hfield => "hfield",
             Self::Flex => "flex",

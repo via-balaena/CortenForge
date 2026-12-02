@@ -20,6 +20,7 @@ mod options;
 mod schema;
 mod sensor;
 mod tendon;
+mod view;
 
 #[cfg(test)]
 mod tests;
@@ -366,8 +367,8 @@ fn parse_section<R: BufRead>(
             model.worldbody.composites.extend(wb.composites);
             model.worldbody.flexcomps.extend(wb.flexcomps);
             model.worldbody.items.extend(wb.items);
-            model.worldbody.camera_targets.extend(wb.camera_targets);
-            model.worldbody.light_targets.extend(wb.light_targets);
+            model.worldbody.cameras.extend(wb.cameras);
+            model.worldbody.lights.extend(wb.lights);
         }
         b"actuator" => {
             let actuators = parse_actuators(reader, empty)?;

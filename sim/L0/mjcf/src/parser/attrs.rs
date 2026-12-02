@@ -199,6 +199,25 @@ const SINGLE_PRECISION: [(&str, &str); 14] = [
 /// `mjmodel.h`).
 const FLOAT_ELEMENTS: [&str; 5] = ["global", "headlight", "map", "scale", "rgba"];
 
+/// The camera's and the light's attributes MuJoCo 3.5.0 reads as a `float`
+/// (`mjsCamera`, `mjsLight`, `mjspec.h`), as (element, attribute).
+const CAMERA_LIGHT_FLOATS: [(&str, &str); 14] = [
+    ("camera", "sensorsize"),
+    ("camera", "focal"),
+    ("camera", "focalpixel"),
+    ("camera", "principal"),
+    ("camera", "principalpixel"),
+    ("light", "bulbradius"),
+    ("light", "intensity"),
+    ("light", "range"),
+    ("light", "attenuation"),
+    ("light", "cutoff"),
+    ("light", "exponent"),
+    ("light", "ambient"),
+    ("light", "diffuse"),
+    ("light", "specular"),
+];
+
 /// `token` read as a `float`, when it is neither past the largest float nor,
 /// with digits not all zero, below the smallest normal one. Rust's parser
 /// rounds as `strtof` does: from the decimal, once.
@@ -229,8 +248,7 @@ pub(super) struct Attrs {
     element: String,
     list: Vec<(String, String)>,
     /// Whether each attribute of `list` has been taken: read, or passed
-    /// over for a reason its reader gives ([`Attrs::pass_over`],
-    /// [`Attrs::no_effect`]).
+    /// over for a reason its reader gives ([`Attrs::pass_over`]).
     taken: Vec<Cell<bool>>,
     /// What the element takes at the schema path it is read at
     /// ([`Attrs::read`]); `None` for a peek.
@@ -318,14 +336,6 @@ impl Attrs {
         }
     }
 
-    /// Marks every attribute taken: an element accepted with no effect
-    /// (book L47's third verdict), whose reader says so.
-    pub(super) fn no_effect(&self) {
-        for taken in &self.taken {
-            taken.set(true);
-        }
-    }
-
     /// Reads every attribute of `e`. A malformed attribute (`size=`) or one
     /// given twice is an XML error, as tinyxml2's `XML_ERROR_PARSING_ATTRIBUTE`
     /// is in MuJoCo (measured).
@@ -406,6 +416,31 @@ impl Attrs {
         parse: impl Fn(&str) -> Option<T>,
     ) -> Result<Option<String>> {
         self.keyword(name, |text| parse(text).map(|_| text.to_owned()))
+    }
+
+    /// Keywords written apart by spaces, as MuJoCo's `MapValues`
+    /// (`xml_util.cc:952-984`) reads them: each one `known` holds, none
+    /// twice, met in the order written; no keyword (an empty text, or spaces)
+    /// is the attribute absent.
+    pub(super) fn keywords(&self, name: &str, known: &[&str]) -> Result<Option<Vec<String>>> {
+        let Some(text) = self.text(name) else {
+            return Ok(None);
+        };
+        let mut found: Vec<String> = Vec::new();
+        for word in text.split(is_c_space).filter(|w| !w.is_empty()) {
+            if found.iter().any(|f| f == word) {
+                return Err(MjcfError::invalid_value(
+                    &self.element,
+                    name,
+                    format!("duplicate keyword: '{word}'"),
+                ));
+            }
+            if !known.contains(&word) {
+                return Err(MjcfError::invalid_keyword(&self.element, name, word));
+            }
+            found.push(word.to_owned());
+        }
+        Ok((!found.is_empty()).then_some(found))
     }
 
     /// Whether the attribute is written.
@@ -588,6 +623,7 @@ impl Attrs {
                 return Err(MjcfError::out_of_range_in(&self.element, name, token));
             }
             if SINGLE_PRECISION.contains(&(self.element.as_str(), name))
+                || CAMERA_LIGHT_FLOATS.contains(&(self.element.as_str(), name))
                 || FLOAT_ELEMENTS.contains(&self.element.as_str())
             {
                 return as_a_float(token)
