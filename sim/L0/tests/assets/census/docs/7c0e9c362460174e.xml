@@ -1,0 +1,1 @@
+<mujoco><default><default class="c"><material texture="nope"/></default></default><asset><texture name="t" type="2d" builtin="checker" width="4" height="4"/><material name="m" class="c" texture="t"/></asset></mujoco>

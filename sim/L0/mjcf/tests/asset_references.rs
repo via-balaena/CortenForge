@@ -328,3 +328,134 @@ fn of_two_faults_mujocos_is_named() {
         assert!(error.contains(words), "{doc}: {error}");
     }
 }
+
+#[test]
+fn a_class_value_is_looked_up_before_the_bodies() {
+    // MuJoCo makes a site, a tendon and a material from its class's and
+    // looks up what it took before the bodies, before the element's own
+    // value is read: a class's name no material or texture has is refused
+    // even where the element writes another; `discardvisual` clears what
+    // it took (review round 1's RA documents, measured 2026-12-02).
+    for (doc, words) in [
+        (
+            r#"<mujoco><default><material texture="nope"/></default><asset><material name="m"><layer role="rgb" texture=""/></material></asset></mujoco>"#,
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><material texture="nope"/></default></default><asset><texture name="t" type="2d" builtin="checker" width="4" height="4"/><material name="m" class="c" texture="t"/></asset></mujoco>"#,
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><material><layer role="normal" texture="nope"/></material></default><asset><material name="m"><layer role="normal" texture=""/></material></asset></mujoco>"#,
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="cm"><material texture="mclass"/></default></default><asset><texture name="t" builtin="flat" width="2"/><material name="m" class="cm"><layer role="rgb" texture="t"/></material></asset></mujoco>"#,
+            "unknown texture 'mclass'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><site material="nope"/></default></default><worldbody><site class="c" material=""/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><site material="nope"/></default></default><asset><material name="m"/></asset><worldbody><site class="c" material="m"/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="cs"><site material="sclass"/></default></default><asset><material name="m"/></asset><worldbody><body childclass="cs"><site material="m"/><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "unknown material 'sclass'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><tendon material="nope"/></default></default><worldbody><site name="s1"/><body pos="0 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><tendon><spatial class="c" material=""><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><tendon material="nope"/></default></default><asset><material name="m"/></asset><worldbody><site name="s1"/><body pos="0 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><tendon><spatial class="c" material="m"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+    ] {
+        let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+    for doc in [
+        r#"<mujoco><default><default class="cm"><material texture="mclass"/></default></default><asset><material name="m"/></asset></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><default><default class="c"><site material="m"/></default></default><asset><material name="m"/></asset><worldbody><site class="c" material=""/></worldbody></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><default><default class="cs"><site material="sclass"/></default></default><asset><texture name="bad" type="2d" builtin="flat" width="0" height="2"/></asset><worldbody><site class="cs" material=""/></worldbody></mujoco>"#,
+        r#"<mujoco><default><default class="p"><material><layer role="occlusion" texture="nope"/></material><default class="c"><material><layer role="occlusion" texture=""/></material></default></default></default><asset><material name="m" class="c"/></asset></mujoco>"#,
+        r#"<mujoco><default><default class="p"><material texture="nope"/><default class="c"><material texture=""/></default></default></default><asset><material name="m" class="c"/></asset></mujoco>"#,
+        r#"<mujoco><default><default class="p"><material><layer role="rgb" texture="nope"/></material><default class="c"><material texture="t"/></default></default></default><asset><texture name="t" type="2d" builtin="checker" width="4" height="4"/><material name="m" class="c"/></asset></mujoco>"#,
+    ] {
+        assert_eq!(outcome(doc), None, "{doc}");
+    }
+    // Of two faults: the class's before a builtin texture's, a height
+    // field's and a light's; then in MuJoCo's order, geoms, skins, sites,
+    // tendons, materials; a site's class's before its own.
+    for (doc, words) in [
+        (
+            r#"<mujoco><default><default class="c"><material texture="nope"/></default></default><asset><texture name="bad" type="2d" builtin="checker" width="0" height="4"/><material name="m" class="c"/></asset></mujoco>"#,
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><site material="nope"/></default></default><asset><texture name="bad" type="2d" builtin="checker" width="0" height="4"/></asset><worldbody><site class="c"/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><site material="nope"/></default><asset><texture name="bad" type="2d" builtin="checker" width="0" height="4"/></asset><worldbody><site/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><tendon material="nope"/></default></default><asset><texture name="bad" type="2d" builtin="checker" width="0" height="4"/></asset><worldbody><site name="s1"/><body pos="0 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><tendon><spatial class="c"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><material texture="nope"/></default></default><asset><material name="m" class="c"/><hfield name="h" nrow="2" ncol="2" size="1 1 1 0"/></asset></mujoco>"#,
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="c"><site material="nope"/></default></default><worldbody><light texture="zz"/><site class="c"/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="cs"><site material="sclass"/></default></default><worldbody><site class="cs" material="sown"/></worldbody></mujoco>"#,
+            "unknown material 'sclass'",
+        ),
+        (
+            r#"<mujoco><default><default class="cs"><site material="sclass"/></default></default><asset><skin material="skx" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><site class="cs"/></worldbody></mujoco>"#,
+            "unknown material 'skx'",
+        ),
+        (
+            r#"<mujoco><default><default class="cs"><site material="sclass"/></default><default class="ct"><tendon material="tclass"/></default></default><worldbody><site name="s1" class="cs"/><body pos="0 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><tendon><spatial class="ct"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+            "unknown material 'sclass'",
+        ),
+        (
+            r#"<mujoco><default><default class="ct"><tendon material="tclass"/></default><default class="cm"><material texture="mclass"/></default></default><asset><material name="m" class="cm"/></asset><worldbody><site name="s1"/><body pos="0 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><tendon><spatial class="ct"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+            "unknown material 'tclass'",
+        ),
+        (
+            r#"<mujoco><default><default class="cs"><site material="sclass"/></default></default><worldbody><site class="cs"/><geom size="0.1" material="gx"/></worldbody></mujoco>"#,
+            "unknown material 'gx'",
+        ),
+    ] {
+        let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn a_flexs_material_gives_way_to_a_bodys_fault() {
+    // MuJoCo compiles the bodies, a world light among them, before the flexes
+    // (review round 1's RA documents, measured 2026-12-02).
+    for (doc, words) in [
+        (
+            r#"<mujoco><worldbody><light texture="lx"/><body name="b1" pos="0 0 1"><joint/><geom size="0.1"/><site name="s1"/></body><body name="b2" pos="1 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><deformable><flex name="f" dim="1" body="b1 b2" vertex="0 0 0 0 0 0" element="0 1" material="nope"/></deformable></mujoco>"#,
+            "unknown texture 'lx'",
+        ),
+        (
+            r#"<mujoco><worldbody><light mode="targetbody" target="nobody"/><body name="b1" pos="0 0 1"><joint/><geom size="0.1"/><site name="s1"/></body><body name="b2" pos="1 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><deformable><flex name="f" dim="1" body="b1 b2" vertex="0 0 0 0 0 0" element="0 1" material="nope"/></deformable></mujoco>"#,
+            "unknown target body in light",
+        ),
+    ] {
+        let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}

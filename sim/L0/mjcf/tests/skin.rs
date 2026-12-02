@@ -533,3 +533,26 @@ fn fusestatic_keeps_a_body_a_skins_bone_names() {
         assert_eq!(model.nbody, nbody, "{doc}");
     }
 }
+
+#[test]
+fn a_bones_empty_body_name_names_an_unnamed_body() {
+    // MuJoCo's name map holds the empty name of an unnamed body, so a bone
+    // naming "" takes one where the model has one, a frame's too (review
+    // round 1's RA documents, measured 2026-12-02).
+    for doc in [
+        r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><frame><body><geom size="0.1"/></body></frame></worldbody></mujoco>"#,
+    ] {
+        assert!(load_model(doc).is_ok(), "{doc}");
+    }
+    for doc in [
+        r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body name="b" pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset></mujoco>"#,
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains("unknown body '' in skin"), "{doc}: {error}");
+    }
+}

@@ -438,7 +438,12 @@ fn model_from_mjcf_unwrapped(
     let skin_fault = skin::check_skins(
         &mjcf.skins,
         &mjcf.compiler,
-        |name| builder.body_name_to_id.contains_key(name),
+        // An empty name names an unnamed body, as MuJoCo's name map holds
+        // one (`user_model.cc:4436`; review RA-3).
+        |name| {
+            builder.body_name_to_id.contains_key(name)
+                || (name.is_empty() && builder.body_name.iter().any(Option::is_none))
+        },
         |name| materials.contains(name),
     )
     .err();
@@ -488,7 +493,11 @@ fn model_from_mjcf_unwrapped(
     // flexcomp's vertex bodies are bounded as every body is), each
     // material looked up among the document's
     builder.material_names = mjcf.materials.iter().map(|m| m.name.clone()).collect();
-    builder.process_flex_bodies(&mjcf.flex)?;
+    // A flex's fault gives way to the tree's, which MuJoCo meets compiling
+    // the bodies before the flexes (`user_model.cc:4933-4948`; review RA-5).
+    if let Err(e) = builder.process_flex_bodies(&mjcf.flex) {
+        return Err(tree_user.err().or(tree_fault).unwrap_or(e));
+    }
     builder.process_flexcomp_equalities(&mjcf.flex);
 
     // Each body made after the tree: its boundmass and boundinertia, then a

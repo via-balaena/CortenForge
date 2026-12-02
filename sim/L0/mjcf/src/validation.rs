@@ -474,6 +474,64 @@ fn check_indexed_assets(model: &MjcfModel) -> Result<()> {
                 );
             }
         }
+        check_class_assets(model, &materials)?;
+    }
+    Ok(())
+}
+
+/// Each site's, then each tendon's, then each material's CLASS value: the
+/// material its class's site and tendon name, and the textures its class's
+/// material names, role by role. MuJoCo makes each of these elements from its
+/// class's (the `mjCSite`, `mjCTendon` and `mjCMaterial` constructors,
+/// `user_objects.cc:3853-3861`, `:6076-6089`, `:5467-5478`) and its look-up
+/// before the bodies reads what it took, before the element's own value is
+/// read (`user_model.cc:1938-1980`): a class's name no material or texture
+/// has is refused there, even where the element writes another (review
+/// round 1's RA-1). The element's own value is looked up once every element
+/// is compiled ([`check_late_asset_references`]).
+fn check_class_assets(model: &MjcfModel, materials: &HashSet<&str>) -> Result<()> {
+    let resolver = crate::defaults::DefaultResolver::from_model(model)?;
+    let unknown = |name: Option<&str>| {
+        name.filter(|n| !n.is_empty() && !materials.contains(n))
+            .map(str::to_owned)
+    };
+    let mut site_id = 0;
+    for (body_id, _, body) in bodies_in_order(&model.worldbody) {
+        for site in &body.sites {
+            let class = resolver.class(site.class.as_deref())?;
+            if let Some(m) = unknown(class.site.as_ref().and_then(|s| s.material.as_deref())) {
+                let name = Some(site.name.as_str()).filter(|n| !n.is_empty());
+                let at = Location::nth(ElementKind::Site, name, site_id).within_nth(
+                    ElementKind::Body,
+                    body_name(body, body_id),
+                    body_id,
+                );
+                return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+            }
+            site_id += 1;
+        }
+    }
+    for (i, tendon) in model.tendons.iter().enumerate() {
+        let class = resolver.class(tendon.class.as_deref())?;
+        if let Some(m) = unknown(class.tendon.as_ref().and_then(|t| t.material.as_deref())) {
+            let name = Some(tendon.name.as_str()).filter(|n| !n.is_empty());
+            let at = Location::nth(ElementKind::Tendon, name, i);
+            return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+        }
+    }
+    let textures: HashSet<&str> = model.textures.iter().map(|t| t.name.as_str()).collect();
+    for (i, material) in model.materials.iter().enumerate() {
+        let class = resolver.class(material.class.as_deref())?;
+        let missing = class.material.as_ref().and_then(|m| {
+            m.textures
+                .iter()
+                .flatten()
+                .find(|t| !t.is_empty() && !textures.contains(t.as_str()))
+        });
+        if let Some(t) = missing {
+            let at = Location::nth(ElementKind::Material, Some(material.name.as_str()), i);
+            return Err(MjcfError::undefined(ElementKind::Texture, t.clone()).at(at));
+        }
     }
     Ok(())
 }
@@ -481,8 +539,8 @@ fn check_indexed_assets(model: &MjcfModel) -> Result<()> {
 /// Every site's material, then every tendon's, then each material's
 /// textures, role by role, as MuJoCo 3.5.0's `IndexAssets` checks them once
 /// every element is compiled, the sensors included (`user_model.cc:4976`):
-/// it reads a site's and a tendon's material as it compiles them, so the
-/// look-up before the bodies does not see them. Where `discardvisual`
+/// the element's own value, which MuJoCo reads as it compiles it; the look-up
+/// before the bodies read its class's ([`check_class_assets`]). Where `discardvisual`
 /// deleted the materials and the textures, a site's or a tendon's material
 /// is still looked up and a material's textures are not; a name the document
 /// defines is taken (registry `D-DISCARDVISUAL-REFERENCE`). An empty name
