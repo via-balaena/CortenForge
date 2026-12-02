@@ -549,10 +549,10 @@ fn model_from_mjcf_unwrapped(
     // An explicit `allowed` or `init` on a tree a coupling tendon reaches,
     // refused as `mj_setConst` refuses it, after the keyframes and before
     // the refusals below, which MuJoCo does not make.
-    sleep::check_tendon_sleep_policies(&model)?;
-    // A negative `<size nuserdata>`, refused where MuJoCo 3.5.0's
-    // `mj_makeData` refuses it, once the model is made ("could not create
-    // mjData", `engine_io.c:1055-1061`; measured).
+    // A negative `<size nuserdata>`, refused where MuJoCo 3.5.0 makes its
+    // mjData, after the keyframes and before `mj_setConst`'s checks ("could
+    // not create mjData", `mj_makeRawData`, `user_model.cc:5113-5116`;
+    // measured, beside a tendon's sleep policy below).
     if mjcf.nuserdata < 0 {
         return Err(MjcfError::invalid_value(
             "size",
@@ -563,6 +563,7 @@ fn model_from_mjcf_unwrapped(
             ),
         ));
     }
+    sleep::check_tendon_sleep_policies(&model)?;
 
     // The refusals this crate makes and MuJoCo does not, after the
     // keyframes: a slide after a ball, a fixed tendon's negative armature,

@@ -4804,3 +4804,4 @@ dfd6c237ac415cf1	sim/L0/mjcf/tests/actuator_force_limit.rs:197
 aea6589e3ebe6c6d	sim/L0/mjcf/tests/size_section.rs:130
 7e6001d677167ca5	sim/L0/mjcf/tests/visual_section.rs:50
 82d99c1d48f6933e	sim/L0/mjcf/tests/visual_section.rs:91
+c7edd41249f1a46c	sim/L0/mjcf/tests/size_section.rs:194

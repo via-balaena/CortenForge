@@ -4896,8 +4896,8 @@ pub struct MjcfModel {
     #[cfg_attr(feature = "serde", serde(default))]
     pub nkey: i32,
     /// `<size nuserdata>`, the last one written: sim-core keeps no user data,
-    /// and MuJoCo 3.5.0's `mj_makeData` refuses a negative one, which the
-    /// builder refuses once the model is built (registry `D-USERDATA`).
+    /// and MuJoCo 3.5.0 refuses a negative one where it makes its mjData,
+    /// which the builder refuses there (registry `D-USERDATA`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub nuserdata: i32,
     /// `<size nuser_cam>`, the last one written: a camera's user data longer

@@ -45,7 +45,7 @@ use self::equality::parse_equality;
 use self::extension::parse_extension;
 use self::keyframe::parse_keyframes;
 use self::options::{
-    parse_compiler, parse_option, parse_size_attrs, parse_statistic_attrs, parse_visual,
+    SizeSeen, parse_compiler, parse_option, parse_size_attrs, parse_statistic_attrs, parse_visual,
 };
 use self::sensor::parse_sensors;
 use self::tendon::parse_tendons;
@@ -286,9 +286,9 @@ fn parse_mujoco<R: BufRead>(
     }
     let mut buf = Vec::new();
     let mut size_fault: Option<MjcfError> = None;
-    // Whether a `<size>` wrote a `memory` other than -1, which a later
-    // `nstack` or `njmax` may not join (`parse_size_attrs`).
-    let mut memory_given = false;
+    // What the `<size>` elements read so far wrote of the arena's sizes
+    // (`parse_size_attrs`).
+    let mut size_seen = SizeSeen::default();
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -298,7 +298,7 @@ fn parse_mujoco<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 let section = e.name();
                 if section.as_ref() == b"size" {
-                    if let Err(fault) = parse_size_attrs(e, &mut model, &mut memory_given)
+                    if let Err(fault) = parse_size_attrs(e, &mut model, &mut size_seen)
                         && size_fault.is_none()
                     {
                         let at = locate_at(reader.buffer_position());

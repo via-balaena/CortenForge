@@ -1,8 +1,10 @@
 //! `<size>`, read as MuJoCo 3.5.0's reader reads it (`mjXReader::Size`,
 //! `xml_native_reader.cc:1279-1431`; book L47's accepted-with-no-effect
-//! kinds, ledger L315): its values have no effect here (registry `D-ARENA`),
-//! and each document below is refused where MuJoCo refuses it and loads where
-//! MuJoCo loads it (measured on MuJoCo 3.5.0, 2026-12-01).
+//! kinds, ledger L315): its values have no effect here (registries `D-ARENA`,
+//! `D-USERDATA`). Each document below was measured on MuJoCo 3.5.0
+//! (2026-12-01): refused here where MuJoCo's reader refuses it, and loaded
+//! where MuJoCo loads it but for the two `memory` sizes MuJoCo's engine
+//! cannot make an arena of, which load here (`D-ARENA`).
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -86,6 +88,25 @@ fn nstack_and_njmax_are_refused_beside_a_written_memory() {
         (r#"<size memory="1M" njmax="-1"/>"#, None),
         // nconmax is not checked against memory.
         (r#"<size memory="1M" nconmax="10"/>"#, None),
+        // A later `-1` leaves the memory held; 2^64 - 1, MuJoCo's default as
+        // the int64 it keeps, clears it, as written or after `+0`.
+        (
+            r#"<size memory="1K"/><size memory="-1" nstack="5"/>"#,
+            Some("nstack"),
+        ),
+        (
+            r#"<size memory="1K"/><size memory="-1"/><size nstack="5"/>"#,
+            Some("nstack"),
+        ),
+        (
+            r#"<size memory="18446744073709551615" nstack="1000"/>"#,
+            None,
+        ),
+        (
+            r#"<size memory="1K"/><size memory="18446744073709551615" nstack="5"/>"#,
+            None,
+        ),
+        (r#"<size memory="+018446744073709551615" njmax="5"/>"#, None),
     ] {
         match (outcome(size), refused) {
             (None, None) => {}
@@ -122,8 +143,34 @@ fn each_integer_is_read_as_read_attr_int_reads_one() {
         r#"<size nstack="-5"/>"#,
         r#"<size njmax="-5"/>"#,
         r#"<size nstack="100" njmax="10"/>"#,
+        // The other one, or a memory, after one below -1.
+        r#"<size nstack="-5"/><size njmax="3"/>"#,
+        r#"<size njmax="-5"/><size nstack="10"/>"#,
+        r#"<size nstack="-5"/><size memory="1K"/>"#,
     ] {
         assert_eq!(outcome(size), None, "{size}");
+    }
+    // An nstack or njmax a later <size> writes again, after one below -1:
+    // MuJoCo tests the value it holds (review RA-1's documents).
+    for (size, name) in [
+        (r#"<size nstack="-5"/><size nstack="10"/>"#, "nstack"),
+        (r#"<size njmax="-5"/><size njmax="10"/>"#, "njmax"),
+        (r#"<size nstack="-5"/><size nstack="-1"/>"#, "nstack"),
+        (r#"<size nstack="-2"/><size nstack="-2"/>"#, "nstack"),
+        (
+            r#"<size nstack="-5"/><size memory="1K" nstack="-1"/>"#,
+            "nstack",
+        ),
+        (
+            r#"<size njmax="-5"/><size memory="1K" njmax="-1"/>"#,
+            "njmax",
+        ),
+    ] {
+        let error = outcome(size).unwrap_or_else(|| panic!("{size} loads"));
+        assert!(
+            error.contains(&format!("{name} must be >= -1")),
+            "{size}: {error}"
+        );
     }
     // Two faults in one <size>: MuJoCo reads memory first.
     let error = outcome(r#"<size nconmax="-2" memory="abc"/>"#).unwrap();
@@ -131,7 +178,7 @@ fn each_integer_is_read_as_read_attr_int_reads_one() {
 }
 
 #[test]
-fn a_negative_nuserdata_is_refused_once_the_model_is_built() {
+fn a_negative_nuserdata_is_refused_where_mujoco_makes_its_data() {
     // MuJoCo 3.5.0: "could not create mjData".
     let error = outcome(r#"<size nuserdata="-1"/>"#).unwrap();
     assert!(error.contains("could not create mjData"), "{error}");
@@ -140,7 +187,16 @@ fn a_negative_nuserdata_is_refused_once_the_model_is_built() {
         outcome(r#"<size nuserdata="-1"/><size nuserdata="0"/>"#),
         None
     );
-    // Built after every check of the model: a geom's fault is named first.
+    // Refused where MuJoCo makes its mjData: before `mj_setConst`'s checks (a
+    // damped tendon coupling a tree that may sleep; MuJoCo names the data,
+    // review RW-1's document) ...
+    let error = load_model(
+        r#"<mujoco><size nuserdata="-1"/><option timestep="0.002"><flag sleep="enable"/></option><worldbody><body name="a" pos="0 0 1"><joint name="ja" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="sa"/></body><body name="b" pos="1 0 1" sleep="allowed"><joint name="jb" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="sb"/></body></worldbody><tendon><fixed name="t" damping="1"><joint joint="ja" coef="1"/><joint joint="jb" coef="1"/></fixed></tendon></mujoco>"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("could not create mjData"), "{error}");
+    // ... and after the model's own (a geom's fault is named first).
     let error = load_model(
         r#"<mujoco><size nuserdata="-1"/><worldbody><body><geom type="box" size="1"/></body></worldbody></mujoco>"#,
     )

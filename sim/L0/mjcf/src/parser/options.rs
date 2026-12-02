@@ -50,29 +50,57 @@ pub(super) fn parse_statistic_attrs(e: &BytesStart, statistic: &mut MjcfStatisti
     })
 }
 
+/// What the `<size>` elements read so far wrote of the arena's sizes, which
+/// a later `<size>`'s `nstack` and `njmax` are checked against, as MuJoCo
+/// 3.5.0's reader checks them against its spec's values.
+pub(super) struct SizeSeen {
+    /// Whether a `memory` other than the default is held: MuJoCo keeps the
+    /// last size written (an `int64`, so 2^64 - 1 is its default, -1),
+    /// and a written `-1` leaves it as it was.
+    memory: bool,
+    /// The last `nstack` written, -1 until one is.
+    nstack: i32,
+    /// The last `njmax` written, -1 until one is.
+    njmax: i32,
+}
+
+impl Default for SizeSeen {
+    fn default() -> Self {
+        Self {
+            memory: false,
+            nstack: -1,
+            njmax: -1,
+        }
+    }
+}
+
 /// A `<size>` element read onto `model` as MuJoCo 3.5.0's reader reads it
 /// (`mjXReader::Size`, `xml_native_reader.cc:1279-1431`), in its order:
-/// `memory` ([`memory_writes_a_size`]), `nuserdata`, `nkey`, `nconmax` (below -1
-/// refused), `nstack` and `njmax` (each refused beside a `memory` this or an
-/// earlier `<size>` wrote, `memory_given`, unless it is -1), then each
-/// `nuser_` (below -1 refused, `nuser_cam` included, which this crate checks
-/// and does not keep, DT-126). Every value is an integer as `ReadAttrInt`
-/// reads one. Multiple `<size>` elements merge, last writer winning per
-/// attribute; the parser keeps a refusal until the document is read
-/// (`parse_mujoco`). The arena's sizes (`memory`, `nconmax`, `nstack`,
-/// `njmax`) have no effect here (registry `D-ARENA`), nor has `nuserdata`,
-/// a negative one refused once the model is built, where MuJoCo's
-/// `mj_makeData` refuses it (`D-USERDATA`).
+/// `memory` ([`memory_size`]), `nuserdata`, `nkey`, `nconmax` (below -1
+/// refused), `nstack` and `njmax`, then each `nuser_` (below -1 refused,
+/// `nuser_cam` included, which this crate keeps for a camera's user data and
+/// makes no camera of, DT-126). An `nstack` or `njmax` is refused where the
+/// one an earlier `<size>` wrote is below -1 (MuJoCo tests the value it holds
+/// before it reads this one, `s->nstack`, so the first written below -1 is
+/// not refused) and, but for -1, beside a `memory` held (`seen`). Every value
+/// is an integer as `ReadAttrInt` reads one. Multiple `<size>` elements
+/// merge, last writer winning per attribute; the parser keeps a refusal
+/// until the document is read (`parse_mujoco`). The arena's sizes
+/// (`memory`, `nconmax`, `nstack`, `njmax`) have no effect here (registry
+/// `D-ARENA`), nor has `nuserdata`, a negative one refused once the model is
+/// built, where MuJoCo makes its mjData (`D-USERDATA`).
 pub(super) fn parse_size_attrs(
     e: &BytesStart,
     model: &mut MjcfModel,
-    memory_given: &mut bool,
+    seen: &mut SizeSeen,
 ) -> Result<()> {
     Attrs::read(e, "mujoco/size", |a| {
         if let Some(text) = a.text("memory") {
-            let writes_a_size = memory_writes_a_size(text)
+            let size = memory_size(text)
                 .ok_or_else(|| MjcfError::invalid_value("size", "memory", MEMORY_EXPECTED))?;
-            *memory_given |= writes_a_size;
+            if let Some(bytes) = size {
+                seen.memory = bytes != u64::MAX;
+            }
         }
         if let Some(n) = a.int("nuserdata")? {
             model.nuserdata = n;
@@ -89,17 +117,25 @@ pub(super) fn parse_size_attrs(
             value => Ok(value),
         };
         at_least_minus_one("nconmax")?;
-        // MuJoCo tests the value before it reads this one (`s->nstack`,
-        // `s->njmax`, -1 until written), so no value below -1 is refused
-        // (measured: `nstack="-5"` and `njmax="-5"` load).
-        for name in ["nstack", "njmax"] {
-            if a.int(name)?.is_some_and(|n| n != -1) && *memory_given {
+        for (name, held) in [("nstack", &mut seen.nstack), ("njmax", &mut seen.njmax)] {
+            let Some(n) = a.int(name)? else {
+                continue;
+            };
+            if *held < -1 {
+                return Err(MjcfError::invalid_value(
+                    "size",
+                    name,
+                    format!("{name} must be >= -1 (an earlier <size> wrote {held})"),
+                ));
+            }
+            if n != -1 && seen.memory {
                 return Err(MjcfError::invalid_value(
                     "size",
                     name,
                     format!("either 'memory' and '{name}' attribute can be specified, not both"),
                 ));
             }
+            *held = n;
         }
         if let Some(val) = at_least_minus_one("nuser_body")? {
             model.nuser_body = val;
@@ -333,14 +369,15 @@ const MEMORY_EXPECTED: &str = "unsigned integer with an optional suffix {K,M,G,T
 
 /// A `<size memory>` as MuJoCo 3.5.0's reader reads it
 /// (`xml_native_reader.cc:1281-1365`): one word between spaces, which is
-/// exactly `-1` (`Some(false)`: the default, no size written), or an
-/// unsigned integer as an `istream` reads one (a leading `+` taken, no `-`)
-/// with at most one suffix letter `K` `M` `G` `T` `P` `E`, in either case,
-/// shifting it by 10 to 60 bits (`Some(true)`); `None` for anything else, or
-/// a size past 64 bits (measured on each form: `1Z`, `abc`, `-5`, `-0`, `1.5M`, `1MB`,
-/// `1 M`, `""`, `K`, `0x10`, `1e3` refused; `+1M`, ` 1M `, `-1`, `1k`, `1024`
-/// read).
-fn memory_writes_a_size(text: &str) -> Option<bool> {
+/// exactly `-1` (`Some(None)`: the default, nothing written), or an unsigned
+/// integer as an `istream` reads one (a leading `+` taken, no `-`) with at
+/// most one suffix letter `K` `M` `G` `T` `P` `E`, in either case, shifting
+/// it by 10 to 60 bits (`Some(Some(bytes))`); `None` for anything else, or a
+/// size past 64 bits (measured on each form: `1Z`, `abc`, `-5`, `-0`,
+/// `1.5M`, `1MB`, `1 M`, `""`, `K`, `0x10`, `1e3` refused; `+1M`, ` 1M `,
+/// `-1`, `1k`, `1024` read).
+#[allow(clippy::option_option)] // the attribute's fault, its default, its size
+fn memory_size(text: &str) -> Option<Option<u64>> {
     let mut words = text
         .split(super::attrs::is_c_space)
         .filter(|w| !w.is_empty());
@@ -349,7 +386,7 @@ fn memory_writes_a_size(text: &str) -> Option<bool> {
         return None;
     }
     if word == "-1" {
-        return Some(false);
+        return Some(None);
     }
     let unsigned = word.strip_prefix('+').unwrap_or(word);
     let digits = unsigned.len()
@@ -368,7 +405,7 @@ fn memory_writes_a_size(text: &str) -> Option<bool> {
         "E" | "e" => 60,
         _ => return None,
     };
-    (base <= (u64::MAX << shift) >> shift).then_some(true)
+    (base <= (u64::MAX << shift) >> shift).then_some(Some(base << shift))
 }
 
 /// An `<option>` element, read onto `option`: MuJoCo reads every `<option>`,
