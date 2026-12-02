@@ -79,14 +79,14 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | `<compiler>` | ✓ | ✓ | Full: angle, eulerseq, meshdir/texturedir/assetdir, autolimits, inertiafromgeom, boundmass/boundinertia, balanceinertia, settotalmass, strippath, discardvisual, fusestatic, coordinate |
 | `<include>` | ✓ | ⚠️ | Pre-parse XML expansion with recursive includes, duplicate detection, path resolution relative to main model; an included file's assets are found only from the main model's directory, and an include's own `file` is not read with `\` as a separator or `..` reduced by its text, as MuJoCo reads it |
 | `<option>` | ✓ | ✓ | Full: timestep, gravity, integrator, solver, cone, jacobian, wind, flags, etc. |
-| `<size>` | ✓ | ⚠️ | `nkey` and the `nuser_*` sizes read; the arena's sizes and `nuserdata` accepted with no effect |
-| `<visual>` | ✓ | ❌ | L1 concern (sim-bevy) |
+| `<size>` | ✓ | ⚠️ | Read as MuJoCo's reader reads it: `nkey` and the `nuser_*` sizes kept; the arena's sizes (D-ARENA) and `nuserdata` (D-USERDATA) with no effect |
+| `<visual>` | ✓ | ⚠️ | Read as MuJoCo's reader reads it, with no effect: sim-mjcf draws nothing (D-VISUAL) |
 | `<statistic>` | ✓ | ⚠️ | `meaninertia` computed, a written one refused (D-STATISTIC-MEANINERTIA); the other values accepted with no effect |
-| `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for 7 element types (geom, joint, site, tendon, sensor, mesh, pair); 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
+| `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for geoms, joints, sites, tendons, sensors, meshes, pairs, equalities, cameras and lights; 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
 | `<custom>` | ✓ | ⚠️ | Tuples read (D-TUPLE-UNCHECKED); numerics and texts accepted with no effect (D-CUSTOM-NUMERIC-TEXT) |
 | `<extension>` | ✓ | ❌ | Plugin system, low priority |
 | `<asset>` | ✓ | ⚠️ | Mesh, texture refs |
-| `<worldbody>` | ✓ | ✓ | Body hierarchy, `<frame>` element (pose composition, childclass, recursive nesting) |
+| `<worldbody>` | ✓ | ✓ | Body hierarchy, `<frame>` element (pose composition, childclass, recursive nesting); cameras and lights read and checked as MuJoCo's reader and compiler read and check them, but a light's texture (ledger L452), with no effect (D-CAMERA, D-LIGHT) |
 | `<contact>` | ✓ | ✓ | `<pair>`, `<exclude>`, contype/conaffinity bitmasks |
 | `<equality>` | ✓ | ✓ | Equality constraints |
 | `<tendon>` | ✓ | ✓ | Fixed and spatial tendons; `springlength` attribute (single or pair values); deadband spring physics; default class support with solref/solimp/margin/material defaults |
