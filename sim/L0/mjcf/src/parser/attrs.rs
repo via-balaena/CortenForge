@@ -9,7 +9,8 @@
 //! - a written NaN or infinity is refused, where MuJoCo loads it
 //!   (D-NONFINITE), and a number that overflows is out of range, as MuJoCo's
 //!   "number is too large"; an attribute MuJoCo reads as a `float` is read as
-//!   one, to a float's range and rounding ([`SINGLE_PRECISION`]);
+//!   one, to a float's range and rounding ([`SINGLE_PRECISION`],
+//!   [`FLOAT_ELEMENTS`]);
 //! - an empty or all-space number list is the attribute absent, except for an
 //!   integer read alone, which is refused (measured);
 //! - an attribute takes exactly its count, or, where MuJoCo reads it with
@@ -192,6 +193,11 @@ const SINGLE_PRECISION: [(&str, &str); 14] = [
     ("bone", "bindpos"),
     ("bone", "bindquat"),
 ];
+
+/// The elements every number of which MuJoCo 3.5.0 reads as a `float`: the
+/// children of `<visual>` but `<quality>`, which holds integers (`mjVisual`,
+/// `mjmodel.h`).
+const FLOAT_ELEMENTS: [&str; 5] = ["global", "headlight", "map", "scale", "rgba"];
 
 /// `token` read as a `float`, when it is neither past the largest float nor,
 /// with digits not all zero, below the smallest normal one. Rust's parser
@@ -581,7 +587,9 @@ impl Attrs {
             if underflows {
                 return Err(MjcfError::out_of_range_in(&self.element, name, token));
             }
-            if SINGLE_PRECISION.contains(&(self.element.as_str(), name)) {
+            if SINGLE_PRECISION.contains(&(self.element.as_str(), name))
+                || FLOAT_ELEMENTS.contains(&self.element.as_str())
+            {
                 return as_a_float(token)
                     .map(f64::from)
                     .ok_or_else(|| MjcfError::out_of_range_in(&self.element, name, token));

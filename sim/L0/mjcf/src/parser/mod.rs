@@ -43,7 +43,9 @@ use self::deformable::parse_deformable;
 use self::equality::parse_equality;
 use self::extension::parse_extension;
 use self::keyframe::parse_keyframes;
-use self::options::{parse_compiler, parse_option, parse_size_attrs, parse_statistic_attrs};
+use self::options::{
+    parse_compiler, parse_option, parse_size_attrs, parse_statistic_attrs, parse_visual,
+};
 use self::sensor::parse_sensors;
 use self::tendon::parse_tendons;
 
@@ -433,8 +435,8 @@ fn parse_section<R: BufRead>(
             skip_element(reader, b"statistic", empty)?;
         }
         // How a model is drawn, which this crate does not draw: accepted
-        // with no effect (book L47).
-        b"visual" => skip_element(reader, b"visual", empty)?,
+        // with no effect (book L47), read as MuJoCo's reader reads it.
+        b"visual" => parse_visual(reader, empty)?,
         // MuJoCo 3.5.0's reader reads the world body by its name; a <body> or a
         // <frame> at the top passes its schema as the body node and is not
         // read (measured: it loads with neither body nor geom).
