@@ -407,14 +407,13 @@ impl ModelBuilder {
                                 .ok_or_else(|| MjcfError::undefined(ElementKind::Geom, name))?;
                             Ok((MjObjectType::Geom, id))
                         }
-                        "camera" => {
-                            // DT-120: Camera deferred. Warn and fall through to heuristic.
-                            warn!(
-                                "objtype='camera' not yet supported (DT-120); \
-                                 falling back to name heuristic for sensor"
-                            );
-                            self.resolve_frame_sensor_by_name(name)
-                        }
+                        // sim-core keeps no camera (D-CAMERA), whose pose
+                        // MuJoCo's frame sensors read (`engine_sensor.c:113`,
+                        // `:148-180`): refused, not read off another object
+                        // of the same name (D-FRAME-SENSOR-CAMERA).
+                        "camera" => Err(MjcfError::unsupported(
+                            "a frame sensor of a camera (registry D-FRAME-SENSOR-CAMERA)",
+                        )),
                         other => Err(MjcfError::invalid_keyword("sensor", "objtype", other)),
                     }
                 } else {
@@ -559,14 +558,11 @@ impl ModelBuilder {
                     .ok_or_else(|| MjcfError::undefined(ElementKind::Geom, name))?;
                 Ok((MjObjectType::Geom, id))
             }
-            Some("camera") => {
-                // DT-120: Camera not yet implemented. Warn and ignore.
-                warn!(
-                    "reftype='camera' not yet supported (DT-120); \
-                     ignoring reftype/refname for sensor"
-                );
-                Ok((MjObjectType::None, 0))
-            }
+            // Refused, not dropped, as a frame sensor of a camera is
+            // (D-FRAME-SENSOR-CAMERA).
+            Some("camera") => Err(MjcfError::unsupported(
+                "a frame sensor in a camera's frame (registry D-FRAME-SENSOR-CAMERA)",
+            )),
             Some(other) => Err(MjcfError::invalid_keyword("sensor", "reftype", other)),
             // As MuJoCo's reader refuses it (`xml_native_reader.cc:4213-4214`).
             None => Err(MjcfError::invalid_value(

@@ -547,3 +547,169 @@ fn a_bodys_cameras_and_lights_are_checked_in_the_order_written() {
         assert!(error.contains(words), "{inner}: {error}");
     }
 }
+
+/// A class's camera and light values, reaching what MuJoCo 3.5.0's compiler
+/// checks, in each way a class reaches one (review RA-6's documents, each
+/// measured on MuJoCo 3.5.0), with words of this crate's refusal.
+const CLASS_REFUSES: &[(&str, &str)] = &[
+    // A class's resolution, focal length and principal point.
+    (
+        r#"<default><camera resolution="0 0"/></default><worldbody><camera sensorsize="1 1"/></worldbody>"#,
+        "sensorsize requires positive resolution",
+    ),
+    (
+        r#"<default><camera focal="1 0"/></default><worldbody><camera principal="0 0"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<default><default class="a"><camera resolution="0 1"/></default></default><worldbody><camera class="a" sensorsize="1 1"/></worldbody>"#,
+        "sensorsize requires positive resolution",
+    ),
+    // A parent class's camera and light under a child class's.
+    (
+        r#"<default><camera fovy="200"/><default class="a"><camera sensorsize="1 1"/></default></default><worldbody><camera class="a"/></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<default><light dir="0 0 0"/><default class="a"><light diffuse="1 1 1"/></default></default><worldbody><light class="a"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    // A childclass, a frame's over a body's, a body's through a child body.
+    (
+        r#"<default><default class="a"><camera fovy="200"/><light dir="0 0 0"/></default><default class="b"><camera fovy="30"/><light dir="0 0 1"/></default></default><worldbody><body childclass="b"><frame childclass="a"><camera/></frame></body></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<default><default class="a"><camera fovy="200"/><light dir="0 0 0"/></default><default class="b"><camera fovy="30"/><light dir="0 0 1"/></default></default><worldbody><frame childclass="a"><body name="bb"><camera/></body></frame></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<default><default class="a"><camera fovy="200"/><light dir="0 0 0"/></default><default class="b"><camera fovy="30"/><light dir="0 0 1"/></default></default><worldbody><body childclass="a"><body name="inner"><camera/></body></body></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<default><default class="a"><camera fovy="200"/><light dir="0 0 0"/></default><default class="b"><camera fovy="30"/><light dir="0 0 1"/></default></default><worldbody><body childclass="a"><body name="inner"><light/></body></body></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<default><default class="a"><camera fovy="200"/></default></default><worldbody><frame childclass="a"><camera/></frame></worldbody>"#,
+        "fovy too large",
+    ),
+    // A camera's own alternative replaces its class's whole.
+    (
+        r#"<default><camera euler="0 0 0"/></default><worldbody><camera zaxis="0 0 0"/></worldbody>"#,
+        "zaxis too small",
+    ),
+    // An intrinsic of either sign counts, and a sensorsize needs both.
+    (
+        r#"<worldbody><camera focal="-1 0"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera focalpixel="0 -1"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera principalpixel="-2 0"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera sensorsize="1 0" focal="1 1"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+];
+
+#[test]
+fn a_classs_values_reach_the_checks_as_mujocos() {
+    for &(inner, words) in CLASS_REFUSES {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+    for inner in [
+        r#"<default><camera focal="1 1"/></default><worldbody><camera sensorsize="1 1"/></worldbody>"#,
+        // An empty target is none, for a light as for a camera.
+        r#"<worldbody><light target=""/></worldbody>"#,
+    ] {
+        assert_eq!(outcome(inner), None, "{inner}");
+    }
+}
+
+#[test]
+fn each_float_is_read_as_a_float() {
+    // MuJoCo reads these as `float`s (`mjsCamera`, `mjsLight`): one past a
+    // float's range is refused (measured on each), where a camera's `fovy`
+    // and a light's `pos`, doubles, take it.
+    for (inner, name) in [
+        (
+            r#"<worldbody><light bulbradius="1e39"/></worldbody>"#,
+            "bulbradius",
+        ),
+        (
+            r#"<worldbody><light intensity="1e39"/></worldbody>"#,
+            "intensity",
+        ),
+        (r#"<worldbody><light range="1e39"/></worldbody>"#, "range"),
+        (
+            r#"<worldbody><light attenuation="1e39 0 0"/></worldbody>"#,
+            "attenuation",
+        ),
+        (r#"<worldbody><light cutoff="1e39"/></worldbody>"#, "cutoff"),
+        (
+            r#"<worldbody><light exponent="1e-40"/></worldbody>"#,
+            "exponent",
+        ),
+        (
+            r#"<worldbody><light ambient="1e39 0 0"/></worldbody>"#,
+            "ambient",
+        ),
+        (
+            r#"<worldbody><light specular="1e39 0 0"/></worldbody>"#,
+            "specular",
+        ),
+        (
+            r#"<worldbody><camera sensorsize="1e39 1"/></worldbody>"#,
+            "sensorsize",
+        ),
+        (
+            r#"<worldbody><camera focal="1e39 1" sensorsize="1 1"/></worldbody>"#,
+            "focal",
+        ),
+        (
+            r#"<worldbody><camera focalpixel="1e-40 1" sensorsize="1 1"/></worldbody>"#,
+            "focalpixel",
+        ),
+        (
+            r#"<worldbody><camera principal="1e-40 0" sensorsize="1 1"/></worldbody>"#,
+            "principal",
+        ),
+        (
+            r#"<worldbody><camera principalpixel="1e39 0" sensorsize="1 1"/></worldbody>"#,
+            "principalpixel",
+        ),
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains(&format!("'{name}'")), "{inner}: {error}");
+    }
+    for inner in [
+        r#"<worldbody><light pos="1e39 0 0"/></worldbody>"#,
+        r#"<worldbody><camera fovy="1e-39"/></worldbody>"#,
+    ] {
+        assert_eq!(outcome(inner), None, "{inner}");
+    }
+}
+
+#[test]
+fn a_frame_sensor_of_a_camera_is_refused() {
+    // MuJoCo 3.5.0 reads the camera's pose (measured: framepos [1, 2, 3] of
+    // the camera beside a body of its name; [3, 3, 3] of a site in the
+    // camera's frame). This crate keeps no camera: it refuses the sensor,
+    // where it read the body of the camera's name, or dropped the frame
+    // (review RW-4).
+    for inner in [
+        r#"<worldbody><camera name="c" pos="1 2 3"/><body name="c" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="camera" objname="c"/></sensor>"#,
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s" pos="4 5 6"/><body pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/></sensor>"#,
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains("D-FRAME-SENSOR-CAMERA"), "{inner}: {error}");
+    }
+}

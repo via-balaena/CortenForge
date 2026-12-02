@@ -83,6 +83,11 @@ fn what_mujoco_refuses_is_refused() {
         // Each number a float: one past a float's range is refused.
         (r#"<map stiffness="1e39"/>"#, "'stiffness'"),
         (r#"<rgba fog="1e-46 0 0 1"/>"#, "'fog'"),
+        (r#"<global fovy="1e39"/>"#, "'fovy'"),
+        (r#"<headlight ambient="1e39 0 0"/>"#, "'ambient'"),
+        (r#"<scale framewidth="1e-40"/>"#, "'framewidth'"),
+        // `active` is an integer: no fraction.
+        (r#"<headlight active="1.5"/>"#, "'active'"),
     ] {
         let error = outcome(visual).unwrap_or_else(|| panic!("{visual} loads"));
         assert!(error.contains(words), "{visual}: {error}");
@@ -115,6 +120,12 @@ fn a_section_mujoco_reads_before_visual_is_named_first() {
         ),
         (
             r#"<mujoco><visual><map znear="0"/></visual><size nuser_cam="-2"/><worldbody/></mujoco>"#,
+            "nuser_cam",
+        ),
+        // A <visual> fault, then a <size> fault, then a later section's: the
+        // <size> fault (review C8's mutant O3).
+        (
+            r#"<mujoco><visual><map znear="0"/></visual><size nuser_cam="-2"/><default><geom type="bad"/></default><worldbody/></mujoco>"#,
             "nuser_cam",
         ),
         // A later section MuJoCo reads after <visual>: the <visual> fault.
