@@ -31,12 +31,14 @@ pub mod mesh;
 mod mesh_file;
 mod obj;
 pub mod orientation;
+mod png;
 mod resolve;
 mod select;
 pub mod sensor;
 mod skin;
 mod sleep;
 pub mod tendon;
+pub mod texture;
 mod view;
 
 use nalgebra::{DVector, UnitQuaternion, Vector3};
@@ -781,7 +783,7 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     // Every reference and value check, on the model as resolved and
     // expanded, before fusion or discarding hides an element (MuJoCo 3.5.0
     // checks names before either, measured).
-    let checked = crate::validation::validate_resolved(&mjcf)?;
+    let checked = crate::validation::validate_resolved(&mjcf, base_path)?;
     Ok(FrontEnd {
         mjcf,
         resolver,

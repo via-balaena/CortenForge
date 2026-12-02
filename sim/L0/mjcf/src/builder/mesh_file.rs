@@ -283,6 +283,32 @@ pub(super) fn content_type_of(text: &str) -> Option<String> {
     ))
 }
 
+/// An asset file's content type as MuJoCo 3.5.0 names it
+/// (`mjCBase::GetAssetContentType`, `user_objects.cc:1225-1237`): its
+/// `content_type`'s `type/subtype` where written, none where that is not of
+/// the form MuJoCo accepts ([`content_type_of`]); else that of `name`'s
+/// extension, the text from its last `.` in any case
+/// (`mjuu_extToContentType`, `user_util.cc:957-973`): `.png` an image's,
+/// `.stl`, `.obj`, `.ply` and `.msh` a model's, any other none. MuJoCo
+/// passes a height field's file alone, a texture's after `texturedir`.
+pub(super) fn asset_content_type(name: &str, written: Option<&str>) -> Option<String> {
+    if let Some(text) = written.filter(|text| !text.is_empty()) {
+        return content_type_of(text);
+    }
+    let ext = name
+        .rfind('.')
+        .map(|dot| name[dot..].to_ascii_lowercase())?;
+    let kind = match ext.as_str() {
+        ".stl" => "model/stl",
+        ".obj" => "model/obj",
+        ".ply" => "model/ply",
+        ".msh" => "model/vnd.mujoco.msh",
+        ".png" => "image/png",
+        _ => return None,
+    };
+    Some(kind.to_owned())
+}
+
 /// Whether a mesh's `scale` turns it inside out: its product is not
 /// positive, as MuJoCo 3.5.0's file loaders test it (`righthand`,
 /// `user_mesh.cc:1085`, `:1210`, `:1283`), so 0 and NaN count as left-handed.

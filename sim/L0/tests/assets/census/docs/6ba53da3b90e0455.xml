@@ -1,0 +1,1 @@
+<mujoco><compiler usethread="false"/><asset><texture name="s" type="2d" file="t.png"/><texture name="t" type="cube" file="t.png"/><texture name="u" type="cube" fileright="a.png"/></asset></mujoco>

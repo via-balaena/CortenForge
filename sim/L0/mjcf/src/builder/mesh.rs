@@ -17,7 +17,7 @@ use super::ModelBuilder;
 use super::asset::{AssetKind, resolve_asset_path, stripped_file};
 use super::eig3::eig3;
 use super::mass::MJ_MINVAL;
-use super::mesh_file::{content_type_of, load_mesh_file};
+use super::mesh_file::{asset_content_type, load_mesh_file};
 use super::orientation::{mulvecmat, mulvecmat_t, normvec, quat2mat};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
@@ -571,7 +571,7 @@ fn normalise(data: &mut [f32], file: &str) -> std::result::Result<(), String> {
 
 /// A height field file's data, as MuJoCo 3.5.0 reads it
 /// (`mjCHField::Compile`, `user_objects.cc:4484-4508`): its format by its
-/// content type ([`hfield_content_type`]), MuJoCo's own where it names
+/// content type (`mesh_file::asset_content_type`, of its file alone), MuJoCo's own where it names
 /// none; a PNG ([`read_hfield_png`]) or MuJoCo's format
 /// ([`read_hfield_custom`]). Returns its rows, its columns and its data,
 /// the field's lowest Y first.
@@ -586,7 +586,7 @@ fn read_hfield_file(
     base_path: Option<&Path>,
     compiler: &MjcfCompiler,
 ) -> std::result::Result<(usize, usize, Vec<f32>), String> {
-    let kind = hfield_content_type(&stripped_file(file, compiler), content_type)
+    let kind = asset_content_type(&stripped_file(file, compiler), content_type)
         .unwrap_or_else(|| "image/vnd.mujoco.hfield".to_string());
     if kind != "image/png" && kind != "image/vnd.mujoco.hfield" {
         return Err(format!("unsupported content type: '{kind}'"));
@@ -605,31 +605,6 @@ fn read_hfield_file(
     } else {
         read_hfield_custom(&bytes, &name)
     }
-}
-
-/// A height field file's content type as MuJoCo 3.5.0 names it
-/// (`GetAssetContentType`, `user_objects.cc:1225-1237`): its `content_type`'s
-/// `type/subtype` where written, none where that is not of the form MuJoCo
-/// accepts ([`content_type_of`]); else its extension's, the text from the
-/// file's last `.` in any case (`mjuu_extToContentType`,
-/// `user_util.cc:957-973`): `.png` an image's, `.stl`, `.obj`, `.ply` and
-/// `.msh` a model's, any other none.
-fn hfield_content_type(file: &str, content_type: Option<&str>) -> Option<String> {
-    if let Some(text) = content_type.filter(|text| !text.is_empty()) {
-        return content_type_of(text);
-    }
-    let ext = file
-        .rfind('.')
-        .map(|dot| file[dot..].to_ascii_lowercase())?;
-    let kind = match ext.as_str() {
-        ".stl" => "model/stl",
-        ".obj" => "model/obj",
-        ".ply" => "model/ply",
-        ".msh" => "model/vnd.mujoco.msh",
-        ".png" => "image/png",
-        _ => return None,
-    };
-    Some(kind.to_string())
 }
 
 /// A PNG height field's data as MuJoCo 3.5.0 reads it (`mjCHField::LoadPNG`,
@@ -657,33 +632,14 @@ fn read_hfield_png(
     // An image of more pixels than a C `int` counts, MuJoCo's grid's, refused
     // before it is decoded, in the words lodepng gives an image past 2⁶¹
     // pixels (registry `D-HFIELD-COUNTS`).
-    if let Some((width, height)) = png_dimensions(bytes)
+    if let Some((width, height)) = super::png::dimensions(bytes)
         && u64::from(width) * u64::from(height) > u64::from(i32::MAX.unsigned_abs())
     {
         return Err(format!(
             "error decoding PNG file '{file}': integer overflow due to too many pixels"
         ));
     }
-    // The decoder's memory bounded at [`PNG_DECODE_LIMIT`]; a panic in it (a
-    // palette whose length is not a multiple of 3) refused (registry
-    // `D-HFIELD-PNG`).
-    let decoded = std::panic::catch_unwind(|| {
-        let mut reader =
-            image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(PNG_DECODE_LIMIT);
-        reader.limits(limits);
-        reader.decode()
-    });
-    let image = match decoded {
-        Ok(Ok(image)) => image,
-        Ok(Err(e)) => return Err(format!("error decoding PNG file '{file}': {e}")),
-        Err(_) => {
-            return Err(format!(
-                "error decoding PNG file '{file}': the decoder failed"
-            ));
-        }
-    };
+    let image = super::png::decode(bytes, file)?;
     let (ncol, nrow) = (image.width() as usize, image.height() as usize);
     let high = |v: u16| v.to_be_bytes()[0];
     let grey: Vec<u8> = match image {
@@ -707,60 +663,6 @@ fn read_hfield_png(
         data.extend(grey[row..row + ncol].iter().map(|&v| f32::from(v)));
     }
     Ok((nrow, ncol, data))
-}
-
-/// The most a PNG height field's decoding may allocate, 8 GiB: above it the
-/// image is refused, "Memory limit exceeded" (registry `D-HFIELD-PNG`). The
-/// decoder's own 512 MiB refused images MuJoCo loads, and no limit let it
-/// abort on an image whose header claims more pixels than memory holds.
-#[cfg(feature = "hfields")]
-const PNG_DECODE_LIMIT: u64 = 8 << 30;
-
-/// A PNG's width and height from its `IHDR`, where lodepng takes the
-/// header (`lodepng_inspect`, `lodepng.cpp:4378-4434`): its signature, a
-/// first chunk 13 bytes long named `IHDR`, a width and height above 0, a
-/// colour type and bit depth lodepng accepts, compression and filter method
-/// 0, interlace method 0 or 1, and the chunk's CRC. A header lodepng refuses
-/// is left to the decoder, which names its fault before any size.
-#[cfg(feature = "hfields")]
-fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
-    let header = bytes.get(..33)?;
-    let word = |at: usize| {
-        u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
-    };
-    let (depth, colour) = (header[24], header[25]);
-    let colour_ok = match colour {
-        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
-        3 => matches!(depth, 1 | 2 | 4 | 8),
-        2 | 4 | 6 => matches!(depth, 8 | 16),
-        _ => false,
-    };
-    let taken = header[..8] == SIGNATURE
-        && word(8) == 13
-        && &header[12..16] == b"IHDR"
-        && word(16) != 0
-        && word(20) != 0
-        && colour_ok
-        && header[26] == 0
-        && header[27] == 0
-        && header[28] <= 1
-        && crc32(&header[12..29]) == word(29);
-    taken.then(|| (word(16), word(20)))
-}
-
-/// The CRC-32 a PNG chunk carries (ISO 3309, the polynomial `0xEDB88320`).
-#[cfg(feature = "hfields")]
-fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(u32::MAX, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |c, _| {
-            if c & 1 == 1 {
-                (c >> 1) ^ 0xEDB8_8320
-            } else {
-                c >> 1
-            }
-        })
-    })
 }
 
 /// Without the `hfields` feature a PNG height field is refused, naming the

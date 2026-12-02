@@ -128,10 +128,6 @@ fn refused() -> Vec<(String, &'static str)> {
             r#"<mujoco><asset><material name="m" texture="nope"/></asset><worldbody><geom size=".1"/></worldbody></mujoco>"#.to_owned(),
             "unknown texture 'nope'",
         ),
-        (
-            r#"<mujoco><asset><texture type="2d" file="res/t4x4.png"/><material name="m" texture="t4x4.png"/></asset></mujoco>"#.to_owned(),
-            "unknown texture 't4x4.png'",
-        ),
         // A light's; a material's name is not a texture's.
         (
             r#"<mujoco><worldbody><light texture="nope"/></worldbody></mujoco>"#.to_owned(),

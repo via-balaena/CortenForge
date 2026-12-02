@@ -1,12 +1,12 @@
 //! `<texture>`, read as MuJoCo 3.5.0's reader reads it (`mjXReader::Asset`,
 //! `xml_native_reader.cc:3304-3378`) and checked as its compiler checks one
-//! without opening a file (`mjCTexture::Compile`, `user_objects.cc:5339-5450`;
-//! book L47's accepted-with-no-effect kinds, ledgers L376, L493): this crate
-//! draws nothing (registry `D-TEXTURE`) and opens no texture's file, so a
-//! fault in a file a texture names is not met. Each document below was
-//! measured on MuJoCo 3.5.0 (2026-12-01, the start catalog's `tex_*`
-//! documents; the others 2026-12-02): it loads there, but where a test says
-//! MuJoCo refuses it.
+//! (`mjCTexture::Compile`, `user_objects.cc:5339-5450`; book L47's
+//! accepted-with-no-effect kinds, ledgers L376, L493): this crate draws nothing
+//! (registry `D-TEXTURE`). A document here that names a file is refused before
+//! the file is opened; a texture's files are opened and read in
+//! `texture_files.rs`. Each document below was measured on MuJoCo 3.5.0
+//! (2026-12-01, the start catalog's `tex_*` documents; the others 2026-12-02):
+//! it loads there, but where a test says MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
