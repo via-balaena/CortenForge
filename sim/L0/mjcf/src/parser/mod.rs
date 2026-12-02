@@ -265,7 +265,7 @@ fn parse_mjcf_reader<R: BufRead>(
 /// itself, so the model is empty, as MuJoCo 3.5.0 loads it). MuJoCo's reader
 /// reads every `<compiler>`, then every `<option>`, then every `<size>`,
 /// then every `<visual>`, before any other section
-/// (`xml_native_reader.cc:990-1006`): the first fault in a `<size>` is kept,
+/// (`xml_native_reader.cc:990-1010`): the first fault in a `<size>` is kept,
 /// located at its `<size>` (`locate_at`, a reader position), and so is the
 /// first in a `<visual>`, located at its child; each is returned once the
 /// document is read, or in place of a later fault outside `<compiler>` and

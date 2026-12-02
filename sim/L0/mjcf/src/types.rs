@@ -2711,8 +2711,9 @@ pub struct MjcfFrame {
     /// Flexcomps within this frame: their bodies are the frame's body's, and
     /// the frame does not move them, as in MuJoCo.
     pub flexcomps: Vec<MjcfFlexcomp>,
-    /// Its geoms, sites, bodies, frames, composites and flexcomps in the order the
-    /// document writes them, one entry each, as [`MjcfBody::items`] lists a
+    /// Its geoms, sites, bodies, frames, composites, flexcomps, cameras and
+    /// lights in the order the document writes them, one entry each, as
+    /// [`MjcfBody::items`] lists a
     /// body's: the frame's contents take its place among its holder's.
     pub items: Vec<MjcfItem>,
     /// Its cameras, in the order written (`items` orders them among its other
@@ -3158,8 +3159,9 @@ pub struct MjcfBody {
     /// Child bodies.
     #[cfg_attr(feature = "serde", serde(deserialize_with = "crate::stack::nested"))]
     pub children: Vec<MjcfBody>,
-    /// Its joints, geoms, sites, child bodies, frames, composites and
-    /// flexcomps in the order the document writes them, one entry each: the k-th
+    /// Its joints, geoms, sites, child bodies, frames, composites, flexcomps,
+    /// cameras and lights in the order the document writes them, one entry
+    /// each: the k-th
     /// [`MjcfItem::Geom`] is `geoms[k]`, and so on. MuJoCo 3.5.0 numbers a
     /// body's elements as it reads them, so the builder puts a frame's
     /// contents and a composite's bodies where the frame or composite is

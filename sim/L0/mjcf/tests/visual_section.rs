@@ -120,7 +120,7 @@ fn what_mujoco_refuses_is_refused() {
 #[test]
 fn a_section_mujoco_reads_before_visual_is_named_first() {
     // MuJoCo reads <compiler>, <option>, <size>, then <visual>, whatever the
-    // order written (`xml_native_reader.cc:990-1006`): of a <visual> fault
+    // order written (`xml_native_reader.cc:990-1010`): of a <visual> fault
     // and a later one in a section it reads first, it names the later
     // (review RB-1's documents).
     for (doc, words) in [

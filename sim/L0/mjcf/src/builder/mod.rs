@@ -554,9 +554,6 @@ fn model_from_mjcf_unwrapped(
         .map(|(i, kf)| (kf.name.clone(), i))
         .collect();
 
-    // An explicit `allowed` or `init` on a tree a coupling tendon reaches,
-    // refused as `mj_setConst` refuses it, after the keyframes and before
-    // the refusals below, which MuJoCo does not make.
     // A negative `<size nuserdata>`, refused where MuJoCo 3.5.0 makes its
     // mjData, after the keyframes and before `mj_setConst`'s checks ("could
     // not create mjData", `mj_makeRawData`, `user_model.cc:5113-5116`;
@@ -571,6 +568,9 @@ fn model_from_mjcf_unwrapped(
             ),
         ));
     }
+    // An explicit `allowed` or `init` on a tree a coupling tendon reaches,
+    // refused as `mj_setConst` refuses it, after the keyframes and before
+    // the refusals below, which MuJoCo does not make.
     sleep::check_tendon_sleep_policies(&model)?;
 
     // The refusals this crate makes and MuJoCo does not, after the

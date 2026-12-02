@@ -139,7 +139,7 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 - [x] Implement `<compiler>` element (Phase 3 item #18 — `angle`, `meshdir`, `texturedir`) — Done: all A1–A12 attributes
 - [ ] Implement `body/@xyaxes` and `body/@zaxis` orientation parsing
 - [ ] Resolve remaining ⚠️ items: `<size>`, `<visual>`, `<asset>` (mesh/texture refs)
-- [x] Document intentional ❌ omissions (`<custom>`, `<extension>`) in `sim/docs/ARCHITECTURE.md`
+- [x] Document intentional ❌ omissions (`<extension>`) in `sim/docs/ARCHITECTURE.md`
 - [x] Add parsing tests for each ✓ attribute — Phase 7 comprehensive parsing tests
 
 **Status:** ✅ Substantially complete — comparison matrix actively maintained through

@@ -71,8 +71,8 @@ impl Contents {
     }
 
     /// Its elements in the order `items` gives them, then each element no
-    /// entry reaches, each list in its own order, frames, composites and then
-    /// flexcomps last (`MjcfBody::items`).
+    /// entry reaches, each list in its own order, frames, composites,
+    /// flexcomps, then cameras and lights last (`MjcfBody::items`).
     pub(super) fn into_elements(self) -> Vec<Element> {
         let Self {
             items,
