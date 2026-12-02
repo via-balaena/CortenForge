@@ -4854,3 +4854,4 @@ d61bb1983420de4c	sim/L0/mjcf/tests/asset_references.rs:171
 d745b326f5b4e4b3	sim/L0/mjcf/tests/asset_references.rs:306
 f0a4c6dbe4179562	sim/L0/mjcf/tests/asset_references.rs:159
 fc791c32ac70ce64	sim/L0/mjcf/tests/asset_references.rs:95
+40433112fe0ac2c1	sim/L0/mjcf/tests/material.rs:321

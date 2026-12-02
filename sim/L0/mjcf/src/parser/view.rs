@@ -198,7 +198,7 @@ pub(super) fn read_material<R: BufRead>(
         ] {
             a.real(value)?;
         }
-        a.array::<4>("rgba")?;
+        material.rgba = a.array::<4>("rgba")?;
         Ok(material)
     })
 }

@@ -1895,9 +1895,9 @@ pub const TEXTURE_ROLES: [&str; 10] = [
 /// `<asset>` and in a `<default>`. This crate draws nothing (book L47's
 /// accepted-with-no-effect kinds; registry `D-MATERIAL`): it keeps what
 /// MuJoCo's compiler checks of one, its name and the textures it names, and
-/// reads every other attribute to drop it. A class's material has no name or
-/// class.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// its colour, whose alpha a ray cast reads, and reads every other attribute
+/// to drop it. A class's material has no name or class.
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MjcfMaterial {
     /// Its name; empty for none.
@@ -1909,11 +1909,14 @@ pub struct MjcfMaterial {
     /// a role written); `None` where it writes none. An empty name names
     /// none.
     pub textures: [Option<String>; 10],
+    /// Its `rgba`, each a `float`; `None` for MuJoCo's default, `1 1 1 1`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rgba: Option<[f64; 4]>,
 }
 
 impl MjcfMaterial {
-    /// This material, or class's material, with the roles it does not write
-    /// taken from `inherited`, as MuJoCo makes a material from its class's
+    /// This material, or class's material, with the roles and colour it does
+    /// not write taken from `inherited`, as MuJoCo makes a material from its class's
     /// and then reads it (`mjs_addMaterial`, `OneMaterial`).
     #[must_use]
     pub fn over(&self, inherited: &Self) -> Self {
@@ -1925,6 +1928,7 @@ impl MjcfMaterial {
                     .clone()
                     .or_else(|| inherited.textures[role].clone())
             }),
+            rgba: self.rgba.or(inherited.rgba),
         }
     }
 }

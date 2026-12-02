@@ -464,8 +464,9 @@ fn test_rangefinder_no_geoms_to_hit() {
     assert_eq!(data.sensordata[0], -1.0);
 }
 
-#[test]
-fn test_rangefinder_hits_sphere() {
+/// The sensor test model with a sphere of radius 0.5 on a body of its own,
+/// 1.0 above the world, and a rangefinder on site 0 looking along +Z.
+fn rangefinder_on_a_sphere() -> Model {
     let mut model = make_sensor_test_model();
 
     // Add a second body with a sphere geom above the sensor (along +Z)
@@ -520,6 +521,13 @@ fn test_rangefinder_hits_sphere() {
         0, // site 0 (on pendulum body)
     );
 
+    model
+}
+
+#[test]
+fn test_rangefinder_hits_sphere() {
+    let model = rangefinder_on_a_sphere();
+
     let mut data = model.make_data();
     data.forward(&model).unwrap();
 
@@ -529,6 +537,35 @@ fn test_rangefinder_hits_sphere() {
     let dist = data.sensordata[0];
     assert!(dist > 0.0, "Should have a hit, got {dist}");
     assert_relative_eq!(dist, 1.0, epsilon = 0.1); // approximate due to FK
+}
+
+#[test]
+fn a_rangefinder_reads_a_geoms_materials_alpha() {
+    // MuJoCo's `ray_eliminate` (`engine_ray.c:76-83`): a geom with a
+    // material is skipped where the material's alpha is 0, whatever its own;
+    // one with none, where its own is.
+    let mut model = rangefinder_on_a_sphere();
+    let sphere = model.ngeom - 1;
+    model.mat_rgba = vec![[1.0, 1.0, 1.0, 0.0], [1.0; 4]];
+    model.geom_matid = vec![None; model.ngeom];
+    let range = |model: &Model| {
+        let mut data = model.make_data();
+        data.forward(model).unwrap();
+        data.sensordata[0]
+    };
+    let hit = range(&model);
+    assert_relative_eq!(hit, 1.0, epsilon = 0.1);
+    model.geom_matid[sphere] = Some(0);
+    assert_eq!(range(&model), -1.0, "a transparent material");
+    model.geom_matid[sphere] = Some(1);
+    model.geom_rgba[sphere][3] = 0.0;
+    assert_eq!(
+        range(&model),
+        hit,
+        "an opaque material over a transparent geom"
+    );
+    model.geom_matid[sphere] = None;
+    assert_eq!(range(&model), -1.0, "a transparent geom");
 }
 
 #[test]

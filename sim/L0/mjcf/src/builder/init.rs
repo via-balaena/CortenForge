@@ -96,6 +96,10 @@ impl ModelBuilder {
             geom_gap: vec![],
             geom_group: vec![],
             geom_rgba: vec![],
+            geom_matid: vec![],
+            mat_rgba: vec![],
+            material_ids: HashMap::new(),
+            mesh_materials: HashMap::new(),
             geom_fluid: vec![],
 
             mesh_name_to_id: HashMap::new(),

@@ -370,6 +370,26 @@ fn model_from_mjcf_unwrapped(
         builder.process_hfield(hfield)?;
     }
 
+    // The materials the model keeps, none where `discardvisual` deletes them
+    // (`user_model.cc:4891-4896`), each with its colour (MuJoCo's default
+    // `1 1 1 1`), and the mesh's each geom of a mesh naming none takes.
+    if !mjcf.compiler.discardvisual {
+        for (id, material) in mjcf.materials.iter().enumerate() {
+            builder.material_ids.insert(material.name.clone(), id);
+            builder.mat_rgba.push(material.rgba.unwrap_or([1.0; 4]));
+        }
+    }
+    builder.mesh_materials = mjcf
+        .meshes
+        .iter()
+        .filter_map(|m| {
+            Some((
+                m.name.clone(),
+                m.material.clone().filter(|n| !n.is_empty())?,
+            ))
+        })
+        .collect();
+
     // Process worldbody's own geoms and sites (attached to body 0)
     // These must be processed BEFORE child bodies so geom indices are correct
     builder.process_worldbody_geoms_and_sites(&mjcf.worldbody)?;
@@ -943,6 +963,15 @@ pub struct ModelBuilder {
     pub(crate) geom_group: Vec<i32>,
     /// RGBA color per geom [r, g, b, a].
     pub(crate) geom_rgba: Vec<[f64; 4]>,
+    /// The material each geom takes ([`Model::geom_matid`]).
+    pub(crate) geom_matid: Vec<Option<usize>>,
+    /// Each material's colour ([`Model::mat_rgba`]).
+    pub(crate) mat_rgba: Vec<[f64; 4]>,
+    /// The index of each material the model keeps, by name: none where
+    /// `discardvisual` deletes them.
+    pub(crate) material_ids: HashMap<String, usize>,
+    /// The material each mesh names, which a geom of it naming none takes.
+    pub(crate) mesh_materials: HashMap<String, String>,
     /// Fluid interaction data per geom: 12 elements matching MuJoCo's `geom_fluid`.
     /// See §40 spec for layout: [interaction_coef, C_blunt, C_slender, C_ang, C_K, C_M,
     /// `virtual_mass[3]`, `virtual_inertia[3]`].

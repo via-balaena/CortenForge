@@ -1,0 +1,6 @@
+<mujoco><compiler fusestatic="true"/><asset><material name="clear" rgba="1 1 1 0"/></asset><worldbody>
+<geom name="far" type="box" size="1 1 0.1" pos="0 0 4"/>
+<body name="s" pos="0 0 0"><freejoint/><geom size="0.05" contype="0" conaffinity="0"/><site name="r" pos="0 0 0.1"/></body>
+<body name="holder" pos="0 0 2"><geom name="target" type="box" size="1 1 0.1" material="clear"/></body>
+<geom name="near" type="box" size="1 1 0.1" pos="0 0 3"/>
+</worldbody><sensor><rangefinder site="r"/></sensor></mujoco>

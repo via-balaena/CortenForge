@@ -46,6 +46,7 @@ impl ModelBuilder {
         select(&mut self.geom_gap, order);
         select(&mut self.geom_group, order);
         select(&mut self.geom_rgba, order);
+        select(&mut self.geom_matid, order);
         select(&mut self.geom_fluid, order);
         select(&mut self.geom_hfield, order);
         select(&mut self.geom_sdf, order);

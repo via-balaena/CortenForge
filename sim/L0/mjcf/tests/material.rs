@@ -223,3 +223,105 @@ fn of_two_faults_mujocos_is_named() {
         assert!(error.contains(words), "{doc}: {error}");
     }
 }
+
+/// A rangefinder on a free body at the origin looking up (+Z) at a box
+/// geom 1.9 to 2.1 above it written with `geom_attrs` (a mesh geom where
+/// `mesh` is given), with a second box 3.9 to 4.1 above it; `assets` and
+/// `compiler` written before. The document `S51/l12a3/b/c6/mj_ray.py` and
+/// `mj_ray2.py` measured.
+fn rangefinder_doc(geom_attrs: &str, assets: &str, compiler: &str, default: &str) -> String {
+    format!(
+        "<mujoco>{compiler}<default>{default}</default><asset>{assets}</asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 2\" {geom_attrs}/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>"
+    )
+}
+
+#[test]
+fn a_rangefinder_reads_a_geoms_materials_alpha_as_mujoco_does() {
+    // MuJoCo 3.5.0's `ray_eliminate` (`engine_ray.c:76-83`): a geom with a
+    // material is skipped where the material's alpha is 0, whatever its
+    // own; one with none, where its own is. Measured (2026-12-02): the ray
+    // stops at the near box (1.8) or passes to the far one (3.8).
+    let mesh = r#"<mesh name="me" vertex="-1 -1 -0.1  1 -1 -0.1  1 1 -0.1  -1 1 -0.1  -1 -1 0.1  1 -1 0.1  1 1 0.1  -1 1 0.1" material="clear"/>"#;
+    let clear = r#"<material name="clear" rgba="1 1 1 0"/>"#;
+    let mesh_doc = |geom_attrs: &str, assets: &str| {
+        format!(
+            "<mujoco><asset>{assets}</asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"mesh\" mesh=\"me\" pos=\"0 0 2\" {geom_attrs}/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>"
+        )
+    };
+    for (doc, mujoco) in [
+        (rangefinder_doc("", "", "", ""), 1.8),
+        (rangefinder_doc(r#"rgba="1 1 1 0""#, "", "", ""), 3.8),
+        (rangefinder_doc(r#"material="clear""#, clear, "", ""), 3.8),
+        (
+            rangefinder_doc(
+                r#"rgba="1 1 1 0" material="solid""#,
+                r#"<material name="solid" rgba="1 1 1 1"/>"#,
+                "",
+                "",
+            ),
+            1.8,
+        ),
+        (
+            rangefinder_doc(
+                r#"rgba="1 1 1 0" material="m""#,
+                r#"<material name="m"/>"#,
+                "",
+                "",
+            ),
+            1.8,
+        ),
+        (
+            rangefinder_doc(
+                r#"material="m""#,
+                r#"<material name="m" class="c"/>"#,
+                "",
+                r#"<default class="c"><material rgba="0 0 0 0"/></default>"#,
+            ),
+            3.8,
+        ),
+        (
+            rangefinder_doc(
+                r#"material="clear""#,
+                clear,
+                r#"<compiler discardvisual="true"/>"#,
+                "",
+            ),
+            1.8,
+        ),
+        (
+            rangefinder_doc(
+                r#"material="m""#,
+                r#"<material name="m" rgba="1 1 1 1e-30"/>"#,
+                "",
+                "",
+            ),
+            1.8,
+        ),
+        (mesh_doc("", &format!("{clear}{mesh}")), 3.8),
+        (
+            mesh_doc(
+                r#"material="solid""#,
+                &format!(r#"{clear}<material name="solid"/>{mesh}"#),
+            ),
+            1.8,
+        ),
+    ] {
+        let model = load_model(&doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        let mut data = model.make_data();
+        data.forward(&model).unwrap();
+        let range = data.sensordata[0];
+        assert!(
+            (range - mujoco).abs() < 1e-6,
+            "{doc}: {range}, MuJoCo {mujoco}"
+        );
+    }
+    // A geom `fusestatic` moves to the world body keeps its material
+    // (`S51/l12a3/b/c6/mj_ray3.py`: the ray passes the fused transparent box
+    // to the next, 2.8).
+    let doc = "<mujoco><compiler fusestatic=\"true\"/><asset><material name=\"clear\" rgba=\"1 1 1 0\"/></asset><worldbody>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<body name=\"holder\" pos=\"0 0 2\"><geom name=\"target\" type=\"box\" size=\"1 1 0.1\" material=\"clear\"/></body>\n<geom name=\"near\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 3\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>";
+    let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+    let mut data = model.make_data();
+    data.forward(&model).unwrap();
+    let range = data.sensordata[0];
+    assert!((range - 2.8).abs() < 1e-6, "{doc}: {range}, MuJoCo 2.8");
+}

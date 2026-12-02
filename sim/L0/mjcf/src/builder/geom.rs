@@ -190,6 +190,14 @@ impl ModelBuilder {
         let default_rgba = [0.5, 0.5, 0.5, 1.0];
         self.geom_rgba
             .push(geom.rgba.map_or(default_rgba, |v| [v.x, v.y, v.z, v.w]));
+        // Its material, its mesh's where it names none
+        // (`mjCGeom::get_material`); a name was looked up before.
+        let named = |name: Option<&str>| name.filter(|n| !n.is_empty()).map(str::to_owned);
+        let material = named(geom.material.as_deref()).or_else(|| {
+            named(geom.mesh.as_deref()).and_then(|m| self.mesh_materials.get(&m).cloned())
+        });
+        self.geom_matid
+            .push(material.and_then(|m| self.material_ids.get(&m).copied()));
 
         // Fluid interaction data (§40)
         let fluid = compute_geom_fluid(
