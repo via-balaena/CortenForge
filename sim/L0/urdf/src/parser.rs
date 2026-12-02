@@ -586,16 +586,19 @@ fn check_keyword(element: &Element, name: &'static str, keywords: &[&str]) -> Re
 }
 
 /// Each attribute of `element` in `reads`, in that order, which is the order
-/// MuJoCo 3.5.0's reader reads them in (not the document's), checked alone by
-/// sim-mjcf's reader as the section `tag` (`converter::check_section`), or,
-/// where `child` names it, as that child of an empty `tag`.
+/// MuJoCo 3.5.0's reader reads them in (not the document's), checked by
+/// sim-mjcf's reader with those read before it as the section `tag`
+/// (`converter::check_section`), or, where `child` names it, as that child
+/// of an empty `tag`: so a fault MuJoCo's reader finds between two
+/// attributes (`<size memory>` beside `njmax`) is met where MuJoCo meets it.
 fn check_in_order(tag: &str, child: Option<&str>, element: &Element, reads: &[&str]) -> Result<()> {
+    let mut read = Vec::new();
     for name in reads {
         if let Some(value) = element.attr(name) {
-            let one = [((*name).to_owned(), value.to_owned())];
+            read.push(((*name).to_owned(), value.to_owned()));
             match child {
-                Some(child) => crate::converter::check_section(tag, &[], Some((child, &one)))?,
-                None => crate::converter::check_section(tag, &one, None)?,
+                Some(child) => crate::converter::check_section(tag, &[], Some((child, &read)))?,
+                None => crate::converter::check_section(tag, &read, None)?,
             }
         }
     }
