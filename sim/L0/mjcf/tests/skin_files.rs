@@ -246,3 +246,32 @@ fn a_skin_file_that_cannot_be_read_is_empty() {
     let error = load_in(dir.path(), &[], xml).unwrap_err().to_string();
     assert!(error.contains("' is empty"), "{error}");
 }
+
+/// A bone's name is compared as bytes: one that is not UTF-8 names no body,
+/// though the model has a body of the name it reads as (MuJoCo 3.5.0
+/// measured: "unknown body").
+#[test]
+fn a_bones_name_not_utf8_names_no_body() {
+    let mut bytes = good();
+    // The bone's name, past the header, vertices and face: "b" made 0xFF.
+    bytes[64] = 0xFF;
+    let xml = r#"<mujoco><asset><skin name="s" file="s.skn"/></asset><worldbody><body name="&#xFFFD;"><geom size=".1"/></body></worldbody></mujoco>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let error = load_in(dir.path(), &[("s.skn", bytes)], xml)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown body '"), "{error}");
+}
+
+/// A file of more than `i32::MAX` bytes reads as empty, as MuJoCo's file
+/// provider reads it (measured on a sparse file).
+#[cfg(unix)]
+#[test]
+fn a_skn_past_2_gib_reads_as_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(dir.path().join("big.skn")).unwrap();
+    file.set_len(1 << 31).unwrap();
+    let xml = r#"<mujoco><asset><skin name="s" file="big.skn"/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#;
+    let error = load_in(dir.path(), &[], xml).unwrap_err().to_string();
+    assert!(error.contains("' is empty"), "{error}");
+}

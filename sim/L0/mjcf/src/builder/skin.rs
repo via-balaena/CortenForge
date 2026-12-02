@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::asset::{AssetKind, resolve_asset_path, stripped_file};
+use super::asset::{AssetKind, read_asset, resolve_asset_path, stripped_file};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{MjcfCompiler, MjcfSkin};
 
@@ -43,10 +43,12 @@ struct SkinData {
     bones: Vec<Bone>,
 }
 
-/// A bone: its body's name, its vertex ids and their weights, each weight a
-/// `float` as MuJoCo holds it.
+/// A bone: its body's name (`named` false where a file's bytes are not
+/// UTF-8, so it names no body), its vertex ids and their weights, each
+/// weight a `float` as MuJoCo holds it.
 struct Bone {
     body: String,
+    named: bool,
     vertid: Vec<i32>,
     vertweight: Vec<f32>,
 }
@@ -88,7 +90,7 @@ fn skin_fault(
         }
         // From `meshdir`, else `assetdir` (`user_mesh.cc:3187-3194`).
         let path = resolve_asset_path(file, base_path, compiler, AssetKind::Mesh)?;
-        let bytes = std::fs::read(&path).unwrap_or_default();
+        let bytes = read_asset(&path);
         read_skn(&bytes, &path.display().to_string())?
     } else {
         SkinData {
@@ -100,6 +102,7 @@ fn skin_fault(
                 .iter()
                 .map(|bone| Bone {
                     body: bone.body.clone(),
+                    named: true,
                     vertid: bone.vertid.clone(),
                     // The weight was read as a `float`, as MuJoCo reads it.
                     #[allow(clippy::cast_possible_truncation)]
@@ -134,7 +137,11 @@ fn data_fault(
     if !data.face.is_multiple_of(3) {
         return Err("Face data must be multiple of 3".to_owned());
     }
-    if let Some(bone) = data.bones.iter().find(|bone| !has_body(&bone.body)) {
+    if let Some(bone) = data
+        .bones
+        .iter()
+        .find(|bone| !bone.named || !has_body(&bone.body))
+    {
         return Err(format!("unknown body '{}' in skin", bone.body));
     }
     // Met here only where `discardvisual` deleted the materials, which the
@@ -179,8 +186,9 @@ fn data_fault(
 /// count below 0; a file shorter than the vertices, texture coordinates and
 /// faces; a bone's record cut short, its vertex count below 1, its ids and
 /// weights cut short; a length other than the counts give. MuJoCo sums the
-/// counts as `int`s, which overflow for a large enough header (undefined in
-/// C); such a file is refused here as short of data (registry `D-SKIN`).
+/// header's counts, and doubles a bone's vertex count, as `int`s, which
+/// overflow for a large enough count (undefined in C); such a file is
+/// refused here as short of data (registry `D-SKIN`).
 fn read_skn(bytes: &[u8], name: &str) -> std::result::Result<SkinData, String> {
     if bytes.is_empty() {
         return Err(format!("SKN file '{name}' is empty"));
@@ -188,19 +196,21 @@ fn read_skn(bytes: &[u8], name: &str) -> std::result::Result<SkinData, String> {
     if bytes.len() < 16 {
         return Err(format!("missing header in SKN file '{name}'"));
     }
-    // The file's 4-byte words; a word past its end reads as none.
-    let word = |k: usize| {
+    // The file's 4-byte words; a word past its end reads as none. The sizes
+    // below are counted in 64 bits, past what any count or file reaches.
+    let word = |k: u64| {
+        let k = usize::try_from(k).ok()?;
         bytes
             .get(4 * k..4 * k + 4)
             .map(|b| [b[0], b[1], b[2], b[3]])
     };
-    let int = |k: usize| word(k).map_or(0, i32::from_ne_bytes);
+    let int = |k: u64| word(k).map_or(0, i32::from_ne_bytes);
     let counts = [int(0), int(1), int(2), int(3)];
     if counts.iter().any(|&n| n < 0) {
         return Err(format!("negative size in header of SKN file '{name}'"));
     }
-    let [nvert, ntexcoord, nface, nbone] = counts.map(|n| usize::try_from(n).unwrap_or(0));
-    let len = bytes.len();
+    let [nvert, ntexcoord, nface, nbone] = counts.map(|n| u64::from(n.unsigned_abs()));
+    let len = bytes.len() as u64;
     if len < 16 + 12 * nvert + 8 * ntexcoord + 12 * nface {
         return Err(format!("insufficient data in SKN file '{name}'"));
     }
@@ -215,9 +225,13 @@ fn read_skn(bytes: &[u8], name: &str) -> std::result::Result<SkinData, String> {
         let at = 4 + read;
         let raw: Vec<u8> = (at..at + 10).filter_map(word).flatten().collect();
         let text = &raw[..39];
-        let body =
-            String::from_utf8_lossy(&text[..text.iter().position(|&b| b == 0).unwrap_or(39)])
-                .into_owned();
+        let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(39)];
+        // MuJoCo compares the name's bytes: one that is not UTF-8 names no
+        // body of a document.
+        let (body, named) = match std::str::from_utf8(text) {
+            Ok(body) => (body.to_owned(), true),
+            Err(_) => (String::from_utf8_lossy(text).into_owned(), false),
+        };
         let vcount = int(at + 17);
         read += 18;
         if vcount < 1 {
@@ -225,7 +239,7 @@ fn read_skn(bytes: &[u8], name: &str) -> std::result::Result<SkinData, String> {
                 "vertex count must be positive in SKN file '{name}', bone {i}"
             ));
         }
-        let vcount = usize::try_from(vcount).unwrap_or(0);
+        let vcount = u64::from(vcount.unsigned_abs());
         if words - read < 2 * vcount {
             return Err(format!(
                 "insufficient vertex data in SKN file '{name}', bone {i}"
@@ -239,6 +253,7 @@ fn read_skn(bytes: &[u8], name: &str) -> std::result::Result<SkinData, String> {
         read += 2 * vcount;
         bones.push(Bone {
             body,
+            named,
             vertid,
             vertweight,
         });
@@ -246,10 +261,11 @@ fn read_skn(bytes: &[u8], name: &str) -> std::result::Result<SkinData, String> {
     if len != 16 + 4 * read {
         return Err(format!("unexpected buffer size in SKN file '{name}'"));
     }
+    let count = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
     Ok(SkinData {
-        vertex: 3 * nvert,
-        texcoord: 2 * ntexcoord,
-        face: 3 * nface,
+        vertex: count(3 * nvert),
+        texcoord: count(2 * ntexcoord),
+        face: count(3 * nface),
         bones,
     })
 }

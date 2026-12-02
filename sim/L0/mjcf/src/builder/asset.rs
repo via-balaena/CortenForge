@@ -73,6 +73,20 @@ pub fn resolve_asset_path(
     Ok(resolved)
 }
 
+/// A found asset file's bytes, as MuJoCo 3.5.0's file provider reads them
+/// (`FileToMemory`, `user_util.cc:1118-1175`): one that cannot be read (a
+/// directory, one the process may not read) or one of more than
+/// `i32::MAX` bytes reads as empty (each measured; MuJoCo warns of the
+/// latter), so the caller refuses it as its format refuses an empty file.
+pub fn read_asset(path: &Path) -> Vec<u8> {
+    let too_large =
+        std::fs::metadata(path).is_ok_and(|m| m.len() > u64::from(i32::MAX.unsigned_abs()));
+    if too_large {
+        return Vec::new();
+    }
+    std::fs::read(path).unwrap_or_default()
+}
+
 /// An asset's `file` as MuJoCo 3.5.0 holds it once read: reduced
 /// ([`path_reduce`]), and under `strippath` only its part past the last
 /// separator, which may be nothing (`mjuu_strippath`, `user_util.cc:768-781`).
