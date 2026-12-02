@@ -3549,6 +3549,7 @@ bda6718fd70c2a56	agree
 bdc89eacbd79567f	agree
 bde3e3ecf7bdfd33	ours-refused	divergence=D-NONFINITE
 bde82325545a9c04	agree
+bdf65aee95f89671	both-refuse
 bdfce7195952429c	agree
 be054ffae448ca51	both-refuse
 be07776f1145291b	agree
@@ -4238,6 +4239,7 @@ e114363972a0c66b	both-refuse
 e12b0ed5dc386282	agree
 e13045105fd69b2d	agree
 e13b4cb3f32892c1	both-refuse
+e13fcf076d54c882	both-refuse
 e148f0d8c061508c	agree
 e157e605c7215b98	both-refuse
 e167d8b1d65a1bee	agree

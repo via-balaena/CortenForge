@@ -528,7 +528,7 @@ sim-mjcf/src/builder/
 ├── mass.rs         # Mass computation + post-processing
 ├── mesh.rs         # Mesh asset processing
 ├── png.rs          # A PNG's header and image (a height field's, a texture's)
-├── asset.rs        # Asset path resolution (mesh, height field and texture files)
+├── asset.rs        # Asset path resolution and reading (mesh, height field, skin and texture files)
 ├── skin.rs         # A skin and its .skn file, as mjCSkin::Compile and LoadSKN read them
 ├── texture.rs      # A texture and its files, as mjCTexture::Compile reads them
 ├── discard.rs      # discardvisual, after every element is built and checked

@@ -233,9 +233,11 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model) -> Result<Keyframe> {
 /// # Arguments
 ///
 /// * `mjcf` - The parsed MJCF model
-/// * `base_path` - Base directory for resolving relative mesh file paths.
-///   If `None`, meshes with relative file paths will fail to load.
-///   For embedded vertex data, this parameter is ignored.
+/// * `base_path` - Base directory for resolving relative asset file paths:
+///   a mesh's, a height field's, a texture's and a skin's. If `None`, a
+///   relative file is read from `meshdir` or `texturedir` (else `assetdir`)
+///   where one is written, and refused where none is. For embedded vertex
+///   data, this parameter is ignored.
 ///
 /// # Example
 ///
@@ -435,7 +437,9 @@ fn model_from_mjcf_unwrapped(
     // (`user_model.cc:4949-4950`), before the excludes, equalities, tendons,
     // actuators and sensors (`:4954-4958`), so a fault met building one of
     // those below gives way to the skin's or the height field's
-    // ([`named_first`]); theirs alone is returned in the late block.
+    // ([`named_first`]); theirs alone is returned in the late block. An
+    // actuator's or tendon's unknown joint, checked before any skin
+    // (`validation`), does not (ledger L353).
     let materials: HashSet<&str> = mjcf.materials.iter().map(|m| m.name.as_str()).collect();
     let skin_fault = skin::check_skins(
         &mjcf.skins,
@@ -797,7 +801,9 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 /// Parse MJCF XML and convert directly to Model.
 ///
 /// Convenience function that combines parsing and conversion.
-/// Uses no base path, so meshes must use embedded data or absolute paths.
+/// Uses no base path, so a mesh, height field, texture or skin file must be
+/// absolute or under a written `meshdir`, `texturedir` or `assetdir`
+/// (`model_from_mjcf`'s `base_path`).
 ///
 /// Models containing `<include>` elements cannot be loaded from strings —
 /// use [`load_model_from_file`] instead. This function will return an error
@@ -814,7 +820,8 @@ pub fn load_model(xml: &str) -> Result<Model> {
 
 /// Load Model from an MJCF file path.
 ///
-/// Automatically resolves mesh file paths relative to the model file's directory.
+/// Resolves asset file paths (a mesh's, a height field's, a texture's and a
+/// skin's) relative to the model file's directory.
 ///
 /// # Arguments
 ///

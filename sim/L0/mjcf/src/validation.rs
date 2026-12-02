@@ -615,12 +615,15 @@ pub fn check_late_asset_references(model: &MjcfModel) -> Result<()> {
 }
 
 /// Each texture as MuJoCo 3.5.0's compiler compiles it, its files opened
-/// from `base_path`, the model's directory (`builder::texture`), in order,
-/// after the pairs and before any body, as MuJoCo compiles its textures
+/// from `base_path`, the model's directory (`builder::texture`), after the
+/// pairs and before any body, where MuJoCo compiles its textures
 /// (`user_model.cc:4929`): none where `discardvisual` deletes them first
-/// (`:4891-4896`). MuJoCo compiles the meshes in the same step and names a mesh's fault before a
-/// texture's (`:4692-4697`); this crate builds the meshes later, so of the
-/// two it names the texture's (ledger L353).
+/// (`:4891-4896`). In the model's order, as MuJoCo with `usethread="false"`;
+/// with its threads, its default, MuJoCo names whichever texture's fault a
+/// thread records first (registry `D-TEXTURE`). MuJoCo compiles the meshes
+/// in the same step and names a mesh's fault before a texture's
+/// (`:4692-4697`); this crate builds the meshes later, so of the two it
+/// names the texture's (ledger L353).
 fn check_textures(model: &MjcfModel, base_path: Option<&Path>) -> Result<()> {
     if model.compiler.discardvisual {
         return Ok(());

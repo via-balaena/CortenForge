@@ -2,10 +2,11 @@
 //! reads them (`mjCTexture::Compile`, `user_objects.cc:5339-5450`; ledger
 //! L501): its `file`, a 2d texture's image or a cube's from one image, else
 //! its cube files; each a PNG, a KTX or MuJoCo's own format by its content
-//! type; refused in MuJoCo's words. Each document is the start catalog's
-//! (`S51/l12a3/start/mjcat/CATALOG.md` TEX-19, TEX-22 to TEX-37, measured on
-//! MuJoCo 3.5.0) in a directory this test writes; a missing file is refused
-//! in this crate's asset words (registry `D-TEXTURE`).
+//! type; refused in MuJoCo's words. Each document, in a directory this test
+//! writes, was measured on MuJoCo 3.5.0 (Rigid-loading PR RL-12a3b2's start
+//! catalog, TEX-19 and TEX-22 to TEX-37, its review's documents, and this
+//! file's own, 2026-12-02); a missing file is refused in this crate's asset
+//! words, and a PNG read only to its header (registry `D-TEXTURE`).
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
@@ -132,7 +133,9 @@ fn a_texture_file_of_each_format_loads() {
             vec![("t.ktx", ktx)],
             r#"<texture name="t" type="2d" file="t.ktx" content_type="image/ktx"/>"#,
         ),
-        // MuJoCo's format: any extension but `.png`, or a malformed type.
+        // MuJoCo's format: an extension other than `.png` and a model's
+        // (`.stl`, `.obj`, `.ply`, `.msh`, refused below), or a malformed
+        // type.
         (
             vec![("t.bin", custom(2, 3, 18))],
             r#"<texture name="t" type="2d" file="t.bin"/>"#,
@@ -368,7 +371,8 @@ fn a_cubes_image_fault_is_refused_in_mujocos_words() {
 /// textures with a fault, compiling them one by one (`usethread="false"`),
 /// the first's, as this crate does. With its threads (its default), it
 /// names whichever fault a thread records first: of 20 runs of this
-/// document, the first's 6 times, the later's 14 (registry `D-TEXTURE`).
+/// document without `usethread`, the first's 6 times, the later's 14
+/// (registry `D-TEXTURE`).
 #[test]
 fn a_texture_is_named_by_its_place() {
     let files = vec![("t.png", png(4, 8)), ("a.png", png(4, 8))];
@@ -543,6 +547,10 @@ fn a_pngs_header_fault_is_refused_in_lodepngs_words() {
             "incorrect PNG signature, it's no PNG or corrupted",
         ),
         (
+            png_edited(set(0, 0x88), true),
+            "incorrect PNG signature, it's no PNG or corrupted",
+        ),
+        (
             png_edited(set(11, 12), true),
             "header chunk must have a size of 13 bytes",
         ),
@@ -675,4 +683,142 @@ fn a_string_loaded_texture_names_no_relative_file() {
         error.contains("is relative but no base path provided"),
         "{error}"
     );
+}
+
+/// Each check of a cube's image and of MuJoCo's format the first round of
+/// review found no test reaching (review RA-5): a height of 0; a grid of no
+/// column; an image the grid's columns, or its rows, do not divide; a symbol
+/// outside `.RLUDFB` in a grid of one row or one column; a cube file wider
+/// than high; a cube file smaller than the first. MuJoCo 3.5.0 measured on
+/// each (review RA's documents, and this test's).
+#[test]
+fn a_cubes_every_check_is_reached() {
+    refused_with(vec![
+        (
+            vec![("t.bin", custom(2, 0, 0))],
+            r#"<texture name="t" type="2d" file="t.bin"/>"#,
+            "non-positive texture dimensions in file '",
+        ),
+        (
+            vec![("t.png", png(4, 4))],
+            r#"<texture name="t" type="cube" file="t.png" gridsize="1 0" gridlayout=""/>"#,
+            "gridsize must be non-zero and no more than 12 squares in texture",
+        ),
+        (
+            vec![("t.png", png(5, 4))],
+            r#"<texture name="t" type="cube" file="t.png" gridsize="2 2" gridlayout="...."/>"#,
+            "PNG size must be integer multiple of gridsize in texture 't.png' (id 0)",
+        ),
+        (
+            vec![("t.png", png(4, 5))],
+            r#"<texture name="t" type="cube" file="t.png" gridsize="2 2" gridlayout="...."/>"#,
+            "PNG size must be integer multiple of gridsize in texture 't.png' (id 0)",
+        ),
+        (
+            vec![("t.png", png(24, 4))],
+            r#"<texture name="t" type="cube" file="t.png" gridsize="1 6" gridlayout="..X..."/>"#,
+            "gridlayout symbol is not among '.RLUDFB' in texture",
+        ),
+        (
+            vec![("t.png", png(4, 24))],
+            r#"<texture name="t" type="cube" file="t.png" gridsize="6 1" gridlayout="..X..."/>"#,
+            "gridlayout symbol is not among '.RLUDFB' in texture",
+        ),
+        (
+            vec![("a.png", png(8, 4))],
+            r#"<texture name="t" type="cube" fileright="a.png"/>"#,
+            "Non-square PNG file 'a.png' in cube or skybox id 0",
+        ),
+        (
+            vec![("a.png", png(8, 8)), ("b.png", png(4, 4))],
+            r#"<texture name="t" type="cube" fileright="a.png" fileback="b.png"/>"#,
+            "PNG file 'b.png' has incompatible size in texture id 0",
+        ),
+    ]);
+    // A grid of one square reads no symbol; a cube file written empty is not
+    // opened.
+    for (files, texture) in [
+        (
+            vec![("t.png", png(4, 4))],
+            r#"<texture name="t" type="cube" file="t.png" gridsize="1 1" gridlayout="X"/>"#,
+        ),
+        (
+            vec![("a.png", png(4, 4))],
+            r#"<texture name="t" type="cube" fileright="a.png" fileleft=""/>"#,
+        ),
+    ] {
+        let xml = assets(texture);
+        assert_eq!(outcome(&files, &xml), None, "{xml}");
+    }
+}
+
+/// A cube's sizes at MuJoCo's `int` and `int64` edges, each from an 8-byte
+/// file of MuJoCo's format whose pixels' bytes, counted in 32 bits, are 0
+/// (review RA-6; MuJoCo 3.5.0 names each the same): a cube file's width at
+/// `i32::MAX / 6` or above; a grid face's; a cube file of 2^31, whose width
+/// wraps negative; one image of 2^31 for a grid of one.
+#[test]
+fn a_cubes_size_is_checked_at_mujocos_edges() {
+    let face = 357_957_632;
+    let wide: u32 = 1 << 31;
+    refused_with(vec![
+        (
+            vec![("a.bin", custom(face, face, 0))],
+            r#"<texture name="t" type="cube" fileright="a.bin"/>"#,
+            "Invalid width of builtin texture",
+        ),
+        (
+            vec![("t.bin", custom(2 * face, face, 0))],
+            r#"<texture name="t" type="cube" file="t.bin" gridsize="1 2" gridlayout=".."/>"#,
+            "Invalid width of cube texture",
+        ),
+        (
+            vec![("a.bin", [wide.to_ne_bytes(), wide.to_ne_bytes()].concat())],
+            r#"<texture name="t" type="cube" fileright="a.bin"/>"#,
+            "PNG texture too large",
+        ),
+        (
+            vec![("t.bin", [wide.to_ne_bytes(), wide.to_ne_bytes()].concat())],
+            r#"<texture name="t" type="cube" file="t.bin"/>"#,
+            "Cube texture too large",
+        ),
+    ]);
+}
+
+/// A file of MuJoCo's format shorter than its 8-byte header: MuJoCo reads
+/// its size past the file's end (undefined in C; 4 bytes read a height of 0
+/// there, measured by review RA); refused here as of an unexpected size
+/// (registry `D-TEXTURE`).
+#[test]
+fn a_custom_file_shorter_than_its_header_is_refused() {
+    refused_with(vec![
+        (
+            vec![("t.bin", 2_i32.to_ne_bytes().to_vec())],
+            r#"<texture name="t" type="2d" file="t.bin"/>"#,
+            "unexpected file size in file '",
+        ),
+        (
+            vec![("t.bin", vec![1; 7])],
+            r#"<texture name="t" type="2d" file="t.bin"/>"#,
+            "unexpected file size in file '",
+        ),
+    ]);
+}
+
+/// A texture next to an included file in another directory is not looked for
+/// there: refused, where MuJoCo 3.5.0 finds it in the include's directory and
+/// loads it (the start catalog's `tex_file_in_include_dir`; ledger L426,
+/// registry `D-TEXTURE`).
+#[test]
+fn a_texture_next_to_an_included_file_is_not_found() {
+    let files = vec![
+        ("sub/t.png", png(4, 4)),
+        (
+            "sub/inc.xml",
+            br#"<mujoco><asset><texture name="t" type="2d" file="t.png"/></asset></mujoco>"#
+                .to_vec(),
+        ),
+    ];
+    let error = outcome(&files, r#"<mujoco><include file="sub/inc.xml"/></mujoco>"#).unwrap();
+    assert!(error.contains("asset file not found: 't.png'"), "{error}");
 }

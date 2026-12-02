@@ -1,9 +1,10 @@
 //! A skin's `.skn` file, opened and read as MuJoCo 3.5.0's compiler opens and
 //! reads it (`mjCSkin::Compile`, `mjCSkin::LoadSKN`,
 //! `user_mesh.cc:3157-3430`; ledger L501), then its data checked as a skin's
-//! written in the document. Each document is the start catalog's
-//! (`S51/l12a3/start/mjcat/CATALOG.md` SKN-13 to SKN-21, SKN-27, measured on
-//! MuJoCo 3.5.0) or measured with it, in a directory this test writes; a
+//! written in the document. Each document, in a directory this test writes,
+//! was measured on MuJoCo 3.5.0 (Rigid-loading PR RL-12a3b2's start catalog,
+//! SKN-13 to SKN-21 and SKN-27, its review's documents, and this file's own,
+//! 2026-12-02), but a header past an `int`, on which MuJoCo allocates; a
 //! missing file is refused in this crate's asset words (registry `D-SKIN`).
 
 #![allow(clippy::unwrap_used, clippy::panic)]
@@ -274,4 +275,77 @@ fn a_skn_past_2_gib_reads_as_empty() {
     let xml = r#"<mujoco><asset><skin name="s" file="big.skn"/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#;
     let error = load_in(dir.path(), &[], xml).unwrap_err().to_string();
     assert!(error.contains("' is empty"), "{error}");
+}
+
+/// Each check of `LoadSKN` and of a skin's file the first round of review
+/// found no test reaching (review RA-5, RA-6), MuJoCo 3.5.0 measured on each:
+/// a 15-byte header; a negative bone count, a negative texture coordinate
+/// count; a file short of its texture coordinates alone; a bone's record of
+/// 17 words; 1 and 3 trailing bytes; a file beside texture coordinates or
+/// faces.
+#[test]
+fn a_skin_files_every_check_is_reached() {
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (vec![0; 15], "missing header in SKN file '"),
+        (
+            header([3, 0, 1, -1]),
+            "negative size in header of SKN file '",
+        ),
+        (
+            header([3, -1, 1, 1]),
+            "negative size in header of SKN file '",
+        ),
+        (
+            [header([3, 3, 1, 1]), vec![0; 56]].concat(),
+            "insufficient data in SKN file '…' (skin",
+        ),
+        (cut(good(), 28), "insufficient data in SKN file '…', bone 0"),
+        (
+            [good(), vec![0; 1]].concat(),
+            "unexpected buffer size in SKN file '",
+        ),
+        (
+            [good(), vec![0; 3]].concat(),
+            "unexpected buffer size in SKN file '",
+        ),
+    ];
+    for (bytes, words) in cases {
+        let error = outcome(&[("s.skn", bytes)], "", r#"name="s" file="s.skn""#)
+            .unwrap_or_else(|| panic!("{words}: loads"));
+        let mut rest = error.as_str();
+        for part in words.split('…') {
+            let at = rest
+                .find(part)
+                .unwrap_or_else(|| panic!("{words}: {error}"));
+            rest = &rest[at + part.len()..];
+        }
+    }
+    for skin in [
+        r#"name="s" file="s.skn" texcoord="0 0""#,
+        r#"name="s" file="s.skn" face="0 1 2""#,
+    ] {
+        let error = outcome(&[("s.skn", good())], "", skin).unwrap();
+        assert!(
+            error.contains("Both skin data and file were specified"),
+            "{skin}: {error}"
+        );
+    }
+    // Its extension is from the last `.`.
+    assert_eq!(
+        outcome(&[("a.b.skn", good())], "", r#"name="s" file="a.b.skn""#),
+        None
+    );
+}
+
+/// A `.skn` header whose counts MuJoCo sums past an `int` (undefined in C):
+/// refused here as short of data (registry `D-SKIN`).
+#[test]
+fn a_skn_header_past_an_int_is_short_of_data() {
+    let error = outcome(
+        &[("s.skn", header([i32::MAX, 0, 1, 1]))],
+        "",
+        r#"name="s" file="s.skn""#,
+    )
+    .unwrap();
+    assert!(error.contains("insufficient data in SKN file '"), "{error}");
 }

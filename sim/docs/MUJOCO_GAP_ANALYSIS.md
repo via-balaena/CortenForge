@@ -1160,7 +1160,7 @@ data.step(&model).expect("should step");
 
 **Limitations:**
 - Composite bodies not supported
-- Textures, materials and skins read and checked, not made (a material's alpha reaches a rangefinder's ray); a texture's and a skin's files opened and read as MuJoCo reads them (Rigid-loading PR RL-12a3b2)
+- Textures, materials and skins read and checked, not made (a material's alpha reaches a rangefinder's ray); a texture's and a skin's files opened and read as MuJoCo reads them, a texture's PNG only to its header (Rigid-loading PR RL-12a3b2; D-TEXTURE)
 
 **Files:** `sim-mjcf/src/lib.rs`, `parser.rs`, `types.rs`, `builder/`, `validation.rs`, `config.rs`, `include.rs`
 

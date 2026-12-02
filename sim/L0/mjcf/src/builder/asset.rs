@@ -1,4 +1,4 @@
-//! Asset path resolution for MJCF mesh, hfield, and texture files.
+//! Asset path resolution for MJCF mesh, height field, skin and texture files.
 //!
 //! An asset's path is built as MuJoCo 3.5.0 builds it, as text: `strippath`,
 //! `meshdir` or `texturedir` (else `assetdir`) and the model's directory
@@ -12,7 +12,7 @@ use crate::types::MjcfCompiler;
 /// Asset type for path resolution.
 #[derive(Clone, Copy)]
 pub enum AssetKind {
-    /// Mesh or hfield file (uses `meshdir`).
+    /// Mesh, height field or skin file (uses `meshdir`).
     Mesh,
     /// Texture file (uses `texturedir`).
     Texture,

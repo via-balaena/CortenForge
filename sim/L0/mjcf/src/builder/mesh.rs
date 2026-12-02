@@ -569,12 +569,12 @@ fn normalise(data: &mut [f32], file: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// A height field file's data, as MuJoCo 3.5.0 reads it
-/// (`mjCHField::Compile`, `user_objects.cc:4484-4508`): its format by its
-/// content type (`mesh_file::asset_content_type`, of its file alone), MuJoCo's own where it names
-/// none; a PNG ([`read_hfield_png`]) or MuJoCo's format
-/// ([`read_hfield_custom`]). Returns its rows, its columns and its data,
-/// the field's lowest Y first.
+/// A height field file's data, as MuJoCo 3.5.0 reads it (`mjCHField::Compile`,
+/// `user_objects.cc:4484-4508`): its format by its content type
+/// (`mesh_file::asset_content_type`, of its file alone), MuJoCo's own where it
+/// names none; a PNG ([`read_hfield_png`]) or MuJoCo's format
+/// ([`read_hfield_custom`]). Returns its rows, its columns and its data, the
+/// field's lowest Y first.
 ///
 /// # Errors
 ///
