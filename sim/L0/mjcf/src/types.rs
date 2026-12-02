@@ -3041,6 +3041,11 @@ pub struct MjcfComposite {
     pub geom: Option<CompositeGeom>,
     /// Template for the boundary sites (from `<site>` child).
     pub site: Option<CompositeSite>,
+    /// The material of its first `<skin>`, which MuJoCo 3.5.0 gives the skin
+    /// it makes for a cable of boxes (`mjCComposite::MakeSkin2`,
+    /// `user_composite.cc:476-487`); `None` where it writes none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub skin_material: Option<String>,
 }
 
 // ============================================================================
@@ -4587,6 +4592,12 @@ pub struct MjcfSkin {
     pub rgba: Vector4<f64>,
     /// Whether skinning is enabled.
     pub inflate: f64,
+    /// Whether a cable of boxes made it, as MuJoCo 3.5.0 makes one for each
+    /// (`mjCComposite::MakeSkin2`, named the composite's prefix and `Skin`,
+    /// with the material of its first `<skin>`): MuJoCo makes its data, so
+    /// only its name and its material are checked here.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub from_cable: bool,
 }
 
 impl Default for MjcfSkin {
@@ -4601,6 +4612,7 @@ impl Default for MjcfSkin {
             faces: None,
             rgba: Vector4::new(0.5, 0.5, 0.5, 1.0),
             inflate: 0.0,
+            from_cable: false,
         }
     }
 }
@@ -5052,7 +5064,10 @@ pub struct MjcfModel {
     pub equality: MjcfEquality,
     /// Contact pairs and exclusions.
     pub contact: MjcfContact,
-    /// Skinned meshes for visual deformation.
+    /// Skinned meshes for visual deformation, in MuJoCo 3.5.0's order: the
+    /// `<asset>` skins, then the `<deformable>` ones, whatever the document's
+    /// order (its reader takes `<asset>` first); a model the loader checks
+    /// also holds, after them, the skins its cables of boxes make.
     pub skins: Vec<MjcfSkin>,
     /// Flex deformable bodies.
     pub flex: Vec<MjcfFlex>,

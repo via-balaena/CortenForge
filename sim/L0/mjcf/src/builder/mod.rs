@@ -741,9 +741,12 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     // Before discardvisual/fusestatic, which need to see the expanded bodies.
     // Each body-level flexcomp is made in the same walk, as MuJoCo's reader
     // makes it, and put in its place once the frames are composed.
-    let (composite_excludes, made_flexcomps) =
+    let (composite_excludes, made_flexcomps, cable_skins) =
         composite::expand_composites(&mut mjcf.worldbody, &resolver, &mjcf.compiler, base_path)?;
     mjcf.contact.excludes.extend(composite_excludes);
+    // The skins the cables of boxes make, after the written ones, as MuJoCo
+    // adds them reading `<worldbody>`, which it reads last.
+    mjcf.skins.extend(cable_skins);
 
     // Expand <frame> elements: compose transforms into children (a geom keeps its frame, which
     // `process_geom` composes last), lift onto parent bodies.

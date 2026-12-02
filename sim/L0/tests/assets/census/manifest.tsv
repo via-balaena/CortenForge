@@ -4855,3 +4855,6 @@ d745b326f5b4e4b3	sim/L0/mjcf/tests/asset_references.rs:306
 f0a4c6dbe4179562	sim/L0/mjcf/tests/asset_references.rs:159
 fc791c32ac70ce64	sim/L0/mjcf/tests/asset_references.rs:95
 40433112fe0ac2c1	sim/L0/mjcf/tests/material.rs:321
+0051cdc59b620156	sim/L0/mjcf/tests/skin.rs:524
+135b695474c4b5f0	sim/L0/mjcf/tests/skin.rs:528
+42e95ecffda94188	sim/L0/mjcf/tests/skin.rs:520

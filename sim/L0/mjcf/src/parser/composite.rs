@@ -58,8 +58,8 @@ pub(super) fn parse_composite<R: BufRead>(
 
         let uservert = a.vector("vertex")?.unwrap_or_default();
 
-        let (joint, geom, site) = if empty {
-            (None, None, None)
+        let (joint, geom, site, skin_material) = if empty {
+            (None, None, None, None)
         } else {
             parse_composite_children(reader)?
         };
@@ -87,22 +87,26 @@ pub(super) fn parse_composite<R: BufRead>(
             joint,
             geom,
             site,
+            skin_material,
         })
     })
 }
 
 /// A `<composite>`'s children, up to its end tag: its `<joint kind="main">`,
-/// `<geom>` and `<site>`; others are skipped.
+/// `<geom>` and `<site>`, and its first `<skin>`'s material; others are
+/// skipped.
 fn parse_composite_children<R: BufRead>(
     reader: &mut Reader<R>,
 ) -> Result<(
     Option<CompositeJoint>,
     Option<CompositeGeom>,
     Option<CompositeSite>,
+    Option<String>,
 )> {
     let mut joint = None;
     let mut geom = None;
     let mut site = None;
+    let mut skin = None;
     let mut buf = Vec::new();
 
     loop {
@@ -113,18 +117,24 @@ fn parse_composite_children<R: BufRead>(
                     b"joint" => joint = Some(parse_composite_joint_attrs(child)?),
                     b"geom" => geom = Some(parse_composite_geom_attrs(child)?),
                     b"site" => site = Some(parse_composite_site_attrs(child)?),
-                    // A cable's skin is drawn, not simulated (book L47), and
-                    // MuJoCo 3.5.0 makes none (measured: nskin 0); read as
-                    // `OneComposite` reads it (`xml_native_reader.cc:2578-2591`),
-                    // its group from 0 to 5.
-                    b"skin" => Attrs::read(child, "mujoco/body/composite/skin", |a| {
-                        a.boolean("texcoord")?;
-                        a.string("material");
-                        a.vec4("rgba")?;
-                        a.real("inflate")?;
-                        a.int("subgrid")?;
-                        super::deformable::skin_group(a)
-                    })?,
+                    // Its first skin, read as `OneComposite` reads it
+                    // (`FirstChildElement`, `xml_native_reader.cc:2578-2591`),
+                    // its group from 0 to 5: a skin is drawn, not simulated
+                    // (book L47), and its material is kept for the skin a
+                    // cable of boxes makes. A later one MuJoCo does not read
+                    // (its schema refuses one outside a frame).
+                    b"skin" if skin.is_none() => {
+                        skin = Some(Attrs::read(child, "mujoco/body/composite/skin", |a| {
+                            a.boolean("texcoord")?;
+                            let material = a.string("material");
+                            a.vec4("rgba")?;
+                            a.real("inflate")?;
+                            a.int("subgrid")?;
+                            super::deformable::skin_group(a)?;
+                            Ok(material)
+                        })?);
+                    }
+                    b"skin" => {}
                     other => {
                         if let Some(error) = unread_child("mujoco/body/composite", other) {
                             return Err(error);
@@ -143,7 +153,7 @@ fn parse_composite_children<R: BufRead>(
         buf.clear();
     }
 
-    Ok((joint, geom, site))
+    Ok((joint, geom, site, skin.flatten()))
 }
 
 /// Parse attributes of a `<composite><site>` child: its `size` over MuJoCo's

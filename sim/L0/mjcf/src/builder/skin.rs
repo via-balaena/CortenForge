@@ -42,6 +42,14 @@ fn skin_fault(
     has_body: &impl Fn(&str) -> bool,
     has_material: &impl Fn(&str) -> bool,
 ) -> std::result::Result<(), String> {
+    let unknown_material = skin
+        .material
+        .as_deref()
+        .filter(|m| !m.is_empty() && !has_material(m));
+    // A cable's skin, whose data MuJoCo makes: its material alone.
+    if skin.from_cable {
+        return unknown_material.map_or(Ok(()), |m| Err(format!("unknown material '{m}' in skin")));
+    }
     let vertex = skin.vertex_positions.as_deref().unwrap_or_default();
     let texcoord = skin.texcoord.as_deref().unwrap_or_default();
     let face = skin.faces.as_deref().unwrap_or_default();
@@ -79,11 +87,7 @@ fn skin_fault(
     // Met here only where `discardvisual` deleted the materials, which the
     // look-up before the bodies then skips (`validation`); one the document
     // defines is taken (registry `D-DISCARDVISUAL-REFERENCE`).
-    if let Some(material) = skin
-        .material
-        .as_deref()
-        .filter(|m| !m.is_empty() && !has_material(m))
-    {
+    if let Some(material) = unknown_material {
         return Err(format!("unknown material '{material}' in skin"));
     }
     let mut total = vec![0.0_f32; vertex.len() / 3];

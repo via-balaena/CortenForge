@@ -6,9 +6,8 @@
 //! L315, L493, L497): this crate draws nothing (registry `D-SKIN`) and opens no
 //! skin's file, so a fault in an `.skn` file is not met. Each document below
 //! was measured on MuJoCo 3.5.0 (2026-12-01, the start catalog's `skn_*`
-//! documents; 2026-12-02, `S51/l12a3/b/c3/mj_skn.out`, `mj_skn2.out`,
-//! `mj_skn3.out`, `mj_comp.py`): it loads there, but
-//! where a test says MuJoCo refuses it.
+//! documents; the others 2026-12-02): it loads there, but where a test says
+//! MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -375,9 +374,10 @@ fn of_two_faults_mujocos_is_named() {
 
 #[test]
 fn a_composites_skin_is_read_as_mujocos_reader_reads_it() {
-    // A cable's skin, which MuJoCo makes none of (measured: nskin 0), read as
-    // `OneComposite` reads it (ledger L497): its group from 0 to 5, its
-    // keyword, counts and integers; its material is not looked up.
+    // A cable's first skin, read as `OneComposite` reads it (ledger L497):
+    // its group from 0 to 5, its keyword, counts and integers. A cable of
+    // capsules makes no skin (measured: nskin 0), so its material is not
+    // looked up.
     let cable = |skin: &str| {
         format!(
             r#"<mujoco><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body><composite type="cable" count="5 1 1" curve="s 0 0" size="1"><geom type="capsule" size="0.01"/>{skin}</composite></worldbody></mujoco>"#
@@ -406,5 +406,130 @@ fn a_composites_skin_is_read_as_mujocos_reader_reads_it() {
     ] {
         let doc = cable(skin);
         assert!(load_model(&doc).is_ok(), "{doc}");
+    }
+}
+
+#[test]
+fn a_cable_of_boxes_makes_a_skin_whose_name_and_material_are_checked() {
+    // MuJoCo makes a skin for a cable of boxes, written or not
+    // (`mjCComposite::MakeSkin2`): named the composite's prefix and `Skin`,
+    // after the written skins, with its first `<skin>`'s material, looked up
+    // with the other skins' (measured 2026-12-02). Only the first `<skin>`
+    // is read; MuJoCo's schema refuses a second outside a frame.
+    let cable = |skins: &str| {
+        format!(
+            r#"<composite type="cable" count="4 1 1" curve="s" size="1" initial="none"><geom type="box" size=".01 .01 .01"/>{skins}</composite>"#
+        )
+    };
+    let written = r#"<skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin>"#;
+    let nope = r#"<skin material="nope"/>"#;
+    for (doc, words) in [
+        (
+            format!("<mujoco><worldbody>{}</worldbody></mujoco>", cable(nope)),
+            "unknown material 'nope'",
+        ),
+        (
+            format!(
+                "<mujoco><asset>{written}</asset><worldbody>{}</worldbody></mujoco>",
+                cable(nope)
+            ),
+            "unknown material 'nope'",
+        ),
+        // A written skin's material before the cable's.
+        (
+            format!(
+                "<mujoco><asset>{}</asset><worldbody>{}</worldbody></mujoco>",
+                written.replace(r#"name="s""#, r#"name="s" material="x""#),
+                cable(nope)
+            ),
+            "unknown material 'x'",
+        ),
+        // Before a body's fault, as the written skins' are.
+        (
+            format!(
+                r#"<mujoco><worldbody>{}<body><geom type="box" size="1"/></body></worldbody></mujoco>"#,
+                cable(nope)
+            ),
+            "unknown material 'nope'",
+        ),
+        // Its first `<skin>`'s material, in a frame.
+        (
+            format!(
+                "<mujoco><worldbody><frame>{}</frame></worldbody></mujoco>",
+                cable(r#"<skin material="nope"/><skin material="other"/>"#)
+            ),
+            "unknown material 'nope'",
+        ),
+        // Its name, another skin's.
+        (
+            format!(
+                "<mujoco><asset>{}</asset><worldbody>{}</worldbody></mujoco>",
+                written.replace(r#"name="s""#, r#"name="Skin""#),
+                cable("")
+            ),
+            "repeated name 'Skin' in skin",
+        ),
+        // With `discardvisual`, looked up as the skins are compiled.
+        (
+            format!(
+                r#"<mujoco><compiler discardvisual="true"/><worldbody>{}</worldbody></mujoco>"#,
+                cable(nope)
+            ),
+            "unknown material 'nope' in skin",
+        ),
+    ] {
+        let error = load_model(&doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+    for doc in [
+        format!(
+            r#"<mujoco><asset><material name="m"/></asset><worldbody><frame>{}</frame></worldbody></mujoco>"#,
+            cable(r#"<skin material="m"/><skin material="nope"/>"#)
+        ),
+        // A second skin MuJoCo does not read, in a frame (its schema
+        // checks nothing there).
+        format!(
+            "<mujoco><worldbody><frame>{}</frame></worldbody></mujoco>",
+            cable(r#"<skin/><skin group="9"/>"#)
+        ),
+        format!(
+            "<mujoco><worldbody><frame>{}</frame></worldbody></mujoco>",
+            cable(r#"<skin/><skin rgba="1 1"/>"#)
+        ),
+        // One the document defines is taken where `discardvisual` deleted
+        // it (registry `D-DISCARDVISUAL-REFERENCE`).
+        format!(
+            r#"<mujoco><compiler discardvisual="true"/><asset><material name="m"/></asset><worldbody>{}</worldbody></mujoco>"#,
+            cable(r#"<skin material="m"/>"#)
+        ),
+    ] {
+        assert!(load_model(&doc).is_ok(), "{doc}");
+    }
+}
+
+#[test]
+fn fusestatic_keeps_a_body_a_skins_bone_names() {
+    // MuJoCo's `FuseStatic` keeps a body a skin's bone names, an `<asset>`
+    // skin's as a `<deformable>` one's (measured 2026-12-02, review round 1's
+    // RW documents: nbody 3, 3 and, with no skin, 2).
+    for (doc, nbody) in [
+        (
+            r#"<mujoco><compiler fusestatic="true"/><asset><skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="hold" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body name="hold" pos="0 0 1"><geom size="0.1"/></body><body pos="0 0 2"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+            3,
+        ),
+        (
+            r#"<mujoco><compiler fusestatic="true"/><deformable><skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="hold" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></deformable><worldbody><body name="hold" pos="0 0 1"><geom size="0.1"/></body><body pos="0 0 2"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+            3,
+        ),
+        (
+            r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="hold" pos="0 0 1"><geom size="0.1"/></body><body pos="0 0 2"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+            2,
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!(model.nbody, nbody, "{doc}");
     }
 }
