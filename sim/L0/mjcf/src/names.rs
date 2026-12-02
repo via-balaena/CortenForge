@@ -26,9 +26,11 @@
 //! repeated before a later name in the tree), this crate names the other
 //! (ledger L353).
 //!
-//! A body's cameras and lights are checked after its sites (ledger L376);
-//! this crate does not read a material, texture or `<custom>` element, so
-//! their names are not checked (ledger L376: RL-12a3b, RL-12a3c). A mesh's and a
+//! A body's cameras and lights are checked after its sites (ledger L376).
+//! This crate does not read a material or a texture, and keeps a `<custom>`
+//! numeric's and text's values without their names, so their names are not
+//! checked (ledger L376); a tuple's are, where it is read
+//! (`D-TUPLE-UNCHECKED`). A mesh's and a
 //! height field's written names are checked before any other, before the
 //! classes are applied (`builder::mesh::check_written_names`), then the
 //! names they take from their files (`builder::mesh::name_assets`), which

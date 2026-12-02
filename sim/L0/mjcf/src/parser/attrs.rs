@@ -194,9 +194,10 @@ const SINGLE_PRECISION: [(&str, &str); 14] = [
     ("bone", "bindquat"),
 ];
 
-/// The elements every number of which MuJoCo 3.5.0 reads as a `float`: the
-/// children of `<visual>` but `<quality>`, which holds integers (`mjVisual`,
-/// `mjmodel.h`).
+/// The elements whose real numbers MuJoCo 3.5.0 reads as `float`s: the
+/// children of `<visual>` but `<quality>`, which holds integers alone
+/// (`mjVisual`, `mjmodel.h`); their integers and keywords are read as such
+/// (`options::VISUAL`).
 const FLOAT_ELEMENTS: [&str; 5] = ["global", "headlight", "map", "scale", "rgba"];
 
 /// The camera's and the light's attributes MuJoCo 3.5.0 reads as a `float`
