@@ -59,9 +59,9 @@ fn memory_is_read_as_mujocos_reader_reads_it() {
     }
     // Read by MuJoCo's reader, then refused by its engine, which cannot make
     // an arena of that size: too small for the model ("mj_stackAlloc: out of
-    // memory"), too large to allocate ("Could not allocate memory"). This
-    // crate has no arena (D-ARENA) and loads both.
-    for memory in ["0", "15E"] {
+    // memory"), too large to allocate ("Could not allocate memory"; a suffix
+    // in either case). This crate has no arena (D-ARENA) and loads them.
+    for memory in ["0", "15E", "1p"] {
         assert_eq!(
             outcome(&format!(r#"<size memory="{memory}"/>"#)),
             None,

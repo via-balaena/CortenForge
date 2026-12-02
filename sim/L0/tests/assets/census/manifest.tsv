@@ -4812,3 +4812,5 @@ bbc7993501be9d2e	sim/L0/mjcf/tests/visual_section.rs:122
 c04f28ed1a2c7632	sim/L0/mjcf/tests/visual_section.rs:109
 bc12ed5deb4ca21f	sim/L0/mjcf/tests/visual_section.rs:128
 ba8da020add67cc2	sim/L0/urdf/tests/importer_sections.rs:4657
+ab7126b291f48124	sim/L0/mjcf/tests/visual_section.rs:104
+ea64c8e60ffea17b	sim/L0/mjcf/tests/visual_section.rs:105

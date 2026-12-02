@@ -86,11 +86,29 @@ fn what_mujoco_refuses_is_refused() {
         (r#"<global fovy="1e39"/>"#, "'fovy'"),
         (r#"<headlight ambient="1e39 0 0"/>"#, "'ambient'"),
         (r#"<scale framewidth="1e-40"/>"#, "'framewidth'"),
-        // `active` is an integer: no fraction.
+        // `active` is an integer: no fraction; so are these.
         (r#"<headlight active="1.5"/>"#, "'active'"),
+        (r#"<global cameraid="1.5"/>"#, "'cameraid'"),
+        (r#"<global offheight="1.5"/>"#, "'offheight'"),
+        (r#"<quality numquads="1.5"/>"#, "'numquads'"),
+        // Each count.
+        (r#"<rgba bvactive="1 1 1"/>"#, "'bvactive'"),
+        (r#"<scale frustum="1 2"/>"#, "'frustum'"),
+        (r#"<map actuatortendon="1 2"/>"#, "'actuatortendon'"),
     ] {
         let error = outcome(visual).unwrap_or_else(|| panic!("{visual} loads"));
         assert!(error.contains(words), "{visual}: {error}");
+    }
+    // Of two <visual> faults, the first written, in two sections or one.
+    for doc in [
+        r#"<mujoco><visual><map znear="0"/></visual><visual><global realtime="0"/></visual><worldbody/></mujoco>"#,
+        r#"<mujoco><visual><map znear="0"/><global realtime="0"/></visual><worldbody/></mujoco>"#,
+    ] {
+        let error = load_model(doc).unwrap_err().to_string();
+        assert!(
+            error.contains("znear must be strictly positive"),
+            "{doc}: {error}"
+        );
     }
     // A later section's znear is checked too.
     let error = load_model(r#"<mujoco><visual><map znear="0.5"/></visual><visual><map znear="0"/></visual><worldbody/></mujoco>"#)

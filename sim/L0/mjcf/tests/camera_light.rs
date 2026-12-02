@@ -532,6 +532,15 @@ fn a_bodys_cameras_and_lights_are_checked_in_the_order_written() {
             r#"<worldbody><body name="b"><frame><camera fovy="200"/></frame><frame><camera zaxis="0 0 0"/></frame></body></worldbody>"#,
             "fovy too large",
         ),
+        // A body's own camera written before its frame's: the own one.
+        (
+            r#"<worldbody><body name="b"><camera zaxis="0 0 0"/><frame><camera fovy="200"/></frame></body></worldbody>"#,
+            "zaxis too small",
+        ),
+        (
+            r#"<worldbody><camera zaxis="0 0 0"/><frame><camera fovy="200"/></frame></worldbody>"#,
+            "zaxis too small",
+        ),
         // The cameras before the lights, whatever the order written.
         (
             r#"<worldbody><body name="b"><light dir="0 0 0"/><camera fovy="200"/></body></worldbody>"#,
@@ -594,6 +603,24 @@ const CLASS_REFUSES: &[(&str, &str)] = &[
     (
         r#"<default><default class="a"><camera fovy="200"/></default></default><worldbody><frame childclass="a"><camera/></frame></worldbody>"#,
         "fovy too large",
+    ),
+    // Each of a class's intrinsics, and its sensorsize (the fix-diff pass's
+    // documents).
+    (
+        r#"<default><camera principal="1 0"/></default><worldbody><camera/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<default><camera principalpixel="1 0"/></default><worldbody><camera/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<default><camera focalpixel="1 0"/></default><worldbody><camera/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<default><camera sensorsize="1 1"/></default><worldbody><camera resolution="0 1"/></worldbody>"#,
+        "sensorsize requires positive resolution",
     ),
     // A camera's own alternative replaces its class's whole.
     (
@@ -711,5 +738,67 @@ fn a_frame_sensor_of_a_camera_is_refused() {
     ] {
         let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
         assert!(error.contains("D-FRAME-SENSOR-CAMERA"), "{inner}: {error}");
+    }
+}
+
+/// A frame sensor of a camera beside another fault: MuJoCo's fault named, as
+/// MuJoCo names it — a camera the model does not hold in its words, any other
+/// fault before this crate's refusal, which comes after the keyframes (the
+/// fix-diff pass's documents, each measured on MuJoCo 3.5.0).
+const CAMERA_SENSOR_AND_ANOTHER: &[(&str, &str)] = &[
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s" pos="4 5 6"/><body name="b" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="camera" objname="nope"/></sensor>"#,
+        "unrecognized name 'nope' of sensorized object",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s" pos="4 5 6"/><body name="b" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="nope"/></sensor>"#,
+        "unrecognized name 'nope' of object",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s" pos="4 5 6"/><body name="b" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/><framepos objtype="site" objname="s" noise="-1"/></sensor>"#,
+        "noise",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s"/><body name="c" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="camera" objname="c"/><framepos objtype="site" objname="s" noise="-1"/></sensor>"#,
+        "noise",
+    ),
+    (
+        r#"<size nuserdata="-1"/><worldbody><camera name="c" pos="1 2 3"/><site name="s" pos="4 5 6"/><body name="b" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/></sensor>"#,
+        "could not create mjData",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s" pos="4 5 6"/><body name="b" pos="0 0 1"><freejoint/><geom size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/></sensor><keyframe><key qpos="1 2 3 4 5 6 7 8"/></keyframe>"#,
+        "qpos",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s"/><body name="b" pos="0 0 1"><joint name="j" type="hinge" limited="true" range="0 1"/><geom name="g" size=".1"/></body></worldbody><actuator><motor joint="j" ctrllimited="true" ctrlrange="1 0"/></actuator><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/></sensor>"#,
+        "ctrlrange",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s"/><body name="b" pos="0 0 1"><joint name="j" type="hinge" limited="true" range="0 1"/><geom name="g" size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/><framequat objtype="site" objname="s" cutoff="1"/></sensor>"#,
+        "cutoff",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s"/><body name="b" pos="0 0 1"><joint name="j" type="hinge" limited="true" range="0 1"/><geom name="g" size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/><tendonlimitfrc tendon="nope"/></sensor>"#,
+        "nope",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s"/><body name="b" pos="0 0 1"><joint name="j" type="hinge" limited="true" range="0 1"/><geom name="g" size=".1"/></body></worldbody><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/></sensor><keyframe><key qpos="0 0"/></keyframe>"#,
+        "qpos",
+    ),
+    (
+        r#"<worldbody><camera name="c" pos="1 2 3"/><site name="s"/><body name="b" pos="0 0 1"><joint name="j" type="hinge" limited="true" range="0 1"/><geom name="g" size=".1"/></body></worldbody><tendon><fixed name="t" limited="true" range="1 0"><joint joint="j" coef="1"/></fixed></tendon><sensor><framepos objtype="site" objname="s" reftype="camera" refname="c"/></sensor>"#,
+        "invalid limits in tendon",
+    ),
+];
+
+#[test]
+fn of_a_camera_sensor_and_another_fault_mujocos_is_named() {
+    for &(inner, words) in CAMERA_SENSOR_AND_ANOTHER {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(
+            error.contains(words) && !error.contains("D-FRAME-SENSOR-CAMERA"),
+            "{inner}: {error}"
+        );
     }
 }
