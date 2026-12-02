@@ -7,7 +7,7 @@
 //! skin's file, so a fault in an `.skn` file is not met. Each document below
 //! was measured on MuJoCo 3.5.0 (2026-12-01, the start catalog's `skn_*`
 //! documents; 2026-12-02, `S51/l12a3/b/c3/mj_skn.out`, `mj_skn2.out`,
-//! `mj_comp.py`): it loads there, but
+//! `mj_skn3.out`, `mj_comp.py`): it loads there, but
 //! where a test says MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
@@ -348,6 +348,16 @@ fn of_two_faults_mujocos_is_named() {
         let error = outcome(&inner).unwrap_or_else(|| panic!("{inner} loads"));
         assert!(error.contains(words), "{inner}: {error}");
     }
+    // A repeated name, which MuJoCo's reader meets, before a mesh with no
+    // name, which its compiler meets.
+    let inner = format!(
+        r#"<asset><mesh vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><skin name="s" {MESH}>{BONE}</skin><skin name="s" {MESH}>{BONE}</skin></asset>"#
+    );
+    let error = outcome(&inner).unwrap_or_else(|| panic!("{inner} loads"));
+    assert!(
+        error.contains("repeated name 's' in skin"),
+        "{inner}: {error}"
+    );
     // A repeated name, which MuJoCo's reader meets in `<asset>`, before a
     // class it meets in `<worldbody>`.
     let doc = format!(
