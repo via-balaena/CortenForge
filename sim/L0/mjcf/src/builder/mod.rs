@@ -36,6 +36,7 @@ mod select;
 pub mod sensor;
 mod sleep;
 pub mod tendon;
+mod view;
 
 use nalgebra::{DVector, UnitQuaternion, Vector3};
 use sim_core::{
@@ -388,10 +389,14 @@ fn model_from_mjcf_unwrapped(
     // targets in its turn (ledger L353).
     let tree_user = builder.finalize_tree_user_data(&mjcf);
     builder.apply_mass_pipeline(1);
-    let tree_fault = builder
-        .check_bodies(0)
-        .err()
-        .or_else(|| fuse::target_fault(&mjcf.worldbody, &builder.body_name_to_id));
+    let tree_fault = builder.check_bodies(0).err().or_else(|| {
+        view::camera_light_fault(
+            &mjcf.worldbody,
+            &builder.body_name_to_id,
+            &mjcf.compiler,
+            mjcf.nuser_cam,
+        )
+    });
     if let Some(references) = &fuse_references
         && let Err(fault) = builder.fuse_static(references)
     {

@@ -4900,6 +4900,9 @@ pub struct MjcfModel {
     /// builder refuses once the model is built (registry `D-USERDATA`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub nuserdata: i32,
+    /// `<size nuser_cam>`, the last one written: a camera's user data longer
+    /// than it is refused (-1, the default: the longest camera's).
+    pub nuser_cam: i32,
     /// Per-element user data sizes from `<size>` element.
     /// Number of user data floats per body. -1 = auto-size (default), >= 0 = explicit.
     pub nuser_body: i32,
@@ -4998,6 +5001,7 @@ impl Default for MjcfModel {
             keyframes: Vec::new(),
             nkey: 0,
             nuserdata: 0,
+            nuser_cam: -1,
             nuser_body: -1,
             nuser_jnt: -1,
             nuser_geom: -1,

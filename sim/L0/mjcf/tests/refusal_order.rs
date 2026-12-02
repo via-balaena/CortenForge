@@ -2294,7 +2294,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a height field with no data beside light target",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body><light mode="targetbody" target="nope"/></worldbody></mujoco>"#,
         "unknown target body in light",
-        "unknown target body in light (body 'world')",
+        "unknown target body in light (light in body 'world')",
     ),
     (
         "a height field with no data beside material texture",
@@ -2372,7 +2372,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a height field's top of 0 beside light target",
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body><light mode="targetbody" target="nope"/></worldbody></mujoco>"#,
         "unknown target body in light",
-        "unknown target body in light (body 'world')",
+        "unknown target body in light (light in body 'world')",
     ),
     (
         "a height field's top of 0 beside material texture",
@@ -2722,7 +2722,7 @@ const THREE_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a light's unknown target, a height field with no data and an exclude's unknown body",
         r#"<mujoco><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body><light mode="targetbody" target="nope"/></worldbody><contact><exclude body1="nope" body2="b"/></contact></mujoco>"#,
         "unknown target body in light",
-        "unknown target body in light (body 'world')",
+        "unknown target body in light (light in body 'world')",
     ),
     (
         "a body's user data past nuser_body, a height field with no data and an equality's unknown body",

@@ -309,3 +309,198 @@ fn what_mujoco_loads_loads() {
         assert_eq!(outcome(inner), None, "{inner}");
     }
 }
+
+/// Each document MuJoCo's compiler refuses, with words of this crate's refusal.
+const COMPILER_REFUSES: &[(&str, &str)] = &[
+    // The camera's user data, then its orientation, then its target,
+    // then fovy, then its intrinsics: MuJoCo's order.
+    (
+        r#"<size nuser_cam="1"/><worldbody><camera user="1 2"/></worldbody>"#,
+        "nuser_cam",
+    ),
+    (
+        r#"<size nuser_cam="0"/><worldbody><camera user="1"/></worldbody>"#,
+        "nuser_cam",
+    ),
+    (
+        r#"<size nuser_cam="1"/><default><camera user="1"/></default><worldbody><camera user="1 2"/></worldbody>"#,
+        "nuser_cam",
+    ),
+    (
+        r#"<size nuser_cam="1"/><worldbody><camera zaxis="0 0 0" user="1 2"/></worldbody>"#,
+        "nuser_cam",
+    ),
+    (
+        r#"<worldbody><camera zaxis="0 0 0"/></worldbody>"#,
+        "zaxis too small",
+    ),
+    (
+        r#"<worldbody><camera zaxis="0 0 5e-8"/></worldbody>"#,
+        "zaxis too small",
+    ),
+    (
+        r#"<worldbody><camera axisangle="0 0 0 1"/></worldbody>"#,
+        "axisangle too small",
+    ),
+    (
+        r#"<worldbody><camera xyaxes="1 0 0 2 0 0"/></worldbody>"#,
+        "yaxis too small",
+    ),
+    (
+        r#"<worldbody><camera xyaxes="0 0 0 0 1 0"/></worldbody>"#,
+        "xaxis too small",
+    ),
+    (
+        r#"<worldbody><camera xyaxes="1 0 0 0 0 0"/></worldbody>"#,
+        "yaxis too small",
+    ),
+    (
+        r#"<default><default class="a"><camera zaxis="0 0 0"/></default></default><worldbody><camera class="a"/></worldbody>"#,
+        "zaxis too small",
+    ),
+    (
+        r#"<worldbody><camera target="nope"/></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><camera mode="fixed" target="nope"/></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><body name="b" pos="0 0 1"><geom size=".1"/></body><camera mode="targetbody" target="B"/></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><geom name="g" size=".1"/><camera mode="targetbody" target="g"/></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><frame><camera target="nope"/></frame></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><camera target="nope" fovy="180"/></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><camera target="nope" focal="1 1"/></worldbody>"#,
+        "unknown target body in camera",
+    ),
+    (
+        r#"<worldbody><camera name="c" fovy="180"/></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<worldbody><camera fovy="1e10"/></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<worldbody><frame><camera fovy="180"/></frame></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<default><default class="a"><camera fovy="180"/></default></default><worldbody><camera class="a"/></worldbody>"#,
+        "fovy too large",
+    ),
+    (
+        r#"<worldbody><camera focal="1 1"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera focalpixel="1 1"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera principal="1 0"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera principalpixel="0 1"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera sensorsize="0 1" focal="1 1" resolution="10 10"/></worldbody>"#,
+        "focal/principal require sensorsize",
+    ),
+    (
+        r#"<worldbody><camera sensorsize="1 1" resolution="0 10"/></worldbody>"#,
+        "sensorsize requires positive resolution",
+    ),
+    (
+        r#"<worldbody><camera sensorsize="1 1" resolution="-1 10"/></worldbody>"#,
+        "sensorsize requires positive resolution",
+    ),
+    (
+        r#"<worldbody><camera sensorsize="1 1" resolution="10 0"/></worldbody>"#,
+        "sensorsize requires positive resolution",
+    ),
+    // The light's direction, then its target.
+    (
+        r#"<worldbody><light dir="0 0 0"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<worldbody><light dir="1e-20 0 0"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<worldbody><light dir="1e-10 0 0"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<worldbody><light dir="1e-7 0 0"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<worldbody><light dir="9e-8 0 0"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<worldbody><frame><light dir="0 0 0"/></frame></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<default><default class="a"><light dir="0 0 0"/></default></default><worldbody><light class="a"/></worldbody>"#,
+        "zero direction in light",
+    ),
+    (
+        r#"<worldbody><light target="nope"/></worldbody>"#,
+        "unknown target body in light",
+    ),
+];
+
+#[test]
+fn what_mujocos_compiler_refuses_is_refused() {
+    for &(inner, words) in COMPILER_REFUSES {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+}
+
+#[test]
+fn what_mujocos_compiler_takes_loads() {
+    for inner in [
+        r#"<worldbody><camera fovy="179.99"/></worldbody>"#,
+        r#"<worldbody><camera fovy="-10"/></worldbody>"#,
+        r#"<worldbody><camera fovy="0"/></worldbody>"#,
+        r#"<worldbody><camera zaxis="0 0 2e-7"/></worldbody>"#,
+        r#"<worldbody><light dir="2e-7 0 0"/></worldbody>"#,
+        r#"<worldbody><light dir="1.1e-7 0 0"/></worldbody>"#,
+        r#"<worldbody><camera sensorsize="1 1"/></worldbody>"#,
+        r#"<worldbody><camera sensorsize="1 1" resolution="100 100" focal="1 1"/></worldbody>"#,
+        r#"<worldbody><camera sensorsize="-1 1"/></worldbody>"#,
+        r#"<worldbody><camera sensorsize="1 1" resolution="10 10" focal="0 0"/></worldbody>"#,
+        r#"<worldbody><camera resolution="-5 -5"/></worldbody>"#,
+        r#"<size nuser_cam="3"/><worldbody><camera user="1"/></worldbody>"#,
+        r#"<worldbody><camera user="1 2 3"/><camera/></worldbody>"#,
+        // A class's user data does not reach its camera.
+        r#"<size nuser_cam="1"/><default><camera user="1 2 3"/></default><worldbody><camera/></worldbody>"#,
+        r#"<size nuser_cam="1"/><default><default class="a"><camera user="1 2 3"/></default></default>"#,
+        // A class's values are checked only on a camera or light it makes.
+        r#"<default><default class="a"><camera zaxis="0 0 0"/></default></default>"#,
+        r#"<default><default class="a"><camera fovy="180"/></default></default>"#,
+        r#"<default><default class="a"><light dir="0 0 0"/></default></default>"#,
+    ] {
+        assert_eq!(outcome(inner), None, "{inner}");
+    }
+}

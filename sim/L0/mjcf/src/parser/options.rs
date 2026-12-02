@@ -113,7 +113,9 @@ pub(super) fn parse_size_attrs(
         if let Some(val) = at_least_minus_one("nuser_site")? {
             model.nuser_site = val;
         }
-        at_least_minus_one("nuser_cam")?;
+        if let Some(val) = at_least_minus_one("nuser_cam")? {
+            model.nuser_cam = val;
+        }
         if let Some(val) = at_least_minus_one("nuser_tendon")? {
             model.nuser_tendon = val;
         }
