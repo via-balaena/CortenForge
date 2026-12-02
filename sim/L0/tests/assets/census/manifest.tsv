@@ -4811,3 +4811,4 @@ c7edd41249f1a46c	sim/L0/mjcf/tests/size_section.rs:194
 bbc7993501be9d2e	sim/L0/mjcf/tests/visual_section.rs:122
 c04f28ed1a2c7632	sim/L0/mjcf/tests/visual_section.rs:109
 bc12ed5deb4ca21f	sim/L0/mjcf/tests/visual_section.rs:128
+ba8da020add67cc2	sim/L0/urdf/tests/importer_sections.rs:4657
