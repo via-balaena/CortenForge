@@ -7,10 +7,11 @@
 //! `:4899`); a light's texture as its body is compiled
 //! (`mjCLight::ResolveReferences`); a flex's material as the flexes are
 //! (`user_mesh.cc:4178-4184`); a site's and a tendon's own material and a
-//! material's own textures once every element is compiled (at `:4976`). With `discardvisual`, which deletes the materials and the
-//! textures first, a geom's own material is no longer named, a material's
-//! textures are not looked up, and a name the document defines is taken
-//! where MuJoCo refuses it ("object not found", registry
+//! material's own textures once every element is compiled (at `:4976`).
+//! With `discardvisual`, which deletes the materials and the textures first,
+//! a geom's own material is no longer named, a material's textures are not
+//! looked up, and a name the document defines is taken where MuJoCo refuses
+//! it ("object not found", registry
 //! `D-DISCARDVISUAL-REFERENCE`). Each document below was measured on MuJoCo
 //! 3.5.0 (2026-12-01, the start catalog's `ref_*`, `lig_texture_*`, `mat_*`
 //! and `skn_material_*` documents; the others 2026-12-02): it loads there,
@@ -567,8 +568,8 @@ fn a_site_a_composite_makes_takes_no_class_value() {
 
 #[test]
 fn a_composite_reads_its_first_geom_and_site() {
-    // In a frame, where MuJoCo's schema takes a composite's second `<geom>`
-    // or `<site>`, its reader reads the first and not the second: a first
+    // In a frame, below which MuJoCo checks no schema, a composite's second
+    // `<geom>` or `<site>` is not read, its first is: a first
     // capsule makes no skin, a first box does (fix-diff review FA-2's
     // documents, measured 2026-12-02).
     for doc in [

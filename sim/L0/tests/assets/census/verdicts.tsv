@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2620
+# agree_floor 2624
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -2995,6 +2995,7 @@ a0942a286c10b1f0	agree
 a0a9be32e86014c5	agree
 a0bb604c983d040b	mj-refuses	divergence=D-EQ-DISTANCE
 a0bde53d8e20751a	agree
+a0c31349adda9b32	agree
 a0c500a0727ae447	agree
 a0d26d360d9d2c40	both-refuse
 a0d36c4e67fd99b2	both-refuse
@@ -3077,6 +3078,7 @@ a4d2aeee765706c5	agree
 a4d396f424d297d8	both-refuse
 a4f354101cf15f8e	agree
 a4f5efad862fc4e9	both-refuse
+a505b9bd7aa3fb76	both-refuse
 a52177167d0a85a8	agree
 a5302f193d06faa8	agree
 a53053967d78a9be	both-refuse
@@ -4207,6 +4209,7 @@ dfb0b017baee82c4	both-refuse
 dfb7000fea0d2eb9	both-refuse
 dfbd8ab3086d2254	agree
 dfcab89d4c815bc5	both-refuse
+dfd2b070c826a2c8	both-refuse
 dfd6c237ac415cf1	agree
 dfde93de54545f73	agree
 dfe93ba07003a181	ours-refused	divergence=D-AUTO-RANGE
@@ -4313,6 +4316,7 @@ e5873594b0d4f42e	agree
 e59804a6538a080e	agree
 e5a43209909cd31f	agree
 e5b7a0ab79b9d40b	agree
+e5c17c2164e135c9	agree
 e5d1f22f626680c0	both-refuse
 e608a8c0d23f803f	both-refuse
 e60973e68ea07fb6	ours-refused	divergence=D-FRAME-INERTIAL
@@ -4320,6 +4324,7 @@ e60a4037dff29d3b	ours-refused	divergence=D-NONFINITE
 e60f971a39ceb16f	model:eq_obj1id;dyn:e1:t0:qfrc_constraint	divergence=D-FUSESTATIC-SITE-INDEX
 e610d7735e896770	both-refuse
 e617caab86ca940f	both-refuse
+e61fb0174d48d4f8	both-refuse
 e62b600e4417f574	agree
 e63afdaf387927a8	agree
 e63b1aaf4dda1a50	agree
@@ -4699,6 +4704,7 @@ f9e537e1759ad272	agree
 f9e663c024676b65	agree
 f9e771ef1479a759	agree
 f9ec5b23da64bc77	agree
+f9f4cc5756f88527	agree
 f9ff85860efa2222	both-refuse
 fa05af96246149a5	agree
 fa1670856b72726c	agree
@@ -4733,6 +4739,7 @@ fbeca9297fcd09ba	both-refuse
 fbed1c9d09f2a314	both-refuse
 fbed86a620d8ae1b	agree
 fc20ac3b75b19a48	agree
+fc269299709e6230	agree
 fc272cd076207a41	agree
 fc28a9cc61822fab	agree
 fc3ee7b4d91300ae	both-refuse

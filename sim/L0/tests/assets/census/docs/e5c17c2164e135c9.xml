@@ -1,0 +1,1 @@
+<mujoco><compiler fusestatic="true"/><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body name="s" pos="0 0 1"><geom size="0.1"/></body><body pos="1 0 0"><joint/><geom size="0.1"/></body></worldbody></mujoco>

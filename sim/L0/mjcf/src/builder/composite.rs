@@ -154,8 +154,9 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
     Ok(placed)
 }
 
-/// The bones of the skin a cable of boxes makes, one a point, each naming the
-/// body `mjCComposite::MakeCableBones` names (`user_composite.cc:572-585`):
+/// The bodies the bones of the skin a cable of boxes name, one a point, as
+/// `mjCComposite::MakeCableBones` names them (`user_composite.cc:572-585`;
+/// MuJoCo makes two bones a point, of one body, for the skin's two rows):
 /// the first point's `B_first`, from the second-last point on `B_last`, and
 /// between them `B_<point>`, each after the prefix. A cable of one body makes
 /// no `B_last`, so MuJoCo refuses its skin (fix-diff review FA-5). Only the

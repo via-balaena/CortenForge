@@ -689,3 +689,49 @@ fn the_fix_diff_documents_name_mujocos_fault() {
         assert!(error.contains(words), "{doc}: {error}");
     }
 }
+
+#[test]
+fn the_second_fix_diff_documents_are_read_as_mujoco_reads_them() {
+    // The second fix-diff review FX's documents (measured 2026-12-02). A
+    // cable of boxes' skin's bones name its bodies, the prefix on each, and
+    // are looked up before its material, which `discardvisual` leaves to the
+    // skin's compile.
+    for doc in [
+        r#"<mujoco><worldbody><composite prefix="q" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><composite prefix="q" type="cable" count="5 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+    ] {
+        assert!(load_model(doc).is_ok(), "{doc}");
+    }
+    // Of a repeat the reader meets, a frame's, and one MuJoCo meets in the
+    // names it made, a cable's skin's: the frame's, written before or after.
+    for (doc, words) in [
+        (
+            r#"<mujoco><compiler discardvisual="true"/><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/><skin material="nope"/></composite></worldbody></mujoco>"#,
+            "unknown body 'B_last' in skin",
+        ),
+        (
+            r#"<mujoco><asset><skin name="Skin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><frame name="f"/><frame name="f"/><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "repeated name 'f' in frame",
+        ),
+        (
+            r#"<mujoco><asset><skin name="Skin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite><frame name="f"/><frame name="f"/></worldbody></mujoco>"#,
+            "repeated name 'f' in frame",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+    // `fusestatic` fuses a named static body beside a bone naming "", which
+    // names the unnamed moving body MuJoCo's map holds: two bodies, the world
+    // and that one, either written first.
+    for doc in [
+        r#"<mujoco><compiler fusestatic="true"/><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body name="s" pos="0 0 1"><geom size="0.1"/></body><body pos="1 0 0"><joint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><compiler fusestatic="true"/><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="1 0 0"><joint/><geom size="0.1"/></body><body name="s" pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!(model.nbody, 2, "{doc}");
+    }
+}
