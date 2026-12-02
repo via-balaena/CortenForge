@@ -113,8 +113,18 @@ fn parse_composite_children<R: BufRead>(
                     b"joint" => joint = Some(parse_composite_joint_attrs(child)?),
                     b"geom" => geom = Some(parse_composite_geom_attrs(child)?),
                     b"site" => site = Some(parse_composite_site_attrs(child)?),
-                    // A cable's skin is drawn, not simulated: no effect (book L47).
-                    b"skin" => {}
+                    // A cable's skin is drawn, not simulated (book L47), and
+                    // MuJoCo 3.5.0 makes none (measured: nskin 0); read as
+                    // `OneComposite` reads it (`xml_native_reader.cc:2578-2591`),
+                    // its group from 0 to 5.
+                    b"skin" => Attrs::read(child, "mujoco/body/composite/skin", |a| {
+                        a.boolean("texcoord")?;
+                        a.string("material");
+                        a.vec4("rgba")?;
+                        a.real("inflate")?;
+                        a.int("subgrid")?;
+                        super::deformable::skin_group(a)
+                    })?,
                     other => {
                         if let Some(error) = unread_child("mujoco/body/composite", other) {
                             return Err(error);

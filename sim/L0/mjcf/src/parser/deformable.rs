@@ -38,7 +38,12 @@ pub(super) fn parse_deformable<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 match e.name().as_ref() {
-                    b"skin" => skins.push(parse_skin(reader, e, child_empty)?),
+                    b"skin" => skins.push(parse_skin(
+                        reader,
+                        e,
+                        child_empty,
+                        "mujoco/deformable/skin",
+                    )?),
                     b"flex" => flex_bodies.push(parse_flex(reader, e, child_empty)?),
                     name => {
                         if let Some(error) = unread_child("mujoco/deformable", name) {
@@ -319,17 +324,27 @@ fn indices(a: &Attrs, name: &str) -> Result<Option<Vec<usize>>> {
         .transpose()
 }
 
-/// Parse a skin element and its children (`empty`: it closed itself, so it
-/// has none).
+/// A `<skin>` and its `<bone>`s, through its end tag (nothing more when it
+/// closed itself, `empty`), as MuJoCo 3.5.0's `OneSkin` reads one in
+/// `<asset>` and in `<deformable>` alike (`xml_native_reader.cc:1648-1735`;
+/// `path`, its schema path): its name, `file` and `material`; its `group`, an
+/// integer `ReadAttrInt` reads, from 0 to 5 ("skin group must be between 0
+/// and 5"); its colour, `inflate`, vertices and texture coordinates as
+/// `float`s; its faces as `strtol` reads integers, none checked; then each
+/// bone's `body`, `bindpos`, `bindquat`, `vertid` and `vertweight`, each
+/// required (an empty one is missing). A skin is drawn, not simulated (book
+/// L47): its group, colour and inflation are dropped.
 pub(super) fn parse_skin<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
     empty: bool,
+    path: &str,
 ) -> Result<MjcfSkin> {
-    let mut skin = parse_skin_attrs(start)?;
+    let mut skin = parse_skin_attrs(start, path)?;
     if empty {
         return Ok(skin);
     }
+    let bone_path = format!("{path}/bone");
     let mut buf = Vec::new();
 
     loop {
@@ -337,10 +352,8 @@ pub(super) fn parse_skin<R: BufRead>(
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"bone" {
-                    skin.bones.push(parse_skin_bone_attrs(e)?);
-                } else if let Some(error) =
-                    unread_child("mujoco/deformable/skin", e.name().as_ref())
-                {
+                    skin.bones.push(parse_skin_bone_attrs(e, &bone_path)?);
+                } else if let Some(error) = unread_child(path, e.name().as_ref()) {
                     return Err(error);
                 }
                 skip_element(reader, e.name().as_ref(), child_empty)?;
@@ -356,66 +369,54 @@ pub(super) fn parse_skin<R: BufRead>(
     Ok(skin)
 }
 
-/// Parse skin element attributes.
-pub(super) fn parse_skin_attrs(e: &BytesStart) -> Result<MjcfSkin> {
-    Attrs::read(e, "mujoco/deformable/skin", |a| {
-        // A skin is drawn, not simulated: its group and texture
-        // coordinates have no effect here (book L47).
-        a.pass_over(&["group", "texcoord"]);
+/// A skin's attributes, in `OneSkin`'s order ([`parse_skin`]).
+fn parse_skin_attrs(e: &BytesStart, path: &str) -> Result<MjcfSkin> {
+    Attrs::read(e, path, |a| {
         let mut skin = MjcfSkin::default();
-
         skin.name = a.string("name").unwrap_or_default();
+        skin.file = a.string("file");
         skin.material = a.string("material");
-
+        skin_group(a)?;
         if let Some(rgba) = a.vec4("rgba")? {
             skin.rgba = rgba;
         }
-
         if let Some(inflate) = a.real("inflate")? {
             skin.inflate = inflate;
         }
-
-        // Parse embedded vertex positions if present
         skin.vertex_positions = a.vector("vertex")?;
-
-        // Parse embedded face data if present
-        if let Some(faces) = a.int_vector("face")? {
-            let faces = faces
-                .into_iter()
-                .map(u32::try_from)
-                .collect::<std::result::Result<Vec<u32>, _>>()
-                .map_err(|_| {
-                    MjcfError::invalid_value("skin", "face", "a vertex index is negative")
-                })?;
-            skin.faces = Some(faces);
-        }
-
+        skin.texcoord = a.vector("texcoord")?;
+        skin.faces = a.int_vector("face")?;
         Ok(skin)
     })
 }
 
-/// Parse skin bone element attributes.
-pub(super) fn parse_skin_bone_attrs(e: &BytesStart) -> Result<MjcfSkinBone> {
-    Attrs::read(e, "mujoco/deformable/skin/bone", |a| {
-        // Which vertices it moves, and how much: a skin is drawn, not
-        // simulated, so no effect here (book L47); MuJoCo's reader requires
-        // both (ledger L315).
-        a.pass_over(&["vertid", "vertweight"]);
-        let mut bone = MjcfSkinBone::default();
+/// A skin's `group`, an integer `ReadAttrInt` reads, refused outside 0 to 5
+/// as MuJoCo refuses it (`OneSkin`, `OneComposite`).
+pub(super) fn skin_group(a: &Attrs) -> Result<()> {
+    if a.int("group")?
+        .is_some_and(|group| !(0..6).contains(&group))
+    {
+        return Err(MjcfError::invalid_value(
+            "skin",
+            "group",
+            "skin group must be between 0 and 5",
+        ));
+    }
+    Ok(())
+}
 
-        // body is required
-        bone.body = a
-            .string("body")
-            .ok_or_else(|| MjcfError::missing_attribute("bone", "body"))?;
-
-        // MuJoCo 3.5.0 requires the bind pose too (measured).
-        bone.bindpos = a
-            .vec3("bindpos")?
-            .ok_or_else(|| MjcfError::missing_attribute("bone", "bindpos"))?;
-        bone.bindquat = a
-            .vec4("bindquat")?
-            .ok_or_else(|| MjcfError::missing_attribute("bone", "bindquat"))?;
-
-        Ok(bone)
+/// A `<bone>`'s attributes, each required, in `OneSkin`'s order.
+fn parse_skin_bone_attrs(e: &BytesStart, path: &str) -> Result<MjcfSkinBone> {
+    Attrs::read(e, path, |a| {
+        let missing = |name: &str| MjcfError::missing_attribute("bone", name);
+        Ok(MjcfSkinBone {
+            body: a.string("body").ok_or_else(|| missing("body"))?,
+            bindpos: a.vec3("bindpos")?.ok_or_else(|| missing("bindpos"))?,
+            bindquat: a.vec4("bindquat")?.ok_or_else(|| missing("bindquat"))?,
+            vertid: a.int_vector("vertid")?.ok_or_else(|| missing("vertid"))?,
+            vertweight: a
+                .vector("vertweight")?
+                .ok_or_else(|| missing("vertweight"))?,
+        })
     })
 }

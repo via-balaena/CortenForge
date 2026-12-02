@@ -25,6 +25,7 @@
     <texture name="grid" type="2d" builtin="checker" width="8" height="8" nchannel="4"/>
     <texture type="skybox" fileright="right.png" fileup="up.png"/>
     <texture file="maps/bumps.png"/>
+    <skin file="skins/hand.skn"/>
     <material name="plain" class="arm" rgba="1 0 0 1"/>
     <material name="layered">
       <layer role="normal" texture="bumps"/>
@@ -55,6 +56,12 @@
       </body>
     </body>
   </worldbody>
+  <deformable>
+    <skin name="glove" vertex="0 0 0  1 0 0  0 1 0" texcoord="0 0 1 0 0 1" face="0 1 -2" inflate="0.01">
+      <bone body="hand" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 0.5 0.25"/>
+      <bone body="arm" bindpos="0 0 0.1" bindquat="0 0 0 1" vertid="1" vertweight="0.5"/>
+    </skin>
+  </deformable>
   <custom>
     <tuple name="pair">
       <element objtype="body" objname="hand"/>

@@ -25,8 +25,8 @@ use crate::types::{
     MjcfTextureType,
 };
 
-/// Two meshes, two height fields, two textures or two materials of one
-/// written name,
+/// Two meshes, two skins, two height fields, two textures or two materials
+/// of one written name,
 /// refused as MuJoCo 3.5.0's reader refuses the second as it reads it
 /// (`mjs_setName`, `user_api.cc:1734-1748`), before [`name_assets`] names the
 /// unnamed ones.
@@ -39,6 +39,10 @@ pub fn check_written_names(mjcf: &MjcfModel) -> Result<()> {
     repeated_name(
         ElementKind::Mesh,
         mjcf.meshes.iter().map(|m| m.name.as_str()),
+    )?;
+    repeated_name(
+        ElementKind::Skin,
+        mjcf.skins.iter().map(|s| s.name.as_str()),
     )?;
     repeated_name(
         ElementKind::Hfield,
@@ -74,9 +78,10 @@ fn repeated_name<'a>(kind: ElementKind, names: impl Iterator<Item = &'a str>) ->
         .map_or(Ok(()), |name| Err(MjcfError::duplicate_name(kind, name)))
 }
 
-/// Gives each unnamed mesh, height field and texture the name MuJoCo 3.5.0
-/// gives it (`mjCMesh::CopyFromSpec`, `mjCHField::CopyFromSpec`,
-/// `mjCTexture::CopyFromSpec`): its `file`'s [`stem`]. An empty one is
+/// Gives each unnamed mesh, skin, height field and texture the name MuJoCo
+/// 3.5.0 gives it (`mjCMesh::CopyFromSpec`, `mjCSkin::CopyFromSpec`,
+/// `mjCHField::CopyFromSpec`, `mjCTexture::CopyFromSpec`): its `file`'s
+/// [`stem`]. A skin may have none; another empty one is
 /// refused as MuJoCo refuses it ("empty name in mesh", "empty name in height
 /// field", "empty name in texture" but for a skybox,
 /// `user_model.cc:2030-2058`), then a material with no name, which has no
@@ -107,6 +112,11 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
         hfield.name = named(&hfield.name, hfield.file.as_deref(), "height field")
             .map_err(|e| e.at(Location::nth(ElementKind::Hfield, None, i)))?;
     }
+    for skin in &mut mjcf.skins {
+        if skin.name.is_empty() {
+            skin.name = stem(skin.file.as_deref()).to_owned();
+        }
+    }
     for (i, texture) in mjcf.textures.iter_mut().enumerate() {
         if texture.name.is_empty() {
             texture.name = stem(texture.file.as_deref()).to_owned();
@@ -133,6 +143,10 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
     repeated_name(
         ElementKind::Mesh,
         mjcf.meshes.iter().map(|m| m.name.as_str()),
+    )?;
+    repeated_name(
+        ElementKind::Skin,
+        mjcf.skins.iter().map(|s| s.name.as_str()),
     )?;
     repeated_name(
         ElementKind::Hfield,

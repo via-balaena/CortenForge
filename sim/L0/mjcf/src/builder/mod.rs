@@ -34,6 +34,7 @@ pub mod orientation;
 mod resolve;
 mod select;
 pub mod sensor;
+mod skin;
 mod sleep;
 pub mod tendon;
 mod view;
@@ -84,10 +85,10 @@ fn written_over<const N: usize>(written: Option<Prefix<N>>, base: [f64; N]) -> [
     written.map_or(base, |written| written.over(base))
 }
 
-/// The fault named of a height field's (`hfield`) and `later`, met building
-/// an element MuJoCo 3.5.0 compiles after the height fields: the tree's
-/// (`tree`: its user data's, else its checks'), else the height field's,
-/// which MuJoCo meets first; without a height field's fault, `later`, where
+/// The fault named of a skin's or height field's (`hfield`) and `later`, met
+/// building an element MuJoCo 3.5.0 compiles after the height fields: the
+/// tree's (`tree`: its user data's, else its checks'), else the skin's or
+/// height field's, which MuJoCo meets first; without one, `later`, where
 /// MuJoCo can name the tree's. MuJoCo meets the tree's user data and checks
 /// body by body, so of those two this crate can name another too (ledger
 /// L353).
@@ -405,13 +406,18 @@ fn model_from_mjcf_unwrapped(
     // The bodies made after the tree (a flexcomp's vertex bodies) from here.
     let tree_end = builder.body_parent.len();
 
-    // Each height field compiled now and its fault held: MuJoCo 3.5.0
-    // compiles the height fields (`user_model.cc:4950`) before the excludes,
-    // equalities, tendons, actuators and sensors (`:4954-4958`), so a fault
-    // met building one of those below gives way to the height field's
-    // ([`named_first`]); the height field's alone is returned in the late
-    // block.
+    // Each skin checked and each height field compiled now, the first fault
+    // held: MuJoCo 3.5.0 compiles the skins, then the height fields
+    // (`user_model.cc:4949-4950`), before the excludes, equalities, tendons,
+    // actuators and sensors (`:4954-4958`), so a fault met building one of
+    // those below gives way to the skin's or the height field's
+    // ([`named_first`]); theirs alone is returned in the late block.
+    let skin_fault = skin::check_skins(&mjcf.skins, &mjcf.compiler, |name| {
+        builder.body_name_to_id.contains_key(name)
+    })
+    .err();
     let hfield_fault = builder.compile_hfields(&mjcf.hfields, base_path).err();
+    let hfield_fault = skin_fault.or(hfield_fault);
 
     // Process tendons (must be before actuators, since actuators may reference tendons)
     if let Err(e) = builder.process_tendons(&mjcf.tendons) {
@@ -475,9 +481,10 @@ fn model_from_mjcf_unwrapped(
     // check above, so that a document refused before they existed is refused
     // for the same fault (MuJoCo orders some of them before checks above).
     // Among themselves in MuJoCo's order: each body's inertia, geoms and
-    // joints, a bending flex's thickness, the height fields' fault (compiled
-    // after fusestatic, above; `user_model.cc:4948-4950` compiles the flexes
-    // before the height fields), the equalities (each in turn: a flex
+    // joints, a bending flex's thickness, a skin's or the height fields'
+    // fault (checked after fusestatic, above; `user_model.cc:4948-4950`
+    // compiles the flexes, then the skins, then the height fields), the
+    // equalities (each in turn: a flex
     // equality's flex, a joint equality's joints since RL-10d), the tendons,
     // the actuators, the sensors,
     // a moving body's mass and inertia, then the free joint below the world's

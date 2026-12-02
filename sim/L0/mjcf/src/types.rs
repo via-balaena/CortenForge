@@ -4464,7 +4464,8 @@ impl MjcfSensor {
 ///
 /// MuJoCo `<skin>` elements contain `<bone>` children that reference bodies
 /// in the kinematic tree. Each bone has a bind pose that defines the
-/// initial transform at which vertex weights were assigned.
+/// initial transform at which vertex weights were assigned, and the skin's
+/// vertices it moves with their weights.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MjcfSkinBone {
@@ -4474,6 +4475,12 @@ pub struct MjcfSkinBone {
     pub bindpos: Vector3<f64>,
     /// Bind orientation as quaternion (w, x, y, z).
     pub bindquat: Vector4<f64>,
+    /// The skin's vertices it moves (`vertid`), as written.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub vertid: Vec<i32>,
+    /// The weight of each (`vertweight`), each read as a `float`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub vertweight: Vec<f64>,
 }
 
 impl Default for MjcfSkinBone {
@@ -4482,6 +4489,8 @@ impl Default for MjcfSkinBone {
             body: String::new(),
             bindpos: Vector3::zeros(),
             bindquat: Vector4::new(1.0, 0.0, 0.0, 0.0), // Identity quaternion
+            vertid: Vec::new(),
+            vertweight: Vec::new(),
         }
     }
 }
@@ -4523,21 +4532,22 @@ impl MjcfSkinBone {
     }
 }
 
-/// A skinned mesh from `<skin>` element.
+/// A skinned mesh from `<skin>` element, in `<asset>` or `<deformable>`.
 ///
 /// MuJoCo `<skin>` elements define visual meshes that are deformed based on
-/// body poses. The skin contains bones (body references) and vertex weights
-/// that define how each vertex is influenced by bone transforms.
+/// body poses. The skin contains bones (body references), each naming the
+/// vertices it moves and their weights. Read as MuJoCo 3.5.0's `OneSkin`
+/// reads it (`xml_native_reader.cc:1648-1735`); this crate draws nothing
+/// (book L47's accepted-with-no-effect kinds; registry `D-SKIN`) and opens no
+/// skin's file (ledger L501): it keeps what MuJoCo's compiler checks of a
+/// skin written in the document.
 ///
 /// # Example MJCF
 ///
 /// ```xml
-/// <skin name="body_skin" material="skin_material">
-///     <bone body="torso" bindpos="0 0 0" bindquat="1 0 0 0"/>
-///     <bone body="upper_arm" bindpos="0.2 0 0" bindquat="1 0 0 0"/>
-///     <vertex id="0" bone="0" weight="1.0"/>
-///     <vertex id="1" bone="0" weight="0.5"/>
-///     <vertex id="1" bone="1" weight="0.5"/>
+/// <skin name="body_skin" material="skin_material" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2">
+///     <bone body="torso" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1" vertweight="1 0.5"/>
+///     <bone body="upper_arm" bindpos="0.2 0 0" bindquat="1 0 0 0" vertid="1 2" vertweight="0.5 1"/>
 /// </skin>
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -4545,6 +4555,10 @@ impl MjcfSkinBone {
 pub struct MjcfSkin {
     /// Skin name.
     pub name: String,
+    /// The `.skn` file it is made from, as written; `None` where it names
+    /// none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub file: Option<String>,
     /// Material name for rendering (optional).
     pub material: Option<String>,
     /// Bones (body references) that influence this skin.
@@ -4552,9 +4566,13 @@ pub struct MjcfSkin {
     /// Embedded vertex positions (if not using mesh asset).
     /// Format: flat array of xyz coordinates.
     pub vertex_positions: Option<Vec<f64>>,
+    /// Its texture coordinates (`texcoord`), two a vertex.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub texcoord: Option<Vec<f64>>,
     /// Embedded face data (if not using mesh asset).
-    /// Format: flat array of vertex indices (triangles).
-    pub faces: Option<Vec<u32>>,
+    /// Format: flat array of vertex indices (triangles), as written: MuJoCo
+    /// checks none of them.
+    pub faces: Option<Vec<i32>>,
     /// RGBA color for visualization.
     pub rgba: Vector4<f64>,
     /// Whether skinning is enabled.
@@ -4565,9 +4583,11 @@ impl Default for MjcfSkin {
     fn default() -> Self {
         Self {
             name: String::new(),
+            file: None,
             material: None,
             bones: Vec::new(),
             vertex_positions: None,
+            texcoord: None,
             faces: None,
             rgba: Vector4::new(0.5, 0.5, 0.5, 1.0),
             inflate: 0.0,

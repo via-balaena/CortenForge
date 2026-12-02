@@ -31,7 +31,7 @@ use std::io::BufRead;
 
 use crate::error::{Location, MjcfError, Result};
 
-use crate::types::{EqualityKind, MjcfModel};
+use crate::types::{EqualityKind, MjcfModel, MjcfSkin};
 
 use self::actuator::parse_actuators;
 use self::asset::parse_asset;
@@ -296,6 +296,10 @@ fn parse_mujoco<R: BufRead>(
     let mut size_seen = SizeSeen::default();
     // The first fault in a `<visual>`, held as a `<size>`'s is.
     let mut visual_fault: Option<MjcfError> = None;
+    // The `<deformable>` skins, which MuJoCo's reader takes after every
+    // `<asset>` (`xml_native_reader.cc:1034-1047`): its list holds them after
+    // the `<asset>` skins, whatever the document's order.
+    let mut deformable_skins = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -315,7 +319,9 @@ fn parse_mujoco<R: BufRead>(
                 } else if section.as_ref() == b"visual" {
                     let fault = parse_visual(reader, child_empty, locate_at)?;
                     visual_fault = visual_fault.or(fault);
-                } else if let Err(error) = parse_section(reader, e, child_empty, &mut model) {
+                } else if let Err(error) =
+                    parse_section(reader, e, child_empty, &mut model, &mut deformable_skins)
+                {
                     let read_first = matches!(section.as_ref(), b"compiler" | b"option");
                     return Err(match size_fault.or(visual_fault) {
                         Some(fault) if !read_first => fault,
@@ -331,16 +337,19 @@ fn parse_mujoco<R: BufRead>(
         buf.clear();
     }
 
+    model.skins.extend(deformable_skins);
     size_fault.or(visual_fault).map_or(Ok(model), Err)
 }
 
 /// One section of the root, other than `<size>`, read onto `model`
-/// (`empty`: it closed itself).
+/// (`empty`: it closed itself); a `<deformable>` section's skins onto
+/// `deformable_skins`.
 fn parse_section<R: BufRead>(
     reader: &mut Reader<R>,
     e: &BytesStart,
     empty: bool,
     model: &mut MjcfModel,
+    deformable_skins: &mut Vec<MjcfSkin>,
 ) -> Result<()> {
     match e.name().as_ref() {
         b"option" => {
@@ -357,6 +366,7 @@ fn parse_section<R: BufRead>(
             let assets = parse_asset(reader, empty)?;
             model.meshes.extend(assets.meshes);
             model.hfields.extend(assets.hfields);
+            model.skins.extend(assets.skins);
             model.textures.extend(assets.textures);
             model.materials.extend(assets.materials);
         }
@@ -417,7 +427,7 @@ fn parse_section<R: BufRead>(
         }
         b"deformable" => {
             let (skins, flex) = parse_deformable(reader, empty)?;
-            model.skins.extend(skins);
+            deformable_skins.extend(skins);
             model.flex.extend(flex);
         }
         b"tendon" => {

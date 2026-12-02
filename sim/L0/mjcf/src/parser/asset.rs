@@ -1,4 +1,4 @@
-//! `<asset>` parsing: meshes, height fields, textures and materials.
+//! `<asset>` parsing: meshes, height fields, skins, textures and materials.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -7,9 +7,10 @@ use std::io::BufRead;
 use crate::error::{MjcfError, Result};
 use crate::keywords;
 
-use crate::types::{MjcfHfield, MjcfMaterial, MjcfMesh, MjcfTexture};
+use crate::types::{MjcfHfield, MjcfMaterial, MjcfMesh, MjcfSkin, MjcfTexture};
 
 use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
+use super::deformable::parse_skin;
 use super::mesh_builtin::{self, MeshBuiltin};
 use super::view::{read_material, read_texture};
 
@@ -18,6 +19,7 @@ use super::view::{read_material, read_texture};
 pub(super) struct Assets {
     pub(super) meshes: Vec<MjcfMesh>,
     pub(super) hfields: Vec<MjcfHfield>,
+    pub(super) skins: Vec<MjcfSkin>,
     pub(super) textures: Vec<MjcfTexture>,
     pub(super) materials: Vec<MjcfMaterial>,
 }
@@ -29,6 +31,7 @@ pub(super) fn parse_asset<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Re
     let Assets {
         meshes,
         hfields,
+        skins,
         textures,
         materials,
     } = &mut assets;
@@ -61,12 +64,8 @@ pub(super) fn parse_asset<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Re
                         skip_element(reader, b"texture", child_empty)?;
                     }
                     b"material" => materials.push(read_material(reader, e, child_empty, false)?),
-                    // How a model is drawn, which this crate does not draw:
-                    // accepted with no effect (book L47).
-                    tag @ b"skin" => {
-                        let tag = tag.to_vec();
-                        skip_element(reader, &tag, child_empty)?;
-                    }
+                    // A skin, read as one in `<deformable>` is.
+                    b"skin" => skins.push(parse_skin(reader, e, child_empty, "mujoco/asset/skin")?),
                     other => {
                         let other = other.to_vec();
                         if let Some(error) = unread_child("mujoco/asset", &other) {
