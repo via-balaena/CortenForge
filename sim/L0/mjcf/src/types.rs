@@ -4567,9 +4567,9 @@ impl MjcfSkinBone {
 /// body poses. The skin contains bones (body references), each naming the
 /// vertices it moves and their weights. Read as MuJoCo 3.5.0's `OneSkin`
 /// reads it (`xml_native_reader.cc:1648-1735`); this crate draws nothing
-/// (book L47's accepted-with-no-effect kinds; registry `D-SKIN`) and opens no
-/// skin's file (ledger L501): it keeps what MuJoCo's compiler checks of a
-/// skin written in the document.
+/// (book L47's accepted-with-no-effect kinds; registry `D-SKIN`): it keeps
+/// what MuJoCo's compiler checks of a skin, and reads its `.skn` file as the
+/// skin is checked (`builder::skin`).
 ///
 /// # Example MJCF
 ///

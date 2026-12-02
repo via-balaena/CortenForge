@@ -1,0 +1,234 @@
+//! A skin's `.skn` file, opened and read as MuJoCo 3.5.0's compiler opens and
+//! reads it (`mjCSkin::Compile`, `mjCSkin::LoadSKN`,
+//! `user_mesh.cc:3157-3430`; ledger L501), then its data checked as a skin's
+//! written in the document. Each document is the start catalog's
+//! (`S51/l12a3/start/mjcat/CATALOG.md` SKN-13 to SKN-21, SKN-27, measured on
+//! MuJoCo 3.5.0) or measured with it, in a directory this test writes; a
+//! missing file is refused in this crate's asset words (registry `D-SKIN`).
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use sim_core::Model;
+use sim_mjcf::{MjcfError, load_model_from_file};
+use std::path::Path;
+
+/// A bone of a `.skn` file: its body's name, its vertex ids and weights.
+type Bone<'a> = (&'a str, &'a [i32], &'a [f32]);
+
+/// A `.skn` file, each number 4 bytes in the machine's byte order: its four
+/// counts (`nvert` vertices, `ntexcoord` texture coordinates, `nface` faces,
+/// the bones), then the vertices' and texture coordinates' `float`s (0) and
+/// each face's `int`s (0 1 2); then each bone: its name in 40 bytes (0 past
+/// it), its bind position (0 0 0) and quaternion (1 0 0 0), its vertex count,
+/// its ids and its weights.
+fn skn(nvert: i32, ntexcoord: i32, nface: i32, bones: &[Bone<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in [nvert, ntexcoord, nface, i32::try_from(bones.len()).unwrap()] {
+        out.extend(n.to_ne_bytes());
+    }
+    out.extend(vec![
+        0;
+        4 * usize::try_from(3 * nvert + 2 * ntexcoord).unwrap()
+    ]);
+    for _ in 0..nface {
+        for v in [0_i32, 1, 2] {
+            out.extend(v.to_ne_bytes());
+        }
+    }
+    for (body, ids, weights) in bones {
+        let mut name = [0_u8; 40];
+        name[..body.len()].copy_from_slice(body.as_bytes());
+        out.extend(name);
+        for x in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
+            out.extend(x.to_ne_bytes());
+        }
+        out.extend(i32::try_from(ids.len()).unwrap().to_ne_bytes());
+        for id in *ids {
+            out.extend(id.to_ne_bytes());
+        }
+        for weight in *weights {
+            out.extend(weight.to_ne_bytes());
+        }
+    }
+    out
+}
+
+/// A skin of three vertices, one face and one bone on body `b`, each vertex
+/// weighed 1.
+fn good() -> Vec<u8> {
+    skn(3, 0, 1, &[("b", &[0, 1, 2], &[1.0, 1.0, 1.0])])
+}
+
+/// `bytes` less its last `n`.
+fn cut(mut bytes: Vec<u8>, n: usize) -> Vec<u8> {
+    bytes.truncate(bytes.len() - n);
+    bytes
+}
+
+/// The four counts alone.
+fn header(counts: [i32; 4]) -> Vec<u8> {
+    counts.iter().flat_map(|n| n.to_ne_bytes()).collect()
+}
+
+/// `files` written into a fresh directory, each with its directories, then a
+/// model of body `b` with `<compiler {compiler}/>` and `<skin {skin}/>` as
+/// `model.xml`, loaded from there: `None` where it loads, else its error's
+/// words.
+fn outcome(files: &[(&str, Vec<u8>)], compiler: &str, skin: &str) -> Option<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let xml = format!(
+        r#"<mujoco><compiler {compiler}/><asset><skin {skin}/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#
+    );
+    load_in(dir.path(), files, &xml)
+        .err()
+        .map(|e| e.to_string())
+}
+
+/// `files` written into `dir`, then `xml` as `dir/model.xml`, loaded from
+/// there, so the model's directory is `dir`.
+fn load_in(dir: &Path, files: &[(&str, Vec<u8>)], xml: &str) -> Result<Model, MjcfError> {
+    for (name, bytes) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+    }
+    let path = dir.join("model.xml");
+    std::fs::write(&path, xml).unwrap();
+    load_model_from_file(&path)
+}
+
+#[test]
+fn a_skin_file_loads() {
+    assert_eq!(
+        outcome(&[("s.skn", good())], "", r#"name="s" file="s.skn""#),
+        None
+    );
+    // Texture coordinates, two a vertex; a vertex weighed by two bones; a
+    // `.SKN`; a skin named by its file's stem.
+    let two = skn(
+        3,
+        3,
+        2,
+        &[("b", &[0, 1], &[0.5, 1.0]), ("world", &[0, 2], &[0.5, 1.0])],
+    );
+    assert_eq!(
+        outcome(&[("s.SKN", two)], "", r#"name="s" file="s.SKN""#),
+        None
+    );
+    assert_eq!(outcome(&[("s.skn", good())], "", r#"file="s.skn""#), None);
+}
+
+#[test]
+fn a_skin_files_fault_is_refused_in_mujocos_words() {
+    let bone: Bone<'_> = ("b", &[0, 1, 2], &[1.0, 1.0, 1.0]);
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        // SKN-14 to SKN-21.
+        (Vec::new(), "' is empty"),
+        (vec![0; 8], "missing header in SKN file '"),
+        (
+            header([3, 0, -1, 1]),
+            "negative size in header of SKN file '",
+        ),
+        (header([3, 0, 1, 1]), "insufficient data in SKN file '"),
+        (cut(good(), 40), "', bone 0"),
+        (
+            skn(3, 0, 1, &[("b", &[], &[])]),
+            "vertex count must be positive in SKN file '",
+        ),
+        (cut(good(), 4), "insufficient vertex data in SKN file '"),
+        (
+            [good(), vec![0; 4]].concat(),
+            "unexpected buffer size in SKN file '",
+        ),
+        // The file's data checked as a written skin's: SKN-22, SKN-24,
+        // SKN-27, SKN-29, SKN-30.
+        (skn(3, 0, 0, &[bone]), "Missing data in skin"),
+        (skn(0, 0, 1, &[bone]), "Missing data in skin"),
+        (skn(3, 0, 1, &[]), "Missing data in skin"),
+        (
+            skn(3, 2, 1, &[bone]),
+            "Vertex and texcoord data incompatible size",
+        ),
+        (
+            skn(3, 0, 1, &[("nobody", &[0, 1, 2], &[1.0, 1.0, 1.0])]),
+            "unknown body 'nobody' in skin",
+        ),
+        (
+            skn(3, 0, 1, &[("b", &[0, 1, 5], &[1.0, 1.0, 1.0])]),
+            "vertid 5 out of range in skin",
+        ),
+        (
+            skn(3, 0, 1, &[("b", &[0, 1, 2], &[1.0, 1.0, 0.0])]),
+            "vertex 2 must have positive total weight in skin",
+        ),
+    ];
+    for (bytes, words) in cases {
+        let error = outcome(&[("s.skn", bytes)], "", r#"name="s" file="s.skn""#)
+            .unwrap_or_else(|| panic!("{words}: loads"));
+        assert!(error.contains(words), "{words}: {error}");
+    }
+    let error = outcome(&[], "", r#"name="s" file="missing.skn""#).unwrap();
+    assert!(
+        error.contains("asset file not found: 'missing.skn'"),
+        "{error}"
+    );
+}
+
+/// A bone's name is the first 39 of its 40 bytes, to the first 0.
+#[test]
+fn a_bones_name_is_its_first_39_bytes() {
+    let name = "x".repeat(39);
+    let long = format!("{name}y");
+    let bytes = skn(3, 0, 1, &[(&long, &[0, 1, 2], &[1.0, 1.0, 1.0])]);
+    let xml = format!(
+        r#"<mujoco><asset><skin name="s" file="s.skn"/></asset><worldbody><body name="{name}"><geom size=".1"/></body></worldbody></mujoco>"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    assert!(load_in(dir.path(), &[("s.skn", bytes)], &xml).is_ok());
+}
+
+/// A skin's file is read from `meshdir`, else `assetdir`, never
+/// `texturedir`; and `discardvisual` keeps the skins, so their files are
+/// read.
+#[test]
+fn a_skin_file_is_found_as_mujoco_finds_it() {
+    let files = || vec![("m/s.skn", good())];
+    for compiler in [
+        r#"meshdir="m""#,
+        r#"assetdir="m""#,
+        r#"assetdir="nowhere" meshdir="m""#,
+    ] {
+        assert_eq!(
+            outcome(&files(), compiler, r#"name="s" file="s.skn""#),
+            None,
+            "{compiler}"
+        );
+    }
+    for compiler in [r#"texturedir="m""#, r#"assetdir="m" meshdir="nowhere""#] {
+        let error = outcome(&files(), compiler, r#"name="s" file="s.skn""#)
+            .unwrap_or_else(|| panic!("{compiler} loads"));
+        assert!(
+            error.contains("asset file not found: 's.skn'"),
+            "{compiler}: {error}"
+        );
+    }
+    let error = outcome(
+        &[("s.skn", Vec::new())],
+        r#"discardvisual="true""#,
+        r#"name="s" file="s.skn""#,
+    )
+    .unwrap();
+    assert!(error.contains("' is empty"), "{error}");
+}
+
+/// A file found that cannot be read reads as empty: a directory named as
+/// the skin's file (MuJoCo 3.5.0, measured 2026-12-02: "SKN file '…' is
+/// empty").
+#[test]
+fn a_skin_file_that_cannot_be_read_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("s.skn")).unwrap();
+    let xml = r#"<mujoco><asset><skin name="s" file="s.skn"/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#;
+    let error = load_in(dir.path(), &[], xml).unwrap_err().to_string();
+    assert!(error.contains("' is empty"), "{error}");
+}

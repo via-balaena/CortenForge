@@ -262,6 +262,11 @@ fn a_files_format_fault_is_refused_in_mujocos_words() {
             "Non-PNG texture, assuming custom binary file format,\nunexpected file size in file '",
         ),
         (
+            vec![("t.bin", custom(2, 3, 19))],
+            r#"<texture name="t" type="2d" file="t.bin"/>"#,
+            "Non-PNG texture, assuming custom binary file format,\nunexpected file size in file '",
+        ),
+        (
             vec![("t", png4())],
             r#"<texture name="t" type="2d" file="t"/>"#,
             "unexpected file size in file '",

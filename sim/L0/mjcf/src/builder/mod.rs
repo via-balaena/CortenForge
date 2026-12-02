@@ -440,6 +440,7 @@ fn model_from_mjcf_unwrapped(
     let skin_fault = skin::check_skins(
         &mjcf.skins,
         &mjcf.compiler,
+        base_path,
         // An empty name names an unnamed body, as MuJoCo's name map holds
         // one (`user_model.cc:4436`; review RA-3).
         |name| {
