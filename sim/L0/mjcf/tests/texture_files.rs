@@ -27,10 +27,16 @@ fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
-/// A `width` × `height` grey PNG of 8 bits, its pixels 0, its image data in
-/// stored (uncompressed) deflate blocks: a PNG lodepng and the `image`
-/// crate's png both decode, written without the `hfields` feature.
+/// A `width` × `height` grey PNG of 8 bits ([`png_typed`]).
 fn png(width: u32, height: u32) -> Vec<u8> {
+    png_typed(width, height, 0, 8, 0)
+}
+
+/// A `width` × `height` PNG of colour type `colour` and bit depth `depth`,
+/// interlaced (Adam7) where `interlace` is 1, its pixels 0 (a palette PNG's
+/// one entry black), its image data in stored (uncompressed) deflate blocks:
+/// a PNG lodepng decodes, written without the `hfields` feature.
+fn png_typed(width: u32, height: u32, colour: u8, depth: u8, interlace: u8) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
         out.extend(u32::try_from(data.len()).unwrap().to_be_bytes());
         let start = out.len();
@@ -39,8 +45,48 @@ fn png(width: u32, height: u32) -> Vec<u8> {
         let crc = crc32(&out[start..]);
         out.extend(crc.to_be_bytes());
     }
-    let row = usize::try_from(width).unwrap();
-    let raw: Vec<u8> = (0..height).flat_map(|_| vec![0; row + 1]).collect();
+    let channels: u32 = match colour {
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => 1,
+    };
+    let bits = channels * u32::from(depth);
+    // Each pass's scanlines (the whole image's where not interlaced), a
+    // filter byte before each.
+    let passes: &[(u32, u32, u32, u32)] = if interlace == 1 {
+        &[
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ]
+    } else {
+        &[(0, 0, 1, 1)]
+    };
+    let mut raw = Vec::new();
+    for &(x0, y0, dx, dy) in passes {
+        let w = if width > x0 {
+            (width - x0).div_ceil(dx)
+        } else {
+            0
+        };
+        let h = if height > y0 {
+            (height - y0).div_ceil(dy)
+        } else {
+            0
+        };
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let row = usize::try_from((w * bits).div_ceil(8)).unwrap();
+        for _ in 0..h {
+            raw.extend(vec![0; row + 1]);
+        }
+    }
     let (mut a, mut b) = (1_u32, 0_u32);
     for &byte in &raw {
         a = (a + u32::from(byte)) % 65_521;
@@ -59,12 +105,26 @@ fn png(width: u32, height: u32) -> Vec<u8> {
     let mut header = Vec::new();
     header.extend(width.to_be_bytes());
     header.extend(height.to_be_bytes());
-    header.extend([8, 0, 0, 0, 0]);
+    header.extend([depth, colour, 0, 0, interlace]);
     let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
     chunk(&mut out, *b"IHDR", &header);
+    if colour == 3 {
+        chunk(&mut out, *b"PLTE", &[0, 0, 0]);
+    }
     chunk(&mut out, *b"IDAT", &zlib);
     chunk(&mut out, *b"IEND", &[]);
     out
+}
+
+/// A PNG's 33-byte header alone, of `width` × `height`, colour type
+/// `colour` and bit depth `depth`.
+fn png_header(width: u32, height: u32, colour: u8, depth: u8) -> Vec<u8> {
+    let mut bytes = png_typed(1, 1, colour, depth, 0)[..33].to_vec();
+    bytes[16..20].copy_from_slice(&width.to_be_bytes());
+    bytes[20..24].copy_from_slice(&height.to_be_bytes());
+    let crc = crc32(&bytes[12..29]);
+    bytes[29..33].copy_from_slice(&crc.to_be_bytes());
+    bytes
 }
 
 /// A texture in MuJoCo's own format: its width and height as `int`s in the
@@ -134,7 +194,7 @@ fn a_texture_file_of_each_format_loads() {
             r#"<texture name="t" type="2d" file="t.ktx" content_type="image/ktx"/>"#,
         ),
         // MuJoCo's format: an extension other than `.png` and a model's
-        // (`.stl`, `.obj`, `.ply`, `.msh`, refused below), or a malformed
+        // (refused), or a malformed
         // type.
         (
             vec![("t.bin", custom(2, 3, 18))],
@@ -531,7 +591,7 @@ fn png_edited(edit: impl FnOnce(&mut Vec<u8>), keep_crc: bool) -> Vec<u8> {
     bytes
 }
 
-/// What lodepng refuses of a PNG before its image data, in its order and
+/// What lodepng refuses of a PNG before its image data, in its words,
 /// words, after MuJoCo's "error decoding PNG file '…': " (`lodepng_inspect`,
 /// `lodepng_pixel_overflow`; MuJoCo 3.5.0 measured on each, 2026-12-02).
 #[test]
@@ -555,7 +615,7 @@ fn a_pngs_header_fault_is_refused_in_lodepngs_words() {
             "header chunk must have a size of 13 bytes",
         ),
         (
-            png_edited(set(15, b'X'), true),
+            png_edited(set(15, b'X'), false),
             "first chunk is not the header chunk",
         ),
         (
@@ -618,8 +678,8 @@ fn a_pngs_header_fault_is_refused_in_lodepngs_words() {
 
 /// A PNG's image data is not decoded: one whose header lodepng takes and
 /// whose data it does not decode loads here, where MuJoCo 3.5.0 refuses it
-/// ("error decoding PNG file"; registry `D-TEXTURE`, review RB-1: decoding
-/// each texture made a textured model load up to five times slower).
+/// ("error decoding PNG file"; registry `D-TEXTURE`; review RB-1 measured
+/// the decoding's cost).
 #[test]
 fn a_pngs_image_data_is_not_decoded() {
     let mut bytes = png(4, 4);
@@ -752,16 +812,27 @@ fn a_cubes_every_check_is_reached() {
     }
 }
 
-/// A cube's sizes at MuJoCo's `int` and `int64` edges, each from an 8-byte
-/// file of MuJoCo's format whose pixels' bytes, counted in 32 bits, are 0
-/// (review RA-6; MuJoCo 3.5.0 names each the same): a cube file's width at
-/// `i32::MAX / 6` or above; a grid face's; a cube file of 2^31, whose width
-/// wraps negative; one image of 2^31 for a grid of one.
+/// A cube's sizes against MuJoCo's `int` and `int64` bounds, each from a
+/// file of MuJoCo's format of 8 or 10 bytes whose pixels' bytes, counted in
+/// 32 bits, are 0 or 2 (MuJoCo 3.5.0 names each the same, measured): a grid
+/// face's width at `i32::MAX / 6` exactly, and above it; a cube file's above
+/// it; a cube file of 2^31, whose width wraps negative; one image of 2^31 for
+/// a grid of one.
 #[test]
-fn a_cubes_size_is_checked_at_mujocos_edges() {
+fn a_cubes_size_is_checked_against_mujocos_bounds() {
     let face = 357_957_632;
     let wide: u32 = 1 << 31;
+    let edge = [
+        2_147_483_646_u32.to_ne_bytes(),
+        357_913_941_u32.to_ne_bytes(),
+    ]
+    .concat();
     refused_with(vec![
+        (
+            vec![("t.bin", [edge, vec![0; 2]].concat())],
+            r#"<texture name="t" type="cube" file="t.bin" gridsize="1 6" gridlayout="......"/>"#,
+            "Invalid width of cube texture",
+        ),
         (
             vec![("a.bin", custom(face, face, 0))],
             r#"<texture name="t" type="cube" fileright="a.bin"/>"#,
@@ -821,4 +892,130 @@ fn a_texture_next_to_an_included_file_is_not_found() {
     ];
     let error = outcome(&files, r#"<mujoco><include file="sub/inc.xml"/></mujoco>"#).unwrap();
     assert!(error.contains("asset file not found: 't.png'"), "{error}");
+}
+
+/// Every colour type and bit depth lodepng takes, plain and interlaced,
+/// read with 1, 3 or 4 channels, loads (review FA-2, MuJoCo 3.5.0 measured
+/// on each).
+#[test]
+fn every_colour_type_and_depth_lodepng_takes_loads() {
+    let taken: [(u8, &[u8]); 5] = [
+        (0, &[1, 2, 4, 8, 16]),
+        (2, &[8, 16]),
+        (3, &[1, 2, 4, 8]),
+        (4, &[8, 16]),
+        (6, &[8, 16]),
+    ];
+    for (colour, depths) in taken {
+        for &depth in depths {
+            for interlace in [0, 1] {
+                for nchannel in [1, 3, 4] {
+                    let files = vec![("t.png", png_typed(5, 3, colour, depth, interlace))];
+                    let xml = assets(&format!(
+                        r#"<texture name="t" type="2d" file="t.png" nchannel="{nchannel}"/>"#
+                    ));
+                    assert_eq!(
+                        outcome(&files, &xml),
+                        None,
+                        "{colour} {depth} {interlace} {xml}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// What lodepng's header refuses beyond the header test's single faults
+/// (review FA-2 to FA-4, MuJoCo 3.5.0 measured on each): each of the
+/// signature's bytes; a palette of 16 bits; a compression method of 2; 64
+/// bits a pixel whose scanlines' bytes pass 64 bits though its pixels do not.
+#[test]
+fn lodepngs_header_checks_are_each_reached() {
+    let mut cases: Vec<(Vec<u8>, &str)> = (0..8)
+        .map(|at| {
+            let mut bytes = png(4, 4);
+            bytes[at] ^= 0x40;
+            (bytes, "incorrect PNG signature, it's no PNG or corrupted")
+        })
+        .collect();
+    cases.push((
+        png_typed(4, 4, 3, 16, 0),
+        "illegal bit depth for this color type given",
+    ));
+    let mut compression = png_header(4, 4, 0, 8);
+    compression[26] = 2;
+    let crc = crc32(&compression[12..29]);
+    compression[29..33].copy_from_slice(&crc.to_be_bytes());
+    cases.push((compression, "illegal PNG compression method"));
+    cases.push((
+        png_header(536_870_912, 4_294_967_295, 6, 16),
+        "integer overflow due to too many pixels",
+    ));
+    for (bytes, words) in cases {
+        let error = outcome(
+            &[("t.png", bytes)],
+            &assets(r#"<texture name="t" type="2d" file="t.png"/>"#),
+        )
+        .unwrap_or_else(|| panic!("{words}: loads"));
+        assert!(error.contains(&format!("': {words}")), "{words}: {error}");
+    }
+}
+
+/// A header lodepng takes loads here whatever follows it, where MuJoCo
+/// 3.5.0 refuses what it then fails to decode (registry `D-TEXTURE`): the
+/// header alone, 33 bytes; one at the edge of lodepng's overflow, its
+/// scanlines' bytes `2^64 - 1` (review FA-3, measured: MuJoCo takes the
+/// header and refuses the missing image).
+#[test]
+fn a_header_lodepng_takes_loads_without_its_image() {
+    for bytes in [
+        png_header(4, 4, 0, 8),
+        png_header(1_076_254_480, 2_142_470_067, 6, 16),
+    ] {
+        let xml = assets(r#"<texture name="t" type="2d" file="t.png"/>"#);
+        assert_eq!(outcome(&[("t.png", bytes)], &xml), None);
+    }
+}
+
+/// A 2d texture of no bytes is named by its place, here the second (review
+/// FA-5).
+#[test]
+fn a_2d_texture_of_no_bytes_is_named_by_its_place() {
+    let files = vec![("w.bin", custom(65_536, 65_536, 0))];
+    let xml = assets(
+        r#"<texture name="s" type="2d" builtin="flat" width="4" height="4"/><texture name="t" type="2d" file="w.bin"/>"#,
+    );
+    let error = outcome(&files, &xml).unwrap();
+    assert!(
+        error.contains("texture 't' (id 1) was not specified"),
+        "{error}"
+    );
+}
+
+/// Differences the registry names (`D-TEXTURE`; review FW-1), each loading
+/// here where MuJoCo 3.5.0 refuses the model or allocates: a negative
+/// `nchannel` on a KTX and on a file of MuJoCo's format (MuJoCo measured:
+/// "ntexdata is negative"); a file of MuJoCo's format whose pixels' bytes,
+/// counted in 32 bits, wrap to 2 (`0x55555556` by 1; MuJoCo allocates for
+/// its claimed size).
+#[test]
+fn what_the_registry_names_of_a_textures_size_loads() {
+    let wrap = [0x5555_5556_u32.to_ne_bytes(), 1_u32.to_ne_bytes()].concat();
+    for (files, texture) in [
+        (
+            vec![("t.ktx", vec![1, 2])],
+            r#"<texture name="t" type="2d" file="t.ktx" content_type="image/ktx" nchannel="-1"/>"#,
+        ),
+        (
+            vec![("t.bin", custom(1, 1, 3))],
+            r#"<texture name="t" type="2d" file="t.bin" nchannel="-1"/>"#,
+        ),
+        (
+            vec![("t.bin", [wrap, vec![0; 2]].concat())],
+            r#"<texture name="t" type="2d" file="t.bin"/>"#,
+        ),
+    ] {
+        let xml = assets(texture);
+        assert_eq!(outcome(&files, &xml), None, "{xml}");
+    }
 }

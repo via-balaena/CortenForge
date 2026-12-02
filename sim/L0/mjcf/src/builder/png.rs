@@ -120,8 +120,8 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Header, &'static str> {
 /// Whether lodepng refuses to decode `header`'s image into `channels` bytes
 /// a pixel for too many pixels, before it allocates anything
 /// (`lodepng_pixel_overflow`, `lodepng.cpp:3102-3119`, called from
-/// `decodeGeneric`, `:5310`): the pixels counted 8 times, or the scanlines' bytes in
-/// the worst case, past a 64-bit `size_t`.
+/// `decodeGeneric`, `:5310`): the pixels counted 8 times, or the scanlines'
+/// bytes in the worst case, past a 64-bit `size_t`.
 pub(super) fn pixel_overflow(header: &Header, channels: u32) -> bool {
     let png_channels = match header.colour {
         2 => 3,

@@ -249,8 +249,9 @@ fn a_skin_file_that_cannot_be_read_is_empty() {
 }
 
 /// A bone's name is compared as bytes: one that is not UTF-8 names no body,
-/// though the model has a body of the name it reads as (MuJoCo 3.5.0
-/// measured: "unknown body").
+/// though the model has a body of the name it reads as (MuJoCo 3.5.0,
+/// measured through its error buffer: "unknown body '\xff' in skin"; this
+/// crate prints the byte as U+FFFD).
 #[test]
 fn a_bones_name_not_utf8_names_no_body() {
     let mut bytes = good();
@@ -348,4 +349,36 @@ fn a_skn_header_past_an_int_is_short_of_data() {
     )
     .unwrap();
     assert!(error.contains("insufficient data in SKN file '"), "{error}");
+}
+
+/// A negative vertex count in a `.skn` header is refused (review FA-7,
+/// MuJoCo 3.5.0 measured: "negative size in header").
+#[test]
+fn a_negative_vertex_count_is_refused() {
+    let error = outcome(
+        &[("s.skn", header([-3, 0, 1, 1]))],
+        "",
+        r#"name="s" file="s.skn""#,
+    )
+    .unwrap();
+    assert!(
+        error.contains("negative size in header of SKN file '"),
+        "{error}"
+    );
+}
+
+/// A document read from a string has no directory: a skin's relative file
+/// is refused, as a mesh's is, where MuJoCo 3.5.0 opens it from the
+/// process's working directory (registry `D-SKIN`; review FW-1).
+#[test]
+fn a_string_loaded_skin_names_no_relative_file() {
+    let error = sim_mjcf::load_model(
+        r#"<mujoco><asset><skin name="s" file="s.skn"/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("is relative but no base path provided"),
+        "{error}"
+    );
 }
