@@ -120,10 +120,10 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | `geom/@solimp` | ✓ | ✓ | Solver impedance params |
 | `geom/@material` | ✓ | ✓ | Parsed + defaultable; looked up before the bodies are compiled, its mesh's taken where the geom names none, as MuJoCo's `IndexAssets` does; its alpha read by a rangefinder's ray (`Model::geom_matid`) |
 | `geom/@pos/quat` | ✓ | ✓ | Option<T> with defaults support for pos, quat, euler, axisangle, xyaxes, zaxis |
-| `site/@material` | ✓ | ✓ | Parsed + defaultable; looked up once every element is compiled, as MuJoCo does |
+| `site/@material` | ✓ | ✓ | Parsed + defaultable; its class's looked up before the bodies are compiled (a composite's site's own), its own once every element is compiled, as MuJoCo's `IndexAssets` does |
 | `tendon/@solref` | ✓ | ✓ | Solver reference params (parsed + defaultable, wired to model) |
 | `tendon/@solimp` | ✓ | ✓ | Solver impedance params (parsed + defaultable, wired to model) |
-| `tendon/@material` | ✓ | ✓ | Parsed + defaultable; looked up once every element is compiled, as MuJoCo does |
+| `tendon/@material` | ✓ | ✓ | Parsed + defaultable; its class's looked up before the bodies are compiled, its own once every element is compiled, as MuJoCo's `IndexAssets` does |
 | `actuator/@actlimited` | ✓ | ✓ | Parsed, defaultable, wired to runtime via `mj_next_activation()` (§34) |
 | `actuator/@actrange` | ✓ | ✓ | Parsed, defaultable, wired to runtime via `mj_next_activation()` (§34) |
 | `actuator/@actearly` | ✓ | ✓ | Parsed, defaultable, wired to force computation in `mj_fwd_actuation()` (§34) |

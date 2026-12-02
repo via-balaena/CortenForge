@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2619
+# agree_floor 2620
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -207,6 +207,7 @@
 0a0ef4003526b030	agree
 0a12d5bb9d1caf4d	agree
 0a3c2f11bf6fa584	agree
+0a48024829db05f6	both-refuse
 0a498c830d5a7c8d	agree
 0a58cea197119611	both-refuse
 0a5f9af1a943e593	agree
@@ -454,6 +455,7 @@
 18324eb19da46b41	agree
 183993803dcf70bc	both-refuse
 18545f7c4b1dfe19	agree
+185e7d0ef7b486bd	both-refuse
 1868a1043aa6a2ba	agree
 186ffef7376d53f3	agree
 1873cec279c513eb	model:tendon_lengthspring;dyn:agree	divergence=D-FUSESTATIC-PAIR-GEOM
@@ -931,6 +933,7 @@
 319cc6d501967586	agree
 31a581a881e2e976	agree
 31ad6eb0ddc69c43	agree
+31b0ae9f61ac5dee	agree
 31b78812f1dcfff5	agree
 31bace11e35e2d03	agree
 31d4f56e91d15c49	agree
@@ -956,6 +959,7 @@
 329e6c8328033948	both-refuse
 32a787055996532f	agree
 32ae5a8c8777d536	agree
+32ba44bbf33bcff7	both-refuse
 32be1503120a3a19	agree
 32c1036db028bea3	ours-refused	divergence=D-MUSCLE-SENTINEL
 32c3c6a3344a1bc1	agree
@@ -1578,6 +1582,7 @@
 53566d0d40059e99	agree
 53684568e608aaaf	agree
 5370ded3d4900513	agree
+5370f64ab2902095	ours-refused	divergence=D-SKIN-BONE-FUSED-NAME
 537f2d107b7c9c19	both-refuse
 538600b25de60af4	agree
 538efffd60a4e38d	agree
@@ -1720,6 +1725,7 @@
 5b5760f678cb1b26	agree
 5b5fa3d397a27def	both-refuse
 5b6c3f9f1c002e27	agree
+5b82b2b4d3aa40ca	ours-refused	divergence=D-SKIN-BONE-FUSED-NAME
 5b8873f760b8e736	both-refuse
 5ba0e922ed9105b5	agree
 5ba3eec69a09865c	both-refuse
@@ -2136,6 +2142,7 @@
 70fea487d0c0db97	model:nbody	divergence=D-FLEX-PINNED-BODY
 7115a79a1617bcd1	agree
 7116c60d0bea1d09	agree
+7122f19adfc28da1	both-refuse
 713486ad5f348c06	both-refuse
 713919a3dd8b1508	both-refuse
 714b88f7289cb64d	both-refuse
@@ -2537,6 +2544,7 @@
 87042f94463a826e	both-refuse
 87062b74a75c2e43	agree
 8715b1f63ae1339b	agree
+8749a221357b49dd	both-refuse
 8775cd363c47205b	agree
 8778072ab02467e0	agree
 877810fb074cd64a	both-refuse
@@ -3294,7 +3302,7 @@ b09c5cada8d882f3	agree
 b0a455017b4d7559	agree
 b0ab7185bad4ebd8	agree
 b0b0df86fbd5235f	both-refuse
-b0bce098f27d7747	mj-refuses
+b0bce098f27d7747	mj-refuses	divergence=D-DISCARDVISUAL-REFERENCE
 b0cbd4ba737a2e40	agree
 b0cc7ee3f82e54e0	both-refuse
 b0d2d8dda0890089	both-refuse

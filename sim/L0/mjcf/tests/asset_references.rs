@@ -1,12 +1,13 @@
 //! The names that refer to a material or a texture, each looked up where
 //! MuJoCo 3.5.0 looks it up (book L47's accepted-with-no-effect kinds,
 //! ledgers L346, L410, L452): a geom's material, its mesh's where it names
-//! none, and a skin's before any body is compiled (`IndexAssets`,
-//! `user_model.cc:1883-1938`, called at `:4899`); a light's texture as its
-//! body is compiled (`mjCLight::ResolveReferences`); a flex's material as
-//! the flexes are (`user_mesh.cc:4178-4184`); a site's and a tendon's
-//! material and a material's textures once every element is compiled (at
-//! `:4976`). With `discardvisual`, which deletes the materials and the
+//! none, a skin's, the material a site's and a tendon's class names (a
+//! composite's site's own) and the textures a material's class names before
+//! any body is compiled (`IndexAssets`, `user_model.cc:1883-1985`, called at
+//! `:4899`); a light's texture as its body is compiled
+//! (`mjCLight::ResolveReferences`); a flex's material as the flexes are
+//! (`user_mesh.cc:4178-4184`); a site's and a tendon's own material and a
+//! material's own textures once every element is compiled (at `:4976`). With `discardvisual`, which deletes the materials and the
 //! textures first, a geom's own material is no longer named, a material's
 //! textures are not looked up, and a name the document defines is taken
 //! where MuJoCo refuses it ("object not found", registry
@@ -583,4 +584,27 @@ fn a_composite_reads_its_first_geom_and_site() {
         error.contains("unknown material 'nope'"),
         "{box_first}: {error}"
     );
+}
+
+#[test]
+fn the_fix_diff_documents_are_looked_up_as_mujoco_looks_them_up() {
+    // Fix-diff review FA-7's documents (measured 2026-12-02): a child class's
+    // empty site material over its parent's names none; a body's user data
+    // before a flex's material; a material's class's layers role by role, in
+    // MuJoCo's role order.
+    let empty_over_parent = r#"<mujoco><default><default class="c1"><site material="nope"/><default class="c2"><site material=""/></default></default></default><worldbody><site class="c2"/></worldbody></mujoco>"#;
+    assert_eq!(outcome(empty_over_parent), None, "{empty_over_parent}");
+    for (doc, words) in [
+        (
+            r#"<mujoco><size nuser_body="1"/><worldbody><body name="u" user="1 2"><geom size="0.1"/></body><body name="b1" pos="0 0 1"><joint/><geom size="0.1"/></body><body name="b2" pos="1 0 1"><joint/><geom size="0.1"/></body></worldbody><deformable><flex name="f" dim="1" body="b1 b2" vertex="0 0 0 0 0 0" element="0 1" material="nope"/></deformable></mujoco>"#,
+            "user data exceeds nuser_body",
+        ),
+        (
+            r#"<mujoco><default><material><layer role="normal" texture="n1"/><layer role="rgb" texture="r1"/></material></default><asset><material name="m"/></asset></mujoco>"#,
+            "unknown texture 'r1'",
+        ),
+    ] {
+        let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
 }

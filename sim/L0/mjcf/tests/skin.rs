@@ -538,7 +538,8 @@ fn fusestatic_keeps_a_body_a_skins_bone_names() {
 fn a_bones_empty_body_name_names_an_unnamed_body() {
     // MuJoCo's name map holds the empty name of an unnamed body, so a bone
     // naming "" takes one where the model has one, a frame's too (review
-    // round 1's RA documents, measured 2026-12-02).
+    // round 1's RA documents, measured 2026-12-02); after `fusestatic`, see
+    // `a_bones_empty_body_name_after_fusestatic_is_refused`.
     for doc in [
         r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
         r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><frame><body><geom size="0.1"/></body></frame></worldbody></mujoco>"#,
@@ -626,6 +627,59 @@ fn a_cable_of_boxes_of_one_body_names_a_body_it_does_not_make() {
         (
             r#"<mujoco><compiler fusestatic="true"/><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
             "unknown body 'B_last' in skin",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn a_bones_empty_body_name_after_fusestatic_is_refused() {
+    // MuJoCo rebuilds its body name map after `fusestatic` without clearing
+    // it, so where every unnamed body was fused away, "" keeps the old index
+    // and names the body now there; this crate refuses it (registry
+    // `D-SKIN-BONE-FUSED-NAME`; fix-diff review FA-6's documents, which
+    // MuJoCo 3.5.0 loads, measured 2026-12-02).
+    for (doc, words) in [
+        (
+            r#"<mujoco><compiler fusestatic="true"/><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="0 0 1"><geom size="0.1"/><body name="m"><joint/><geom size="0.1"/></body></body></worldbody></mujoco>"#,
+            "unknown body '' in skin",
+        ),
+        (
+            r#"<mujoco><compiler fusestatic="true"/><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="0 0 1"><geom size="0.1"/></body><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+            "unknown body '' in skin",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn the_fix_diff_documents_name_mujocos_fault() {
+    // Fix-diff review FA-7's documents (measured 2026-12-02): a bone naming a
+    // body the model does not have beside an unnamed body; two cables' skins
+    // in the order MuJoCo makes them, a body's cable before the world's after
+    // it and the world's before a body's after it.
+    for (doc, words) in [
+        (
+            r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="zz" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
+            "unknown body 'zz' in skin",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="h" pos="0 1 0"><composite prefix="A" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/><skin material="na"/></composite></body><composite prefix="B" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/><skin material="nb"/></composite></worldbody></mujoco>"#,
+            "unknown material 'na'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite prefix="B" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/><skin material="nb"/></composite><body name="h" pos="0 1 0"><composite prefix="A" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/><skin material="na"/></composite></body></worldbody></mujoco>"#,
+            "unknown material 'nb'",
         ),
     ] {
         let error = load_model(doc)
