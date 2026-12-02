@@ -1,0 +1,1 @@
+<mujoco><asset><texture name="t" type="2d" builtin="checker" width="4" height="4"/></asset><worldbody><geom size=".1" material="t"/></worldbody></mujoco>

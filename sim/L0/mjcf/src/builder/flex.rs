@@ -320,6 +320,15 @@ impl ModelBuilder {
             }
         }
         check_flex_element_ids(flex, nvert)?;
+        // Its material, looked up after its elements and before its bodies
+        // (`user_mesh.cc:4178-4184`); one the document defines is taken
+        // where `discardvisual` deleted it (registry
+        // `D-DISCARDVISUAL-REFERENCE`).
+        if let Some(material) = flex.material.as_deref().filter(|m| !m.is_empty())
+            && !self.material_names.contains(material)
+        {
+            return Err(MjcfError::undefined(ElementKind::Material, material));
+        }
         let mut bodies = Vec::with_capacity(flex.body.len());
         for name in flex.body.iter().chain(&flex.node) {
             let &id = self

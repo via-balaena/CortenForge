@@ -4,8 +4,9 @@
 //! `<elasticity>`, the two checked together, its first `<contact>`, every
 //! `<pin>` and its `<plugin>`, in that order whatever order the document
 //! writes them in. Its `rgba`, `flatskin` and `texcoord` are read for their
-//! form and not kept, its `material` passed over (a `<flex>`'s are all
-//! passed over). The builder makes it (`builder::flexcomp`).
+//! form and not kept, its `material` kept for the compiler to look up (a
+//! `<flex>`'s others are passed over). The builder makes it
+//! (`builder::flexcomp`).
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -69,15 +70,16 @@ pub(super) fn parse_flexcomp<R: BufRead>(
 /// The flexcomp's attributes, in `OneFlexcomp`'s order (`:2711-2766`).
 fn read_attributes(e: &BytesStart) -> Result<MjcfFlexcomp> {
     Attrs::read(e, "mujoco/body/flexcomp", |a| {
-        // How the flex it makes is drawn, which this crate does not draw: no
-        // effect (book L47); MuJoCo checks the material's name (ledger L315).
-        a.pass_over(&["material"]);
+        // The material of the flex it makes, whose name MuJoCo's compiler
+        // looks up.
+        let material = a.string("material");
         let mut fc = MjcfFlexcomp {
             name: a
                 .string("name")
                 .ok_or_else(|| MjcfError::missing_attribute("flexcomp", "name"))?,
             ..MjcfFlexcomp::default()
         };
+        fc.flex.material = material;
         if let Some(kind) = a.keyword("type", keywords::flexcomp_type)? {
             fc.kind = kind;
         }

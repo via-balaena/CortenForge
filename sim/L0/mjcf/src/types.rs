@@ -1008,6 +1008,11 @@ pub struct MjcfMesh {
     /// Whether it holds a `<plugin>`, which MuJoCo makes the mesh, or a
     /// field over it, from (refused when built: registry D-MESH-PLUGIN).
     pub plugin: bool,
+    /// The material it names, which a geom of it naming none takes
+    /// (`mjCGeom::get_material`, `user_objects.cc:3628-3633`); an empty one
+    /// is none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub material: Option<String>,
 }
 
 impl Default for MjcfMesh {
@@ -1027,6 +1032,7 @@ impl Default for MjcfMesh {
             maxhullvert: None,
             inertia: None,
             plugin: false,
+            material: None,
         }
     }
 }
@@ -4791,6 +4797,10 @@ pub struct MjcfFlex {
     // --- Direct <flex> attributes ---
     /// Flex name.
     pub name: String,
+    /// The material it names (a `<flex>`'s or its `<flexcomp>`'s); an empty
+    /// one is none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub material: Option<String>,
     /// Dimensionality: 1=cable, 2=shell, 3=solid.
     pub dim: usize,
     /// Collision vertex radius `[m]`.
@@ -4904,6 +4914,7 @@ impl Default for MjcfFlex {
         Self {
             // Direct <flex> attributes
             name: String::new(),
+            material: None,
             dim: 2,
             radius: 0.005,
             body: Vec::new(),

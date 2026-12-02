@@ -104,10 +104,12 @@ pub(super) fn parse_flex<R: BufRead>(
         if let Some(s) = a.text("node") {
             flex.node = s.split_whitespace().map(str::to_string).collect();
         }
-        // How the flex is drawn, which this crate does not draw: no effect
-        // (book L47). MuJoCo's reader checks a material's name and the count
-        // of the texture coordinates (ledger L315).
-        a.pass_over(&["material", "rgba", "flatskin", "texcoord", "elemtexcoord"]);
+        // Its material, whose name MuJoCo's compiler looks up; how it is
+        // drawn, which this crate does not draw: no effect (book L47).
+        // MuJoCo's compiler checks the count of the texture coordinates
+        // (ledger L315).
+        flex.material = a.string("material");
+        a.pass_over(&["rgba", "flatskin", "texcoord", "elemtexcoord"]);
         Ok((flex, a.has("body")))
     })?;
     if !empty {

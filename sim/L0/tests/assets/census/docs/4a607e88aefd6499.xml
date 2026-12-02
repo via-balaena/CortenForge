@@ -1,0 +1,1 @@
+<mujoco><worldbody><light texture="lx"/><body pos="0 0 1"><freejoint/><geom size="0.1"/><site material="sx"/></body></worldbody></mujoco>

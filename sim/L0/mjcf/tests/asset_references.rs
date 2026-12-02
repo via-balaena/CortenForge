@@ -1,0 +1,330 @@
+//! The names that refer to a material or a texture, each looked up where
+//! MuJoCo 3.5.0 looks it up (book L47's accepted-with-no-effect kinds,
+//! ledgers L346, L410, L452): a geom's material, its mesh's where it names
+//! none, and a skin's before any body is compiled (`IndexAssets`,
+//! `user_model.cc:1883-1938`, called at `:4899`); a light's texture as its
+//! body is compiled (`mjCLight::ResolveReferences`); a flex's material as
+//! the flexes are (`user_mesh.cc:4178-4184`); a site's and a tendon's
+//! material and a material's textures once every element is compiled (at
+//! `:4976`). With `discardvisual`, which deletes the materials and the
+//! textures first, a geom's own material is no longer named, a material's
+//! textures are not looked up, and a name the document defines is taken
+//! where MuJoCo refuses it ("object not found", registry
+//! `D-DISCARDVISUAL-REFERENCE`). Each document below was measured on MuJoCo
+//! 3.5.0 (2026-12-01, the start catalog's `ref_*`, `lig_texture_*`, `mat_*`
+//! and `skn_material_*` documents; 2026-12-02, `S51/l12a3/b/c4/mj_dv.out`,
+//! `mj_stage.out`): it loads there, but where a test says MuJoCo refuses it.
+
+// A test's unwrap, expect and panic are its assertions.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use sim_mjcf::load_model;
+
+/// `doc`'s refusal's words; `None` where it loads.
+fn outcome(doc: &str) -> Option<String> {
+    load_model(doc).err().map(|e| e.to_string())
+}
+
+/// A skin of one triangle on body `b`, with `attrs`.
+fn skin(attrs: &str) -> String {
+    format!(
+        r#"<skin name="s" {attrs} vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin>"#
+    )
+}
+
+/// Each document MuJoCo refuses for a name no material or texture has, with
+/// the name and the kind this crate's refusal names.
+fn refused() -> Vec<(String, &'static str)> {
+    vec![
+        // A geom's: its own, its class's, a composite's, its mesh's where it
+        // names none; case-sensitive; a texture's name is not a material's.
+        (
+            r#"<mujoco><worldbody><geom size=".1" material="nope"/></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><material name="m"/></asset><worldbody><geom size=".1" material="M"/></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'M'",
+        ),
+        (
+            r#"<mujoco><asset><texture name="t" type="2d" builtin="checker" width="4" height="4"/></asset><worldbody><geom size=".1" material="t"/></worldbody></mujoco>"#.to_owned(),
+            "unknown material 't'",
+        ),
+        (
+            r#"<mujoco><default><default class="a"><geom material="nope"/></default></default><worldbody><geom class="a" size=".1"/></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" initial="none"><geom type="capsule" size=".01" material="nope"/></composite></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><geom type="mesh" mesh="me"/></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        // A skin's, in `<asset>` and in `<deformable>`.
+        (
+            format!(
+                r#"<mujoco><asset>{}</asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#,
+                skin(r#"material="nope""#)
+            ),
+            "unknown material 'nope'",
+        ),
+        (
+            format!(
+                r#"<mujoco><deformable>{}</deformable><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#,
+                skin(r#"material="nope""#)
+            ),
+            "unknown material 'nope'",
+        ),
+        // A site's, a composite's site's, a tendon's.
+        (
+            r#"<mujoco><worldbody><site material="nope"/></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" initial="none"><geom type="capsule" size=".01"/><site material="nope"/></composite></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><site name="a"/><site name="b" pos="1 0 0"/></worldbody><tendon><spatial material="nope"><site site="a"/><site site="b"/></spatial></tendon></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        // A flex's, a flexcomp's.
+        (
+            r#"<mujoco><worldbody><body name="b1"><geom size=".1"/></body><body name="b2" pos="1 0 0"><geom size=".1"/></body></worldbody><deformable><flex name="f" dim="1" body="b1 b2" vertex="0 0 0 0 0 0" element="0 1" material="nope"/></deformable></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="fb"><flexcomp name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2" material="nope"/></body></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        // A material's textures: its own, a layer's, its class's; a
+        // material's name is not a texture's, nor a file's name with its
+        // extension.
+        (
+            r#"<mujoco><asset><material name="m" texture="nope"/></asset></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><material name="m"><layer texture="nope" role="normal"/></material></asset></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><material name="a"/><material name="m" texture="a"/></asset></mujoco>"#.to_owned(),
+            "unknown texture 'a'",
+        ),
+        (
+            r#"<mujoco><default><default class="a"><material><layer texture="nope" role="rgb"/></material></default></default><asset><material name="m" class="a"/></asset></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="a"><material texture="nope"/></default></default><asset><material name="m" class="a"/></asset></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><material name="m" texture="nope"/></asset><worldbody><geom size=".1"/></worldbody></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><texture type="2d" file="res/t4x4.png"/><material name="m" texture="t4x4.png"/></asset></mujoco>"#.to_owned(),
+            "unknown texture 't4x4.png'",
+        ),
+        // A light's; a material's name is not a texture's.
+        (
+            r#"<mujoco><worldbody><light texture="nope"/></worldbody></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><material name="m"/></asset><worldbody><light texture="m"/></worldbody></mujoco>"#.to_owned(),
+            "unknown texture 'm'",
+        ),
+    ]
+}
+
+#[test]
+fn a_name_no_material_or_texture_has_is_refused() {
+    for (doc, words) in refused() {
+        let error = outcome(&doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn a_name_that_names_one_or_nothing_loads() {
+    for doc in [
+        r#"<mujoco><worldbody><geom size=".1" material=""/></worldbody></mujoco>"#,
+        r#"<mujoco><default><default class="a"><geom material="nope"/></default></default></mujoco>"#,
+        // A mesh's material: unused, or under a geom's own.
+        r#"<mujoco><asset><material name="m"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="m"/></asset><worldbody><geom type="mesh" mesh="me"/></worldbody></mujoco>"#,
+        r#"<mujoco><asset><material name="m"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><geom type="mesh" mesh="me" material="m"/></worldbody></mujoco>"#,
+        r#"<mujoco><asset><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><geom size=".1"/></worldbody></mujoco>"#,
+        // A cable makes no skin, so its skin's material is not looked up.
+        r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" initial="none"><geom type="capsule" size=".01"/><skin material="nope"/></composite></worldbody></mujoco>"#,
+        r#"<mujoco><asset><material name="m"/></asset><worldbody><body name="fb"><flexcomp name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2" material="m"/></body></worldbody></mujoco>"#,
+        // A material's texture: a skybox; an unused class's.
+        r#"<mujoco><asset><texture name="s" type="skybox" builtin="gradient" width="4"/><material name="m" texture="s"/></asset></mujoco>"#,
+        r#"<mujoco><default><default class="a"><material><layer texture="nope" role="rgb"/></material></default></default></mujoco>"#,
+        // A light's.
+        r#"<mujoco><asset><texture name="c" builtin="flat" width="4"/></asset><worldbody><light texture="c"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><light texture=""/></worldbody></mujoco>"#,
+        r#"<mujoco><asset><texture name="t" type="2d" builtin="checker" width="4" height="4"/></asset><worldbody><light type="image" texture="t"/></worldbody></mujoco>"#,
+        // A site's that names one.
+        r#"<mujoco><asset><material name="m"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site material="m"/></body></worldbody></mujoco>"#,
+    ] {
+        assert_eq!(outcome(doc), None, "{doc}");
+    }
+}
+
+#[test]
+fn with_discardvisual_a_name_is_looked_up_as_mujoco_looks_it_up() {
+    let dv = r#"<compiler discardvisual="true"/>"#;
+    // Refused: a site's, a tendon's, a skin's (as the skin is compiled), a
+    // light's name no material or texture has; a geom's mesh's.
+    for (doc, words) in [
+        (
+            format!(r#"<mujoco>{dv}<worldbody><site material="nope"/></worldbody></mujoco>"#),
+            "unknown material 'nope'",
+        ),
+        (
+            format!(
+                r#"<mujoco>{dv}<worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site name="a"/><site name="b" pos="0 0 1"/></body></worldbody><tendon><spatial material="nope"><site site="a"/><site site="b"/></spatial></tendon></mujoco>"#
+            ),
+            "unknown material 'nope'",
+        ),
+        (
+            format!(
+                r#"<mujoco>{dv}<asset>{}</asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#,
+                skin(r#"material="nope""#)
+            ),
+            "unknown material 'nope' in skin",
+        ),
+        (
+            format!(r#"<mujoco>{dv}<worldbody><light texture="nope"/></worldbody></mujoco>"#),
+            "unknown texture 'nope'",
+        ),
+        (
+            format!(
+                r#"<mujoco>{dv}<asset><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom type="mesh" mesh="me"/></body></worldbody></mujoco>"#
+            ),
+            "unknown material 'nope'",
+        ),
+    ] {
+        let error = outcome(&doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+    // Loaded: a geom's own name, a material's texture; and a name the
+    // document defines, which MuJoCo refuses ("object not found").
+    for doc in [
+        format!(r#"<mujoco>{dv}<worldbody><geom size=".1" material="nope"/></worldbody></mujoco>"#),
+        format!(
+            r#"<mujoco>{dv}<asset><material name="m" texture="nope"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#
+        ),
+        format!(
+            r#"<mujoco>{dv}<asset><material name="m"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1" material="m"/></body></worldbody></mujoco>"#
+        ),
+        format!(
+            r#"<mujoco>{dv}<asset><material name="m"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site material="m"/></body></worldbody></mujoco>"#
+        ),
+        format!(
+            r#"<mujoco>{dv}<asset><material name="m"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site name="a"/><site name="b" pos="0 0 1"/></body></worldbody><tendon><spatial material="m"><site site="a"/><site site="b"/></spatial></tendon></mujoco>"#
+        ),
+        format!(
+            r#"<mujoco>{dv}<asset><texture name="t" builtin="flat" width="2"/></asset><worldbody><light texture="t"/><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#
+        ),
+        format!(
+            r#"<mujoco>{dv}<asset><material name="m"/>{}</asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+            skin(r#"material="m""#)
+        ),
+        format!(
+            r#"<mujoco>{dv}<asset><material name="m"/></asset><worldbody><body name="fb"><flexcomp name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2" material="m"/></body></worldbody></mujoco>"#
+        ),
+    ] {
+        assert_eq!(outcome(&doc), None, "{doc}");
+    }
+}
+
+#[test]
+fn of_two_faults_mujocos_is_named() {
+    // A body's fault: a geom's size, which MuJoCo meets compiling the
+    // bodies.
+    let geom_fault = r#"<geom type="box" size="1"/>"#;
+    let body = format!(
+        r#"<worldbody><body pos="0 0 1"><freejoint/>{geom_fault}<site name="a"/><site name="b" pos="0 0 1"/></body></worldbody>"#
+    );
+    for (doc, words) in [
+        // A geom's, a mesh's and a skin's material, before the bodies.
+        (
+            format!(
+                r#"<mujoco><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1" material="nope"/>{geom_fault}</body></worldbody></mujoco>"#
+            ),
+            "unknown material 'nope'",
+        ),
+        (
+            format!(
+                r#"<mujoco><asset><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom type="mesh" mesh="me"/>{geom_fault}</body></worldbody></mujoco>"#
+            ),
+            "unknown material 'nope'",
+        ),
+        (
+            format!(
+                r#"<mujoco><asset><skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2" material="nope"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset>{body}</mujoco>"#
+            ),
+            "unknown material 'nope'",
+        ),
+        // A material's texture, a tendon's and a flex's material, after
+        // them.
+        (
+            format!(r#"<mujoco><asset><material name="m" texture="nope"/></asset>{body}</mujoco>"#),
+            "size 1 must be positive",
+        ),
+        (
+            format!(
+                r#"<mujoco>{body}<tendon><spatial material="nope"><site site="a"/><site site="b"/></spatial></tendon></mujoco>"#
+            ),
+            "size 1 must be positive",
+        ),
+        (
+            format!(
+                r#"<mujoco><deformable><flex name="f" dim="1" body="world world" vertex="0 0 0 1 0 0" element="0 1" material="nope"/></deformable>{body}</mujoco>"#
+            ),
+            "size 1 must be positive",
+        ),
+        // A geom's material before a builtin texture's size, which MuJoCo
+        // compiles next; a material's texture after it.
+        (
+            r#"<mujoco><asset><texture name="t" builtin="flat"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1" material="nope"/></body></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><asset><texture name="t" builtin="flat"/><material name="m" texture="nope"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#.to_owned(),
+            "Invalid width of builtin texture",
+        ),
+        // A geom's before a skin's; a site's before a tendon's and a
+        // material's texture; a light's before a site's.
+        (
+            r#"<mujoco><asset><skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2" material="sk"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1" material="gx"/></body></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'gx'",
+        ),
+        (
+            r#"<mujoco><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site name="a" material="x"/><site name="b" pos="0 0 1"/></body></worldbody><tendon><spatial material="y"><site site="a"/><site site="b"/></spatial></tendon></mujoco>"#.to_owned(),
+            "unknown material 'x'",
+        ),
+        (
+            r#"<mujoco><asset><material name="m" texture="tx"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site material="sx"/></body></worldbody></mujoco>"#.to_owned(),
+            "unknown material 'sx'",
+        ),
+        (
+            r#"<mujoco><worldbody><light texture="lx"/><body pos="0 0 1"><freejoint/><geom size="0.1"/><site material="sx"/></body></worldbody></mujoco>"#.to_owned(),
+            "unknown texture 'lx'",
+        ),
+        // A sensor's, which MuJoCo compiles before the late look-up.
+        (
+            r#"<mujoco><asset><material name="m" texture="tx"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody><sensor><jointpos joint="nope"/></sensor></mujoco>"#.to_owned(),
+            "'nope'",
+        ),
+    ] {
+        let error = outcome(&doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}

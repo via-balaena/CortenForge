@@ -230,7 +230,7 @@ pub fn validate_resolved(model: &MjcfModel) -> Result<ValidationResult> {
     // names (`IndexAssets`), then the pairs, then the textures, then the
     // bodies from the world down, a body's geoms, then its sites, then its
     // children (each order measured on a document with two faults).
-    check_geom_assets(model)?;
+    check_indexed_assets(model)?;
     check_pairs(model)?;
     check_textures(model)?;
     check_sizes(model)?;
@@ -418,23 +418,124 @@ fn body_name(body: &MjcfBody, body_id: usize) -> Option<&str> {
     }
 }
 
-/// Every asset a geom names exists, a mesh whatever the geom's type and a
-/// height field, as MuJoCo 3.5.0's `IndexAssets` checks them before it
-/// compiles a body (an empty name names none).
-fn check_geom_assets(model: &MjcfModel) -> Result<()> {
-    let meshes: HashSet<&str> = model.meshes.iter().map(|m| m.name.as_str()).collect();
+/// Every asset a geom names exists, then every skin's material, as MuJoCo
+/// 3.5.0's `IndexAssets` checks them before it compiles a body
+/// (`user_model.cc:1883-1938`, called at `:4899`; an empty name names none).
+/// A geom's: its mesh whatever its type, then its material, its mesh's where
+/// it names none (`mjCGeom::get_material`), then its height field. Where
+/// `discardvisual` deletes the materials first (`:4891-4896`), a geom's own
+/// material is no longer named and a skin's is looked up as the skin is
+/// compiled (`skin::check_skins`); a name the document defines, which MuJoCo
+/// then refuses ("object not found"), is taken (registry
+/// `D-DISCARDVISUAL-REFERENCE`).
+fn check_indexed_assets(model: &MjcfModel) -> Result<()> {
+    let meshes: HashMap<&str, Option<&str>> = model
+        .meshes
+        .iter()
+        .map(|m| (m.name.as_str(), m.material.as_deref()))
+        .collect();
     let hfields: HashSet<&str> = model.hfields.iter().map(|h| h.name.as_str()).collect();
+    let materials: HashSet<&str> = model.materials.iter().map(|m| m.name.as_str()).collect();
+    let discard = model.compiler.discardvisual;
     let named = |n: Option<&str>| n.filter(|n| !n.is_empty()).map(str::to_string);
     for (body_id, first_geom, body) in bodies_in_order(&model.worldbody) {
         for (k, geom) in body.geoms.iter().enumerate() {
             let at = || geom_at(geom, first_geom + k, body, body_id);
-            if let Some(m) = named(geom.mesh.as_deref()).filter(|m| !meshes.contains(m.as_str())) {
+            let mesh = named(geom.mesh.as_deref());
+            if let Some(m) = mesh.as_ref().filter(|m| !meshes.contains_key(m.as_str())) {
                 return Err(MjcfError::undefined(ElementKind::Mesh, m).at(at()));
+            }
+            let own = named(geom.material.as_deref()).filter(|_| !discard);
+            let material = own.or_else(|| {
+                mesh.as_ref()
+                    .and_then(|m| named(meshes.get(m.as_str()).copied().flatten()))
+            });
+            if let Some(m) = material.filter(|m| !materials.contains(m.as_str())) {
+                return Err(MjcfError::undefined(ElementKind::Material, m).at(at()));
             }
             if let Some(h) = named(geom.hfield.as_deref()).filter(|h| !hfields.contains(h.as_str()))
             {
                 return Err(MjcfError::undefined(ElementKind::Hfield, h).at(at()));
             }
+        }
+    }
+    if !discard {
+        for (i, skin) in model.skins.iter().enumerate() {
+            if let Some(m) =
+                named(skin.material.as_deref()).filter(|m| !materials.contains(m.as_str()))
+            {
+                let name = Some(skin.name.as_str()).filter(|n| !n.is_empty());
+                return Err(
+                    MjcfError::undefined(ElementKind::Material, m).at(Location::nth(
+                        ElementKind::Skin,
+                        name,
+                        i,
+                    )),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every site's material, then every tendon's, then each material's
+/// textures, role by role, as MuJoCo 3.5.0's `IndexAssets` checks them once
+/// every element is compiled, the sensors included (`user_model.cc:4976`):
+/// it reads a site's and a tendon's material as it compiles them, so the
+/// look-up before the bodies does not see them. Where `discardvisual`
+/// deleted the materials and the textures, a site's or a tendon's material
+/// is still looked up and a material's textures are not; a name the document
+/// defines is taken (registry `D-DISCARDVISUAL-REFERENCE`). An empty name
+/// names none.
+///
+/// # Errors
+///
+/// [`MjcfError::UndefinedReference`] for the first name no material or
+/// texture has.
+pub fn check_late_asset_references(model: &MjcfModel) -> Result<()> {
+    let materials: HashSet<&str> = model.materials.iter().map(|m| m.name.as_str()).collect();
+    let unknown = |name: Option<&str>| {
+        name.filter(|n| !n.is_empty() && !materials.contains(n))
+            .map(str::to_owned)
+    };
+    let mut site_id = 0;
+    for (body_id, _, body) in bodies_in_order(&model.worldbody) {
+        for site in &body.sites {
+            if let Some(m) = unknown(site.material.as_deref()) {
+                let at = Location::nth(
+                    ElementKind::Site,
+                    Some(site.name.as_str()).filter(|n| !n.is_empty()),
+                    site_id,
+                )
+                .within_nth(ElementKind::Body, body_name(body, body_id), body_id);
+                return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+            }
+            site_id += 1;
+        }
+    }
+    for (i, tendon) in model.tendons.iter().enumerate() {
+        if let Some(m) = unknown(tendon.material.as_deref()) {
+            let at = Location::nth(
+                ElementKind::Tendon,
+                Some(tendon.name.as_str()).filter(|n| !n.is_empty()),
+                i,
+            );
+            return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+        }
+    }
+    if model.compiler.discardvisual {
+        return Ok(());
+    }
+    let textures: HashSet<&str> = model.textures.iter().map(|t| t.name.as_str()).collect();
+    for (i, material) in model.materials.iter().enumerate() {
+        let missing = material
+            .textures
+            .iter()
+            .flatten()
+            .find(|t| !t.is_empty() && !textures.contains(t.as_str()));
+        if let Some(t) = missing {
+            let at = Location::nth(ElementKind::Material, Some(material.name.as_str()), i);
+            return Err(MjcfError::undefined(ElementKind::Texture, t.clone()).at(at));
         }
     }
     Ok(())
@@ -599,7 +700,7 @@ fn check_geom_meshes(model: &MjcfModel) -> Result<()> {
 /// A mesh or SDF geom's mesh as MuJoCo 3.5.0 checks it: the geom names one
 /// (`mjCGeom::Compile`, `user_objects.cc:3656-3659`; an empty name names
 /// none). A named mesh the model lacks was refused before
-/// ([`check_geom_assets`]).
+/// ([`check_indexed_assets`]).
 fn check_geom_mesh(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
     let needs_one = matches!(geom.geom_type, Some(MjcfGeomType::Mesh | MjcfGeomType::Sdf));
     let names_one = geom.mesh.as_deref().is_some_and(|m| !m.is_empty());

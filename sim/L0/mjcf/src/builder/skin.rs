@@ -12,14 +12,15 @@ const MINVAL: f64 = 1e-15;
 
 /// The first skin MuJoCo's compiler refuses, in order, with its words;
 /// `has_body` tells whether the model has a body of a name ("world"
-/// included).
+/// included), `has_material` a material.
 pub fn check_skins(
     skins: &[MjcfSkin],
     compiler: &MjcfCompiler,
     has_body: impl Fn(&str) -> bool,
+    has_material: impl Fn(&str) -> bool,
 ) -> Result<()> {
     for (i, skin) in skins.iter().enumerate() {
-        skin_fault(skin, compiler, &has_body).map_err(|reason| {
+        skin_fault(skin, compiler, &has_body, &has_material).map_err(|reason| {
             let name = Some(skin.name.as_str()).filter(|n| !n.is_empty());
             MjcfError::invalid_model(reason).at(Location::nth(ElementKind::Skin, name, i))
         })?;
@@ -31,13 +32,15 @@ pub fn check_skins(
 /// then a file other than `.skn` (any case; `strippath` strips its
 /// directories first); without one, data missing (vertices, faces or a
 /// bone), vertices not in threes, texture coordinates not two a vertex, faces
-/// not in threes, a bone's body the model does not have, then bone by bone
+/// not in threes, a bone's body the model does not have, a material it does
+/// not have, then bone by bone
 /// vertex ids and weights of two counts or none, an id the skin does not
 /// have, and last a vertex whose weights sum, as `float`s, to 1e-15 or less.
 fn skin_fault(
     skin: &MjcfSkin,
     compiler: &MjcfCompiler,
     has_body: &impl Fn(&str) -> bool,
+    has_material: &impl Fn(&str) -> bool,
 ) -> std::result::Result<(), String> {
     let vertex = skin.vertex_positions.as_deref().unwrap_or_default();
     let texcoord = skin.texcoord.as_deref().unwrap_or_default();
@@ -72,6 +75,16 @@ fn skin_fault(
     }
     if let Some(bone) = skin.bones.iter().find(|bone| !has_body(&bone.body)) {
         return Err(format!("unknown body '{}' in skin", bone.body));
+    }
+    // Met here only where `discardvisual` deleted the materials, which the
+    // look-up before the bodies then skips (`validation`); one the document
+    // defines is taken (registry `D-DISCARDVISUAL-REFERENCE`).
+    if let Some(material) = skin
+        .material
+        .as_deref()
+        .filter(|m| !m.is_empty() && !has_material(m))
+    {
+        return Err(format!("unknown material '{material}' in skin"));
     }
     let mut total = vec![0.0_f32; vertex.len() / 3];
     for bone in &skin.bones {

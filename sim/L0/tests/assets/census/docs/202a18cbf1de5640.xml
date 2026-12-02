@@ -1,0 +1,1 @@
+<mujoco><asset><texture name="s" type="skybox" builtin="gradient" width="4"/><material name="m" texture="s"/></asset></mujoco>

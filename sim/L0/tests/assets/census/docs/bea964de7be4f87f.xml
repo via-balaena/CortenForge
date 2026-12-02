@@ -1,0 +1,1 @@
+<mujoco><asset><texture name="c" builtin="flat" width="4"/></asset><worldbody><light texture="c"/></worldbody></mujoco>

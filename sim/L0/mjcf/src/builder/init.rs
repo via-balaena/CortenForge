@@ -236,6 +236,7 @@ impl ModelBuilder {
             flex_equality_fault: None,
             flexcomp_fault: None,
             camera_names: HashSet::new(),
+            material_names: HashSet::new(),
             camera_sensor_fault: None,
             flex_stand_ins: Vec::new(),
 

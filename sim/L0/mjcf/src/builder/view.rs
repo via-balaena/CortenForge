@@ -6,7 +6,7 @@
 //! (`resolve`), and refuses a document whose camera or light MuJoCo's
 //! compiler refuses.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nalgebra::Vector4;
 
@@ -24,6 +24,7 @@ use crate::types::{MjcfBody, MjcfCamera, MjcfCompiler, MjcfLight};
 pub fn camera_light_fault(
     world: &MjcfBody,
     bodies: &HashMap<String, usize>,
+    textures: &HashSet<&str>,
     compiler: &MjcfCompiler,
     nuser_cam: i32,
 ) -> Option<MjcfError> {
@@ -36,7 +37,7 @@ pub fn camera_light_fault(
             }
         }
         for light in &body.lights {
-            if let Err(e) = check_light(light, bodies) {
+            if let Err(e) = check_light(light, bodies, textures) {
                 return Some(e.at(at(ElementKind::Light, &light.name)));
             }
         }
@@ -128,7 +129,11 @@ fn check_camera(
 /// turns it, keeping its length but for rounding), then a target naming no
 /// body ("unknown target body in light"). Its texture, which MuJoCo resolves
 /// last, is not checked here (ledger L452).
-fn check_light(light: &MjcfLight, bodies: &HashMap<String, usize>) -> Result<()> {
+fn check_light(
+    light: &MjcfLight,
+    bodies: &HashMap<String, usize>,
+    textures: &HashSet<&str>,
+) -> Result<()> {
     if let Some(dir) = light.dir
         && dir.x * dir.x + dir.y * dir.y + dir.z * dir.z < MJ_EPS
     {
@@ -144,6 +149,15 @@ fn check_light(light: &MjcfLight, bodies: &HashMap<String, usize>) -> Result<()>
         .is_some_and(|t| !bodies.contains_key(t))
     {
         return Err(MjcfError::invalid_model("unknown target body in light"));
+    }
+    // One the document defines is taken where `discardvisual` deleted it
+    // (registry `D-DISCARDVISUAL-REFERENCE`).
+    if let Some(texture) = light
+        .texture
+        .as_deref()
+        .filter(|t| !t.is_empty() && !textures.contains(t))
+    {
+        return Err(MjcfError::undefined(ElementKind::Texture, texture));
     }
     Ok(())
 }

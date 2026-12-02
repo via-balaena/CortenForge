@@ -158,10 +158,11 @@ pub(super) fn parse_mesh_attrs(e: &BytesStart) -> Result<MjcfMesh> {
             a.pass_over(&["params"]);
             false
         };
-        // How the mesh is drawn, which this crate does not draw: no effect
-        // (book L47). MuJoCo's reader checks the keyword and the material's
-        // name (ledgers L315, L410).
-        a.pass_over(&["material", "smoothnormal"]);
+        // Its material, which a geom of it naming none takes (ledger L410);
+        // how it is drawn, which this crate does not draw: no effect (book
+        // L47). MuJoCo's reader checks the keyword (ledger L315).
+        mesh.material = a.string("material");
+        a.pass_over(&["smoothnormal"]);
         if !made_faces {
             mesh.face = face;
         }

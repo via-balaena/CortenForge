@@ -390,10 +390,12 @@ fn model_from_mjcf_unwrapped(
     // data, cameras and lights in its turn (ledger L353).
     let tree_user = builder.finalize_tree_user_data(&mjcf);
     builder.apply_mass_pipeline(1);
+    let textures: HashSet<&str> = mjcf.textures.iter().map(|t| t.name.as_str()).collect();
     let tree_fault = builder.check_bodies(0).err().or_else(|| {
         view::camera_light_fault(
             &mjcf.worldbody,
             &builder.body_name_to_id,
+            &textures,
             &mjcf.compiler,
             mjcf.nuser_cam,
         )
@@ -412,9 +414,13 @@ fn model_from_mjcf_unwrapped(
     // actuators and sensors (`:4954-4958`), so a fault met building one of
     // those below gives way to the skin's or the height field's
     // ([`named_first`]); theirs alone is returned in the late block.
-    let skin_fault = skin::check_skins(&mjcf.skins, &mjcf.compiler, |name| {
-        builder.body_name_to_id.contains_key(name)
-    })
+    let materials: HashSet<&str> = mjcf.materials.iter().map(|m| m.name.as_str()).collect();
+    let skin_fault = skin::check_skins(
+        &mjcf.skins,
+        &mjcf.compiler,
+        |name| builder.body_name_to_id.contains_key(name),
+        |name| materials.contains(name),
+    )
     .err();
     let hfield_fault = builder.compile_hfields(&mjcf.hfields, base_path).err();
     let hfield_fault = skin_fault.or(hfield_fault);
@@ -459,7 +465,9 @@ fn model_from_mjcf_unwrapped(
     }
 
     // Process flex deformable bodies (before the mass pipeline, so that a
-    // flexcomp's vertex bodies are bounded as every body is)
+    // flexcomp's vertex bodies are bounded as every body is), each
+    // material looked up among the document's
+    builder.material_names = mjcf.materials.iter().map(|m| m.name.clone()).collect();
     builder.process_flex_bodies(&mjcf.flex)?;
     builder.process_flexcomp_equalities(&mjcf.flex);
 
@@ -486,7 +494,8 @@ fn model_from_mjcf_unwrapped(
     // compiles the flexes, then the skins, then the height fields), the
     // equalities (each in turn: a flex
     // equality's flex, a joint equality's joints since RL-10d), the tendons,
-    // the actuators, the sensors,
+    // the actuators, the sensors, the sites' and tendons' materials and the
+    // materials' textures (`IndexAssets` once every element is compiled),
     // a moving body's mass and inertia, then the free joint below the world's
     // children, as MuJoCo's `CopyTree` refuses it. An automatic range that
     // does not increase is refused after the keyframes (`D-AUTO-RANGE`).
@@ -502,6 +511,7 @@ fn model_from_mjcf_unwrapped(
     builder.check_tendons()?;
     builder.check_actuators()?;
     builder.check_sensors()?;
+    crate::validation::check_late_asset_references(&mjcf)?;
     builder.check_moving_body_mass()?;
     builder.check_free_joints_on_top_level()?;
     let automatic = builder.automatic_range_fault();
@@ -1080,6 +1090,8 @@ pub struct ModelBuilder {
     /// The model's cameras' names, which a frame sensor's `objname` or
     /// `refname` names where its type is `camera`.
     pub(crate) camera_names: HashSet<String>,
+    /// The model's materials' names, which a flex's `material` names.
+    pub(crate) material_names: HashSet<String>,
     /// The first frame sensor of a camera, or in a camera's frame, which
     /// MuJoCo makes and this crate refuses after the keyframes
     /// (`D-FRAME-SENSOR-CAMERA`).
