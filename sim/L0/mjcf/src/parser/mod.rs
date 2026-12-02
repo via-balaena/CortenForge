@@ -283,6 +283,9 @@ fn parse_mujoco<R: BufRead>(
     }
     let mut buf = Vec::new();
     let mut size_fault: Option<MjcfError> = None;
+    // Whether a `<size>` wrote a `memory` other than -1, which a later
+    // `nstack` or `njmax` may not join (`parse_size_attrs`).
+    let mut memory_given = false;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -292,7 +295,7 @@ fn parse_mujoco<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 let section = e.name();
                 if section.as_ref() == b"size" {
-                    if let Err(fault) = parse_size_attrs(e, &mut model)
+                    if let Err(fault) = parse_size_attrs(e, &mut model, &mut memory_given)
                         && size_fault.is_none()
                     {
                         let at = locate_at(reader.buffer_position());

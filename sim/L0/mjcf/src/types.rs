@@ -4772,6 +4772,11 @@ pub struct MjcfModel {
     /// there are this many (`user_model.cc:4858-4861`); 0 or less adds none.
     #[cfg_attr(feature = "serde", serde(default))]
     pub nkey: i32,
+    /// `<size nuserdata>`, the last one written: sim-core keeps no user data,
+    /// and MuJoCo 3.5.0's `mj_makeData` refuses a negative one, which the
+    /// builder refuses once the model is built (registry `D-USERDATA`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub nuserdata: i32,
     /// Per-element user data sizes from `<size>` element.
     /// Number of user data floats per body. -1 = auto-size (default), >= 0 = explicit.
     pub nuser_body: i32,
@@ -4869,6 +4874,7 @@ impl Default for MjcfModel {
             flex: Vec::new(),
             keyframes: Vec::new(),
             nkey: 0,
+            nuserdata: 0,
             nuser_body: -1,
             nuser_jnt: -1,
             nuser_geom: -1,

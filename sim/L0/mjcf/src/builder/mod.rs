@@ -545,6 +545,19 @@ fn model_from_mjcf_unwrapped(
     // refused as `mj_setConst` refuses it, after the keyframes and before
     // the refusals below, which MuJoCo does not make.
     sleep::check_tendon_sleep_policies(&model)?;
+    // A negative `<size nuserdata>`, refused where MuJoCo 3.5.0's
+    // `mj_makeData` refuses it, once the model is made ("could not create
+    // mjData", `engine_io.c:1055-1061`; measured).
+    if mjcf.nuserdata < 0 {
+        return Err(MjcfError::invalid_value(
+            "size",
+            "nuserdata",
+            format!(
+                "could not create mjData: must be >= 0, got {}",
+                mjcf.nuserdata
+            ),
+        ));
+    }
 
     // The refusals this crate makes and MuJoCo does not, after the
     // keyframes: a slide after a ball, a fixed tendon's negative armature,

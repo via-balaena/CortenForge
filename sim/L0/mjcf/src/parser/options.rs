@@ -49,23 +49,37 @@ pub(super) fn parse_statistic_attrs(e: &BytesStart, statistic: &mut MjcfStatisti
     })
 }
 
-/// Parse `<size>` element attributes into MjcfModel nuser_* fields.
-/// Multiple `<size>` elements merge with last-writer-wins per attribute.
-/// Each `nuser_` below -1 is refused, the first in the order MuJoCo 3.5.0's
-/// reader reads them (`xml_native_reader.cc:1408-1430`), `nuser_cam`
-/// included, which this crate checks and does not keep (DT-126); the parser
-/// keeps the refusal until the document is read (`parse_mujoco`).
-pub(super) fn parse_size_attrs(e: &BytesStart, model: &mut MjcfModel) -> Result<()> {
+/// A `<size>` element read onto `model` as MuJoCo 3.5.0's reader reads it
+/// (`mjXReader::Size`, `xml_native_reader.cc:1279-1431`), in its order:
+/// `memory` ([`memory_writes_a_size`]), `nuserdata`, `nkey`, `nconmax` (below -1
+/// refused), `nstack` and `njmax` (each refused beside a `memory` this or an
+/// earlier `<size>` wrote, `memory_given`, unless it is -1), then each
+/// `nuser_` (below -1 refused, `nuser_cam` included, which this crate checks
+/// and does not keep, DT-126). Every value is an integer as `ReadAttrInt`
+/// reads one. Multiple `<size>` elements merge, last writer winning per
+/// attribute; the parser keeps a refusal until the document is read
+/// (`parse_mujoco`). The arena's sizes (`memory`, `nconmax`, `nstack`,
+/// `njmax`) have no effect here (registry `D-ARENA`), nor has `nuserdata`,
+/// a negative one refused once the model is built, where MuJoCo's
+/// `mj_makeData` refuses it (`D-USERDATA`).
+pub(super) fn parse_size_attrs(
+    e: &BytesStart,
+    model: &mut MjcfModel,
+    memory_given: &mut bool,
+) -> Result<()> {
     Attrs::read(e, "mujoco/size", |a| {
-        // The sizes of MuJoCo's arena (`memory`, `njmax`, `nconmax`,
-        // `nstack`: registry D-ARENA) and of its user data, which sim-core
-        // does not keep: accepted with no effect (book L47). MuJoCo's
-        // reader checks their values (ledger L315).
-        a.pass_over(&["memory", "njmax", "nconmax", "nstack", "nuserdata"]);
+        if let Some(text) = a.text("memory") {
+            let writes_a_size = memory_writes_a_size(text)
+                .ok_or_else(|| MjcfError::invalid_value("size", "memory", MEMORY_EXPECTED))?;
+            *memory_given |= writes_a_size;
+        }
+        if let Some(n) = a.int("nuserdata")? {
+            model.nuserdata = n;
+        }
         if let Some(n) = a.int("nkey")? {
             model.nkey = n;
         }
-        let nuser = |name: &str| match a.int(name)? {
+        let at_least_minus_one = |name: &str| match a.int(name)? {
             Some(n) if n < -1 => Err(MjcfError::invalid_value(
                 "size",
                 name,
@@ -73,30 +87,87 @@ pub(super) fn parse_size_attrs(e: &BytesStart, model: &mut MjcfModel) -> Result<
             )),
             value => Ok(value),
         };
-        if let Some(val) = nuser("nuser_body")? {
+        at_least_minus_one("nconmax")?;
+        // MuJoCo tests the value before it reads this one (`s->nstack`,
+        // `s->njmax`, -1 until written), so no value below -1 is refused
+        // (measured: `nstack="-5"` and `njmax="-5"` load).
+        for name in ["nstack", "njmax"] {
+            if a.int(name)?.is_some_and(|n| n != -1) && *memory_given {
+                return Err(MjcfError::invalid_value(
+                    "size",
+                    name,
+                    format!("either 'memory' and '{name}' attribute can be specified, not both"),
+                ));
+            }
+        }
+        if let Some(val) = at_least_minus_one("nuser_body")? {
             model.nuser_body = val;
         }
-        if let Some(val) = nuser("nuser_jnt")? {
+        if let Some(val) = at_least_minus_one("nuser_jnt")? {
             model.nuser_jnt = val;
         }
-        if let Some(val) = nuser("nuser_geom")? {
+        if let Some(val) = at_least_minus_one("nuser_geom")? {
             model.nuser_geom = val;
         }
-        if let Some(val) = nuser("nuser_site")? {
+        if let Some(val) = at_least_minus_one("nuser_site")? {
             model.nuser_site = val;
         }
-        nuser("nuser_cam")?;
-        if let Some(val) = nuser("nuser_tendon")? {
+        at_least_minus_one("nuser_cam")?;
+        if let Some(val) = at_least_minus_one("nuser_tendon")? {
             model.nuser_tendon = val;
         }
-        if let Some(val) = nuser("nuser_actuator")? {
+        if let Some(val) = at_least_minus_one("nuser_actuator")? {
             model.nuser_actuator = val;
         }
-        if let Some(val) = nuser("nuser_sensor")? {
+        if let Some(val) = at_least_minus_one("nuser_sensor")? {
             model.nuser_sensor = val;
         }
         Ok(())
     })
+}
+
+/// MuJoCo 3.5.0's words for a `memory` it cannot read.
+const MEMORY_EXPECTED: &str = "unsigned integer with an optional suffix {K,M,G,T,P,E} is \
+     expected in attribute 'memory' (or the size specified is too big)";
+
+/// A `<size memory>` as MuJoCo 3.5.0's reader reads it
+/// (`xml_native_reader.cc:1281-1365`): one word between spaces, which is
+/// exactly `-1` (`Some(false)`: the default, no size written), or an
+/// unsigned integer as an `istream` reads one (a leading `+` taken, no `-`)
+/// with at most one suffix letter `K` `M` `G` `T` `P` `E`, in either case,
+/// shifting it by 10 to 60 bits (`Some(true)`); `None` for anything else, or
+/// a size past 64 bits (measured on each form: `1Z`, `abc`, `-5`, `-0`, `1.5M`, `1MB`,
+/// `1 M`, `""`, `K`, `0x10`, `1e3` refused; `+1M`, ` 1M `, `-1`, `1k`, `1024`
+/// read).
+fn memory_writes_a_size(text: &str) -> Option<bool> {
+    let mut words = text
+        .split(super::attrs::is_c_space)
+        .filter(|w| !w.is_empty());
+    let word = words.next()?;
+    if words.next().is_some() {
+        return None;
+    }
+    if word == "-1" {
+        return Some(false);
+    }
+    let unsigned = word.strip_prefix('+').unwrap_or(word);
+    let digits = unsigned.len()
+        - unsigned
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len();
+    let (number, suffix) = unsigned.split_at(digits);
+    let base: u64 = number.parse().ok()?;
+    let shift = match suffix {
+        "" => 0,
+        "K" | "k" => 10,
+        "M" | "m" => 20,
+        "G" | "g" => 30,
+        "T" | "t" => 40,
+        "P" | "p" => 50,
+        "E" | "e" => 60,
+        _ => return None,
+    };
+    (base <= (u64::MAX << shift) >> shift).then_some(true)
 }
 
 /// An `<option>` element, read onto `option`: MuJoCo reads every `<option>`,
