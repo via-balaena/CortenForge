@@ -1,0 +1,1 @@
+<mujoco><visual><global realtime="0"/></visual><option integrator="bad"/><worldbody/></mujoco>

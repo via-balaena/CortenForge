@@ -67,10 +67,12 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                     // reader reads them (`super::view`).
                     b"camera" => {
                         worldbody.cameras.push(read_camera(e, false)?);
+                        worldbody.items.push(MjcfItem::Camera);
                         skip_element(reader, b"camera", child_empty)?;
                     }
                     b"light" => {
                         worldbody.lights.push(read_light(e, false)?);
+                        worldbody.items.push(MjcfItem::Light);
                         skip_element(reader, b"light", child_empty)?;
                     }
                     // MuJoCo 3.5.0's reader refuses these in the world body
@@ -185,10 +187,12 @@ pub(super) fn parse_body<R: BufRead>(
                     // reader reads them (`super::view`).
                     b"camera" => {
                         body.cameras.push(read_camera(e, false)?);
+                        body.items.push(MjcfItem::Camera);
                         skip_element(reader, b"camera", child_empty)?;
                     }
                     b"light" => {
                         body.lights.push(read_light(e, false)?);
+                        body.items.push(MjcfItem::Light);
                         skip_element(reader, b"light", child_empty)?;
                     }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
@@ -496,10 +500,12 @@ pub(super) fn parse_frame<R: BufRead>(
                     // reader reads them (`super::view`).
                     b"camera" => {
                         frame.cameras.push(read_camera(e, false)?);
+                        frame.items.push(MjcfItem::Camera);
                         skip_element(reader, b"camera", child_empty)?;
                     }
                     b"light" => {
                         frame.lights.push(read_light(e, false)?);
+                        frame.items.push(MjcfItem::Light);
                         skip_element(reader, b"light", child_empty)?;
                     }
                     tag @ (b"joint" | b"freejoint" | b"inertial") => {

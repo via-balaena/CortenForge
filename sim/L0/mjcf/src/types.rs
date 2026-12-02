@@ -2664,6 +2664,10 @@ pub enum MjcfItem {
     Composite,
     /// Its next flexcomp: its bodies take its place.
     Flexcomp,
+    /// Its next camera.
+    Camera,
+    /// Its next light.
+    Light,
 }
 
 /// A coordinate frame transformation from `<frame>` element.
@@ -2711,7 +2715,8 @@ pub struct MjcfFrame {
     /// document writes them, one entry each, as [`MjcfBody::items`] lists a
     /// body's: the frame's contents take its place among its holder's.
     pub items: Vec<MjcfItem>,
-    /// Its cameras, in the order written: this crate makes no camera (book
+    /// Its cameras, in the order written (`items` orders them among its other
+    /// elements): this crate makes no camera (book
     /// L47's accepted-with-no-effect kinds; registry `D-CAMERA`) and keeps
     /// what MuJoCo 3.5.0's compiler checks of each ([`MjcfCamera`]). A
     /// camera's target is resolved before `fusestatic` fuses a body
@@ -3123,7 +3128,8 @@ pub struct MjcfBody {
     /// body's pose (`:2474`) and before it fuses static bodies
     /// (`user_model.cc:4932-4937`). `None` as read.
     pub pose_as_written: Option<(Vector3<f64>, Vector4<f64>)>,
-    /// Its cameras, in the order written: this crate makes no camera (book
+    /// Its cameras, in the order written (`items` orders them among its other
+    /// elements): this crate makes no camera (book
     /// L47's accepted-with-no-effect kinds; registry `D-CAMERA`) and keeps
     /// what MuJoCo 3.5.0's compiler checks of each ([`MjcfCamera`]). A
     /// camera's target is resolved before `fusestatic` fuses a body

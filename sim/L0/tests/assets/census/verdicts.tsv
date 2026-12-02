@@ -1043,6 +1043,7 @@
 384a3cad6ec2e3ad	both-refuse
 386a1deb854230b2	agree
 386ccf0a0e25b0b7	agree
+3885d1c783a1ceca	both-refuse
 388787ed6c2f7c7c	both-refuse
 388d4294b305056a	agree
 388e173745c2b5fb	agree
@@ -1127,6 +1128,7 @@
 3d257efcaa6bcbbd	both-refuse
 3d34193ebbded764	ours-refused	divergence=D-CYLINDER-BIAS
 3d37cf3ab7b6d937	agree
+3d43b0cf0dce280f	both-refuse
 3d5489a79cb9d87a	agree
 3d5ab524ce7608c9	agree
 3d5ec744687f709c	both-refuse
@@ -1395,6 +1397,7 @@
 4b3aefba40506743	agree
 4b497fd99782861a	agree
 4b5307bbda3c53ec	both-refuse
+4b573927829c15c9	both-refuse
 4b58fbfd35808c49	both-refuse
 4b5a1ac9743fb807	agree
 4b626386c1f35db4	agree
@@ -3398,6 +3401,7 @@ bb8d0186e200a1f3	both-refuse
 bb9a02ccd0b016ab	ours-refused	divergence=D-AUTO-RANGE
 bb9fa64c52ad06aa	both-refuse
 bba0b02d5524c735	agree
+bbc7993501be9d2e	both-refuse
 bbdccdfebd2ba65e	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 bbe1cc9d0340b673	agree
 bbf9d97a7ff2cece	agree
@@ -3474,6 +3478,7 @@ bff78a79fbc32c5c	agree
 c02f52c2a4beaa25	both-refuse
 c03a28f89bfd3f58	both-refuse
 c04207deca98a860	agree
+c04f28ed1a2c7632	both-refuse
 c053f03974b8a60a	both-refuse
 c055933cc8348dd3	both-refuse
 c058c31dc47dcf70	both-refuse

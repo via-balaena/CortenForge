@@ -93,3 +93,37 @@ fn what_mujoco_refuses_is_refused() {
         .to_string();
     assert!(error.contains("znear must be strictly positive"), "{error}");
 }
+
+#[test]
+fn a_section_mujoco_reads_before_visual_is_named_first() {
+    // MuJoCo reads <compiler>, <option>, <size>, then <visual>, whatever the
+    // order written (`xml_native_reader.cc:990-1006`): of a <visual> fault
+    // and a later one in a section it reads first, it names the later
+    // (review RB-1's documents).
+    for (doc, words) in [
+        (
+            r#"<mujoco><visual><map znear="0"/></visual><size memory="lots"/><worldbody/></mujoco>"#,
+            "unsigned integer with an optional suffix",
+        ),
+        (
+            r#"<mujoco><visual><global realtime="0"/></visual><option integrator="bad"/><worldbody/></mujoco>"#,
+            "'integrator'",
+        ),
+        (
+            r#"<mujoco><visual><map znear="0"/></visual><compiler angle="bad"/><worldbody/></mujoco>"#,
+            "'angle'",
+        ),
+        (
+            r#"<mujoco><visual><map znear="0"/></visual><size nuser_cam="-2"/><worldbody/></mujoco>"#,
+            "nuser_cam",
+        ),
+        // A later section MuJoCo reads after <visual>: the <visual> fault.
+        (
+            r#"<mujoco><visual><map znear="0"/></visual><default><geom type="bad"/></default><worldbody/></mujoco>"#,
+            "znear must be strictly positive",
+        ),
+    ] {
+        let error = load_model(doc).unwrap_err().to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}

@@ -5,7 +5,7 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::io::BufRead;
 
-use crate::error::{MjcfError, Result};
+use crate::error::{Location, MjcfError, Result};
 use crate::keywords;
 
 use crate::types::{
@@ -299,24 +299,37 @@ const VISUAL: [(&str, &[(&str, Visual)]); 6] = {
 /// refused, and so is a `znear` not above 0, in MuJoCo's words, each where
 /// MuJoCo checks it (a NaN passes both). The schema takes each child once per
 /// section and any number of sections.
-pub(super) fn parse_visual<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Result<()> {
+///
+/// The section is read to its end whatever its children hold, so that the
+/// document can be read on: its first fault, located by `locate_at` (a
+/// reader position), is returned once its end is read (`Ok(Some(fault))`),
+/// for the caller to name in MuJoCo's order of sections; `Err` is a fault
+/// in the XML itself.
+pub(super) fn parse_visual<R: BufRead>(
+    reader: &mut Reader<R>,
+    empty: bool,
+    locate_at: &dyn Fn(u64) -> Location,
+) -> Result<Option<MjcfError>> {
     if empty {
-        return Ok(());
+        return Ok(None);
     }
     let mut buf = Vec::new();
+    let mut fault: Option<MjcfError> = None;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 let tag = e.name().as_ref().to_vec();
                 let child = String::from_utf8_lossy(&tag).into_owned();
-                match VISUAL.iter().find(|(name, _)| *name == child) {
-                    Some((_, attributes)) => read_visual_child(e, &child, attributes)?,
-                    None => {
-                        if let Some(error) = unread_child("mujoco/visual", &tag) {
-                            return Err(error);
-                        }
-                    }
+                let read = match VISUAL.iter().find(|(name, _)| *name == child) {
+                    Some((_, attributes)) => read_visual_child(e, &child, attributes).err(),
+                    None => unread_child("mujoco/visual", &tag),
+                };
+                if let Some(error) = read
+                    && fault.is_none()
+                {
+                    let at = locate_at(reader.buffer_position());
+                    fault = Some(error.with_location_if_unknown(at));
                 }
                 skip_element(reader, &tag, child_empty)?;
             }
@@ -327,7 +340,7 @@ pub(super) fn parse_visual<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> R
         }
         buf.clear();
     }
-    Ok(())
+    Ok(fault)
 }
 
 /// One `<visual>` child's attributes, read as [`parse_visual`] says.

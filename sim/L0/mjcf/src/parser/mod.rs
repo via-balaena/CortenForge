@@ -264,10 +264,15 @@ fn parse_mjcf_reader<R: BufRead>(
 /// Parse the mujoco root element and its children (`empty`: it closed
 /// itself, so the model is empty, as MuJoCo 3.5.0 loads it). MuJoCo's reader
 /// reads every `<compiler>`, then every `<option>`, then every `<size>`,
-/// before any other section (`xml_native_reader.cc:990-1003`): the first
-/// fault in a `<size>` is kept, located at its `<size>` (`locate_at`, a
-/// reader position), and returned once the document is read, or in place of
-/// a later fault outside `<compiler>` and `<option>`.
+/// then every `<visual>`, before any other section
+/// (`xml_native_reader.cc:990-1006`): the first fault in a `<size>` is kept,
+/// located at its `<size>` (`locate_at`, a reader position), and so is the
+/// first in a `<visual>`, located at its child; each is returned once the
+/// document is read, or in place of a later fault outside `<compiler>` and
+/// `<option>`, the `<size>`'s before the `<visual>`'s. Of a fault in another
+/// section and one in a section written after it that MuJoCo reads first
+/// (a camera's in `<worldbody>` before a `<default>`'s), this crate names the
+/// first written (ledger L353).
 fn parse_mujoco<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
@@ -289,6 +294,8 @@ fn parse_mujoco<R: BufRead>(
     // What the `<size>` elements read so far wrote of the arena's sizes
     // (`parse_size_attrs`).
     let mut size_seen = SizeSeen::default();
+    // The first fault in a `<visual>`, held as a `<size>`'s is.
+    let mut visual_fault: Option<MjcfError> = None;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -305,9 +312,12 @@ fn parse_mujoco<R: BufRead>(
                         size_fault = Some(fault.with_location_if_unknown(at));
                     }
                     skip_element(reader, b"size", child_empty)?;
+                } else if section.as_ref() == b"visual" {
+                    let fault = parse_visual(reader, child_empty, locate_at)?;
+                    visual_fault = visual_fault.or(fault);
                 } else if let Err(error) = parse_section(reader, e, child_empty, &mut model) {
                     let read_first = matches!(section.as_ref(), b"compiler" | b"option");
-                    return Err(match size_fault {
+                    return Err(match size_fault.or(visual_fault) {
                         Some(fault) if !read_first => fault,
                         _ => error,
                     });
@@ -321,7 +331,7 @@ fn parse_mujoco<R: BufRead>(
         buf.clear();
     }
 
-    size_fault.map_or(Ok(model), Err)
+    size_fault.or(visual_fault).map_or(Ok(model), Err)
 }
 
 /// One section of the root, other than `<size>`, read onto `model`
@@ -435,9 +445,6 @@ fn parse_section<R: BufRead>(
             parse_statistic_attrs(e, &mut model.statistic)?;
             skip_element(reader, b"statistic", empty)?;
         }
-        // How a model is drawn, which this crate does not draw: accepted
-        // with no effect (book L47), read as MuJoCo's reader reads it.
-        b"visual" => parse_visual(reader, empty)?,
         // MuJoCo 3.5.0's reader reads the world body by its name; a <body> or a
         // <frame> at the top passes its schema as the body node and is not
         // read (measured: it loads with neither body nor geom).

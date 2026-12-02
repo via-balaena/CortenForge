@@ -504,3 +504,46 @@ fn what_mujocos_compiler_takes_loads() {
         assert_eq!(outcome(inner), None, "{inner}");
     }
 }
+
+#[test]
+fn a_bodys_cameras_and_lights_are_checked_in_the_order_written() {
+    // MuJoCo adds each camera and light to its body's list where the
+    // document writes it, a frame's among them, and checks the cameras in
+    // that order, then the lights (`xml_native_reader.cc:3595-3608`,
+    // `user_objects.cc:2555`, `:2558`; review RA-3's and RW-2's documents).
+    for (inner, words) in [
+        (
+            r#"<worldbody><body name="b"><frame><camera fovy="200"/></frame><camera zaxis="0 0 0"/></body></worldbody>"#,
+            "fovy too large",
+        ),
+        (
+            r#"<worldbody><frame><light dir="0 0 0"/></frame><light target="nope"/></worldbody>"#,
+            "zero direction in light",
+        ),
+        (
+            r#"<worldbody><frame><camera fovy="200"/></frame><camera target="nope"/></worldbody>"#,
+            "fovy too large",
+        ),
+        (
+            r#"<worldbody><body name="b"><frame><frame><camera fovy="200"/></frame><camera zaxis="0 0 0"/></frame></body></worldbody>"#,
+            "fovy too large",
+        ),
+        (
+            r#"<worldbody><body name="b"><frame><camera fovy="200"/></frame><frame><camera zaxis="0 0 0"/></frame></body></worldbody>"#,
+            "fovy too large",
+        ),
+        // The cameras before the lights, whatever the order written.
+        (
+            r#"<worldbody><body name="b"><light dir="0 0 0"/><camera fovy="200"/></body></worldbody>"#,
+            "fovy too large",
+        ),
+        // The bodies in the tree's preorder.
+        (
+            r#"<worldbody><body name="a"><body name="a2"><camera fovy="200"/></body></body><body name="b"><camera zaxis="0 0 0"/></body></worldbody>"#,
+            "fovy too large",
+        ),
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+}

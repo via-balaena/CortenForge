@@ -97,15 +97,6 @@ fn expand_body(body: &mut MjcfBody, own: Option<MjcfError>, compiler: &MjcfCompi
     for element in Contents::take_from_body(body).into_elements() {
         match element {
             Element::Frame(frame) => {
-                // Its cameras and lights, its frames' too, are the body's,
-                // after the body's own (`fusestatic` reads their targets; a
-                // frame turns a light's direction, which keeps its length).
-                let mut frames = vec![&frame];
-                while let Some(f) = frames.pop() {
-                    body.cameras.extend(f.cameras.iter().cloned());
-                    body.lights.extend(f.lights.iter().cloned());
-                    frames.extend(&f.frames);
-                }
                 dissolve(frame, None, &mut placed, &mut faults, &body.name, compiler);
             }
             other => placed.push(other),
@@ -281,7 +272,13 @@ fn dissolve(
             // composites were made into bodies before frames.
             // A flexcomp keeps its place and is not moved: its bodies are
             // its frame's body's, as MuJoCo gives it the body, not the frame.
-            other @ (Element::Joint(_) | Element::Composite(_) | Element::Flexcomp(_)) => other,
+            // A camera and a light are the body's where the frame holds them
+            // (a frame turns a light's direction, which keeps its length).
+            other @ (Element::Joint(_)
+            | Element::Composite(_)
+            | Element::Flexcomp(_)
+            | Element::Camera(_)
+            | Element::Light(_)) => other,
         };
         placed.push(element);
     }
