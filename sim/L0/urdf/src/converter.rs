@@ -427,7 +427,7 @@ fn section_lines(
 /// checked as sim-mjcf's reader checks them in a converted model, alone in an
 /// MJCF model, in sim-mjcf's words. sim-mjcf reads them as MuJoCo 3.5.0's MJCF
 /// reader does, but for those it does not read, which it does not check
-/// (`<size memory>`, …: ledger L315).
+/// (`<compiler saveinertial>`, …: ledger L315).
 ///
 /// # Errors
 ///
