@@ -4,8 +4,8 @@
 //! `D-MATERIAL`), and refuses a document where MuJoCo's reader refuses it,
 //! in `<asset>` and in a class. Each document below was measured on MuJoCo
 //! 3.5.0 (2026-12-01, the start catalog's `mat_*` and `gen_float_*`
-//! documents; 2026-12-02, `S51/l12a3/b/c1/mj_mat.out`): it loads there, but
-//! where a test says MuJoCo refuses it.
+//! documents; the others 2026-12-02): it loads there, but where a test says
+//! MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -227,8 +227,7 @@ fn of_two_faults_mujocos_is_named() {
 /// A rangefinder on a free body at the origin looking up (+Z) at a box
 /// geom 1.9 to 2.1 above it written with `geom_attrs` (a mesh geom where
 /// `mesh` is given), with a second box 3.9 to 4.1 above it; `assets` and
-/// `compiler` written before. The document `S51/l12a3/b/c6/mj_ray.py` and
-/// `mj_ray2.py` measured.
+/// `compiler` written before, as measured on MuJoCo 3.5.0 (2026-12-02).
 fn rangefinder_doc(geom_attrs: &str, assets: &str, compiler: &str, default: &str) -> String {
     format!(
         "<mujoco>{compiler}<default>{default}</default><asset>{assets}</asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 2\" {geom_attrs}/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>"
@@ -316,12 +315,29 @@ fn a_rangefinder_reads_a_geoms_materials_alpha_as_mujoco_does() {
         );
     }
     // A geom `fusestatic` moves to the world body keeps its material
-    // (`S51/l12a3/b/c6/mj_ray3.py`: the ray passes the fused transparent box
-    // to the next, 2.8).
+    // (measured: the ray passes the fused transparent box to the next, 2.8).
     let doc = "<mujoco><compiler fusestatic=\"true\"/><asset><material name=\"clear\" rgba=\"1 1 1 0\"/></asset><worldbody>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<body name=\"holder\" pos=\"0 0 2\"><geom name=\"target\" type=\"box\" size=\"1 1 0.1\" material=\"clear\"/></body>\n<geom name=\"near\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 3\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>";
     let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
     let mut data = model.make_data();
     data.forward(&model).unwrap();
     let range = data.sensordata[0];
     assert!((range - 2.8).abs() < 1e-6, "{doc}: {range}, MuJoCo 2.8");
+    // A class's material over its parent's, or a class with none taking its
+    // parent's (three levels, the main class), and a geom's empty material,
+    // its own or its class's, taking its mesh's: each a transparent material
+    // the ray passes (review round 1's RB documents, measured: 3.8).
+    for doc in [
+        "<mujoco><default><default class=\"p\"><material rgba=\"1 1 1 0\"/><default class=\"c\"><material emission=\"1\"/></default></default></default><asset><material name=\"m\" class=\"c\"/></asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 2\" material=\"m\"/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>",
+        "<mujoco><default><default class=\"p\"><material rgba=\"1 1 1 0\"/><default class=\"c\"><geom size=\"1\"/></default></default></default><asset><material name=\"m\" class=\"c\"/></asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 2\" material=\"m\"/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>",
+        "<mujoco><default><default class=\"p\"><material rgba=\"1 1 1 0\"/><default class=\"c\"><material emission=\"1\"/><default class=\"g\"><joint damping=\"1\"/></default></default></default></default><asset><material name=\"m\" class=\"g\"/></asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 2\" material=\"m\"/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>",
+        "<mujoco><default><material rgba=\"1 1 1 0\"/><default class=\"c\"><geom size=\"1\"/></default></default><asset><material name=\"m\" class=\"c\"/></asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 2\" material=\"m\"/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>",
+        "<mujoco><default></default><asset><material name=\"clear\" rgba=\"1 1 1 0\"/><mesh name=\"me\" vertex=\"-1 -1 -0.1  1 -1 -0.1  1 1 -0.1  -1 1 -0.1  -1 -1 0.1  1 -1 0.1  1 1 0.1  -1 1 0.1\" material=\"clear\"/></asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"mesh\" mesh=\"me\" pos=\"0 0 2\" material=\"\"/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>",
+        "<mujoco><default><default class=\"c\"><geom material=\"\"/></default></default><asset><material name=\"clear\" rgba=\"1 1 1 0\"/><material name=\"solid\" rgba=\"1 1 1 1\"/><mesh name=\"me\" vertex=\"-1 -1 -0.1  1 -1 -0.1  1 1 -0.1  -1 1 -0.1  -1 -1 0.1  1 -1 0.1  1 1 0.1  -1 1 0.1\" material=\"clear\"/></asset><worldbody>\n<body name=\"s\" pos=\"0 0 0\"><freejoint/><geom size=\"0.05\" contype=\"0\" conaffinity=\"0\"/><site name=\"r\" pos=\"0 0 0.1\"/></body>\n<geom name=\"target\" type=\"mesh\" mesh=\"me\" pos=\"0 0 2\" class=\"c\"/>\n<geom name=\"far\" type=\"box\" size=\"1 1 0.1\" pos=\"0 0 4\"/>\n</worldbody><sensor><rangefinder site=\"r\"/></sensor></mujoco>",
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        let mut data = model.make_data();
+        data.forward(&model).unwrap();
+        let range = data.sensordata[0];
+        assert!((range - 3.8).abs() < 1e-6, "{doc}: {range}, MuJoCo 3.8");
+    }
 }

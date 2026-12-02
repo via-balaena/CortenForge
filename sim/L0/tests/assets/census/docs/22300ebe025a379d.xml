@@ -1,0 +1,1 @@
+<mujoco><asset><texture name="t" type="2d" builtin="flat" width="0" height="2"/></asset><worldbody><geom name="g" size="0.1"/></worldbody><contact><pair geom1="g" geom2="nog"/></contact></mujoco>

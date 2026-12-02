@@ -255,10 +255,10 @@ impl ModelBuilder {
     /// checks of its elements, edge stiffness, vertices, bodies, nodes,
     /// Poisson ratio and a node flex's element count in its order
     /// (`mjCFlex::Compile` and `ResolveReferences`, `user_mesh.cc:4076-4202`,
-    /// `:4331-4343`; not `material` or `texcoord`, which this crate does not
-    /// read, Rigid-loading L47's), then held to the subset sim-core's flex
-    /// code takes: each vertex on a body of its own (a flex on one body is
-    /// MuJoCo's rigid flex), at its body's origin, and
+    /// `:4331-4343`; its `material` looked up after its elements; not its
+    /// `texcoord`, which this crate does not read, ledger L315), then held to
+    /// the subset sim-core's flex code takes: each vertex on a body of its own
+    /// (a flex on one body is MuJoCo's rigid flex), at its body's origin, and
     /// each body either jointless with no joint above it, or with exactly
     /// three slides along x, y and z, in that order, unrotated, with no joint
     /// or mocap body above it. sim-core reads a vertex's three dofs as its

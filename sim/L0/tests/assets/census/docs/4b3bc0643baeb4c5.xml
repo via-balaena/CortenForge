@@ -1,0 +1,5 @@
+<mujoco><default><default class="c"><geom material=""/></default></default><asset><material name="clear" rgba="1 1 1 0"/><material name="solid" rgba="1 1 1 1"/><mesh name="me" vertex="-1 -1 -0.1  1 -1 -0.1  1 1 -0.1  -1 1 -0.1  -1 -1 0.1  1 -1 0.1  1 1 0.1  -1 1 0.1" material="clear"/></asset><worldbody>
+<body name="s" pos="0 0 0"><freejoint/><geom size="0.05" contype="0" conaffinity="0"/><site name="r" pos="0 0 0.1"/></body>
+<geom name="target" type="mesh" mesh="me" pos="0 0 2" class="c"/>
+<geom name="far" type="box" size="1 1 0.1" pos="0 0 4"/>
+</worldbody><sensor><rangefinder site="r"/></sensor></mujoco>

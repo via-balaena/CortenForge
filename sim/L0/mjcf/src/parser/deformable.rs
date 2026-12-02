@@ -335,7 +335,7 @@ fn indices(a: &Attrs, name: &str) -> Result<Option<Vec<usize>>> {
 /// `float`s; its faces as `strtol` reads integers, none checked; then each
 /// bone's `body`, `bindpos`, `bindquat`, `vertid` and `vertweight`, each
 /// required (an empty one is missing). A skin is drawn, not simulated (book
-/// L47): its group, colour and inflation are dropped.
+/// L47): its group is dropped.
 pub(super) fn parse_skin<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,

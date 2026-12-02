@@ -26,10 +26,11 @@ use crate::types::{
 };
 
 /// Two meshes, two skins, two height fields, two textures or two materials
-/// of one written name,
-/// refused as MuJoCo 3.5.0's reader refuses the second as it reads it
-/// (`mjs_setName`, `user_api.cc:1734-1748`), before [`name_assets`] names the
-/// unnamed ones.
+/// of one written name, refused as MuJoCo 3.5.0's reader refuses the second
+/// as it reads it (`mjs_setName`, `user_api.cc:1734-1748`), before
+/// [`name_assets`] names the unnamed ones. MuJoCo meets them in the order
+/// written; this crate checks each kind in turn, so of two kinds' repeats it
+/// can name the other (ledger L353).
 /// It runs before the model's classes are applied, where this crate checked
 /// every mesh's and height field's name before Rigid-loading PR RL-9d.
 /// MuJoCo's reader takes `<default>` before `<asset>`

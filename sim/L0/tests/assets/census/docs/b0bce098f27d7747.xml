@@ -1,0 +1,1 @@
+<mujoco><compiler discardvisual="true"/><asset><material name="m"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="m"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom type="mesh" mesh="me"/></body></worldbody></mujoco>

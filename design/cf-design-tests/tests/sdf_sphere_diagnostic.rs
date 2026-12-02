@@ -395,6 +395,9 @@ fn diagnose_sdf_sphere_gap() {
         mjcf_with_mesh.geom_shape.push(None);
         mjcf_with_mesh.geom_group.push(0);
         mjcf_with_mesh.geom_rgba.push([0.9, 0.9, 0.9, 1.0]);
+        if !mjcf_with_mesh.geom_matid.is_empty() {
+            mjcf_with_mesh.geom_matid.push(None);
+        }
         mjcf_with_mesh.geom_fluid.push([0.0; 12]);
         mjcf_with_mesh.geom_plugin.push(None);
         mjcf_with_mesh.geom_user.push(vec![]);
@@ -565,6 +568,9 @@ fn diagnose_sdf_sphere_gap() {
         m.geom_shape.swap(a, b);
         m.geom_group.swap(a, b);
         m.geom_rgba.swap(a, b);
+        if !m.geom_matid.is_empty() {
+            m.geom_matid.swap(a, b);
+        }
         m.geom_fluid.swap(a, b);
         m.geom_plugin.swap(a, b);
         m.geom_user.swap(a, b);

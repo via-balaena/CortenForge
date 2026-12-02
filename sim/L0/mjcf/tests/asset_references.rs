@@ -12,8 +12,8 @@
 //! where MuJoCo refuses it ("object not found", registry
 //! `D-DISCARDVISUAL-REFERENCE`). Each document below was measured on MuJoCo
 //! 3.5.0 (2026-12-01, the start catalog's `ref_*`, `lig_texture_*`, `mat_*`
-//! and `skn_material_*` documents; 2026-12-02, `S51/l12a3/b/c4/mj_dv.out`,
-//! `mj_stage.out`): it loads there, but where a test says MuJoCo refuses it.
+//! and `skn_material_*` documents; the others 2026-12-02): it loads there,
+//! but where a test says MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -159,7 +159,8 @@ fn a_name_that_names_one_or_nothing_loads() {
         r#"<mujoco><asset><material name="m"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="m"/></asset><worldbody><geom type="mesh" mesh="me"/></worldbody></mujoco>"#,
         r#"<mujoco><asset><material name="m"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><geom type="mesh" mesh="me" material="m"/></worldbody></mujoco>"#,
         r#"<mujoco><asset><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="nope"/></asset><worldbody><geom size=".1"/></worldbody></mujoco>"#,
-        // A cable makes no skin, so its skin's material is not looked up.
+        // A cable of capsules makes no skin, so its skin's material is not
+        // looked up.
         r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" initial="none"><geom type="capsule" size=".01"/><skin material="nope"/></composite></worldbody></mujoco>"#,
         r#"<mujoco><asset><material name="m"/></asset><worldbody><body name="fb"><flexcomp name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2" material="m"/></body></worldbody></mujoco>"#,
         // A material's texture: a skybox; an unused class's.
@@ -239,6 +240,8 @@ fn with_discardvisual_a_name_is_looked_up_as_mujoco_looks_it_up() {
         format!(
             r#"<mujoco>{dv}<asset><material name="m"/></asset><worldbody><body name="fb"><flexcomp name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2" material="m"/></body></worldbody></mujoco>"#
         ),
+        // A geom taking its mesh's material (review round 1's RW document).
+        r#"<mujoco><compiler discardvisual="true"/><asset><material name="m"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1" material="m"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom type="mesh" mesh="me"/></body></worldbody></mujoco>"#.to_owned(),
     ] {
         assert_eq!(outcome(&doc), None, "{doc}");
     }
@@ -456,6 +459,64 @@ fn a_flexs_material_gives_way_to_a_bodys_fault() {
         ),
     ] {
         let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn the_review_documents_are_refused_for_mujocos_fault() {
+    // Review round 1's RA documents (measured 2026-12-02): a class's layer
+    // under a child class; a geom's material before its height field; a
+    // light's target before its texture; a flex's elements before its
+    // material; a sensor's fault before, and a moving body's mass after, the
+    // late look-up.
+    for (doc, words) in [
+        (
+            r#"<mujoco><default><default class="p"><material><layer role="occlusion" texture="nope"/></material><default class="c"><material rgba="1 0 0 1"/></default></default></default><asset><material name="m" class="c"/></asset></mujoco>"#,
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><geom size="0.1" material="nope" type="hfield" hfield="noh"/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><light mode="targetbody" target="nobody" texture="nope"/></worldbody></mujoco>"#,
+            "unknown target body in light",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b1"><geom size=".1"/></body><body name="b2" pos="1 0 0"><geom size=".1"/></body></worldbody><deformable><flex name="f" dim="1" body="b1 b2" vertex="0 0 0 0 0 0" element="0 5" material="nope"/></deformable></mujoco>"#,
+            "elem vertex id out of range",
+        ),
+        (
+            r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j"/><geom size="0.1"/><site material="sx"/></body></worldbody><sensor><jointlimitfrc joint="j"/></sensor></mujoco>"#,
+            "joint must be limited",
+        ),
+        (
+            r#"<mujoco><worldbody><body pos="0 0 1"><joint/><site material="sx"/></body></worldbody></mujoco>"#,
+            "unknown material 'sx'",
+        ),
+    ] {
+        let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn a_class_texture_under_another_class_is_looked_up() {
+    // A texture the main class's or a parent class's material names, under a
+    // class with none or with another value (review round 1's RB documents,
+    // measured 2026-12-02).
+    for (doc, words) in [
+        (
+            r#"<mujoco><default><material texture="nope"/><default class="c"><geom size="1"/></default></default><asset><material name="m" class="c"/></asset><worldbody><geom size="0.1" material="m"/></worldbody></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="p"><material texture="nope"/><default class="c"><material rgba="1 1 1 1"/></default></default></default><asset><material name="m" class="c"/></asset><worldbody><geom size="0.1" material="m"/></worldbody></mujoco>"#.to_owned(),
+            "unknown texture 'nope'",
+        ),
+    ] {
+        let error = outcome(&doc).unwrap_or_else(|| panic!("{doc} loads"));
         assert!(error.contains(words), "{doc}: {error}");
     }
 }

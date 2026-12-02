@@ -5,8 +5,8 @@
 //! draws nothing (registry `D-TEXTURE`) and opens no texture's file, so a
 //! fault in a file a texture names is not met. Each document below was
 //! measured on MuJoCo 3.5.0 (2026-12-01, the start catalog's `tex_*`
-//! documents; 2026-12-02, `S51/l12a3/b/c2/mj_tex.out`): it loads there, but
-//! where a test says MuJoCo refuses it.
+//! documents; the others 2026-12-02): it loads there, but where a test says
+//! MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -291,5 +291,32 @@ fn of_two_faults_mujocos_is_named() {
     ] {
         let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
         assert!(error.contains(words), "{inner}: {error}");
+    }
+}
+
+#[test]
+fn the_review_documents_are_refused_for_mujocos_fault() {
+    // Review round 1's RA documents (measured 2026-12-02): an empty cube
+    // file names none; a written repeat before an unnamed mesh; a pair's
+    // unknown geom before a builtin's width.
+    for (doc, words) in [
+        (
+            r#"<mujoco><asset><texture name="t" type="cube" fileright=""/></asset></mujoco>"#,
+            "No cubefiles_ defined in cube or skybox texture",
+        ),
+        (
+            r#"<mujoco><asset><mesh vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><texture name="t" type="2d" builtin="flat" width="2" height="2"/><texture name="t" type="2d" builtin="flat" width="2" height="2"/></asset></mujoco>"#,
+            "repeated name 't' in texture",
+        ),
+        (
+            r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="0" height="2"/></asset><worldbody><geom name="g" size="0.1"/></worldbody><contact><pair geom1="g" geom2="nog"/></contact></mujoco>"#,
+            "unknown geom 'nog'",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
     }
 }

@@ -1,0 +1,1 @@
+<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1" face="0 1 2" texcoord="0 0"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset></mujoco>

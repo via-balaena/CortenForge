@@ -556,3 +556,26 @@ fn a_bones_empty_body_name_names_an_unnamed_body() {
         assert!(error.contains("unknown body '' in skin"), "{doc}: {error}");
     }
 }
+
+#[test]
+fn the_review_documents_are_refused_for_mujocos_fault() {
+    // Review round 1's RA documents (measured 2026-12-02): weights summed as
+    // floats, 2e-15 lost beside 1, so vertex 0's total is 0; the vertices'
+    // count before the texture coordinates'.
+    for (doc, words) in [
+        (
+            r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="2e-15"/><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="-1"/></skin></asset></mujoco>"#,
+            "vertex 0 must have positive total weight in skin",
+        ),
+        (
+            r#"<mujoco><asset><skin name="k" vertex="0 0 0 1 0 0 0 1" face="0 1 2" texcoord="0 0"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset></mujoco>"#,
+            "Vertex data must be multiple of 3",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}

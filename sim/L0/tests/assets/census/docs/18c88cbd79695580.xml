@@ -1,0 +1,5 @@
+<mujoco><default><default class="p"><material rgba="1 1 1 0"/><default class="c"><material emission="1"/></default></default></default><asset><material name="m" class="c"/></asset><worldbody>
+<body name="s" pos="0 0 0"><freejoint/><geom size="0.05" contype="0" conaffinity="0"/><site name="r" pos="0 0 0.1"/></body>
+<geom name="target" type="box" size="1 1 0.1" pos="0 0 2" material="m"/>
+<geom name="far" type="box" size="1 1 0.1" pos="0 0 4"/>
+</worldbody><sensor><rangefinder site="r"/></sensor></mujoco>

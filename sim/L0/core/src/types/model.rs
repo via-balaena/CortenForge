@@ -427,9 +427,9 @@ pub struct Model {
     pub geom_rgba: Vec<[f64; 4]>,
     /// The material each geom takes (MuJoCo's `geom_matid`), an index of
     /// `mat_rgba`, `None` for none; a ray cast reads its alpha in place of
-    /// the geom's (`ray_eliminate`, `engine_ray.c:76-83`). Empty for a model
-    /// given no materials, which a model built in code may be; else of
-    /// length ngeom.
+    /// the geom's (`ray_eliminate`, `engine_ray.c:76-83`). Of length ngeom,
+    /// or empty in a model built in code that gives no geom a material
+    /// (`None` everywhere).
     pub geom_matid: Vec<Option<usize>>,
     /// Each material's RGBA (MuJoCo's `mat_rgba`), of which a ray cast reads
     /// the alpha of a geom's material. Length: the materials'.

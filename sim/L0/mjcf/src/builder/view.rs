@@ -17,10 +17,10 @@ use crate::types::{MjcfBody, MjcfCamera, MjcfCompiler, MjcfLight};
 /// The first camera or light MuJoCo 3.5.0's compiler refuses, in the tree's
 /// preorder, a body's cameras in the order written (a frame's where the frame
 /// is) before its lights ([`check_camera`], [`check_light`]). `bodies` is the
-/// tree's body name map; `nuser_cam` is `<size nuser_cam>`. MuJoCo checks
-/// each in the turn of the body holding it (`user_objects.cc:2555`); this
-/// crate after every body's own checks, so of one and another body's fault
-/// it can name the other (ledger L353).
+/// tree's body name map, `textures` the textures' names; `nuser_cam` is
+/// `<size nuser_cam>`. MuJoCo checks each in the turn of the body holding it
+/// (`user_objects.cc:2555`); this crate after every body's own checks, so of
+/// one and another body's fault it can name the other (ledger L353).
 pub fn camera_light_fault(
     world: &MjcfBody,
     bodies: &HashMap<String, usize>,
@@ -127,8 +127,8 @@ fn check_camera(
 /// order: its direction ((0, 0, -1) unwritten) with a squared length below
 /// `mjEPS`, 1e-14 ("zero direction in light"; a frame holding the light
 /// turns it, keeping its length but for rounding), then a target naming no
-/// body ("unknown target body in light"). Its texture, which MuJoCo resolves
-/// last, is not checked here (ledger L452).
+/// body ("unknown target body in light"), then a texture naming no texture
+/// (`mjCLight::ResolveReferences`, `user_objects.cc:4240-4256`).
 fn check_light(
     light: &MjcfLight,
     bodies: &HashMap<String, usize>,

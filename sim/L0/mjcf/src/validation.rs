@@ -603,7 +603,10 @@ pub fn check_late_asset_references(model: &MjcfModel) -> Result<()> {
 /// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`), in order, after the
 /// pairs and before any body, as MuJoCo compiles its textures
 /// (`user_model.cc:4929`): none where `discardvisual` deletes them first
-/// (`:4891-4896`). A texture's file is not opened (ledger L501).
+/// (`:4891-4896`). A texture's file is not opened (ledger L501). MuJoCo
+/// compiles the meshes in the same step and names a mesh's fault before a
+/// texture's (`:4692-4697`); this crate builds the meshes later, so of the
+/// two it names the texture's (ledger L353).
 fn check_textures(model: &MjcfModel) -> Result<()> {
     if model.compiler.discardvisual {
         return Ok(());
