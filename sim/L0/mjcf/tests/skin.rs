@@ -579,3 +579,59 @@ fn the_review_documents_are_refused_for_mujocos_fault() {
         assert!(error.contains(words), "{doc}: {error}");
     }
 }
+
+#[test]
+fn a_cable_skins_name_is_checked_after_the_tree() {
+    // MuJoCo checks the name of the skin a cable makes among the elements it
+    // made, after the bodies, geoms and sites, so a repeat of theirs is
+    // named first (fix-diff review FA-3's documents, measured 2026-12-02).
+    for (doc, words) in [
+        (
+            r#"<mujoco><asset><skin name="Skin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><body name="d"/><body name="d"/><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "repeated name 'd' in body",
+        ),
+        (
+            r#"<mujoco><asset><skin name="Skin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><geom name="G0" size="0.1"/><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "repeated name 'G0' in geom",
+        ),
+        (
+            r#"<mujoco><asset><skin name="Skin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><site name="S_first"/><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "repeated name 'S_first' in site",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn a_cable_of_boxes_of_one_body_names_a_body_it_does_not_make() {
+    // A cable's skin's bones name `B_last` from the second-last point on, so
+    // a cable of one body's names one it does not make; a cable of capsules
+    // makes no skin (fix-diff review FA-5's documents, measured 2026-12-02).
+    let capsules = r#"<mujoco><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01"/></composite></worldbody></mujoco>"#;
+    assert!(load_model(capsules).is_ok(), "{capsules}");
+    for (doc, words) in [
+        (
+            r#"<mujoco><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "unknown body 'B_last' in skin",
+        ),
+        (
+            r#"<mujoco><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="ball"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "unknown body 'B_last' in skin",
+        ),
+        (
+            r#"<mujoco><compiler fusestatic="true"/><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+            "unknown body 'B_last' in skin",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .unwrap_or_else(|| panic!("{doc} loads"))
+            .to_string();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}

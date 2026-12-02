@@ -64,8 +64,8 @@ impl Seen {
 /// exclusions; the flexes, then skins; the equalities in document order; the
 /// tendons, actuators, sensors and keyframes; then the world's tree, each
 /// body, then its joints, geoms, sites, cameras and lights, then its child
-/// bodies (MuJoCo
-/// reads a body's elements in document order); then the
+/// bodies (MuJoCo reads a body's elements in document order); then the skins
+/// the cables make; then the
 /// `frames` ([`frame_names`]); then the extension's plugin instances, which
 /// MuJoCo checks only when it compiles.
 ///
@@ -88,7 +88,7 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
     for flex in &model.flex {
         seen.add(ElementKind::Flex, &flex.name, Location::unknown)?;
     }
-    for skin in &model.skins {
+    for skin in model.skins.iter().filter(|s| !s.from_cable) {
         seen.add(ElementKind::Skin, &skin.name, Location::unknown)?;
     }
     let equality = &model.equality;
@@ -124,6 +124,11 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
         seen.add(ElementKind::Body, &body.name, Location::unknown)?;
         body_elements(body, &mut seen)?;
         stack.extend(body.children.iter().rev());
+    }
+    // The skins a cable makes, which MuJoCo checks among the elements it
+    // made, after the bodies, geoms and sites (fix-diff review FA-3).
+    for skin in model.skins.iter().filter(|s| s.from_cable) {
+        seen.add(ElementKind::Skin, &skin.name, Location::unknown)?;
     }
     for frame in frames {
         seen.add(ElementKind::Frame, &frame.name, || {

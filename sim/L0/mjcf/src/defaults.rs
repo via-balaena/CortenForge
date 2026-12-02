@@ -52,7 +52,7 @@ use crate::types::{
 /// The name `class` and `childclass` may give the main class, which a
 /// top-level `<default>` may also be written with (`mjs_findDefault`; the
 /// main class is stored under `""`).
-const MAIN: &str = "main";
+pub const MAIN: &str = "main";
 
 /// Resolves and applies default classes to MJCF elements.
 ///

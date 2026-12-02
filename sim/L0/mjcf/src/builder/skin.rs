@@ -46,8 +46,12 @@ fn skin_fault(
         .material
         .as_deref()
         .filter(|m| !m.is_empty() && !has_material(m));
-    // A cable's skin, whose data MuJoCo makes: its material alone.
+    // A cable's skin, whose data MuJoCo makes: its bones' bodies, then its
+    // material, in the order below.
     if skin.from_cable {
+        if let Some(bone) = skin.bones.iter().find(|bone| !has_body(&bone.body)) {
+            return Err(format!("unknown body '{}' in skin", bone.body));
+        }
         return unknown_material.map_or(Ok(()), |m| Err(format!("unknown material '{m}' in skin")));
     }
     let vertex = skin.vertex_positions.as_deref().unwrap_or_default();

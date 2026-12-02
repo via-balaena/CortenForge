@@ -4595,7 +4595,8 @@ pub struct MjcfSkin {
     /// Whether a cable of boxes made it, as MuJoCo 3.5.0 makes one for each
     /// (`mjCComposite::MakeSkin2`, named the composite's prefix and `Skin`,
     /// with the material of its first `<skin>`): MuJoCo makes its data, so
-    /// only its name and its material are checked here.
+    /// only its name, its bones' bodies and its material are checked here. A
+    /// skin built with this set skips the checks of its data.
     #[cfg_attr(feature = "serde", serde(default))]
     pub from_cable: bool,
 }

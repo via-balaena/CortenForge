@@ -1,0 +1,1 @@
+<mujoco><asset><material name="m"/></asset><default><site material="nope"/></default><worldbody><body><geom size=".1"/><site material="m"/></body></worldbody></mujoco>

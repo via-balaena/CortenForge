@@ -1,0 +1,1 @@
+<mujoco><compiler fusestatic="true"/><worldbody><composite prefix="" type="cable" count="2 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>

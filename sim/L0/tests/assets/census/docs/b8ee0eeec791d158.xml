@@ -1,0 +1,1 @@
+<mujoco><asset><material name="m"/></asset><worldbody><frame><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01" material="m"/><geom type="capsule" size=".01 .01 .01" material="nope"/></composite></frame></worldbody></mujoco>

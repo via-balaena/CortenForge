@@ -115,8 +115,13 @@ fn parse_composite_children<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 match child.name().as_ref() {
                     b"joint" => joint = Some(parse_composite_joint_attrs(child)?),
-                    b"geom" => geom = Some(parse_composite_geom_attrs(child)?),
-                    b"site" => site = Some(parse_composite_site_attrs(child)?),
+                    // Its first geom and its first site, as `OneComposite`
+                    // reads them (`FirstChildElement`,
+                    // `xml_native_reader.cc:2598`, `:2626`); a later one,
+                    // which MuJoCo's schema refuses outside a frame, it does
+                    // not read (fix-diff review FA-2).
+                    b"geom" if geom.is_none() => geom = Some(parse_composite_geom_attrs(child)?),
+                    b"site" if site.is_none() => site = Some(parse_composite_site_attrs(child)?),
                     // Its first skin, read as `OneComposite` reads it
                     // (`FirstChildElement`, `xml_native_reader.cc:2578-2591`),
                     // its group from 0 to 5: a skin is drawn, not simulated
@@ -134,7 +139,7 @@ fn parse_composite_children<R: BufRead>(
                             Ok(material)
                         })?);
                     }
-                    b"skin" => {}
+                    b"geom" | b"site" | b"skin" => {}
                     other => {
                         if let Some(error) = unread_child("mujoco/body/composite", other) {
                             return Err(error);

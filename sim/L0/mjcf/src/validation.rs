@@ -427,7 +427,9 @@ fn body_name(body: &MjcfBody, body_id: usize) -> Option<&str> {
 /// material is no longer named and a skin's is looked up as the skin is
 /// compiled (`skin::check_skins`); a name the document defines, which MuJoCo
 /// then refuses ("object not found"), is taken (registry
-/// `D-DISCARDVISUAL-REFERENCE`).
+/// `D-DISCARDVISUAL-REFERENCE`). Then, unless `discardvisual`, the values
+/// the sites, tendons and materials took from their classes
+/// ([`check_class_assets`]).
 fn check_indexed_assets(model: &MjcfModel) -> Result<()> {
     let meshes: HashMap<&str, Option<&str>> = model
         .meshes
@@ -485,10 +487,14 @@ fn check_indexed_assets(model: &MjcfModel) -> Result<()> {
 /// class's (the `mjCSite`, `mjCTendon` and `mjCMaterial` constructors,
 /// `user_objects.cc:3853-3861`, `:6076-6089`, `:5467-5478`) and its look-up
 /// before the bodies reads what it took, before the element's own value is
-/// read (`user_model.cc:1938-1980`): a class's name no material or texture
+/// read (`user_model.cc:1941-1985`): a class's name no material or texture
 /// has is refused there, even where the element writes another (review
-/// round 1's RA-1). The element's own value is looked up once every element
-/// is compiled ([`check_late_asset_references`]).
+/// round 1's RA-1). A site a composite makes, which names no class here
+/// (`resolve` names every written site's), MuJoCo makes from the composite's
+/// own `<site>` (`mjs_addSite(body, &def[0].spec)`, `user_composite.cc:437`),
+/// so its own material is the one read (fix-diff review FW-1). The element's
+/// own value is looked up again once every element is compiled
+/// ([`check_late_asset_references`]).
 fn check_class_assets(model: &MjcfModel, materials: &HashSet<&str>) -> Result<()> {
     let resolver = crate::defaults::DefaultResolver::from_model(model)?;
     let unknown = |name: Option<&str>| {
@@ -498,8 +504,15 @@ fn check_class_assets(model: &MjcfModel, materials: &HashSet<&str>) -> Result<()
     let mut site_id = 0;
     for (body_id, _, body) in bodies_in_order(&model.worldbody) {
         for site in &body.sites {
-            let class = resolver.class(site.class.as_deref())?;
-            if let Some(m) = unknown(class.site.as_ref().and_then(|s| s.material.as_deref())) {
+            let material = match site.class.as_deref() {
+                Some(class) => resolver
+                    .class(Some(class))?
+                    .site
+                    .as_ref()
+                    .and_then(|s| s.material.as_deref()),
+                None => site.material.as_deref(),
+            };
+            if let Some(m) = unknown(material) {
                 let name = Some(site.name.as_str()).filter(|n| !n.is_empty());
                 let at = Location::nth(ElementKind::Site, name, site_id).within_nth(
                     ElementKind::Body,
@@ -540,7 +553,8 @@ fn check_class_assets(model: &MjcfModel, materials: &HashSet<&str>) -> Result<()
 /// textures, role by role, as MuJoCo 3.5.0's `IndexAssets` checks them once
 /// every element is compiled, the sensors included (`user_model.cc:4976`):
 /// the element's own value, which MuJoCo reads as it compiles it; the look-up
-/// before the bodies read its class's ([`check_class_assets`]). Where `discardvisual`
+/// before the bodies read its class's, or a composite's site's own
+/// ([`check_class_assets`]). Where `discardvisual`
 /// deleted the materials and the textures, a site's or a tendon's material
 /// is still looked up and a material's textures are not; a name the document
 /// defines is taken (registry `D-DISCARDVISUAL-REFERENCE`). An empty name

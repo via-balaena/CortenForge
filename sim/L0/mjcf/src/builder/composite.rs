@@ -19,7 +19,7 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     CompositeType, MjcfBody, MjcfCompiler, MjcfComposite, MjcfContactExclude, MjcfGeom,
-    MjcfGeomType, MjcfJoint, MjcfJointType, MjcfSite, MjcfSkin, Prefix,
+    MjcfGeomType, MjcfJoint, MjcfJointType, MjcfSite, MjcfSkin, MjcfSkinBone, Prefix,
 };
 
 /// Expand all composite elements in the body tree, and make each flexcomp
@@ -142,6 +142,7 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                     made.skins.push(MjcfSkin {
                         name: format!("{}Skin", composite.prefix),
                         material: composite.skin_material.clone(),
+                        bones: cable_bones(&composite),
                         from_cable: true,
                         ..MjcfSkin::default()
                     });
@@ -151,6 +152,32 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
         }
     }
     Ok(placed)
+}
+
+/// The bones of the skin a cable of boxes makes, one a point, each naming the
+/// body `mjCComposite::MakeCableBones` names (`user_composite.cc:572-585`):
+/// the first point's `B_first`, from the second-last point on `B_last`, and
+/// between them `B_<point>`, each after the prefix. A cable of one body makes
+/// no `B_last`, so MuJoCo refuses its skin (fix-diff review FA-5). Only the
+/// bodies are kept; MuJoCo makes the poses, vertices and weights.
+fn cable_bones(composite: &MjcfComposite) -> Vec<MjcfSkinBone> {
+    let points = generate_vertices(composite).len();
+    let prefix = &composite.prefix;
+    (0..points)
+        .map(|ix| MjcfSkinBone {
+            body: if ix == 0 {
+                format!("{prefix}B_first")
+            } else if ix + 2 >= points {
+                format!("{prefix}B_last")
+            } else {
+                format!("{prefix}B_{ix}")
+            },
+            bindpos: Vector3::zeros(),
+            bindquat: nalgebra::Vector4::new(1.0, 0.0, 0.0, 0.0),
+            vertid: Vec::new(),
+            vertweight: Vec::new(),
+        })
+        .collect()
 }
 
 /// One composite's bodies and contact excludes: a cable's, or MuJoCo's

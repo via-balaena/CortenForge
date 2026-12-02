@@ -520,3 +520,67 @@ fn a_class_texture_under_another_class_is_looked_up() {
         assert!(error.contains(words), "{doc}: {error}");
     }
 }
+
+#[test]
+fn a_site_a_composite_makes_takes_no_class_value() {
+    // MuJoCo makes a composite's sites from the composite's own `<site>`, not
+    // from a class, and its look-up before the bodies reads what each took:
+    // the main class's site material does not reach a made site, a made
+    // site's own is named before a texture's, a light's or a tendon's
+    // fault, and a site written beside the composite is the one named,
+    // its class's value looked up though it writes another (fix-diff
+    // review FW-1's and FA-4's documents, measured 2026-12-02).
+    for doc in [
+        r#"<mujoco><default><site material="nope"/></default><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" prefix="c"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+        r#"<mujoco><default><site material="nope"/></default><worldbody><composite type="cable" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/><site size="0.01"/></composite></worldbody></mujoco>"#,
+        r#"<mujoco><default><site material="nope"/></default><worldbody><frame pos="0 0 1"><composite type="cable" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/></composite></frame></worldbody></mujoco>"#,
+    ] {
+        assert!(outcome(doc).is_none(), "{doc}");
+    }
+    for (doc, words) in [
+        (
+            r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="0" height="2"/></asset><worldbody><composite type="cable" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/><site material="nope"/></composite></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><site material="nope"/></default><worldbody><composite type="cable" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/></composite><body pos="0 0 2"><geom size=".1"/><site/></body></worldbody></mujoco>"#,
+            "site #2",
+        ),
+        (
+            r#"<mujoco><asset><material name="m"/></asset><default><site material="nope"/></default><worldbody><body><geom size=".1"/><site material="m"/></body></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01"/><site material="nope"/></composite><light texture="lx"/></worldbody></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+        (
+            r#"<mujoco><default><default class="ct"><tendon material="tclass"/></default></default><worldbody><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01"/><site material="nope"/></composite><site name="s1"/><body name="tb" pos="0 0 1"><joint/><geom size="0.1"/><site name="s2"/></body></worldbody><tendon><spatial class="ct"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
+            "unknown material 'nope'",
+        ),
+    ] {
+        let error = outcome(doc).unwrap_or_else(|| panic!("{doc} loads"));
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}
+
+#[test]
+fn a_composite_reads_its_first_geom_and_site() {
+    // In a frame, where MuJoCo's schema takes a composite's second `<geom>`
+    // or `<site>`, its reader reads the first and not the second: a first
+    // capsule makes no skin, a first box does (fix-diff review FA-2's
+    // documents, measured 2026-12-02).
+    for doc in [
+        r#"<mujoco><worldbody><frame><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01"/><geom type="box" size=".01 .01 .01"/><skin material="nope"/></composite></frame></worldbody></mujoco>"#,
+        r#"<mujoco><asset><material name="m"/></asset><worldbody><frame><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01"/><site material="m"/><site material="nope"/></composite></frame></worldbody></mujoco>"#,
+        r#"<mujoco><asset><material name="m"/></asset><worldbody><frame><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="capsule" size=".01 .01 .01" material="m"/><geom type="capsule" size=".01 .01 .01" material="nope"/></composite></frame></worldbody></mujoco>"#,
+    ] {
+        assert!(outcome(doc).is_none(), "{doc}");
+    }
+    let box_first = r#"<mujoco><worldbody><frame><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/><geom type="capsule" size=".01 .01 .01"/><skin material="nope"/></composite></frame></worldbody></mujoco>"#;
+    let error = outcome(box_first).unwrap_or_else(|| panic!("{box_first} loads"));
+    assert!(
+        error.contains("unknown material 'nope'"),
+        "{box_first}: {error}"
+    );
+}
