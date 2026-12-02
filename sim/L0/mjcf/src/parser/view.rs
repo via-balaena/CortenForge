@@ -13,7 +13,9 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::error::{MjcfError, Result};
-use crate::types::{MjcfCamera, MjcfLight, MjcfMaterial, TEXTURE_ROLES};
+use crate::types::{
+    MjcfCamera, MjcfLight, MjcfMaterial, MjcfTexture, MjcfTextureType, TEXTURE_ROLES,
+};
 
 use super::attrs::{Attrs, skip_element};
 
@@ -228,5 +230,90 @@ fn read_layer(layer: &BytesStart, path: &str) -> Result<(usize, String)> {
             )
         })?;
         Ok((role, texture))
+    })
+}
+
+/// A `<texture>` (it has no children). Refused as MuJoCo's reader refuses it:
+/// a keyword outside its map, an integer `ReadAttrInt` cannot read, a number
+/// list of another count, and a `gridlayout` longer than 12 characters or of
+/// another length than `gridsize`'s product ("gridlayout length cannot
+/// exceed 12 characters", "gridlayout length must match gridsize"), the size
+/// read first whatever the attributes' order. It reads each attribute in
+/// MuJoCo's order.
+pub(super) fn read_texture(e: &BytesStart) -> Result<MjcfTexture> {
+    Attrs::read(e, "mujoco/asset/texture", |a| {
+        let mut texture = MjcfTexture::default();
+        if let Some(kind) = a.keyword("type", |k| match k {
+            "2d" => Some(MjcfTextureType::TwoD),
+            "cube" => Some(MjcfTextureType::Cube),
+            "skybox" => Some(MjcfTextureType::Skybox),
+            _ => None,
+        })? {
+            texture.texture_type = kind;
+        }
+        a.keyword("colorspace", |c| {
+            matches!(c, "auto" | "linear" | "sRGB").then_some(())
+        })?;
+        texture.name = a.string("name").unwrap_or_default();
+        a.string("content_type");
+        texture.file = a.string("file");
+        if let Some(width) = a.int("width")? {
+            texture.width = width;
+        }
+        if let Some(height) = a.int("height")? {
+            texture.height = height;
+        }
+        if let Some(nchannel) = a.int("nchannel")? {
+            texture.nchannel = nchannel;
+        }
+        for colour in ["rgb1", "rgb2", "markrgb"] {
+            a.vec3(colour)?;
+        }
+        a.real("random")?;
+        if let Some(builtin) = a.keyword("builtin", |b| match b {
+            "none" => Some(false),
+            "gradient" | "checker" | "flat" => Some(true),
+            _ => None,
+        })? {
+            texture.builtin = builtin;
+        }
+        a.keyword("mark", |m| {
+            matches!(m, "none" | "edge" | "cross" | "random").then_some(())
+        })?;
+        a.boolean("hflip")?;
+        a.boolean("vflip")?;
+        let [rows, columns] = a.int_array::<2>("gridsize")?.unwrap_or([1, 1]);
+        if let Some(layout) = a.text("gridlayout") {
+            if layout.len() > 12 {
+                return Err(MjcfError::invalid_value(
+                    "texture",
+                    "gridlayout",
+                    "gridlayout length cannot exceed 12 characters",
+                ));
+            }
+            // MuJoCo compares the length with the `int` product, which
+            // wraps where it overflows.
+            if i64::try_from(layout.len()) != Ok(i64::from(rows.wrapping_mul(columns))) {
+                return Err(MjcfError::invalid_value(
+                    "texture",
+                    "gridlayout",
+                    "gridlayout length must match gridsize",
+                ));
+            }
+        }
+        for (k, side) in [
+            "fileright",
+            "fileleft",
+            "fileup",
+            "filedown",
+            "filefront",
+            "fileback",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            texture.cubefiles[k] = a.string(side);
+        }
+        Ok(texture)
     })
 }

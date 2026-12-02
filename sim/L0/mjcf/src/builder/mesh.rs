@@ -22,9 +22,11 @@ use super::orientation::{mulvecmat, mulvecmat_t, normvec, quat2mat};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
     MeshInertia, MjcfBody, MjcfCompiler, MjcfGeomType, MjcfHfield, MjcfMesh, MjcfModel,
+    MjcfTextureType,
 };
 
-/// Two meshes, two height fields or two materials of one written name,
+/// Two meshes, two height fields, two textures or two materials of one
+/// written name,
 /// refused as MuJoCo 3.5.0's reader refuses the second as it reads it
 /// (`mjs_setName`, `user_api.cc:1734-1748`), before [`name_assets`] names the
 /// unnamed ones.
@@ -43,9 +45,23 @@ pub fn check_written_names(mjcf: &MjcfModel) -> Result<()> {
         mjcf.hfields.iter().map(|h| h.name.as_str()),
     )?;
     repeated_name(
+        ElementKind::Texture,
+        mjcf.textures.iter().map(|t| t.name.as_str()),
+    )?;
+    repeated_name(
         ElementKind::Material,
         mjcf.materials.iter().map(|m| m.name.as_str()),
     )
+}
+
+/// A file's name as MuJoCo 3.5.0 names an unnamed asset from it: its text
+/// past the last `/` or `\`, cut at the last `.` (`mjuu_strippath`,
+/// `mjuu_stripext`, `user_util.cc:768-829`); empty for none.
+fn stem(file: Option<&str>) -> &str {
+    file.map_or("", |file| {
+        let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        base.rfind('.').map_or(base, |dot| &base[..dot])
+    })
 }
 
 /// The first name of `names` met twice, refused as repeated; an empty name
@@ -58,15 +74,14 @@ fn repeated_name<'a>(kind: ElementKind, names: impl Iterator<Item = &'a str>) ->
         .map_or(Ok(()), |name| Err(MjcfError::duplicate_name(kind, name)))
 }
 
-/// Gives each unnamed mesh and height field the name MuJoCo 3.5.0 gives it
-/// (`mjCMesh::CopyFromSpec`, `mjCHField::CopyFromSpec`): its `file`'s text
-/// past the last `/` or `\`, cut at the last `.` (`mjuu_strippath`,
-/// `mjuu_stripext`, `user_util.cc:768-829`), an empty one refused as
-/// MuJoCo refuses it ("empty name in mesh", "empty name in height field",
-/// `user_model.cc:2034-2041`), then a material with no name, which has no
-/// file to be named from, refused as MuJoCo refuses it ("empty name in
-/// material", `:2052-2057`), and two of one name refused as a repeated
-/// name, as MuJoCo's `ProcessLists` refuses them before any pass drops an
+/// Gives each unnamed mesh, height field and texture the name MuJoCo 3.5.0
+/// gives it (`mjCMesh::CopyFromSpec`, `mjCHField::CopyFromSpec`,
+/// `mjCTexture::CopyFromSpec`): its `file`'s [`stem`]. An empty one is
+/// refused as MuJoCo refuses it ("empty name in mesh", "empty name in height
+/// field", "empty name in texture" but for a skybox,
+/// `user_model.cc:2030-2058`), then a material with no name, which has no
+/// file to be named from ("empty name in material"), and two of one name
+/// refused as a repeated name, as MuJoCo's `ProcessLists` refuses them before any pass drops an
 /// unused mesh (`user_model.cc:4888-4891`). It runs on the model before its
 /// classes are applied, where this crate named the assets before
 /// Rigid-loading PR RL-9d, and before validation and every compiler pass,
@@ -78,10 +93,7 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
         if !name.is_empty() {
             return Ok(name.to_owned());
         }
-        let stem = file.map_or("", |file| {
-            let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
-            base.rfind('.').map_or(base, |dot| &base[..dot])
-        });
+        let stem = stem(file);
         if stem.is_empty() {
             return Err(MjcfError::invalid_model(format!("empty name in {what}")));
         }
@@ -95,7 +107,20 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
         hfield.name = named(&hfield.name, hfield.file.as_deref(), "height field")
             .map_err(|e| e.at(Location::nth(ElementKind::Hfield, None, i)))?;
     }
-    // A material has no file to be named from (`user_model.cc:2052-2057`).
+    for (i, texture) in mjcf.textures.iter_mut().enumerate() {
+        if texture.name.is_empty() {
+            texture.name = stem(texture.file.as_deref()).to_owned();
+        }
+        if texture.name.is_empty() && texture.texture_type != MjcfTextureType::Skybox {
+            return Err(
+                MjcfError::invalid_model("empty name in texture").at(Location::nth(
+                    ElementKind::Texture,
+                    None,
+                    i,
+                )),
+            );
+        }
+    }
     if let Some(i) = mjcf.materials.iter().position(|m| m.name.is_empty()) {
         return Err(
             MjcfError::invalid_model("empty name in material").at(Location::nth(
@@ -112,6 +137,10 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
     repeated_name(
         ElementKind::Hfield,
         mjcf.hfields.iter().map(|h| h.name.as_str()),
+    )?;
+    repeated_name(
+        ElementKind::Texture,
+        mjcf.textures.iter().map(|t| t.name.as_str()),
     )
 }
 

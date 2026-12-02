@@ -1923,6 +1923,66 @@ impl MjcfMaterial {
     }
 }
 
+/// A `<texture>`'s `type` (`texture_map`, `xml_native_reader.cc:686-690`):
+/// MuJoCo's default is a cube (`mjs_defaultTexture`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum MjcfTextureType {
+    /// `2d`.
+    TwoD,
+    /// `cube`.
+    #[default]
+    Cube,
+    /// `skybox`.
+    Skybox,
+}
+
+/// A `<texture>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `mjXReader::Asset` reads it (`xml_native_reader.cc:3304-3378`).
+/// This crate draws nothing (book L47's accepted-with-no-effect kinds;
+/// registry `D-TEXTURE`) and opens no texture's file (ledger L501): it keeps
+/// what MuJoCo's compiler checks of one before it opens a file
+/// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`) and reads every other
+/// attribute to drop it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfTexture {
+    /// Its name; empty for none, where MuJoCo names it from its `file`.
+    pub name: String,
+    /// Its `type`.
+    pub texture_type: MjcfTextureType,
+    /// The file it is made from; `None` where it names none.
+    pub file: Option<String>,
+    /// The files a cube or skybox is made from, in MuJoCo's order:
+    /// `fileright`, `fileleft`, `fileup`, `filedown`, `filefront`,
+    /// `fileback`; `None` where it names none.
+    pub cubefiles: [Option<String>; 6],
+    /// Whether MuJoCo makes it (`builtin` other than `none`).
+    pub builtin: bool,
+    /// Its `width` in pixels (MuJoCo's default 0).
+    pub width: i32,
+    /// Its `height` in pixels (MuJoCo's default 0).
+    pub height: i32,
+    /// Its `nchannel` (MuJoCo's default 3).
+    pub nchannel: i32,
+}
+
+impl Default for MjcfTexture {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            texture_type: MjcfTextureType::default(),
+            file: None,
+            cubefiles: Default::default(),
+            builtin: false,
+            width: 0,
+            height: 0,
+            nchannel: 3,
+        }
+    }
+}
+
 /// Site from `<site>` element.
 ///
 /// Sites are markers and attachment points: they make no contacts, but a
@@ -4939,6 +4999,9 @@ pub struct MjcfModel {
     pub meshes: Vec<MjcfMesh>,
     /// Height field assets.
     pub hfields: Vec<MjcfHfield>,
+    /// Its `<texture>`s, in order.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub textures: Vec<MjcfTexture>,
     /// Its `<material>`s, in order.
     #[cfg_attr(feature = "serde", serde(default))]
     pub materials: Vec<MjcfMaterial>,
@@ -5061,6 +5124,7 @@ impl Default for MjcfModel {
             defaults: Vec::new(),
             meshes: Vec::new(),
             hfields: Vec::new(),
+            textures: Vec::new(),
             materials: Vec::new(),
             worldbody: MjcfBody::new("world"),
             actuators: Vec::new(),

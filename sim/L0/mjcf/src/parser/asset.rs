@@ -1,4 +1,4 @@
-//! `<asset>` parsing: meshes, height fields and materials.
+//! `<asset>` parsing: meshes, height fields, textures and materials.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -7,17 +7,18 @@ use std::io::BufRead;
 use crate::error::{MjcfError, Result};
 use crate::keywords;
 
-use crate::types::{MjcfHfield, MjcfMaterial, MjcfMesh};
+use crate::types::{MjcfHfield, MjcfMaterial, MjcfMesh, MjcfTexture};
 
 use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
 use super::mesh_builtin::{self, MeshBuiltin};
-use super::view::read_material;
+use super::view::{read_material, read_texture};
 
 /// What an `<asset>` section holds that this crate keeps, each kind in order.
 #[derive(Default)]
 pub(super) struct Assets {
     pub(super) meshes: Vec<MjcfMesh>,
     pub(super) hfields: Vec<MjcfHfield>,
+    pub(super) textures: Vec<MjcfTexture>,
     pub(super) materials: Vec<MjcfMaterial>,
 }
 
@@ -28,6 +29,7 @@ pub(super) fn parse_asset<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Re
     let Assets {
         meshes,
         hfields,
+        textures,
         materials,
     } = &mut assets;
     if empty {
@@ -52,12 +54,16 @@ pub(super) fn parse_asset<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Re
                         hfields.push(parse_hfield_attrs(e)?);
                         skip_element(reader, b"hfield", child_empty)?;
                     }
-                    // A material, read as MuJoCo's reader reads it, its
-                    // layers with it (`super::view`).
+                    // A texture and a material, read as MuJoCo's reader reads
+                    // them, a material's layers with it (`super::view`).
+                    b"texture" => {
+                        textures.push(read_texture(e)?);
+                        skip_element(reader, b"texture", child_empty)?;
+                    }
                     b"material" => materials.push(read_material(reader, e, child_empty, false)?),
                     // How a model is drawn, which this crate does not draw:
                     // accepted with no effect (book L47).
-                    tag @ (b"texture" | b"skin") => {
+                    tag @ b"skin" => {
                         let tag = tag.to_vec();
                         skip_element(reader, &tag, child_empty)?;
                     }

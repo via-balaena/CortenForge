@@ -64,6 +64,8 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 
 /// Current MJB format version.
 ///
+/// 42 since Rigid-loading PR RL-12a3b's second commit: `MjcfModel` took
+/// `textures` (`MjcfTexture`, `MjcfTextureType`).
 /// 41 since Rigid-loading PR RL-12a3b: `MjcfModel` took `materials`
 /// (`MjcfMaterial`), and `MjcfDefault` `material`.
 /// 40 since Rigid-loading PR RL-12a3a's eighth commit: `MjcfItem` took
@@ -142,7 +144,7 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 /// one below mjMINVAL is refused (Rigid-loading PR RL-3b): a version-6 file
 /// holds 0.0 there for a flexcomp that did not write it. 6 since `MjcfFlex`
 /// took `vertex_bodies` (Rigid-loading L10).
-pub const MJB_VERSION: u32 = 41;
+pub const MJB_VERSION: u32 = 42;
 
 /// Header size in bytes (magic + version + flags).
 pub const MJB_HEADER_SIZE: usize = 12;

@@ -357,6 +357,7 @@ fn parse_section<R: BufRead>(
             let assets = parse_asset(reader, empty)?;
             model.meshes.extend(assets.meshes);
             model.hfields.extend(assets.hfields);
+            model.textures.extend(assets.textures);
             model.materials.extend(assets.materials);
         }
         b"worldbody" => {

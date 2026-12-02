@@ -8,7 +8,8 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     InertiaFromGeom, MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfModel,
-    MjcfOption, MjcfTendon, MjcfTendonType, SpatialPathElement, TfAuto,
+    MjcfOption, MjcfTendon, MjcfTendonType, MjcfTexture, MjcfTextureType, SpatialPathElement,
+    TfAuto,
 };
 
 /// Validation result containing the flattened body tree structure.
@@ -226,11 +227,12 @@ pub fn validate_resolved(model: &MjcfModel) -> Result<ValidationResult> {
     }
 
     // After the body and joint names: the assets each geom
-    // names (`IndexAssets`), then the pairs, then the bodies from the world
-    // down, a body's geoms, then its sites, then its children (each order
-    // measured on a document with two faults).
+    // names (`IndexAssets`), then the pairs, then the textures, then the
+    // bodies from the world down, a body's geoms, then its sites, then its
+    // children (each order measured on a document with two faults).
     check_geom_assets(model)?;
     check_pairs(model)?;
+    check_textures(model)?;
     check_sizes(model)?;
 
     // Collect site names from body tree for actuator validation.
@@ -436,6 +438,65 @@ fn check_geom_assets(model: &MjcfModel) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Each texture as MuJoCo 3.5.0's compiler checks it before it opens a file
+/// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`), in order, after the
+/// pairs and before any body, as MuJoCo compiles its textures
+/// (`user_model.cc:4929`): none where `discardvisual` deletes them first
+/// (`:4891-4896`). A texture's file is not opened (ledger L501).
+fn check_textures(model: &MjcfModel) -> Result<()> {
+    if model.compiler.discardvisual {
+        return Ok(());
+    }
+    for (i, texture) in model.textures.iter().enumerate() {
+        if let Some(reason) = texture_fault(texture) {
+            return Err(MjcfError::invalid_model(reason).at(Location::nth(
+                ElementKind::Texture,
+                Some(&texture.name),
+                i,
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// What MuJoCo refuses of `texture` before it opens a file: a builtin's
+/// width below 1 (a cube's or skybox's, whose height is six widths, at
+/// `i32::MAX / 6` or above), a 2d builtin's height below 1, and a builtin's
+/// size at or past `i64::MAX` over its channels (MuJoCo divides by a
+/// `nchannel` of 0, which reads as too large on arm64, measured: refused
+/// here wherever it is not positive); else, with no file, a 2d texture and a
+/// cube or skybox with no cube file. A builtin is not made, so one too large
+/// to allocate, which MuJoCo refuses, loads here (registry `D-TEXTURE`).
+fn texture_fault(texture: &MjcfTexture) -> Option<&'static str> {
+    let two_d = texture.texture_type == MjcfTextureType::TwoD;
+    if texture.builtin {
+        if texture.width < 1 || (!two_d && texture.width >= i32::MAX / 6) {
+            return Some("Invalid width of builtin texture");
+        }
+        if two_d && texture.height < 1 {
+            return Some("Invalid height of builtin texture");
+        }
+        let height = if two_d {
+            texture.height
+        } else {
+            6 * texture.width
+        };
+        let size = i64::from(texture.width) * i64::from(height);
+        let too_large = texture.nchannel <= 0 || size >= i64::MAX / i64::from(texture.nchannel);
+        return too_large.then_some("Builtin texture too large");
+    }
+    let named = |file: &Option<String>| file.as_deref().is_some_and(|f| !f.is_empty());
+    if named(&texture.file) {
+        None
+    } else if two_d {
+        Some("Cannot load 2D texture from separate files, texture")
+    } else if !texture.cubefiles.iter().any(named) {
+        Some("No cubefiles_ defined in cube or skybox texture")
+    } else {
+        None
+    }
 }
 
 /// Each `nuser_` size this crate keeps at least -1, in the order MuJoCo
