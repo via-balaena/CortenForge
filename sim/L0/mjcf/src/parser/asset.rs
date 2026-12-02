@@ -1,4 +1,4 @@
-//! `<asset>` mesh and hfield parsing.
+//! `<asset>` parsing: meshes, height fields and materials.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -7,21 +7,31 @@ use std::io::BufRead;
 use crate::error::{MjcfError, Result};
 use crate::keywords;
 
-use crate::types::{MjcfHfield, MjcfMesh};
+use crate::types::{MjcfHfield, MjcfMaterial, MjcfMesh};
 
 use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
 use super::mesh_builtin::{self, MeshBuiltin};
+use super::view::read_material;
+
+/// What an `<asset>` section holds that this crate keeps, each kind in order.
+#[derive(Default)]
+pub(super) struct Assets {
+    pub(super) meshes: Vec<MjcfMesh>,
+    pub(super) hfields: Vec<MjcfHfield>,
+    pub(super) materials: Vec<MjcfMaterial>,
+}
 
 /// Parse asset element (contains mesh, texture, material definitions;
 /// `empty`: it closed itself, so it has none).
-pub(super) fn parse_asset<R: BufRead>(
-    reader: &mut Reader<R>,
-    empty: bool,
-) -> Result<(Vec<MjcfMesh>, Vec<MjcfHfield>)> {
-    let mut meshes = Vec::new();
-    let mut hfields = Vec::new();
+pub(super) fn parse_asset<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Result<Assets> {
+    let mut assets = Assets::default();
+    let Assets {
+        meshes,
+        hfields,
+        materials,
+    } = &mut assets;
     if empty {
-        return Ok((meshes, hfields));
+        return Ok(assets);
     }
     let mut buf = Vec::new();
 
@@ -42,9 +52,12 @@ pub(super) fn parse_asset<R: BufRead>(
                         hfields.push(parse_hfield_attrs(e)?);
                         skip_element(reader, b"hfield", child_empty)?;
                     }
+                    // A material, read as MuJoCo's reader reads it, its
+                    // layers with it (`super::view`).
+                    b"material" => materials.push(read_material(reader, e, child_empty, false)?),
                     // How a model is drawn, which this crate does not draw:
                     // accepted with no effect (book L47).
-                    tag @ (b"texture" | b"material" | b"skin") => {
+                    tag @ (b"texture" | b"skin") => {
                         let tag = tag.to_vec();
                         skip_element(reader, &tag, child_empty)?;
                     }
@@ -65,7 +78,7 @@ pub(super) fn parse_asset<R: BufRead>(
         buf.clear();
     }
 
-    Ok((meshes, hfields))
+    Ok(assets)
 }
 
 /// Past a `<mesh>`'s end tag (nothing more when it closed itself), whether a

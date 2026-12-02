@@ -354,9 +354,10 @@ fn parse_section<R: BufRead>(
             model.defaults.extend(defaults);
         }
         b"asset" => {
-            let (meshes, hfields) = parse_asset(reader, empty)?;
-            model.meshes.extend(meshes);
-            model.hfields.extend(hfields);
+            let assets = parse_asset(reader, empty)?;
+            model.meshes.extend(assets.meshes);
+            model.hfields.extend(assets.hfields);
+            model.materials.extend(assets.materials);
         }
         b"worldbody" => {
             // MuJoCo 3.5.0's reader refuses any attribute of the world body

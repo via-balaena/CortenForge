@@ -50,6 +50,10 @@ pub fn apply_defaults(
         let at = Location::nth(ElementKind::Mesh, Some(&mesh.name), i);
         *mesh = resolver.apply_to_mesh(mesh).map_err(|e| e.at(at))?;
     }
+    for (i, material) in mjcf.materials.iter_mut().enumerate() {
+        let at = Location::nth(ElementKind::Material, Some(&material.name), i);
+        *material = resolver.apply_to_material(material).map_err(|e| e.at(at))?;
+    }
     let mut actuators = Vec::with_capacity(mjcf.actuators.len());
     for (i, actuator) in mjcf.actuators.iter().enumerate() {
         let at = Location::nth(ElementKind::Actuator, Some(&actuator.name), i);

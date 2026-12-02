@@ -745,6 +745,9 @@ pub struct MjcfDefault {
     /// Its `<light>`: one with no name, class, target or texture.
     #[cfg_attr(feature = "serde", serde(default))]
     pub light: Option<MjcfLight>,
+    /// Its `<material>`: one with no name or class ([`MjcfMaterial`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub material: Option<MjcfMaterial>,
 }
 
 /// Default joint parameters.
@@ -1859,6 +1862,63 @@ impl MjcfLight {
             target: self.target.clone(),
             texture: self.texture.clone(),
             dir: self.dir.or(inherited.dir),
+        }
+    }
+}
+
+/// The roles a material's textures fill, in MuJoCo 3.5.0's order
+/// (`mjtTextureRole`, `mjmodel.h`): `user`, which no document names, then
+/// `rgb`, a material's `texture`, and the roles a `<layer>` names
+/// (`texrole_map`, `xml_native_reader.cc:621-632`).
+pub const TEXTURE_ROLES: [&str; 10] = [
+    "user",
+    "rgb",
+    "occlusion",
+    "roughness",
+    "metallic",
+    "normal",
+    "opacity",
+    "emissive",
+    "rgba",
+    "orm",
+];
+
+/// A `<material>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `OneMaterial` reads it (`xml_native_reader.cc:1740-1785`), in
+/// `<asset>` and in a `<default>`. This crate draws nothing (book L47's
+/// accepted-with-no-effect kinds; registry `D-MATERIAL`): it keeps what
+/// MuJoCo's compiler checks of one, its name and the textures it names, and
+/// reads every other attribute to drop it. A class's material has no name or
+/// class.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfMaterial {
+    /// Its name; empty for none.
+    pub name: String,
+    /// Its `class`; `None` for the main class.
+    pub class: Option<String>,
+    /// The texture it names in each role, in MuJoCo's role order: its
+    /// `texture` the `rgb` role's, each `<layer>` its `role`'s (the last of
+    /// a role written); `None` where it writes none. An empty name names
+    /// none.
+    pub textures: [Option<String>; 10],
+}
+
+impl MjcfMaterial {
+    /// This material, or class's material, with the roles it does not write
+    /// taken from `inherited`, as MuJoCo makes a material from its class's
+    /// and then reads it (`mjs_addMaterial`, `OneMaterial`).
+    #[must_use]
+    pub fn over(&self, inherited: &Self) -> Self {
+        Self {
+            name: self.name.clone(),
+            class: self.class.clone(),
+            textures: std::array::from_fn(|role| {
+                self.textures[role]
+                    .clone()
+                    .or_else(|| inherited.textures[role].clone())
+            }),
         }
     }
 }
@@ -4879,6 +4939,9 @@ pub struct MjcfModel {
     pub meshes: Vec<MjcfMesh>,
     /// Height field assets.
     pub hfields: Vec<MjcfHfield>,
+    /// Its `<material>`s, in order.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub materials: Vec<MjcfMaterial>,
     /// Root worldbody containing the body tree.
     pub worldbody: MjcfBody,
     /// Actuators.
@@ -4998,6 +5061,7 @@ impl Default for MjcfModel {
             defaults: Vec::new(),
             meshes: Vec::new(),
             hfields: Vec::new(),
+            materials: Vec::new(),
             worldbody: MjcfBody::new("world"),
             actuators: Vec::new(),
             tendons: Vec::new(),

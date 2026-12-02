@@ -24,9 +24,10 @@ use crate::types::{
     MeshInertia, MjcfBody, MjcfCompiler, MjcfGeomType, MjcfHfield, MjcfMesh, MjcfModel,
 };
 
-/// Two meshes, or two height fields, of one written name, refused as MuJoCo
-/// 3.5.0's reader refuses the second as it reads it (`mjs_setName`,
-/// `user_api.cc:1734-1748`), before [`name_assets`] names the unnamed ones.
+/// Two meshes, two height fields or two materials of one written name,
+/// refused as MuJoCo 3.5.0's reader refuses the second as it reads it
+/// (`mjs_setName`, `user_api.cc:1734-1748`), before [`name_assets`] names the
+/// unnamed ones.
 /// It runs before the model's classes are applied, where this crate checked
 /// every mesh's and height field's name before Rigid-loading PR RL-9d.
 /// MuJoCo's reader takes `<default>` before `<asset>`
@@ -40,6 +41,10 @@ pub fn check_written_names(mjcf: &MjcfModel) -> Result<()> {
     repeated_name(
         ElementKind::Hfield,
         mjcf.hfields.iter().map(|h| h.name.as_str()),
+    )?;
+    repeated_name(
+        ElementKind::Material,
+        mjcf.materials.iter().map(|m| m.name.as_str()),
     )
 }
 
@@ -58,7 +63,9 @@ fn repeated_name<'a>(kind: ElementKind, names: impl Iterator<Item = &'a str>) ->
 /// past the last `/` or `\`, cut at the last `.` (`mjuu_strippath`,
 /// `mjuu_stripext`, `user_util.cc:768-829`), an empty one refused as
 /// MuJoCo refuses it ("empty name in mesh", "empty name in height field",
-/// `user_model.cc:2034-2041`), and two of one name refused as a repeated
+/// `user_model.cc:2034-2041`), then a material with no name, which has no
+/// file to be named from, refused as MuJoCo refuses it ("empty name in
+/// material", `:2052-2057`), and two of one name refused as a repeated
 /// name, as MuJoCo's `ProcessLists` refuses them before any pass drops an
 /// unused mesh (`user_model.cc:4888-4891`). It runs on the model before its
 /// classes are applied, where this crate named the assets before
@@ -87,6 +94,16 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
     for (i, hfield) in mjcf.hfields.iter_mut().enumerate() {
         hfield.name = named(&hfield.name, hfield.file.as_deref(), "height field")
             .map_err(|e| e.at(Location::nth(ElementKind::Hfield, None, i)))?;
+    }
+    // A material has no file to be named from (`user_model.cc:2052-2057`).
+    if let Some(i) = mjcf.materials.iter().position(|m| m.name.is_empty()) {
+        return Err(
+            MjcfError::invalid_model("empty name in material").at(Location::nth(
+                ElementKind::Material,
+                None,
+                i,
+            )),
+        );
     }
     repeated_name(
         ElementKind::Mesh,

@@ -11,6 +11,7 @@
     <joint damping="0.1" armature="0.01"/>
     <camera fovy="30" zaxis="0 1 1"/>
     <light dir="0 1 -1"/>
+    <material texture="grid"/>
     <default class="arm">
       <geom type="capsule" size="0.05 0.2" fitscale="0.9"/>
       <joint type="hinge" axis="0 1 0" range="-1 1"/>
@@ -21,6 +22,11 @@
   <asset>
     <mesh name="tet" content_type="model/stl" vertex="0 0 0  1 0 0  0 2 0  0 0 3" face="0 2 1  0 1 3  0 3 2  1 2 3" refpos="0 0 0.1"/>
     <hfield name="hf" size="1 1 0.1 0.05" nrow="2" ncol="2" elevation="0 0.5 1 0.25"/>
+    <material name="plain" class="arm" rgba="1 0 0 1"/>
+    <material name="layered">
+      <layer role="normal" texture="bumps"/>
+      <layer role="orm" texture="grid"/>
+    </material>
   </asset>
   <worldbody>
     <geom name="floor" type="plane" size="5 5 0.1"/>
