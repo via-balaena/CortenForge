@@ -1102,7 +1102,7 @@ Created `sim-mjcf` crate for MuJoCo XML format compatibility.
 | `<compiler>` | Full | All A1–A12 attributes: `angle`, `eulerseq`, `meshdir`/`texturedir`/`assetdir`, `autolimits`, `inertiafromgeom`, `boundmass`/`boundinertia`, `balanceinertia`, `settotalmass`, `strippath`, `discardvisual`, `fusestatic`, `coordinate`, `exactmeshinertia` |
 | `<include>` | Full | Pre-parse XML expansion with recursive nested includes, duplicate file detection, path resolution relative to main model file; works inside any MJCF section |
 | `<option>` | Full | All attributes, flags, solver params, collision options |
-| `<default>` | Full | `DefaultResolver` with Option<T> pattern — complete four-stage pipeline (types → parser → merge → apply) for geom, joint, site, tendon, sensor, mesh, pair, equality, camera and light. 91+ defaultable fields with `is_none()` guards; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`). Includes solver params (solref/solimp on geom/joint/tendon/pair), orientation (pos/quat/euler/axisangle/xyaxes/zaxis on geom/site), exotic attrs (fromto/mesh/hfield on geom), activation params (group/actlimited/actrange/actearly on actuator), and material scaffold (geom/site/tendon). |
+| `<default>` | Full | `DefaultResolver` with Option<T> pattern — complete four-stage pipeline (types → parser → merge → apply) for geom, joint, site, tendon, sensor, mesh, pair, equality, camera, light and material. 91+ defaultable fields with `is_none()` guards; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`). Includes solver params (solref/solimp on geom/joint/tendon/pair), orientation (pos/quat/euler/axisangle/xyaxes/zaxis on geom/site), exotic attrs (fromto/mesh/hfield on geom), activation params (group/actlimited/actrange/actearly on actuator), and material scaffold (geom/site/tendon). |
 | `<worldbody>` | Full | Body tree root |
 | `<body>` | Full | Hierarchical bodies with pos, quat, euler |
 | `<inertial>` | Full | mass, diaginertia, fullinertia |
@@ -1160,7 +1160,7 @@ data.step(&model).expect("should step");
 
 **Limitations:**
 - Composite bodies not supported
-- Textures and materials parsed but not loaded (meshes are loaded)
+- Textures, materials and skins read and checked, not made (a material's alpha reaches a rangefinder's ray); the files a texture or a skin names are not opened (meshes are loaded)
 
 **Files:** `sim-mjcf/src/lib.rs`, `parser.rs`, `types.rs`, `builder/`, `validation.rs`, `config.rs`, `include.rs`
 
@@ -1655,7 +1655,7 @@ Focus: Large standalone features, each potentially its own PR.
 | ~~Tendon coupling constraints~~ | §10 Equality | Low | ✅ **COMPLETED** | Pipeline `EqualityType::Tendon` + `extract_tendon_equality_jacobian()` in unified solver; two-tendon polynomial coupling + single-tendon lock (§37) |
 | ~~Flex edge constraints~~ | §10 Equality, §11 Deformables | Low | ✅ **COMPLETED** | Unified flex equality rows (`EqualityType::Flex`) in `assemble_unified_constraints()` (§6B) |
 | ~~SDF collision~~ | §4 Collision, §5 Geoms | High | ✅ **COMPLETED** | All 10 shape combinations implemented (see §5 notes) |
-| ~~Skinned meshes~~ | §11 Deformables | High | ✅ **COMPLETED** | Visual deformation for rendering |
+| Skinned meshes | §11 Deformables | High | **Partial** | Read and checked as MuJoCo 3.5.0 checks them (Rigid-loading PR RL-12a3b); not made or drawn, a skin's file not opened (ledger L501) |
 | ~~Multi-threading~~ | §12 Performance | Medium | ✅ **Active** | Island-parallel solving removed in Phase 3; `BatchSim::step_all()` now uses rayon `par_iter_mut` for cross-environment parallelism; see [future_work_3 #9](./todo/future_work_3.md) |
 | ~~MJB binary format~~ | §13 Model Format | Low | ✅ **COMPLETED** | Faster loading via bincode serialization |
 

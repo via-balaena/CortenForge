@@ -397,6 +397,10 @@ pub enum ElementKind {
     Mesh,
     /// `<hfield>`.
     Hfield,
+    /// `<texture>`.
+    Texture,
+    /// `<material>`.
+    Material,
     /// `<flex>` or `<flexcomp>`.
     Flex,
     /// `<skin>`.
@@ -433,6 +437,8 @@ impl fmt::Display for ElementKind {
             Self::Light => "light",
             Self::Mesh => "mesh",
             Self::Hfield => "hfield",
+            Self::Texture => "texture",
+            Self::Material => "material",
             Self::Flex => "flex",
             Self::Skin => "skin",
             Self::Pair => "pair",

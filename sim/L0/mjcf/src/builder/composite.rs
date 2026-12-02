@@ -19,7 +19,7 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     CompositeType, MjcfBody, MjcfCompiler, MjcfComposite, MjcfContactExclude, MjcfGeom,
-    MjcfGeomType, MjcfJoint, MjcfJointType, MjcfSite, Prefix,
+    MjcfGeomType, MjcfJoint, MjcfJointType, MjcfSite, MjcfSkin, MjcfSkinBone, Prefix,
 };
 
 /// Expand all composite elements in the body tree, and make each flexcomp
@@ -34,22 +34,26 @@ pub fn expand_composites(
     resolver: &DefaultResolver,
     compiler: &MjcfCompiler,
     base_path: Option<&Path>,
-) -> Result<(Vec<MjcfContactExclude>, Vec<MadeFlexcomp>)> {
+) -> Result<(Vec<MjcfContactExclude>, Vec<MadeFlexcomp>, Vec<MjcfSkin>)> {
     let mut made = Made {
         excludes: Vec::new(),
         flexcomps: Vec::new(),
+        skins: Vec::new(),
         resolver,
         compiler,
         base_path,
     };
     expand_composites_recursive(body, &mut made)?;
-    Ok((made.excludes, made.flexcomps))
+    Ok((made.excludes, made.flexcomps, made.skins))
 }
 
 /// What the walk makes, and what it makes flexcomps with.
 struct Made<'a> {
     excludes: Vec<MjcfContactExclude>,
     flexcomps: Vec<MadeFlexcomp>,
+    /// The skin each cable of boxes makes, in the walk's order
+    /// ([`MjcfSkin::from_cable`]).
+    skins: Vec<MjcfSkin>,
     resolver: &'a DefaultResolver,
     compiler: &'a MjcfCompiler,
     base_path: Option<&'a Path>,
@@ -127,11 +131,54 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                     placed.push(Element::Body(made));
                 }
                 made.excludes.extend(excl);
+                // MuJoCo makes a skin for a cable of boxes, whether or not it
+                // writes a `<skin>` (`mjCComposite::MakeCable`,
+                // `user_composite.cc:299-309`; measured: nskin 1).
+                if composite
+                    .geom
+                    .as_ref()
+                    .is_some_and(|g| g.geom_type == MjcfGeomType::Box)
+                {
+                    made.skins.push(MjcfSkin {
+                        name: format!("{}Skin", composite.prefix),
+                        material: composite.skin_material.clone(),
+                        bones: cable_bones(&composite),
+                        from_cable: true,
+                        ..MjcfSkin::default()
+                    });
+                }
             }
             other => placed.push(other),
         }
     }
     Ok(placed)
+}
+
+/// The bodies the bones of the skin a cable of boxes name, one a point, as
+/// `mjCComposite::MakeCableBones` names them (`user_composite.cc:572-585`;
+/// MuJoCo makes two bones a point, of one body, for the skin's two rows):
+/// the first point's `B_first`, from the second-last point on `B_last`, and
+/// between them `B_<point>`, each after the prefix. A cable of one body makes
+/// no `B_last`, so MuJoCo refuses its skin (fix-diff review FA-5). Only the
+/// bodies are kept; MuJoCo makes the poses, vertices and weights.
+fn cable_bones(composite: &MjcfComposite) -> Vec<MjcfSkinBone> {
+    let points = generate_vertices(composite).len();
+    let prefix = &composite.prefix;
+    (0..points)
+        .map(|ix| MjcfSkinBone {
+            body: if ix == 0 {
+                format!("{prefix}B_first")
+            } else if ix + 2 >= points {
+                format!("{prefix}B_last")
+            } else {
+                format!("{prefix}B_{ix}")
+            },
+            bindpos: Vector3::zeros(),
+            bindquat: nalgebra::Vector4::new(1.0, 0.0, 0.0, 0.0),
+            vertid: Vec::new(),
+            vertweight: Vec::new(),
+        })
+        .collect()
 }
 
 /// One composite's bodies and contact excludes: a cable's, or MuJoCo's
@@ -681,6 +728,7 @@ mod tests {
                 priority: None,
             }),
             site: None,
+            skin_material: None,
         }
     }
 
@@ -789,6 +837,7 @@ mod tests {
             joint: None,
             geom: None,
             site: None,
+            skin_material: None,
         });
         let resolver = DefaultResolver::from_model(&crate::types::MjcfModel::default()).unwrap();
         let result = expand_composites(&mut body, &resolver, &MjcfCompiler::default(), None);

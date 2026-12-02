@@ -34,6 +34,7 @@ pub mod orientation;
 mod resolve;
 mod select;
 pub mod sensor;
+mod skin;
 mod sleep;
 pub mod tendon;
 mod view;
@@ -84,10 +85,10 @@ fn written_over<const N: usize>(written: Option<Prefix<N>>, base: [f64; N]) -> [
     written.map_or(base, |written| written.over(base))
 }
 
-/// The fault named of a height field's (`hfield`) and `later`, met building
-/// an element MuJoCo 3.5.0 compiles after the height fields: the tree's
-/// (`tree`: its user data's, else its checks'), else the height field's,
-/// which MuJoCo meets first; without a height field's fault, `later`, where
+/// The fault named of a skin's or height field's (`hfield`) and `later`, met
+/// building an element MuJoCo 3.5.0 compiles after the height fields: the
+/// tree's (`tree`: its user data's, else its checks'), else the skin's or
+/// height field's, which MuJoCo meets first; without one, `later`, where
 /// MuJoCo can name the tree's. MuJoCo meets the tree's user data and checks
 /// body by body, so of those two this crate can name another too (ledger
 /// L353).
@@ -369,6 +370,26 @@ fn model_from_mjcf_unwrapped(
         builder.process_hfield(hfield)?;
     }
 
+    // The materials the model keeps, none where `discardvisual` deletes them
+    // (`user_model.cc:4891-4896`), each with its colour (MuJoCo's default
+    // `1 1 1 1`), and the mesh's each geom of a mesh naming none takes.
+    if !mjcf.compiler.discardvisual {
+        for (id, material) in mjcf.materials.iter().enumerate() {
+            builder.material_ids.insert(material.name.clone(), id);
+            builder.mat_rgba.push(material.rgba.unwrap_or([1.0; 4]));
+        }
+    }
+    builder.mesh_materials = mjcf
+        .meshes
+        .iter()
+        .filter_map(|m| {
+            Some((
+                m.name.clone(),
+                m.material.clone().filter(|n| !n.is_empty())?,
+            ))
+        })
+        .collect();
+
     // Process worldbody's own geoms and sites (attached to body 0)
     // These must be processed BEFORE child bodies so geom indices are correct
     builder.process_worldbody_geoms_and_sites(&mjcf.worldbody)?;
@@ -389,10 +410,12 @@ fn model_from_mjcf_unwrapped(
     // data, cameras and lights in its turn (ledger L353).
     let tree_user = builder.finalize_tree_user_data(&mjcf);
     builder.apply_mass_pipeline(1);
+    let textures: HashSet<&str> = mjcf.textures.iter().map(|t| t.name.as_str()).collect();
     let tree_fault = builder.check_bodies(0).err().or_else(|| {
         view::camera_light_fault(
             &mjcf.worldbody,
             &builder.body_name_to_id,
+            &textures,
             &mjcf.compiler,
             mjcf.nuser_cam,
         )
@@ -405,13 +428,27 @@ fn model_from_mjcf_unwrapped(
     // The bodies made after the tree (a flexcomp's vertex bodies) from here.
     let tree_end = builder.body_parent.len();
 
-    // Each height field compiled now and its fault held: MuJoCo 3.5.0
-    // compiles the height fields (`user_model.cc:4950`) before the excludes,
-    // equalities, tendons, actuators and sensors (`:4954-4958`), so a fault
-    // met building one of those below gives way to the height field's
-    // ([`named_first`]); the height field's alone is returned in the late
-    // block.
+    // Each skin checked and each height field compiled now, the first fault
+    // held: MuJoCo 3.5.0 compiles the skins, then the height fields
+    // (`user_model.cc:4949-4950`), before the excludes, equalities, tendons,
+    // actuators and sensors (`:4954-4958`), so a fault met building one of
+    // those below gives way to the skin's or the height field's
+    // ([`named_first`]); theirs alone is returned in the late block.
+    let materials: HashSet<&str> = mjcf.materials.iter().map(|m| m.name.as_str()).collect();
+    let skin_fault = skin::check_skins(
+        &mjcf.skins,
+        &mjcf.compiler,
+        // An empty name names an unnamed body, as MuJoCo's name map holds
+        // one (`user_model.cc:4436`; review RA-3).
+        |name| {
+            builder.body_name_to_id.contains_key(name)
+                || (name.is_empty() && builder.body_name.iter().any(Option::is_none))
+        },
+        |name| materials.contains(name),
+    )
+    .err();
     let hfield_fault = builder.compile_hfields(&mjcf.hfields, base_path).err();
+    let hfield_fault = skin_fault.or(hfield_fault);
 
     // Process tendons (must be before actuators, since actuators may reference tendons)
     if let Err(e) = builder.process_tendons(&mjcf.tendons) {
@@ -453,8 +490,14 @@ fn model_from_mjcf_unwrapped(
     }
 
     // Process flex deformable bodies (before the mass pipeline, so that a
-    // flexcomp's vertex bodies are bounded as every body is)
-    builder.process_flex_bodies(&mjcf.flex)?;
+    // flexcomp's vertex bodies are bounded as every body is), each
+    // material looked up among the document's
+    builder.material_names = mjcf.materials.iter().map(|m| m.name.clone()).collect();
+    // A flex's fault gives way to the tree's, which MuJoCo meets compiling
+    // the bodies before the flexes (`user_model.cc:4933-4948`; review RA-5).
+    if let Err(e) = builder.process_flex_bodies(&mjcf.flex) {
+        return Err(tree_user.err().or(tree_fault).unwrap_or(e));
+    }
     builder.process_flexcomp_equalities(&mjcf.flex);
 
     // Each body made after the tree: its boundmass and boundinertia, then a
@@ -475,11 +518,13 @@ fn model_from_mjcf_unwrapped(
     // check above, so that a document refused before they existed is refused
     // for the same fault (MuJoCo orders some of them before checks above).
     // Among themselves in MuJoCo's order: each body's inertia, geoms and
-    // joints, a bending flex's thickness, the height fields' fault (compiled
-    // after fusestatic, above; `user_model.cc:4948-4950` compiles the flexes
-    // before the height fields), the equalities (each in turn: a flex
+    // joints, a bending flex's thickness, a skin's or the height fields'
+    // fault (checked after fusestatic, above; `user_model.cc:4948-4950`
+    // compiles the flexes, then the skins, then the height fields), the
+    // equalities (each in turn: a flex
     // equality's flex, a joint equality's joints since RL-10d), the tendons,
-    // the actuators, the sensors,
+    // the actuators, the sensors, the sites' and tendons' materials and the
+    // materials' textures (`IndexAssets` once every element is compiled),
     // a moving body's mass and inertia, then the free joint below the world's
     // children, as MuJoCo's `CopyTree` refuses it. An automatic range that
     // does not increase is refused after the keyframes (`D-AUTO-RANGE`).
@@ -495,6 +540,7 @@ fn model_from_mjcf_unwrapped(
     builder.check_tendons()?;
     builder.check_actuators()?;
     builder.check_sensors()?;
+    crate::validation::check_late_asset_references(&mjcf)?;
     builder.check_moving_body_mass()?;
     builder.check_free_joints_on_top_level()?;
     let automatic = builder.automatic_range_fault();
@@ -704,9 +750,12 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     // Before discardvisual/fusestatic, which need to see the expanded bodies.
     // Each body-level flexcomp is made in the same walk, as MuJoCo's reader
     // makes it, and put in its place once the frames are composed.
-    let (composite_excludes, made_flexcomps) =
+    let (composite_excludes, made_flexcomps, cable_skins) =
         composite::expand_composites(&mut mjcf.worldbody, &resolver, &mjcf.compiler, base_path)?;
     mjcf.contact.excludes.extend(composite_excludes);
+    // The skins the cables of boxes make, after the written ones, as MuJoCo
+    // adds them reading `<worldbody>`, which it reads last.
+    mjcf.skins.extend(cable_skins);
 
     // Expand <frame> elements: compose transforms into children (a geom keeps its frame, which
     // `process_geom` composes last), lift onto parent bodies.
@@ -926,6 +975,15 @@ pub struct ModelBuilder {
     pub(crate) geom_group: Vec<i32>,
     /// RGBA color per geom [r, g, b, a].
     pub(crate) geom_rgba: Vec<[f64; 4]>,
+    /// The material each geom takes ([`Model::geom_matid`]).
+    pub(crate) geom_matid: Vec<Option<usize>>,
+    /// Each material's colour ([`Model::mat_rgba`]).
+    pub(crate) mat_rgba: Vec<[f64; 4]>,
+    /// The index of each material the model keeps, by name: none where
+    /// `discardvisual` deletes them.
+    pub(crate) material_ids: HashMap<String, usize>,
+    /// The material each mesh names, which a geom of it naming none takes.
+    pub(crate) mesh_materials: HashMap<String, String>,
     /// Fluid interaction data per geom: 12 elements matching MuJoCo's `geom_fluid`.
     /// See §40 spec for layout: [interaction_coef, C_blunt, C_slender, C_ang, C_K, C_M,
     /// `virtual_mass[3]`, `virtual_inertia[3]`].
@@ -1073,6 +1131,8 @@ pub struct ModelBuilder {
     /// The model's cameras' names, which a frame sensor's `objname` or
     /// `refname` names where its type is `camera`.
     pub(crate) camera_names: HashSet<String>,
+    /// The model's materials' names, which a flex's `material` names.
+    pub(crate) material_names: HashSet<String>,
     /// The first frame sensor of a camera, or in a camera's frame, which
     /// MuJoCo makes and this crate refuses after the keyframes
     /// (`D-FRAME-SENSOR-CAMERA`).

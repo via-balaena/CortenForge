@@ -215,10 +215,10 @@ pub use types::{
     MjcfDefault, MjcfDistance, MjcfEquality, MjcfEqualityDefaults, MjcfFlag, MjcfFlexcomp,
     MjcfFlexcompPins, MjcfFrame, MjcfGeom, MjcfGeomDefaults, MjcfGeomType, MjcfInertial,
     MjcfIntegrator, MjcfItem, MjcfJacobianType, MjcfJoint, MjcfJointDefaults, MjcfJointEquality,
-    MjcfJointType, MjcfLight, MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfOption,
+    MjcfJointType, MjcfLight, MjcfMaterial, MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfOption,
     MjcfSensorDefaults, MjcfSite, MjcfSiteDefaults, MjcfSolverType, MjcfStatistic, MjcfTendon,
-    MjcfTendonDefaults, MjcfTendonType, MjcfTuple, MjcfTupleElement, MjcfWeld, Prefix,
-    SpatialPathElement, TfAuto,
+    MjcfTendonDefaults, MjcfTendonType, MjcfTexture, MjcfTextureType, MjcfTuple, MjcfTupleElement,
+    MjcfWeld, Prefix, SpatialPathElement, TfAuto,
 };
 pub use validation::{ValidationResult, validate};
 

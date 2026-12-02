@@ -465,6 +465,10 @@ impl Model {
         self.geom_shape.push(None);
         self.geom_group.push(0);
         self.geom_rgba.push([0.5, 0.5, 0.5, 0.3]);
+        // No material; a model with none keeps `geom_matid` empty.
+        if !self.geom_matid.is_empty() {
+            self.geom_matid.push(None);
+        }
         self.geom_user.push(vec![]);
         self.geom_plugin.push(None);
 
@@ -557,6 +561,20 @@ mod tests {
         declared.sort_unstable();
         checked.sort_unstable();
         assert_eq!(checked, declared);
+    }
+
+    /// A ground plane added to a model whose geoms take materials takes none,
+    /// `geom_matid` keeping one per geom; a model with none keeps it empty.
+    #[test]
+    fn a_ground_plane_keeps_the_materials_aligned() {
+        let mut model = Model::n_link_pendulum(1, 1.0, 0.1);
+        model.add_ground_plane();
+        assert!(model.geom_matid.is_empty(), "no material, none kept");
+        model.geom_matid = vec![Some(0)];
+        model.mat_rgba = vec![[1.0; 4]];
+        model.add_ground_plane();
+        assert_eq!(model.geom_matid, vec![Some(0), None]);
+        assert_eq!(model.geom_matid.len(), model.ngeom);
     }
 
     /// The factories fill what they do not set with MuJoCo's defaults: no

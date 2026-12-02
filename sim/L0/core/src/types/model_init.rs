@@ -265,6 +265,8 @@ impl Model {
             geom_shape: vec![],
             geom_group: vec![],
             geom_rgba: vec![],
+            geom_matid: vec![],
+            mat_rgba: vec![],
             geom_fluid: vec![],
 
             // Flex bodies (empty)

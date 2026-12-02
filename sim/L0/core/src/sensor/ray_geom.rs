@@ -16,9 +16,8 @@ use crate::types::{Data, GeomType, Model};
 /// MuJoCo's `mj_ray` (`engine_ray.c:1308-1351`) as a site's rangefinder casts
 /// it (`engine_sensor.c:478-479`: no group filter, static geoms included):
 /// from `pnt` along `vec`, the distance in lengths of `vec` to the nearest
-/// geom that `bodyexclude` does not hold and whose alpha is not 0
-/// (`ray_eliminate`, `:68-99`; sim-mjcf keeps no materials, so a material's
-/// alpha is not read), or −1. A primitive's distance is [`ray_geom`]'s, a
+/// geom that `bodyexclude` does not hold and whose alpha is not 0, its
+/// material's where it has one (`ray_eliminate`, `:68-99`), or −1. A primitive's distance is [`ray_geom`]'s, a
 /// height field's `mj_rayHfield`'s and a mesh's `mj_rayMesh`'s
 /// (`ray_mesh::mj_ray_hfield`, `ray_mesh::mj_ray_mesh`). A signed distance
 /// field loaded from MJCF casts `mj_raySdf` ([`mj_ray_sdf`]); one with a shape
@@ -35,7 +34,11 @@ pub fn mj_ray(
 ) -> f64 {
     let mut dist = -1.0;
     for g in 0..model.ngeom {
-        if model.geom_body[g] == bodyexclude || model.geom_rgba[g][3] == 0.0 {
+        let alpha = match model.geom_matid.get(g).copied().flatten() {
+            Some(material) => model.mat_rgba[material][3],
+            None => model.geom_rgba[g][3],
+        };
+        if model.geom_body[g] == bodyexclude || alpha == 0.0 {
             continue;
         }
         let newdist = match model.geom_type[g] {

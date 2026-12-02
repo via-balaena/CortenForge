@@ -44,15 +44,15 @@ use crate::actuator_spec::{ActuatorSpec, Writer};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
     MjcfActuator, MjcfCamera, MjcfContactPair, MjcfDefault, MjcfEqualityDefaults, MjcfGeom,
-    MjcfGeomDefaults, MjcfJoint, MjcfJointDefaults, MjcfLight, MjcfMesh, MjcfMeshDefaults,
-    MjcfModel, MjcfPairDefaults, MjcfSensor, MjcfSensorDefaults, MjcfSite, MjcfSiteDefaults,
-    MjcfTendon, MjcfTendonDefaults, Prefix,
+    MjcfGeomDefaults, MjcfJoint, MjcfJointDefaults, MjcfLight, MjcfMaterial, MjcfMesh,
+    MjcfMeshDefaults, MjcfModel, MjcfPairDefaults, MjcfSensor, MjcfSensorDefaults, MjcfSite,
+    MjcfSiteDefaults, MjcfTendon, MjcfTendonDefaults, Prefix,
 };
 
 /// The name `class` and `childclass` may give the main class, which a
 /// top-level `<default>` may also be written with (`mjs_findDefault`; the
 /// main class is stored under `""`).
-const MAIN: &str = "main";
+pub const MAIN: &str = "main";
 
 /// Resolves and applies default classes to MJCF elements.
 ///
@@ -428,6 +428,20 @@ impl DefaultResolver {
         })
     }
 
+    /// A material with its class's material under it
+    /// ([`MjcfMaterial::over`]): its class's, else the main class's (MuJoCo's
+    /// `mjXReader::Asset` gives a material its `class`).
+    ///
+    /// # Errors
+    ///
+    /// [`MjcfError::UnknownClass`] for a class no `<default>` makes.
+    pub fn apply_to_material(&self, material: &MjcfMaterial) -> Result<MjcfMaterial> {
+        Ok(match &self.class(material.class.as_deref())?.material {
+            Some(class) => material.over(class),
+            None => material.clone(),
+        })
+    }
+
     /// Apply defaults to a site, returning a new site with defaults applied.
     ///
     /// # Errors
@@ -651,6 +665,10 @@ impl DefaultResolver {
                 (p, c) => c.clone().or_else(|| p.clone()),
             },
             light: match (&parent.light, &child.light) {
+                (Some(p), Some(c)) => Some(c.over(p)),
+                (p, c) => c.clone().or_else(|| p.clone()),
+            },
+            material: match (&parent.material, &child.material) {
                 (Some(p), Some(c)) => Some(c.over(p)),
                 (p, c) => c.clone().or_else(|| p.clone()),
             },

@@ -8,7 +8,8 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     InertiaFromGeom, MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfModel,
-    MjcfOption, MjcfTendon, MjcfTendonType, SpatialPathElement, TfAuto,
+    MjcfOption, MjcfTendon, MjcfTendonType, MjcfTexture, MjcfTextureType, SpatialPathElement,
+    TfAuto,
 };
 
 /// Validation result containing the flattened body tree structure.
@@ -226,11 +227,12 @@ pub fn validate_resolved(model: &MjcfModel) -> Result<ValidationResult> {
     }
 
     // After the body and joint names: the assets each geom
-    // names (`IndexAssets`), then the pairs, then the bodies from the world
-    // down, a body's geoms, then its sites, then its children (each order
-    // measured on a document with two faults).
-    check_geom_assets(model)?;
+    // names (`IndexAssets`), then the pairs, then the textures, then the
+    // bodies from the world down, a body's geoms, then its sites, then its
+    // children (each order measured on a document with two faults).
+    check_indexed_assets(model)?;
     check_pairs(model)?;
+    check_textures(model)?;
     check_sizes(model)?;
 
     // Collect site names from body tree for actuator validation.
@@ -416,18 +418,42 @@ fn body_name(body: &MjcfBody, body_id: usize) -> Option<&str> {
     }
 }
 
-/// Every asset a geom names exists, a mesh whatever the geom's type and a
-/// height field, as MuJoCo 3.5.0's `IndexAssets` checks them before it
-/// compiles a body (an empty name names none).
-fn check_geom_assets(model: &MjcfModel) -> Result<()> {
-    let meshes: HashSet<&str> = model.meshes.iter().map(|m| m.name.as_str()).collect();
+/// Every asset a geom names exists, then every skin's material, as MuJoCo
+/// 3.5.0's `IndexAssets` checks them before it compiles a body
+/// (`user_model.cc:1883-1938`, called at `:4899`; an empty name names none).
+/// A geom's: its mesh whatever its type, then its material, its mesh's where
+/// it names none (`mjCGeom::get_material`), then its height field. Where
+/// `discardvisual` deletes the materials first (`:4891-4896`), a geom's own
+/// material is no longer named and a skin's is looked up as the skin is
+/// compiled (`skin::check_skins`); a name the document defines, which MuJoCo
+/// then refuses ("object not found"), is taken (registry
+/// `D-DISCARDVISUAL-REFERENCE`). Then, unless `discardvisual`, the values
+/// the sites, tendons and materials took from their classes
+/// ([`check_class_assets`]).
+fn check_indexed_assets(model: &MjcfModel) -> Result<()> {
+    let meshes: HashMap<&str, Option<&str>> = model
+        .meshes
+        .iter()
+        .map(|m| (m.name.as_str(), m.material.as_deref()))
+        .collect();
     let hfields: HashSet<&str> = model.hfields.iter().map(|h| h.name.as_str()).collect();
+    let materials: HashSet<&str> = model.materials.iter().map(|m| m.name.as_str()).collect();
+    let discard = model.compiler.discardvisual;
     let named = |n: Option<&str>| n.filter(|n| !n.is_empty()).map(str::to_string);
     for (body_id, first_geom, body) in bodies_in_order(&model.worldbody) {
         for (k, geom) in body.geoms.iter().enumerate() {
             let at = || geom_at(geom, first_geom + k, body, body_id);
-            if let Some(m) = named(geom.mesh.as_deref()).filter(|m| !meshes.contains(m.as_str())) {
+            let mesh = named(geom.mesh.as_deref());
+            if let Some(m) = mesh.as_ref().filter(|m| !meshes.contains_key(m.as_str())) {
                 return Err(MjcfError::undefined(ElementKind::Mesh, m).at(at()));
+            }
+            let own = named(geom.material.as_deref()).filter(|_| !discard);
+            let material = own.or_else(|| {
+                mesh.as_ref()
+                    .and_then(|m| named(meshes.get(m.as_str()).copied().flatten()))
+            });
+            if let Some(m) = material.filter(|m| !materials.contains(m.as_str())) {
+                return Err(MjcfError::undefined(ElementKind::Material, m).at(at()));
             }
             if let Some(h) = named(geom.hfield.as_deref()).filter(|h| !hfields.contains(h.as_str()))
             {
@@ -435,7 +461,218 @@ fn check_geom_assets(model: &MjcfModel) -> Result<()> {
             }
         }
     }
+    if !discard {
+        for (i, skin) in model.skins.iter().enumerate() {
+            if let Some(m) =
+                named(skin.material.as_deref()).filter(|m| !materials.contains(m.as_str()))
+            {
+                let name = Some(skin.name.as_str()).filter(|n| !n.is_empty());
+                return Err(
+                    MjcfError::undefined(ElementKind::Material, m).at(Location::nth(
+                        ElementKind::Skin,
+                        name,
+                        i,
+                    )),
+                );
+            }
+        }
+        check_class_assets(model, &materials)?;
+    }
     Ok(())
+}
+
+/// Each site's, then each tendon's, then each material's CLASS value: the
+/// material its class's site and tendon name, and the textures its class's
+/// material names, role by role. MuJoCo makes each of these elements from its
+/// class's (the `mjCSite`, `mjCTendon` and `mjCMaterial` constructors,
+/// `user_objects.cc:3853-3861`, `:6076-6089`, `:5467-5478`) and its look-up
+/// before the bodies reads what it took, before the element's own value is
+/// read (`user_model.cc:1941-1985`): a class's name no material or texture
+/// has is refused there, even where the element writes another (review
+/// round 1's RA-1). A site a composite makes, which names no class here
+/// (`resolve` names every written site's), MuJoCo makes from the composite's
+/// own `<site>` (`mjs_addSite(body, &def[0].spec)`, `user_composite.cc:437`),
+/// so its own material is the one read (fix-diff review FW-1). The element's
+/// own value is looked up again once every element is compiled
+/// ([`check_late_asset_references`]).
+fn check_class_assets(model: &MjcfModel, materials: &HashSet<&str>) -> Result<()> {
+    let resolver = crate::defaults::DefaultResolver::from_model(model)?;
+    let unknown = |name: Option<&str>| {
+        name.filter(|n| !n.is_empty() && !materials.contains(n))
+            .map(str::to_owned)
+    };
+    let mut site_id = 0;
+    for (body_id, _, body) in bodies_in_order(&model.worldbody) {
+        for site in &body.sites {
+            let material = match site.class.as_deref() {
+                Some(class) => resolver
+                    .class(Some(class))?
+                    .site
+                    .as_ref()
+                    .and_then(|s| s.material.as_deref()),
+                None => site.material.as_deref(),
+            };
+            if let Some(m) = unknown(material) {
+                let name = Some(site.name.as_str()).filter(|n| !n.is_empty());
+                let at = Location::nth(ElementKind::Site, name, site_id).within_nth(
+                    ElementKind::Body,
+                    body_name(body, body_id),
+                    body_id,
+                );
+                return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+            }
+            site_id += 1;
+        }
+    }
+    for (i, tendon) in model.tendons.iter().enumerate() {
+        let class = resolver.class(tendon.class.as_deref())?;
+        if let Some(m) = unknown(class.tendon.as_ref().and_then(|t| t.material.as_deref())) {
+            let name = Some(tendon.name.as_str()).filter(|n| !n.is_empty());
+            let at = Location::nth(ElementKind::Tendon, name, i);
+            return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+        }
+    }
+    let textures: HashSet<&str> = model.textures.iter().map(|t| t.name.as_str()).collect();
+    for (i, material) in model.materials.iter().enumerate() {
+        let class = resolver.class(material.class.as_deref())?;
+        let missing = class.material.as_ref().and_then(|m| {
+            m.textures
+                .iter()
+                .flatten()
+                .find(|t| !t.is_empty() && !textures.contains(t.as_str()))
+        });
+        if let Some(t) = missing {
+            let at = Location::nth(ElementKind::Material, Some(material.name.as_str()), i);
+            return Err(MjcfError::undefined(ElementKind::Texture, t.clone()).at(at));
+        }
+    }
+    Ok(())
+}
+
+/// Every site's material, then every tendon's, then each material's
+/// textures, role by role, as MuJoCo 3.5.0's `IndexAssets` checks them once
+/// every element is compiled, the sensors included (`user_model.cc:4976`):
+/// the element's own value, which MuJoCo reads as it compiles it; the look-up
+/// before the bodies read its class's, or a composite's site's own
+/// ([`check_class_assets`]). Where `discardvisual`
+/// deleted the materials and the textures, a site's or a tendon's material
+/// is still looked up and a material's textures are not; a name the document
+/// defines is taken (registry `D-DISCARDVISUAL-REFERENCE`). An empty name
+/// names none.
+///
+/// # Errors
+///
+/// [`MjcfError::UndefinedReference`] for the first name no material or
+/// texture has.
+pub fn check_late_asset_references(model: &MjcfModel) -> Result<()> {
+    let materials: HashSet<&str> = model.materials.iter().map(|m| m.name.as_str()).collect();
+    let unknown = |name: Option<&str>| {
+        name.filter(|n| !n.is_empty() && !materials.contains(n))
+            .map(str::to_owned)
+    };
+    let mut site_id = 0;
+    for (body_id, _, body) in bodies_in_order(&model.worldbody) {
+        for site in &body.sites {
+            if let Some(m) = unknown(site.material.as_deref()) {
+                let at = Location::nth(
+                    ElementKind::Site,
+                    Some(site.name.as_str()).filter(|n| !n.is_empty()),
+                    site_id,
+                )
+                .within_nth(ElementKind::Body, body_name(body, body_id), body_id);
+                return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+            }
+            site_id += 1;
+        }
+    }
+    for (i, tendon) in model.tendons.iter().enumerate() {
+        if let Some(m) = unknown(tendon.material.as_deref()) {
+            let at = Location::nth(
+                ElementKind::Tendon,
+                Some(tendon.name.as_str()).filter(|n| !n.is_empty()),
+                i,
+            );
+            return Err(MjcfError::undefined(ElementKind::Material, m).at(at));
+        }
+    }
+    if model.compiler.discardvisual {
+        return Ok(());
+    }
+    let textures: HashSet<&str> = model.textures.iter().map(|t| t.name.as_str()).collect();
+    for (i, material) in model.materials.iter().enumerate() {
+        let missing = material
+            .textures
+            .iter()
+            .flatten()
+            .find(|t| !t.is_empty() && !textures.contains(t.as_str()));
+        if let Some(t) = missing {
+            let at = Location::nth(ElementKind::Material, Some(material.name.as_str()), i);
+            return Err(MjcfError::undefined(ElementKind::Texture, t.clone()).at(at));
+        }
+    }
+    Ok(())
+}
+
+/// Each texture as MuJoCo 3.5.0's compiler checks it before it opens a file
+/// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`), in order, after the
+/// pairs and before any body, as MuJoCo compiles its textures
+/// (`user_model.cc:4929`): none where `discardvisual` deletes them first
+/// (`:4891-4896`). A texture's file is not opened (ledger L501). MuJoCo
+/// compiles the meshes in the same step and names a mesh's fault before a
+/// texture's (`:4692-4697`); this crate builds the meshes later, so of the
+/// two it names the texture's (ledger L353).
+fn check_textures(model: &MjcfModel) -> Result<()> {
+    if model.compiler.discardvisual {
+        return Ok(());
+    }
+    for (i, texture) in model.textures.iter().enumerate() {
+        if let Some(reason) = texture_fault(texture) {
+            return Err(MjcfError::invalid_model(reason).at(Location::nth(
+                ElementKind::Texture,
+                Some(&texture.name),
+                i,
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// What MuJoCo refuses of `texture` before it opens a file: a builtin's
+/// width below 1 (a cube's or skybox's, whose height is six widths, at
+/// `i32::MAX / 6` or above), a 2d builtin's height below 1, and a builtin's
+/// size at or past `i64::MAX` over its channels (MuJoCo divides by a
+/// `nchannel` of 0, which reads as too large on arm64, measured: refused
+/// here wherever it is not positive); else, with no file, a 2d texture and a
+/// cube or skybox with no cube file. A builtin is not made, so one too large
+/// to allocate, which MuJoCo refuses, loads here (registry `D-TEXTURE`).
+fn texture_fault(texture: &MjcfTexture) -> Option<&'static str> {
+    let two_d = texture.texture_type == MjcfTextureType::TwoD;
+    if texture.builtin {
+        if texture.width < 1 || (!two_d && texture.width >= i32::MAX / 6) {
+            return Some("Invalid width of builtin texture");
+        }
+        if two_d && texture.height < 1 {
+            return Some("Invalid height of builtin texture");
+        }
+        let height = if two_d {
+            texture.height
+        } else {
+            6 * texture.width
+        };
+        let size = i64::from(texture.width) * i64::from(height);
+        let too_large = texture.nchannel <= 0 || size >= i64::MAX / i64::from(texture.nchannel);
+        return too_large.then_some("Builtin texture too large");
+    }
+    let named = |file: &Option<String>| file.as_deref().is_some_and(|f| !f.is_empty());
+    if named(&texture.file) {
+        None
+    } else if two_d {
+        Some("Cannot load 2D texture from separate files, texture")
+    } else if !texture.cubefiles.iter().any(named) {
+        Some("No cubefiles_ defined in cube or skybox texture")
+    } else {
+        None
+    }
 }
 
 /// Each `nuser_` size this crate keeps at least -1, in the order MuJoCo
@@ -538,7 +775,7 @@ fn check_geom_meshes(model: &MjcfModel) -> Result<()> {
 /// A mesh or SDF geom's mesh as MuJoCo 3.5.0 checks it: the geom names one
 /// (`mjCGeom::Compile`, `user_objects.cc:3656-3659`; an empty name names
 /// none). A named mesh the model lacks was refused before
-/// ([`check_geom_assets`]).
+/// ([`check_indexed_assets`]).
 fn check_geom_mesh(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
     let needs_one = matches!(geom.geom_type, Some(MjcfGeomType::Mesh | MjcfGeomType::Sdf));
     let names_one = geom.mesh.as_deref().is_some_and(|m| !m.is_empty());

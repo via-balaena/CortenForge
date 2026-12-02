@@ -2683,6 +2683,21 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "invalid limits in tendon",
         "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
     ),
+    // A skin's bone beside a height field's fault: MuJoCo compiles the skins
+    // first (`user_model.cc:4949-4950`), and this crate checks them first
+    // since RL-12a3b (measured 2026-11-27, RL-11b's review round 1, RA).
+    (
+        "a height field with no data beside skin bone",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><deformable><skin vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="nope" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="1"/></skin></deformable></mujoco>"#,
+        "unknown body 'nope' in skin",
+        "unknown body 'nope' in skin (skin #0)",
+    ),
+    (
+        "a height field's top of 0 beside skin bone",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><deformable><skin vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="nope" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="1"/></skin></deformable></mujoco>"#,
+        "unknown body 'nope' in skin",
+        "unknown body 'nope' in skin (skin #0)",
+    ),
 ];
 
 #[test]
@@ -4118,9 +4133,8 @@ fn a_fault_beside_an_equalitys_refusal_is_named_as_ledgered() {
 /// faults with a flex's, where this crate and MuJoCo 3.5.0 name different
 /// ones (ledger L353): an actuator's or a tendon's reference or a tendon's
 /// range, which this crate's validation resolves before it builds the model
-/// and MuJoCo after the height fields; a skin's bone and a numeric's size,
-/// which MuJoCo meets before the height fields (its skins compile first, its
-/// reader reads the numeric) and this crate after; a flex's, which MuJoCo
+/// and MuJoCo after the height fields; a numeric's size, which MuJoCo's
+/// reader meets before the height fields and this crate after; a flex's, which MuJoCo
 /// compiles before the height fields and this crate builds after the
 /// elements MuJoCo compiles after them, so of three faults it names the
 /// height field's. `(what, document, MuJoCo's reason, this crate's error)`,
@@ -4143,12 +4157,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "a height field with no data beside numeric size",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
         "attribute 'data' has too much data",
-        "hfield not specified (hfield 'h')",
-    ),
-    (
-        "a height field with no data beside skin bone",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><deformable><skin vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="nope" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="1"/></skin></deformable></mujoco>"#,
-        "unknown body 'nope' in skin",
         "hfield not specified (hfield 'h')",
     ),
     (
@@ -4185,12 +4193,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "a height field's top of 0 beside numeric size",
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
         "attribute 'data' has too much data",
-        "size parameter is not positive in hfield (hfield 'h')",
-    ),
-    (
-        "a height field's top of 0 beside skin bone",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><deformable><skin vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="nope" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0" vertweight="1"/></skin></deformable></mujoco>"#,
-        "unknown body 'nope' in skin",
         "size parameter is not positive in hfield (hfield 'h')",
     ),
     (

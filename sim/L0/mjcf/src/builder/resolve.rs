@@ -13,7 +13,7 @@
 
 use super::geom::{resolve_geom_fromto, resolve_site_fromto};
 use crate::actuator_spec::ActuatorSpec;
-use crate::defaults::DefaultResolver;
+use crate::defaults::{DefaultResolver, MAIN};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
     EqualityKind, MjcfBody, MjcfCamera, MjcfEquality, MjcfFrame, MjcfGeom, MjcfLight, MjcfModel,
@@ -49,6 +49,10 @@ pub fn apply_defaults(
     for (i, mesh) in mjcf.meshes.iter_mut().enumerate() {
         let at = Location::nth(ElementKind::Mesh, Some(&mesh.name), i);
         *mesh = resolver.apply_to_mesh(mesh).map_err(|e| e.at(at))?;
+    }
+    for (i, material) in mjcf.materials.iter_mut().enumerate() {
+        let at = Location::nth(ElementKind::Material, Some(&material.name), i);
+        *material = resolver.apply_to_material(material).map_err(|e| e.at(at))?;
     }
     let mut actuators = Vec::with_capacity(mjcf.actuators.len());
     for (i, actuator) in mjcf.actuators.iter().enumerate() {
@@ -328,7 +332,10 @@ fn apply_to_cameras_and_lights(
 }
 
 /// Each site of `body` (directly or in one of its frames) given its class,
-/// then its `fromto`.
+/// then its `fromto`. Each leaves naming its class, the main class's name
+/// where neither it nor `childclass` names one, so that a site with none is
+/// one a composite made after the classes were applied
+/// ([`crate::validation`]'s look-up of a class's values).
 fn apply_to_sites(
     sites: &mut [MjcfSite],
     resolver: &DefaultResolver,
@@ -337,7 +344,7 @@ fn apply_to_sites(
 ) -> Result<()> {
     for site in sites {
         if site.class.is_none() {
-            site.class = childclass.map(str::to_string);
+            site.class = Some(childclass.unwrap_or(MAIN).to_string());
         }
         let at = Location::named(ElementKind::Site, &site.name).in_body(body);
         *site = resolver.apply_to_site(site).map_err(|e| e.at(at.clone()))?;

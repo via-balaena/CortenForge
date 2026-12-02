@@ -1,0 +1,1 @@
+<mujoco><asset><material name="m" texture="tx"/></asset><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody><sensor><jointpos joint="nope"/></sensor></mujoco>

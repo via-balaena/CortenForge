@@ -1,0 +1,1 @@
+<mujoco><default><default class="c"><site material="nope"/></default></default><asset><texture name="bad" type="2d" builtin="checker" width="0" height="4"/></asset><worldbody><site class="c"/></worldbody></mujoco>

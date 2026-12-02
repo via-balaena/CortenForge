@@ -8,7 +8,7 @@ use crate::types::Model;
 ///
 /// The arrays are the per-joint, per-dof, per-body, per-geom, per-site,
 /// per-tendon, per-actuator and per-sensor ones; `tendon_tree` holds two
-/// entries per tendon.
+/// entries per tendon, and `geom_matid` none in a model given no materials.
 #[must_use]
 pub fn short_arrays(m: &Model) -> (Vec<String>, Vec<&'static str>) {
     let mut short = Vec::new();
@@ -111,6 +111,8 @@ pub fn short_arrays(m: &Model) -> (Vec<String>, Vec<&'static str>) {
     check("geom_shape", m.geom_shape.len(), m.ngeom);
     check("geom_group", m.geom_group.len(), m.ngeom);
     check("geom_rgba", m.geom_rgba.len(), m.ngeom);
+    let materials = if m.geom_matid.is_empty() { 0 } else { m.ngeom };
+    check("geom_matid", m.geom_matid.len(), materials);
     check("geom_user", m.geom_user.len(), m.ngeom);
     check("geom_plugin", m.geom_plugin.len(), m.ngeom);
     check("site_body", m.site_body.len(), m.nsite);

@@ -6,7 +6,7 @@
 //! (`resolve`), and refuses a document whose camera or light MuJoCo's
 //! compiler refuses.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nalgebra::Vector4;
 
@@ -17,13 +17,14 @@ use crate::types::{MjcfBody, MjcfCamera, MjcfCompiler, MjcfLight};
 /// The first camera or light MuJoCo 3.5.0's compiler refuses, in the tree's
 /// preorder, a body's cameras in the order written (a frame's where the frame
 /// is) before its lights ([`check_camera`], [`check_light`]). `bodies` is the
-/// tree's body name map; `nuser_cam` is `<size nuser_cam>`. MuJoCo checks
-/// each in the turn of the body holding it (`user_objects.cc:2555`); this
-/// crate after every body's own checks, so of one and another body's fault
-/// it can name the other (ledger L353).
+/// tree's body name map, `textures` the textures' names; `nuser_cam` is
+/// `<size nuser_cam>`. MuJoCo checks each in the turn of the body holding it
+/// (`user_objects.cc:2555`); this crate after every body's own checks, so of
+/// one and another body's fault it can name the other (ledger L353).
 pub fn camera_light_fault(
     world: &MjcfBody,
     bodies: &HashMap<String, usize>,
+    textures: &HashSet<&str>,
     compiler: &MjcfCompiler,
     nuser_cam: i32,
 ) -> Option<MjcfError> {
@@ -36,7 +37,7 @@ pub fn camera_light_fault(
             }
         }
         for light in &body.lights {
-            if let Err(e) = check_light(light, bodies) {
+            if let Err(e) = check_light(light, bodies, textures) {
                 return Some(e.at(at(ElementKind::Light, &light.name)));
             }
         }
@@ -126,9 +127,13 @@ fn check_camera(
 /// order: its direction ((0, 0, -1) unwritten) with a squared length below
 /// `mjEPS`, 1e-14 ("zero direction in light"; a frame holding the light
 /// turns it, keeping its length but for rounding), then a target naming no
-/// body ("unknown target body in light"). Its texture, which MuJoCo resolves
-/// last, is not checked here (ledger L452).
-fn check_light(light: &MjcfLight, bodies: &HashMap<String, usize>) -> Result<()> {
+/// body ("unknown target body in light"), then a texture naming no texture
+/// (`mjCLight::ResolveReferences`, `user_objects.cc:4240-4256`).
+fn check_light(
+    light: &MjcfLight,
+    bodies: &HashMap<String, usize>,
+    textures: &HashSet<&str>,
+) -> Result<()> {
     if let Some(dir) = light.dir
         && dir.x * dir.x + dir.y * dir.y + dir.z * dir.z < MJ_EPS
     {
@@ -144,6 +149,15 @@ fn check_light(light: &MjcfLight, bodies: &HashMap<String, usize>) -> Result<()>
         .is_some_and(|t| !bodies.contains_key(t))
     {
         return Err(MjcfError::invalid_model("unknown target body in light"));
+    }
+    // One the document defines is taken where `discardvisual` deleted it
+    // (registry `D-DISCARDVISUAL-REFERENCE`).
+    if let Some(texture) = light
+        .texture
+        .as_deref()
+        .filter(|t| !t.is_empty() && !textures.contains(t))
+    {
+        return Err(MjcfError::undefined(ElementKind::Texture, texture));
     }
     Ok(())
 }

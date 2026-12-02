@@ -1,0 +1,1 @@
+<mujoco><default><material texture="nope"/><default class="c"><geom size="1"/></default></default><asset><material name="m" class="c"/></asset><worldbody><geom size="0.1" material="m"/></worldbody></mujoco>

@@ -1,0 +1,1 @@
+<mujoco><default><default class="cm"><material texture="mclass"/></default></default><asset><texture name="t" builtin="flat" width="2"/><material name="m" class="cm"><layer role="rgb" texture="t"/></material></asset></mujoco>

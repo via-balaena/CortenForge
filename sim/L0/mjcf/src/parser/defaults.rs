@@ -16,7 +16,7 @@ use crate::types::{
 };
 
 use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
-use super::view::{read_camera, read_light};
+use super::view::{read_camera, read_light, read_material};
 
 /// Parse default element and its nested defaults (`empty`: it closed itself,
 /// so it has none; the class is still defined, as MuJoCo 3.5.0 adds a class
@@ -57,8 +57,13 @@ pub(super) fn parse_default<R: BufRead>(
                     if !seen.insert(tag.clone()) {
                         return Err(MjcfError::repeated_element(tag, "default"));
                     }
-                    read_class_element(&mut default, e)?;
-                    skip_element(reader, e.name().as_ref(), child_empty)?;
+                    if e.name().as_ref() == b"material" {
+                        // A material's layers are read with it.
+                        default.material = Some(read_material(reader, e, child_empty, true)?);
+                    } else {
+                        read_class_element(&mut default, e)?;
+                        skip_element(reader, e.name().as_ref(), child_empty)?;
+                    }
                 }
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"default" => break,
@@ -110,11 +115,10 @@ fn read_class_element(default: &mut MjcfDefault, e: &BytesStart) -> Result<()> {
             default.equality = Some(parse_equality_defaults(e)?);
         }
         // A camera and a light, which this crate does not make, read as
-        // MuJoCo's reader reads them (`super::view`); a material, which it
-        // does not draw: accepted with no effect (book L47).
+        // MuJoCo's reader reads them (`super::view`); a material is read
+        // with its layers by the caller.
         b"camera" => default.camera = Some(read_camera(e, true)?),
         b"light" => default.light = Some(read_light(e, true)?),
-        b"material" => {}
         other => {
             if let Some(error) = unread_child("mujoco/default", other) {
                 return Err(error);

@@ -177,7 +177,7 @@ fn character_reference(after_amp: &str) -> Reference {
 /// (element, attribute): each number is read as `strtof` reads it
 /// (`user_util.cc` `StringToVector<float>`), rounded to a float, and one
 /// past a float's range is "number is too large" (measured on each).
-const SINGLE_PRECISION: [(&str, &str); 14] = [
+const SINGLE_PRECISION: [(&str, &str); 16] = [
     ("geom", "rgba"),
     ("site", "rgba"),
     ("tendon", "rgba"),
@@ -190,15 +190,17 @@ const SINGLE_PRECISION: [(&str, &str); 14] = [
     ("skin", "rgba"),
     ("skin", "inflate"),
     ("skin", "vertex"),
+    ("skin", "texcoord"),
     ("bone", "bindpos"),
     ("bone", "bindquat"),
+    ("bone", "vertweight"),
 ];
 
 /// The elements whose real numbers MuJoCo 3.5.0 reads as `float`s: the
 /// children of `<visual>` but `<quality>`, which holds integers alone
-/// (`mjVisual`, `mjmodel.h`); their integers and keywords are read as such
-/// (`options::VISUAL`).
-const FLOAT_ELEMENTS: [&str; 5] = ["global", "headlight", "map", "scale", "rgba"];
+/// (`mjVisual`, `mjmodel.h`), their integers and keywords read as such
+/// (`options::VISUAL`); and `<material>` (`mjsMaterial`, `mjspec.h`).
+const FLOAT_ELEMENTS: [&str; 6] = ["global", "headlight", "map", "scale", "rgba", "material"];
 
 /// The camera's and the light's attributes MuJoCo 3.5.0 reads as a `float`
 /// (`mjsCamera`, `mjsLight`, `mjspec.h`), as (element, attribute).

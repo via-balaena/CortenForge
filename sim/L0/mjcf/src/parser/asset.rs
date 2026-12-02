@@ -1,4 +1,4 @@
-//! `<asset>` mesh and hfield parsing.
+//! `<asset>` parsing: meshes, height fields, skins, textures and materials.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -7,21 +7,36 @@ use std::io::BufRead;
 use crate::error::{MjcfError, Result};
 use crate::keywords;
 
-use crate::types::{MjcfHfield, MjcfMesh};
+use crate::types::{MjcfHfield, MjcfMaterial, MjcfMesh, MjcfSkin, MjcfTexture};
 
 use super::attrs::{Attrs, parse_maxhullvert, skip_element, unread_child};
+use super::deformable::parse_skin;
 use super::mesh_builtin::{self, MeshBuiltin};
+use super::view::{read_material, read_texture};
+
+/// What an `<asset>` section holds that this crate keeps, each kind in order.
+#[derive(Default)]
+pub(super) struct Assets {
+    pub(super) meshes: Vec<MjcfMesh>,
+    pub(super) hfields: Vec<MjcfHfield>,
+    pub(super) skins: Vec<MjcfSkin>,
+    pub(super) textures: Vec<MjcfTexture>,
+    pub(super) materials: Vec<MjcfMaterial>,
+}
 
 /// Parse asset element (contains mesh, texture, material definitions;
 /// `empty`: it closed itself, so it has none).
-pub(super) fn parse_asset<R: BufRead>(
-    reader: &mut Reader<R>,
-    empty: bool,
-) -> Result<(Vec<MjcfMesh>, Vec<MjcfHfield>)> {
-    let mut meshes = Vec::new();
-    let mut hfields = Vec::new();
+pub(super) fn parse_asset<R: BufRead>(reader: &mut Reader<R>, empty: bool) -> Result<Assets> {
+    let mut assets = Assets::default();
+    let Assets {
+        meshes,
+        hfields,
+        skins,
+        textures,
+        materials,
+    } = &mut assets;
     if empty {
-        return Ok((meshes, hfields));
+        return Ok(assets);
     }
     let mut buf = Vec::new();
 
@@ -42,12 +57,15 @@ pub(super) fn parse_asset<R: BufRead>(
                         hfields.push(parse_hfield_attrs(e)?);
                         skip_element(reader, b"hfield", child_empty)?;
                     }
-                    // How a model is drawn, which this crate does not draw:
-                    // accepted with no effect (book L47).
-                    tag @ (b"texture" | b"material" | b"skin") => {
-                        let tag = tag.to_vec();
-                        skip_element(reader, &tag, child_empty)?;
+                    // A texture and a material, read as MuJoCo's reader reads
+                    // them, a material's layers with it (`super::view`).
+                    b"texture" => {
+                        textures.push(read_texture(e)?);
+                        skip_element(reader, b"texture", child_empty)?;
                     }
+                    b"material" => materials.push(read_material(reader, e, child_empty, false)?),
+                    // A skin, read as one in `<deformable>` is.
+                    b"skin" => skins.push(parse_skin(reader, e, child_empty, "mujoco/asset/skin")?),
                     other => {
                         let other = other.to_vec();
                         if let Some(error) = unread_child("mujoco/asset", &other) {
@@ -65,7 +83,7 @@ pub(super) fn parse_asset<R: BufRead>(
         buf.clear();
     }
 
-    Ok((meshes, hfields))
+    Ok(assets)
 }
 
 /// Past a `<mesh>`'s end tag (nothing more when it closed itself), whether a
@@ -140,10 +158,11 @@ pub(super) fn parse_mesh_attrs(e: &BytesStart) -> Result<MjcfMesh> {
             a.pass_over(&["params"]);
             false
         };
-        // How the mesh is drawn, which this crate does not draw: no effect
-        // (book L47). MuJoCo's reader checks the keyword and the material's
-        // name (ledgers L315, L410).
-        a.pass_over(&["material", "smoothnormal"]);
+        // Its material, which a geom of it naming none takes (ledger L410);
+        // how it is drawn, which this crate does not draw: no effect (book
+        // L47). MuJoCo's reader checks the keyword (ledger L315).
+        mesh.material = a.string("material");
+        a.pass_over(&["smoothnormal"]);
         if !made_faces {
             mesh.face = face;
         }

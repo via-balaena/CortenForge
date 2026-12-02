@@ -1,0 +1,1 @@
+<mujoco><default><default class="p"><material><layer role="occlusion" texture="nope"/></material><default class="c"><material rgba="1 0 0 1"/></default></default></default><asset><material name="m" class="c"/></asset></mujoco>

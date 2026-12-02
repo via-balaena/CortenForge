@@ -1,0 +1,1 @@
+<mujoco><default><material><layer role="normal" texture="n1"/><layer role="rgb" texture="r1"/></material></default><asset><material name="m"/></asset></mujoco>

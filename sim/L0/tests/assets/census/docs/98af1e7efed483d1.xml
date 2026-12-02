@@ -1,0 +1,1 @@
+<mujoco><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/><site name="a" material="x"/><site name="b" pos="0 0 1"/></body></worldbody><tendon><spatial material="y"><site site="a"/><site site="b"/></spatial></tendon></mujoco>

@@ -82,11 +82,11 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | `<size>` | ✓ | ⚠️ | Read as MuJoCo's reader reads it: `nkey` and the `nuser_*` sizes kept; the arena's sizes (D-ARENA) and `nuserdata` (D-USERDATA) with no effect |
 | `<visual>` | ✓ | ⚠️ | Read as MuJoCo's reader reads it, with no effect: sim-mjcf draws nothing (D-VISUAL) |
 | `<statistic>` | ✓ | ⚠️ | `meaninertia` computed, a written one refused (D-STATISTIC-MEANINERTIA); the other values accepted with no effect |
-| `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for geoms, joints, sites, tendons, sensors, meshes, pairs, equalities, cameras and lights; 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
+| `<default>` | ✓ | ✓ | Full Option<T> defaults system: `DefaultResolver` with four-stage pipeline (types → parser → merge → apply) for geoms, joints, sites, tendons, sensors, meshes, pairs, equalities, cameras, lights and materials; 91+ defaultable fields with `is_none()` guards; `childclass` propagation (body/frame), nested hierarchy resolution, undefined class validation; actuators since Rigid-loading PR RL-5b as MuJoCo keeps them, one actuator default per class that each actuator element writes in place (`actuator_spec.rs`) |
 | `<custom>` | ✓ | ⚠️ | Tuples read (D-TUPLE-UNCHECKED); numerics and texts accepted with no effect (D-CUSTOM-NUMERIC-TEXT) |
 | `<extension>` | ✓ | ❌ | Plugin system, low priority |
-| `<asset>` | ✓ | ⚠️ | Mesh, texture refs |
-| `<worldbody>` | ✓ | ✓ | Body hierarchy, `<frame>` element (pose composition, childclass, recursive nesting); cameras and lights read and checked as MuJoCo's reader and compiler read and check them, but a light's texture (ledger L452), with no effect (D-CAMERA, D-LIGHT) |
+| `<asset>` | ✓ | ⚠️ | Meshes and height fields made; materials, textures and skins (and `<deformable>` skins) read and checked as MuJoCo's reader and compiler check them before a file is opened, every name that refers to a material or a texture looked up where MuJoCo looks it up, with no effect but a material's alpha, which a rangefinder's ray reads (D-MATERIAL, D-TEXTURE, D-SKIN, D-DISCARDVISUAL-REFERENCE); the files a texture or a skin names are not opened (ledger L501) |
+| `<worldbody>` | ✓ | ✓ | Body hierarchy, `<frame>` element (pose composition, childclass, recursive nesting); cameras and lights read and checked as MuJoCo's reader and compiler read and check them, with no effect (D-CAMERA, D-LIGHT) |
 | `<contact>` | ✓ | ✓ | `<pair>`, `<exclude>`, contype/conaffinity bitmasks |
 | `<equality>` | ✓ | ✓ | Equality constraints |
 | `<tendon>` | ✓ | ✓ | Fixed and spatial tendons; `springlength` attribute (single or pair values); deadband spring physics; default class support with solref/solimp/margin/material defaults |
@@ -118,12 +118,12 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 | `geom/@friction` | ✓ | ✓ | Sliding, torsional, rolling |
 | `geom/@solref` | ✓ | ✓ | Solver reference params |
 | `geom/@solimp` | ✓ | ✓ | Solver impedance params |
-| `geom/@material` | ✓ | ✓ | Parsed + defaultable (rendering scaffold; not yet forwarded to renderer) |
+| `geom/@material` | ✓ | ✓ | Parsed + defaultable; looked up before the bodies are compiled, its mesh's taken where the geom names none, as MuJoCo's `IndexAssets` does; its alpha read by a rangefinder's ray (`Model::geom_matid`) |
 | `geom/@pos/quat` | ✓ | ✓ | Option<T> with defaults support for pos, quat, euler, axisangle, xyaxes, zaxis |
-| `site/@material` | ✓ | ✓ | Parsed + defaultable (rendering scaffold) |
+| `site/@material` | ✓ | ✓ | Parsed + defaultable; its class's looked up before the bodies are compiled (a composite's site's own), its own once every element is compiled, as MuJoCo's `IndexAssets` does |
 | `tendon/@solref` | ✓ | ✓ | Solver reference params (parsed + defaultable, wired to model) |
 | `tendon/@solimp` | ✓ | ✓ | Solver impedance params (parsed + defaultable, wired to model) |
-| `tendon/@material` | ✓ | ✓ | Parsed + defaultable (rendering scaffold) |
+| `tendon/@material` | ✓ | ✓ | Parsed + defaultable; its class's looked up before the bodies are compiled, its own once every element is compiled, as MuJoCo's `IndexAssets` does |
 | `actuator/@actlimited` | ✓ | ✓ | Parsed, defaultable, wired to runtime via `mj_next_activation()` (§34) |
 | `actuator/@actrange` | ✓ | ✓ | Parsed, defaultable, wired to runtime via `mj_next_activation()` (§34) |
 | `actuator/@actearly` | ✓ | ✓ | Parsed, defaultable, wired to force computation in `mj_fwd_actuation()` (§34) |
@@ -138,7 +138,7 @@ Compare CortenForge's MJCF parser against MuJoCo's XML reference, element by ele
 **Action items:**
 - [x] Implement `<compiler>` element (Phase 3 item #18 — `angle`, `meshdir`, `texturedir`) — Done: all A1–A12 attributes
 - [ ] Implement `body/@xyaxes` and `body/@zaxis` orientation parsing
-- [ ] Resolve remaining ⚠️ items: `<size>`, `<visual>`, `<asset>` (mesh/texture refs)
+- [ ] Resolve remaining ⚠️ items: `<size>`, `<visual>`, `<asset>` (the files a texture or a skin names, ledger L501)
 - [x] Document intentional ❌ omissions (`<extension>`) in `sim/docs/ARCHITECTURE.md`
 - [x] Add parsing tests for each ✓ attribute — Phase 7 comprehensive parsing tests
 

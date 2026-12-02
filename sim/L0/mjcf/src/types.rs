@@ -745,6 +745,9 @@ pub struct MjcfDefault {
     /// Its `<light>`: one with no name, class, target or texture.
     #[cfg_attr(feature = "serde", serde(default))]
     pub light: Option<MjcfLight>,
+    /// Its `<material>`: one with no name or class ([`MjcfMaterial`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub material: Option<MjcfMaterial>,
 }
 
 /// Default joint parameters.
@@ -1005,6 +1008,11 @@ pub struct MjcfMesh {
     /// Whether it holds a `<plugin>`, which MuJoCo makes the mesh, or a
     /// field over it, from (refused when built: registry D-MESH-PLUGIN).
     pub plugin: bool,
+    /// The material it names, which a geom of it naming none takes
+    /// (`mjCGeom::get_material`, `user_objects.cc:3628-3633`); an empty one
+    /// is none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub material: Option<String>,
 }
 
 impl Default for MjcfMesh {
@@ -1024,6 +1032,7 @@ impl Default for MjcfMesh {
             maxhullvert: None,
             inertia: None,
             plugin: false,
+            material: None,
         }
     }
 }
@@ -1859,6 +1868,127 @@ impl MjcfLight {
             target: self.target.clone(),
             texture: self.texture.clone(),
             dir: self.dir.or(inherited.dir),
+        }
+    }
+}
+
+/// The roles a material's textures fill, in MuJoCo 3.5.0's order
+/// (`mjtTextureRole`, `mjmodel.h`): `user`, which no document names, then
+/// `rgb`, a material's `texture`, and the roles a `<layer>` names
+/// (`texrole_map`, `xml_native_reader.cc:621-632`).
+pub const TEXTURE_ROLES: [&str; 10] = [
+    "user",
+    "rgb",
+    "occlusion",
+    "roughness",
+    "metallic",
+    "normal",
+    "opacity",
+    "emissive",
+    "rgba",
+    "orm",
+];
+
+/// A `<material>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `OneMaterial` reads it (`xml_native_reader.cc:1740-1785`), in
+/// `<asset>` and in a `<default>`. This crate draws nothing (book L47's
+/// accepted-with-no-effect kinds; registry `D-MATERIAL`): it keeps what
+/// MuJoCo's compiler checks of one, its name and the textures it names, and
+/// its colour, whose alpha a ray cast reads, and reads every other attribute
+/// to drop it. A class's material has no name or class.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfMaterial {
+    /// Its name; empty for none.
+    pub name: String,
+    /// Its `class`; `None` for the main class.
+    pub class: Option<String>,
+    /// The texture it names in each role, in MuJoCo's role order: its
+    /// `texture` the `rgb` role's, each `<layer>` its `role`'s (the last of
+    /// a role written); `None` where it writes none. An empty name names
+    /// none.
+    pub textures: [Option<String>; 10],
+    /// Its `rgba`, each a `float`; `None` for MuJoCo's default, `1 1 1 1`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rgba: Option<[f64; 4]>,
+}
+
+impl MjcfMaterial {
+    /// This material, or class's material, with the roles and colour it does
+    /// not write taken from `inherited`, as MuJoCo makes a material from its class's
+    /// and then reads it (`mjs_addMaterial`, `OneMaterial`).
+    #[must_use]
+    pub fn over(&self, inherited: &Self) -> Self {
+        Self {
+            name: self.name.clone(),
+            class: self.class.clone(),
+            textures: std::array::from_fn(|role| {
+                self.textures[role]
+                    .clone()
+                    .or_else(|| inherited.textures[role].clone())
+            }),
+            rgba: self.rgba.or(inherited.rgba),
+        }
+    }
+}
+
+/// A `<texture>`'s `type` (`texture_map`, `xml_native_reader.cc:686-690`):
+/// MuJoCo's default is a cube (`mjs_defaultTexture`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum MjcfTextureType {
+    /// `2d`.
+    TwoD,
+    /// `cube`.
+    #[default]
+    Cube,
+    /// `skybox`.
+    Skybox,
+}
+
+/// A `<texture>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `mjXReader::Asset` reads it (`xml_native_reader.cc:3304-3378`).
+/// This crate draws nothing (book L47's accepted-with-no-effect kinds;
+/// registry `D-TEXTURE`) and opens no texture's file (ledger L501): it keeps
+/// what MuJoCo's compiler checks of one before it opens a file
+/// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`) and reads every other
+/// attribute to drop it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfTexture {
+    /// Its name; empty for none, where MuJoCo names it from its `file`.
+    pub name: String,
+    /// Its `type`.
+    pub texture_type: MjcfTextureType,
+    /// The file it is made from; `None` where it names none.
+    pub file: Option<String>,
+    /// The files a cube or skybox is made from, in MuJoCo's order:
+    /// `fileright`, `fileleft`, `fileup`, `filedown`, `filefront`,
+    /// `fileback`; `None` where it names none.
+    pub cubefiles: [Option<String>; 6],
+    /// Whether MuJoCo makes it (`builtin` other than `none`).
+    pub builtin: bool,
+    /// Its `width` in pixels (MuJoCo's default 0).
+    pub width: i32,
+    /// Its `height` in pixels (MuJoCo's default 0).
+    pub height: i32,
+    /// Its `nchannel` (MuJoCo's default 3).
+    pub nchannel: i32,
+}
+
+impl Default for MjcfTexture {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            texture_type: MjcfTextureType::default(),
+            file: None,
+            cubefiles: Default::default(),
+            builtin: false,
+            width: 0,
+            height: 0,
+            nchannel: 3,
         }
     }
 }
@@ -2911,6 +3041,11 @@ pub struct MjcfComposite {
     pub geom: Option<CompositeGeom>,
     /// Template for the boundary sites (from `<site>` child).
     pub site: Option<CompositeSite>,
+    /// The material of its first `<skin>`, which MuJoCo 3.5.0 gives the skin
+    /// it makes for a cable of boxes (`mjCComposite::MakeSkin2`,
+    /// `user_composite.cc:476-487`); `None` where it writes none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub skin_material: Option<String>,
 }
 
 // ============================================================================
@@ -4344,7 +4479,8 @@ impl MjcfSensor {
 ///
 /// MuJoCo `<skin>` elements contain `<bone>` children that reference bodies
 /// in the kinematic tree. Each bone has a bind pose that defines the
-/// initial transform at which vertex weights were assigned.
+/// initial transform at which vertex weights were assigned, and the skin's
+/// vertices it moves with their weights.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MjcfSkinBone {
@@ -4354,6 +4490,12 @@ pub struct MjcfSkinBone {
     pub bindpos: Vector3<f64>,
     /// Bind orientation as quaternion (w, x, y, z).
     pub bindquat: Vector4<f64>,
+    /// The skin's vertices it moves (`vertid`), as written.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub vertid: Vec<i32>,
+    /// The weight of each (`vertweight`), each read as a `float`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub vertweight: Vec<f64>,
 }
 
 impl Default for MjcfSkinBone {
@@ -4362,6 +4504,8 @@ impl Default for MjcfSkinBone {
             body: String::new(),
             bindpos: Vector3::zeros(),
             bindquat: Vector4::new(1.0, 0.0, 0.0, 0.0), // Identity quaternion
+            vertid: Vec::new(),
+            vertweight: Vec::new(),
         }
     }
 }
@@ -4403,21 +4547,22 @@ impl MjcfSkinBone {
     }
 }
 
-/// A skinned mesh from `<skin>` element.
+/// A skinned mesh from `<skin>` element, in `<asset>` or `<deformable>`.
 ///
 /// MuJoCo `<skin>` elements define visual meshes that are deformed based on
-/// body poses. The skin contains bones (body references) and vertex weights
-/// that define how each vertex is influenced by bone transforms.
+/// body poses. The skin contains bones (body references), each naming the
+/// vertices it moves and their weights. Read as MuJoCo 3.5.0's `OneSkin`
+/// reads it (`xml_native_reader.cc:1648-1735`); this crate draws nothing
+/// (book L47's accepted-with-no-effect kinds; registry `D-SKIN`) and opens no
+/// skin's file (ledger L501): it keeps what MuJoCo's compiler checks of a
+/// skin written in the document.
 ///
 /// # Example MJCF
 ///
 /// ```xml
-/// <skin name="body_skin" material="skin_material">
-///     <bone body="torso" bindpos="0 0 0" bindquat="1 0 0 0"/>
-///     <bone body="upper_arm" bindpos="0.2 0 0" bindquat="1 0 0 0"/>
-///     <vertex id="0" bone="0" weight="1.0"/>
-///     <vertex id="1" bone="0" weight="0.5"/>
-///     <vertex id="1" bone="1" weight="0.5"/>
+/// <skin name="body_skin" material="skin_material" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2">
+///     <bone body="torso" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1" vertweight="1 0.5"/>
+///     <bone body="upper_arm" bindpos="0.2 0 0" bindquat="1 0 0 0" vertid="1 2" vertweight="0.5 1"/>
 /// </skin>
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -4425,6 +4570,10 @@ impl MjcfSkinBone {
 pub struct MjcfSkin {
     /// Skin name.
     pub name: String,
+    /// The `.skn` file it is made from, as written; `None` where it names
+    /// none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub file: Option<String>,
     /// Material name for rendering (optional).
     pub material: Option<String>,
     /// Bones (body references) that influence this skin.
@@ -4432,25 +4581,39 @@ pub struct MjcfSkin {
     /// Embedded vertex positions (if not using mesh asset).
     /// Format: flat array of xyz coordinates.
     pub vertex_positions: Option<Vec<f64>>,
+    /// Its texture coordinates (`texcoord`), two a vertex.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub texcoord: Option<Vec<f64>>,
     /// Embedded face data (if not using mesh asset).
-    /// Format: flat array of vertex indices (triangles).
-    pub faces: Option<Vec<u32>>,
+    /// Format: flat array of vertex indices (triangles), as written: MuJoCo
+    /// checks none of them.
+    pub faces: Option<Vec<i32>>,
     /// RGBA color for visualization.
     pub rgba: Vector4<f64>,
     /// Whether skinning is enabled.
     pub inflate: f64,
+    /// Whether a cable of boxes made it, as MuJoCo 3.5.0 makes one for each
+    /// (`mjCComposite::MakeSkin2`, named the composite's prefix and `Skin`,
+    /// with the material of its first `<skin>`): MuJoCo makes its data, so
+    /// only its name, its bones' bodies and its material are checked here. A
+    /// skin built with this set skips the checks of its data.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub from_cable: bool,
 }
 
 impl Default for MjcfSkin {
     fn default() -> Self {
         Self {
             name: String::new(),
+            file: None,
             material: None,
             bones: Vec::new(),
             vertex_positions: None,
+            texcoord: None,
             faces: None,
             rgba: Vector4::new(0.5, 0.5, 0.5, 1.0),
             inflate: 0.0,
+            from_cable: false,
         }
     }
 }
@@ -4651,6 +4814,10 @@ pub struct MjcfFlex {
     // --- Direct <flex> attributes ---
     /// Flex name.
     pub name: String,
+    /// The material it names (a `<flex>`'s or its `<flexcomp>`'s); an empty
+    /// one is none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub material: Option<String>,
     /// Dimensionality: 1=cable, 2=shell, 3=solid.
     pub dim: usize,
     /// Collision vertex radius `[m]`.
@@ -4764,6 +4931,7 @@ impl Default for MjcfFlex {
         Self {
             // Direct <flex> attributes
             name: String::new(),
+            material: None,
             dim: 2,
             radius: 0.005,
             body: Vec::new(),
@@ -4879,6 +5047,12 @@ pub struct MjcfModel {
     pub meshes: Vec<MjcfMesh>,
     /// Height field assets.
     pub hfields: Vec<MjcfHfield>,
+    /// Its `<texture>`s, in order.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub textures: Vec<MjcfTexture>,
+    /// Its `<material>`s, in order.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub materials: Vec<MjcfMaterial>,
     /// Root worldbody containing the body tree.
     pub worldbody: MjcfBody,
     /// Actuators.
@@ -4891,7 +5065,10 @@ pub struct MjcfModel {
     pub equality: MjcfEquality,
     /// Contact pairs and exclusions.
     pub contact: MjcfContact,
-    /// Skinned meshes for visual deformation.
+    /// Skinned meshes for visual deformation, in MuJoCo 3.5.0's order: the
+    /// `<asset>` skins, then the `<deformable>` ones, whatever the document's
+    /// order (its reader takes `<asset>` first); a model the loader checks
+    /// also holds, after them, the skins its cables of boxes make.
     pub skins: Vec<MjcfSkin>,
     /// Flex deformable bodies.
     pub flex: Vec<MjcfFlex>,
@@ -4998,6 +5175,8 @@ impl Default for MjcfModel {
             defaults: Vec::new(),
             meshes: Vec::new(),
             hfields: Vec::new(),
+            textures: Vec::new(),
+            materials: Vec::new(),
             worldbody: MjcfBody::new("world"),
             actuators: Vec::new(),
             tendons: Vec::new(),

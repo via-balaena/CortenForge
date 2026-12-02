@@ -226,13 +226,15 @@ impl ModelBuilder {
             nodes[b].sites.push(s);
         }
         // MuJoCo's body list and its name maps, each name at its index in
-        // its list when the loop starts.
+        // its list when the loop starts; the empty name at the last unnamed
+        // body's, as MuJoCo's map holds it (`user_model.cc:4436`), so a
+        // reference to "" names that index (fix-diff review FX-5).
         let mut order: Vec<usize> = (0..nbody).collect();
         let mut body_ids: HashMap<String, usize> = self
             .body_name
             .iter()
             .enumerate()
-            .filter_map(|(b, name)| Some((name.clone()?, b)))
+            .map(|(b, name)| (name.clone().unwrap_or_default(), b))
             .collect();
         let site_ids = index_of(&self.site_name);
         let geom_ids = index_of(&self.geom_name);

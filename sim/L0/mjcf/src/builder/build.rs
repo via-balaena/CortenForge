@@ -255,6 +255,8 @@ impl ModelBuilder {
             geom_shape: self.geom_sdf,
             geom_group: self.geom_group,
             geom_rgba: self.geom_rgba,
+            geom_matid: self.geom_matid,
+            mat_rgba: self.mat_rgba,
             geom_fluid: self.geom_fluid,
 
             // Flex bodies
