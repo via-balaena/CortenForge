@@ -125,7 +125,7 @@ DT-181 added during derivatives examples (sensor FD optimization).
 | DT-69 | T2 | ~~SAP integration for flex broadphase -- currently brute-force O(V*G)~~ **Done** -- MuJoCo's broadphase and midphase for a body, a flex and a flex against itself (the flex work's two pull requests) | 10i |
 | DT-71 | T1 | Behavioral friction tests for deformable -- additional coverage beyond DT-25 verification (friction coefficient sweep, stick-slip transition) | 10i |
 | DT-72 | T1 | Flex contacts not wired for adhesion -- AC12 test documented skip | 10i |
-| DT-89 | T1 | `<flexcomp>` deferred rendering attributes: `flatskin`, `material`, `rgba` | 10i |
+| DT-89 | T1 | `<flexcomp>` deferred rendering attributes: `flatskin`, `rgba` (its `material` is looked up since Rigid-loading PR RL-12a3b) | 10i |
 | DT-150 | T2 | ~~`activelayers` runtime filtering for flex self-collision -- the flex hierarchy (a geom against a flex) takes only active elements; self-collision does not read it yet~~ **Done** -- a flex's self-collision takes its active elements alone, as `mj_isElemActive` (`Model::flex_elem_active`) | 10i |
 | DT-151 | T2 | ~~Edge-edge tests for dim=3 tetrahedral self-collision -- MuJoCo performs edge-edge proximity tests; CortenForge vertex-face only~~ **Dropped** -- MuJoCo has no such test: a flex's elements collide through `mj_collideElems`, ported | 10i |
 | DT-152 | T2 | ~~Barycentric force distribution on face side for flex self-collision contacts -- current Jacobian applies force to nearest vertex~~ **Done** -- an element contact's force goes to its vertices by MuJoCo's element weights (`mj_elemBodyWeight`) | 10i |

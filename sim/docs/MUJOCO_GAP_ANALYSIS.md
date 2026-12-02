@@ -1160,7 +1160,7 @@ data.step(&model).expect("should step");
 
 **Limitations:**
 - Composite bodies not supported
-- Textures and materials parsed but not loaded (meshes are loaded)
+- Textures, materials and skins read and checked, not made (a material's alpha reaches a rangefinder's ray); the files a texture or a skin names are not opened (meshes are loaded)
 
 **Files:** `sim-mjcf/src/lib.rs`, `parser.rs`, `types.rs`, `builder/`, `validation.rs`, `config.rs`, `include.rs`
 
