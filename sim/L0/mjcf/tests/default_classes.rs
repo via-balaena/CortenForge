@@ -8,7 +8,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use approx::assert_relative_eq;
-use sim_mjcf::{ElementKind, MjcfError, load_model};
+use sim_mjcf::{
+    ElementKind, MjcfBody, MjcfCamera, MjcfError, MjcfGeom, MjcfModel, load_model, model_from_mjcf,
+    parse_mjcf_str,
+};
 
 /// The one joint's damping and armature.
 fn joint_values(xml: &str) -> (f64, f64) {
@@ -774,4 +777,112 @@ fn an_unknown_class_is_named_before_a_fromto_fault() {
         }
     }
     assert_eq!(documents, 96);
+}
+
+/// A `childclass` `n1` around an element `@a`: a body's, a frame's in a
+/// body, a frame's around a child body, a frame's in the world body; and
+/// whether the element sits in the frame itself, where the schema takes no
+/// joint, inertial or plugin.
+const AROUND: [(&str, bool); 4] = [
+    (
+        r#"<body name="b" childclass="n1"><geom size=".1"/>@a</body>"#,
+        false,
+    ),
+    (
+        r#"<body name="b"><geom size=".1"/><frame childclass="n1">@a</frame></body>"#,
+        true,
+    ),
+    (
+        r#"<body name="b"><geom size=".1"/><frame childclass="n1"><body name="c"><geom size=".1"/>@a</body></frame></body>"#,
+        false,
+    ),
+    (r#"<frame childclass="n1">@a</frame>"#, true),
+];
+
+/// An unknown `childclass` around an element whose own class is unknown too:
+/// the `childclass` is named, which MuJoCo 3.5.0's reader looks up when it
+/// meets the body or frame, before its children (`GetClass`,
+/// `xml_native_reader.cc:3518`; its words, "unknown default childclass",
+/// name the body or frame; fix-diff FB-1, the 40 documents measured
+/// 2026-12-03).
+#[test]
+fn a_childclass_is_named_before_a_class_it_holds() {
+    let mut documents = 0;
+    for (around, in_the_frame) in AROUND {
+        for (kind, element) in CLASSED {
+            if in_the_frame && matches!(kind, "inertial" | "freejoint" | "joint" | "plugin") {
+                continue;
+            }
+            let xml = in_a_frame(&around.replace("@a", &element.replace("@c", "n2")));
+            assert_unknown_class(&refused(&xml), "n1");
+            documents += 1;
+        }
+    }
+    assert_eq!(documents, 40);
+}
+
+/// An unknown class located at the element that writes it, in the body
+/// holding it, of the kind MuJoCo 3.5.0's words name (`Element 'camera'`;
+/// a flexcomp's a flex and a `<freejoint>`'s a joint, as this crate names
+/// them; fix-diff FB-2, the 12 documents measured 2026-12-03).
+#[test]
+fn an_unknown_class_is_located_at_its_element() {
+    let located = [
+        "(inertial in body 'b')",
+        "(joint in body 'b')",
+        "(composite in body 'b')",
+        "(flex in body 'b')",
+        "(plugin in body 'b')",
+        "(joint 'b_joint0' in body 'b')",
+        "(geom in body 'b')",
+        "(site in body 'b')",
+        "(camera in body 'b')",
+        "(light in body 'b')",
+        "(body)",
+        "(frame in body 'b')",
+    ];
+    for ((kind, element), at) in CLASSED.iter().zip(located) {
+        let xml = laid_out(LAYOUTS[0].1, &element.replace("@c", "n1"), "");
+        let error = refused(&xml);
+        assert_unknown_class(&error, "n1");
+        assert!(error.to_string().ends_with(at), "{kind}: {error}");
+    }
+}
+
+/// A model built or edited in code, whose `items` do not list each element:
+/// one no entry reaches is looked up after the listed ones, each list in its
+/// own order, child bodies before cameras, as `MjcfBody::items` numbers it
+/// (fix-diff FB-3; no MuJoCo document makes such a model). So the child
+/// body's class is named first here.
+#[test]
+fn an_element_no_item_lists_is_looked_up_after_the_listed_ones() {
+    let classed_geom = |class: &str| MjcfGeom {
+        class: Some(class.to_owned()),
+        ..MjcfGeom::default()
+    };
+    // Built in code: a camera of class n1 beside a child body's geom of n2.
+    let mut built = MjcfModel::default();
+    let mut body = MjcfBody::new("b");
+    body.geoms.push(MjcfGeom::default());
+    body.cameras.push(MjcfCamera {
+        class: Some("n1".to_owned()),
+        ..MjcfCamera::default()
+    });
+    let mut child = MjcfBody::new("c");
+    child.geoms.push(classed_geom("n2"));
+    body.children.push(child);
+    built.worldbody.children.push(body);
+    // Read, then a geom of n1 pushed beside the child body read with n2.
+    let xml = laid_out(
+        LAYOUTS[0].1,
+        r#"<body name="c"><geom class="n2" size=".1"/></body>"#,
+        "",
+    );
+    let mut edited = parse_mjcf_str(&xml).unwrap();
+    edited.worldbody.frames[0].bodies[0]
+        .geoms
+        .push(classed_geom("n1"));
+    for model in [built, edited] {
+        assert_unknown_class(&model_from_mjcf(&model, None).unwrap_err(), "n2");
+    }
 }
