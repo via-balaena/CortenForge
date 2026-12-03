@@ -231,10 +231,40 @@ fn the_world_body_is_refused_what_mujoco_refuses_it() {
             r#"<mujoco><default><default class="c"/></default><worldbody childclass="c"><body pos="0 0 1"><geom size="0.1"/></body></worldbody></mujoco>"#,
             "World body cannot have attributes",
         ),
+        // Through its frames, nested or not, in the document's order (ledger
+        // L497; measured 2026-12-01 by RL-12a2's review and 2026-12-03).
+        (
+            r"<mujoco><worldbody><frame><joint/></frame></worldbody></mujoco>",
+            "World body cannot have joints",
+        ),
+        (
+            r"<mujoco><worldbody><frame><freejoint/></frame></worldbody></mujoco>",
+            "World body cannot have joints",
+        ),
+        (
+            r#"<mujoco><worldbody><frame><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></frame></worldbody></mujoco>"#,
+            "World body cannot have inertia",
+        ),
+        (
+            r"<mujoco><worldbody><frame><frame><joint/></frame></frame></worldbody></mujoco>",
+            "World body cannot have joints",
+        ),
+        (
+            r#"<mujoco><worldbody><frame><joint/></frame><body><geom size="-1"/></body></worldbody></mujoco>"#,
+            "World body cannot have joints",
+        ),
     ] {
         let error = load_model(xml).unwrap_err().to_string();
         assert!(error.contains(words), "{xml}: {error}");
     }
+    // In a body's frame MuJoCo loads it, placed by the frame; this crate
+    // refuses it (registry D-FRAME-JOINT).
+    let error = load_model(
+        r#"<mujoco><worldbody><body><frame><joint/></frame><geom size=".1"/></body></worldbody></mujoco>"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("<joint> inside <frame>"), "{error}");
 }
 
 #[test]

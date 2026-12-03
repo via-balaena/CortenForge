@@ -5017,3 +5017,9 @@ d2b80dcd3c7dff16	sim/L0/mjcf/tests/default_classes.rs:460
 fbe4b8e132dddca4	sim/L0/mjcf/tests/default_classes.rs:455
 d639d8520c8761a2	sim/L0/mjcf/tests/default_classes.rs:453
 e40b04122f3e05f0	sim/L0/mjcf/tests/default_classes.rs:454
+1f57b599323bc0e1	sim/L0/mjcf/tests/read_tracking.rs:249
+54cbf7a036cbc689	sim/L0/mjcf/tests/read_tracking.rs:241
+6d21fec23ff6ad34	sim/L0/mjcf/tests/read_tracking.rs:237
+7dd46185ad5f4c6c	sim/L0/mjcf/tests/read_tracking.rs:253
+ae983dfe7aba283a	sim/L0/mjcf/tests/read_tracking.rs:245
+b6953bc3eaeba85b	sim/L0/mjcf/tests/read_tracking.rs:263

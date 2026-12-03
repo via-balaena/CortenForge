@@ -49,7 +49,9 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                         worldbody.items.push(MjcfItem::Site);
                     }
                     b"frame" => {
-                        worldbody.frames.push(parse_frame(reader, e, child_empty)?);
+                        worldbody
+                            .frames
+                            .push(parse_frame(reader, e, child_empty, true)?);
                         worldbody.items.push(MjcfItem::Frame);
                     }
                     b"composite" => {
@@ -75,14 +77,8 @@ pub(super) fn parse_worldbody<R: BufRead>(reader: &mut Reader<R>, empty: bool) -
                         worldbody.items.push(MjcfItem::Light);
                         skip_element(reader, b"light", child_empty)?;
                     }
-                    // MuJoCo 3.5.0's reader refuses these in the world body
-                    // (`xml_native_reader.cc:3523-3528`, `:3545`, `:3558`; ledgers
-                    // L251, L410).
-                    b"joint" | b"freejoint" => {
-                        return Err(MjcfError::invalid_model("World body cannot have joints"));
-                    }
-                    b"inertial" => {
-                        return Err(MjcfError::invalid_model("World body cannot have inertia"));
+                    tag @ (b"joint" | b"freejoint" | b"inertial") => {
+                        return Err(world_body_child(tag));
                     }
                     tag @ (b"replicate" | b"attach") => return Err(attach_refusal(tag)),
                     name => {
@@ -167,7 +163,8 @@ pub(super) fn parse_body<R: BufRead>(
                         body.items.push(MjcfItem::Site);
                     }
                     b"frame" => {
-                        body.frames.push(parse_frame(reader, e, child_empty)?);
+                        body.frames
+                            .push(parse_frame(reader, e, child_empty, false)?);
                         body.items.push(MjcfItem::Frame);
                     }
                     b"composite" => {
@@ -456,11 +453,13 @@ pub(super) fn parse_site_attrs(e: &BytesStart) -> Result<MjcfSite> {
     })
 }
 
-/// Parse frame element (`empty`: it closed itself, so it has no children).
+/// Parse frame element (`empty`: it closed itself, so it has no children;
+/// `in_world`: the world body holds it, through any frames).
 pub(super) fn parse_frame<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
     empty: bool,
+    in_world: bool,
 ) -> Result<MjcfFrame> {
     let mut frame = parse_frame_attrs(start)?;
     if empty {
@@ -488,7 +487,9 @@ pub(super) fn parse_frame<R: BufRead>(
                         frame.items.push(MjcfItem::Site);
                     }
                     b"frame" => {
-                        frame.frames.push(parse_frame(reader, e, child_empty)?);
+                        frame
+                            .frames
+                            .push(parse_frame(reader, e, child_empty, in_world)?);
                         frame.items.push(MjcfItem::Frame);
                     }
                     b"composite" => {
@@ -516,6 +517,12 @@ pub(super) fn parse_frame<R: BufRead>(
                         frame.lights.push(read_light(e, false)?);
                         frame.items.push(MjcfItem::Light);
                         skip_element(reader, b"light", child_empty)?;
+                    }
+                    // MuJoCo reads a frame's children as its body's
+                    // (`mjXReader::Body`, given the frame), so in the world
+                    // body's frames as the world body's (ledger L497).
+                    tag @ (b"joint" | b"freejoint" | b"inertial") if in_world => {
+                        return Err(world_body_child(tag));
                     }
                     tag @ (b"joint" | b"freejoint" | b"inertial") => {
                         return Err(MjcfError::unsupported(format!(
@@ -558,6 +565,18 @@ fn child_class(
         });
     }
     Ok(())
+}
+
+/// The refusal of a `<joint>`, `<freejoint>` or `<inertial>` (`tag`) in the
+/// world body, directly or in its frames, in MuJoCo 3.5.0's words
+/// (`xml_native_reader.cc:3523-3528`, `:3545`, `:3558`; ledgers L251, L410,
+/// L497).
+fn world_body_child(tag: &[u8]) -> MjcfError {
+    MjcfError::invalid_model(if tag == b"inertial" {
+        "World body cannot have inertia"
+    } else {
+        "World body cannot have joints"
+    })
 }
 
 /// The refusal of a `<replicate>` or an `<attach>`, which sim-mjcf does not
