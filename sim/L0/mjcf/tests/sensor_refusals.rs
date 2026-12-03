@@ -16,7 +16,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use sim_mjcf::load_model;
+use sim_mjcf::{load_model, model_from_mjcf, parse_mjcf_str};
 
 /// `(case, document, this crate's error)`; MuJoCo's reason is the error's
 /// words before the sensor's number.
@@ -272,5 +272,28 @@ fn an_empty_name_is_refused_where_mujoco_checks_one() {
             error.contains(attribute) && !error.contains("missing name"),
             "{xml}: {error}"
         );
+    }
+}
+
+/// C16's two documents, parsed and then built as a model built in code is
+/// ([`model_from_mjcf`]), which no reader checks: each meets its refusal as
+/// its sensor is built. Loaded as documents, the reader's check
+/// (`sensor_read_fault`) refuses each first; the lines fix-diff FW-4 and
+/// FA-4's X17b and X19 name run only here.
+#[test]
+fn a_sensor_built_in_code_meets_the_same_refusals() {
+    for (xml, words) in [
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" refname=""/></sensor></mujoco>"#,
+            "refname '' given but reftype is missing",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><geom name="g" size=".1"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" body1="b" geom2="g2"/></sensor></mujoco>"#,
+            "exactly one of (geom1, body1) must be specified",
+        ),
+    ] {
+        let mjcf = parse_mjcf_str(xml).expect(xml);
+        let error = model_from_mjcf(&mjcf, None).expect_err(xml).to_string();
+        assert!(error.contains(words), "{xml}: {error}");
     }
 }
