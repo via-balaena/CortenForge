@@ -126,3 +126,31 @@ fn a_cable_joints_type_axis_and_fixed_equality_are_read() {
         assert!(load_model(&doc).is_ok(), "{doc}");
     }
 }
+
+/// A cable's first `<skin>` is read and a later one is not, as MuJoCo's
+/// `FirstChildElement` reads it (`xml_native_reader.cc:2578`): in a frame,
+/// below which MuJoCo checks no schema, of a bad group or an unknown
+/// material on one of two skins, the first's is refused.
+#[test]
+fn a_cables_first_skin_is_read() {
+    let cable = |skins: &str| {
+        format!(
+            r#"<mujoco><asset><material name="m"/></asset><worldbody><frame><composite prefix="" type="cable" count="4 1 1" curve="s 0 0" size="1" initial="none"><geom type="box" size=".01 .01 .01"/>{skins}</composite></frame></worldbody></mujoco>"#
+        )
+    };
+    for skins in [
+        r#"<skin group="1"/><skin group="9"/>"#,
+        r#"<skin material="m"/><skin material="nope"/>"#,
+    ] {
+        let doc = cable(skins);
+        assert!(load_model(&doc).is_ok(), "{doc}");
+    }
+    refused(
+        &cable(r#"<skin group="9"/><skin group="1"/>"#),
+        "skin group must be between 0 and 5",
+    );
+    refused(
+        &cable(r#"<skin material="nope"/><skin material="m"/>"#),
+        "'nope'",
+    );
+}

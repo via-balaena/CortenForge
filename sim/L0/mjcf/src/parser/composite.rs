@@ -4,7 +4,7 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::io::BufRead;
 
-use crate::error::{MjcfError, Result, ValueCount};
+use crate::error::{Location, MjcfError, Result, ValueCount};
 use crate::keywords;
 
 use crate::types::{
@@ -12,18 +12,30 @@ use crate::types::{
     MjcfJointType,
 };
 
-use super::attrs::{Attrs, is_c_space, skip_element, unread_child};
+use super::attrs::{Attrs, Kept, is_c_space, skip_element, unread_child};
 
 // ============================================================================
 // Composite parsing
 // ============================================================================
 
 /// Parse a `<composite>` element with all its attributes and child elements
-/// (`empty`: it closed itself, so it has none).
+/// (`empty`: it closed itself, so it has none). A fault MuJoCo names at the
+/// composite is named at it, though its children are read first.
 pub(super) fn parse_composite<R: BufRead>(
     reader: &mut Reader<R>,
     e: &BytesStart,
     empty: bool,
+) -> Result<MjcfComposite> {
+    let at = Location::position(reader.buffer_position());
+    read_composite(reader, e, empty, &at).map_err(|e| e.with_location_if_unknown(at))
+}
+
+/// [`parse_composite`]'s work; `at` is the composite's place.
+fn read_composite<R: BufRead>(
+    reader: &mut Reader<R>,
+    e: &BytesStart,
+    empty: bool,
+    at: &Location,
 ) -> Result<MjcfComposite> {
     Attrs::read(e, "mujoco/body/composite", |a| {
         let prefix = a.string("prefix").unwrap_or_default();
@@ -62,7 +74,7 @@ pub(super) fn parse_composite<R: BufRead>(
         let (joint, geom, site, skin_material) = if empty {
             (None, None, None, None)
         } else {
-            parse_composite_children(reader)?
+            parse_composite_children(reader, at)?
         };
         // MuJoCo 3.5.0 reads the composite's own `limited` for each `<joint>`
         // child (`OneComposite`, `xml_native_reader.cc:2669`), its schema
@@ -100,17 +112,19 @@ pub(super) fn parse_composite<R: BufRead>(
 /// read: fix-diff review FA-2), then every `<joint>` (`:2638-2685`).
 #[derive(Default)]
 struct Children {
-    skin: Option<BytesStart<'static>>,
-    geom: Option<BytesStart<'static>>,
-    site: Option<BytesStart<'static>>,
-    joints: Vec<BytesStart<'static>>,
+    skin: Option<Kept>,
+    geom: Option<Kept>,
+    site: Option<Kept>,
+    joints: Vec<Kept>,
 }
 
 /// A `<composite>`'s children, up to its end tag, read in `OneComposite`'s
 /// order whatever theirs in the document: its skin's material, its geom, its
-/// site, then its `<joint kind="main">`.
+/// site, then its `<joint kind="main">`; a second joint refused at the
+/// composite (`at`), as MuJoCo names it.
 fn parse_composite_children<R: BufRead>(
     reader: &mut Reader<R>,
+    at: &Location,
 ) -> Result<(
     Option<CompositeJoint>,
     Option<CompositeGeom>,
@@ -124,7 +138,7 @@ fn parse_composite_children<R: BufRead>(
         match reader.read_event_into(&mut buf) {
             Ok(ref event @ (Event::Start(ref child) | Event::Empty(ref child))) => {
                 let child_empty = matches!(event, Event::Empty(_));
-                let owned = child.clone().into_owned();
+                let owned = Kept::new(child, reader);
                 match child.name().as_ref() {
                     b"skin" => {
                         children.skin.get_or_insert(owned);
@@ -157,30 +171,33 @@ fn parse_composite_children<R: BufRead>(
     // Its skin, its group from 0 to 5: a skin is drawn, not simulated (book
     // L47), and its material is kept for the skin a cable of boxes makes.
     let skin = match children.skin {
-        Some(ref e) => Attrs::read(e, "mujoco/body/composite/skin", |a| {
-            a.boolean("texcoord")?;
-            let material = a.string("material");
-            a.vec4("rgba")?;
-            a.real("inflate")?;
-            a.int("subgrid")?;
-            super::deformable::skin_group(a)?;
-            Ok(material)
+        Some(ref skin) => skin.read(|e| {
+            Attrs::read(e, "mujoco/body/composite/skin", |a| {
+                a.boolean("texcoord")?;
+                let material = a.string("material");
+                a.vec4("rgba")?;
+                a.real("inflate")?;
+                a.int("subgrid")?;
+                super::deformable::skin_group(a)?;
+                Ok(material)
+            })
         })?,
         None => None,
     };
     let geom = children
         .geom
         .as_ref()
-        .map(parse_composite_geom_attrs)
+        .map(|geom| geom.read(parse_composite_geom_attrs))
         .transpose()?;
     let site = children
         .site
         .as_ref()
-        .map(parse_composite_site_attrs)
+        .map(|site| site.read(parse_composite_site_attrs))
         .transpose()?;
     let mut joint = None;
-    for e in &children.joints {
-        joint = Some(parse_composite_joint_attrs(e, joint.is_some())?);
+    for kept in &children.joints {
+        let second = joint.is_some().then_some(at);
+        joint = Some(kept.read(|e| parse_composite_joint_attrs(e, second))?);
     }
     Ok((joint, geom, site, skin))
 }
@@ -203,20 +220,25 @@ fn parse_composite_site_attrs(e: &BytesStart) -> Result<CompositeSite> {
 
 /// Parse attributes of a `<composite><joint kind="main">` child, in
 /// `OneComposite`'s order (`xml_native_reader.cc:2638-2685`). `kind` is
-/// required, and `main` is MuJoCo's one kind (`jkind_map`); a second joint
-/// of a kind (`second`) is refused after its kind is read, as MuJoCo's
-/// `mjCComposite::AddDefaultJoint` refuses it for every type but the
-/// particle, which 3.5.0 no longer makes (`user_composite.cc:91-103`).
-fn parse_composite_joint_attrs(e: &BytesStart, second: bool) -> Result<CompositeJoint> {
+/// required, and `main` is MuJoCo's one kind (`jkind_map`). A second joint
+/// of a kind (`second`: the composite's place) is refused at the composite
+/// after its kind is read, as MuJoCo's `mjCComposite::AddDefaultJoint`
+/// refuses it for every type but the particle, which 3.5.0 no longer makes
+/// (`user_composite.cc:91-103`).
+fn parse_composite_joint_attrs(
+    e: &BytesStart,
+    second: Option<&Location>,
+) -> Result<CompositeJoint> {
     Attrs::read(e, "mujoco/body/composite/joint", |a| {
         a.keyword("kind", |s| (s == "main").then_some(()))?
             .ok_or_else(|| MjcfError::missing_attribute("joint", "kind"))?;
-        if second {
+        if let Some(composite) = second {
             return Err(MjcfError::invalid_value(
                 "composite",
                 "joint",
                 "Only particles are allowed to have multiple joints",
-            ));
+            )
+            .at(composite.clone()));
         }
         // A cable's joints take none of these (measured: every model array
         // equal with and without each; `MakeCable` sets each joint's type,

@@ -30,7 +30,7 @@ use std::cell::Cell;
 use std::io::BufRead;
 use std::num::IntErrorKind;
 
-use crate::error::{MjcfError, Result, ValueCount};
+use crate::error::{Location, MjcfError, Result, ValueCount};
 use crate::types::{Prefix, TfAuto};
 
 /// C's `isspace` in the "C" locale: Rust's ASCII whitespace and the vertical tab.
@@ -694,6 +694,29 @@ pub(super) fn unread_child_of(parent: &str, parent_tag: &str, tag: &[u8]) -> Opt
         None => Some(MjcfError::xml(format!(
             "no element at schema path {parent} (an internal error)"
         ))),
+    }
+}
+
+/// A child element kept to be read after the reader has passed it, as MuJoCo
+/// 3.5.0 reads some elements' children in its own order: its start tag, and
+/// where it is, so that an error reading it names it.
+pub(super) struct Kept {
+    element: BytesStart<'static>,
+    at: u64,
+}
+
+impl Kept {
+    /// `e`, the element `reader` has just read.
+    pub(super) fn new<R>(e: &BytesStart, reader: &Reader<R>) -> Self {
+        Self {
+            element: e.clone().into_owned(),
+            at: reader.buffer_position(),
+        }
+    }
+
+    /// The element read by `read`, an error it raises named at the element.
+    pub(super) fn read<T>(&self, read: impl FnOnce(&BytesStart) -> Result<T>) -> Result<T> {
+        read(&self.element).map_err(|e| e.with_location_if_unknown(Location::position(self.at)))
     }
 }
 

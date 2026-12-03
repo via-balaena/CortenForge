@@ -511,6 +511,9 @@ enum Place {
         ident: Ident,
         within: Option<(ElementKind, Ident)>,
     },
+    /// A byte position of the document, just past an element's start tag,
+    /// which the parser's caller turns into the element's line and path.
+    Position(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -587,6 +590,13 @@ impl Location {
         self
     }
 
+    /// The element whose start tag ends just before byte `position` of the
+    /// document: an element the parser read after reading past it, located
+    /// at it by the parser's caller ([`MjcfError::at_reader_position`]).
+    pub(crate) fn position(position: u64) -> Self {
+        Self(Some(Box::new(Place::Position(position))))
+    }
+
     fn is_unknown(&self) -> bool {
         self.0.is_none()
     }
@@ -598,6 +608,7 @@ impl fmt::Display for Location {
             None => Ok(()),
             Some(Place::Parsed { line, path }) if path.is_empty() => write!(f, " (line {line})"),
             Some(Place::Parsed { line, path }) => write!(f, " (line {line}: {path})"),
+            Some(Place::Position(position)) => write!(f, " (byte {position})"),
             Some(Place::Element {
                 kind,
                 ident,
@@ -892,6 +903,17 @@ impl MjcfError {
     pub(crate) fn at(mut self, at: Location) -> Self {
         if let Some(slot) = self.location_mut() {
             *slot = at;
+        }
+        self
+    }
+
+    /// The error with a location that is a byte position of the document
+    /// ([`Location::position`]) replaced by the one `locate` makes of it.
+    pub(crate) fn at_reader_position(mut self, locate: impl FnOnce(u64) -> Location) -> Self {
+        if let Some(slot) = self.location_mut()
+            && let Some(Place::Position(position)) = slot.0.as_deref()
+        {
+            *slot = locate(*position);
         }
         self
     }
