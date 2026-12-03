@@ -1,0 +1,1 @@
+<mujoco><compiler fusestatic="true"/><worldbody><body name="s"><geom size=".1"/></body><body name="f"><joint name="j"/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="dof" objname="j"/></tuple></custom></mujoco>

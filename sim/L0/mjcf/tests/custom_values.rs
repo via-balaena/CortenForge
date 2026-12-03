@@ -154,3 +154,27 @@ fn a_numerics_data_is_its_numbers_then_zeros() {
     assert_eq!(model.numerics[0].data, [1.0, 2.0, 0.0, 0.0]);
     assert_eq!(model.texts[0].data, "  ");
 }
+
+/// The text a cable makes, `composite_<prefix>`, is named among the texts: a
+/// written text of its name is refused, as MuJoCo 3.5.0 refuses it, for a
+/// cable with a prefix and for one with none (measured 2026-12-02; ledger
+/// L503).
+#[test]
+fn a_cables_text_is_named_among_the_texts() {
+    for (doc, words) in [
+        (
+            r#"<mujoco><worldbody><composite type="cable" prefix="c" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/></composite></worldbody><custom><text name="composite_c" data="x"/></custom></mujoco>"#,
+            "repeated name 'composite_c' in text",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/></composite></worldbody><custom><text name="composite_" data="x"/></custom></mujoco>"#,
+            "repeated name 'composite_' in text",
+        ),
+    ] {
+        let error = load_model(doc)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(error.contains(words), "{doc}: {error}");
+    }
+}

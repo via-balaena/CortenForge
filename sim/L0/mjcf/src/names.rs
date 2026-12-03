@@ -28,7 +28,8 @@
 //!
 //! A body's cameras and lights are checked after its sites (ledger L376).
 //! A `<custom>` element's name is checked as it is read (`parser::custom`),
-//! as MuJoCo's reader checks it. A mesh's and a
+//! as MuJoCo's reader checks it; a cable's text, among the texts, after the
+//! tree (ledger L503). A mesh's and a
 //! height field's written names are checked before any other, before the
 //! classes are applied (`builder::mesh::check_written_names`), then the
 //! names they take from their files (`builder::mesh::name_assets`), which
@@ -65,9 +66,10 @@ impl Seen {
 /// tendons, actuators, sensors and keyframes; then the world's tree, each
 /// body, then its joints, geoms, sites, cameras and lights, then its child
 /// bodies (MuJoCo reads a body's elements in document order); then the
-/// `frames` ([`frame_names`]); then the skins the cables make and the
-/// extension's plugin instances, which MuJoCo checks only when it compiles,
-/// in its object order (`mjtObj`, `mjmodel.h:278`, `:292`).
+/// `frames` ([`frame_names`]); then the skins the cables make, the texts
+/// (a cable's after the written ones) and the extension's plugin instances,
+/// which MuJoCo checks only when it compiles, in its object order (`mjtObj`,
+/// `mjmodel.h:278`, `:292`).
 ///
 /// Within a section and within a body this crate keeps each kind apart, so
 /// of two repeats there, the one it names can be another than MuJoCo's
@@ -135,6 +137,13 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
     // checks, a frame's among them (fix-diff reviews FA-3, FX-3).
     for skin in model.skins.iter().filter(|s| s.from_cable) {
         seen.add(ElementKind::Skin, &skin.name, Location::unknown)?;
+    }
+    // The texts, the written ones (each checked as it was read,
+    // `parser::custom`) and then the one each cable makes, whose name MuJoCo
+    // does not check as it makes it (`user_composite.cc:257-259`): among the
+    // texts, after the skins and before the plugins (ledger L503).
+    for text in &model.texts {
+        seen.add(ElementKind::Text, &text.name, Location::unknown)?;
     }
     for plugin in model.extensions.iter().flat_map(|e| &e.plugins) {
         for instance in &plugin.instances {

@@ -39,6 +39,7 @@ mod skin;
 mod sleep;
 pub mod tendon;
 pub mod texture;
+mod tuple;
 mod view;
 
 use nalgebra::{DVector, UnitQuaternion, Vector3};
@@ -528,7 +529,8 @@ fn model_from_mjcf_unwrapped(
     // compiles the flexes, then the skins, then the height fields), the
     // equalities (each in turn: a flex
     // equality's flex, a joint equality's joints since RL-10d), the tendons,
-    // the actuators, the sensors, the sites' and tendons' materials and the
+    // the actuators, the sensors, the tuples (since RL-12a3c), the sites' and
+    // tendons' materials and the
     // materials' textures (`IndexAssets` once every element is compiled),
     // a moving body's mass and inertia, then the free joint below the world's
     // children, as MuJoCo's `CopyTree` refuses it. An automatic range that
@@ -545,6 +547,7 @@ fn model_from_mjcf_unwrapped(
     builder.check_tendons()?;
     builder.check_actuators()?;
     builder.check_sensors()?;
+    builder.check_tuples(&mjcf)?;
     crate::validation::check_late_asset_references(&mjcf)?;
     builder.check_moving_body_mass()?;
     builder.check_free_joints_on_top_level()?;
@@ -755,12 +758,15 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     // Before discardvisual/fusestatic, which need to see the expanded bodies.
     // Each body-level flexcomp is made in the same walk, as MuJoCo's reader
     // makes it, and put in its place once the frames are composed.
-    let (composite_excludes, made_flexcomps, cable_skins) =
+    let composites =
         composite::expand_composites(&mut mjcf.worldbody, &resolver, &mjcf.compiler, base_path)?;
-    mjcf.contact.excludes.extend(composite_excludes);
-    // The skins the cables of boxes make, after the written ones, as MuJoCo
-    // adds them reading `<worldbody>`, which it reads last.
-    mjcf.skins.extend(cable_skins);
+    let made_flexcomps = composites.flexcomps;
+    mjcf.contact.excludes.extend(composites.excludes);
+    // The skins the cables of boxes make and the text every cable makes,
+    // after the written ones, as MuJoCo adds them reading `<worldbody>`,
+    // which it reads last.
+    mjcf.skins.extend(composites.skins);
+    mjcf.texts.extend(composites.texts);
 
     // Expand <frame> elements: compose transforms into children (a geom keeps its frame, which
     // `process_geom` composes last), lift onto parent bodies.

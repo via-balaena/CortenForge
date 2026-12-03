@@ -2,8 +2,8 @@
 //! reads them (`mjXReader::Custom`, `xml_native_reader.cc:3024-3149`), each
 //! refused where that reader refuses it. Nothing of them reaches the model
 //! (registry `D-CUSTOM-NUMERIC-TEXT`); a tuple's elements are looked up as
-//! MuJoCo's compiler looks them up (`builder`), and keep the bodies
-//! `fusestatic` keeps and the geoms `discardvisual` keeps for one.
+//! MuJoCo's compiler looks them up (`builder::tuple`), and keep the bodies
+//! `fusestatic` keeps and the geoms `discardvisual` keeps.
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};

@@ -79,13 +79,16 @@ impl Referenced {
             names.insert(distance.geom1.clone());
             names.extend(distance.geom2.clone());
         }
+        // A tuple's geom elements, each by its name as MuJoCo's compiler
+        // holds it ([`super::tuple::tuple_names`]).
         for tuple in &mjcf.tuples {
             names.extend(
                 tuple
                     .elements
                     .iter()
-                    .filter(|element| element.objtype == "geom")
-                    .map(|element| element.objname.clone()),
+                    .zip(super::tuple::tuple_names(tuple))
+                    .filter(|(element, _)| element.objtype == "geom")
+                    .map(|(_, name)| name.to_owned()),
             );
         }
         let mut referenced = Self {

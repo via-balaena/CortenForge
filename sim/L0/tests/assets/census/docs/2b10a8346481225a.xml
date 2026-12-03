@@ -1,0 +1,1 @@
+<mujoco><custom><tuple name="t"><element objtype="body" objname="world"/></tuple></custom></mujoco>

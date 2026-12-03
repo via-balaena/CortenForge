@@ -1,0 +1,1 @@
+<mujoco><worldbody><flexcomp name="f" type="grid" count="2 2 1" spacing=".1 .1 .1" dim="2"><edge equality="false"/></flexcomp></worldbody><custom><tuple name="t"><element objtype="body" objname="f_0"/><element objtype="flex" objname="f"/></tuple></custom></mujoco>

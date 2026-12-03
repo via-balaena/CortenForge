@@ -2713,6 +2713,41 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "attribute 'data' has too much data",
         "expected at most 1 values, found 2 in attribute 'data' on <numeric> (line 1: custom > numeric 'n')",
     ),
+    // A tuple's fault beside another: MuJoCo compiles the bodies' geoms and
+    // the sensors before the tuples, and the sites' materials (`IndexAssets`),
+    // the moving bodies' mass and the keyframes after them
+    // (`user_model.cc:4933-4976`), as this crate checks the tuples since
+    // RL-12a3c (measured 2026-12-02).
+    (
+        "a tuple's object beside a sensor's joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="nope"/></sensor><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized name 'nope' of sensorized object",
+        "unknown joint 'nope' (sensor #0)",
+    ),
+    (
+        "a tuple's object beside a geom's material",
+        r#"<mujoco><worldbody><body name="b"><geom size=".1" material="nope"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "material 'nope' not found in geom 0",
+        "unknown material 'nope' (geom #0 in body 'b')",
+    ),
+    (
+        "a tuple's object beside a site's material",
+        r#"<mujoco><worldbody><body name="b"><geom size=".1"/><site material="nope"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's object beside a moving body's mass",
+        r#"<mujoco><worldbody><body name="b"><joint/><geom size=".1" mass="0"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's object beside a keyframe's qpos",
+        r#"<mujoco><worldbody><body name="b"><joint/><geom size=".1"/></body></worldbody><keyframe><key qpos="1 2"/></keyframe><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
 ];
 
 #[test]

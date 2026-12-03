@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="s"><camera name="c"/><site name="ss"/><geom name="sg" size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="camera" objname="c"/><element objtype="site" objname="ss"/><element objtype="geom" objname="sg"/></tuple></custom></mujoco>

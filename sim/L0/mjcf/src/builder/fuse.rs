@@ -83,13 +83,16 @@ impl FuseReferences {
             site_names.extend(body.sites.iter().map(|site| site.name.as_str()));
             stack.extend(&body.children);
         }
+        // A tuple's body elements, each by its name as MuJoCo's compiler
+        // holds it ([`super::tuple::tuple_names`]).
         for tuple in &mjcf.tuples {
             bodies.extend(
                 tuple
                     .elements
                     .iter()
-                    .filter(|element| element.objtype == "body")
-                    .map(|element| element.objname.clone()),
+                    .zip(super::tuple::tuple_names(tuple))
+                    .filter(|(element, _)| element.objtype == "body")
+                    .map(|(_, name)| name.to_owned()),
             );
         }
         let mut force_torque_sites = Vec::new();

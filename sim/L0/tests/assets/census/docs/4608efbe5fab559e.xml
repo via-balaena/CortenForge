@@ -1,0 +1,1 @@
+<mujoco><compiler discardvisual="true"/><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="g" size="0.1"/></body><geom name="v" size="0.1" contype="0" conaffinity="0"/></worldbody><custom><tuple name="t"><element objtype="geom" objname="v"/></tuple></custom></mujoco>
