@@ -1,9 +1,10 @@
 //! A `<key>` field written shorter than the model's, padded as MuJoCo 3.5.0's
 //! `ExpandKeyframe` pads it (`user_model.cc:4754-4797`; ledger L499): `qvel`,
-//! `act` and `ctrl` with 0; `qpos` past its last value with each joint's
-//! value from `ComputeReference` as measured (a free joint 0 0 0 1 0 0 0
-//! whatever its body's pose, a ball 1 0 0 0, a hinge or a slide its `ref` as
-//! written, in degrees too); `mpos` and `mquat` for each mocap body they do
+//! `act` and `ctrl` with 0; `qpos` past its last value with what
+//! `ComputeReference` writes from each joint, by its class's joint type (a
+//! hinge or a slide its `ref` as written, in degrees too; a ball 1 0 0 0; a
+//! free joint its body's pose as written; a `<freejoint>` a hinge's), a
+//! quaternion made unit after; `mpos` and `mquat` for each mocap body they do
 //! not wholly write with its `pos` and `quat` as written (before a frame
 //! composes into them; an `euler` or other alternative leaves `quat`
 //! identity). A field longer than the model's is refused. Each value was
@@ -71,7 +72,8 @@ fn a_short_field_is_padded_as_mujoco_pads_it() {
 #[test]
 fn a_short_qpos_takes_each_joints_value_as_mujoco_computes_it() {
     for (xml, want) in [
-        // A free joint pads 0 0 0 1 0 0 0, not its body's pose.
+        // A free joint in the main class, a hinge's: 0, then a unit
+        // quaternion, not its body's pose.
         (
             r#"<mujoco><worldbody><body pos="5 6 7" quat="0 1 0 0"><freejoint/><geom size=".1"/></body></worldbody><keyframe><key qpos="1"/></keyframe></mujoco>"#,
             vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
@@ -171,4 +173,113 @@ fn a_long_field_is_refused() {
         let error = load_model(&xml).expect_err(&xml).to_string();
         assert!(error.contains("does not match"), "{key}: {error}");
     }
+}
+
+/// A short `qpos` padded by each joint's CLASS's type, which MuJoCo 3.5.0's
+/// `ComputeReference` reads from its copy of the joint's type, set from the
+/// class when the joint is made and from the joint only once the bodies
+/// compile, after the keyframes are padded (review round 1 RW-1): a write
+/// runs into the next joints' places, which those overwrite; a `<freejoint>`
+/// and a cable's joints take no class of the document's and pad as a hinge
+/// of `ref` 0; a flexcomp's take their class's. Each value measured on MuJoCo
+/// 3.5.0 (2026-12-03).
+#[test]
+fn a_short_qpos_pads_by_each_joints_class_type() {
+    for (xml, want) in [
+        // a free joint writing a `ref`, under the main class's hinge
+        (
+            r#"<mujoco><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body pos="5 6 7"><joint type="free" ref="3"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 3.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a hinge in a class of balls, which writes into the next joint's places
+        (
+            r#"<mujoco><default><default class="b"><joint type="ball"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body><joint class="b" type="hinge" ref="0.7"/><geom size=".1"/></body><body><joint class="b"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 1.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a joint in a class of free joints, its body's pose as written
+        (
+            r#"<mujoco><default><joint type="free"/></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body pos="5 6 7" quat="0 1 0 0"><joint/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 5.0, 6.0, 7.0, 0.0, 1.0, 0.0, 0.0],
+        ),
+        // a `<freejoint>` under a class of balls, a hinge's
+        (
+            r#"<mujoco><default><joint type="ball"/></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body pos="5 6 7"><freejoint/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a hinge under a class of free joints before a `<freejoint>`
+        (
+            r#"<mujoco><default><joint type="free"/></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body pos="5 6 7"><freejoint/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a slide in a `childclass` of balls
+        (
+            r#"<mujoco><default><default class="b"><joint type="ball"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body childclass="b"><joint type="slide" ref="0.4"/><geom size=".1"/></body><body><joint type="ball"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 1.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a hinge in a class of slides, its class's `ref`
+        (
+            r#"<mujoco><default><default class="s"><joint type="slide" ref="0.9"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body><joint class="s" type="hinge"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 0.9],
+        ),
+        // a class's `ref` in degrees
+        (
+            r#"<mujoco><compiler angle="degree"/><default><default class="h"><joint ref="30"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body><joint class="h"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 30.0],
+        ),
+        // a cable's joints under a main class of free joints, hinges'
+        (
+            r#"<mujoco><default><joint type="free"/></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><composite type="cable" curve="s" count="4 1 1" size="1" initial="none"><geom type="capsule" size=".01"/></composite></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a cable's joints under a main class of slides
+        (
+            r#"<mujoco><default><joint type="slide" ref="0.3"/></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><composite type="cable" curve="s" count="4 1 1" size="1" initial="none"><geom type="capsule" size=".01"/></composite></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        // a slide padded after a written hinge (review round 1 RA-9, M09)
+        (
+            r#"<mujoco><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body><joint type="slide" ref="0.4"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.1"/></keyframe></mujoco>"#,
+            vec![0.1, 0.4],
+        ),
+    ] {
+        let m = load(xml);
+        let got = m.keyframes[0].qpos.as_slice();
+        assert!(close(got, &want), "{xml}: {got:?}");
+    }
+    // A flexcomp's slides under a main class of balls pad as balls: each
+    // writes four values from one place, the last ones past the end of
+    // MuJoCo's reference `qpos` (undefined behaviour: it may stop, so not a
+    // census document); the places within it as MuJoCo gives them where it
+    // loads.
+    let flexcomp = r#"<flexcomp name="f" type="grid" count="2 2 1" spacing=".1 .1 .1" dim="2"/>"#;
+    let m = load(&format!(
+        r#"<mujoco><default><joint type="ball"/></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body>{flexcomp}</worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#
+    ));
+    let mut want = vec![1.0; 13];
+    want[0] = 0.5;
+    let got = m.keyframes[0].qpos.as_slice();
+    assert!(close(got, &want), "{got:?}");
+    // An `mquat` whose group is cut short takes the body's whole `quat`
+    // (review round 1 RA-9, M62).
+    let q = load(r#"<mujoco><worldbody><body mocap="true" pos="1 2 3" quat="0 1 0 0"/></worldbody><keyframe><key mquat="1 0"/></keyframe></mujoco>"#).keyframes[0].mquat[0];
+    assert!(close(&[q.w, q.i, q.j, q.k], &[0.0, 1.0, 0.0, 0.0]), "{q:?}");
+}
+
+/// A cable whose `<joint kind="main">` writes `type="free"`: MuJoCo 3.5.0
+/// pads a short `qpos` with each cable body's pose, a write running past the
+/// end of its reference `qpos` (measured: of 16 runs, 10 loaded it as `0.5
+/// 0.316 0 0 0.949 …` and 6 stopped, killed); this crate pads as for the
+/// cable's other joints, a hinge's of `ref` 0 (registry
+/// D-KEYFRAME-CABLE-FREE). Not a census document: MuJoCo stops on it.
+#[test]
+fn a_cable_joint_written_free_pads_as_a_hinge() {
+    let joint = r#"<joint kind="main" type="free"/>"#;
+    let m = load(&format!(
+        r#"<mujoco><worldbody><body><joint type="hinge"/><geom size=".1"/></body><composite type="cable" curve="s" count="4 1 1" size="1" initial="none">{joint}<geom type="capsule" size=".01"/></composite></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#
+    ));
+    let got = m.keyframes[0].qpos.as_slice();
+    assert!(
+        close(got, &[0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
+        "{got:?}"
+    );
 }

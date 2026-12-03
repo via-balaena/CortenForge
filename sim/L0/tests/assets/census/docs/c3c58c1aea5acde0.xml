@@ -1,0 +1,1 @@
+<mujoco><default><default class="b"><joint type="ball"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body><joint class="b" type="hinge" ref="0.7"/><geom size=".1"/></body><body><joint class="b"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>

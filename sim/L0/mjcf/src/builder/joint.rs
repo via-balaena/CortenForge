@@ -190,21 +190,18 @@ impl ModelBuilder {
                     ref_pos
                 };
                 self.qpos0_values.push(ref_val);
-                self.key_qpos_pad.push(ref_pos);
                 // qpos_spring: uses springref (already converted to radians for hinge)
                 self.qpos_spring_values.push(spring_ref_converted);
             }
             MjJointType::Slide => {
                 // Slide ref is translational — not angle-valued
                 self.qpos0_values.push(joint.ref_pos.unwrap_or(0.0));
-                self.key_qpos_pad.push(joint.ref_pos.unwrap_or(0.0));
                 self.qpos_spring_values.push(spring_ref_converted);
             }
             MjJointType::Ball => {
                 // Quaternion identity [w, x, y, z] = [1, 0, 0, 0]
                 let qpos0_ball = [1.0, 0.0, 0.0, 0.0];
                 self.qpos0_values.extend_from_slice(&qpos0_ball);
-                self.key_qpos_pad.extend_from_slice(&qpos0_ball);
                 // Ball: qpos_spring = qpos0 (MuJoCo ignores springref for ball joints)
                 self.qpos_spring_values.extend_from_slice(&qpos0_ball);
             }
@@ -213,8 +210,6 @@ impl ModelBuilder {
                 let q = body_quat.into_inner();
                 let qpos0_free = [body_pos.x, body_pos.y, body_pos.z, q.w, q.i, q.j, q.k];
                 self.qpos0_values.extend_from_slice(&qpos0_free);
-                self.key_qpos_pad
-                    .extend_from_slice(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
                 // Free: qpos_spring = qpos0 (MuJoCo ignores springref for free joints)
                 self.qpos_spring_values.extend_from_slice(&qpos0_free);
             }

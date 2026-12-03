@@ -16,7 +16,7 @@ use super::mass::{
 use super::orientation::{MJ_EPS, OrientationError, resolve_orientation};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::keywords;
-use crate::types::{InertiaFromGeom, MjcfBody, MjcfGeom, MjcfJointType, TfAuto};
+use crate::types::{InertiaFromGeom, MjcfBody, MjcfGeom, MjcfJoint, MjcfJointType, TfAuto};
 use sim_core::GeomType;
 
 /// What MuJoCo 3.5.0's compiler refuses a body's `fullinertia` beside, in
@@ -84,6 +84,37 @@ impl ModelBuilder {
         self.body_geom_num[0] = num_geoms;
 
         Ok(())
+    }
+
+    /// What MuJoCo 3.5.0 writes from `joint` of `body` into a keyframe's
+    /// short `qpos` padding, from its first qpos address (`ComputeReference`,
+    /// `user_model.cc:4704-4737`; measured, review round 1 RW-1): by its
+    /// class's joint type, not its own — MuJoCo's copy of the type, which
+    /// that reads, is set from the class when the joint is made and from
+    /// the joint only when the bodies compile, after the keyframes are
+    /// padded (`user_objects.cc:2754-2777`, `user_model.cc:4879`, `:4932`).
+    /// A hinge or a slide writes its `ref` as written, a ball 1 0 0 0, a free
+    /// joint its body's `pos` and `quat` as written. A `<freejoint>` and a
+    /// cable's joints take no class of the document's: a hinge, `ref` 0.
+    pub(crate) fn key_qpos_write(&self, joint: &MjcfJoint, body: &MjcfBody) -> Vec<f64> {
+        let class_type = if joint.freejoint || self.cable_joints.contains(&joint.name) {
+            None
+        } else {
+            self.resolver
+                .class(joint.class.as_deref())
+                .ok()
+                .and_then(|class| class.joint.as_ref())
+                .and_then(|defaults| defaults.joint_type)
+        };
+        match class_type.unwrap_or(MjcfJointType::Hinge) {
+            MjcfJointType::Hinge | MjcfJointType::Slide => vec![joint.ref_pos.unwrap_or(0.0)],
+            MjcfJointType::Ball => vec![1.0, 0.0, 0.0, 0.0],
+            MjcfJointType::Free => {
+                let pos = body.pose_as_written.map_or(body.pos, |(pos, _)| pos);
+                let quat = body.quat_as_written.unwrap_or(body.quat);
+                vec![pos.x, pos.y, pos.z, quat[0], quat[1], quat[2], quat[3]]
+            }
+        }
     }
 
     /// Process a body and its descendants.
@@ -257,8 +288,11 @@ impl ModelBuilder {
         let mut current_last_dof = parent_last_dof;
 
         for joint in &body.joints {
+            let adr = self.qpos0_values.len();
             let jnt_id =
                 self.process_joint(joint, body_id, current_last_dof, body_pos, body_quat)?;
+            let pad = self.key_qpos_write(joint, body);
+            self.key_qpos_writes.push((adr, pad));
             let jnt_nv = self.jnt_type[jnt_id].nv();
             body_nv += jnt_nv;
 

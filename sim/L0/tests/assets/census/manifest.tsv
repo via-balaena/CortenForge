@@ -5033,3 +5033,15 @@ f8882b56403b9fef	sim/L0/mjcf/tests/keyframe_padding.rs:111
 fb98de5d2046eb35	sim/L0/mjcf/tests/keyframe_padding.rs:96
 fe22dfc0ce483a81	sim/L0/mjcf/tests/keyframe_padding.rs:80
 fe91c9ca3098694d	sim/L0/mjcf/tests/keyframe_padding.rs:148
+0ba04c8354f5e319	sim/L0/mjcf/tests/keyframe_padding.rs:201
+0dbe79dd35e10028	sim/L0/mjcf/tests/keyframe_padding.rs:248
+27549c193b6bc9f5	sim/L0/mjcf/tests/keyframe_padding.rs:211
+27a5cc826d1244e3	sim/L0/mjcf/tests/keyframe_padding.rs:258
+387717707bc6ff56	sim/L0/mjcf/tests/keyframe_padding.rs:226
+5a6319bf4eea2743	sim/L0/mjcf/tests/keyframe_padding.rs:191
+5de977140235e0d6	sim/L0/mjcf/tests/keyframe_padding.rs:221
+6f23f527be1d07c5	sim/L0/mjcf/tests/keyframe_padding.rs:243
+a65e714ca62b318b	sim/L0/mjcf/tests/keyframe_padding.rs:206
+ac8e5ba6751499eb	sim/L0/mjcf/tests/keyframe_padding.rs:216
+c3c58c1aea5acde0	sim/L0/mjcf/tests/keyframe_padding.rs:196
+e218dd6315ff26d5	sim/L0/mjcf/tests/keyframe_padding.rs:231

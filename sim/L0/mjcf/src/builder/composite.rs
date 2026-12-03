@@ -7,6 +7,7 @@
 //! types return deprecation errors matching MuJoCo's exact messages.
 
 use nalgebra::{Rotation3, UnitQuaternion, Vector3};
+use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::path::Path;
 
@@ -35,6 +36,8 @@ pub struct Composites {
     /// The text each cable makes, `composite_<prefix>`
     /// (`mjCComposite::MakeCable`, `user_composite.cc:257-259`; ledger L503).
     pub texts: Vec<MjcfText>,
+    /// The names of the joints the cables make.
+    pub cable_joints: HashSet<String>,
 }
 
 /// Expand all composite elements in the body tree, and make each flexcomp
@@ -56,6 +59,7 @@ pub fn expand_composites(
             flexcomps: Vec::new(),
             skins: Vec::new(),
             texts: Vec::new(),
+            cable_joints: HashSet::new(),
         },
         resolver,
         compiler,
@@ -141,8 +145,9 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                 let (bodies, excl) = expand_composite(&composite).map_err(|e| {
                     e.with_location_if_unknown(Location::named(ElementKind::Body, holder))
                 })?;
-                for made in bodies {
-                    placed.push(Element::Body(made));
+                for body in bodies {
+                    cable_joint_names(&body, &mut made.composites.cable_joints);
+                    placed.push(Element::Body(body));
                 }
                 made.composites.excludes.extend(excl);
                 // MuJoCo makes a skin for a cable of boxes, whether or not it
@@ -174,6 +179,14 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
         }
     }
     Ok(placed)
+}
+
+/// The names of the joints `body` and its descendants hold, into `names`.
+fn cable_joint_names(body: &MjcfBody, names: &mut HashSet<String>) {
+    names.extend(body.joints.iter().map(|joint| joint.name.clone()));
+    for child in &body.children {
+        cable_joint_names(child, names);
+    }
 }
 
 /// The bodies the bones of the skin a cable of boxes name, one a point, as

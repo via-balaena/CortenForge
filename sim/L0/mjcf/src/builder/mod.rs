@@ -103,7 +103,7 @@ fn named_first(tree: Option<MjcfError>, hfield: Option<MjcfError>, later: MjcfEr
 }
 
 /// What MuJoCo 3.5.0 pads a keyframe's short fields with
-/// ([`ModelBuilder::key_qpos_pad`], [`ModelBuilder::key_mocap_pad`]).
+/// ([`ModelBuilder::key_qpos_writes`] folded, [`ModelBuilder::key_mocap_pad`]).
 struct KeyPads {
     qpos: Vec<f64>,
     mocap: Vec<([f64; 3], [f64; 4])>,
@@ -330,6 +330,7 @@ fn model_from_mjcf_unwrapped(
         resolver,
         actuators,
         flexcomp_refusal,
+        cable_joints,
         ..
     } = front_end(mjcf, base_path)?;
 
@@ -378,6 +379,7 @@ fn model_from_mjcf_unwrapped(
 
     let mut builder = ModelBuilder::new();
     builder.resolver = resolver;
+    builder.cable_joints = cable_joints;
     builder.compiler = mjcf.compiler.clone();
 
     // Set model name
@@ -624,8 +626,14 @@ fn model_from_mjcf_unwrapped(
 
     // Build final model
     let body_sleep_policy = builder.body_sleep_policy.clone();
+    let mut qpos_pad = vec![0.0; builder.qpos0_values.len()];
+    for (adr, values) in std::mem::take(&mut builder.key_qpos_writes) {
+        for (slot, value) in qpos_pad.iter_mut().skip(adr).zip(values) {
+            *slot = value;
+        }
+    }
     let pads = KeyPads {
-        qpos: std::mem::take(&mut builder.key_qpos_pad),
+        qpos: qpos_pad,
         mocap: std::mem::take(&mut builder.key_mocap_pad),
     };
     let mut model = builder.build();
@@ -781,6 +789,8 @@ pub struct FrontEnd {
     /// The first body-level flexcomp's `<plugin>` refusal, for after the
     /// keyframes, with its flex's id.
     pub flexcomp_refusal: Option<(usize, MjcfError)>,
+    /// The joints a cable makes ([`ModelBuilder::cable_joints`]).
+    pub cable_joints: HashSet<String>,
 }
 
 /// The model as the loader checks it: its meshes' and height fields' written
@@ -823,6 +833,7 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     // which it reads last.
     mjcf.skins.extend(composites.skins);
     mjcf.texts.extend(composites.texts);
+    let cable_joints = composites.cable_joints;
 
     // Expand <frame> elements: compose transforms into children (a geom keeps its frame, which
     // `process_geom` composes last), lift onto parent bodies.
@@ -855,6 +866,7 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
         actuators,
         checked,
         flexcomp_refusal: placed.refusal.map(|(k, e)| (first_flexcomp + k, e)),
+        cable_joints,
     })
 }
 
@@ -1172,13 +1184,14 @@ pub struct ModelBuilder {
 
     // qpos0 values (built as we process joints)
     pub(crate) qpos0_values: Vec<f64>,
-    /// Per qpos, what MuJoCo 3.5.0 pads a keyframe's short `qpos` with
-    /// (`ExpandKeyframe` from `ComputeReference`, `user_model.cc:4704-4760`;
-    /// measured): a free joint's 0 0 0 1 0 0 0, a ball's 1 0 0 0, a hinge's
-    /// or a slide's `ref` as written, in degrees too. Why a free joint's
-    /// position pads 0 and not its body's, which the source reads, has not
-    /// been isolated.
-    pub(crate) key_qpos_pad: Vec<f64>,
+    /// Per joint, in order, its first qpos address and what MuJoCo 3.5.0
+    /// writes from it into a keyframe's short `qpos` padding
+    /// ([`Self::key_qpos_write`]); a write may run past the joint's own
+    /// places, and a later joint's overwrites it.
+    pub(crate) key_qpos_writes: Vec<(usize, Vec<f64>)>,
+    /// The joints a cable makes, which take no class of the document's
+    /// (`mjCComposite`'s own default).
+    pub(crate) cable_joints: HashSet<String>,
     /// Per mocap body, what MuJoCo pads a keyframe's short `mpos` and
     /// `mquat` with: its `pos` and `quat` as written, before any frame
     /// composes into them (`ExpandKeyframe`, `user_model.cc:4766-4797`).
