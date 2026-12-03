@@ -612,3 +612,37 @@ fn a_class_on_a_child_it_changes_nothing_in_is_looked_up_after_the_others() {
         assert_unknown_class(&refused(xml), first.unwrap());
     }
 }
+
+/// A class on a child it changes nothing in is named at the child's kind
+/// (review round 1 RA-9, M42): an inertial, a flexcomp (a flex), a
+/// composite, a freejoint (a joint) and a plugin, each in the body holding
+/// it.
+#[test]
+fn a_class_on_a_child_it_changes_nothing_in_is_named_at_the_child() {
+    for (xml, at) in [
+        (
+            r#"<mujoco><worldbody><frame><body name="b"><inertial class="nope" pos="0 0 0" mass="1" diaginertia="1 1 1"/><freejoint/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+            "(inertial in body 'b')",
+        ),
+        (
+            r#"<mujoco><worldbody><frame><body name="b"><flexcomp class="nope" type="grid" count="2 2 1" spacing=".1 .1 .1" radius=".01" dim="2" name="f"/></body></frame></worldbody></mujoco>"#,
+            "(flex in body 'b')",
+        ),
+        (
+            r#"<mujoco><worldbody><frame><body name="b"><freejoint class="nope"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+            "(joint in body 'b')",
+        ),
+        (
+            r#"<mujoco><worldbody><frame><body name="b"><freejoint/><geom size=".1"/><composite class="nope" type="cable" curve="s" count="4 1 1" size="1" initial="none"><geom type="capsule" size=".01"/></composite></body></frame></worldbody></mujoco>"#,
+            "(composite in body 'b')",
+        ),
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><frame><body name="b"><freejoint/><plugin class="nope" plugin="mujoco.elasticity.cable"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+            "(plugin in body 'b')",
+        ),
+    ] {
+        let err = refused(xml);
+        assert_unknown_class(&err, "nope");
+        assert!(err.to_string().ends_with(at), "{xml}: {err}");
+    }
+}

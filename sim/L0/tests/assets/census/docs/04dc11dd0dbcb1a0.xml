@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><body name="b"><flexcomp class="nope" type="grid" count="2 2 1" spacing=".1 .1 .1" radius=".01" dim="2" name="f"/></body></frame></worldbody></mujoco>

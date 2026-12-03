@@ -715,7 +715,8 @@ fn model_from_mjcf_unwrapped(
     // pair naming a geom "" where the model has an unnamed geom
     // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it), a frame sensor of a
     // camera or in a camera's frame (`D-FRAME-SENSOR-CAMERA`, which MuJoCo
-    // makes); every check above has taken MuJoCo's value.
+    // makes), a rangefinder on a camera (`D-RANGEFINDER-CAMERA`, which
+    // MuJoCo makes); every check above has taken MuJoCo's value.
     joint::check_ball_then_slide(&model)?;
     tendon::check_fixed_tendon_armature(&model)?;
     if let Some(error) = automatic {
@@ -1226,9 +1227,9 @@ pub struct ModelBuilder {
     pub(crate) camera_names: HashSet<String>,
     /// The model's materials' names, which a flex's `material` names.
     pub(crate) material_names: HashSet<String>,
-    /// The first frame sensor of a camera, or in a camera's frame, which
-    /// MuJoCo makes and this crate refuses after the keyframes
-    /// (`D-FRAME-SENSOR-CAMERA`).
+    /// The first frame sensor of a camera, or in a camera's frame, or
+    /// rangefinder on a camera, which MuJoCo makes and this crate refuses
+    /// after the keyframes (`D-FRAME-SENSOR-CAMERA`, `D-RANGEFINDER-CAMERA`).
     pub(crate) camera_sensor_fault: Option<MjcfError>,
     /// The jointless bodies made for pinned flexcomp points, in id order:
     /// MuJoCo has no such body, so the mass pipeline's bounds skip them.

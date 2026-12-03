@@ -622,3 +622,35 @@ fn a_keyword_with_no_effect_is_read() {
         load(&mesh(value));
     }
 }
+
+/// `saveinertial` read last of the compiler's attributes, before its
+/// `<lengthrange>`, and `smoothnormal` after a mesh's `inertia` and before
+/// its `maxhullvert`, as MuJoCo 3.5.0 reads them (review round 1 RA-9's
+/// documents, M19, M20, measured 2026-12-03).
+#[test]
+fn a_keyword_with_no_effect_is_read_in_mujocos_order() {
+    for (xml, attribute) in [
+        (
+            r#"<mujoco><compiler saveinertial="bogus" alignfree="bogus"/></mujoco>"#,
+            "alignfree",
+        ),
+        (
+            r#"<mujoco><compiler saveinertial="bogus"><lengthrange mode="bogus"/></compiler></mujoco>"#,
+            "saveinertial",
+        ),
+        (
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="bogus" inertia="bogus"/></asset></mujoco>"#,
+            "inertia",
+        ),
+        (
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="bogus" maxhullvert="2"/></asset></mujoco>"#,
+            "smoothnormal",
+        ),
+    ] {
+        let err = refused(xml);
+        assert!(
+            err.to_string().contains(&format!("'{attribute}'")),
+            "{xml}: {err}"
+        );
+    }
+}

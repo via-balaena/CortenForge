@@ -2216,3 +2216,23 @@ fn an_eulerseqs_letters_are_checked_where_an_euler_is_resolved() {
     let err = load_model(&doc).expect_err(&doc).to_string();
     assert!(err.contains("size"), "{doc}: {err}");
 }
+
+/// An `eulerseq` is three BYTES long, as MuJoCo 3.5.0 counts it: `xé` loads
+/// where no euler is resolved and is refused for its letters where one is
+/// (review round 1 RA-9's documents, M18, measured 2026-12-03).
+#[test]
+fn an_eulerseqs_length_is_counted_in_bytes() {
+    assert!(
+        load_model(
+            r#"<mujoco><compiler eulerseq="xé"/><worldbody><geom size=".1"/></worldbody></mujoco>"#
+        )
+        .is_ok()
+    );
+    let err = load_model(r#"<mujoco><compiler eulerseq="xé"/><worldbody><geom size=".1" euler="0 0 1"/></worldbody></mujoco>"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("euler sequence can only contain x, y, z, X, Y, Z"),
+        "{err}"
+    );
+}

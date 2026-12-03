@@ -290,16 +290,25 @@ fn a_bodys_second_inertial_reads_onto_its_first() {
     }
 }
 
-/// Each `<inertial>` must write `pos` and `mass`; the first's inertia or
-/// alternative beside the second's `fullinertia`, or the other way round, is
-/// refused as MuJoCo 3.5.0's compiler refuses one element writing both
-/// (measured 2026-12-03; ledger L495).
+/// Each `<inertial>` must write `pos` and `mass` (MuJoCo 3.5.0's reader);
+/// a diagonal inertia or an orientation alternative from one beside the
+/// other's `fullinertia`, either way round, is refused as MuJoCo's compiler
+/// refuses it, the orientation first (`user_objects.cc:2405-2409`; measured
+/// 2026-12-03, review round 1 RA-9's documents; ledger L495).
 #[test]
 fn a_bodys_two_inertials_are_refused_where_mujoco_refuses_them() {
     for (inertials, words) in [
         (
             r#"<inertial pos="0 0 0" mass="1" diaginertia="2 2 2"/><inertial pos="1 0 0"/>"#,
             "required attribute missing: 'mass'",
+        ),
+        (
+            r#"<inertial pos="0 0 0" mass="1" diaginertia="2 2 2"/><inertial mass="1"/>"#,
+            "required attribute missing: 'pos'",
+        ),
+        (
+            r#"<inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><inertial pos="0 0 0" mass="1" euler="0 0 90"/>"#,
+            "fullinertia and inertial orientation cannot both be specified",
         ),
         (
             r#"<inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/>"#,
@@ -319,5 +328,29 @@ fn a_bodys_two_inertials_are_refused_where_mujoco_refuses_them() {
         let xml = framed_body(inertials);
         let error = load_model(&xml).expect_err(&xml).to_string();
         assert!(error.contains(words), "{xml}: {error}");
+    }
+}
+
+/// Each orientation alternative from one `<inertial>` beside the other's
+/// `fullinertia`, with and without a diagonal inertia: the orientation is
+/// refused first, as MuJoCo 3.5.0's compiler checks it first (review round 1
+/// RA-9's documents, M01-M04, measured 2026-12-03).
+#[test]
+fn each_alternative_beside_a_fullinertia_is_refused_before_a_diagonal() {
+    for xml in [
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" euler="0 0 30"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" axisangle="0 0 1 30"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" xyaxes="0 1 0 -1 0 0"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" zaxis="0 1 0"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" euler="0 0 30"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" axisangle="0 0 1 30"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" xyaxes="0 1 0 -1 0 0"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" zaxis="0 1 0"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+    ] {
+        let error = load_model(xml).expect_err(xml).to_string();
+        assert!(
+            error.contains("fullinertia and inertial orientation cannot both be specified"),
+            "{xml}: {error}"
+        );
     }
 }

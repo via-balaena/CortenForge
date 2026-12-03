@@ -1,0 +1,1 @@
+<mujoco><compiler eulerseq="xé"/><worldbody><geom size=".1" euler="0 0 1"/></worldbody></mujoco>

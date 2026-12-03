@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" euler="0 0 30"/><inertial pos="0 0 0" mass="1" fullinertia="2 3 4 0 0 0"/><geom size=".1"/></body></frame></worldbody></mujoco>

@@ -63,17 +63,20 @@ fn what_the_schema_does_not_take_in_a_frames_subtree_is_passed_over() {
     load_model(r#"<mujoco><worldbody><frame><composite type="cable" curve="s" count="4 1 1" size="1" initial="none" limited="false"><geom type="capsule" size=".01"/></composite></frame></worldbody></mujoco>"#).unwrap();
 }
 
-/// Each document loads: what it writes is passed over, or read and checked
-/// and found good (a mesh's, a flex's and a flexcomp's material, which name a
-/// material the document defines; a skin's group and texture coordinates).
+/// Each document loads: what it writes has no effect here, and is read and
+/// checked and found good (`saveinertial`, a mesh's `smoothnormal`, a cable
+/// joint's type, axis and fixed equality's; a mesh's, a flex's and a
+/// flexcomp's material, which name a material the document defines; a
+/// skin's group and texture coordinates), or passed over (how a flex is
+/// drawn).
 #[test]
-fn what_has_no_effect_here_is_passed_over() {
+fn what_has_no_effect_here_loads() {
     for xml in [
-        // Saving a model, which this crate does not.
+        // Saving a model, which this crate does not (`saveinertial` read).
         r#"<mujoco><compiler saveinertial="true"/><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
-        // How a mesh is drawn (its `material` read, a material the document
-        // defines); `params` without `builtin`, which MuJoCo does not read
-        // either.
+        // How a mesh is drawn (its `material` and `smoothnormal` read, a
+        // material the document defines); `params` without `builtin`, which
+        // MuJoCo does not read either.
         r#"<mujoco><asset><material name="m"/><mesh name="me" material="m" smoothnormal="true" params="1 2" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><body><geom type="mesh" mesh="me"/></body></worldbody></mujoco>"#,
         // How a flex, a flexcomp's flex and a skin are drawn (review RA-5;
         // their materials, a skin's group and texture coordinates are read).
@@ -82,8 +85,9 @@ fn what_has_no_effect_here_is_passed_over() {
         r#"<mujoco><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" elemtexcoord="1"/></deformable></mujoco>"#,
         r#"<mujoco><asset><material name="m"/></asset><worldbody><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" material="m"/></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody><deformable><skin group="1" texcoord="1 0 0 0 1 0" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></deformable></mujoco>"#,
-        // A cable's joint's type, axis and fixed-constraint parameters, which
-        // change nothing in MuJoCo's cable (measured: every model array).
+        // A cable's joint's type, axis and fixed-constraint parameters, read,
+        // which change nothing in MuJoCo's cable (measured: every model
+        // array).
         r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" prefix="c"><joint kind="main" damping="0.1" type="hinge" axis="1 0 0" solreffix="0.05 2" solimpfix="0.8 0.9 0.01 0.5 2"/><geom type="capsule" size=".01" mass="0.1"/></composite></worldbody></mujoco>"#,
     ] {
         load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));

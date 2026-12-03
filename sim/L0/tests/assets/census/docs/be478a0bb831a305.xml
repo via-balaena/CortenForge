@@ -1,0 +1,1 @@
+<mujoco><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><joint kind="main" damping="y" armature="x"/></composite></worldbody></mujoco>

@@ -1544,7 +1544,8 @@ impl MjcfGeom {
     ///
     /// # Errors
     ///
-    /// An alternative MuJoCo refuses as too small to make unit.
+    /// An alternative MuJoCo refuses as too small to make unit, or an
+    /// euler beside an `eulerseq` with a letter other than x, y, z, X, Y, Z.
     pub fn rotation(&self, compiler: &MjcfCompiler) -> crate::error::Result<UnitQuaternion<f64>> {
         crate::builder::orientation::resolve_orientation(
             self.quat.unwrap_or(Vector4::new(1.0, 0.0, 0.0, 0.0)),
@@ -2926,7 +2927,7 @@ pub enum MjcfClassedChild {
 /// nothing in.
 ///
 /// MuJoCo 3.5.0's reader looks up the class of every child it reads
-/// (`mjXReader::GetClass`, `xml_native_reader.cc:3517`), refusing one no
+/// (`mjXReader::GetClass`, `xml_native_reader.cc:3518`), refusing one no
 /// `<default>` makes ("unknown default class name"; ledger L251). Its schema
 /// takes no `class` on these, so a document writes one only in a frame's
 /// subtree, which the schema does not check.
@@ -3468,7 +3469,8 @@ impl MjcfBody {
     ///
     /// # Errors
     ///
-    /// An alternative MuJoCo refuses as too small to make unit.
+    /// An alternative MuJoCo refuses as too small to make unit, or an
+    /// euler beside an `eulerseq` with a letter other than x, y, z, X, Y, Z.
     pub fn rotation(&self, compiler: &MjcfCompiler) -> crate::error::Result<UnitQuaternion<f64>> {
         crate::builder::orientation::resolve_orientation(
             self.quat,
@@ -4360,8 +4362,9 @@ pub struct MjcfSensor {
     pub sensor_type: MjcfSensorType,
     /// Target object name (joint, site, body, etc. depending on type).
     pub objname: Option<String>,
-    /// Explicit object type string from MJCF `objtype` attribute.
-    /// E.g., "site", "body", "xbody", "geom", "camera".
+    /// The object's type: a frame or user sensor's `objtype` as written
+    /// ("site", "body", "xbody", "geom", "camera", …), or `camera` for a
+    /// rangefinder written with a `camera` (the parser's).
     pub objtype: Option<String>,
     /// Reference object type string from MJCF `reftype` attribute.
     pub reftype: Option<String>,

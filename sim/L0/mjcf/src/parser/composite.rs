@@ -265,7 +265,9 @@ fn parse_composite_joint_attrs(
         }
         // A cable's joints take none of these (measured: every model array
         // equal with and without each; `MakeCable` sets each joint's type,
-        // `user_composite.cc:421`). Each is read as MuJoCo reads it.
+        // `user_composite.cc:421`). Each is read as MuJoCo's reader reads
+        // it, but a NaN or an infinity, which this crate refuses in any number
+        // (registry D-NONFINITE; review round 1 RB-3).
         a.keyword("type", MjcfJointType::from_str)?;
         a.array::<3>("axis")?;
         a.prefix::<2>("solreffix")?;

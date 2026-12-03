@@ -179,3 +179,34 @@ fn a_particles_second_joint_and_a_plugin_child_come_after_mujocos_faults() {
         refused(doc, words);
     }
 }
+
+/// A cable joint's attributes in `OneComposite`'s order, and its geom before
+/// its site (review round 1 RA-9's documents, M51-M54, measured on MuJoCo
+/// 3.5.0, 2026-12-03): of two faults, MuJoCo's.
+#[test]
+fn a_cable_joints_attributes_are_read_in_mujocos_order() {
+    for (doc, words) in [
+        (
+            r#"<mujoco><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><joint kind="main" damping="y" armature="x"/></composite></worldbody></mujoco>"#,
+            "'armature'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><joint kind="main" solreflimit="1 2 3" group="x"/></composite></worldbody></mujoco>"#,
+            "'group'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><joint kind="main" range="1" stiffness="x"/></composite></worldbody></mujoco>"#,
+            "'stiffness'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><joint kind="main" axis="1 0" type="bogus"/></composite></worldbody></mujoco>"#,
+            "'type'",
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><site size="x"/><geom type="bogus" size=".05"/><joint kind="main"/></composite></worldbody></mujoco>"#,
+            "'type'",
+        ),
+    ] {
+        refused(doc, words);
+    }
+}
