@@ -138,6 +138,10 @@ pub(super) fn parse_mesh_attrs(e: &BytesStart) -> Result<MjcfMesh> {
         }
         mesh.scale = a.vec3("scale")?;
         mesh.inertia = a.keyword("inertia", keywords::mesh_inertia)?;
+        // How its normals are made, which this crate does not draw: no
+        // effect (book L47); its keyword read as MuJoCo's reader reads it
+        // (`xml_native_reader.cc:1580`; ledger L315).
+        a.boolean("smoothnormal")?;
         if let Some(n) = a.int("maxhullvert")? {
             mesh.maxhullvert = Some(parse_maxhullvert(n)?);
         }
@@ -158,11 +162,8 @@ pub(super) fn parse_mesh_attrs(e: &BytesStart) -> Result<MjcfMesh> {
             a.pass_over(&["params"]);
             false
         };
-        // Its material, which a geom of it naming none takes (ledger L410);
-        // how it is drawn, which this crate does not draw: no effect (book
-        // L47). MuJoCo's reader checks the keyword (ledger L315).
+        // Its material, which a geom of it naming none takes (ledger L410).
         mesh.material = a.string("material");
-        a.pass_over(&["smoothnormal"]);
         if !made_faces {
             mesh.face = face;
         }

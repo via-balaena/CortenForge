@@ -601,3 +601,24 @@ fn a_ball_joint_written_limited_with_a_zero_range_is_limited() {
     let m = load(&hinge(r#"type="ball" limited="true" range="0 0""#, ""));
     assert!(m.jnt_limited[0]);
 }
+
+/// A keyword whose value this crate keeps nowhere, read as MuJoCo 3.5.0's
+/// reader reads it (ledger L315): the compiler's `saveinertial` and a mesh's
+/// `smoothnormal` (measured 2026-12-03, Rigid-loading PR RL-12a3d).
+#[test]
+fn a_keyword_with_no_effect_is_read() {
+    let mesh = |value: &str| {
+        format!(
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="{value}"/></asset><worldbody><geom type="mesh" mesh="m"/></worldbody></mujoco>"#
+        )
+    };
+    for value in ["1", "bogus", "True"] {
+        let err = refused(&compiler(&format!(r#"saveinertial="{value}""#)));
+        assert_keyword(&err, "compiler", "saveinertial", value);
+        assert_keyword(&refused(&mesh(value)), "mesh", "smoothnormal", value);
+    }
+    for value in ["false", "true"] {
+        load(&compiler(&format!(r#"saveinertial="{value}""#)));
+        load(&mesh(value));
+    }
+}

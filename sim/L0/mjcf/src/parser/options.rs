@@ -669,10 +669,6 @@ fn parse_lengthrange_attrs(e: &BytesStart, opt: &mut LengthRangeOpt) -> Result<(
 /// A `<compiler>`'s attributes, read onto `compiler`.
 fn parse_compiler_attrs(e: &BytesStart, compiler: &mut MjcfCompiler) -> Result<()> {
     Attrs::read(e, "mujoco/compiler", |a| {
-        // Whether MuJoCo writes the inertia it computes when it saves a
-        // model, which this crate does not save: no effect (MuJoCo's reader
-        // checks the keyword: ledger L315).
-        a.pass_over(&["saveinertial"]);
         // A1. angle — angular unit
         if let Some(angle) = a.keyword("angle", keywords::angle)? {
             compiler.angle = angle;
@@ -778,6 +774,11 @@ fn parse_compiler_attrs(e: &BytesStart, compiler: &mut MjcfCompiler) -> Result<(
         if let Some(alignfree) = a.boolean("alignfree")? {
             compiler.alignfree = alignfree;
         }
+        // Whether MuJoCo writes the inertia it computes when it saves a
+        // model, which this crate does not save: no effect; its keyword read
+        // as MuJoCo's reader reads it, last (`xml_native_reader.cc:1150`;
+        // ledger L315).
+        a.boolean("saveinertial")?;
 
         Ok(())
     })
