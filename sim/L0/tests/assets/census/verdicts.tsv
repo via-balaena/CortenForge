@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2624
+# agree_floor 2625
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -886,6 +886,7 @@
 2fef0830a5acd6a5	both-refuse
 2fef3adf2d6aff01	agree
 2ff26bd31bc3e252	both-refuse
+2ff43607b0b13ff9	both-refuse
 2ff6d02b16c7d065	both-refuse
 300040c1eda0a349	both-refuse
 3003d57c13de33f0	both-refuse
@@ -1126,6 +1127,7 @@
 3afa81315929ed28	agree
 3b06fc800025e3a4	both-refuse
 3b0d3caf8c066ac8	agree
+3b128f6874125c0e	agree
 3b268e47666be7de	agree
 3b2ffb41eb66ce0e	agree
 3b315d626004004e	both-refuse
@@ -2030,6 +2032,7 @@
 6b902b8482a8b9cd	both-refuse
 6b964402ee61f670	both-refuse
 6b9fba912dd5aa19	both-refuse
+6ba53da3b90e0455	both-refuse
 6bad4e3c098277a5	both-refuse
 6bb043b64b7cf2bc	both-refuse
 6bca62a2293383f5	agree
@@ -2349,6 +2352,7 @@
 7c0e9c362460174e	both-refuse
 7c287ea854e18e97	agree
 7c30366fcc1436be	both-refuse
+7c5176c39a8feb0e	both-refuse
 7c66e5598854baf3	agree
 7c781c060da0ecfe	both-refuse
 7c7c55aada3a066c	both-refuse
@@ -2458,6 +2462,7 @@
 81ed9664a6aa0b05	agree
 81fb297aaee50190	both-refuse
 820d176e05dabadf	both-refuse
+82166848f1b60cf6	both-refuse
 82186474d29e2d3a	both-refuse
 821bb80cce49388a	both-refuse
 82232967ed3512e7	agree
@@ -3097,6 +3102,7 @@ a5c5df6b9944a616	both-refuse
 a5ca300f0445357e	agree
 a5e3e3a8623ffabf	both-refuse
 a5ea8e2d2db9a045	agree
+a60f456430a5008d	both-refuse
 a610ab28d635fe28	agree
 a61ea124d6221f6b	both-refuse
 a63622df9c39a114	both-refuse
@@ -3543,6 +3549,7 @@ bda6718fd70c2a56	agree
 bdc89eacbd79567f	agree
 bde3e3ecf7bdfd33	ours-refused	divergence=D-NONFINITE
 bde82325545a9c04	agree
+bdf65aee95f89671	both-refuse
 bdfce7195952429c	agree
 be054ffae448ca51	both-refuse
 be07776f1145291b	agree
@@ -4232,6 +4239,7 @@ e114363972a0c66b	both-refuse
 e12b0ed5dc386282	agree
 e13045105fd69b2d	agree
 e13b4cb3f32892c1	both-refuse
+e13fcf076d54c882	both-refuse
 e148f0d8c061508c	agree
 e157e605c7215b98	both-refuse
 e167d8b1d65a1bee	agree

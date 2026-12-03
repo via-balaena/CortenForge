@@ -255,7 +255,7 @@ pub(super) fn read_texture(e: &BytesStart) -> Result<MjcfTexture> {
             matches!(c, "auto" | "linear" | "sRGB").then_some(())
         })?;
         texture.name = a.string("name").unwrap_or_default();
-        a.string("content_type");
+        texture.content_type = a.string("content_type");
         texture.file = a.string("file");
         if let Some(width) = a.int("width")? {
             texture.width = width;
@@ -280,9 +280,14 @@ pub(super) fn read_texture(e: &BytesStart) -> Result<MjcfTexture> {
         a.keyword("mark", |m| {
             matches!(m, "none" | "edge" | "cross" | "random").then_some(())
         })?;
-        a.boolean("hflip")?;
-        a.boolean("vflip")?;
+        if let Some(hflip) = a.boolean("hflip")? {
+            texture.hflip = hflip;
+        }
+        if let Some(vflip) = a.boolean("vflip")? {
+            texture.vflip = vflip;
+        }
         let [rows, columns] = a.int_array::<2>("gridsize")?.unwrap_or([1, 1]);
+        texture.gridsize = [rows, columns];
         if let Some(layout) = a.text("gridlayout") {
             if layout.len() > 12 {
                 return Err(MjcfError::invalid_value(
@@ -300,6 +305,7 @@ pub(super) fn read_texture(e: &BytesStart) -> Result<MjcfTexture> {
                     "gridlayout length must match gridsize",
                 ));
             }
+            layout.clone_into(&mut texture.gridlayout);
         }
         for (k, side) in [
             "fileright",

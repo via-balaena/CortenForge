@@ -23,8 +23,8 @@
     <mesh name="tet" content_type="model/stl" vertex="0 0 0  1 0 0  0 2 0  0 0 3" face="0 2 1  0 1 3  0 3 2  1 2 3" refpos="0 0 0.1" material="plain"/>
     <hfield name="hf" size="1 1 0.1 0.05" nrow="2" ncol="2" elevation="0 0.5 1 0.25"/>
     <texture name="grid" type="2d" builtin="checker" width="8" height="8" nchannel="4"/>
-    <texture type="skybox" fileright="right.png" fileup="up.png"/>
-    <texture file="maps/bumps.png"/>
+    <texture type="skybox" fileright="right.png" fileup="up.png" hflip="true"/>
+    <texture file="maps/bumps.png" content_type="image/png" vflip="true" gridsize="2 3" gridlayout=".U.LFR"/>
     <skin file="skins/hand.skn"/>
     <material name="plain" class="arm" rgba="1 0 0 1"/>
     <material name="layered">

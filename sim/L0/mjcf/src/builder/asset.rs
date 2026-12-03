@@ -1,4 +1,4 @@
-//! Asset path resolution for MJCF mesh, hfield, and texture files.
+//! Asset path resolution for MJCF mesh, height field, skin and texture files.
 //!
 //! An asset's path is built as MuJoCo 3.5.0 builds it, as text: `strippath`,
 //! `meshdir` or `texturedir` (else `assetdir`) and the model's directory
@@ -12,11 +12,9 @@ use crate::types::MjcfCompiler;
 /// Asset type for path resolution.
 #[derive(Clone, Copy)]
 pub enum AssetKind {
-    /// Mesh or hfield file (uses `meshdir`).
+    /// Mesh, height field or skin file (uses `meshdir`).
     Mesh,
     /// Texture file (uses `texturedir`).
-    /// Constructed only in tests; production texture loading is deferred.
-    #[allow(dead_code)]
     Texture,
 }
 
@@ -73,6 +71,31 @@ pub fn resolve_asset_path(
         ));
     }
     Ok(resolved)
+}
+
+/// A found asset file's bytes, as MuJoCo 3.5.0's file provider reads them
+/// (`FileToMemory`, `user_util.cc:1118-1175`): as many as its size, and
+/// none where it cannot be read (a directory, one the process may not read)
+/// or holds more than `i32::MAX` bytes, so the caller refuses it as its
+/// format refuses an empty file. A device whose size reads 0 (`/dev/zero`)
+/// reads as empty (review FA-1, measured).
+pub fn read_asset(path: &Path) -> Vec<u8> {
+    let Ok(size) = std::fs::metadata(path).map(|m| m.len()) else {
+        return Vec::new();
+    };
+    if size > u64::from(i32::MAX.unsigned_abs()) {
+        return Vec::new();
+    }
+    std::fs::File::open(path).map_or_else(|_| Vec::new(), |file| read_at_most(file, size))
+}
+
+/// At most `size` bytes of `reader`, or none where it fails before them.
+fn read_at_most(reader: impl std::io::Read, size: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    match std::io::Read::read_to_end(&mut reader.take(size), &mut bytes) {
+        Ok(_) => bytes,
+        Err(_) => Vec::new(),
+    }
 }
 
 /// An asset's `file` as MuJoCo 3.5.0 holds it once read: reduced
@@ -168,6 +191,25 @@ fn path_reduce(path: &str) -> String {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A reader that never ends is read to `size` bytes: a reader giving
+    /// zeros and failing past 1 MiB, so a read past `size` fails here
+    /// rather than filling memory.
+    #[test]
+    fn a_read_stops_at_the_files_size() {
+        struct Endless(usize);
+        impl std::io::Read for Endless {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 > 1 << 20 {
+                    return Err(std::io::Error::other("read past the size"));
+                }
+                buf.fill(0);
+                self.0 += buf.len();
+                Ok(buf.len())
+            }
+        }
+        assert_eq!(read_at_most(Endless(0), 4), vec![0; 4]);
+    }
 
     /// Test resolve_asset_path with absolute path.
     #[test]

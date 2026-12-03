@@ -1,0 +1,1 @@
+<mujoco><asset><skin name="s" file="big.skn"/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>

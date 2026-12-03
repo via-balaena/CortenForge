@@ -3,13 +3,13 @@
 //! Validates the kinematic structure and physical properties of parsed MJCF.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     InertiaFromGeom, MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfModel,
-    MjcfOption, MjcfTendon, MjcfTendonType, MjcfTexture, MjcfTextureType, SpatialPathElement,
-    TfAuto,
+    MjcfOption, MjcfTendon, MjcfTendonType, SpatialPathElement, TfAuto,
 };
 
 /// Validation result containing the flattened body tree structure.
@@ -114,8 +114,9 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
 /// A geom's condim is checked when the model is built
 /// ([`crate::model_from_mjcf`]), not here.
 ///
-/// A mesh flexcomp's file is read here, as the flexcomp is made, with no
-/// model directory: a relative path is read from `meshdir` or `assetdir`
+/// A mesh flexcomp's file is read here, as the flexcomp is made, and a
+/// texture's files, as it is compiled, with no model directory: a relative
+/// path is read from `meshdir` (a texture's `texturedir`) or `assetdir`
 /// (from the process's working directory where that directory is relative
 /// too), and refused where neither is written, which
 /// [`crate::model_from_mjcf`], given the model's directory, reads from it.
@@ -136,7 +137,7 @@ pub fn validate(model: &MjcfModel) -> Result<ValidationResult> {
 /// [`validate`]'s checks after the names, on a model whose classes are
 /// applied, whose frames and composites are expanded and whose names are
 /// checked (`builder::front_end`).
-pub fn validate_resolved(model: &MjcfModel) -> Result<ValidationResult> {
+pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<ValidationResult> {
     // The options first, whose checks MuJoCo does not make.
     validate_option(&model.option)?;
     let mut joint_names = HashSet::new();
@@ -232,7 +233,7 @@ pub fn validate_resolved(model: &MjcfModel) -> Result<ValidationResult> {
     // children (each order measured on a document with two faults).
     check_indexed_assets(model)?;
     check_pairs(model)?;
-    check_textures(model)?;
+    check_textures(model, base_path)?;
     check_sizes(model)?;
 
     // Collect site names from body tree for actuator validation.
@@ -613,20 +614,24 @@ pub fn check_late_asset_references(model: &MjcfModel) -> Result<()> {
     Ok(())
 }
 
-/// Each texture as MuJoCo 3.5.0's compiler checks it before it opens a file
-/// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`), in order, after the
-/// pairs and before any body, as MuJoCo compiles its textures
+/// Each texture as MuJoCo 3.5.0's compiler compiles it, its files opened
+/// from `base_path`, the model's directory (`builder::texture`), after the
+/// pairs and before any body, where MuJoCo compiles its textures
 /// (`user_model.cc:4929`): none where `discardvisual` deletes them first
-/// (`:4891-4896`). A texture's file is not opened (ledger L501). MuJoCo
-/// compiles the meshes in the same step and names a mesh's fault before a
-/// texture's (`:4692-4697`); this crate builds the meshes later, so of the
-/// two it names the texture's (ledger L353).
-fn check_textures(model: &MjcfModel) -> Result<()> {
+/// (`:4891-4896`). In the model's order, as MuJoCo with `usethread="false"`;
+/// with its threads, its default, MuJoCo names whichever texture's fault a
+/// thread records first (registry `D-TEXTURE`). MuJoCo compiles the meshes
+/// in the same step and names a mesh's fault before a texture's
+/// (`:4692-4697`); this crate builds the meshes later, so of the two it
+/// names the texture's (ledger L353).
+fn check_textures(model: &MjcfModel, base_path: Option<&Path>) -> Result<()> {
     if model.compiler.discardvisual {
         return Ok(());
     }
     for (i, texture) in model.textures.iter().enumerate() {
-        if let Some(reason) = texture_fault(texture) {
+        if let Some(reason) =
+            crate::builder::texture::texture_fault(texture, i, base_path, &model.compiler)
+        {
             return Err(MjcfError::invalid_model(reason).at(Location::nth(
                 ElementKind::Texture,
                 Some(&texture.name),
@@ -635,44 +640,6 @@ fn check_textures(model: &MjcfModel) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// What MuJoCo refuses of `texture` before it opens a file: a builtin's
-/// width below 1 (a cube's or skybox's, whose height is six widths, at
-/// `i32::MAX / 6` or above), a 2d builtin's height below 1, and a builtin's
-/// size at or past `i64::MAX` over its channels (MuJoCo divides by a
-/// `nchannel` of 0, which reads as too large on arm64, measured: refused
-/// here wherever it is not positive); else, with no file, a 2d texture and a
-/// cube or skybox with no cube file. A builtin is not made, so one too large
-/// to allocate, which MuJoCo refuses, loads here (registry `D-TEXTURE`).
-fn texture_fault(texture: &MjcfTexture) -> Option<&'static str> {
-    let two_d = texture.texture_type == MjcfTextureType::TwoD;
-    if texture.builtin {
-        if texture.width < 1 || (!two_d && texture.width >= i32::MAX / 6) {
-            return Some("Invalid width of builtin texture");
-        }
-        if two_d && texture.height < 1 {
-            return Some("Invalid height of builtin texture");
-        }
-        let height = if two_d {
-            texture.height
-        } else {
-            6 * texture.width
-        };
-        let size = i64::from(texture.width) * i64::from(height);
-        let too_large = texture.nchannel <= 0 || size >= i64::MAX / i64::from(texture.nchannel);
-        return too_large.then_some("Builtin texture too large");
-    }
-    let named = |file: &Option<String>| file.as_deref().is_some_and(|f| !f.is_empty());
-    if named(&texture.file) {
-        None
-    } else if two_d {
-        Some("Cannot load 2D texture from separate files, texture")
-    } else if !texture.cubefiles.iter().any(named) {
-        Some("No cubefiles_ defined in cube or skybox texture")
-    } else {
-        None
-    }
 }
 
 /// Each `nuser_` size this crate keeps at least -1, in the order MuJoCo

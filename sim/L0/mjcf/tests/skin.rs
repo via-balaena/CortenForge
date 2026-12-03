@@ -1,13 +1,13 @@
 //! `<skin>`, read as MuJoCo 3.5.0's reader reads it (`OneSkin`,
-//! `xml_native_reader.cc:1648-1735`, in `<asset>` and `<deformable>` alike;
-//! a composite's in `OneComposite`, `:2578-2591`) and checked as its compiler
+//! `xml_native_reader.cc:1648-1735`, in `<asset>` and `<deformable>` alike; a
+//! composite's in `OneComposite`, `:2578-2591`) and checked as its compiler
 //! checks one written in the document (`mjCSkin::Compile`,
 //! `user_mesh.cc:3157-3305`; book L47's accepted-with-no-effect kinds, ledgers
-//! L315, L493, L497): this crate draws nothing (registry `D-SKIN`) and opens no
-//! skin's file, so a fault in an `.skn` file is not met. Each document below
-//! was measured on MuJoCo 3.5.0 (2026-12-01, the start catalog's `skn_*`
-//! documents; the others 2026-12-02): it loads there, but where a test says
-//! MuJoCo refuses it.
+//! L315, L493, L497): this crate draws nothing (registry `D-SKIN`). A document
+//! here that names a file is refused before the file is opened; a skin's `.skn`
+//! file is opened and read in `skin_files.rs`. Each document below was measured
+//! on MuJoCo 3.5.0 (2026-12-01, the start catalog's `skn_*` documents; the
+//! others 2026-12-02): it loads there, but where a test says MuJoCo refuses it.
 
 // A test's unwrap, expect and panic are its assertions.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -209,7 +209,8 @@ fn bone_refusals() -> Vec<(String, &'static str)> {
 #[test]
 fn what_mujocos_compiler_refuses_is_refused() {
     let cases = [
-        // A file beside data, or not an `.skn` (its file is not opened).
+        // A file beside data, or not an `.skn`, refused before the file is
+        // opened.
         (
             skin(r#"file="res/ok.skn" vertex="0 0 0 1 0 0 0 1 0""#, ""),
             "Both skin data and file were specified: res/ok.skn",

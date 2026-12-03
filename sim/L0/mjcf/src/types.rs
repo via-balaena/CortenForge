@@ -1951,10 +1951,9 @@ pub enum MjcfTextureType {
 ///
 /// Read as `mjXReader::Asset` reads it (`xml_native_reader.cc:3304-3378`).
 /// This crate draws nothing (book L47's accepted-with-no-effect kinds;
-/// registry `D-TEXTURE`) and opens no texture's file (ledger L501): it keeps
-/// what MuJoCo's compiler checks of one before it opens a file
-/// (`mjCTexture::Compile`, `user_objects.cc:5339-5450`) and reads every other
-/// attribute to drop it.
+/// registry `D-TEXTURE`): it keeps what MuJoCo's compiler checks of one,
+/// its files' included (`mjCTexture::Compile`, `user_objects.cc:5339-5450`;
+/// `builder::texture`), and reads every other attribute to drop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MjcfTexture {
@@ -1976,6 +1975,16 @@ pub struct MjcfTexture {
     pub height: i32,
     /// Its `nchannel` (MuJoCo's default 3).
     pub nchannel: i32,
+    /// Its `content_type`; `None` where it writes none.
+    pub content_type: Option<String>,
+    /// Its `hflip`.
+    pub hflip: bool,
+    /// Its `vflip`.
+    pub vflip: bool,
+    /// Its `gridsize`, rows then columns (MuJoCo's default 1 1).
+    pub gridsize: [i32; 2],
+    /// Its `gridlayout` (MuJoCo's default twelve `.`).
+    pub gridlayout: String,
 }
 
 impl Default for MjcfTexture {
@@ -1989,6 +1998,11 @@ impl Default for MjcfTexture {
             width: 0,
             height: 0,
             nchannel: 3,
+            content_type: None,
+            hflip: false,
+            vflip: false,
+            gridsize: [1, 1],
+            gridlayout: ".".repeat(12),
         }
     }
 }
@@ -4553,9 +4567,9 @@ impl MjcfSkinBone {
 /// body poses. The skin contains bones (body references), each naming the
 /// vertices it moves and their weights. Read as MuJoCo 3.5.0's `OneSkin`
 /// reads it (`xml_native_reader.cc:1648-1735`); this crate draws nothing
-/// (book L47's accepted-with-no-effect kinds; registry `D-SKIN`) and opens no
-/// skin's file (ledger L501): it keeps what MuJoCo's compiler checks of a
-/// skin written in the document.
+/// (book L47's accepted-with-no-effect kinds; registry `D-SKIN`): it keeps
+/// what MuJoCo's compiler checks of a skin, and reads its `.skn` file as the
+/// skin is checked (`builder::skin`).
 ///
 /// # Example MJCF
 ///

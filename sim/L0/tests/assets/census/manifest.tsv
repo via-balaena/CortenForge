@@ -4944,3 +4944,11 @@ e5c17c2164e135c9	sim/L0/mjcf/tests/skin.rs:731
 e61fb0174d48d4f8	sim/L0/mjcf/tests/skin.rs:709
 f9f4cc5756f88527	sim/L0/mjcf/tests/skin.rs:701
 fc269299709e6230	sim/L0/mjcf/tests/skin.rs:732
+3b128f6874125c0e	sim/L0/mjcf/tests/texture_files.rs:407
+6ba53da3b90e0455	sim/L0/mjcf/tests/texture_files.rs:360
+82166848f1b60cf6	sim/L0/mjcf/tests/texture_files.rs:491
+7c5176c39a8feb0e	sim/L0/mjcf/tests/skin_files.rs:231
+2ff43607b0b13ff9	sim/L0/mjcf/tests/skin_files.rs:274
+a60f456430a5008d	sim/L0/mjcf/tests/skin_files.rs:258
+bdf65aee95f89671	sim/L0/mjcf/tests/texture_files.rs:822
+e13fcf076d54c882	sim/L0/mjcf/tests/texture_files.rs:818
