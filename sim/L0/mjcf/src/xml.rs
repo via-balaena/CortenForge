@@ -122,7 +122,6 @@ impl std::error::Error for XmlError {}
 pub struct XmlRead {
     text: String,
     root: Option<String>,
-    include: bool,
 }
 
 impl XmlRead {
@@ -136,11 +135,6 @@ impl XmlRead {
     /// first element), or `None` when the document holds no element.
     pub fn root(&self) -> Option<&str> {
         self.root.as_deref()
-    }
-
-    /// Whether an element of the root's tree is named `include`.
-    pub(crate) fn has_include(&self) -> bool {
-        self.include
     }
 }
 
@@ -164,9 +158,9 @@ fn read_parsed(xml: &str) -> Result<(XmlRead, Parser<'_>), XmlError> {
         depth: 0,
         error: None,
         root: None,
-        in_root: false,
-        include: false,
         edits: Vec::new(),
+        #[cfg(test)]
+        in_root: false,
         #[cfg(test)]
         seen: Vec::new(),
         #[cfg(test)]
@@ -207,7 +201,6 @@ fn read_parsed(xml: &str) -> Result<(XmlRead, Parser<'_>), XmlError> {
     let read = XmlRead {
         text: String::from_utf8_lossy(&out).into_owned(),
         root: parser.root.as_ref().map(|r| r.name.clone()),
-        include: parser.include,
     };
     Ok((read, parser))
 }
@@ -312,10 +305,10 @@ struct Parser<'a> {
     /// The first error; the parse stops at it.
     error: Option<XmlError>,
     root: Option<Root>,
-    /// The element being parsed is in the root's tree.
-    in_root: bool,
-    include: bool,
     edits: Vec<Edit>,
+    /// The element being parsed is in the root's tree.
+    #[cfg(test)]
+    in_root: bool,
     /// The root's elements as tinyxml2 read them, in order.
     #[cfg(test)]
     seen: Vec<Seen>,
@@ -477,6 +470,7 @@ impl Parser<'_> {
                 Kind::Unknown => self.parse_text(from, b">").ok_or(PARSING_UNKNOWN),
                 Kind::Text => self.parse_text_node(from, line),
                 Kind::Element => {
+                    #[cfg(test)]
                     if document {
                         self.in_root = self.root.is_none();
                     }
@@ -605,9 +599,6 @@ impl Parser<'_> {
             self.edits.push(Edit::Blank(name_end, q - 1));
             *parsed = Some(Parsed::Closing(name));
             return Ok(q);
-        }
-        if self.in_root && name == "include" {
-            self.include = true;
         }
         #[cfg(test)]
         if self.in_root {

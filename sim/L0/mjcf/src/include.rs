@@ -135,7 +135,6 @@ fn expand_includes_inner(
     String::from_utf8(result).map_err(|e| MjcfError::include(format!("UTF-8 error: {e}")))
 }
 
-/// Extract the `file` attribute from an `<include>` element.
 /// An included file's text, read as MuJoCo 3.5.0's XML reader reads it
 /// ([`crate::xml::read`]): its refusal in MuJoCo's words.
 fn read_included(path: &Path) -> Result<String> {
@@ -144,6 +143,7 @@ fn read_included(path: &Path) -> Result<String> {
     Ok(read.text().to_owned())
 }
 
+/// Extract the `file` attribute from an `<include>` element.
 fn extract_file_attr(e: &BytesStart) -> Result<String> {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == b"file" {

@@ -880,15 +880,12 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 ///
 /// Models containing `<include>` elements cannot be loaded from strings —
 /// use [`load_model_from_file`] instead. This function returns an error when
-/// an element of the root's tree is an `<include>` (one in a comment is not
-/// an element).
+/// an element of the root's tree is an `<include>` (the schema check's; one in
+/// a comment is not an element).
 pub fn load_model(xml: &str) -> Result<Model> {
     crate::stack::on_large_stack(|| {
         let read = crate::xml::read(xml)?;
         crate::parser::check_root(&read)?;
-        if read.has_include() {
-            return Err(MjcfError::unexpanded_include());
-        }
         let mjcf = crate::parser::parse_read(read.text())?;
         model_from_mjcf_unwrapped(&mjcf, None, true)
     })

@@ -469,3 +469,70 @@ fn a_urdf_document_is_refused_for_sim_urdf() {
         "not supported by sim-mjcf (valid in MuJoCo 3.5.0): a URDF document (root <robot>), which MuJoCo 3.5.0 reads as URDF: sim-urdf reads it (line 1)"
     );
 }
+
+/// tinyxml2's name characters after the first (`XMLUtil::IsNameChar`: a
+/// letter, `:`, `_`, a byte from 128, a digit, `.`, `-`): each name below is
+/// read whole, then refused by the schema, as MuJoCo 3.5.0 refuses it
+/// (measured: "Schema violation: unrecognized element", Element 'x.y' and
+/// 'x-1'; "unrecognized attribute: 'a.b'", Element 'geom'); an end tag's too
+/// (measured: error 14 at the `<worldbody>`).
+#[test]
+fn a_name_takes_tinyxml2s_name_characters() {
+    for (xml, words) in [
+        (
+            "<mujoco><x.y/><worldbody/></mujoco>",
+            "unrecognized element <x.y> in <mujoco> (line 1: x.y)",
+        ),
+        (
+            "<mujoco><x-1/><worldbody/></mujoco>",
+            "unrecognized element <x-1> in <mujoco> (line 1: x-1)",
+        ),
+        (
+            r#"<mujoco><worldbody><geom a.b="1" size=".1"/></worldbody></mujoco>"#,
+            "unrecognized attribute 'a.b' on <geom> (line 1: worldbody > geom)",
+        ),
+        (
+            "<mujoco><worldbody></worldbody.x></mujoco>",
+            "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
+        ),
+    ] {
+        assert_eq!(load_model(xml).unwrap_err().to_string(), words, "{xml}");
+    }
+}
+
+/// tinyxml2 counts each line end it passes, inside an attribute's value, a
+/// comment, CDATA, text, a declaration and a `<!…>` node too: a fault after
+/// each is named at MuJoCo 3.5.0's line (measured).
+#[test]
+fn a_line_end_inside_a_node_is_counted() {
+    let at = |line: usize, element: &str| {
+        format!(
+            "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number={line}: XMLElement name={element}"
+        )
+    };
+    for (xml, words) in [
+        ("<mujoco a=\"1\"\n b=\"2\n\" b=\"3\"/>", at(3, "mujoco")),
+        (
+            "<mujoco><!-- a\nb\nc --><worldbody><geom size=/></worldbody></mujoco>",
+            at(3, "geom"),
+        ),
+        (
+            "<mujoco><![CDATA[a\nb]]><worldbody><geom size=/></worldbody></mujoco>",
+            at(2, "geom"),
+        ),
+        (
+            "<mujoco>a\nb\n<worldbody><geom size=/></worldbody></mujoco>",
+            at(3, "geom"),
+        ),
+        (
+            "<?xml version=\"1.0\"\n?>\n<mujoco><worldbody><geom size=/></worldbody></mujoco>",
+            at(3, "geom"),
+        ),
+        (
+            "<mujoco><!x\ny\n><worldbody><geom size=/></worldbody></mujoco>",
+            at(3, "geom"),
+        ),
+    ] {
+        assert_eq!(load_model(xml).unwrap_err().to_string(), words, "{xml:?}");
+    }
+}
