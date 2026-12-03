@@ -1,0 +1,11 @@
+<mujoco>
+<worldbody>
+<frame>
+<body name="b">
+<geom size=".1"/>
+<frame><geom class="n1" size=".1"/></frame>
+<inertial class="n2" pos="0 0 0" mass="1"/>
+</body>
+</frame>
+</worldbody>
+</mujoco>

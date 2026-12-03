@@ -8,8 +8,8 @@ use crate::error::{Location, MjcfError, Result, ValueCount};
 use crate::keywords;
 
 use crate::types::{
-    CompositeGeom, CompositeJoint, CompositeShape, CompositeSite, MjcfComposite, MjcfGeomType,
-    MjcfJointType,
+    CompositeGeom, CompositeJoint, CompositeShape, CompositeSite, CompositeType, MjcfComposite,
+    MjcfGeomType, MjcfJointType,
 };
 
 use super::attrs::{Attrs, Kept, is_c_space, skip_element, unread_child};
@@ -74,7 +74,7 @@ fn read_composite<R: BufRead>(
         let (joint, geom, site, skin_material) = if empty {
             (None, None, None, None)
         } else {
-            parse_composite_children(reader, at)?
+            parse_composite_children(reader, at, comp_type == CompositeType::Particle)?
         };
         // MuJoCo 3.5.0 reads the composite's own `limited` for each `<joint>`
         // child (`OneComposite`, `xml_native_reader.cc:2669`), its schema
@@ -116,6 +116,8 @@ struct Children {
     geom: Option<Kept>,
     site: Option<Kept>,
     joints: Vec<Kept>,
+    /// The refusal of the first child this crate does not take.
+    unread: Option<MjcfError>,
 }
 
 /// A `<composite>`'s children, up to its end tag, read in `OneComposite`'s
@@ -125,6 +127,7 @@ struct Children {
 fn parse_composite_children<R: BufRead>(
     reader: &mut Reader<R>,
     at: &Location,
+    particle: bool,
 ) -> Result<(
     Option<CompositeJoint>,
     Option<CompositeGeom>,
@@ -164,8 +167,13 @@ fn parse_composite_children<R: BufRead>(
         .transpose()?;
     let mut joint = None;
     for kept in &children.joints {
-        let second = joint.is_some().then_some(at);
+        // A particle may have more (`AddDefaultJoint`); MuJoCo then refuses
+        // the type as deprecated, as the builder does.
+        let second = (joint.is_some() && !particle).then_some(at);
         joint = Some(kept.read(|e| parse_composite_joint_attrs(e, second))?);
+    }
+    if let Some(error) = children.unread {
+        return Err(error);
     }
     Ok((joint, geom, site, skin))
 }
@@ -190,9 +198,16 @@ fn keep_children<R: BufRead>(reader: &mut Reader<R>) -> Result<Children> {
                         children.site.get_or_insert(owned);
                     }
                     b"joint" => children.joints.push(owned),
+                    // A child this crate does not take, which MuJoCo reads
+                    // (a `<plugin>`): refused after the children MuJoCo
+                    // checks (review round 1 RA-7), at its place.
                     other => {
-                        if let Some(error) = unread_child("mujoco/body/composite", other) {
-                            return Err(error);
+                        if children.unread.is_none()
+                            && let Some(error) = unread_child("mujoco/body/composite", other)
+                        {
+                            children.unread = Some(error.with_location_if_unknown(
+                                Location::position(reader.buffer_position()),
+                            ));
                         }
                     }
                 }

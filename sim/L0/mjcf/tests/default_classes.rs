@@ -484,3 +484,131 @@ fn a_class_on_a_child_it_changes_nothing_in_is_looked_up() {
         assert_eq!(with.geom_friction, without.geom_friction, "{xml}");
     }
 }
+
+/// Review round 1 RB-1's documents: an unknown class on an element of a kind
+/// main looked up, written before one on a child a class changes nothing in.
+const EARLIER_CLASS_FIRST: &[&str] = &[
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <geom class="nope1" size=".1"/>
+      <inertial class="nope2" pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <camera class="nope1"/>
+      <inertial class="nope2" pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+      <geom size=".1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <site class="nope1"/>
+      <inertial class="nope2" pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+      <geom size=".1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <joint class="nope1"/>
+      <inertial class="nope2" pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+      <geom size=".1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <body name="b">
+    <frame>
+      <geom class="nope1" size=".1"/>
+      <composite class="nope2" type="cable" count="4 1 1" curve="s" size="1" initial="none">
+        <geom type="capsule" size=".005"/>
+      </composite>
+    </frame>
+  </body>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <geom class="nope1" size=".1"/>
+      <flexcomp class="nope2" name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <light class="nope1"/>
+      <plugin class="nope2" plugin="mujoco.elasticity.cable"/>
+      <geom size=".1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <geom size=".1"/>
+      <body name="c" childclass="nope1"><geom size=".1"/></body>
+      <inertial class="nope2" pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+  <frame>
+    <geom class="nope1" size=".1"/>
+    <flexcomp class="nope2" name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2"/>
+  </frame>
+</worldbody>
+</mujoco>"#,
+    r#"<mujoco>
+<worldbody>
+<frame>
+<body name="b">
+<geom size=".1"/>
+<frame><geom class="n1" size=".1"/></frame>
+<inertial class="n2" pos="0 0 0" mass="1"/>
+</body>
+</frame>
+</worldbody>
+</mujoco>"#,
+];
+
+/// A class on a child it changes nothing in is looked up after the tree's
+/// other classes, so where an earlier element's class is unknown too, that
+/// one is named, as MuJoCo 3.5.0 names it and main did (review round 1
+/// RB-1's documents, measured 2026-12-03: the first class written). MuJoCo
+/// looks each class up in document order; this crate, by kind (ledger L353).
+#[test]
+fn a_class_on_a_child_it_changes_nothing_in_is_looked_up_after_the_others() {
+    for xml in EARLIER_CLASS_FIRST {
+        // The first class the document writes (`class` or `childclass`).
+        let first = xml
+            .split("class=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next());
+        assert_unknown_class(&refused(xml), first.unwrap());
+    }
+}

@@ -9,6 +9,7 @@ mod body;
 mod composite;
 mod contact;
 mod custom;
+pub use custom::OBJECT_TYPES;
 mod defaults;
 mod deformable;
 mod equality;

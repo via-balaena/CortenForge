@@ -1,0 +1,12 @@
+<mujoco>
+<worldbody>
+  <body name="b">
+    <frame>
+      <geom class="nope1" size=".1"/>
+      <composite class="nope2" type="cable" count="4 1 1" curve="s" size="1" initial="none">
+        <geom type="capsule" size=".005"/>
+      </composite>
+    </frame>
+  </body>
+</worldbody>
+</mujoco>

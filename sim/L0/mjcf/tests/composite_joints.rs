@@ -154,3 +154,28 @@ fn a_cables_first_skin_is_read() {
         "'nope'",
     );
 }
+
+/// A particle may have a second joint (`AddDefaultJoint` lets it), MuJoCo
+/// then refusing the type as deprecated; a child this crate does not take (a
+/// `<plugin>`, which MuJoCo reads) is refused after the composite's children
+/// MuJoCo checks, wherever it is written (review round 1 RW-2, RA-1, RA-7;
+/// measured on MuJoCo 3.5.0, 2026-12-03).
+#[test]
+fn a_particles_second_joint_and_a_plugin_child_come_after_mujocos_faults() {
+    for (doc, words) in [
+        (
+            r#"<mujoco><worldbody><composite type="particle" count="2 1 1" size="1"><geom size=".1"/><joint kind="main"/><joint kind="main"/></composite></worldbody></mujoco>"#,
+            "deprecated",
+        ),
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><joint kind="main" damping="x"/><plugin plugin="mujoco.elasticity.cable"/></composite></worldbody></mujoco>"#,
+            "'damping'",
+        ),
+        (
+            r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><composite type="cable" curve="s" count="4 1 1" size="1"><geom type="capsule" size=".05"/><plugin plugin="mujoco.elasticity.cable"/><joint kind="main" damping="x"/></composite></worldbody></mujoco>"#,
+            "'damping'",
+        ),
+    ] {
+        refused(doc, words);
+    }
+}

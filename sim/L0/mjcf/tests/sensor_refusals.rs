@@ -211,3 +211,54 @@ fn an_empty_object_name_is_refused_before_it_is_looked_up() {
         assert!(error.contains(words), "{sensor}: {error}");
     }
 }
+
+/// A distance, normal or fromto sensor's side named `""`: its first side an
+/// object's, its second a reference frame's (review round 1 RA-2); and an
+/// empty name beside an object or reference type MuJoCo 3.5.0 does not
+/// know, which MuJoCo does not check (`objtype != mjOBJ_UNKNOWN`,
+/// `user_objects.cc:7097`, `:7126`): this crate refuses the type, as
+/// before (review round 1 RW-4, RA-8; ledger L486). Measured 2026-12-03.
+#[test]
+fn an_empty_name_is_refused_where_mujoco_checks_one() {
+    for (xml, words) in [
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" geom2="g2"/></sensor></mujoco>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance body1="" geom2="g2"/></sensor></mujoco>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><normal geom1="" geom2="g2"/></sensor></mujoco>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="g" geom2=""/></sensor></mujoco>"#,
+            "missing name of reference frame object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><fromto geom1="g" body2=""/></sensor></mujoco>"#,
+            "missing name of reference frame object in sensor",
+        ),
+    ] {
+        let error = load_model(xml).expect_err(xml).to_string();
+        assert!(error.contains(words), "{xml}: {error}");
+    }
+    for (xml, attribute) in [
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" reftype="bogus" refname=""/></sensor></mujoco>"#,
+            "reftype",
+        ),
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="bogus" objname=""/></sensor></mujoco>"#,
+            "objtype",
+        ),
+    ] {
+        let error = load_model(xml).expect_err(xml).to_string();
+        assert!(
+            error.contains(attribute) && !error.contains("missing name"),
+            "{xml}: {error}"
+        );
+    }
+}

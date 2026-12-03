@@ -1,0 +1,1 @@
+<mujoco><worldbody><composite type="particle" count="2 1 1" size="1"><geom size=".1"/><joint kind="main"/><joint kind="main"/></composite></worldbody></mujoco>

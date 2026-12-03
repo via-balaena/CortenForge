@@ -1,0 +1,10 @@
+<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <geom class="nope1" size=".1"/>
+      <flexcomp class="nope2" name="fc" type="grid" count="3 3 1" spacing=".1 .1 .1" dim="2"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>

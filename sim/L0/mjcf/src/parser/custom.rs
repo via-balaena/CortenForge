@@ -15,7 +15,7 @@ use super::attrs::{Attrs, skip_element, unread_child};
 
 /// The object types MuJoCo's `mju_str2Type` knows, each by its exact
 /// keyword (`engine_util_misc.c:1430-1532`): a tuple's element names one.
-const OBJECT_TYPES: [&str; 25] = [
+pub const OBJECT_TYPES: [&str; 25] = [
     "body", "xbody", "joint", "dof", "geom", "site", "camera", "light", "flex", "mesh", "skin",
     "hfield", "texture", "material", "pair", "exclude", "equality", "tendon", "actuator", "sensor",
     "numeric", "text", "tuple", "key", "plugin",

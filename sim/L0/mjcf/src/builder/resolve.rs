@@ -194,6 +194,10 @@ fn equality_tag(kind: EqualityKind) -> &'static str {
 /// costs no call depth.
 fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Result<()> {
     let mut pending = vec![Pending::Body(world, None)];
+    // The classes on the children a class changes nothing in, looked up
+    // after every other class of the tree, whose order main kept (review
+    // round 1 RB-1); MuJoCo looks each up in document order (ledger L353).
+    let mut child_classes_of: Vec<(Vec<MjcfChildClass>, String)> = Vec::new();
     while let Some(next) = pending.pop() {
         match next {
             Pending::Body(body, inherited) => {
@@ -216,7 +220,9 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                         .class(Some(cc))
                         .map_err(|e| e.at(Location::named(ElementKind::Body, name)))?;
                 }
-                look_up_child_classes(child_classes, resolver, name)?;
+                if !child_classes.is_empty() {
+                    child_classes_of.push((child_classes.clone(), name.clone()));
+                }
                 let effective = childclass.clone().or(inherited);
                 // A `<freejoint>` takes no class.
                 for joint in joints.iter_mut().filter(|j| !j.freejoint) {
@@ -257,7 +263,9 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                         .in_body(&body))
                     })?;
                 }
-                look_up_child_classes(&frame.child_classes, resolver, &body)?;
+                if !frame.child_classes.is_empty() {
+                    child_classes_of.push((frame.child_classes.clone(), body.clone()));
+                }
                 let effective = frame.childclass.clone().or(inherited);
                 apply_to_geoms(&mut frame.geoms, resolver, effective.as_deref(), &body)?;
                 apply_to_sites(&mut frame.sites, resolver, effective.as_deref(), &body)?;
@@ -284,6 +292,9 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                 }
             }
         }
+    }
+    for (classes, body) in &child_classes_of {
+        look_up_child_classes(classes, resolver, body)?;
     }
     Ok(())
 }
