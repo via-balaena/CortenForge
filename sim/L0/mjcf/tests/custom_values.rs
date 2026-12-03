@@ -134,12 +134,74 @@ fn what_mujoco_loads_of_a_numeric_or_text_loads() {
 }
 
 /// A repeated name is refused as the element is read, before its other
-/// attributes, as MuJoCo's `mjs_setName` refuses it: of a second numeric's
-/// repeated name and its size, the name (MuJoCo 3.5.0, measured 2026-12-02).
+/// attributes and the elements after it, as MuJoCo's `mjs_setName` refuses
+/// it: of a second numeric's repeated name and its size, the name; of a
+/// second text's repeated name and a numeric with no size after it, the name
+/// (MuJoCo 3.5.0, measured 2026-12-02; review round 1 RA-7).
 #[test]
 fn a_repeated_name_comes_before_its_elements_values() {
-    let error = outcome(r#"<numeric name="n" data="1"/><numeric name="n" size="0"/>"#).unwrap();
-    assert!(error.contains("repeated name 'n' in numeric"), "{error}");
+    for (inner, words) in [
+        (
+            r#"<numeric name="n" data="1"/><numeric name="n" size="0"/>"#,
+            "repeated name 'n' in numeric",
+        ),
+        (
+            r#"<text name="t" data="a"/><text name="t" data="b"/><numeric name="n"/>"#,
+            "repeated name 't' in text",
+        ),
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner}: loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+}
+
+/// A `NaN`, an infinity or a hexadecimal number in a numeric's data or an
+/// element's `prm`, which MuJoCo 3.5.0 loads (measured 2026-12-02), is
+/// refused, as every number this crate reads is (registries `D-NONFINITE`,
+/// `D-HEX-FLOAT`).
+#[test]
+fn a_non_finite_or_hexadecimal_value_is_refused() {
+    for (inner, words) in [
+        (r#"<numeric name="n" data="1 nan"/>"#, "not finite"),
+        (r#"<numeric name="n" data="inf"/>"#, "not finite"),
+        (r#"<numeric name="n" data="-inf 2"/>"#, "not finite"),
+        (r#"<numeric name="n" data="0x10"/>"#, "'data'"),
+        (
+            r#"<tuple name="t"><element objtype="body" objname="world" prm="nan"/></tuple>"#,
+            "not finite",
+        ),
+        (
+            r#"<tuple name="t"><element objtype="body" objname="world" prm="inf"/></tuple>"#,
+            "not finite",
+        ),
+        (
+            r#"<tuple name="t"><element objtype="body" objname="world" prm="0x10"/></tuple>"#,
+            "'prm'",
+        ),
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner}: loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+}
+
+/// A numeric whose size is outside 1 to 500 and whose data runs past 500
+/// values is refused for its size, where MuJoCo 3.5.0 copies the data into
+/// its reader's 500-value buffer before it checks the size and stops
+/// (measured 2026-12-02: 520 values with size 600, rc -5; registry
+/// `D-CUSTOM-NUMERIC-OVERRUN`; review round 1 RA-2).
+#[test]
+fn a_numerics_size_is_refused_before_its_data_overruns() {
+    let data = vec!["1"; 520].join(" ");
+    for size in ["600", "-1"] {
+        let error = outcome(&format!(
+            r#"<numeric name="n" size="{size}" data="{data}"/>"#
+        ))
+        .unwrap_or_else(|| panic!("size {size}: loads"));
+        assert!(
+            error.contains("custom field size must be between 1 and 500"),
+            "{error}"
+        );
+    }
 }
 
 /// A numeric's data is its numbers, zeros to its size, and a text's its words

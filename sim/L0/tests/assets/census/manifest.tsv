@@ -4983,3 +4983,17 @@ eceae0a884a90477	sim/L0/mjcf/tests/refusal_order.rs:2741
 111a585aeb0bc52e	sim/L0/mjcf/tests/custom_tuples.rs:176
 50ed5266e4651c38	sim/L0/mjcf/tests/custom_tuples.rs:177
 299f72946191a806	sim/L0/mjcf/tests/custom_tuples.rs:213
+0ff050130f9d1f4b	sim/L0/mjcf/tests/refusal_order.rs:2754
+1a90ca9fd8740acf	sim/L0/mjcf/tests/custom_tuples.rs:245
+1eabdd12a740509a	sim/L0/mjcf/tests/custom_tuples.rs:152
+32b0497c23b55962	sim/L0/mjcf/tests/refusal_order.rs:2800
+41b41a67d167a16b	sim/L0/mjcf/tests/refusal_order.rs:2776
+60ffe06e5f7d8d35	sim/L0/mjcf/tests/refusal_order.rs:2794
+673e874fb59a449f	sim/L0/mjcf/tests/refusal_order.rs:2788
+8aff963368efbca9	sim/L0/mjcf/tests/refusal_order.rs:2760
+9c0a3ea750485ed8	sim/L0/mjcf/tests/custom_tuples.rs:156
+b0415161859752b5	sim/L0/mjcf/tests/refusal_order.rs:2809
+cbb388ec4754aec2	sim/L0/mjcf/tests/refusal_order.rs:2770
+fc130b591b31ced5	sim/L0/mjcf/tests/custom_tuples.rs:148
+ffab5da504bfe6ae	sim/L0/mjcf/tests/refusal_order.rs:2782
+a5c570fa775ead32	sim/L0/mjcf/tests/refusal_order.rs:2766

@@ -46,6 +46,10 @@ pub struct FuseReferences {
     /// where the geom its name finds is neither a sphere nor a cylinder
     /// (`mjCWrap::ResolveReferences`, `user_objects.cc:6536-6541`).
     wrap_geoms: Vec<String>,
+    /// Whether a tuple throws whichever body is tried
+    /// ([`super::tuple::a_tuple_throws_for_any_body`]), which keeps every
+    /// named body.
+    tuple_throws: bool,
 }
 
 impl FuseReferences {
@@ -120,6 +124,7 @@ impl FuseReferences {
             bodies,
             force_torque_sites,
             wrap_geoms,
+            tuple_throws: super::tuple::a_tuple_throws_for_any_body(mjcf),
         }
     }
 }
@@ -258,10 +263,11 @@ impl ModelBuilder {
                         GeomType::Sphere | GeomType::Cylinder
                     )
                 };
-                let throws = references
-                    .bodies
-                    .iter()
-                    .any(|r| body_ids.get(r).is_none_or(|&id| id > len - 1))
+                let throws = references.tuple_throws
+                    || references
+                        .bodies
+                        .iter()
+                        .any(|r| body_ids.get(r).is_none_or(|&id| id > len - 1))
                     || references
                         .force_torque_sites
                         .iter()

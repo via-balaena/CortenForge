@@ -53,10 +53,11 @@ pub(super) fn parse_custom<R: BufRead>(
                         skip_element(reader, b"text", child_empty)?;
                     }
                     b"tuple" => {
-                        let name =
-                            read_name(e, "mujoco/custom/tuple", ElementKind::Tuple, |name| {
+                        let name = Attrs::read(e, "mujoco/custom/tuple", |a| {
+                            read_name(a, ElementKind::Tuple, |name| {
                                 model.tuples.iter().any(|t| t.name == name)
-                            })?;
+                            })
+                        })?;
                         model.tuples.push(parse_tuple(reader, name, child_empty)?);
                     }
                     other => {
@@ -78,18 +79,13 @@ pub(super) fn parse_custom<R: BufRead>(
 }
 
 /// An element's `name`, which MuJoCo requires, refused where one of its
-/// kind's earlier names (`taken`) repeats it, an empty name excepted.
-fn read_name(
-    e: &BytesStart,
-    path: &str,
-    kind: ElementKind,
-    taken: impl Fn(&str) -> bool,
-) -> Result<String> {
-    let name = Attrs::read(e, path, |a| {
-        a.pass_over(&["size", "data"]);
-        a.string("name")
-            .ok_or_else(|| MjcfError::missing_attribute(kind.to_string(), "name"))
-    })?;
+/// kind's earlier names (`taken`) repeats it, an empty name excepted: read
+/// first, so that a repeat is refused before the element's other attributes
+/// are read.
+fn read_name(a: &Attrs, kind: ElementKind, taken: impl Fn(&str) -> bool) -> Result<String> {
+    let name = a
+        .string("name")
+        .ok_or_else(|| MjcfError::missing_attribute(kind.to_string(), "name"))?;
     if !name.is_empty() && taken(&name) {
         return Err(MjcfError::duplicate_name(kind, name));
     }
@@ -104,9 +100,8 @@ fn read_name(
 /// the data's count; then the size refused outside 1 to 500. Its data is the
 /// numbers written, zeros to its size.
 fn read_numeric(e: &BytesStart, taken: impl Fn(&str) -> bool) -> Result<MjcfNumeric> {
-    let name = read_name(e, "mujoco/custom/numeric", ElementKind::Numeric, taken)?;
     Attrs::read(e, "mujoco/custom/numeric", |a| {
-        a.pass_over(&["name"]);
+        let name = read_name(a, ElementKind::Numeric, taken)?;
         let mut size = a.int("size")?.unwrap_or(501);
         let data = a.vector("data")?.unwrap_or_default();
         if let Ok(bound) = usize::try_from(size)
@@ -117,18 +112,13 @@ fn read_numeric(e: &BytesStart, taken: impl Fn(&str) -> bool) -> Result<MjcfNume
         if size == 501 {
             size = i32::try_from(data.len()).unwrap_or(i32::MAX);
         }
-        let Ok(len) = usize::try_from(size).map(|n| n.min(500)) else {
-            return Err(custom_size());
+        let len = match usize::try_from(size) {
+            Ok(len) if (1..=500).contains(&len) => len,
+            _ => return Err(custom_size()),
         };
-        if !(1..=500).contains(&size) {
-            return Err(custom_size());
-        }
         let mut values = data;
         values.resize(len, 0.0);
-        Ok(MjcfNumeric {
-            name: name.clone(),
-            data: values,
-        })
+        Ok(MjcfNumeric { name, data: values })
     })
 }
 
@@ -145,9 +135,8 @@ fn custom_size() -> MjcfError {
 /// its name ([`read_name`]), then its `data`, required and refused empty
 /// (spaces alone are taken).
 fn read_text(e: &BytesStart, taken: impl Fn(&str) -> bool) -> Result<MjcfText> {
-    let name = read_name(e, "mujoco/custom/text", ElementKind::Text, taken)?;
     Attrs::read(e, "mujoco/custom/text", |a| {
-        a.pass_over(&["name"]);
+        let name = read_name(a, ElementKind::Text, taken)?;
         let data = a
             .string("data")
             .ok_or_else(|| MjcfError::missing_attribute("text", "data"))?;
@@ -158,10 +147,7 @@ fn read_text(e: &BytesStart, taken: impl Fn(&str) -> bool) -> Result<MjcfText> {
                 "text field cannot be empty",
             ));
         }
-        Ok(MjcfText {
-            name: name.clone(),
-            data,
-        })
+        Ok(MjcfText { name, data })
     })
 }
 

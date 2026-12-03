@@ -66,10 +66,11 @@ impl Seen {
 /// tendons, actuators, sensors and keyframes; then the world's tree, each
 /// body, then its joints, geoms, sites, cameras and lights, then its child
 /// bodies (MuJoCo reads a body's elements in document order); then the
-/// `frames` ([`frame_names`]); then the skins the cables make, the texts
-/// (a cable's after the written ones) and the extension's plugin instances,
-/// which MuJoCo checks only when it compiles, in its object order (`mjtObj`,
-/// `mjmodel.h:278`, `:292`).
+/// `frames` ([`frame_names`]); then, in MuJoCo's object order (`mjtObj`,
+/// `mjmodel.h:278`, `:292`), the skins the cables make, the texts (a cable's
+/// after the written ones, which `parser::custom` checked as it read them)
+/// and the extension's plugin instances: MuJoCo refuses a repeat of a cable's
+/// skin or text, or of a plugin instance, only as it compiles (`ProcessLists`).
 ///
 /// Within a section and within a body this crate keeps each kind apart, so
 /// of two repeats there, the one it names can be another than MuJoCo's
@@ -139,9 +140,13 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
         seen.add(ElementKind::Skin, &skin.name, Location::unknown)?;
     }
     // The texts, the written ones (each checked as it was read,
-    // `parser::custom`) and then the one each cable makes, whose name MuJoCo
-    // does not check as it makes it (`user_composite.cc:257-259`): among the
-    // texts, after the skins and before the plugins (ledger L503).
+    // `parser::custom`) and then the one each cable makes: MuJoCo names it as
+    // it makes the cable and drops what that check finds (`mjs_setName`'s
+    // result, `user_composite.cc:258`; `Compile` clears the error,
+    // `user_model.cc:4527`), so a repeat is refused as it compiles, among the
+    // texts, after the skins and before the plugins (ledger L503). Of two
+    // repeats there, this crate names the first it meets, and MuJoCo the
+    // first of its names sorted (`CheckRepeat`, `:4462-4467`; ledger L353).
     for text in &model.texts {
         seen.add(ElementKind::Text, &text.name, Location::unknown)?;
     }

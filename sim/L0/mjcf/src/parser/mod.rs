@@ -22,6 +22,8 @@ mod sensor;
 mod tendon;
 mod view;
 
+pub use attrs::is_c_space;
+
 #[cfg(test)]
 mod tests;
 

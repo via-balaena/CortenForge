@@ -5165,7 +5165,7 @@ pub struct MjcfStatistic {
 ///
 /// Read as `mjXReader::Custom` reads it (`xml_native_reader.cc:3036-3067`):
 /// its name and its data, as many values as its size, zeros past those
-/// written. This crate keeps no user data (registry `D-CUSTOM-NUMERIC-TEXT`).
+/// written. sim-core keeps no user data (registry `D-CUSTOM-NUMERIC-TEXT`).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MjcfNumeric {
@@ -5178,7 +5178,7 @@ pub struct MjcfNumeric {
 /// A `<custom><text>`, as MuJoCo 3.5.0's reader reads one.
 ///
 /// Read as `mjXReader::Custom` reads it (`xml_native_reader.cc:3070-3089`):
-/// its name and its text. This crate keeps no user data (registry
+/// its name and its text. sim-core keeps no user data (registry
 /// `D-CUSTOM-NUMERIC-TEXT`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]

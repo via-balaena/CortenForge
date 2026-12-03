@@ -1,0 +1,1 @@
+<mujoco><asset><skin name="cSkin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><composite type="cable" prefix="c" count="4 1 1" curve="s" size="1"><geom type="box" size=".01 .01 .01"/></composite></worldbody><custom><text name="composite_c" data="x"/></custom></mujoco>

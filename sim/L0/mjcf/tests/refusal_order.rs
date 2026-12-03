@@ -2713,11 +2713,12 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "attribute 'data' has too much data",
         "expected at most 1 values, found 2 in attribute 'data' on <numeric> (line 1: custom > numeric 'n')",
     ),
-    // A tuple's fault beside another: MuJoCo compiles the bodies' geoms and
-    // the sensors before the tuples, and the sites' materials (`IndexAssets`),
-    // the moving bodies' mass and the keyframes after them
-    // (`user_model.cc:4933-4976`), as this crate checks the tuples since
-    // RL-12a3c (measured 2026-12-02).
+    // A tuple's fault beside another: MuJoCo compiles the bodies' geoms, the
+    // height fields, the equalities and the sensors before the tuples, and
+    // the sites' materials (`IndexAssets`), the moving bodies' mass and the
+    // keyframes after them (`user_model.cc:4933-5028`), as this crate checks
+    // the tuples since RL-12a3c (measured 2026-12-02; the height field's,
+    // the sensor's joint and the equality's, review round 1 RA-4).
     (
         "a tuple's object beside a sensor's joint",
         r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="nope"/></sensor><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
@@ -2747,6 +2748,73 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body name="b"><joint/><geom size=".1"/></body></worldbody><keyframe><key qpos="1 2"/></keyframe><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
         "unrecognized object 'nope' in tuple 0",
         "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's object beside a height field with no data",
+        r#"<mujoco><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "hfield not specified",
+        "hfield not specified (hfield 'h')",
+    ),
+    (
+        "a tuple's object beside a sensor's unlimited joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor><jointlimitfrc joint="j"/></sensor><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "joint must be limited in sensor",
+        "joint must be limited in sensor (sensor #0)",
+    ),
+    (
+        "a tuple's object beside a joint equality's ball joint",
+        r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint name="j" type="ball"/><geom size=".1"/></body></worldbody><equality><joint joint1="j"/></equality><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "only HINGE and SLIDE joint allowed in constraint",
+        "invalid joint1 on <joint>: only HINGE and SLIDE joint allowed in constraint (equality #0)",
+    ),
+    // A tuple MuJoCo's `FuseStatic` cannot resolve, whichever body it tries,
+    // keeps every named body, so that fusion meets none of its own faults
+    // and the tuple's is named (`user_model.cc:4239-4258`; review round 1
+    // RB-1, its documents; measured 2026-12-02).
+    (
+        "a tuple's geom not found beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's joint not found beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="joint" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's keyframe not found beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="key" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's dof beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="dof" objname="h"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'h' in tuple 0",
+        "unrecognized object 'h' in tuple 0 (tuple 't')",
+    ),
+    (
+        "an empty tuple beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"/></custom></mujoco>"#,
+        "tuple 't' (id = 0) is empty",
+        "tuple 't' (id = 0) is empty (tuple 't')",
+    ),
+    (
+        "a tuple's names off their elements beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="gq gq"/></tuple></custom></mujoco>"#,
+        "tuple 't' (id = 0) has object arrays with different sizes",
+        "tuple 't' (id = 0) has object arrays with different sizes (tuple 't')",
+    ),
+    // A written skin repeating a cable's beside a written text repeating the
+    // cable's: MuJoCo checks the skins before the texts (`mjtObj` order;
+    // review round 1 RB-2).
+    (
+        "a cable's skin and text both repeated",
+        r#"<mujoco><asset><skin name="cSkin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><composite type="cable" prefix="c" count="4 1 1" curve="s" size="1"><geom type="box" size=".01 .01 .01"/></composite></worldbody><custom><text name="composite_c" data="x"/></custom></mujoco>"#,
+        "repeated name 'cSkin' in skin",
+        "repeated name 'cSkin' in skin",
     ),
 ];
 

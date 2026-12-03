@@ -106,7 +106,9 @@ fn a_tuples_object_types_are_mujocos() {
 /// names that, joined and split again at white space, do not fall one to an
 /// element (an empty name, one holding a space or a tab); an object its
 /// kind's list does not hold (a body the model lacks; a `dof`, which has no
-/// list); a later tuple's fault, named by its index, an unnamed tuple's too.
+/// list); a later tuple's fault, named by its index, an unnamed tuple's too;
+/// a name split at a carriage return, a form feed or a vertical tab, each
+/// white space to C's `isspace` (review round 1 RA-6).
 #[test]
 fn a_tuples_compile_faults_are_refused_in_mujocos_words() {
     for (doc, words) in [
@@ -141,6 +143,18 @@ fn a_tuples_compile_faults_are_refused_in_mujocos_words() {
         (
             r#"<mujoco><worldbody><body name="b"/></worldbody><custom><tuple name="t"><element objtype="body" objname="b"/></tuple><tuple name=""><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
             "unrecognized object 'nope' in tuple 1",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="fb" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="fb&#13;fb"/></tuple></custom></mujoco>"#,
+            "tuple 't' (id = 0) has object arrays with different sizes",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="fb" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="fb&#12;fb"/></tuple></custom></mujoco>"#,
+            "tuple 't' (id = 0) has object arrays with different sizes",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="fb" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="fb&#11;fb"/></tuple></custom></mujoco>"#,
+            "tuple 't' (id = 0) has object arrays with different sizes",
         ),
     ] {
         let error = load_model(doc)
@@ -219,15 +233,16 @@ fn a_tuples_split_names_keep_their_body_and_geom() {
     assert_eq!(discarded.map(|m| m.ngeom).ok(), Some(2), "v kept");
 }
 
-/// With `discardvisual`, a tuple naming a material, a texture, or a mesh only
-/// a visual geom takes, which MuJoCo 3.5.0 refuses ("object not found" for
-/// the first two, "Invalid model: invalid `tuple_objid`" for the mesh; measured
-/// 2026-12-02), loads here: each names what the document defines (registry
+/// With `discardvisual`, a tuple naming a material, a texture, or a mesh no
+/// geom that is not visual takes (one a visual geom takes, or none), which
+/// MuJoCo 3.5.0 refuses ("object not found" for the first two, "Invalid
+/// model: invalid `tuple_objid`" for a mesh; measured 2026-12-02), loads here: each names what the document defines (registry
 /// `D-DISCARDVISUAL-REFERENCE`). A visual geom a tuple names is kept, as
 /// MuJoCo keeps it (ngeom 2).
 #[test]
 fn with_discardvisual_a_tuple_names_what_the_document_defines() {
     for doc in [
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><body name="fb" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="mesh" objname="m"/></tuple></custom></mujoco>"#,
         r#"<mujoco><compiler discardvisual="true"/><asset><material name="m"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="g" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="material" objname="m"/></tuple></custom></mujoco>"#,
         r#"<mujoco><compiler discardvisual="true"/><asset><texture name="x" type="2d" builtin="checker" width="8" height="8"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="g" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="texture" objname="x"/></tuple></custom></mujoco>"#,
         r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="g" size="0.1"/></body><geom type="mesh" mesh="m" contype="0" conaffinity="0"/></worldbody><custom><tuple name="t"><element objtype="mesh" objname="m"/></tuple></custom></mujoco>"#,
