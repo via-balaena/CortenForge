@@ -279,8 +279,9 @@ impl ModelBuilder {
     /// Returns (MjObjectType, objid) for a given sensor type and MJCF objname.
     ///
     /// `objtype_str` is the explicit `objtype` attribute from MJCF. Frame and
-    /// user sensors honor it; any other kind ignores it (a document cannot
-    /// give one: the schema check refuses it).
+    /// user sensors honor it, and a rangefinder the parser gives `camera`
+    /// for its camera; any other kind ignores it (a document cannot give one:
+    /// the schema check refuses it).
     fn resolve_sensor_object(
         &mut self,
         sensor_type: MjSensorType,
@@ -330,6 +331,26 @@ impl ModelBuilder {
                     .get(name)
                     .ok_or_else(|| MjcfError::undefined(ElementKind::Actuator, name))?;
                 Ok((MjObjectType::Actuator, id))
+            }
+
+            // A rangefinder on a camera, which MuJoCo makes a depth image of
+            // the camera's pixels (`engine_sensor.c:483-549`): sim-core keeps
+            // no camera (D-CAMERA). A camera the model does not hold is
+            // MuJoCo's fault; one it holds is refused after the keyframes
+            // ([`Self::camera_sensor_fault`]), the sensor built meanwhile on
+            // the world body.
+            MjSensorType::Rangefinder if objtype_str == Some("camera") => {
+                if !self.camera_names.contains(name) {
+                    return Err(MjcfError::invalid_model(format!(
+                        "unrecognized name '{name}' of sensorized object"
+                    )));
+                }
+                self.camera_sensor_fault.get_or_insert_with(|| {
+                    MjcfError::unsupported(
+                        "a rangefinder on a camera (registry D-RANGEFINDER-CAMERA)",
+                    )
+                });
+                Ok((MjObjectType::XBody, 0))
             }
 
             // Site-attached sensors: objname is a site name
