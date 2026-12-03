@@ -62,8 +62,8 @@ use crate::actuator_spec::ActuatorSpec;
 use crate::defaults::DefaultResolver;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    MjcfCompiler, MjcfConeType, MjcfIntegrator, MjcfJacobianType, MjcfKeyframe, MjcfModel,
-    MjcfOption, MjcfSolverType, Prefix,
+    MjcfCompiler, MjcfConeType, MjcfIntegrator, MjcfJacobianType, MjcfJointType, MjcfKeyframe,
+    MjcfModel, MjcfOption, MjcfSolverType, Prefix,
 };
 
 use self::frame::expand_frames;
@@ -791,7 +791,7 @@ pub struct FrontEnd {
     /// keyframes, with its flex's id.
     pub flexcomp_refusal: Option<(usize, MjcfError)>,
     /// The joints a cable makes ([`ModelBuilder::cable_joints`]).
-    pub cable_joints: HashSet<String>,
+    pub cable_joints: HashMap<String, MjcfJointType>,
 }
 
 /// The model as the loader checks it: its meshes' and height fields' written
@@ -1190,9 +1190,10 @@ pub struct ModelBuilder {
     /// ([`Self::key_qpos_write`]); a write may run past the joint's own
     /// places, and a later joint's overwrites it.
     pub(crate) key_qpos_writes: Vec<(usize, Vec<f64>)>,
-    /// The joints a cable makes, which take no class of the document's
-    /// (`mjCComposite`'s own default).
-    pub(crate) cable_joints: HashSet<String>,
+    /// The joints a cable makes, which take no class of the document's,
+    /// each with the type a short keyframe's `qpos` is padded by
+    /// ([`composite::Composites::cable_joints`]).
+    pub(crate) cable_joints: HashMap<String, MjcfJointType>,
     /// Per mocap body, what MuJoCo pads a keyframe's short `mpos` and
     /// `mquat` with: its `pos` and `quat` as written, before any frame
     /// composes into them (`ExpandKeyframe`, `user_model.cc:4766-4797`).

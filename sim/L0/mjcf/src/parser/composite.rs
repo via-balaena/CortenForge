@@ -268,7 +268,7 @@ fn parse_composite_joint_attrs(
         // `user_composite.cc:421`). Each is read as MuJoCo's reader reads
         // it, but a NaN or an infinity, which this crate refuses in any number
         // (registry D-NONFINITE; review round 1 RB-3).
-        a.keyword("type", MjcfJointType::from_str)?;
+        let joint_type = a.keyword("type", MjcfJointType::from_str)?;
         a.array::<3>("axis")?;
         a.prefix::<2>("solreffix")?;
         a.prefix::<5>("solimpfix")?;
@@ -297,6 +297,7 @@ fn parse_composite_joint_attrs(
             limited: a.tf_auto("limited")?,
             range,
             margin,
+            joint_type,
         })
     })
 }

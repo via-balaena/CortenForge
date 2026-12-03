@@ -38,6 +38,7 @@
     <composite type="cable" prefix="rope" count="3 1 1" curve="s" size="0.5" offset="0 3 0.5" initial="none">
       <geom type="box" size="0.01 0.01 0.01"/>
       <skin material="plain"/>
+      <joint kind="main" type="ball" damping="0.1"/>
     </composite>
     <camera name="watch" mode="targetbody" target="base" pos="2 2 2" sensorsize="1 1" resolution="10 10" focal="0.5 0.5" principalpixel="1 2" user="1 2"/>
     <body name="base" pos="0 0 1" quat="1 0 0 0">

@@ -2938,6 +2938,13 @@ pub struct MjcfChildClass {
     pub child: MjcfClassedChild,
     /// The class it names.
     pub class: String,
+    /// How many entries its holder's `items` ([`MjcfBody::items`],
+    /// [`MjcfFrame::items`]) list before it: where the document writes it
+    /// among them, as MuJoCo's reader meets it. A freejoint, a composite and
+    /// a flexcomp are the entry at this index; an inertial and a plugin,
+    /// which `items` does not list, come before it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub item: usize,
 }
 
 // ============================================================================
@@ -3012,6 +3019,11 @@ pub struct CompositeJoint {
     /// Limit activation margin, given to every cable joint.
     #[cfg_attr(feature = "serde", serde(default))]
     pub margin: Option<f64>,
+    /// The joint's `type` as written. `MakeCable` sets each cable joint's
+    /// own type (`user_composite.cc:421`); MuJoCo 3.5.0 pads a short
+    /// keyframe's `qpos` by this one (fix-diff FA-1).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub joint_type: Option<MjcfJointType>,
 }
 
 /// Template for a cable's boundary sites (from `<site>` child), the four

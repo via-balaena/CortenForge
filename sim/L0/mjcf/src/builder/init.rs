@@ -194,7 +194,7 @@ impl ModelBuilder {
 
             qpos0_values: vec![],
             key_qpos_writes: vec![],
-            cable_joints: HashSet::new(),
+            cable_joints: HashMap::new(),
             key_mocap_pad: vec![],
             qpos_spring_values: vec![],
 

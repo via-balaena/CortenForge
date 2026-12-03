@@ -596,13 +596,12 @@ const EARLIER_CLASS_FIRST: &[&str] = &[
 </mujoco>"#,
 ];
 
-/// A class on a child it changes nothing in is looked up after the tree's
-/// other classes, so where an earlier element's class is unknown too, that
-/// one is named, as MuJoCo 3.5.0 names it and main did (review round 1
-/// RB-1's documents, measured 2026-12-03: the first class written). MuJoCo
-/// looks each class up in document order; this crate, by kind (ledger L353).
+/// A class on a child it changes nothing in is looked up where it is
+/// written, so where an earlier element's class is unknown too, that one is
+/// named, as MuJoCo 3.5.0 names it (review round 1 RB-1's documents,
+/// measured 2026-12-03: the first class written).
 #[test]
-fn a_class_on_a_child_it_changes_nothing_in_is_looked_up_after_the_others() {
+fn a_class_on_a_child_it_changes_nothing_in_is_looked_up_where_it_is_written() {
     for xml in EARLIER_CLASS_FIRST {
         // The first class the document writes (`class` or `childclass`).
         let first = xml
@@ -645,4 +644,134 @@ fn a_class_on_a_child_it_changes_nothing_in_is_named_at_the_child() {
         assert_unknown_class(&err, "nope");
         assert!(err.to_string().ends_with(at), "{xml}: {err}");
     }
+}
+
+/// The elements a class is written on below, each valid but for its class
+/// `@c`: the five a class changes nothing in, then the five it sets, and a
+/// child body's and a frame's `childclass`.
+const CLASSED: [(&str, &str); 12] = [
+    (
+        "inertial",
+        r#"<inertial class="@c" pos="0 0 0" mass="1" diaginertia="1 1 1"/>"#,
+    ),
+    ("freejoint", r#"<freejoint class="@c"/>"#),
+    (
+        "composite",
+        r#"<composite class="@c" type="cable" count="4 1 1" curve="s" size="1" initial="none"><geom type="capsule" size=".005"/></composite>"#,
+    ),
+    (
+        "flexcomp",
+        r#"<flexcomp class="@c" name="f@c" type="grid" count="2 2 1" spacing=".1 .1 .1" dim="2"/>"#,
+    ),
+    (
+        "plugin",
+        r#"<plugin class="@c" plugin="mujoco.elasticity.cable"/>"#,
+    ),
+    ("joint", r#"<joint class="@c"/>"#),
+    ("geom", r#"<geom class="@c" size=".1"/>"#),
+    ("site", r#"<site class="@c"/>"#),
+    ("camera", r#"<camera class="@c"/>"#),
+    ("light", r#"<light class="@c"/>"#),
+    ("body", r#"<body childclass="@c"><geom size=".1"/></body>"#),
+    (
+        "frame",
+        r#"<frame childclass="@c"><geom size=".1"/></frame>"#,
+    ),
+];
+
+/// Where two elements `@a` and `@b` sit: in one body, in sibling bodies, in
+/// a child body before an element of its parent, in a parent before its
+/// child body.
+const LAYOUTS: [(&str, &str); 4] = [
+    ("same", r#"<body name="b"><geom size=".1"/>@a@b</body>"#),
+    (
+        "siblings",
+        r#"<body name="b1"><geom size=".1"/>@a</body><body name="b2"><geom size=".1"/>@b</body>"#,
+    ),
+    (
+        "child_first",
+        r#"<body name="a"><geom size=".1"/><body name="c"><geom size=".1"/>@a</body>@b</body>"#,
+    ),
+    (
+        "parent_first",
+        r#"<body name="a"><geom size=".1"/>@a<body name="c"><geom size=".1"/>@b</body></body>"#,
+    ),
+];
+
+/// A document holding `body` in a frame of the world body (the schema takes
+/// a class on a child it changes nothing in only there), with the extension
+/// a body's plugin names where one is written.
+fn in_a_frame(body: &str) -> String {
+    let extension = if body.contains("plugin=") {
+        r#"<extension><plugin plugin="mujoco.elasticity.cable"/></extension>"#
+    } else {
+        ""
+    };
+    format!("<mujoco>{extension}<worldbody><frame>{body}</frame></worldbody></mujoco>")
+}
+
+/// `layout` holding `a` then `b`.
+fn laid_out(layout: &str, a: &str, b: &str) -> String {
+    in_a_frame(&layout.replace("@a", a).replace("@b", b))
+}
+
+/// Of two unknown classes, the one written first is named, whatever the two
+/// elements' kinds and wherever they sit, as MuJoCo 3.5.0's reader looks
+/// each up where it meets it (`GetClass`, `xml_native_reader.cc:3518`; its
+/// words for a `childclass` name the element, not the class). Review round 1
+/// RB-1 and fix-diff FA-2 and FW-1 found the order by kind naming the later
+/// one; the 506 documents measured on MuJoCo 3.5.0 (2026-12-03) each name
+/// the first.
+#[test]
+fn of_two_unknown_classes_the_first_written_is_named() {
+    let mut documents = 0;
+    for (a_kind, a) in CLASSED {
+        for (b_kind, b) in CLASSED {
+            if a_kind == b_kind {
+                continue;
+            }
+            for (layout_name, layout) in LAYOUTS {
+                // A free joint only in a top-level body.
+                let in_child = match layout_name {
+                    "child_first" => a_kind,
+                    "parent_first" => b_kind,
+                    _ => "",
+                };
+                if in_child == "freejoint" {
+                    continue;
+                }
+                let xml = laid_out(layout, &a.replace("@c", "n1"), &b.replace("@c", "n2"));
+                assert_unknown_class(&refused(&xml), "n1");
+                documents += 1;
+            }
+        }
+    }
+    assert_eq!(documents, 506);
+}
+
+/// An unknown class beside a zero-length `fromto`, a capsule's, a box's or
+/// a site's, written before or after it: the class is named, which MuJoCo
+/// 3.5.0's reader looks up before its compiler meets the `fromto` (fix-diff
+/// FA-2; the 96 documents measured, 2026-12-03).
+#[test]
+fn an_unknown_class_is_named_before_a_fromto_fault() {
+    let fromtos = [
+        r#"<geom type="capsule" fromto="0 0 0 0 0 0" size=".1"/>"#,
+        r#"<geom type="box" fromto="0 0 0 0 0 0" size=".1 .1 .1"/>"#,
+        r#"<site type="capsule" fromto="0 0 0 0 0 0" size=".1"/>"#,
+    ];
+    let mut documents = 0;
+    for (_, element) in CLASSED.iter().take(8) {
+        let element = element.replace("@c", "n1");
+        for fromto in fromtos {
+            for (_, layout) in LAYOUTS.iter().take(2) {
+                for (a, b) in [(element.as_str(), fromto), (fromto, element.as_str())] {
+                    let xml = laid_out(layout, a, b);
+                    assert_unknown_class(&refused(&xml), "n1");
+                    documents += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(documents, 96);
 }

@@ -94,11 +94,15 @@ impl ModelBuilder {
     /// the joint only when the bodies compile, after the keyframes are
     /// padded (`user_objects.cc:2754-2777`, `user_model.cc:4879`, `:4932`).
     /// A hinge or a slide writes its `ref` as written, a ball 1 0 0 0, a free
-    /// joint its body's `pos` and `quat` as written. A `<freejoint>` and a
-    /// cable's joints take no class of the document's: a hinge, `ref` 0.
+    /// joint its body's `pos` and `quat` as written. A `<freejoint>` takes no
+    /// class: a hinge, `ref` 0. A cable's joints take no class of the
+    /// document's, but the type their cable's `<joint>` writes, `ref` 0
+    /// ([`super::composite::Composites::cable_joints`]; fix-diff FA-1).
     pub(crate) fn key_qpos_write(&self, joint: &MjcfJoint, body: &MjcfBody) -> Vec<f64> {
-        let class_type = if joint.freejoint || self.cable_joints.contains(&joint.name) {
+        let class_type = if joint.freejoint {
             None
+        } else if let Some(&written) = self.cable_joints.get(&joint.name) {
+            Some(written)
         } else {
             self.resolver
                 .class(joint.class.as_deref())

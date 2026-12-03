@@ -268,8 +268,8 @@ fn a_short_qpos_pads_by_each_joints_class_type() {
 /// A cable whose `<joint kind="main">` writes `type="free"`: MuJoCo 3.5.0
 /// pads a short `qpos` with each cable body's pose, a write running past the
 /// end of its reference `qpos` (measured: of 16 runs, 10 loaded it as `0.5
-/// 0.316 0 0 0.949 …` and 6 stopped, killed); this crate pads as for the
-/// cable's other joints, a hinge's of `ref` 0 (registry
+/// 0.316 0 0 0.949 …` and 6 stopped, killed); this crate pads as for a
+/// cable whose `<joint>` writes no type, a hinge's of `ref` 0 (registry
 /// D-KEYFRAME-CABLE-FREE). Not a census document: MuJoCo stops on it.
 #[test]
 fn a_cable_joint_written_free_pads_as_a_hinge() {
@@ -282,4 +282,33 @@ fn a_cable_joint_written_free_pads_as_a_hinge() {
         close(got, &[0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         "{got:?}"
     );
+}
+
+/// A cable's joints pad a short `qpos` by the type their `<joint
+/// kind="main">` writes, with `ref` 0, as MuJoCo 3.5.0 pads them
+/// (`OneComposite` writes the type on the cable's own default,
+/// `xml_native_reader.cc:2660`, and `MakeCable` makes each joint from it,
+/// `user_composite.cc:419`): a ball's 1 0 0 0 from a free first joint's
+/// first place, where a slide, a hinge or no type writes 0 (fix-diff FA-1;
+/// measured 2026-12-03).
+#[test]
+fn a_cable_joint_pads_by_the_type_its_cable_writes() {
+    let cable = |joint: &str| {
+        format!(
+            r#"<mujoco><worldbody><body><joint type="hinge"/><geom size=".1"/></body><composite type="cable" curve="s" count="4 1 1" size="1" initial="free">{joint}<geom type="capsule" size=".01"/></composite></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#
+        )
+    };
+    for (joint, x) in [
+        (r#"<joint kind="main" type="ball"/>"#, 1.0),
+        ("", 0.0),
+        (r#"<joint kind="main" type="slide"/>"#, 0.0),
+        (r#"<joint kind="main" type="hinge"/>"#, 0.0),
+    ] {
+        let xml = cable(joint);
+        let qpos = load(&xml).keyframes[0].qpos.clone();
+        let want = [
+            0.5, x, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        assert!(close(qpos.as_slice(), &want), "{xml}: {qpos:?}");
+    }
 }
