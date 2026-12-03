@@ -686,6 +686,7 @@ fn a_child_read_after_its_siblings_is_named_at_itself() {
         )
     };
     let geom = r#"<geom type="capsule" size=".01"/>"#;
+    let limited = r#"type="cable" curve="s" count="4 1 1" size="1" initial="none" limited="false""#;
     for (xml, at) in [
         (
             cable(&format!("<joint damping=\"1\"/>\n{geom}")),
@@ -716,6 +717,20 @@ fn a_child_read_after_its_siblings_is_named_at_itself() {
         (
             flexcomp("<edge equality=\"true\"/>\n<elasticity elastic2d=\"stretch\"/>"),
             "(line 2: worldbody > flexcomp 'f')",
+        ),
+        // A child the composite does not take is named where the reader
+        // meets it, the composite's own attribute at the composite.
+        (
+            cable(&format!(
+                "<plugin plugin=\"mujoco.elasticity.cable\"/>\n{geom}"
+            )),
+            "(line 3: worldbody > composite > plugin)",
+        ),
+        (
+            format!(
+                "<mujoco><worldbody><frame>\n<composite {limited}>\n<joint kind=\"main\" range=\"0 0.5\"/>\n{geom}\n</composite></frame></worldbody></mujoco>"
+            ),
+            "(line 2: worldbody > frame > composite)",
         ),
     ] {
         assert_located(&xml, at);

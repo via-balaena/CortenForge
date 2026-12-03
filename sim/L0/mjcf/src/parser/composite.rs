@@ -131,42 +131,10 @@ fn parse_composite_children<R: BufRead>(
     Option<CompositeSite>,
     Option<String>,
 )> {
-    let mut children = Children::default();
-    let mut buf = Vec::new();
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(ref event @ (Event::Start(ref child) | Event::Empty(ref child))) => {
-                let child_empty = matches!(event, Event::Empty(_));
-                let owned = Kept::new(child, reader);
-                match child.name().as_ref() {
-                    b"skin" => {
-                        children.skin.get_or_insert(owned);
-                    }
-                    b"geom" => {
-                        children.geom.get_or_insert(owned);
-                    }
-                    b"site" => {
-                        children.site.get_or_insert(owned);
-                    }
-                    b"joint" => children.joints.push(owned),
-                    other => {
-                        if let Some(error) = unread_child("mujoco/body/composite", other) {
-                            return Err(error);
-                        }
-                    }
-                }
-                skip_element(reader, child.name().as_ref(), child_empty)?;
-            }
-            Ok(Event::End(ref end)) if end.name().as_ref() == b"composite" => break,
-            Ok(Event::Eof) => {
-                return Err(MjcfError::eof_in("composite"));
-            }
-            Ok(_) => {}
-            Err(e) => return Err(MjcfError::xml(e)),
-        }
-        buf.clear();
-    }
+    // A fault met keeping them (a child the composite does not take) is
+    // named where the reader meets it.
+    let children = keep_children(reader)
+        .map_err(|e| e.with_location_if_unknown(Location::position(reader.buffer_position())))?;
 
     // Its skin, its group from 0 to 5: a skin is drawn, not simulated (book
     // L47), and its material is kept for the skin a cable of boxes makes.
@@ -200,6 +168,46 @@ fn parse_composite_children<R: BufRead>(
         joint = Some(kept.read(|e| parse_composite_joint_attrs(e, second))?);
     }
     Ok((joint, geom, site, skin))
+}
+
+/// A `<composite>`'s children, kept up to its end tag ([`Children`]).
+fn keep_children<R: BufRead>(reader: &mut Reader<R>) -> Result<Children> {
+    let mut children = Children::default();
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(ref event @ (Event::Start(ref child) | Event::Empty(ref child))) => {
+                let child_empty = matches!(event, Event::Empty(_));
+                let owned = Kept::new(child, reader);
+                match child.name().as_ref() {
+                    b"skin" => {
+                        children.skin.get_or_insert(owned);
+                    }
+                    b"geom" => {
+                        children.geom.get_or_insert(owned);
+                    }
+                    b"site" => {
+                        children.site.get_or_insert(owned);
+                    }
+                    b"joint" => children.joints.push(owned),
+                    other => {
+                        if let Some(error) = unread_child("mujoco/body/composite", other) {
+                            return Err(error);
+                        }
+                    }
+                }
+                skip_element(reader, child.name().as_ref(), child_empty)?;
+            }
+            Ok(Event::End(ref end)) if end.name().as_ref() == b"composite" => break,
+            Ok(Event::Eof) => {
+                return Err(MjcfError::eof_in("composite"));
+            }
+            Ok(_) => {}
+            Err(e) => return Err(MjcfError::xml(e)),
+        }
+        buf.clear();
+    }
+    Ok(children)
 }
 
 /// Parse attributes of a `<composite><site>` child: its `size` over MuJoCo's
