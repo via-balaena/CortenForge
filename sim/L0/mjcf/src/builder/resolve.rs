@@ -16,8 +16,8 @@ use crate::actuator_spec::ActuatorSpec;
 use crate::defaults::{DefaultResolver, MAIN};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    EqualityKind, MjcfBody, MjcfCamera, MjcfEquality, MjcfFrame, MjcfGeom, MjcfLight, MjcfModel,
-    MjcfSite,
+    EqualityKind, MjcfBody, MjcfCamera, MjcfChildClass, MjcfClassedChild, MjcfEquality, MjcfFrame,
+    MjcfGeom, MjcfItem, MjcfJoint, MjcfLight, MjcfModel, MjcfSite,
 };
 
 /// A body or frame still to visit, with the `childclass` its contents take
@@ -189,10 +189,11 @@ fn equality_tag(kind: EqualityKind) -> &'static str {
 /// and spheres. A geom's
 /// and a site's `fromto` is then made into its `pos`, `quat` and `size` in
 /// its own frame, which a frame or fusion composes after, as MuJoCo compiles
-/// the element before either. Each `childclass` is
-/// checked where it is written. The walk keeps its own stack, so a deep tree
-/// costs no call depth.
+/// the element before either. Every class and `childclass` is first looked
+/// up where the document writes it ([`look_up_classes_in_document_order`]).
+/// The walk keeps its own stack, so a deep tree costs no call depth.
 fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Result<()> {
+    look_up_classes_in_document_order(world, resolver)?;
     let mut pending = vec![Pending::Body(world, None)];
     while let Some(next) = pending.pop() {
         match next {
@@ -283,6 +284,204 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
         }
     }
     Ok(())
+}
+
+/// A class the body tree writes, with where a fault in it is named, or a
+/// body or frame whose classes come next
+/// ([`look_up_classes_in_document_order`]).
+enum Written<'a> {
+    Class(&'a str, Location),
+    Body(&'a MjcfBody),
+    /// A frame, and the body holding it.
+    Frame(&'a MjcfFrame, &'a str),
+}
+
+/// Every class and `childclass` the body tree writes, looked up where the
+/// document writes it, as MuJoCo 3.5.0's reader looks each up when it meets
+/// its element (`mjXReader::GetClass`, `xml_native_reader.cc:3518`; a body's
+/// or a frame's `childclass` when it meets the body or frame, before its
+/// children): the first no `<default>` makes is refused, in MuJoCo's words,
+/// before any fault the defaults walk meets after it (fix-diff FA-2, FW-1;
+/// review round 1 RB-1). A body's or a frame's elements come in its
+/// `items`' order, then any no entry reaches, each list in its own order
+/// (as `items::Contents::into_elements`). The walk keeps its own stack.
+fn look_up_classes_in_document_order(world: &MjcfBody, resolver: &DefaultResolver) -> Result<()> {
+    let mut pending = vec![Written::Body(world)];
+    while let Some(next) = pending.pop() {
+        let mut next_ones = Vec::new();
+        match next {
+            Written::Class(class, at) => {
+                resolver.class(Some(class)).map_err(|e| e.at(at))?;
+            }
+            Written::Body(body) => {
+                if let Some(cc) = body.childclass.as_deref() {
+                    next_ones.push(Written::Class(
+                        cc,
+                        Location::named(ElementKind::Body, &body.name),
+                    ));
+                }
+                holder_classes(
+                    &Holder {
+                        body: &body.name,
+                        items: &body.items,
+                        child_classes: &body.child_classes,
+                        joints: &body.joints,
+                        geoms: &body.geoms,
+                        sites: &body.sites,
+                        bodies: &body.children,
+                        frames: &body.frames,
+                        cameras: &body.cameras,
+                        lights: &body.lights,
+                    },
+                    &mut next_ones,
+                );
+            }
+            Written::Frame(frame, body) => {
+                if let Some(cc) = frame.childclass.as_deref() {
+                    let at =
+                        Location::named(ElementKind::Frame, frame.name.as_deref().unwrap_or(""))
+                            .in_body(body);
+                    next_ones.push(Written::Class(cc, at));
+                }
+                holder_classes(
+                    &Holder {
+                        body,
+                        items: &frame.items,
+                        child_classes: &frame.child_classes,
+                        joints: &[],
+                        geoms: &frame.geoms,
+                        sites: &frame.sites,
+                        bodies: &frame.bodies,
+                        frames: &frame.frames,
+                        cameras: &frame.cameras,
+                        lights: &frame.lights,
+                    },
+                    &mut next_ones,
+                );
+            }
+        }
+        pending.extend(next_ones.into_iter().rev());
+    }
+    Ok(())
+}
+
+/// A body's or a frame's elements that may write a class, for
+/// [`holder_classes`]; `body` names the body holding them.
+struct Holder<'a> {
+    body: &'a str,
+    items: &'a [MjcfItem],
+    child_classes: &'a [MjcfChildClass],
+    joints: &'a [MjcfJoint],
+    geoms: &'a [MjcfGeom],
+    sites: &'a [MjcfSite],
+    bodies: &'a [MjcfBody],
+    frames: &'a [MjcfFrame],
+    cameras: &'a [MjcfCamera],
+    lights: &'a [MjcfLight],
+}
+
+/// `holder`'s classes, child bodies and frames, into `out` in the order the
+/// document writes them; each is named where the defaults walk names it.
+fn holder_classes<'a>(holder: &Holder<'a>, out: &mut Vec<Written<'a>>) {
+    let body = holder.body;
+    let child = |written: &'a MjcfChildClass| {
+        let kind = match written.child {
+            MjcfClassedChild::Inertial => ElementKind::Inertial,
+            MjcfClassedChild::Freejoint => ElementKind::Joint,
+            MjcfClassedChild::Composite => ElementKind::Composite,
+            MjcfClassedChild::Flexcomp => ElementKind::Flex,
+            MjcfClassedChild::Plugin => ElementKind::Plugin,
+        };
+        Written::Class(&written.class, Location::named(kind, "").in_body(body))
+    };
+    // A `<freejoint>`'s class is a child class: it takes none.
+    let joint = |joint: &'a MjcfJoint| {
+        joint
+            .class
+            .as_deref()
+            .filter(|_| !joint.freejoint)
+            .map(|class| {
+                Written::Class(
+                    class,
+                    Location::named(ElementKind::Joint, &joint.name).in_body(body),
+                )
+            })
+    };
+    let geom = |geom: &'a MjcfGeom| {
+        geom.class.as_deref().map(|class| {
+            let name = geom.name.as_deref().unwrap_or("");
+            Written::Class(
+                class,
+                Location::named(ElementKind::Geom, name).in_body(body),
+            )
+        })
+    };
+    let site = |site: &'a MjcfSite| {
+        site.class.as_deref().map(|class| {
+            Written::Class(
+                class,
+                Location::named(ElementKind::Site, &site.name).in_body(body),
+            )
+        })
+    };
+    let camera = |camera: &'a MjcfCamera| {
+        camera.class.as_deref().map(|class| {
+            Written::Class(
+                class,
+                Location::named(ElementKind::Camera, &camera.name).in_body(body),
+            )
+        })
+    };
+    let light = |light: &'a MjcfLight| {
+        light.class.as_deref().map(|class| {
+            Written::Class(
+                class,
+                Location::named(ElementKind::Light, &light.name).in_body(body),
+            )
+        })
+    };
+    let (mut joints, mut geoms, mut sites) = (
+        holder.joints.iter(),
+        holder.geoms.iter(),
+        holder.sites.iter(),
+    );
+    let (mut bodies, mut frames) = (holder.bodies.iter(), holder.frames.iter());
+    let (mut cameras, mut lights) = (holder.cameras.iter(), holder.lights.iter());
+    for (k, item) in holder.items.iter().enumerate() {
+        out.extend(
+            holder
+                .child_classes
+                .iter()
+                .filter(|c| c.item == k)
+                .map(child),
+        );
+        match item {
+            MjcfItem::Joint => out.extend(joints.next().and_then(joint)),
+            MjcfItem::Geom => out.extend(geoms.next().and_then(geom)),
+            MjcfItem::Site => out.extend(sites.next().and_then(site)),
+            MjcfItem::Body => out.extend(bodies.next().map(Written::Body)),
+            MjcfItem::Frame => out.extend(frames.next().map(|f| Written::Frame(f, body))),
+            MjcfItem::Camera => out.extend(cameras.next().and_then(camera)),
+            MjcfItem::Light => out.extend(lights.next().and_then(light)),
+            // Their classes are child classes, at this entry.
+            MjcfItem::Composite | MjcfItem::Flexcomp => {}
+        }
+    }
+    let after = holder.items.len();
+    out.extend(
+        holder
+            .child_classes
+            .iter()
+            .filter(|c| c.item >= after)
+            .map(child),
+    );
+    out.extend(joints.filter_map(joint));
+    out.extend(geoms.filter_map(geom));
+    out.extend(sites.filter_map(site));
+    out.extend(bodies.map(Written::Body));
+    out.extend(frames.map(|f| Written::Frame(f, body)));
+    out.extend(cameras.filter_map(camera));
+    out.extend(lights.filter_map(light));
 }
 
 /// Each geom of `body` (directly or in one of its frames) given its class,

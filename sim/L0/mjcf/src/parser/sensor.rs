@@ -209,6 +209,12 @@ pub(super) fn parse_sensor_attrs(
                         "rangefinder requires exactly one of 'site' or 'camera'",
                     ));
                 }
+                // A camera's, which the builder looks up and refuses
+                // (`builder::sensor`; registry D-RANGEFINDER-CAMERA).
+                if let Some(camera) = a.string("camera") {
+                    sensor.objname = Some(camera);
+                    sensor.objtype = Some("camera".to_owned());
+                }
                 check_ray_data(a)?;
             }
             if sensor_type == MjcfSensorType::User {

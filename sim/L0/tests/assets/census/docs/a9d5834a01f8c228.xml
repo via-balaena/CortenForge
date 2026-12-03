@@ -1,0 +1,11 @@
+<mujoco>
+<worldbody>
+  <frame>
+    <body name="b">
+      <light class="nope1"/>
+      <plugin class="nope2" plugin="mujoco.elasticity.cable"/>
+      <geom size=".1"/>
+    </body>
+  </frame>
+</worldbody>
+</mujoco>

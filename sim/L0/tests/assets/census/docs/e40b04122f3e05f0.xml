@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><body><freejoint/><geom size=".1"/><flexcomp class="nope" name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></body></frame></worldbody></mujoco>

@@ -13,6 +13,7 @@ use tracing::warn;
 use super::ModelBuilder;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::keywords;
+use crate::parser::OBJECT_TYPES;
 use crate::types::{MjcfSensor, MjcfSensorType};
 
 impl ModelBuilder {
@@ -279,8 +280,9 @@ impl ModelBuilder {
     /// Returns (MjObjectType, objid) for a given sensor type and MJCF objname.
     ///
     /// `objtype_str` is the explicit `objtype` attribute from MJCF. Frame and
-    /// user sensors honor it; any other kind ignores it (a document cannot
-    /// give one: the schema check refuses it).
+    /// user sensors honor it, and a rangefinder the parser gives `camera`
+    /// for its camera; any other kind ignores it (a document cannot give one:
+    /// the schema check refuses it).
     fn resolve_sensor_object(
         &mut self,
         sensor_type: MjSensorType,
@@ -296,6 +298,14 @@ impl ModelBuilder {
         }
 
         let name = objname.ok_or_else(|| MjcfError::missing_attribute("sensor", "objname"))?;
+        // MuJoCo's compiler refuses an empty name of a type it knows before
+        // it refuses a name it does not find (`user_objects.cc:7097-7101`);
+        // another type is refused as one (`invalid_keyword` below).
+        if name.is_empty() && objtype_str.is_none_or(|t| OBJECT_TYPES.contains(&t)) {
+            return Err(MjcfError::invalid_model(
+                "missing name of sensorized object in sensor",
+            ));
+        }
 
         match sensor_type {
             // Joint sensors: objname is a joint name
@@ -330,6 +340,26 @@ impl ModelBuilder {
                     .get(name)
                     .ok_or_else(|| MjcfError::undefined(ElementKind::Actuator, name))?;
                 Ok((MjObjectType::Actuator, id))
+            }
+
+            // A rangefinder on a camera, which MuJoCo makes a depth image of
+            // the camera's pixels (`engine_sensor.c:483-549`): sim-core keeps
+            // no camera (D-CAMERA). A camera the model does not hold is
+            // MuJoCo's fault; one it holds is refused after the keyframes
+            // ([`Self::camera_sensor_fault`]), the sensor built meanwhile on
+            // the world body.
+            MjSensorType::Rangefinder if objtype_str == Some("camera") => {
+                if !self.camera_names.contains(name) {
+                    return Err(MjcfError::invalid_model(format!(
+                        "unrecognized name '{name}' of sensorized object"
+                    )));
+                }
+                self.camera_sensor_fault.get_or_insert_with(|| {
+                    MjcfError::unsupported(
+                        "a rangefinder on a camera (registry D-RANGEFINDER-CAMERA)",
+                    )
+                });
+                Ok((MjObjectType::XBody, 0))
             }
 
             // Site-attached sensors: objname is a site name
@@ -504,6 +534,16 @@ impl ModelBuilder {
         body_name: Option<&str>,
         side: &str,
     ) -> Result<(MjObjectType, usize)> {
+        // An empty name, refused before a name not found, as any sensor's is
+        // (`user_objects.cc:7097-7130`): the first side is its object, the
+        // second its reference frame.
+        if geom_name.xor(body_name).is_some_and(str::is_empty) {
+            return Err(MjcfError::invalid_model(if side == "1" {
+                "missing name of sensorized object in sensor"
+            } else {
+                "missing name of reference frame object in sensor"
+            }));
+        }
         match (geom_name, body_name) {
             (Some(name), None) => {
                 let id = *self
@@ -541,6 +581,12 @@ impl ModelBuilder {
         let Some(name) = refname else {
             return Ok((MjObjectType::None, 0));
         };
+        // As an object's (`user_objects.cc:7126-7130`).
+        if name.is_empty() && reftype_str.is_some_and(|t| OBJECT_TYPES.contains(&t)) {
+            return Err(MjcfError::invalid_model(
+                "missing name of reference frame object in sensor",
+            ));
+        }
 
         match reftype_str {
             Some("site") => {

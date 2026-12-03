@@ -12,15 +12,27 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::io::BufRead;
 
-use crate::error::{MjcfError, Result};
+use crate::error::{Location, MjcfError, Result};
 use crate::keywords;
 use crate::types::{FlexcompType, MjcfFlexcomp, MjcfFlexcompEdgeEquality};
 
-use super::attrs::{Attrs, skip_element, unread_child};
+use super::attrs::{Attrs, Kept, skip_element, unread_child};
 use super::deformable::{parse_flex_contact_attrs, parse_flex_elasticity_attrs};
 
 /// A `<flexcomp>` element (`empty`: it closed itself, so it has no children).
+/// A fault MuJoCo names at the flexcomp is named at it, though its children
+/// are read first.
 pub(super) fn parse_flexcomp<R: BufRead>(
+    reader: &mut Reader<R>,
+    start: &BytesStart,
+    empty: bool,
+) -> Result<MjcfFlexcomp> {
+    let at = Location::position(reader.buffer_position());
+    read_flexcomp(reader, start, empty).map_err(|e| e.with_location_if_unknown(at))
+}
+
+/// [`parse_flexcomp`]'s work.
+fn read_flexcomp<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
     empty: bool,
@@ -32,10 +44,12 @@ pub(super) fn parse_flexcomp<R: BufRead>(
         read_children(reader)?
     };
     if let Some(edge) = &children.edge {
-        read_edge(edge, &mut fc)?;
+        edge.read(|e| read_edge(e, &mut fc))?;
     }
     if let Some(elasticity) = &children.elasticity {
-        parse_flex_elasticity_attrs(elasticity, "mujoco/body/flexcomp/elasticity", &mut fc.flex)?;
+        elasticity.read(|e| {
+            parse_flex_elasticity_attrs(e, "mujoco/body/flexcomp/elasticity", &mut fc.flex)
+        })?;
     }
     // `:2789-2791`, before the contact is read.
     if fc.flex.elastic2d.stretches() && fc.flex.edge_equality.is_some() {
@@ -46,21 +60,24 @@ pub(super) fn parse_flexcomp<R: BufRead>(
         ));
     }
     if let Some(contact) = &children.contact {
-        parse_flex_contact_attrs(contact, "mujoco/body/flexcomp/contact", &mut fc.flex)?;
+        contact
+            .read(|e| parse_flex_contact_attrs(e, "mujoco/body/flexcomp/contact", &mut fc.flex))?;
     }
     for pin in &children.pins {
-        Attrs::read(pin, "mujoco/body/flexcomp/pin", |a| {
-            for (name, list) in [
-                ("id", &mut fc.pins.id),
-                ("range", &mut fc.pins.range),
-                ("grid", &mut fc.pins.grid),
-                ("gridrange", &mut fc.pins.gridrange),
-            ] {
-                if let Some(values) = a.int_vector(name)? {
-                    list.extend(values);
+        pin.read(|e| {
+            Attrs::read(e, "mujoco/body/flexcomp/pin", |a| {
+                for (name, list) in [
+                    ("id", &mut fc.pins.id),
+                    ("range", &mut fc.pins.range),
+                    ("grid", &mut fc.pins.grid),
+                    ("gridrange", &mut fc.pins.gridrange),
+                ] {
+                    if let Some(values) = a.int_vector(name)? {
+                        list.extend(values);
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         })?;
     }
     fc.plugin = children.plugin;
@@ -155,10 +172,10 @@ fn read_attributes(e: &BytesStart) -> Result<MjcfFlexcomp> {
 /// `<pin>`, and whether a `<plugin>` is written.
 #[derive(Default)]
 struct Children {
-    edge: Option<BytesStart<'static>>,
-    elasticity: Option<BytesStart<'static>>,
-    contact: Option<BytesStart<'static>>,
-    pins: Vec<BytesStart<'static>>,
+    edge: Option<Kept>,
+    elasticity: Option<Kept>,
+    contact: Option<Kept>,
+    pins: Vec<Kept>,
     plugin: bool,
 }
 
@@ -171,7 +188,7 @@ fn read_children<R: BufRead>(reader: &mut Reader<R>) -> Result<Children> {
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
                 let name = e.name().as_ref().to_vec();
-                let owned = e.clone().into_owned();
+                let owned = Kept::new(e, reader);
                 match name.as_slice() {
                     b"edge" => {
                         children.edge.get_or_insert(owned);

@@ -1,0 +1,1 @@
+<mujoco><default><default class="s"><joint type="slide" ref="0.9"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><body><joint class="s" type="hinge"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>

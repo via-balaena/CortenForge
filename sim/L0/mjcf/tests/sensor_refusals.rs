@@ -16,7 +16,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use sim_mjcf::load_model;
+use sim_mjcf::{load_model, model_from_mjcf, parse_mjcf_str};
 
 /// `(case, document, this crate's error)`; MuJoCo's reason is the error's
 /// words before the sensor's number.
@@ -161,5 +161,139 @@ fn loaded_as_mujoco_loads_them() {
         if let Err(e) = load_model(xml) {
             panic!("{case}: {e}");
         }
+    }
+}
+
+/// A sensor's object or reference frame named `""`, refused before it is
+/// looked up, as MuJoCo 3.5.0's compiler refuses it ("missing name of
+/// sensorized object in sensor", "... of reference frame object in sensor",
+/// `user_objects.cc:7097-7130`): of a site, a body, a camera, a joint and a
+/// rangefinder's camera (measured 2026-12-03, Rigid-loading PR RL-12a3d).
+#[test]
+fn an_empty_object_name_is_refused_before_it_is_looked_up() {
+    let doc = |sensor: &str| {
+        format!(
+            r#"<mujoco><worldbody><camera name="c"/><site name="s"/><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor>{sensor}</sensor></mujoco>"#
+        )
+    };
+    for (sensor, words) in [
+        (
+            r#"<framepos objtype="site" objname=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<framepos objtype="body" objname=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<framepos objtype="camera" objname=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<jointpos joint=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<rangefinder camera=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<framepos objtype="site" objname="s" reftype="site" refname=""/>"#,
+            "missing name of reference frame object in sensor",
+        ),
+        (
+            r#"<framepos objtype="site" objname="s" reftype="camera" refname=""/>"#,
+            "missing name of reference frame object in sensor",
+        ),
+    ] {
+        let xml = doc(sensor);
+        let error = load_model(&xml).expect_err(&xml).to_string();
+        assert!(error.contains(words), "{sensor}: {error}");
+    }
+}
+
+/// A distance, normal or fromto sensor's side named `""`: its first side an
+/// object's, its second a reference frame's (review round 1 RA-2); and an
+/// empty name beside an object or reference type MuJoCo 3.5.0 does not
+/// know, which MuJoCo does not check (`objtype != mjOBJ_UNKNOWN`,
+/// `user_objects.cc:7097`, `:7126`): this crate refuses the type, as
+/// before (review round 1 RW-4, RA-8; ledger L486). Measured 2026-12-03.
+#[test]
+fn an_empty_name_is_refused_where_mujoco_checks_one() {
+    for (xml, words) in [
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" geom2="g2"/></sensor></mujoco>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance body1="" geom2="g2"/></sensor></mujoco>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><normal geom1="" geom2="g2"/></sensor></mujoco>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="g" geom2=""/></sensor></mujoco>"#,
+            "missing name of reference frame object in sensor",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><fromto geom1="g" body2=""/></sensor></mujoco>"#,
+            "missing name of reference frame object in sensor",
+        ),
+        // An empty reference name with no type: refused as any `refname`
+        // without a `reftype` (fix-diff FW-4, FA-5; RA-9's M23).
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" refname=""/></sensor></mujoco>"#,
+            "refname '' given but reftype is missing",
+        ),
+        // A side's geom named "" beside its body: refused for writing both
+        // (fix-diff FA-4, its X19).
+        (
+            r#"<mujoco><worldbody><body name="b"><geom name="g" size=".1"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" body1="b" geom2="g2"/></sensor></mujoco>"#,
+            "exactly one of (geom1, body1) must be specified",
+        ),
+    ] {
+        let error = load_model(xml).expect_err(xml).to_string();
+        assert!(error.contains(words), "{xml}: {error}");
+    }
+    for (xml, attribute) in [
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" reftype="bogus" refname=""/></sensor></mujoco>"#,
+            "reftype",
+        ),
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="bogus" objname=""/></sensor></mujoco>"#,
+            "objtype",
+        ),
+    ] {
+        let error = load_model(xml).expect_err(xml).to_string();
+        assert!(
+            error.contains(attribute) && !error.contains("missing name"),
+            "{xml}: {error}"
+        );
+    }
+}
+
+/// C16's two documents, parsed and then built as a model built in code is
+/// ([`model_from_mjcf`]), which no reader checks: each meets its refusal as
+/// its sensor is built. Loaded as documents, the reader's check
+/// (`sensor_read_fault`) refuses each first; the lines fix-diff FW-4 and
+/// FA-4's X17b and X19 name run only here.
+#[test]
+fn a_sensor_built_in_code_meets_the_same_refusals() {
+    for (xml, words) in [
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" refname=""/></sensor></mujoco>"#,
+            "refname '' given but reftype is missing",
+        ),
+        (
+            r#"<mujoco><worldbody><body name="b"><geom name="g" size=".1"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" body1="b" geom2="g2"/></sensor></mujoco>"#,
+            "exactly one of (geom1, body1) must be specified",
+        ),
+    ] {
+        let mjcf = parse_mjcf_str(xml).expect(xml);
+        let error = model_from_mjcf(&mjcf, None).expect_err(xml).to_string();
+        assert!(error.contains(words), "{xml}: {error}");
     }
 }

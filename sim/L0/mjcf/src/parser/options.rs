@@ -669,26 +669,21 @@ fn parse_lengthrange_attrs(e: &BytesStart, opt: &mut LengthRangeOpt) -> Result<(
 /// A `<compiler>`'s attributes, read onto `compiler`.
 fn parse_compiler_attrs(e: &BytesStart, compiler: &mut MjcfCompiler) -> Result<()> {
     Attrs::read(e, "mujoco/compiler", |a| {
-        // Whether MuJoCo writes the inertia it computes when it saves a
-        // model, which this crate does not save: no effect (MuJoCo's reader
-        // checks the keyword: ledger L315).
-        a.pass_over(&["saveinertial"]);
         // A1. angle — angular unit
         if let Some(angle) = a.keyword("angle", keywords::angle)? {
             compiler.angle = angle;
         }
 
-        // A2. eulerseq — Euler rotation sequence
+        // A2. eulerseq — Euler rotation sequence: its length checked as
+        // MuJoCo 3.5.0's reader checks it, in bytes
+        // (`xml_native_reader.cc:1118-1122`); its letters where an euler is
+        // resolved (`builder::orientation`; ledger L500).
         if let Some(seq) = a.text("eulerseq") {
-            if seq.len() != 3
-                || !seq
-                    .chars()
-                    .all(|c| matches!(c, 'x' | 'y' | 'z' | 'X' | 'Y' | 'Z'))
-            {
+            if seq.len() != 3 {
                 return Err(MjcfError::invalid_value(
                     "compiler",
                     "eulerseq",
-                    format!("expected 3 characters from {{x,y,z,X,Y,Z}}, got '{seq}'"),
+                    "euler format must have length 3",
                 ));
             }
             seq.clone_into(&mut compiler.eulerseq);
@@ -778,6 +773,11 @@ fn parse_compiler_attrs(e: &BytesStart, compiler: &mut MjcfCompiler) -> Result<(
         if let Some(alignfree) = a.boolean("alignfree")? {
             compiler.alignfree = alignfree;
         }
+        // Whether MuJoCo writes the inertia it computes when it saves a
+        // model, which this crate does not save: no effect; its keyword read
+        // as MuJoCo's reader reads it, last (`xml_native_reader.cc:1150`;
+        // ledger L315).
+        a.boolean("saveinertial")?;
 
         Ok(())
     })

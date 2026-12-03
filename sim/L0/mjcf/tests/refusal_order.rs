@@ -1766,19 +1766,19 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a flexcomp's stretch beside its vertex equality",
         r#"<mujoco><default></default><worldbody><flexcomp name="c" type="grid" count="3 3 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><edge equality="vert"/><elasticity elastic2d="stretch"/><contact contype="0" conaffinity="0"/></flexcomp></worldbody><equality></equality></mujoco>"#,
         "elasticity and edge constraints cannot both be present",
-        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (line 1: worldbody > flexcomp 'c' > contact)",
+        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (line 1: worldbody > flexcomp 'c')",
     ),
     (
         "a flexcomp's stretch beside its edge equality then its contact's keyword",
         r#"<mujoco><default></default><worldbody><flexcomp name="c" type="grid" count="3 3 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><contact selfcollide="bogus"/><edge equality="true"/><elasticity elastic2d="stretch"/></flexcomp></worldbody><equality></equality></mujoco>"#,
         "elasticity and edge constraints cannot both be present",
-        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (line 1: worldbody > flexcomp 'c' > elasticity)",
+        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (line 1: worldbody > flexcomp 'c')",
     ),
     (
         "a flexcomp's stretch beside its edge equality then its count",
         r#"<mujoco><default></default><worldbody><flexcomp name="c" type="grid" count="0 3 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><edge equality="true"/><elasticity elastic2d="stretch"/></flexcomp></worldbody><equality></equality></mujoco>"#,
         "elasticity and edge constraints cannot both be present",
-        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (line 1: worldbody > flexcomp 'c' > elasticity)",
+        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (line 1: worldbody > flexcomp 'c')",
     ),
     (
         "a flex equality's unknown flex then a tendon's negative armature",

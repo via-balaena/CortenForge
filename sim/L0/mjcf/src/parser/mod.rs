@@ -9,6 +9,7 @@ mod body;
 mod composite;
 mod contact;
 mod custom;
+pub use custom::OBJECT_TYPES;
 mod defaults;
 mod deformable;
 mod equality;
@@ -80,13 +81,14 @@ pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
     let locate_at = |position: u64| locate(xml, offset_of(position, xml));
     parse_mjcf_reader(&mut reader, &locate_at).map_err(|e| {
         // A syntax error stops the reader where it was found, so it is named
-        // there; any other error was raised after the reader read the element
-        // it is about.
+        // there; an element read after the reader passed it, at the position
+        // kept for it; any other error was raised after the reader read the
+        // element it is about.
         let at = match reader.error_position() {
             0 => locate(xml, offset_of(reader.buffer_position(), xml)),
             p => locate_syntax_error(xml, p),
         };
-        e.with_location_if_unknown(at)
+        e.at_reader_position(locate_at).with_location_if_unknown(at)
     })
 }
 

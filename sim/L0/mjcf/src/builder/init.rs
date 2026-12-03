@@ -193,6 +193,9 @@ impl ModelBuilder {
             sdf_maxcontact: 50,
 
             qpos0_values: vec![],
+            key_qpos_writes: vec![],
+            cable_joints: HashMap::new(),
+            key_mocap_pad: vec![],
             qpos_spring_values: vec![],
 
             joint_name_to_id: HashMap::new(),

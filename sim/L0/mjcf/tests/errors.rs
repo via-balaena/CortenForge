@@ -667,3 +667,79 @@ fn a_rangefinders_data_is_read_as_mujoco_reads_it() {
         "{err}"
     );
 }
+
+/// A composite's or a flexcomp's child, which the reader reads after the
+/// element's other children (in MuJoCo 3.5.0's order, whatever the
+/// document's), is named at its own line and path, and a fault MuJoCo names
+/// at the composite or the flexcomp at it (Rigid-loading PR RL-12a3d: a
+/// joint's fault was named at the geom after it, an edge's at the contact).
+#[test]
+fn a_child_read_after_its_siblings_is_named_at_itself() {
+    let cable = |children: &str| {
+        format!(
+            "<mujoco><worldbody>\n<composite type=\"cable\" count=\"4 1 1\" curve=\"s\" size=\"1\">\n{children}\n</composite></worldbody></mujoco>"
+        )
+    };
+    let flexcomp = |children: &str| {
+        format!(
+            "<mujoco><worldbody>\n<flexcomp name=\"f\" type=\"grid\" count=\"2 2 1\" spacing=\".1 .1 .1\" dim=\"2\">\n{children}\n</flexcomp></worldbody></mujoco>"
+        )
+    };
+    let geom = r#"<geom type="capsule" size=".01"/>"#;
+    let limited = r#"type="cable" curve="s" count="4 1 1" size="1" initial="none" limited="false""#;
+    for (xml, at) in [
+        (
+            cable(&format!("<joint damping=\"1\"/>\n{geom}")),
+            "(line 3: worldbody > composite > joint)",
+        ),
+        (
+            cable(&format!("{geom}\n<joint kind=\"main\" damping=\"x\"/>")),
+            "(line 4: worldbody > composite > joint)",
+        ),
+        (
+            cable(&format!("<skin group=\"9\"/>\n{geom}")),
+            "(line 3: worldbody > composite > skin)",
+        ),
+        (
+            cable(&format!(
+                "<joint kind=\"main\"/>\n<joint kind=\"main\"/>\n{geom}"
+            )),
+            "(line 2: worldbody > composite)",
+        ),
+        (
+            flexcomp("<edge equality=\"bogus\"/>\n<pin id=\"0\"/>\n<contact condim=\"3\"/>"),
+            "(line 3: worldbody > flexcomp 'f' > edge)",
+        ),
+        (
+            flexcomp("<pin id=\"x\"/>\n<contact condim=\"3\"/>"),
+            "(line 3: worldbody > flexcomp 'f' > pin)",
+        ),
+        (
+            flexcomp("<edge equality=\"true\"/>\n<elasticity elastic2d=\"stretch\"/>"),
+            "(line 2: worldbody > flexcomp 'f')",
+        ),
+        // A child the composite does not take is named where the reader
+        // meets it, the composite's own attribute at the composite.
+        (
+            cable(&format!(
+                "<plugin plugin=\"mujoco.elasticity.cable\"/>\n{geom}"
+            )),
+            "(line 3: worldbody > composite > plugin)",
+        ),
+        // Of two, the first (fix-diff FA-4, its X24).
+        (
+            cable(&format!(
+                "<plugin plugin=\"mujoco.elasticity.cable\"/>\n<plugin plugin=\"mujoco.elasticity.cable\"/>\n{geom}"
+            )),
+            "(line 3: worldbody > composite > plugin)",
+        ),
+        (
+            format!(
+                "<mujoco><worldbody><frame>\n<composite {limited}>\n<joint kind=\"main\" range=\"0 0.5\"/>\n{geom}\n</composite></frame></worldbody></mujoco>"
+            ),
+            "(line 2: worldbody > frame > composite)",
+        ),
+    ] {
+        assert_located(&xml, at);
+    }
+}

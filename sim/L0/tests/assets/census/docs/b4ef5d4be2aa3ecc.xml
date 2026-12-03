@@ -1,0 +1,1 @@
+<mujoco><compiler angle="degree"/><worldbody><body><joint type="hinge" ref="90"/><geom size=".1"/></body><body><joint type="hinge" ref="45"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.1"/></keyframe></mujoco>

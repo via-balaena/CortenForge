@@ -601,3 +601,57 @@ fn a_ball_joint_written_limited_with_a_zero_range_is_limited() {
     let m = load(&hinge(r#"type="ball" limited="true" range="0 0""#, ""));
     assert!(m.jnt_limited[0]);
 }
+
+/// A keyword whose value this crate keeps nowhere, read as MuJoCo 3.5.0's
+/// reader reads it (ledger L315): the compiler's `saveinertial` and a mesh's
+/// `smoothnormal` (measured 2026-12-03, Rigid-loading PR RL-12a3d).
+#[test]
+fn a_keyword_with_no_effect_is_read() {
+    let mesh = |value: &str| {
+        format!(
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="{value}"/></asset><worldbody><geom type="mesh" mesh="m"/></worldbody></mujoco>"#
+        )
+    };
+    for value in ["1", "bogus", "True"] {
+        let err = refused(&compiler(&format!(r#"saveinertial="{value}""#)));
+        assert_keyword(&err, "compiler", "saveinertial", value);
+        assert_keyword(&refused(&mesh(value)), "mesh", "smoothnormal", value);
+    }
+    for value in ["false", "true"] {
+        load(&compiler(&format!(r#"saveinertial="{value}""#)));
+        load(&mesh(value));
+    }
+}
+
+/// `saveinertial` read last of the compiler's attributes, before its
+/// `<lengthrange>`, and `smoothnormal` after a mesh's `inertia` and before
+/// its `maxhullvert`, as MuJoCo 3.5.0 reads them (review round 1 RA-9's
+/// documents, M19, M20, measured 2026-12-03; MuJoCo's words name the value,
+/// so two faults in one element write different ones, fix-diff FW-7).
+#[test]
+fn a_keyword_with_no_effect_is_read_in_mujocos_order() {
+    for (xml, attribute) in [
+        (
+            r#"<mujoco><compiler saveinertial="bogusS" alignfree="bogusA"/></mujoco>"#,
+            "alignfree",
+        ),
+        (
+            r#"<mujoco><compiler saveinertial="bogus"><lengthrange mode="bogus"/></compiler></mujoco>"#,
+            "saveinertial",
+        ),
+        (
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="bogusS" inertia="bogusI"/></asset></mujoco>"#,
+            "inertia",
+        ),
+        (
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="bogus" maxhullvert="2"/></asset></mujoco>"#,
+            "smoothnormal",
+        ),
+    ] {
+        let err = refused(xml);
+        assert!(
+            err.to_string().contains(&format!("'{attribute}'")),
+            "{xml}: {err}"
+        );
+    }
+}

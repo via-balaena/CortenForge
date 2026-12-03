@@ -741,6 +741,45 @@ fn a_frame_sensor_of_a_camera_is_refused() {
     }
 }
 
+/// A rangefinder on a camera, which MuJoCo 3.5.0 makes a depth image of the
+/// camera's pixels (`engine_sensor.c:483-549`), is refused: this crate keeps
+/// no camera (registry D-RANGEFINDER-CAMERA; ledger L476, L496). A camera
+/// the model does not hold is MuJoCo's fault, in its words, and another
+/// fault comes first (each measured on MuJoCo 3.5.0, 2026-12-03).
+#[test]
+fn a_rangefinder_on_a_camera_is_refused() {
+    for inner in [
+        r#"<worldbody><camera name="c"/></worldbody><sensor><rangefinder camera="c"/></sensor>"#,
+        r#"<worldbody><frame><camera name="c"/></frame></worldbody><sensor><rangefinder camera="c"/></sensor>"#,
+        r#"<worldbody><body><freejoint/><geom size=".1"/><camera name="c"/></body></worldbody><sensor><rangefinder camera="c"/></sensor>"#,
+        r#"<worldbody><camera name="c" resolution="4 3"/></worldbody><sensor><rangefinder camera="c"/></sensor>"#,
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains("D-RANGEFINDER-CAMERA"), "{inner}: {error}");
+    }
+    for (inner, words) in [
+        (
+            r#"<worldbody><camera name="c"/></worldbody><sensor><rangefinder camera="nope"/></sensor>"#,
+            "unrecognized name 'nope' of sensorized object",
+        ),
+        (
+            r#"<worldbody><camera name="c"/><site name="s"/></worldbody><sensor><rangefinder camera="c" site="s"/></sensor>"#,
+            "rangefinder requires exactly one of 'site' or 'camera'",
+        ),
+        (
+            r#"<worldbody><camera name="c"/><geom size="-1"/></worldbody><sensor><rangefinder camera="c"/></sensor>"#,
+            "size",
+        ),
+        (
+            r#"<worldbody><camera name="c"/><body><freejoint/><geom size=".1"/></body></worldbody><sensor><rangefinder camera="c"/></sensor><keyframe><key qpos="0 0 0 1 0 0 0 0"/></keyframe>"#,
+            "qpos",
+        ),
+    ] {
+        let error = outcome(inner).unwrap_or_else(|| panic!("{inner} loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+}
+
 /// A frame sensor of a camera beside another fault: MuJoCo's fault named, as
 /// MuJoCo names it — a camera the model does not hold in its words, any other
 /// fault before this crate's refusal, which comes after the keyframes (the

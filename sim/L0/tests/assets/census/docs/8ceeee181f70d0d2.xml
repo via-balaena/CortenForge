@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><body><freejoint class="nope"/><geom size=".1"/></body></frame></worldbody></mujoco>

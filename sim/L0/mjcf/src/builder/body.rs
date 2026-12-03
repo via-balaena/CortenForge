@@ -16,17 +16,27 @@ use super::mass::{
 use super::orientation::{MJ_EPS, OrientationError, resolve_orientation};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::keywords;
-use crate::types::{InertiaFromGeom, MjcfBody, MjcfGeom, MjcfJointType, TfAuto};
+use crate::types::{InertiaFromGeom, MjcfBody, MjcfGeom, MjcfJoint, MjcfJointType, TfAuto};
 use sim_core::GeomType;
+
+/// What MuJoCo 3.5.0's compiler refuses a body's `fullinertia` beside, in
+/// its order (`user_objects.cc:2405-2409`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullInertiaFault {
+    /// An inertial orientation alternative, which a document gives it only
+    /// by two `<inertial>`s, one each (ledger L495).
+    Orientation,
+    /// A diagonal inertia other than 0.
+    Diagonal,
+}
 
 /// What MuJoCo 3.5.0's `mjCBody::Compile` refuses in one body, found as the
 /// body is built and raised in MuJoCo's order by
 /// [`ModelBuilder::check_bodies`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BodyFaults {
-    /// A `fullinertia` beside a diagonal inertia other than 0
-    /// (`user_objects.cc:2408-2409`).
-    pub full_and_diagonal: bool,
+    /// What its `fullinertia` is refused beside, the first MuJoCo checks.
+    pub full_inertia: Option<FullInertiaFault>,
     /// The first of its geoms whose mass or density MuJoCo gives a negative
     /// value where the geom infers its body's inertia
     /// ([`ModelBuilder::negative_mass`]).
@@ -74,6 +84,41 @@ impl ModelBuilder {
         self.body_geom_num[0] = num_geoms;
 
         Ok(())
+    }
+
+    /// What MuJoCo 3.5.0 writes from `joint` of `body` into a keyframe's
+    /// short `qpos` padding, from its first qpos address (`ComputeReference`,
+    /// `user_model.cc:4704-4737`; measured, review round 1 RW-1): by its
+    /// class's joint type, not its own — MuJoCo's copy of the type, which
+    /// that reads, is set from the class when the joint is made and from
+    /// the joint only when the bodies compile, after the keyframes are
+    /// padded (`user_objects.cc:2754-2777`, `user_model.cc:4879`, `:4932`).
+    /// A hinge or a slide writes its `ref` as written, a ball 1 0 0 0, a free
+    /// joint its body's `pos` and `quat` as written. A `<freejoint>` takes no
+    /// class: a hinge, `ref` 0. A cable's joints take no class of the
+    /// document's, but the type their cable's `<joint>` writes, `ref` 0
+    /// ([`super::composite::Composites::cable_joints`]; fix-diff FA-1).
+    pub(crate) fn key_qpos_write(&self, joint: &MjcfJoint, body: &MjcfBody) -> Vec<f64> {
+        let class_type = if joint.freejoint {
+            None
+        } else if let Some(&written) = self.cable_joints.get(&joint.name) {
+            Some(written)
+        } else {
+            self.resolver
+                .class(joint.class.as_deref())
+                .ok()
+                .and_then(|class| class.joint.as_ref())
+                .and_then(|defaults| defaults.joint_type)
+        };
+        match class_type.unwrap_or(MjcfJointType::Hinge) {
+            MjcfJointType::Hinge | MjcfJointType::Slide => vec![joint.ref_pos.unwrap_or(0.0)],
+            MjcfJointType::Ball => vec![1.0, 0.0, 0.0, 0.0],
+            MjcfJointType::Free => {
+                let pos = body.pose_as_written.map_or(body.pos, |(pos, _)| pos);
+                let quat = body.quat_as_written.unwrap_or(body.quat);
+                vec![pos.x, pos.y, pos.z, quat[0], quat[1], quat[2], quat[3]]
+            }
+        }
     }
 
     /// Process a body and its descendants.
@@ -211,6 +256,10 @@ impl ModelBuilder {
         if body.mocap {
             self.body_mocapid.push(Some(self.nmocap));
             self.nmocap += 1;
+            let pos = body.pose_as_written.map_or(body.pos, |(pos, _)| pos);
+            let quat = body.quat_as_written.unwrap_or(body.quat);
+            self.key_mocap_pad
+                .push(([pos.x, pos.y, pos.z], [quat[0], quat[1], quat[2], quat[3]]));
         } else {
             self.body_mocapid.push(None);
         }
@@ -243,8 +292,11 @@ impl ModelBuilder {
         let mut current_last_dof = parent_last_dof;
 
         for joint in &body.joints {
+            let adr = self.qpos0_values.len();
             let jnt_id =
                 self.process_joint(joint, body_id, current_last_dof, body_pos, body_quat)?;
+            let pad = self.key_qpos_write(joint, body);
+            self.key_qpos_writes.push((adr, pad));
             let jnt_nv = self.jnt_type[jnt_id].nv();
             body_nv += jnt_nv;
 
@@ -338,12 +390,22 @@ impl ModelBuilder {
         let negative = built
             .iter()
             .position(|geom| infers && self.in_inertia_groups(geom) && self.negative_mass(geom));
-        let full_and_diagonal = body.inertial.as_ref().is_some_and(|inertial| {
-            inertial.fullinertia.is_some()
-                && inertial.diaginertia.is_some_and(|d| d != Vector3::zeros())
+        let full_inertia = body.inertial.as_ref().and_then(|inertial| {
+            inertial.fullinertia?;
+            if inertial.euler.is_some()
+                || inertial.axisangle.is_some()
+                || inertial.xyaxes.is_some()
+                || inertial.zaxis.is_some()
+            {
+                Some(FullInertiaFault::Orientation)
+            } else if inertial.diaginertia.is_some_and(|d| d != Vector3::zeros()) {
+                Some(FullInertiaFault::Diagonal)
+            } else {
+                None
+            }
         });
         self.body_faults.push(BodyFaults {
-            full_and_diagonal,
+            full_inertia,
             negative_geom: negative.map(|k| geom_adr + k),
             inertial_alt,
             from_geoms: geom_fault,
@@ -536,11 +598,18 @@ impl ModelBuilder {
         }
         for (body, &moves) in moving.iter().enumerate().skip(first) {
             let faults = self.body_faults[body];
-            if faults.full_and_diagonal {
+            if let Some(beside) = faults.full_inertia {
                 return Err(MjcfError::invalid_value(
                     "inertial",
                     "fullinertia",
-                    "fullinertia and diagonal inertia cannot both be specified",
+                    match beside {
+                        FullInertiaFault::Orientation => {
+                            "fullinertia and inertial orientation cannot both be specified"
+                        }
+                        FullInertiaFault::Diagonal => {
+                            "fullinertia and diagonal inertia cannot both be specified"
+                        }
+                    },
                 )
                 .at(self.body_location(body)));
             }

@@ -211,14 +211,15 @@ pub use parser::parse_mjcf_str;
 pub use types::{
     AngleUnit, CompositeGeom, CompositeJoint, CompositeShape, CompositeSite, CompositeType,
     EqualityKind, FlexcompDof, FlexcompType, FluidShape, InertiaFromGeom, MjcfActuator,
-    MjcfActuatorType, MjcfBody, MjcfCamera, MjcfCompiler, MjcfComposite, MjcfConeType, MjcfConnect,
-    MjcfDefault, MjcfDistance, MjcfEquality, MjcfEqualityDefaults, MjcfFlag, MjcfFlexcomp,
-    MjcfFlexcompPins, MjcfFrame, MjcfGeom, MjcfGeomDefaults, MjcfGeomType, MjcfInertial,
-    MjcfIntegrator, MjcfItem, MjcfJacobianType, MjcfJoint, MjcfJointDefaults, MjcfJointEquality,
-    MjcfJointType, MjcfLight, MjcfMaterial, MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfNumeric,
-    MjcfOption, MjcfSensorDefaults, MjcfSite, MjcfSiteDefaults, MjcfSolverType, MjcfStatistic,
-    MjcfTendon, MjcfTendonDefaults, MjcfTendonType, MjcfText, MjcfTexture, MjcfTextureType,
-    MjcfTuple, MjcfTupleElement, MjcfWeld, Prefix, SpatialPathElement, TfAuto,
+    MjcfActuatorType, MjcfBody, MjcfCamera, MjcfChildClass, MjcfClassedChild, MjcfCompiler,
+    MjcfComposite, MjcfConeType, MjcfConnect, MjcfDefault, MjcfDistance, MjcfEquality,
+    MjcfEqualityDefaults, MjcfFlag, MjcfFlexcomp, MjcfFlexcompPins, MjcfFrame, MjcfGeom,
+    MjcfGeomDefaults, MjcfGeomType, MjcfInertial, MjcfIntegrator, MjcfItem, MjcfJacobianType,
+    MjcfJoint, MjcfJointDefaults, MjcfJointEquality, MjcfJointType, MjcfLight, MjcfMaterial,
+    MjcfMesh, MjcfMeshDefaults, MjcfModel, MjcfNumeric, MjcfOption, MjcfSensorDefaults, MjcfSite,
+    MjcfSiteDefaults, MjcfSolverType, MjcfStatistic, MjcfTendon, MjcfTendonDefaults,
+    MjcfTendonType, MjcfText, MjcfTexture, MjcfTextureType, MjcfTuple, MjcfTupleElement, MjcfWeld,
+    Prefix, SpatialPathElement, TfAuto,
 };
 pub use validation::{ValidationResult, validate};
 

@@ -62,8 +62,8 @@ use crate::actuator_spec::ActuatorSpec;
 use crate::defaults::DefaultResolver;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    MjcfCompiler, MjcfConeType, MjcfIntegrator, MjcfJacobianType, MjcfKeyframe, MjcfModel,
-    MjcfOption, MjcfSolverType, Prefix,
+    MjcfCompiler, MjcfConeType, MjcfIntegrator, MjcfJacobianType, MjcfJointType, MjcfKeyframe,
+    MjcfModel, MjcfOption, MjcfSolverType, Prefix,
 };
 
 use self::frame::expand_frames;
@@ -102,10 +102,62 @@ fn named_first(tree: Option<MjcfError>, hfield: Option<MjcfError>, later: MjcfEr
     }
 }
 
+/// What MuJoCo 3.5.0 pads a keyframe's short fields with
+/// ([`ModelBuilder::key_qpos_writes`] folded, [`ModelBuilder::key_mocap_pad`]).
+struct KeyPads {
+    qpos: Vec<f64>,
+    mocap: Vec<([f64; 3], [f64; 4])>,
+}
+
+/// `field`, written shorter than `len`, padded as MuJoCo's `ExpandKeyframe`
+/// pads it (`user_model.cc:4754-4797`): from where it ends, by `pad`'s
+/// values for the places of size `group` it does not wholly write.
+fn padded(field: &[f64], len: usize, group: usize, pad: impl Fn(usize) -> f64) -> Vec<f64> {
+    let mut v = field.to_vec();
+    if v.len() < len {
+        let from = v.len() / group * group;
+        v.resize(len, 0.0);
+        for (i, value) in v.iter_mut().enumerate().skip(from) {
+            *value = pad(i);
+        }
+    }
+    v
+}
+
 // Resolve an `MjcfKeyframe` into a `Keyframe` with model-validated dimensions.
 //
-// Validates lengths, finiteness, and fills missing fields with model defaults.
-fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model) -> Result<Keyframe> {
+// Validates lengths, finiteness, and fills missing fields with model defaults;
+// a field written shorter than the model's is padded first, as MuJoCo pads it
+// (ledger L499).
+fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Result<Keyframe> {
+    let written = mjcf_kf;
+    let mjcf_kf = &MjcfKeyframe {
+        qpos: written
+            .qpos
+            .as_deref()
+            .map(|v| padded(v, model.nq, 1, |i| pads.qpos[i])),
+        qvel: written
+            .qvel
+            .as_deref()
+            .map(|v| padded(v, model.nv, 1, |_| 0.0)),
+        act: written
+            .act
+            .as_deref()
+            .map(|v| padded(v, model.na, 1, |_| 0.0)),
+        ctrl: written
+            .ctrl
+            .as_deref()
+            .map(|v| padded(v, model.nu, 1, |_| 0.0)),
+        mpos: written
+            .mpos
+            .as_deref()
+            .map(|v| padded(v, 3 * model.nmocap, 3, |i| pads.mocap[i / 3].0[i % 3])),
+        mquat: written
+            .mquat
+            .as_deref()
+            .map(|v| padded(v, 4 * model.nmocap, 4, |i| pads.mocap[i / 4].1[i % 4])),
+        ..written.clone()
+    };
     // Validate time finiteness
     if !mjcf_kf.time.is_finite() {
         return Err(MjcfError::non_finite("key", "time", mjcf_kf.time));
@@ -278,6 +330,7 @@ fn model_from_mjcf_unwrapped(
         resolver,
         actuators,
         flexcomp_refusal,
+        cable_joints,
         ..
     } = front_end(mjcf, base_path)?;
 
@@ -326,6 +379,7 @@ fn model_from_mjcf_unwrapped(
 
     let mut builder = ModelBuilder::new();
     builder.resolver = resolver;
+    builder.cable_joints = cable_joints;
     builder.compiler = mjcf.compiler.clone();
 
     // Set model name
@@ -572,6 +626,16 @@ fn model_from_mjcf_unwrapped(
 
     // Build final model
     let body_sleep_policy = builder.body_sleep_policy.clone();
+    let mut qpos_pad = vec![0.0; builder.qpos0_values.len()];
+    for (adr, values) in std::mem::take(&mut builder.key_qpos_writes) {
+        for (slot, value) in qpos_pad.iter_mut().skip(adr).zip(values) {
+            *slot = value;
+        }
+    }
+    let pads = KeyPads {
+        qpos: qpos_pad,
+        mocap: std::mem::take(&mut builder.key_mocap_pad),
+    };
     let mut model = builder.build();
     // Each body's `sleep` policy, refused on a body that is not a moving
     // tree's first, as MuJoCo's `CopyTree` numbers the trees after the checks
@@ -594,7 +658,7 @@ fn model_from_mjcf_unwrapped(
         .chain(std::iter::repeat_n(&empty, added))
         .enumerate()
         .map(|(i, kf)| {
-            resolve_keyframe(kf, &model).map_err(|e| {
+            resolve_keyframe(kf, &model, &pads).map_err(|e| {
                 e.with_location_if_unknown(Location::nth(ElementKind::Keyframe, Some(&kf.name), i))
             })
         })
@@ -651,7 +715,8 @@ fn model_from_mjcf_unwrapped(
     // pair naming a geom "" where the model has an unnamed geom
     // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it), a frame sensor of a
     // camera or in a camera's frame (`D-FRAME-SENSOR-CAMERA`, which MuJoCo
-    // makes); every check above has taken MuJoCo's value.
+    // makes), a rangefinder on a camera (`D-RANGEFINDER-CAMERA`, which
+    // MuJoCo makes); every check above has taken MuJoCo's value.
     joint::check_ball_then_slide(&model)?;
     tendon::check_fixed_tendon_armature(&model)?;
     if let Some(error) = automatic {
@@ -725,6 +790,8 @@ pub struct FrontEnd {
     /// The first body-level flexcomp's `<plugin>` refusal, for after the
     /// keyframes, with its flex's id.
     pub flexcomp_refusal: Option<(usize, MjcfError)>,
+    /// The joints a cable makes ([`ModelBuilder::cable_joints`]).
+    pub cable_joints: HashMap<String, MjcfJointType>,
 }
 
 /// The model as the loader checks it: its meshes' and height fields' written
@@ -767,6 +834,7 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     // which it reads last.
     mjcf.skins.extend(composites.skins);
     mjcf.texts.extend(composites.texts);
+    let cable_joints = composites.cable_joints;
 
     // Expand <frame> elements: compose transforms into children (a geom keeps its frame, which
     // `process_geom` composes last), lift onto parent bodies.
@@ -799,6 +867,7 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
         actuators,
         checked,
         flexcomp_refusal: placed.refusal.map(|(k, e)| (first_flexcomp + k, e)),
+        cable_joints,
     })
 }
 
@@ -1116,6 +1185,19 @@ pub struct ModelBuilder {
 
     // qpos0 values (built as we process joints)
     pub(crate) qpos0_values: Vec<f64>,
+    /// Per joint, in order, its first qpos address and what MuJoCo 3.5.0
+    /// writes from it into a keyframe's short `qpos` padding
+    /// ([`Self::key_qpos_write`]); a write may run past the joint's own
+    /// places, and a later joint's overwrites it.
+    pub(crate) key_qpos_writes: Vec<(usize, Vec<f64>)>,
+    /// The joints a cable makes, which take no class of the document's,
+    /// each with the type a short keyframe's `qpos` is padded by
+    /// ([`composite::Composites::cable_joints`]).
+    pub(crate) cable_joints: HashMap<String, MjcfJointType>,
+    /// Per mocap body, what MuJoCo pads a keyframe's short `mpos` and
+    /// `mquat` with: its `pos` and `quat` as written, before any frame
+    /// composes into them (`ExpandKeyframe`, `user_model.cc:4772-4797`).
+    pub(crate) key_mocap_pad: Vec<([f64; 3], [f64; 4])>,
     // qpos_spring values (built as we process joints; per-DOF spring reference)
     pub(crate) qpos_spring_values: Vec<f64>,
 
@@ -1146,9 +1228,9 @@ pub struct ModelBuilder {
     pub(crate) camera_names: HashSet<String>,
     /// The model's materials' names, which a flex's `material` names.
     pub(crate) material_names: HashSet<String>,
-    /// The first frame sensor of a camera, or in a camera's frame, which
-    /// MuJoCo makes and this crate refuses after the keyframes
-    /// (`D-FRAME-SENSOR-CAMERA`).
+    /// The first frame sensor of a camera, or in a camera's frame, or
+    /// rangefinder on a camera, which MuJoCo makes and this crate refuses
+    /// after the keyframes (`D-FRAME-SENSOR-CAMERA`, `D-RANGEFINDER-CAMERA`).
     pub(crate) camera_sensor_fault: Option<MjcfError>,
     /// The jointless bodies made for pinned flexcomp points, in id order:
     /// MuJoCo has no such body, so the mass pipeline's bounds skip them.

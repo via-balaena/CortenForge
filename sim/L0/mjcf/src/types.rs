@@ -438,7 +438,9 @@ pub enum InertiaFromGeom {
 pub struct MjcfCompiler {
     /// Angular unit for all angle-valued attributes.
     pub angle: AngleUnit,
-    /// Euler angle rotation sequence (3 chars from `{x,y,z,X,Y,Z}`).
+    /// Euler angle rotation sequence: 3 bytes, each of `x`, `y`, `z`, `X`,
+    /// `Y`, `Z` where an euler is resolved (MuJoCo's reader checks only the
+    /// length).
     pub eulerseq: String,
     /// Directory for mesh and hfield files.
     pub meshdir: Option<String>,
@@ -1542,7 +1544,8 @@ impl MjcfGeom {
     ///
     /// # Errors
     ///
-    /// An alternative MuJoCo refuses as too small to make unit.
+    /// An alternative MuJoCo refuses as too small to make unit, or an
+    /// euler beside an `eulerseq` with a letter other than x, y, z, X, Y, Z.
     pub fn rotation(&self, compiler: &MjcfCompiler) -> crate::error::Result<UnitQuaternion<f64>> {
         crate::builder::orientation::resolve_orientation(
             self.quat.unwrap_or(Vector4::new(1.0, 0.0, 0.0, 0.0)),
@@ -2855,6 +2858,10 @@ pub struct MjcfFrame {
     /// Flexcomps within this frame: their bodies are the frame's body's, and
     /// the frame does not move them, as in MuJoCo.
     pub flexcomps: Vec<MjcfFlexcomp>,
+    /// The classes written on its composites and flexcomps, in the order
+    /// written ([`MjcfChildClass`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub child_classes: Vec<MjcfChildClass>,
     /// Its geoms, sites, bodies, frames, composites, flexcomps, cameras and
     /// lights in the order the document writes them, one entry each, as
     /// [`MjcfBody::items`] lists a
@@ -2893,8 +2900,51 @@ impl Default for MjcfFrame {
             items: Vec::new(),
             cameras: Vec::new(),
             lights: Vec::new(),
+            child_classes: Vec::new(),
         }
     }
+}
+
+/// A child of a body or a frame that a class changes nothing in, whose
+/// `class` MuJoCo 3.5.0's reader looks up all the same
+/// ([`MjcfChildClass`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum MjcfClassedChild {
+    /// An `<inertial>`.
+    Inertial,
+    /// A `<freejoint>`.
+    Freejoint,
+    /// A `<composite>`.
+    Composite,
+    /// A `<flexcomp>`.
+    Flexcomp,
+    /// A body's `<plugin>`.
+    Plugin,
+}
+
+/// The `class` written on a child of a body or a frame that a class changes
+/// nothing in.
+///
+/// MuJoCo 3.5.0's reader looks up the class of every child it reads
+/// (`mjXReader::GetClass`, `xml_native_reader.cc:3518`), refusing one no
+/// `<default>` makes ("unknown default class name"; ledger L251). Its schema
+/// takes no `class` on these, so a document writes one only in a frame's
+/// subtree, which the schema does not check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfChildClass {
+    /// The child.
+    pub child: MjcfClassedChild,
+    /// The class it names.
+    pub class: String,
+    /// How many entries its holder's `items` ([`MjcfBody::items`],
+    /// [`MjcfFrame::items`]) list before it: where the document writes it
+    /// among them, as MuJoCo's reader meets it. A freejoint, a composite and
+    /// a flexcomp are the entry at this index; an inertial and a plugin,
+    /// which `items` does not list, come before it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub item: usize,
 }
 
 // ============================================================================
@@ -2969,6 +3019,11 @@ pub struct CompositeJoint {
     /// Limit activation margin, given to every cable joint.
     #[cfg_attr(feature = "serde", serde(default))]
     pub margin: Option<f64>,
+    /// The joint's `type` as written. `MakeCable` sets each cable joint's
+    /// own type (`user_composite.cc:421`); MuJoCo 3.5.0 pads a short
+    /// keyframe's `qpos` by this one (fix-diff FA-1).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub joint_type: Option<MjcfJointType>,
 }
 
 /// Template for a cable's boundary sites (from `<site>` child), the four
@@ -3278,6 +3333,13 @@ pub struct MjcfBody {
     /// body's pose (`:2474`) and before it fuses static bodies
     /// (`user_model.cc:4932-4937`). `None` as read.
     pub pose_as_written: Option<(Vector3<f64>, Vector4<f64>)>,
+    /// This body's `quat` as written (w x y z; identity where none is
+    /// written, an alternative too), kept where frame expansion composes
+    /// another orientation into `quat`: MuJoCo 3.5.0 pads a keyframe's
+    /// short `mquat` with it (`ExpandKeyframe`, `user_model.cc:4785-4797`).
+    /// `None` as read.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub quat_as_written: Option<Vector4<f64>>,
     /// Its cameras, in the order written (`items` orders them among its other
     /// elements): this crate makes no camera (book
     /// L47's accepted-with-no-effect kinds; registry `D-CAMERA`) and keeps
@@ -3334,6 +3396,10 @@ pub struct MjcfBody {
     pub user: Vec<f64>,
     /// Plugin reference (passive force plugin on this body). §66.
     pub plugin: Option<MjcfPluginRef>,
+    /// The classes written on its inertials, freejoints, composites,
+    /// flexcomps and plugin, in the order written ([`MjcfChildClass`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub child_classes: Vec<MjcfChildClass>,
 }
 
 impl Default for MjcfBody {
@@ -3347,6 +3413,7 @@ impl Default for MjcfBody {
             xyaxes: None,
             zaxis: None,
             pose_as_written: None,
+            quat_as_written: None,
             cameras: Vec::new(),
             lights: Vec::new(),
             inertial: None,
@@ -3365,6 +3432,7 @@ impl Default for MjcfBody {
             gravcomp: None,
             user: Vec::new(),
             plugin: None,
+            child_classes: Vec::new(),
         }
     }
 }
@@ -3413,7 +3481,8 @@ impl MjcfBody {
     ///
     /// # Errors
     ///
-    /// An alternative MuJoCo refuses as too small to make unit.
+    /// An alternative MuJoCo refuses as too small to make unit, or an
+    /// euler beside an `eulerseq` with a letter other than x, y, z, X, Y, Z.
     pub fn rotation(&self, compiler: &MjcfCompiler) -> crate::error::Result<UnitQuaternion<f64>> {
         crate::builder::orientation::resolve_orientation(
             self.quat,
@@ -4305,8 +4374,9 @@ pub struct MjcfSensor {
     pub sensor_type: MjcfSensorType,
     /// Target object name (joint, site, body, etc. depending on type).
     pub objname: Option<String>,
-    /// Explicit object type string from MJCF `objtype` attribute.
-    /// E.g., "site", "body", "xbody", "geom", "camera".
+    /// The object's type: a frame or user sensor's `objtype` as written
+    /// ("site", "body", "xbody", "geom", "camera", …), or `camera` for a
+    /// rangefinder written with a `camera` (the parser's).
     pub objtype: Option<String>,
     /// Reference object type string from MJCF `reftype` attribute.
     pub reftype: Option<String>,

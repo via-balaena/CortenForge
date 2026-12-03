@@ -1,0 +1,1 @@
+<mujoco><default><default class="c"><geom friction="0.3"/></default></default><worldbody><frame><flexcomp type="grid" count="2 2 1" spacing=".1 .1 .1" dim="2" name="f" class="c"/></frame></worldbody></mujoco>

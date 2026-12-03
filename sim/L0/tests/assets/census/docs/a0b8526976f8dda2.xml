@@ -1,0 +1,1 @@
+<mujoco><default><default class="c"><joint damping="2" armature="0.5"/></default></default><worldbody><frame><body><freejoint class="c"/><geom size=".1"/></body></frame></worldbody></mujoco>
