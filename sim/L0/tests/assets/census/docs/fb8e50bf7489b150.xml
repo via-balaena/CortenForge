@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><geom name="g" size=".1"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" body1="b" geom2="g2"/></sensor></mujoco>

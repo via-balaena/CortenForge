@@ -3336,7 +3336,7 @@ pub struct MjcfBody {
     /// This body's `quat` as written (w x y z; identity where none is
     /// written, an alternative too), kept where frame expansion composes
     /// another orientation into `quat`: MuJoCo 3.5.0 pads a keyframe's
-    /// short `mquat` with it (`ExpandKeyframe`, `user_model.cc:4783-4797`).
+    /// short `mquat` with it (`ExpandKeyframe`, `user_model.cc:4785-4797`).
     /// `None` as read.
     #[cfg_attr(feature = "serde", serde(default))]
     pub quat_as_written: Option<Vector4<f64>>,

@@ -726,6 +726,13 @@ fn a_child_read_after_its_siblings_is_named_at_itself() {
             )),
             "(line 3: worldbody > composite > plugin)",
         ),
+        // Of two, the first (fix-diff FA-4, its X24).
+        (
+            cable(&format!(
+                "<plugin plugin=\"mujoco.elasticity.cable\"/>\n<plugin plugin=\"mujoco.elasticity.cable\"/>\n{geom}"
+            )),
+            "(line 3: worldbody > composite > plugin)",
+        ),
         (
             format!(
                 "<mujoco><worldbody><frame>\n<composite {limited}>\n<joint kind=\"main\" range=\"0 0.5\"/>\n{geom}\n</composite></frame></worldbody></mujoco>"

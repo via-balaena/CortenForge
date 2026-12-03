@@ -1,0 +1,1 @@
+<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" refname=""/></sensor></mujoco>

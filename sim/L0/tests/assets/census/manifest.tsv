@@ -5089,3 +5089,9 @@ dc92a07ffa59aabc	sim/L0/mjcf/tests/keywords.rs:634
 e09fa830e7d8f24b	sim/L0/mjcf/tests/composite_joints.rs:206
 eea6dd6f380b75a6	sim/L0/mjcf/tests/written_orientation.rs:2231
 f92b24556acce2be	sim/L0/mjcf/tests/written_orientation.rs:2227
+008953aea54c5138	sim/L0/mjcf/tests/keywords.rs:643
+050794284a918f11	sim/L0/mjcf/tests/sensor_refusals.rs:247
+39d7f27b9b65d9e5	sim/L0/mjcf/tests/keyframe_padding.rs:328
+82c20bddcc9e4d12	sim/L0/mjcf/tests/keywords.rs:635
+8dd1a92c095c0275	sim/L0/mjcf/tests/keyframe_padding.rs:332
+fb8e50bf7489b150	sim/L0/mjcf/tests/sensor_refusals.rs:253

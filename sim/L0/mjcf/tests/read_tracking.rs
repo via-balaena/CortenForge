@@ -87,7 +87,7 @@ fn what_has_no_effect_here_loads() {
         r#"<mujoco><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody><deformable><skin group="1" texcoord="1 0 0 0 1 0" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></deformable></mujoco>"#,
         // A cable's joint's type, axis and fixed-constraint parameters, read,
         // which change nothing in MuJoCo's cable (measured: every model
-        // array).
+        // array) but, by the type, a short key's padding (fix-diff FA-1).
         r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" prefix="c"><joint kind="main" damping="0.1" type="hinge" axis="1 0 0" solreffix="0.05 2" solimpfix="0.8 0.9 0.01 0.5 2"/><geom type="capsule" size=".01" mass="0.1"/></composite></worldbody></mujoco>"#,
     ] {
         load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));

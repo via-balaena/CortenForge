@@ -626,12 +626,13 @@ fn a_keyword_with_no_effect_is_read() {
 /// `saveinertial` read last of the compiler's attributes, before its
 /// `<lengthrange>`, and `smoothnormal` after a mesh's `inertia` and before
 /// its `maxhullvert`, as MuJoCo 3.5.0 reads them (review round 1 RA-9's
-/// documents, M19, M20, measured 2026-12-03).
+/// documents, M19, M20, measured 2026-12-03; MuJoCo's words name the value,
+/// so two faults in one element write different ones, fix-diff FW-7).
 #[test]
 fn a_keyword_with_no_effect_is_read_in_mujocos_order() {
     for (xml, attribute) in [
         (
-            r#"<mujoco><compiler saveinertial="bogus" alignfree="bogus"/></mujoco>"#,
+            r#"<mujoco><compiler saveinertial="bogusS" alignfree="bogusA"/></mujoco>"#,
             "alignfree",
         ),
         (
@@ -639,7 +640,7 @@ fn a_keyword_with_no_effect_is_read_in_mujocos_order() {
             "saveinertial",
         ),
         (
-            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="bogus" inertia="bogus"/></asset></mujoco>"#,
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1" smoothnormal="bogusS" inertia="bogusI"/></asset></mujoco>"#,
             "inertia",
         ),
         (

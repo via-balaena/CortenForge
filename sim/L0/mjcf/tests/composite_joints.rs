@@ -97,7 +97,8 @@ fn a_cables_children_are_read_in_mujocos_order() {
 }
 
 /// A joint's `type`, `axis`, `solreffix` and `solimpfix`, which change
-/// nothing in a cable (ledger L315), each read as MuJoCo reads it.
+/// nothing in a cable but, by the `type`, a short key's padding (ledger L315;
+/// fix-diff FA-1), each read as MuJoCo reads it.
 #[test]
 fn a_cable_joints_type_axis_and_fixed_equality_are_read() {
     for (joint, words) in [

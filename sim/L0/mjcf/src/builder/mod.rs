@@ -1196,7 +1196,7 @@ pub struct ModelBuilder {
     pub(crate) cable_joints: HashMap<String, MjcfJointType>,
     /// Per mocap body, what MuJoCo pads a keyframe's short `mpos` and
     /// `mquat` with: its `pos` and `quat` as written, before any frame
-    /// composes into them (`ExpandKeyframe`, `user_model.cc:4766-4797`).
+    /// composes into them (`ExpandKeyframe`, `user_model.cc:4772-4797`).
     pub(crate) key_mocap_pad: Vec<([f64; 3], [f64; 4])>,
     // qpos_spring values (built as we process joints; per-DOF spring reference)
     pub(crate) qpos_spring_values: Vec<f64>,

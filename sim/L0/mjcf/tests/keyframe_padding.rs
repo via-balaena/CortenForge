@@ -72,7 +72,7 @@ fn a_short_field_is_padded_as_mujoco_pads_it() {
 #[test]
 fn a_short_qpos_takes_each_joints_value_as_mujoco_computes_it() {
     for (xml, want) in [
-        // A free joint in the main class, a hinge's: 0, then a unit
+        // A `<freejoint>`, which takes no class: a hinge's, 0, then a unit
         // quaternion, not its body's pose.
         (
             r#"<mujoco><worldbody><body pos="5 6 7" quat="0 1 0 0"><freejoint/><geom size=".1"/></body></worldbody><keyframe><key qpos="1"/></keyframe></mujoco>"#,
@@ -180,8 +180,9 @@ fn a_long_field_is_refused() {
 /// class when the joint is made and from the joint only once the bodies
 /// compile, after the keyframes are padded (review round 1 RW-1): a write
 /// runs into the next joints' places, which those overwrite; a `<freejoint>`
-/// and a cable's joints take no class of the document's and pad as a hinge
-/// of `ref` 0; a flexcomp's take their class's. Each value measured on MuJoCo
+/// takes no class and pads as a hinge of `ref` 0, a cable's joints by the
+/// type their cable writes (a hinge where it writes none); a flexcomp's take
+/// their class's. Each value measured on MuJoCo
 /// 3.5.0 (2026-12-03).
 #[test]
 fn a_short_qpos_pads_by_each_joints_class_type() {
@@ -266,8 +267,10 @@ fn a_short_qpos_pads_by_each_joints_class_type() {
 }
 
 /// A cable whose `<joint kind="main">` writes `type="free"`: MuJoCo 3.5.0
-/// pads a short `qpos` with each cable body's pose, a write running past the
-/// end of its reference `qpos` (measured: of 16 runs, 10 loaded it as `0.5
+/// pads a short `qpos` as for free joints, seven values (a body's `pos` and
+/// `quat`) for each joint of four, each write running into the next joint's
+/// values and the last past the end of its reference `qpos`
+/// (`ComputeReference`; measured: of 16 runs, 10 loaded it as `0.5
 /// 0.316 0 0 0.949 …` and 6 stopped, killed); this crate pads as for a
 /// cable whose `<joint>` writes no type, a hinge's of `ref` 0 (registry
 /// D-KEYFRAME-CABLE-FREE). Not a census document: MuJoCo stops on it.
@@ -310,5 +313,28 @@ fn a_cable_joint_pads_by_the_type_its_cable_writes() {
             0.5, x, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
         ];
         assert!(close(qpos.as_slice(), &want), "{xml}: {qpos:?}");
+    }
+}
+
+/// What MuJoCo 3.5.0's writes leave where they meet (fix-diff FA-4, its X04,
+/// X05, X06; measured 2026-12-03): a ball's whole 1 0 0 0 over the values a
+/// joint before it wrote into its place; and a free class's pad from its
+/// body's `pos` and `quat` as written in a frame, not as the frame turns
+/// and moves them.
+#[test]
+fn a_short_qpos_pad_keeps_what_each_write_leaves() {
+    for (xml, want) in [
+        (
+            r#"<mujoco><default><default class="f"><joint type="free"/></default><default class="b"><joint type="ball"/></default></default><worldbody><body pos="5 6 7" quat="0 1 0 0"><joint class="f" type="hinge"/><geom size=".1"/></body><body><joint class="b"/><geom size=".1"/></body><body><joint type="ball"/><geom size=".1"/></body><body><joint type="slide"/><geom size=".1"/></body></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            r#"<mujoco><default><default class="f"><joint type="free"/></default></default><worldbody><body><joint type="hinge"/><geom size=".1"/></body><frame pos="1 2 3" euler="0 0 90"><body pos="5 6 7" quat="0 1 0 0"><joint class="f"/><geom size=".1"/></body></frame></worldbody><keyframe><key qpos="0.5"/></keyframe></mujoco>"#,
+            vec![0.5, 5.0, 6.0, 7.0, 0.0, 1.0, 0.0, 0.0],
+        ),
+    ] {
+        let m = load(xml);
+        let got = m.keyframes[0].qpos.as_slice();
+        assert!(close(got, &want), "{xml}: {got:?}");
     }
 }

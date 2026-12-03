@@ -241,6 +241,18 @@ fn an_empty_name_is_refused_where_mujoco_checks_one() {
             r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1"/><site name="s"/><camera name="c"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><fromto geom1="g" body2=""/></sensor></mujoco>"#,
             "missing name of reference frame object in sensor",
         ),
+        // An empty reference name with no type: refused as any `refname`
+        // without a `reftype` (fix-diff FW-4, FA-5; RA-9's M23).
+        (
+            r#"<mujoco><worldbody><site name="s"/></worldbody><sensor><framepos objtype="site" objname="s" refname=""/></sensor></mujoco>"#,
+            "refname '' given but reftype is missing",
+        ),
+        // A side's geom named "" beside its body: refused for writing both
+        // (fix-diff FA-4, its X19).
+        (
+            r#"<mujoco><worldbody><body name="b"><geom name="g" size=".1"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><sensor><distance geom1="" body1="b" geom2="g2"/></sensor></mujoco>"#,
+            "exactly one of (geom1, body1) must be specified",
+        ),
     ] {
         let error = load_model(xml).expect_err(xml).to_string();
         assert!(error.contains(words), "{xml}: {error}");

@@ -299,8 +299,8 @@ impl ModelBuilder {
 
         let name = objname.ok_or_else(|| MjcfError::missing_attribute("sensor", "objname"))?;
         // MuJoCo's compiler refuses an empty name of a type it knows before
-        // it looks one up (`user_objects.cc:7097-7101`); another type is
-        // refused as one (`invalid_keyword` below).
+        // it refuses a name it does not find (`user_objects.cc:7097-7101`);
+        // another type is refused as one (`invalid_keyword` below).
         if name.is_empty() && objtype_str.is_none_or(|t| OBJECT_TYPES.contains(&t)) {
             return Err(MjcfError::invalid_model(
                 "missing name of sensorized object in sensor",
@@ -534,7 +534,7 @@ impl ModelBuilder {
         body_name: Option<&str>,
         side: &str,
     ) -> Result<(MjObjectType, usize)> {
-        // An empty name, refused before it is looked up as any sensor's is
+        // An empty name, refused before a name not found, as any sensor's is
         // (`user_objects.cc:7097-7130`): the first side is its object, the
         // second its reference frame.
         if geom_name.xor(body_name).is_some_and(str::is_empty) {
