@@ -221,6 +221,10 @@ impl ModelBuilder {
         if body.mocap {
             self.body_mocapid.push(Some(self.nmocap));
             self.nmocap += 1;
+            let pos = body.pose_as_written.map_or(body.pos, |(pos, _)| pos);
+            let quat = body.quat_as_written.unwrap_or(body.quat);
+            self.key_mocap_pad
+                .push(([pos.x, pos.y, pos.z], [quat[0], quat[1], quat[2], quat[3]]));
         } else {
             self.body_mocapid.push(None);
         }

@@ -5023,3 +5023,13 @@ e40b04122f3e05f0	sim/L0/mjcf/tests/default_classes.rs:454
 7dd46185ad5f4c6c	sim/L0/mjcf/tests/read_tracking.rs:253
 ae983dfe7aba283a	sim/L0/mjcf/tests/read_tracking.rs:245
 b6953bc3eaeba85b	sim/L0/mjcf/tests/read_tracking.rs:263
+164e8b59144aecad	sim/L0/mjcf/tests/keyframe_padding.rs:76
+8211ee920a2c2d44	sim/L0/mjcf/tests/keyframe_padding.rs:129
+8fb70c7845c98a08	sim/L0/mjcf/tests/keyframe_padding.rs:91
+97ab7c4567d10d89	sim/L0/mjcf/tests/keyframe_padding.rs:149
+ac85bba9baa700ad	sim/L0/mjcf/tests/keyframe_padding.rs:150
+b4ef5d4be2aa3ecc	sim/L0/mjcf/tests/keyframe_padding.rs:87
+f8882b56403b9fef	sim/L0/mjcf/tests/keyframe_padding.rs:111
+fb98de5d2046eb35	sim/L0/mjcf/tests/keyframe_padding.rs:96
+fe22dfc0ce483a81	sim/L0/mjcf/tests/keyframe_padding.rs:80
+fe91c9ca3098694d	sim/L0/mjcf/tests/keyframe_padding.rs:148

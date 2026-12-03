@@ -3320,6 +3320,13 @@ pub struct MjcfBody {
     /// body's pose (`:2474`) and before it fuses static bodies
     /// (`user_model.cc:4932-4937`). `None` as read.
     pub pose_as_written: Option<(Vector3<f64>, Vector4<f64>)>,
+    /// This body's `quat` as written (w x y z; identity where none is
+    /// written, an alternative too), kept where frame expansion composes
+    /// another orientation into `quat`: MuJoCo 3.5.0 pads a keyframe's
+    /// short `mquat` with it (`ExpandKeyframe`, `user_model.cc:4783-4797`).
+    /// `None` as read.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub quat_as_written: Option<Vector4<f64>>,
     /// Its cameras, in the order written (`items` orders them among its other
     /// elements): this crate makes no camera (book
     /// L47's accepted-with-no-effect kinds; registry `D-CAMERA`) and keeps
@@ -3393,6 +3400,7 @@ impl Default for MjcfBody {
             xyaxes: None,
             zaxis: None,
             pose_as_written: None,
+            quat_as_written: None,
             cameras: Vec::new(),
             lights: Vec::new(),
             inertial: None,

@@ -102,10 +102,62 @@ fn named_first(tree: Option<MjcfError>, hfield: Option<MjcfError>, later: MjcfEr
     }
 }
 
+/// What MuJoCo 3.5.0 pads a keyframe's short fields with
+/// ([`ModelBuilder::key_qpos_pad`], [`ModelBuilder::key_mocap_pad`]).
+struct KeyPads {
+    qpos: Vec<f64>,
+    mocap: Vec<([f64; 3], [f64; 4])>,
+}
+
+/// `field`, written shorter than `len`, padded as MuJoCo's `ExpandKeyframe`
+/// pads it (`user_model.cc:4754-4797`): from where it ends, by `pad`'s
+/// values for the places of size `group` it does not wholly write.
+fn padded(field: &[f64], len: usize, group: usize, pad: impl Fn(usize) -> f64) -> Vec<f64> {
+    let mut v = field.to_vec();
+    if v.len() < len {
+        let from = v.len() / group * group;
+        v.resize(len, 0.0);
+        for (i, value) in v.iter_mut().enumerate().skip(from) {
+            *value = pad(i);
+        }
+    }
+    v
+}
+
 // Resolve an `MjcfKeyframe` into a `Keyframe` with model-validated dimensions.
 //
-// Validates lengths, finiteness, and fills missing fields with model defaults.
-fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model) -> Result<Keyframe> {
+// Validates lengths, finiteness, and fills missing fields with model defaults;
+// a field written shorter than the model's is padded first, as MuJoCo pads it
+// (ledger L499).
+fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Result<Keyframe> {
+    let written = mjcf_kf;
+    let mjcf_kf = &MjcfKeyframe {
+        qpos: written
+            .qpos
+            .as_deref()
+            .map(|v| padded(v, model.nq, 1, |i| pads.qpos[i])),
+        qvel: written
+            .qvel
+            .as_deref()
+            .map(|v| padded(v, model.nv, 1, |_| 0.0)),
+        act: written
+            .act
+            .as_deref()
+            .map(|v| padded(v, model.na, 1, |_| 0.0)),
+        ctrl: written
+            .ctrl
+            .as_deref()
+            .map(|v| padded(v, model.nu, 1, |_| 0.0)),
+        mpos: written
+            .mpos
+            .as_deref()
+            .map(|v| padded(v, 3 * model.nmocap, 3, |i| pads.mocap[i / 3].0[i % 3])),
+        mquat: written
+            .mquat
+            .as_deref()
+            .map(|v| padded(v, 4 * model.nmocap, 4, |i| pads.mocap[i / 4].1[i % 4])),
+        ..written.clone()
+    };
     // Validate time finiteness
     if !mjcf_kf.time.is_finite() {
         return Err(MjcfError::non_finite("key", "time", mjcf_kf.time));
@@ -572,6 +624,10 @@ fn model_from_mjcf_unwrapped(
 
     // Build final model
     let body_sleep_policy = builder.body_sleep_policy.clone();
+    let pads = KeyPads {
+        qpos: std::mem::take(&mut builder.key_qpos_pad),
+        mocap: std::mem::take(&mut builder.key_mocap_pad),
+    };
     let mut model = builder.build();
     // Each body's `sleep` policy, refused on a body that is not a moving
     // tree's first, as MuJoCo's `CopyTree` numbers the trees after the checks
@@ -594,7 +650,7 @@ fn model_from_mjcf_unwrapped(
         .chain(std::iter::repeat_n(&empty, added))
         .enumerate()
         .map(|(i, kf)| {
-            resolve_keyframe(kf, &model).map_err(|e| {
+            resolve_keyframe(kf, &model, &pads).map_err(|e| {
                 e.with_location_if_unknown(Location::nth(ElementKind::Keyframe, Some(&kf.name), i))
             })
         })
@@ -1116,6 +1172,17 @@ pub struct ModelBuilder {
 
     // qpos0 values (built as we process joints)
     pub(crate) qpos0_values: Vec<f64>,
+    /// Per qpos, what MuJoCo 3.5.0 pads a keyframe's short `qpos` with
+    /// (`ExpandKeyframe` from `ComputeReference`, `user_model.cc:4704-4760`;
+    /// measured): a free joint's 0 0 0 1 0 0 0, a ball's 1 0 0 0, a hinge's
+    /// or a slide's `ref` as written, in degrees too. Why a free joint's
+    /// position pads 0 and not its body's, which the source reads, has not
+    /// been isolated.
+    pub(crate) key_qpos_pad: Vec<f64>,
+    /// Per mocap body, what MuJoCo pads a keyframe's short `mpos` and
+    /// `mquat` with: its `pos` and `quat` as written, before any frame
+    /// composes into them (`ExpandKeyframe`, `user_model.cc:4766-4797`).
+    pub(crate) key_mocap_pad: Vec<([f64; 3], [f64; 4])>,
     // qpos_spring values (built as we process joints; per-DOF spring reference)
     pub(crate) qpos_spring_values: Vec<f64>,
 

@@ -253,6 +253,7 @@ fn dissolve(
                     }
                 };
                 b.pose_as_written = Some((b.pos, quat_to_wxyz(&body_quat)));
+                b.quat_as_written = Some(b.quat);
                 let mut bpos = b.pos;
                 let mut bquat = body_quat;
                 frame_accum_child(&pos, &quat, &mut bpos, &mut bquat);

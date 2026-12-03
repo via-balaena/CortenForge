@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame pos="1 1 1" euler="0 0 90"><body mocap="true" pos="2 0 0"/></frame></worldbody><keyframe><key mpos="9"/><key mquat="1"/></keyframe></mujoco>
