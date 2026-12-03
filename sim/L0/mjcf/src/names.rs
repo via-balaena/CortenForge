@@ -146,7 +146,7 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
     // `user_model.cc:4527`), so a repeat is refused as it compiles, among the
     // texts, after the skins and before the plugins (ledger L503). Of two
     // repeats there, this crate names the first it meets, and MuJoCo the
-    // first of its names sorted (`CheckRepeat`, `:4462-4467`; ledger L353).
+    // first of its names sorted (`CheckRepeat`, `:4468`; ledger L353).
     for text in &model.texts {
         seen.add(ElementKind::Text, &text.name, Location::unknown)?;
     }

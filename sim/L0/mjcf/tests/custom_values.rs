@@ -135,9 +135,10 @@ fn what_mujoco_loads_of_a_numeric_or_text_loads() {
 
 /// A repeated name is refused as the element is read, before its other
 /// attributes and the elements after it, as MuJoCo's `mjs_setName` refuses
-/// it: of a second numeric's repeated name and its size, the name; of a
-/// second text's repeated name and a numeric with no size after it, the name
-/// (MuJoCo 3.5.0, measured 2026-12-02; review round 1 RA-7).
+/// it: of a second numeric's repeated name and its size or its data, and of
+/// a second text's repeated name and its empty data or a numeric with no size
+/// after it, the name (MuJoCo 3.5.0, measured 2026-12-02; review round 1
+/// RA-7, fix-diff FA-4).
 #[test]
 fn a_repeated_name_comes_before_its_elements_values() {
     for (inner, words) in [
@@ -147,6 +148,14 @@ fn a_repeated_name_comes_before_its_elements_values() {
         ),
         (
             r#"<text name="t" data="a"/><text name="t" data="b"/><numeric name="n"/>"#,
+            "repeated name 't' in text",
+        ),
+        (
+            r#"<numeric name="n" data="1"/><numeric name="n" data="x"/>"#,
+            "repeated name 'n' in numeric",
+        ),
+        (
+            r#"<text name="t" data="a"/><text name="t" data=""/>"#,
             "repeated name 't' in text",
         ),
     ] {
@@ -184,10 +193,8 @@ fn a_non_finite_or_hexadecimal_value_is_refused() {
     }
 }
 
-/// A numeric whose size is outside 1 to 500 and whose data runs past 500
-/// values is refused for its size, where MuJoCo 3.5.0 copies the data into
-/// its reader's 500-value buffer before it checks the size and stops
-/// (measured 2026-12-02: 520 values with size 600, rc -5; registry
+/// A numeric of size 600 or -1 and 520 values is refused for its size, where
+/// MuJoCo 3.5.0 stops (measured 2026-12-02, rc -5; registry
 /// `D-CUSTOM-NUMERIC-OVERRUN`; review round 1 RA-2).
 #[test]
 fn a_numerics_size_is_refused_before_its_data_overruns() {

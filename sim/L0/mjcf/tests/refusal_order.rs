@@ -2767,10 +2767,11 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "only HINGE and SLIDE joint allowed in constraint",
         "invalid joint1 on <joint>: only HINGE and SLIDE joint allowed in constraint (equality #0)",
     ),
-    // A tuple MuJoCo's `FuseStatic` cannot resolve, whichever body it tries,
-    // keeps every named body, so that fusion meets none of its own faults
-    // and the tuple's is named (`user_model.cc:4239-4258`; review round 1
-    // RB-1, its documents; measured 2026-12-02).
+    // A tuple MuJoCo's `FuseStatic` cannot resolve keeps each named body
+    // from fusion (`user_model.cc:4239-4258`), so the tuple's fault is named
+    // where the named body's fusion would fault (review round 1 RB-1, its
+    // documents; an `xbody` missing, or naming a body fused before, fix-diff
+    // FA-1, FW-2; measured 2026-12-02).
     (
         "a tuple's geom not found beside a fused body's inertia",
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="nope"/></tuple></custom></mujoco>"#,
@@ -2806,6 +2807,18 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="gq gq"/></tuple></custom></mujoco>"#,
         "tuple 't' (id = 0) has object arrays with different sizes",
         "tuple 't' (id = 0) has object arrays with different sizes (tuple 't')",
+    ),
+    (
+        "a tuple's missing xbody beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="xbody" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's xbody fused before beside a later fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="s0"><geom size=".1"/></body><body name="p" pos="0 0 1"><joint type="hinge"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body></worldbody><custom><tuple name="t"><element objtype="xbody" objname="s0"/></tuple></custom></mujoco>"#,
+        "unrecognized object 's0' in tuple 0",
+        "unrecognized object 's0' in tuple 0 (tuple 't')",
     ),
     // A written skin repeating a cable's beside a written text repeating the
     // cable's: MuJoCo checks the skins before the texts (`mjtObj` order;

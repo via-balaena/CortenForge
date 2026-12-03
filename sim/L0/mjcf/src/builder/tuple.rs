@@ -28,18 +28,19 @@ pub fn tuple_names(tuple: &MjcfTuple) -> Vec<&str> {
 /// Whether some tuple of `mjcf` throws as MuJoCo's `FuseStatic` resolves the
 /// tuples before it fuses a named body (`user_model.cc:4254`), whichever
 /// body that is: one with no element, one whose names do not fall one to an
-/// element, or one with an element of another kind than a body whose object
-/// the document does not hold ([`holds_object`]; a `dof` never, an `xbody`
-/// among the document's bodies). Such a tuple keeps every named body from
-/// fusion, and is refused when it compiles. A body element's throw depends on
-/// the body tried, which fusion follows (`fuse::FuseReferences`).
+/// element, or one with an element of another kind than a body or an `xbody`
+/// whose object the document does not hold ([`holds_object`]; a `dof`
+/// never). Such a tuple keeps every named body from fusion, and is refused
+/// when it compiles. A body or `xbody` element's throw depends on the body
+/// tried, which fusion follows (`fuse::FuseReferences`).
 pub fn a_tuple_throws_for_any_body(mjcf: &MjcfModel) -> bool {
     mjcf.tuples.iter().any(|tuple| {
         let names = tuple_names(tuple);
         tuple.elements.is_empty()
             || names.len() != tuple.elements.len()
             || tuple.elements.iter().zip(names).any(|(element, name)| {
-                element.objtype != "body" && !holds_object(mjcf, &element.objtype, name)
+                !matches!(element.objtype.as_str(), "body" | "xbody")
+                    && !holds_object(mjcf, &element.objtype, name)
             })
     })
 }

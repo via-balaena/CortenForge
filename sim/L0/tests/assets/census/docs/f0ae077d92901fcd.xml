@@ -1,0 +1,1 @@
+<mujoco><compiler fusestatic="true"/><worldbody><body name="s0"><geom size=".1"/></body><body name="p" pos="0 0 1"><joint type="hinge"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body></worldbody><custom><tuple name="t"><element objtype="xbody" objname="s0"/></tuple></custom></mujoco>

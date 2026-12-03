@@ -165,15 +165,15 @@ fn a_tuples_compile_faults_are_refused_in_mujocos_words() {
     }
 }
 
-/// What MuJoCo 3.5.0's compiler finds, each document loading there
-/// (measured 2026-12-02): an object of each kind with a list, named (an
-/// `xbody` and a skin among twelve kinds in one tuple, a cable plugin's
-/// instance in another); the world body; a body a flexcomp makes, and the text and body a cable makes;
-/// a frame's geom; a body's camera, site and geom, and a fused body's site
-/// and geom (a fused body's camera cannot be measured: MuJoCo stops on
-/// fusing one, registry `D-FUSESTATIC-CAMERA`); a tuple written after the
-/// one naming it; a name after a newline; and names that, joined and split
-/// again, fall one to an element though not as written.
+/// What MuJoCo 3.5.0's compiler finds, each document loading there (measured
+/// 2026-12-02): an object of each kind with a list, named (an `xbody` and a
+/// skin among twelve kinds in one tuple, a cable plugin's instance in another);
+/// the world body; a body a flexcomp makes, and the text and body a cable
+/// makes; a frame's geom; a body's camera, site and geom, and a fused body's
+/// site and geom (a fused body's camera cannot be measured: MuJoCo stops on
+/// fusing one, registry `D-FUSESTATIC-CAMERA`); a tuple written after the one
+/// naming it; a name after a newline; and names that, joined and split again,
+/// fall one to an element though not as written.
 #[test]
 fn each_kinds_object_is_found_as_mujoco_finds_it() {
     for doc in [
@@ -189,15 +189,16 @@ fn each_kinds_object_is_found_as_mujoco_finds_it() {
         r#"<mujoco><worldbody><body name="a"/></worldbody><custom><tuple name="t"><element objtype="body" objname="a a"/><element objtype="body" objname=""/></tuple></custom></mujoco>"#,
         r#"<mujoco><custom><tuple name="t"><element objtype="body" objname="b" prm="0"/><element objtype="xbody" objname="b" prm="1"/><element objtype="camera" objname="c" prm="2"/><element objtype="light" objname="l" prm="3"/><element objtype="material" objname="m" prm="4"/><element objtype="texture" objname="tx" prm="5"/><element objtype="numeric" objname="n" prm="6"/><element objtype="text" objname="x" prm="7"/><element objtype="site" objname="s" prm="8"/><element objtype="geom" objname="g" prm="9"/><element objtype="tuple" objname="t" prm="10"/><element objtype="skin" objname="s" prm="11"/></tuple><numeric name="n" data="1"/><text name="x" data="y"/></custom><asset><skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin><material name="m"/><texture name="tx" type="2d" builtin="flat" width="4" height="4"/></asset><worldbody><body name="b"><geom name="g" size=".1"/><site name="s"/><camera name="c"/><light name="l"/></body></worldbody></mujoco>"#,
         r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"><instance name="p"/></plugin></extension><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="plugin" objname="p"/></tuple></custom></mujoco>"#,
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size=".1"/></body><body name="c" pos="1 0 1"><joint name="jc" type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><geom size=".1"/></body><body name="d" pos="2 0 1"><joint name="jd" type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><geom size=".1"/></body></worldbody><deformable><flex name="fx" dim="1" body="c d" vertex="0 0 0 0 0 0" element="0 1"/></deformable><tendon><fixed name="tf"><joint joint="jc" coef="1"/></fixed></tendon><equality><connect name="e1" body1="a" anchor="0 0 0"/><weld name="e2" body1="c"/><tendon name="e4" tendon1="tf"/><flex name="e5" flex="fx"/></equality><custom><tuple name="t"><element objtype="equality" objname="e1"/><element objtype="equality" objname="e2"/><element objtype="equality" objname="e4"/><element objtype="equality" objname="e5"/></tuple></custom></mujoco>"#,
     ] {
         assert!(load_model(doc).is_ok(), "{doc}");
     }
 }
 
-/// A tuple's `xbody` element keeps no body from fusion: MuJoCo 3.5.0 makes no
-/// map of `xbody` names, so it fuses the static body `s` the element names,
-/// then refuses the tuple, as this crate does ("unrecognized object 's' in
-/// tuple 0", measured).
+/// A tuple's `xbody` element keeps from fusion no body it names: MuJoCo 3.5.0
+/// makes no map of `xbody` names, so it fuses the static body `s` the element
+/// names, then refuses the tuple, as this crate does ("unrecognized object 's'
+/// in tuple 0", measured).
 #[test]
 fn a_tuples_xbody_element_keeps_no_body() {
     let error = load_model(
@@ -235,10 +236,10 @@ fn a_tuples_split_names_keep_their_body_and_geom() {
 
 /// With `discardvisual`, a tuple naming a material, a texture, or a mesh no
 /// geom that is not visual takes (one a visual geom takes, or none), which
-/// MuJoCo 3.5.0 refuses ("object not found" for the first two, "Invalid
-/// model: invalid `tuple_objid`" for a mesh; measured 2026-12-02), loads here: each names what the document defines (registry
-/// `D-DISCARDVISUAL-REFERENCE`). A visual geom a tuple names is kept, as
-/// MuJoCo keeps it (ngeom 2).
+/// MuJoCo 3.5.0 refuses ("object not found" for the first two, "Invalid model:
+/// invalid `tuple_objid`" for a mesh; measured 2026-12-02), loads here: each
+/// names what the document defines (registry `D-DISCARDVISUAL-REFERENCE`). A
+/// visual geom a tuple names is kept, as MuJoCo keeps it (ngeom 2).
 #[test]
 fn with_discardvisual_a_tuple_names_what_the_document_defines() {
     for doc in [
@@ -253,4 +254,13 @@ fn with_discardvisual_a_tuple_names_what_the_document_defines() {
         r#"<mujoco><compiler discardvisual="true"/><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="g" size="0.1"/></body><geom name="v" size="0.1" contype="0" conaffinity="0"/></worldbody><custom><tuple name="t"><element objtype="geom" objname="v"/></tuple></custom></mujoco>"#,
     );
     assert_eq!(kept.map(|m| m.ngeom).ok(), Some(2));
+}
+
+/// A tuple naming an unnamed joint by the name this crate gives it
+/// (`b_joint0`) loads, where MuJoCo 3.5.0, whose unnamed joint has no name,
+/// refuses it ("unrecognized object '`b_joint0`' in tuple 0", measured
+/// 2026-12-02; registry `D-JOINT-MADE-UP-NAME`, ledger L377).
+#[test]
+fn an_unnamed_joint_is_found_by_the_name_this_crate_gives_it() {
+    assert!(load_model(r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="joint" objname="b_joint0"/></tuple></custom></mujoco>"#).is_ok());
 }

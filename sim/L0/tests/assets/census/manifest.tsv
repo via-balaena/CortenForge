@@ -4997,3 +4997,7 @@ cbb388ec4754aec2	sim/L0/mjcf/tests/refusal_order.rs:2770
 fc130b591b31ced5	sim/L0/mjcf/tests/custom_tuples.rs:148
 ffab5da504bfe6ae	sim/L0/mjcf/tests/refusal_order.rs:2782
 a5c570fa775ead32	sim/L0/mjcf/tests/refusal_order.rs:2766
+40a476681c28ace2	sim/L0/mjcf/tests/refusal_order.rs:2813
+6a0b35a7d2593a4d	sim/L0/mjcf/tests/custom_tuples.rs:265
+c467bcbbbf697ccb	sim/L0/mjcf/tests/custom_tuples.rs:192
+f0ae077d92901fcd	sim/L0/mjcf/tests/refusal_order.rs:2819
