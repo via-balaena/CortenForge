@@ -154,8 +154,10 @@ pub(super) fn parse_body<R: BufRead>(
                     }
                     b"inertial" => {
                         child_class(e, MjcfClassedChild::Inertial, &mut body.child_classes)?;
-                        body.inertial =
-                            Some(parse_leaf(reader, e, child_empty, parse_inertial_attrs)?);
+                        let earlier = body.inertial;
+                        body.inertial = Some(parse_leaf(reader, e, child_empty, |e| {
+                            parse_inertial_attrs(e, earlier.as_ref())
+                        })?);
                     }
                     b"site" => {
                         let site = parse_leaf(reader, e, child_empty, parse_site_attrs)?;
@@ -388,9 +390,17 @@ pub(super) fn parse_geom_attrs(e: &BytesStart) -> Result<MjcfGeom> {
 }
 
 /// Parse inertial attributes only.
-pub(super) fn parse_inertial_attrs(e: &BytesStart) -> Result<MjcfInertial> {
+pub(super) fn parse_inertial_attrs(
+    e: &BytesStart,
+    earlier: Option<&MjcfInertial>,
+) -> Result<MjcfInertial> {
     Attrs::read(e, "mujoco/body/inertial", |a| {
-        let mut inertial = MjcfInertial::default();
+        // A body's second `<inertial>` (written in a frame's subtree, where
+        // the schema does not refuse the repeat) is read onto its first, as
+        // MuJoCo 3.5.0's reader reads each onto the body
+        // (`xml_native_reader.cc:3523-3538`; ledger L495): what it writes
+        // replaces the first's, what it does not write stays.
+        let mut inertial = earlier.copied().unwrap_or_default();
 
         // MuJoCo requires both (`xml_native_reader.cc`, measured: "required
         // attribute missing"); an empty value is a missing one.
@@ -401,18 +411,37 @@ pub(super) fn parse_inertial_attrs(e: &BytesStart) -> Result<MjcfInertial> {
             inertial.quat = quat;
         }
         let orientation = a.one_orientation()?;
-        inertial.euler = a.vec3("euler")?;
-        inertial.axisangle = a.vec4("axisangle")?;
-        inertial.xyaxes = a.array("xyaxes")?;
-        inertial.zaxis = a.vec3("zaxis")?;
+        // MuJoCo keeps one alternative, the last written (`ReadAlternative`,
+        // `xml_base.cc:51-75`, sets its type): a written one replaces any
+        // the first wrote; a `quat` alone does not.
+        let alternative = (
+            a.vec3("euler")?,
+            a.vec4("axisangle")?,
+            a.array("xyaxes")?,
+            a.vec3("zaxis")?,
+        );
+        if alternative != (None, None, None, None) {
+            (
+                inertial.euler,
+                inertial.axisangle,
+                inertial.xyaxes,
+                inertial.zaxis,
+            ) = alternative;
+        }
         inertial.mass = a
             .real("mass")?
             .ok_or_else(|| MjcfError::missing_attribute("inertial", "mass"))?;
-        inertial.diaginertia = a.vec3("diaginertia")?;
-        inertial.fullinertia = a.array("fullinertia")?;
+        if let Some(diaginertia) = a.vec3("diaginertia")? {
+            inertial.diaginertia = Some(diaginertia);
+        }
+        let fullinertia = a.array("fullinertia")?;
+        if fullinertia.is_some() {
+            inertial.fullinertia = fullinertia;
+        }
         // MuJoCo's reader refuses a `fullinertia` beside any orientation, a
-        // `quat` counted when written (`xml_native_reader.cc:3534-3537`).
-        if orientation && inertial.fullinertia.is_some() {
+        // `quat` counted when written (`xml_native_reader.cc:3534-3537`), of
+        // the one element.
+        if orientation && fullinertia.is_some() {
             return Err(MjcfError::invalid_value(
                 "inertial",
                 "fullinertia",

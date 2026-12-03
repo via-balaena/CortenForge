@@ -19,14 +19,24 @@ use crate::keywords;
 use crate::types::{InertiaFromGeom, MjcfBody, MjcfGeom, MjcfJointType, TfAuto};
 use sim_core::GeomType;
 
+/// What MuJoCo 3.5.0's compiler refuses a body's `fullinertia` beside, in
+/// its order (`user_objects.cc:2405-2409`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullInertiaFault {
+    /// An inertial orientation alternative, which a document gives it only
+    /// by two `<inertial>`s, one each (ledger L495).
+    Orientation,
+    /// A diagonal inertia other than 0.
+    Diagonal,
+}
+
 /// What MuJoCo 3.5.0's `mjCBody::Compile` refuses in one body, found as the
 /// body is built and raised in MuJoCo's order by
 /// [`ModelBuilder::check_bodies`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BodyFaults {
-    /// A `fullinertia` beside a diagonal inertia other than 0
-    /// (`user_objects.cc:2408-2409`).
-    pub full_and_diagonal: bool,
+    /// What its `fullinertia` is refused beside, the first MuJoCo checks.
+    pub full_inertia: Option<FullInertiaFault>,
     /// The first of its geoms whose mass or density MuJoCo gives a negative
     /// value where the geom infers its body's inertia
     /// ([`ModelBuilder::negative_mass`]).
@@ -338,12 +348,22 @@ impl ModelBuilder {
         let negative = built
             .iter()
             .position(|geom| infers && self.in_inertia_groups(geom) && self.negative_mass(geom));
-        let full_and_diagonal = body.inertial.as_ref().is_some_and(|inertial| {
-            inertial.fullinertia.is_some()
-                && inertial.diaginertia.is_some_and(|d| d != Vector3::zeros())
+        let full_inertia = body.inertial.as_ref().and_then(|inertial| {
+            inertial.fullinertia?;
+            if inertial.euler.is_some()
+                || inertial.axisangle.is_some()
+                || inertial.xyaxes.is_some()
+                || inertial.zaxis.is_some()
+            {
+                Some(FullInertiaFault::Orientation)
+            } else if inertial.diaginertia.is_some_and(|d| d != Vector3::zeros()) {
+                Some(FullInertiaFault::Diagonal)
+            } else {
+                None
+            }
         });
         self.body_faults.push(BodyFaults {
-            full_and_diagonal,
+            full_inertia,
             negative_geom: negative.map(|k| geom_adr + k),
             inertial_alt,
             from_geoms: geom_fault,
@@ -536,11 +556,18 @@ impl ModelBuilder {
         }
         for (body, &moves) in moving.iter().enumerate().skip(first) {
             let faults = self.body_faults[body];
-            if faults.full_and_diagonal {
+            if let Some(beside) = faults.full_inertia {
                 return Err(MjcfError::invalid_value(
                     "inertial",
                     "fullinertia",
-                    "fullinertia and diagonal inertia cannot both be specified",
+                    match beside {
+                        FullInertiaFault::Orientation => {
+                            "fullinertia and inertial orientation cannot both be specified"
+                        }
+                        FullInertiaFault::Diagonal => {
+                            "fullinertia and diagonal inertia cannot both be specified"
+                        }
+                    },
                 )
                 .at(self.body_location(body)));
             }
