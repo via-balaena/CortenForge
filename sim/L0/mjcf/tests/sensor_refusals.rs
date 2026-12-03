@@ -163,3 +163,51 @@ fn loaded_as_mujoco_loads_them() {
         }
     }
 }
+
+/// A sensor's object or reference frame named `""`, refused before it is
+/// looked up, as MuJoCo 3.5.0's compiler refuses it ("missing name of
+/// sensorized object in sensor", "... of reference frame object in sensor",
+/// `user_objects.cc:7097-7130`): of a site, a body, a camera, a joint and a
+/// rangefinder's camera (measured 2026-12-03, Rigid-loading PR RL-12a3d).
+#[test]
+fn an_empty_object_name_is_refused_before_it_is_looked_up() {
+    let doc = |sensor: &str| {
+        format!(
+            r#"<mujoco><worldbody><camera name="c"/><site name="s"/><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor>{sensor}</sensor></mujoco>"#
+        )
+    };
+    for (sensor, words) in [
+        (
+            r#"<framepos objtype="site" objname=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<framepos objtype="body" objname=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<framepos objtype="camera" objname=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<jointpos joint=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<rangefinder camera=""/>"#,
+            "missing name of sensorized object in sensor",
+        ),
+        (
+            r#"<framepos objtype="site" objname="s" reftype="site" refname=""/>"#,
+            "missing name of reference frame object in sensor",
+        ),
+        (
+            r#"<framepos objtype="site" objname="s" reftype="camera" refname=""/>"#,
+            "missing name of reference frame object in sensor",
+        ),
+    ] {
+        let xml = doc(sensor);
+        let error = load_model(&xml).expect_err(&xml).to_string();
+        assert!(error.contains(words), "{sensor}: {error}");
+    }
+}

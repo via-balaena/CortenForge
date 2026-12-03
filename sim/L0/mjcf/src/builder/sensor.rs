@@ -297,6 +297,13 @@ impl ModelBuilder {
         }
 
         let name = objname.ok_or_else(|| MjcfError::missing_attribute("sensor", "objname"))?;
+        // MuJoCo's compiler refuses an empty name before it looks one up
+        // (`user_objects.cc:7097-7101`).
+        if name.is_empty() {
+            return Err(MjcfError::invalid_model(
+                "missing name of sensorized object in sensor",
+            ));
+        }
 
         match sensor_type {
             // Joint sensors: objname is a joint name
@@ -562,6 +569,12 @@ impl ModelBuilder {
         let Some(name) = refname else {
             return Ok((MjObjectType::None, 0));
         };
+        // As an object's (`user_objects.cc:7126-7130`).
+        if reftype_str.is_some() && name.is_empty() {
+            return Err(MjcfError::invalid_model(
+                "missing name of reference frame object in sensor",
+            ));
+        }
 
         match reftype_str {
             Some("site") => {
