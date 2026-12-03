@@ -674,17 +674,16 @@ fn parse_compiler_attrs(e: &BytesStart, compiler: &mut MjcfCompiler) -> Result<(
             compiler.angle = angle;
         }
 
-        // A2. eulerseq — Euler rotation sequence
+        // A2. eulerseq — Euler rotation sequence: its length checked as
+        // MuJoCo 3.5.0's reader checks it, in bytes
+        // (`xml_native_reader.cc:1118-1122`); its letters where an euler is
+        // resolved (`builder::orientation`; ledger L500).
         if let Some(seq) = a.text("eulerseq") {
-            if seq.len() != 3
-                || !seq
-                    .chars()
-                    .all(|c| matches!(c, 'x' | 'y' | 'z' | 'X' | 'Y' | 'Z'))
-            {
+            if seq.len() != 3 {
                 return Err(MjcfError::invalid_value(
                     "compiler",
                     "eulerseq",
-                    format!("expected 3 characters from {{x,y,z,X,Y,Z}}, got '{seq}'"),
+                    "euler format must have length 3",
                 ));
             }
             seq.clone_into(&mut compiler.eulerseq);

@@ -2166,3 +2166,53 @@ fn a_fromto_geoms_alternative_is_not_resolved() {
 
 const FROMTO_ZAXIS: &str = r#"<mujoco><worldbody><body name="b"><joint type="hinge"/><geom type="capsule" size="0.1" fromto="0 0 0 0 0 1" zaxis="0 0 0"/></body></worldbody></mujoco>"#;
 const FUSED_FROMTO_ZAXIS: &str = r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p"><joint type="hinge"/><geom type="sphere" size="0.1"/><body name="b" euler="0 0 30"><geom type="capsule" size="0.1" fromto="0 0 0 0 0 1" zaxis="0 0 0"/></body></body></worldbody></mujoco>"#;
+
+/// A `<compiler eulerseq>` of three bytes is read, its letters checked only
+/// where an euler is resolved, as MuJoCo 3.5.0 checks them
+/// (`user_objects.cc:323-331`; ledger L500): with no euler resolved, or a
+/// class's euler an element's own alternative replaces, it loads; an euler
+/// on a body, a frame, a geom, a site or a camera, or a class's an element
+/// takes, is refused (measured on MuJoCo 3.5.0, 2026-12-01 by RL-12a3a's
+/// review and 2026-12-03).
+#[test]
+fn an_eulerseqs_letters_are_checked_where_an_euler_is_resolved() {
+    let with =
+        |seq: &str, rest: &str| format!(r#"<mujoco><compiler eulerseq="{seq}"/>{rest}</mujoco>"#);
+    for rest in [
+        "<worldbody><camera/></worldbody>",
+        r#"<worldbody><camera zaxis="0 0 1"/></worldbody>"#,
+        r#"<default><camera euler="0 0 0"/></default><worldbody><camera zaxis="0 0 1"/></worldbody>"#,
+        r#"<worldbody><body><geom size=".1"/></body></worldbody>"#,
+    ] {
+        let doc = with("abc", rest);
+        assert!(load_model(&doc).is_ok(), "{doc}");
+    }
+    for rest in [
+        r#"<worldbody><body euler="0 0 1"><geom size=".1"/></body></worldbody>"#,
+        r#"<worldbody><frame euler="0 0 1"><geom size=".1"/></frame></worldbody>"#,
+        r#"<worldbody><geom size=".1" euler="0 1 0"/></worldbody>"#,
+        r#"<worldbody><site euler="0 1 0"/></worldbody>"#,
+        r#"<worldbody><camera euler="0 1 0"/></worldbody>"#,
+        r#"<default><camera euler="0 0 0"/></default><worldbody><camera/></worldbody>"#,
+        r#"<default><geom euler="0 0 1"/></default><worldbody><geom size=".1"/></worldbody>"#,
+    ] {
+        let doc = with("xyq", rest);
+        let err = load_model(&doc).expect_err(&doc).to_string();
+        assert!(
+            err.contains("euler sequence can only contain x, y, z, X, Y, Z"),
+            "{doc}: {err}"
+        );
+    }
+    for seq in ["xy", "xyzx"] {
+        let doc = with(seq, "<worldbody/>");
+        let err = load_model(&doc).expect_err(&doc).to_string();
+        assert!(
+            err.contains("euler format must have length 3"),
+            "{doc}: {err}"
+        );
+    }
+    // With no euler resolved, a later fault is MuJoCo's.
+    let doc = with("abc", r#"<worldbody><geom size="-1"/></worldbody>"#);
+    let err = load_model(&doc).expect_err(&doc).to_string();
+    assert!(err.contains("size"), "{doc}: {err}");
+}

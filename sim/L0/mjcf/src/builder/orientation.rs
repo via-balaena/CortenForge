@@ -302,7 +302,7 @@ pub fn euler_seq_to_quat(euler_rad: Vector3<f64>, seq: &str) -> UnitQuaternion<f
         match ch.to_ascii_lowercase() {
             'x' => qrot[1] = sa,
             'y' => qrot[2] = sa,
-            // 'z', the parser having refused any other letter
+            // 'z', [`alternative`] having refused any other letter
             _ => qrot[3] = sa,
         }
         quat = if ch.is_ascii_lowercase() {
@@ -330,6 +330,11 @@ fn alternative(
 ) -> Result<Option<[f64; 4]>, OrientationError> {
     let refuse = |attribute, reason| Err(OrientationError { attribute, reason });
     if let Some(euler) = euler {
+        // The sequence's letters, which MuJoCo's compiler checks only here
+        // (`user_objects.cc:323-331`; ledger L500).
+        if !compiler.eulerseq.bytes().all(|b| b"xyzXYZ".contains(&b)) {
+            return refuse("euler", "euler sequence can only contain x, y, z, X, Y, Z");
+        }
         let e = euler.map(|x| radians(x, compiler));
         let q = euler_seq_to_quat(e, &compiler.eulerseq).into_inner();
         return Ok(Some([q.w, q.i, q.j, q.k]));

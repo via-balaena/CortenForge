@@ -438,7 +438,9 @@ pub enum InertiaFromGeom {
 pub struct MjcfCompiler {
     /// Angular unit for all angle-valued attributes.
     pub angle: AngleUnit,
-    /// Euler angle rotation sequence (3 chars from `{x,y,z,X,Y,Z}`).
+    /// Euler angle rotation sequence: 3 bytes, each of `x`, `y`, `z`, `X`,
+    /// `Y`, `Z` where an euler is resolved (MuJoCo's reader checks only the
+    /// length).
     pub eulerseq: String,
     /// Directory for mesh and hfield files.
     pub meshdir: Option<String>,
