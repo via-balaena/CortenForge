@@ -5120,10 +5120,16 @@ pub struct MjcfModel {
     /// Extension declarations (plugin types + instances). §66.
     #[cfg_attr(feature = "serde", serde(default))]
     pub extensions: Vec<MjcfExtension>,
-    /// The `<custom>` section's tuples, read for the bodies `fusestatic`
-    /// keeps and the geoms `discardvisual` keeps, which MuJoCo 3.5.0 keeps
-    /// for a tuple's element (`user_model.cc:4254`, `user_objects.cc:7918`);
-    /// no element is checked (registry `D-TUPLE-UNCHECKED`).
+    /// The `<custom>` sections' numerics, in document order.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub numerics: Vec<MjcfNumeric>,
+    /// The `<custom>` sections' texts, in document order.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub texts: Vec<MjcfText>,
+    /// The `<custom>` sections' tuples, in document order: each element
+    /// MuJoCo 3.5.0 resolves is looked up (`builder`), and the bodies
+    /// `fusestatic` keeps and the geoms `discardvisual` keeps for one are
+    /// kept (`user_model.cc:4254`, `user_objects.cc:7918`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub tuples: Vec<MjcfTuple>,
     /// The `<statistic>` section's values, as written.
@@ -5153,6 +5159,35 @@ pub struct MjcfStatistic {
     pub extent: Option<f64>,
     /// The model's centre.
     pub center: Option<Vector3<f64>>,
+}
+
+/// A `<custom><numeric>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `mjXReader::Custom` reads it (`xml_native_reader.cc:3036-3067`):
+/// its name and its data, as many values as its size, zeros past those
+/// written. None of it reaches sim-core's `Model` (registry
+/// `D-CUSTOM-NUMERIC-TEXT`).
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfNumeric {
+    /// Its name, which MuJoCo requires (it may be empty).
+    pub name: String,
+    /// Its values.
+    pub data: Vec<f64>,
+}
+
+/// A `<custom><text>`, as MuJoCo 3.5.0's reader reads one.
+///
+/// Read as `mjXReader::Custom` reads it (`xml_native_reader.cc:3070-3089`):
+/// its name and its text. None of it reaches sim-core's `Model` (registry
+/// `D-CUSTOM-NUMERIC-TEXT`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfText {
+    /// Its name, which MuJoCo requires (it may be empty).
+    pub name: String,
+    /// Its text, not empty.
+    pub data: String,
 }
 
 /// A `<custom><tuple>`, its elements as written.
@@ -5211,6 +5246,8 @@ impl Default for MjcfModel {
             nuser_actuator: -1,
             nuser_sensor: -1,
             extensions: Vec::new(),
+            numerics: Vec::new(),
+            texts: Vec::new(),
             tuples: Vec::new(),
             statistic: MjcfStatistic::default(),
         }

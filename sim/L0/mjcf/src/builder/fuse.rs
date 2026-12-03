@@ -33,11 +33,14 @@ use crate::types::{MjcfModel, MjcfSensor, MjcfSensorType, SpatialPathElement};
 /// the resolution throws on, is kept.
 pub struct FuseReferences {
     /// Each body a camera, light, skin, exclude, equality, actuator, sensor
-    /// or tuple names by its name (`mjOBJ_BODY`). An `xbody` reference keeps
-    /// none: MuJoCo makes no map of `xbody` names (`ProcessLists`,
-    /// `user_model.cc:4408`), so it finds the body by name in the list,
-    /// where the body being tried still is, and fuses it.
+    /// or tuple names by its name (`mjOBJ_BODY`).
     bodies: Vec<String>,
+    /// Each body a tuple names as an `xbody`, by its split name: MuJoCo makes
+    /// no map of `xbody` names (`ProcessLists`, `user_model.cc:4408`), so it
+    /// finds one by name in its body list (`:1531-1540`), where the body
+    /// being tried still is and a body fused before it is not; a name not
+    /// there keeps the body tried.
+    xbodies: Vec<String>,
     /// The site of each force and torque sensor: the body holding it is
     /// kept ("cannot fuse a body used by a force/torque sensor",
     /// `:4219-4232`).
@@ -46,6 +49,10 @@ pub struct FuseReferences {
     /// where the geom its name finds is neither a sphere nor a cylinder
     /// (`mjCWrap::ResolveReferences`, `user_objects.cc:6536-6541`).
     wrap_geoms: Vec<String>,
+    /// Whether a tuple throws whichever body is tried
+    /// ([`super::tuple::a_tuple_throws_for_any_body`]), which keeps every
+    /// named body.
+    tuple_throws: bool,
 }
 
 impl FuseReferences {
@@ -83,14 +90,17 @@ impl FuseReferences {
             site_names.extend(body.sites.iter().map(|site| site.name.as_str()));
             stack.extend(&body.children);
         }
+        // A tuple's body and `xbody` elements, each by its name as MuJoCo's
+        // compiler holds it ([`super::tuple::tuple_names`]).
+        let mut xbodies = Vec::new();
         for tuple in &mjcf.tuples {
-            bodies.extend(
-                tuple
-                    .elements
-                    .iter()
-                    .filter(|element| element.objtype == "body")
-                    .map(|element| element.objname.clone()),
-            );
+            for (element, name) in tuple.elements.iter().zip(super::tuple::tuple_names(tuple)) {
+                match element.objtype.as_str() {
+                    "body" => bodies.push(name.to_owned()),
+                    "xbody" => xbodies.push(name.to_owned()),
+                    _ => {}
+                }
+            }
         }
         let mut force_torque_sites = Vec::new();
         for sensor in &mjcf.sensors {
@@ -115,8 +125,10 @@ impl FuseReferences {
             .collect();
         Self {
             bodies,
+            xbodies,
             force_torque_sites,
             wrap_geoms,
+            tuple_throws: super::tuple::a_tuple_throws_for_any_body(mjcf),
         }
     }
 }
@@ -255,10 +267,15 @@ impl ModelBuilder {
                         GeomType::Sphere | GeomType::Cylinder
                     )
                 };
-                let throws = references
-                    .bodies
-                    .iter()
-                    .any(|r| body_ids.get(r).is_none_or(|&id| id > len - 1))
+                let throws = references.tuple_throws
+                    || references
+                        .xbodies
+                        .iter()
+                        .any(|r| r != name && !body_ids.contains_key(r))
+                    || references
+                        .bodies
+                        .iter()
+                        .any(|r| body_ids.get(r).is_none_or(|&id| id > len - 1))
                     || references
                         .force_torque_sites
                         .iter()

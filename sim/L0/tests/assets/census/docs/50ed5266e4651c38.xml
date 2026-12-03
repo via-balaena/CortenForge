@@ -1,0 +1,1 @@
+<mujoco><extension><plugin plugin="mujoco.elasticity.cable"><instance name="p"/></plugin></extension><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="plugin" objname="p"/></tuple></custom></mujoco>

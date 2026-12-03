@@ -1,0 +1,1 @@
+<mujoco><compiler discardvisual="true"/><asset><texture name="x" type="2d" builtin="checker" width="8" height="8"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="g" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="texture" objname="x"/></tuple></custom></mujoco>

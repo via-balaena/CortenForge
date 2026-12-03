@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame name="fr"><geom name="fg" size="0.1"/></frame></worldbody><custom><tuple name="t"><element objtype="geom" objname="fg"/></tuple></custom></mujoco>

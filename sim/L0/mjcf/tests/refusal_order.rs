@@ -2698,6 +2698,137 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "unknown body 'nope' in skin",
         "unknown body 'nope' in skin (skin #0)",
     ),
+    // A numeric's size beside a height field's fault: MuJoCo's reader meets
+    // the numeric before it compiles the height fields, and this crate reads
+    // it since RL-12a3c (measured 2026-11-27, RL-11b's review round 1, RA).
+    (
+        "a height field with no data beside numeric size",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
+        "attribute 'data' has too much data",
+        "expected at most 1 values, found 2 in attribute 'data' on <numeric> (line 1: custom > numeric 'n')",
+    ),
+    (
+        "a height field's top of 0 beside numeric size",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
+        "attribute 'data' has too much data",
+        "expected at most 1 values, found 2 in attribute 'data' on <numeric> (line 1: custom > numeric 'n')",
+    ),
+    // A tuple's fault beside another: MuJoCo compiles the bodies' geoms, the
+    // height fields, the equalities and the sensors before the tuples, and
+    // the sites' materials (`IndexAssets`), the moving bodies' mass and the
+    // keyframes after them (`user_model.cc:4933-5028`), as this crate checks
+    // the tuples since RL-12a3c (measured 2026-12-02; the height field's,
+    // the sensor's joint and the equality's, review round 1 RA-4).
+    (
+        "a tuple's object beside a sensor's joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="nope"/></sensor><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized name 'nope' of sensorized object",
+        "unknown joint 'nope' (sensor #0)",
+    ),
+    (
+        "a tuple's object beside a geom's material",
+        r#"<mujoco><worldbody><body name="b"><geom size=".1" material="nope"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "material 'nope' not found in geom 0",
+        "unknown material 'nope' (geom #0 in body 'b')",
+    ),
+    (
+        "a tuple's object beside a site's material",
+        r#"<mujoco><worldbody><body name="b"><geom size=".1"/><site material="nope"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's object beside a moving body's mass",
+        r#"<mujoco><worldbody><body name="b"><joint/><geom size=".1" mass="0"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's object beside a keyframe's qpos",
+        r#"<mujoco><worldbody><body name="b"><joint/><geom size=".1"/></body></worldbody><keyframe><key qpos="1 2"/></keyframe><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's object beside a height field with no data",
+        r#"<mujoco><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "hfield not specified",
+        "hfield not specified (hfield 'h')",
+    ),
+    (
+        "a tuple's object beside a sensor's unlimited joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor><jointlimitfrc joint="j"/></sensor><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "joint must be limited in sensor",
+        "joint must be limited in sensor (sensor #0)",
+    ),
+    (
+        "a tuple's object beside a joint equality's ball joint",
+        r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint name="j" type="ball"/><geom size=".1"/></body></worldbody><equality><joint joint1="j"/></equality><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>"#,
+        "only HINGE and SLIDE joint allowed in constraint",
+        "invalid joint1 on <joint>: only HINGE and SLIDE joint allowed in constraint (equality #0)",
+    ),
+    // A tuple MuJoCo's `FuseStatic` cannot resolve keeps each named body
+    // from fusion (`user_model.cc:4239-4258`), so the tuple's fault is named
+    // where the named body's fusion would fault (review round 1 RB-1, its
+    // documents; an `xbody` missing, or naming a body fused before, fix-diff
+    // FA-1, FW-2; measured 2026-12-02).
+    (
+        "a tuple's geom not found beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's joint not found beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="joint" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's keyframe not found beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="key" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's dof beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="dof" objname="h"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'h' in tuple 0",
+        "unrecognized object 'h' in tuple 0 (tuple 't')",
+    ),
+    (
+        "an empty tuple beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"/></custom></mujoco>"#,
+        "tuple 't' (id = 0) is empty",
+        "tuple 't' (id = 0) is empty (tuple 't')",
+    ),
+    (
+        "a tuple's names off their elements beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="gq gq"/></tuple></custom></mujoco>"#,
+        "tuple 't' (id = 0) has object arrays with different sizes",
+        "tuple 't' (id = 0) has object arrays with different sizes (tuple 't')",
+    ),
+    (
+        "a tuple's missing xbody beside a fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="p" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s" pos="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body><body name="q" pos="2 0 1"><freejoint/><geom name="gq" size="0.1"/></body></worldbody><custom><tuple name="t"><element objtype="xbody" objname="nope"/></tuple></custom></mujoco>"#,
+        "unrecognized object 'nope' in tuple 0",
+        "unrecognized object 'nope' in tuple 0 (tuple 't')",
+    ),
+    (
+        "a tuple's xbody fused before beside a later fused body's inertia",
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="s0"><geom size=".1"/></body><body name="p" pos="0 0 1"><joint type="hinge"/><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/><body name="s"><inertial pos="0 0 0" mass="1" diaginertia="0 0 0"/></body></body></worldbody><custom><tuple name="t"><element objtype="xbody" objname="s0"/></tuple></custom></mujoco>"#,
+        "unrecognized object 's0' in tuple 0",
+        "unrecognized object 's0' in tuple 0 (tuple 't')",
+    ),
+    // A written skin repeating a cable's beside a written text repeating the
+    // cable's: MuJoCo checks the skins before the texts (`mjtObj` order;
+    // review round 1 RB-2).
+    (
+        "a cable's skin and text both repeated",
+        r#"<mujoco><asset><skin name="cSkin" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="world" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></asset><worldbody><composite type="cable" prefix="c" count="4 1 1" curve="s" size="1"><geom type="box" size=".01 .01 .01"/></composite></worldbody><custom><text name="composite_c" data="x"/></custom></mujoco>"#,
+        "repeated name 'cSkin' in skin",
+        "repeated name 'cSkin' in skin",
+    ),
 ];
 
 #[test]
@@ -4133,8 +4264,7 @@ fn a_fault_beside_an_equalitys_refusal_is_named_as_ledgered() {
 /// faults with a flex's, where this crate and MuJoCo 3.5.0 name different
 /// ones (ledger L353): an actuator's or a tendon's reference or a tendon's
 /// range, which this crate's validation resolves before it builds the model
-/// and MuJoCo after the height fields; a numeric's size, which MuJoCo's
-/// reader meets before the height fields and this crate after; a flex's, which MuJoCo
+/// and MuJoCo after the height fields; a flex's, which MuJoCo
 /// compiles before the height fields and this crate builds after the
 /// elements MuJoCo compiles after them, so of three faults it names the
 /// height field's. `(what, document, MuJoCo's reason, this crate's error)`,
@@ -4152,12 +4282,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor site="nope"/></actuator></mujoco>"#,
         "hfield not specified",
         "unknown site 'nope' (actuator #0)",
-    ),
-    (
-        "a height field with no data beside numeric size",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
-        "attribute 'data' has too much data",
-        "hfield not specified (hfield 'h')",
     ),
     (
         "a height field with no data beside tendon joint",
@@ -4188,12 +4312,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor site="nope"/></actuator></mujoco>"#,
         "size parameter is not positive in hfield",
         "unknown site 'nope' (actuator #0)",
-    ),
-    (
-        "a height field's top of 0 beside numeric size",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
-        "attribute 'data' has too much data",
-        "size parameter is not positive in hfield (hfield 'h')",
     ),
     (
         "a height field's top of 0 beside tendon joint",

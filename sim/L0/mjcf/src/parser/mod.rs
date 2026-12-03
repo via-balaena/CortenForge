@@ -22,6 +22,8 @@ mod sensor;
 mod tendon;
 mod view;
 
+pub use attrs::is_c_space;
+
 #[cfg(test)]
 mod tests;
 
@@ -451,7 +453,7 @@ fn parse_section<R: BufRead>(
             let ext = parse_extension(reader, empty)?;
             model.extensions.push(ext);
         }
-        b"custom" => model.tuples.extend(parse_custom(reader, empty)?),
+        b"custom" => parse_custom(reader, empty, model)?,
         // The schema takes any number, with no children.
         b"statistic" => {
             parse_statistic_attrs(e, &mut model.statistic)?;

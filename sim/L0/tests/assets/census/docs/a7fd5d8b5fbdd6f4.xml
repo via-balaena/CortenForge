@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="nope"/></sensor><custom><tuple name="t"><element objtype="body" objname="nope"/></tuple></custom></mujoco>

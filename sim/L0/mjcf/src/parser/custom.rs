@@ -1,46 +1,70 @@
-//! `<custom>`: its tuples, each element's object type and name, read for
-//! the bodies `fusestatic` keeps and the geoms `discardvisual` keeps (MuJoCo
-//! 3.5.0 resolves a tuple's elements before it fuses a body and keeps a geom
-//! one names, `user_model.cc:4254`, `user_objects.cc:7918`), and no element
-//! is checked (registry `D-TUPLE-UNCHECKED`). Its numerics and texts are
-//! accepted with no effect (registry `D-CUSTOM-NUMERIC-TEXT`).
+//! `<custom>`: its numerics, texts and tuples, read as MuJoCo 3.5.0's reader
+//! reads them (`mjXReader::Custom`, `xml_native_reader.cc:3024-3149`), each
+//! refused where that reader refuses it. Nothing of them reaches the model
+//! (registry `D-CUSTOM-NUMERIC-TEXT`); a tuple's elements are looked up as
+//! MuJoCo's compiler looks them up (`builder::tuple`).
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::io::BufRead;
 
-use crate::error::{MjcfError, Result};
-use crate::types::{MjcfTuple, MjcfTupleElement};
+use crate::error::{ElementKind, MjcfError, Result};
+use crate::types::{MjcfModel, MjcfNumeric, MjcfText, MjcfTuple, MjcfTupleElement};
 
 use super::attrs::{Attrs, skip_element, unread_child};
 
-/// The tuples of a `<custom>` section (`empty`: it closed itself, so it has
-/// none).
+/// The object types MuJoCo's `mju_str2Type` knows, each by its exact
+/// keyword (`engine_util_misc.c:1430-1532`): a tuple's element names one.
+const OBJECT_TYPES: [&str; 25] = [
+    "body", "xbody", "joint", "dof", "geom", "site", "camera", "light", "flex", "mesh", "skin",
+    "hfield", "texture", "material", "pair", "exclude", "equality", "tendon", "actuator", "sensor",
+    "numeric", "text", "tuple", "key", "plugin",
+];
+
+/// A `<custom>` section's numerics, texts and tuples, in document order,
+/// appended to `model`'s (`empty`: it closed itself, so it has none). A name
+/// one of its kind's earlier names repeats is refused as the element is read,
+/// before its other attributes, as MuJoCo's `mjs_setName` refuses it (an
+/// empty name may repeat).
 pub(super) fn parse_custom<R: BufRead>(
     reader: &mut Reader<R>,
     empty: bool,
-) -> Result<Vec<MjcfTuple>> {
-    let mut tuples = Vec::new();
+    model: &mut MjcfModel,
+) -> Result<()> {
     if empty {
-        return Ok(tuples);
+        return Ok(());
     }
     let mut buf = Vec::new();
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let child_empty = matches!(event, Event::Empty(_));
-                if e.name().as_ref() == b"tuple" {
-                    tuples.push(parse_tuple(reader, e, child_empty)?);
-                } else if matches!(e.name().as_ref(), b"numeric" | b"text") {
-                    // User data, which sim-core does not keep and no API
-                    // reads: accepted with no effect (registry
-                    // D-CUSTOM-NUMERIC-TEXT).
-                    skip_element(reader, e.name().as_ref(), child_empty)?;
-                } else {
-                    if let Some(error) = unread_child("mujoco/custom", e.name().as_ref()) {
-                        return Err(error);
+                match e.name().as_ref() {
+                    b"numeric" => {
+                        let numeric =
+                            read_numeric(e, |name| model.numerics.iter().any(|n| n.name == name))?;
+                        model.numerics.push(numeric);
+                        skip_element(reader, b"numeric", child_empty)?;
                     }
-                    skip_element(reader, e.name().as_ref(), child_empty)?;
+                    b"text" => {
+                        let text = read_text(e, |name| model.texts.iter().any(|t| t.name == name))?;
+                        model.texts.push(text);
+                        skip_element(reader, b"text", child_empty)?;
+                    }
+                    b"tuple" => {
+                        let name = Attrs::read(e, "mujoco/custom/tuple", |a| {
+                            read_name(a, ElementKind::Tuple, |name| {
+                                model.tuples.iter().any(|t| t.name == name)
+                            })
+                        })?;
+                        model.tuples.push(parse_tuple(reader, name, child_empty)?);
+                    }
+                    other => {
+                        if let Some(error) = unread_child("mujoco/custom", other) {
+                            return Err(error);
+                        }
+                        skip_element(reader, other, child_empty)?;
+                    }
                 }
             }
             Ok(Event::End(ref e)) if e.name().as_ref() == b"custom" => break,
@@ -50,21 +74,87 @@ pub(super) fn parse_custom<R: BufRead>(
         }
         buf.clear();
     }
-    Ok(tuples)
+    Ok(())
 }
 
-/// A `<tuple>`, its `name` and each `<element>`'s `objtype` and `objname`,
-/// each required, as MuJoCo's reader requires them
-/// (`xml_native_reader.cc:3092-3142`).
-fn parse_tuple<R: BufRead>(
-    reader: &mut Reader<R>,
-    e: &BytesStart,
-    empty: bool,
-) -> Result<MjcfTuple> {
-    let name = Attrs::read(e, "mujoco/custom/tuple", |a| {
-        a.string("name")
-            .ok_or_else(|| MjcfError::missing_attribute("tuple", "name"))
-    })?;
+/// An element's `name`, which MuJoCo requires, refused where one of its
+/// kind's earlier names (`taken`) repeats it, an empty name excepted: read
+/// first, so that a repeat is refused before the element's other attributes
+/// are read.
+fn read_name(a: &Attrs, kind: ElementKind, taken: impl Fn(&str) -> bool) -> Result<String> {
+    let name = a
+        .string("name")
+        .ok_or_else(|| MjcfError::missing_attribute(kind.to_string(), "name"))?;
+    if !name.is_empty() && taken(&name) {
+        return Err(MjcfError::duplicate_name(kind, name));
+    }
+    Ok(name)
+}
+
+/// A `<numeric>`, as MuJoCo's reader reads it
+/// (`xml_native_reader.cc:3036-3067`): its name ([`read_name`]); its `size`,
+/// one `int`, 501 ("not given") where unwritten; its `data`, every number read
+/// first, then refused where there are more than a size of 0 or above (a
+/// negative size, compared as unsigned, bounds none); a size not given takes
+/// the data's count; then the size refused outside 1 to 500. Its data is the
+/// numbers written, zeros to its size.
+fn read_numeric(e: &BytesStart, taken: impl Fn(&str) -> bool) -> Result<MjcfNumeric> {
+    Attrs::read(e, "mujoco/custom/numeric", |a| {
+        let name = read_name(a, ElementKind::Numeric, taken)?;
+        let mut size = a.int("size")?.unwrap_or(501);
+        let data = a.vector("data")?.unwrap_or_default();
+        if let Ok(bound) = usize::try_from(size)
+            && data.len() > bound
+        {
+            return Err(a.wrong_count("data", crate::error::ValueCount::AtMost(bound), data.len()));
+        }
+        if size == 501 {
+            size = i32::try_from(data.len()).unwrap_or(i32::MAX);
+        }
+        let len = match usize::try_from(size) {
+            Ok(len) if (1..=500).contains(&len) => len,
+            _ => return Err(custom_size()),
+        };
+        let mut values = data;
+        values.resize(len, 0.0);
+        Ok(MjcfNumeric { name, data: values })
+    })
+}
+
+/// MuJoCo's words for a numeric's size outside 1 to 500.
+fn custom_size() -> MjcfError {
+    MjcfError::invalid_value(
+        "numeric",
+        "size",
+        "custom field size must be between 1 and 500",
+    )
+}
+
+/// A `<text>`, as MuJoCo's reader reads it (`xml_native_reader.cc:3070-3089`):
+/// its name ([`read_name`]), then its `data`, required and refused empty
+/// (spaces alone are taken).
+fn read_text(e: &BytesStart, taken: impl Fn(&str) -> bool) -> Result<MjcfText> {
+    Attrs::read(e, "mujoco/custom/text", |a| {
+        let name = read_name(a, ElementKind::Text, taken)?;
+        let data = a
+            .string("data")
+            .ok_or_else(|| MjcfError::missing_attribute("text", "data"))?;
+        if data.is_empty() {
+            return Err(MjcfError::invalid_value(
+                "text",
+                "data",
+                "text field cannot be empty",
+            ));
+        }
+        Ok(MjcfText { name, data })
+    })
+}
+
+/// A `<tuple>` named `name`, each `<element>` read as MuJoCo's reader reads
+/// it (`xml_native_reader.cc:3092-3142`): its `objtype`, required and one of
+/// [`OBJECT_TYPES`] ("unknown object type"); its `objname`, required; its
+/// `prm`, one number.
+fn parse_tuple<R: BufRead>(reader: &mut Reader<R>, name: String, empty: bool) -> Result<MjcfTuple> {
     let mut tuple = MjcfTuple {
         name,
         elements: Vec::new(),
@@ -79,15 +169,22 @@ fn parse_tuple<R: BufRead>(
                 let child_empty = matches!(event, Event::Empty(_));
                 if e.name().as_ref() == b"element" {
                     let (objtype, objname) = Attrs::read(e, "mujoco/custom/tuple/element", |a| {
-                        // Its `prm`, which sim-core keeps nowhere, has no effect
-                        // (D-TUPLE-UNCHECKED).
-                        a.pass_over(&["prm"]);
                         let objtype = a
                             .string("objtype")
                             .ok_or_else(|| MjcfError::missing_attribute("element", "objtype"))?;
+                        if !OBJECT_TYPES.contains(&objtype.as_str()) {
+                            return Err(MjcfError::invalid_value(
+                                "element",
+                                "objtype",
+                                "unknown object type",
+                            ));
+                        }
                         let objname = a
                             .string("objname")
                             .ok_or_else(|| MjcfError::missing_attribute("element", "objname"))?;
+                        // Its value, which sim-core keeps nowhere, has no
+                        // effect (D-CUSTOM-NUMERIC-TEXT).
+                        a.real("prm")?;
                         Ok((objtype, objname))
                     })?;
                     tuple.elements.push(MjcfTupleElement { objtype, objname });

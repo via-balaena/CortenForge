@@ -1,0 +1,1 @@
+<mujoco><worldbody><composite type="cable" prefix="c" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/></composite></worldbody><custom><tuple name="t"><element objtype="text" objname="composite_c"/><element objtype="body" objname="cB_first"/></tuple></custom></mujoco>

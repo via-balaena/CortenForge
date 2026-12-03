@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="fb" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="fb&#11;fb"/></tuple></custom></mujoco>

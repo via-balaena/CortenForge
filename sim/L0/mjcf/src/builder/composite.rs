@@ -19,41 +19,55 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     CompositeType, MjcfBody, MjcfCompiler, MjcfComposite, MjcfContactExclude, MjcfGeom,
-    MjcfGeomType, MjcfJoint, MjcfJointType, MjcfSite, MjcfSkin, MjcfSkinBone, Prefix,
+    MjcfGeomType, MjcfJoint, MjcfJointType, MjcfSite, MjcfSkin, MjcfSkinBone, MjcfText, Prefix,
 };
+
+/// What the composites and flexcomps make beside their bodies, in the
+/// walk's order.
+#[derive(Debug)]
+pub struct Composites {
+    /// The composites' contact exclude pairs.
+    pub excludes: Vec<MjcfContactExclude>,
+    /// The flexcomps, each for `flexcomp::place_flexcomps`.
+    pub flexcomps: Vec<MadeFlexcomp>,
+    /// The skin each cable of boxes makes ([`MjcfSkin::from_cable`]).
+    pub skins: Vec<MjcfSkin>,
+    /// The text each cable makes, `composite_<prefix>`
+    /// (`mjCComposite::MakeCable`, `user_composite.cc:257-259`; ledger L503).
+    pub texts: Vec<MjcfText>,
+}
 
 /// Expand all composite elements in the body tree, and make each flexcomp
 /// (`flexcomp::make_flexcomp`), in document order, as MuJoCo's reader makes
 /// both where it meets them; a flexcomp stays in its place, for
-/// `flexcomp::place_flexcomps` once the frames are composed. Returns the
-/// composites' contact exclude pairs and the made flexcomps, or the first
-/// error either makes. A mesh flexcomp's file is read from `base_path`, the
-/// model's directory, where its path is relative.
+/// `flexcomp::place_flexcomps` once the frames are composed. Returns what
+/// they make beside their bodies ([`Composites`]), or the first error either
+/// makes. A mesh flexcomp's file is read from `base_path`, the model's
+/// directory, where its path is relative.
 pub fn expand_composites(
     body: &mut MjcfBody,
     resolver: &DefaultResolver,
     compiler: &MjcfCompiler,
     base_path: Option<&Path>,
-) -> Result<(Vec<MjcfContactExclude>, Vec<MadeFlexcomp>, Vec<MjcfSkin>)> {
+) -> Result<Composites> {
     let mut made = Made {
-        excludes: Vec::new(),
-        flexcomps: Vec::new(),
-        skins: Vec::new(),
+        composites: Composites {
+            excludes: Vec::new(),
+            flexcomps: Vec::new(),
+            skins: Vec::new(),
+            texts: Vec::new(),
+        },
         resolver,
         compiler,
         base_path,
     };
     expand_composites_recursive(body, &mut made)?;
-    Ok((made.excludes, made.flexcomps, made.skins))
+    Ok(made.composites)
 }
 
 /// What the walk makes, and what it makes flexcomps with.
 struct Made<'a> {
-    excludes: Vec<MjcfContactExclude>,
-    flexcomps: Vec<MadeFlexcomp>,
-    /// The skin each cable of boxes makes, in the walk's order
-    /// ([`MjcfSkin::from_cable`]).
-    skins: Vec<MjcfSkin>,
+    composites: Composites,
     resolver: &'a DefaultResolver,
     compiler: &'a MjcfCompiler,
     base_path: Option<&'a Path>,
@@ -120,7 +134,7 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                     made.compiler,
                     made.base_path,
                 )?;
-                made.flexcomps.push(one);
+                made.composites.flexcomps.push(one);
                 placed.push(Element::Flexcomp(flexcomp));
             }
             Element::Composite(composite) => {
@@ -130,7 +144,7 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                 for made in bodies {
                     placed.push(Element::Body(made));
                 }
-                made.excludes.extend(excl);
+                made.composites.excludes.extend(excl);
                 // MuJoCo makes a skin for a cable of boxes, whether or not it
                 // writes a `<skin>` (`mjCComposite::MakeCable`,
                 // `user_composite.cc:299-309`; measured: nskin 1).
@@ -139,7 +153,7 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                     .as_ref()
                     .is_some_and(|g| g.geom_type == MjcfGeomType::Box)
                 {
-                    made.skins.push(MjcfSkin {
+                    made.composites.skins.push(MjcfSkin {
                         name: format!("{}Skin", composite.prefix),
                         material: composite.skin_material.clone(),
                         bones: cable_bones(&composite),
@@ -147,6 +161,14 @@ fn make_in_place(contents: Contents, holder: &str, made: &mut Made<'_>) -> Resul
                         ..MjcfSkin::default()
                     });
                 }
+                // And a text for every cable, every composite made being one
+                // (`mjCComposite::MakeCable`, `user_composite.cc:257-259`),
+                // its name checked among the texts when the model compiles
+                // (`names::check_names`; ledger L503).
+                made.composites.texts.push(MjcfText {
+                    name: format!("composite_{}", composite.prefix),
+                    data: format!("rope_{}", composite.prefix),
+                });
             }
             other => placed.push(other),
         }

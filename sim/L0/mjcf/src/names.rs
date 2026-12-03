@@ -27,8 +27,9 @@
 //! (ledger L353).
 //!
 //! A body's cameras and lights are checked after its sites (ledger L376).
-//! A material's, a texture's and a `<custom>` element's names are not
-//! checked (ledger L376; a tuple's: `D-TUPLE-UNCHECKED`). A mesh's and a
+//! A `<custom>` element's name is checked as it is read (`parser::custom`),
+//! as MuJoCo's reader checks it; a cable's text, among the texts, after the
+//! tree (ledger L503). A mesh's and a
 //! height field's written names are checked before any other, before the
 //! classes are applied (`builder::mesh::check_written_names`), then the
 //! names they take from their files (`builder::mesh::name_assets`), which
@@ -65,9 +66,11 @@ impl Seen {
 /// tendons, actuators, sensors and keyframes; then the world's tree, each
 /// body, then its joints, geoms, sites, cameras and lights, then its child
 /// bodies (MuJoCo reads a body's elements in document order); then the
-/// `frames` ([`frame_names`]); then the skins the cables make and the
-/// extension's plugin instances, which MuJoCo checks only when it compiles,
-/// in its object order (`mjtObj`, `mjmodel.h:278`, `:292`).
+/// `frames` ([`frame_names`]); then, in MuJoCo's object order (`mjtObj`,
+/// `mjmodel.h:278`, `:292`), the skins the cables make, the texts (a cable's
+/// after the written ones, which `parser::custom` checked as it read them)
+/// and the extension's plugin instances: MuJoCo refuses a repeat of a cable's
+/// skin or text, or of a plugin instance, only as it compiles (`ProcessLists`).
 ///
 /// Within a section and within a body this crate keeps each kind apart, so
 /// of two repeats there, the one it names can be another than MuJoCo's
@@ -135,6 +138,17 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
     // checks, a frame's among them (fix-diff reviews FA-3, FX-3).
     for skin in model.skins.iter().filter(|s| s.from_cable) {
         seen.add(ElementKind::Skin, &skin.name, Location::unknown)?;
+    }
+    // The texts, the written ones (each checked as it was read,
+    // `parser::custom`) and then the one each cable makes: MuJoCo names it as
+    // it makes the cable and drops what that check finds (`mjs_setName`'s
+    // result, `user_composite.cc:258`; `Compile` clears the error,
+    // `user_model.cc:4527`), so a repeat is refused as it compiles, among the
+    // texts, after the skins and before the plugins (ledger L503). Of two
+    // repeats there, this crate names the first it meets, and MuJoCo the
+    // first of its names sorted (`CheckRepeat`, `:4468`; ledger L353).
+    for text in &model.texts {
+        seen.add(ElementKind::Text, &text.name, Location::unknown)?;
     }
     for plugin in model.extensions.iter().flat_map(|e| &e.plugins) {
         for instance in &plugin.instances {

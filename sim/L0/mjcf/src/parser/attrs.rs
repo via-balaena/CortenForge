@@ -34,7 +34,7 @@ use crate::error::{MjcfError, Result, ValueCount};
 use crate::types::{Prefix, TfAuto};
 
 /// C's `isspace` in the "C" locale: Rust's ASCII whitespace and the vertical tab.
-pub(super) fn is_c_space(c: char) -> bool {
+pub fn is_c_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
 

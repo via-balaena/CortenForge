@@ -417,6 +417,12 @@ pub enum ElementKind {
     Actuator,
     /// A `<sensor>`.
     Sensor,
+    /// A `<custom><numeric>`.
+    Numeric,
+    /// A `<custom><text>`.
+    Text,
+    /// A `<custom><tuple>`.
+    Tuple,
     /// `<key>`.
     Keyframe,
     /// A `<default>` class.
@@ -447,6 +453,9 @@ impl fmt::Display for ElementKind {
             Self::Tendon => "tendon",
             Self::Actuator => "actuator",
             Self::Sensor => "sensor",
+            Self::Numeric => "numeric",
+            Self::Text => "text",
+            Self::Tuple => "tuple",
             Self::Keyframe => "key",
             Self::DefaultClass => "default",
             Self::Plugin => "plugin",
