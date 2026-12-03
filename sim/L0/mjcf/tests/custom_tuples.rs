@@ -200,14 +200,19 @@ fn a_tuples_xbody_element_keeps_no_body() {
 
 /// A tuple's names, joined and split again at white space, are what fusion
 /// and `discardvisual` keep: the static body named `s` and a tab is kept
-/// (nbody 3), and so is the visual geom named `v` and a tab (ngeom 2), as
-/// MuJoCo 3.5.0 keeps both (measured 2026-12-02).
+/// (nbody 3), and so is the visual geom named `v` and a tab (ngeom 2); a
+/// moving body named `f` and a tab is found, so the static body beside it
+/// fuses (nbody 2), as MuJoCo 3.5.0 does each (measured 2026-12-02).
 #[test]
 fn a_tuples_split_names_keep_their_body_and_geom() {
     let fused = load_model(
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="s" pos="0 0 .5"><geom size=".1"/></body><body name="f" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="s&#9;"/></tuple></custom></mujoco>"#,
     );
     assert_eq!(fused.map(|m| m.nbody).ok(), Some(3), "s kept");
+    let found = load_model(
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="s" pos="0 0 .5"><geom size=".1"/></body><body name="f" pos="0 0 2"><freejoint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="body" objname="f&#9;"/></tuple></custom></mujoco>"#,
+    );
+    assert_eq!(found.map(|m| m.nbody).ok(), Some(2), "s fused");
     let discarded = load_model(
         r#"<mujoco><compiler discardvisual="true"/><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size=".1"/><geom name="v" size=".1" contype="0" conaffinity="0"/></body></worldbody><custom><tuple name="t"><element objtype="geom" objname="v&#9;"/></tuple></custom></mujoco>"#,
     );
