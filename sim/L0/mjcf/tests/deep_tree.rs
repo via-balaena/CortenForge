@@ -49,24 +49,30 @@ fn the_deepest_document_mujoco_loads_loads_from_a_small_thread() {
     assert_eq!(model.unwrap(), 497);
 }
 
-fn depth_limit(xml: &str) -> Option<usize> {
-    match load_model(xml) {
-        Ok(_) => None,
-        Err(MjcfError::TooDeep { limit, .. }) => Some(limit),
-        Err(other) => panic!("{other}"),
-    }
+/// MuJoCo 3.5.0's words for a document nested past its XML reader's limit
+/// (measured).
+const TOO_DEEP: &str = "XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED ErrorID=18 (0x12) Line number=1: Element nesting is too deep.";
+
+fn refusal(xml: &str) -> Option<String> {
+    load_model(xml).err().map(|e| e.to_string())
 }
 
 #[test]
 fn a_document_nests_as_deep_as_mujocos_reader_takes() {
     // Not self-closing: the innermost body at depth 498 loads, at 499 is
-    // refused.
-    assert_eq!(depth_limit(&nested_bodies(496, false, false)), None);
-    assert_eq!(depth_limit(&nested_bodies(497, false, false)), Some(498));
+    // refused (measured, each of the four).
+    assert_eq!(refusal(&nested_bodies(496, false, false)), None);
+    assert_eq!(
+        refusal(&nested_bodies(497, false, false)).as_deref(),
+        Some(TOO_DEEP)
+    );
     // Self-closing at depth 499 loads; one at 500 sits in a body at 499 that
     // is not self-closing, refused first.
-    assert_eq!(depth_limit(&nested_bodies(497, false, true)), None);
-    assert_eq!(depth_limit(&nested_bodies(498, false, true)), Some(498));
+    assert_eq!(refusal(&nested_bodies(497, false, true)), None);
+    assert_eq!(
+        refusal(&nested_bodies(498, false, true)).as_deref(),
+        Some(TOO_DEEP)
+    );
 }
 
 #[test]

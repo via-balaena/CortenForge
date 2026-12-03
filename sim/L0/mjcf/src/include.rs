@@ -28,8 +28,10 @@ pub fn expand_includes(xml: &str, base_dir: &Path) -> Result<String> {
     expand_includes_inner(xml, base_dir, &mut seen, true)
 }
 
-/// `xml`'s includes expanded; a syntax error in `xml` is located in it when it
-/// is the `main` document, and carries no location in an included file.
+/// `xml`'s includes expanded (`xml` as MuJoCo's XML reader gives it,
+/// [`crate::xml::XmlRead::text`]); an error quick-xml raises in it, a fault of
+/// this crate's reading, is located in it when it is the `main` document, and
+/// carries no location in an included file.
 fn expand_includes_inner(
     xml: &str,
     base_dir: &Path,
@@ -64,8 +66,7 @@ fn expand_includes_inner(
                 }
 
                 // Read the included file
-                let content =
-                    std::fs::read_to_string(&resolved).map_err(|e| MjcfError::io(&resolved, e))?;
+                let content = read_included(&resolved)?;
 
                 // Extract root children and splice them in
                 let children_xml = extract_root_children(&content, &resolved)?;
@@ -95,8 +96,7 @@ fn expand_includes_inner(
                     )));
                 }
 
-                let content =
-                    std::fs::read_to_string(&resolved).map_err(|e| MjcfError::io(&resolved, e))?;
+                let content = read_included(&resolved)?;
 
                 let children_xml = extract_root_children(&content, &resolved)?;
                 let expanded = expand_includes_inner(&children_xml, base_dir, seen, false)?;
@@ -136,6 +136,14 @@ fn expand_includes_inner(
 }
 
 /// Extract the `file` attribute from an `<include>` element.
+/// An included file's text, read as MuJoCo 3.5.0's XML reader reads it
+/// ([`crate::xml::read`]): its refusal in MuJoCo's words.
+fn read_included(path: &Path) -> Result<String> {
+    let content = std::fs::read_to_string(path).map_err(|e| MjcfError::io(path, e))?;
+    let read = crate::xml::read(&content).map_err(|e| MjcfError::include(e.to_string()))?;
+    Ok(read.text().to_owned())
+}
+
 fn extract_file_attr(e: &BytesStart) -> Result<String> {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == b"file" {

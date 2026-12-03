@@ -24,12 +24,35 @@ pub enum MjcfError {
         source: std::io::Error,
     },
 
-    /// The input is not well-formed XML, ends inside an element, or has no
-    /// `<mujoco>` root.
+    /// A document MuJoCo 3.5.0's XML reader (tinyxml2) refuses, in MuJoCo's
+    /// words: tinyxml2's error, the line it names, and its detail
+    /// ([`crate::xml`]).
+    #[error("{error}")]
+    #[non_exhaustive]
+    XmlParse {
+        /// tinyxml2's error.
+        error: crate::xml::XmlError,
+    },
+
+    /// A document MuJoCo 3.5.0's loader does not read as MJCF, in its words
+    /// (`xml.cc`): no root element ("XML root element not found"), a root
+    /// that is not `<mujoco>` ("Unrecognized XML model type: 'foo'"), or an
+    /// empty file ("ParseXML: empty file '…'").
+    #[error("{message}{at}")]
+    #[non_exhaustive]
+    Document {
+        /// MuJoCo's words.
+        message: String,
+        /// Where it was found.
+        at: Location,
+    },
+
+    /// quick-xml could not read what MuJoCo 3.5.0's XML reader accepted
+    /// ([`crate::xml::XmlRead::text`]): a fault of this crate's reading.
     #[error("XML syntax error: {message}{at}")]
     #[non_exhaustive]
     Xml {
-        /// What the XML reader reported.
+        /// What quick-xml reported.
         message: String,
         /// Where it was found.
         at: Location,
@@ -45,10 +68,12 @@ pub enum MjcfError {
         at: Location,
     },
 
-    /// Nested deeper than the loader takes. A document's elements: MuJoCo's
-    /// XML reader's limit, with the root at depth 1 an element that is not
-    /// self-closing at 498 (a self-closing one loads at 499). A tree of bodies
-    /// and frames built in code, by a composite or decoded from a `.mjb`: 4096.
+    /// Nested deeper than the loader takes. A document spliced from its
+    /// `<include>`s: MuJoCo's XML reader's limit for one file, with the root at
+    /// depth 1 an element that is not self-closing at 498 (registry
+    /// D-INCLUDE-DEPTH; a document itself MuJoCo's reader refuses,
+    /// [`MjcfError::XmlParse`]). A tree of bodies and frames built in code, by
+    /// a composite or decoded from a `.mjb`: 4096.
     #[error("nested deeper than {limit}{at}")]
     #[non_exhaustive]
     TooDeep {
@@ -494,9 +519,10 @@ impl fmt::Display for ValueCount {
 ///
 /// Display-only. A line counts lines of the text that was parsed: for
 /// [`crate::load_model_from_file`] that is the text after `<include>`s are
-/// expanded, not the included file, whose own syntax errors carry no line. A
-/// syntax error names its own line and the elements open there; any other
-/// parse error, the element the reader last began, which is the one at fault
+/// expanded, not the included file. A document MuJoCo's XML reader refuses
+/// ([`MjcfError::XmlParse`]) carries tinyxml2's line in MuJoCo's words, an
+/// included file's too, and no location; any other parse error names the
+/// element the reader last began, which is the one at fault
 /// unless the error was raised after the reader went past it. An element is
 /// named by its name, or, without one, by its index among its kind from 0
 /// where the pass knows it (`actuator #1`), else by its kind alone. A body's
@@ -648,6 +674,14 @@ impl MjcfError {
         Self::Io {
             path: path.into(),
             source,
+        }
+    }
+
+    /// An [`MjcfError::Document`].
+    pub(crate) fn document(message: impl Into<String>) -> Self {
+        Self::Document {
+            message: message.into(),
+            at: Location::unknown(),
         }
     }
 
@@ -937,6 +971,7 @@ impl MjcfError {
     fn location_mut(&mut self) -> Option<&mut Location> {
         match self {
             Self::Xml { at, .. }
+            | Self::Document { at, .. }
             | Self::Include { at, .. }
             | Self::TooDeep { at, .. }
             | Self::MissingAttribute { at, .. }
@@ -959,7 +994,7 @@ impl MjcfError {
             | Self::LengthRange { at, .. }
             | Self::Asset { at, .. }
             | Self::Unsupported { at, .. } => Some(at),
-            Self::Io { .. } => None,
+            Self::Io { .. } | Self::XmlParse { .. } => None,
             #[cfg(feature = "mjb")]
             Self::MjbMagic { .. }
             | Self::MjbVersion { .. }
@@ -967,6 +1002,12 @@ impl MjcfError {
             | Self::MjbDecode { .. }
             | Self::MjbTooLarge { .. } => None,
         }
+    }
+}
+
+impl From<crate::xml::XmlError> for MjcfError {
+    fn from(error: crate::xml::XmlError) -> Self {
+        Self::XmlParse { error }
     }
 }
 

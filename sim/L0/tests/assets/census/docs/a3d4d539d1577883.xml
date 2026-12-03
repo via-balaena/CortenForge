@@ -1,0 +1,1 @@
+<mujoco><!-- <include file="nope.xml"/> --><worldbody><geom size=".1"/></worldbody></mujoco>

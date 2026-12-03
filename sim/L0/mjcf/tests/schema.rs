@@ -98,13 +98,15 @@ const CASES: &[(&str, &str, &str, Option<&str>)] = &[
         "an element left open at the end, beside a schema fault: the syntax first",
         r"<mujoco><worldbody><gemo/>",
         "XML parse error 15:",
-        Some("XML syntax error: unexpected EOF in worldbody"),
+        Some("XML parse error 15: Error=XML_ERROR_PARSING ErrorID=15 (0xf) Line number=1"),
     ),
     (
         "an element left open at the end, after a child written twice: the syntax first",
         r"<mujoco><option><flag/><flag/></option><worldbody>",
         "XML parse error 14:",
-        Some("XML syntax error: unexpected EOF in worldbody"),
+        Some(
+            "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=1: XMLElement name=worldbody",
+        ),
     ),
     (
         "a flexcomp's elasticity bending_model (the extension is a flex's)",
@@ -202,14 +204,23 @@ fn the_extensions_take_what_this_crate_reads() {
 }
 
 /// The end with an element open, and an end tag closing another element, are
-/// named at the open element's line, as MuJoCo 3.5.0 names them ("Line
+/// named at the open element's line, in MuJoCo 3.5.0's words ("Line
 /// number=3", the `<body>`, both measured).
 #[test]
 fn a_syntax_error_at_an_open_element_is_named_at_its_line() {
     let body = "<mujoco>\n  <worldbody>\n    <body>\n      <geom size=\"0.1\"/>\n";
-    for xml in [body.to_owned(), format!("{body}  </worldbody>\n</mujoco>")] {
+    for (xml, words) in [
+        (
+            body.to_owned(),
+            "XML parse error 15: Error=XML_ERROR_PARSING ErrorID=15 (0xf) Line number=3",
+        ),
+        (
+            format!("{body}  </worldbody>\n</mujoco>"),
+            "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) Line number=3: XMLElement name=body",
+        ),
+    ] {
         let err = load_model(&xml).expect_err("refused").to_string();
-        assert!(err.ends_with("(line 3: worldbody > body)"), "{err}");
+        assert_eq!(err, words);
     }
 }
 

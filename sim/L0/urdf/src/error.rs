@@ -8,18 +8,25 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum UrdfError {
-    /// XML parsing error.
+    /// A document MuJoCo 3.5.0's XML reader (tinyxml2) refuses, in MuJoCo's
+    /// words (sim-mjcf's [`sim_mjcf::xml`]): an element nested deeper than it
+    /// takes among them.
+    #[error("{0}")]
+    Xml(sim_mjcf::xml::XmlError),
+
+    /// A document MuJoCo 3.5.0's loader does not read as URDF, in its words
+    /// (`xml.cc`): no root element ("XML root element not found"), a root that
+    /// is neither `<robot>` nor `<mujoco>` ("Unrecognized XML model type:
+    /// 'foo'"), an empty file (`ParseXML: empty file '…'`); or an MJCF
+    /// document (root `<mujoco>`), which MuJoCo reads as MJCF and this crate
+    /// does not (registry D-URDF-MJCF-ROOT: sim-mjcf reads it).
+    #[error("{0}")]
+    Document(String),
+
+    /// quick-xml could not read what MuJoCo 3.5.0's XML reader accepted
+    /// ([`sim_mjcf::xml::XmlRead::text`]): a fault of this crate's reading.
     #[error("XML parse error: {0}")]
     XmlParse(String),
-
-    /// An element nested deeper than MuJoCo 3.5.0's XML reader (tinyxml2)
-    /// takes: with the root at depth 1, one that is not self-closing at 498
-    /// (a self-closing one loads at 499; measured, the same rule as sim-mjcf's).
-    #[error("XML parse error: an element nested deeper than {limit}")]
-    TooDeep {
-        /// The deepest nesting taken.
-        limit: usize,
-    },
 
     /// Missing required element.
     #[error("missing required element: {element} in {context}")]

@@ -187,6 +187,13 @@ pub fn load_urdf_model_from_file(path: impl AsRef<Path>) -> Result<sim_core::Mod
         path: path.to_path_buf(),
         source,
     })?;
+    if urdf.is_empty() {
+        // MuJoCo 3.5.0's words for a file of no bytes (`xml.cc:353`).
+        return Err(UrdfError::Document(format!(
+            "ParseXML: empty file '{}'",
+            path.display()
+        )));
+    }
     compile(&urdf_to_mjcf(&urdf)?, path.parent())
 }
 
@@ -629,17 +636,25 @@ mod tests {
             .join()
             .expect("the converter does not overflow a 2 MiB stack")
             .unwrap_err();
-        assert!(err.to_string().contains("nested deeper than 498"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED"),
+            "{err}"
+        );
     }
 
     /// The conversion nests one body per link, so the XML depth rule sim-mjcf
-    /// applies (MuJoCo's XML reader's) bounds a chain: 496 links load, 497 are
-    /// refused. MuJoCo 3.5.0 loads URDF chains of 497 and 600 links (registry
+    /// applies (MuJoCo's XML reader's, in its words) bounds a chain: 496 links
+    /// load, 497 are refused. MuJoCo 3.5.0 loads URDF chains of 497 and 600 links (registry
     /// row D-URDF-DEPTH).
     #[test]
     fn a_chain_of_more_than_496_links_is_refused_by_the_xml_depth_rule() {
         assert!(load_urdf_model(&chain(496)).is_ok());
         let err = load_urdf_model(&chain(497)).unwrap_err();
-        assert!(err.to_string().contains("nested deeper than 498"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED"),
+            "{err}"
+        );
     }
 }

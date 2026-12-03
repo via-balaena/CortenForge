@@ -41,11 +41,6 @@ use crate::types::{
 /// refuses the document.
 pub fn parse_urdf_str(xml: &str) -> Result<UrdfRobot> {
     let root = read_tree(xml)?;
-    // MuJoCo 3.5.0 takes a root named `robot` in any case for a URDF
-    // (`strcasecmp`, `xml.cc:293`; measured: `<ROBOT>`, `<rObOt>` load).
-    if !root.tag.eq_ignore_ascii_case("robot") {
-        return Err(UrdfError::missing_element("robot", "URDF document"));
-    }
     let mujoco = parse_mujoco(&root)?;
     let mut robot = UrdfRobot::new("");
     robot.name = root.attr("name").map(str::to_owned);
@@ -185,110 +180,40 @@ impl Element {
     }
 }
 
-/// MuJoCo 3.5.0's XML reader (tinyxml2) takes an element that is not
-/// self-closing at depth 498 at most, the root at depth 1 (measured on URDFs,
-/// as sim-mjcf's `XML_DEPTH_LIMIT` on MJCF). It bounds the tree, whose drop
-/// recurses.
-const XML_DEPTH_LIMIT: usize = 498;
-
-/// tinyxml2's whitespace (`XMLUtil::IsWhiteSpace`, `tinyxml2.h:567-569`):
-/// `isspace` in the C locale, so a vertical tab and a form feed too.
-fn is_tinyxml2_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
-}
-
-/// The text of `xml` MuJoCo 3.5.0's XML reader (tinyxml2) parses, as it
-/// parses a NUL-terminated copy (`XMLDocument::Parse`,
-/// `tinyxml2.cpp:2459-2463`) and skips leading whitespace and then a
-/// byte-order mark (`:2557-2558`): up to the first NUL, past the whitespace;
-/// the mark that leaves at the start, quick-xml drops (measured: a NUL after
-/// the root loads, one inside it or in an attribute is refused; whitespace, a
-/// mark and a declaration load).
-fn tinyxml2_text(xml: &str) -> &str {
-    let xml = xml.split('\0').next().unwrap_or_default();
-    xml.trim_start_matches(|c: char| u8::try_from(c).is_ok_and(is_tinyxml2_space))
-}
-
-/// What MuJoCo 3.5.0's XML reader (tinyxml2, as MuJoCo 3.5.0 builds it) has
-/// read at the document's level, outside the root, for the two rules it keeps
-/// there: a declaration (`<?…?>`) is allowed only before every other node
-/// (`XMLNode::ParseDeep`, `tinyxml2.cpp:1120-1146`), and text that no `<`
-/// ends is refused (`XMLText::ParseDeep`, `:1246-1253`).
-#[derive(Default)]
-struct DocumentLevel {
-    /// A node other than a declaration has been read.
-    other_node: bool,
-    /// The last node read is text.
-    text_last: bool,
-}
-
-impl DocumentLevel {
-    /// One event at the document's level. Whitespace makes no node
-    /// ([`is_tinyxml2_space`]; measured: a vertical tab and a form feed after
-    /// the root load); a reference is text, and a CDATA section a node that is
-    /// not (measured: `&amp;` after the root is refused, `<![CDATA[ c ]]>`
-    /// loads).
-    fn read(&mut self, event: &Event<'_>) -> Result<()> {
-        match event {
-            Event::Decl(_) | Event::PI(_) if self.other_node => return Err(misplaced_declaration()),
-            Event::Decl(_) | Event::PI(_) | Event::Eof => {}
-            Event::Text(text) if text.iter().all(|&byte| is_tinyxml2_space(byte)) => {}
-            Event::Text(_) | Event::GeneralRef(_) => {
-                self.other_node = true;
-                self.text_last = true;
-            }
-            _ => {
-                self.other_node = true;
-                self.text_last = false;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// A declaration where tinyxml2 refuses one (`XML_ERROR_PARSING_DECLARATION`).
-fn misplaced_declaration() -> UrdfError {
-    UrdfError::XmlParse(
-        "a declaration (`<?...?>`) is allowed only at the document's level, before every other node"
-            .into(),
-    )
-}
-
-/// The document's root element, read without recursing, from
-/// [`tinyxml2_text`]. Outside attribute text it keeps these of MuJoCo 3.5.0's
-/// XML reader's (tinyxml2's) rules: an element nested past
-/// [`XML_DEPTH_LIMIT`] is refused, and so are a declaration inside an element
-/// or after any other node and a document that ends in text
-/// ([`DocumentLevel`]; measured); an `&` that starts no reference is text, as
-/// tinyxml2 keeps it (measured: `a & b` and `x &amp y` in a link load).
-/// Elsewhere the reading is quick-xml's, which differs from tinyxml2's (ledger
-/// L463: a stray end tag after the root, a DOCTYPE's internal subset holding a
-/// `>`, a name starting with a digit, …).
+/// The document's root element, read as MuJoCo 3.5.0's XML reader reads it
+/// (sim-mjcf's [`sim_mjcf::xml::read`]: tinyxml2's rules, refused in MuJoCo's
+/// words) and then by quick-xml from the text it gives, without recursing; its
+/// root as MuJoCo 3.5.0's loader takes it (`xml.cc`, `SpecFromXML`): a URDF's
+/// `robot` in any case (measured: `<ROBOT>`, `<rObOt>` load), an MJCF
+/// `<mujoco>` refused (registry D-URDF-MJCF-ROOT), any other root, and none, in
+/// MuJoCo's words. The reader's depth limit (an element that is not
+/// self-closing at 498 at most) bounds the tree, whose drop recurses.
 fn read_tree(xml: &str) -> Result<Element> {
-    let mut reader = Reader::from_str(tinyxml2_text(xml));
-    reader.config_mut().allow_dangling_amp = true;
+    let read = sim_mjcf::xml::read(xml).map_err(UrdfError::Xml)?;
+    match read.root() {
+        None => return Err(UrdfError::Document("XML root element not found".into())),
+        Some(root) if root.eq_ignore_ascii_case("robot") => {}
+        Some(root) if root.eq_ignore_ascii_case("mujoco") => {
+            return Err(UrdfError::Document(format!(
+                "an MJCF document (root <{root}>), which MuJoCo 3.5.0 reads as MJCF: sim-mjcf reads it"
+            )));
+        }
+        Some(root) => {
+            return Err(UrdfError::Document(format!(
+                "Unrecognized XML model type: '{root}'"
+            )));
+        }
+    }
+    let mut reader = Reader::from_str(read.text());
     let mut stack: Vec<Element> = Vec::new();
     let mut root = None;
-    let mut document = DocumentLevel::default();
     let mut buf = Vec::new();
     loop {
         let event = reader
             .read_event_into(&mut buf)
             .map_err(|e| UrdfError::XmlParse(e.to_string()))?;
-        if stack.is_empty() {
-            document.read(&event)?;
-        } else if matches!(event, Event::Decl(_) | Event::PI(_)) {
-            return Err(misplaced_declaration());
-        }
         match event {
-            Event::Start(ref e) => {
-                stack.push(Element::new(e)?);
-                if stack.len() > XML_DEPTH_LIMIT {
-                    return Err(UrdfError::TooDeep {
-                        limit: XML_DEPTH_LIMIT,
-                    });
-                }
-            }
+            Event::Start(ref e) => stack.push(Element::new(e)?),
             Event::Empty(ref e) => {
                 let element = Element::new(e)?;
                 match stack.last_mut() {
@@ -310,13 +235,7 @@ fn read_tree(xml: &str) -> Result<Element> {
         }
         buf.clear();
     }
-    if !stack.is_empty() {
-        return Err(UrdfError::XmlParse("unexpected end of the document".into()));
-    }
-    if document.text_last {
-        return Err(UrdfError::XmlParse("the document ends in text".into()));
-    }
-    root.ok_or_else(|| UrdfError::missing_element("robot", "URDF document"))
+    root.ok_or_else(|| UrdfError::XmlParse("no root element read".into()))
 }
 
 /// An attribute's text as tinyxml2 gives it to MuJoCo 3.5.0
@@ -1554,11 +1473,14 @@ mod tests {
             assert!(parse_urdf_str(&doc(496, last)).is_ok(), "{last}");
         }
         assert!(parse_urdf_str(&doc(497, "<x/>")).is_ok());
+        // MuJoCo 3.5.0's words (measured: 497 and 498 deep).
         for (n, last) in [(497, "<x></x>"), (498, "<x/>"), (1_000_000, "<x/>")] {
             let err = parse_urdf_str(&doc(n, last)).expect_err(last);
-            assert!(
-                matches!(err, UrdfError::TooDeep { limit: 498 }),
-                "{n}: {err}"
+            assert!(matches!(err, UrdfError::Xml(_)), "{n}: {err}");
+            assert_eq!(
+                err.to_string(),
+                "XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED ErrorID=18 (0x12) Line number=1: Element nesting is too deep.",
+                "{n}"
             );
         }
     }
