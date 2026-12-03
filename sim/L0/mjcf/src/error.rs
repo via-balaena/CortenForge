@@ -429,6 +429,10 @@ pub enum ElementKind {
     DefaultClass,
     /// An `<extension>` plugin's `<instance>`.
     Plugin,
+    /// A body's `<inertial>`.
+    Inertial,
+    /// A `<composite>`.
+    Composite,
 }
 
 impl fmt::Display for ElementKind {
@@ -459,6 +463,8 @@ impl fmt::Display for ElementKind {
             Self::Keyframe => "key",
             Self::DefaultClass => "default",
             Self::Plugin => "plugin",
+            Self::Inertial => "inertial",
+            Self::Composite => "composite",
         })
     }
 }

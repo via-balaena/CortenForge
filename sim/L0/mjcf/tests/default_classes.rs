@@ -432,3 +432,55 @@ fn a_joint_of_type_free_takes_its_class() {
     assert_eq!(model.dof_damping, vec![1.0; 6]);
     assert_eq!(model.jnt_group, vec![2]);
 }
+
+/// In a frame's subtree, which MuJoCo 3.5.0's schema does not check, a
+/// `class` on an `<inertial>`, a `<freejoint>`, a `<composite>`, a
+/// `<flexcomp>` or a body's `<plugin>` is looked up as MuJoCo's reader looks
+/// up every child's (`GetClass`): an unknown one is refused, a known one
+/// changes nothing (ledger L251; the RL-12a2 fix-diff pass's documents and
+/// Rigid-loading PR RL-12a3d's, measured on MuJoCo 3.5.0 2026-12-03).
+#[test]
+fn a_class_on_a_child_it_changes_nothing_in_is_looked_up() {
+    for xml in [
+        r#"<mujoco><worldbody><frame><body><inertial class="nope" pos="0 0 0" mass="1" diaginertia="1 1 1"/><freejoint/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><frame><body><inertial class="nope" pos="0 0 0" mass="1" diaginertia="1 1 1"/><freejoint/><geom size=".1"/></body></frame></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><body><frame><body><inertial class="nope" pos="0 0 0" mass="1" diaginertia="1 1 1"/><joint/><geom size=".1"/></body></frame><geom size=".1"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body><freejoint class="nope"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><composite class="nope" type="cable" curve="s" count="4 1 1" size="1" initial="none"><joint kind="main" damping="0.1"/><geom type="capsule" size=".01"/></composite></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><flexcomp class="nope" name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></frame></worldbody></mujoco>"#,
+        r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"/></extension><worldbody><frame><body><freejoint/><plugin class="nope" plugin="mujoco.elasticity.cable"><config key="twist" value="1e6"/><config key="bend" value="1e9"/></plugin><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        // A body's composite and flexcomp, below a frame.
+        r#"<mujoco><worldbody><frame><body><freejoint/><geom size=".1"/><composite class="nope" type="cable" curve="s" count="4 1 1" size="1" initial="none"><geom type="capsule" size=".01"/></composite></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><frame><body><freejoint/><geom size=".1"/><flexcomp class="nope" name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"/></body></frame></worldbody></mujoco>"#,
+        // MuJoCo's reader names the class before the compiler's fault.
+        r#"<mujoco><worldbody><frame><composite class="nope" type="cable" curve="s" count="4 1 1" size="1" initial="none"><geom type="capsule" size=".01"/></composite></frame><geom size="-1"/></worldbody></mujoco>"#,
+        // Of two inertials, the second's class.
+        r#"<mujoco><default><default class="c"/></default><worldbody><frame><body><joint/><inertial class="c" pos="0 0 0" mass="1" diaginertia="1 1 1"/><inertial class="nope" pos="0 0 0" mass="2"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+    ] {
+        assert_unknown_class(&refused(xml), "nope");
+    }
+    for xml in [
+        r#"<mujoco><default><default class="c"><geom mass="7"/></default></default><worldbody><frame><body><inertial class="c" pos="0 0 0" mass="1" diaginertia="1 1 1"/><freejoint/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><default><default class="c"><joint damping="2" armature="0.5"/></default></default><worldbody><frame><body><freejoint class="c"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+        r#"<mujoco><default><default class="c"><geom friction="0.3" mass="7"/><joint damping="2"/></default></default><worldbody><frame><composite class="c" type="cable" curve="s" count="4 1 1" size="1" initial="none"><joint kind="main" damping="0.1"/><geom type="capsule" size=".01"/></composite></frame></worldbody></mujoco>"#,
+        r#"<mujoco><default><default class="c"><geom friction="0.3"/></default></default><worldbody><frame><flexcomp type="grid" count="2 2 1" spacing=".1 .1 .1" dim="2" name="f" class="c"/></frame></worldbody></mujoco>"#,
+        r#"<mujoco><default><default class="c"><joint damping="3"/></default></default><worldbody><frame><body><freejoint class="main"/><geom size=".1"/></body></frame></worldbody></mujoco>"#,
+    ] {
+        let with = load_model(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
+        let without = load_model(
+            &xml.replace(r#" class="c" "#, " ")
+                .replace(r#" class="c"/"#, "/")
+                .replace(r#" class="main""#, ""),
+        )
+        .unwrap();
+        assert_eq!(
+            (with.nbody, with.njnt, with.ngeom, with.nflex),
+            (without.nbody, without.njnt, without.ngeom, without.nflex),
+            "{xml}"
+        );
+        assert_eq!(with.body_mass, without.body_mass, "{xml}");
+        assert_eq!(with.dof_damping, without.dof_damping, "{xml}");
+        assert_eq!(with.dof_armature, without.dof_armature, "{xml}");
+        assert_eq!(with.geom_friction, without.geom_friction, "{xml}");
+    }
+}

@@ -16,8 +16,8 @@ use crate::actuator_spec::ActuatorSpec;
 use crate::defaults::{DefaultResolver, MAIN};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    EqualityKind, MjcfBody, MjcfCamera, MjcfEquality, MjcfFrame, MjcfGeom, MjcfLight, MjcfModel,
-    MjcfSite,
+    EqualityKind, MjcfBody, MjcfCamera, MjcfChildClass, MjcfClassedChild, MjcfEquality, MjcfFrame,
+    MjcfGeom, MjcfLight, MjcfModel, MjcfSite,
 };
 
 /// A body or frame still to visit, with the `childclass` its contents take
@@ -208,6 +208,7 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                     flexcomps,
                     cameras,
                     lights,
+                    child_classes,
                     ..
                 } = body;
                 if let Some(cc) = childclass.as_deref() {
@@ -215,6 +216,7 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                         .class(Some(cc))
                         .map_err(|e| e.at(Location::named(ElementKind::Body, name)))?;
                 }
+                look_up_child_classes(child_classes, resolver, name)?;
                 let effective = childclass.clone().or(inherited);
                 // A `<freejoint>` takes no class.
                 for joint in joints.iter_mut().filter(|j| !j.freejoint) {
@@ -255,6 +257,7 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                         .in_body(&body))
                     })?;
                 }
+                look_up_child_classes(&frame.child_classes, resolver, &body)?;
                 let effective = frame.childclass.clone().or(inherited);
                 apply_to_geoms(&mut frame.geoms, resolver, effective.as_deref(), &body)?;
                 apply_to_sites(&mut frame.sites, resolver, effective.as_deref(), &body)?;
@@ -281,6 +284,29 @@ fn apply_to_body_tree(world: &mut MjcfBody, resolver: &DefaultResolver) -> Resul
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Each class written on a child of `body`, or of a frame in it, that a
+/// class changes nothing in, looked up as MuJoCo 3.5.0's reader looks it up
+/// ([`MjcfChildClass`]): refused where no `<default>` makes it.
+fn look_up_child_classes(
+    classes: &[MjcfChildClass],
+    resolver: &DefaultResolver,
+    body: &str,
+) -> Result<()> {
+    for written in classes {
+        let kind = match written.child {
+            MjcfClassedChild::Inertial => ElementKind::Inertial,
+            MjcfClassedChild::Freejoint => ElementKind::Joint,
+            MjcfClassedChild::Composite => ElementKind::Composite,
+            MjcfClassedChild::Flexcomp => ElementKind::Flex,
+            MjcfClassedChild::Plugin => ElementKind::Plugin,
+        };
+        resolver
+            .class(Some(&written.class))
+            .map_err(|e| e.at(Location::named(kind, "").in_body(body)))?;
     }
     Ok(())
 }

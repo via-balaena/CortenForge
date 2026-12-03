@@ -1,0 +1,1 @@
+<mujoco><worldbody><body><frame><body><inertial class="nope" pos="0 0 0" mass="1" diaginertia="1 1 1"/><joint/><geom size=".1"/></body></frame><geom size=".1"/></body></worldbody></mujoco>

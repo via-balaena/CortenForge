@@ -53,6 +53,7 @@
         <frame pos="0 0 0.4" euler="0 0.3 0">
           <camera name="eye" target="arm" pos="0 0 0.2"/>
           <body name="hand" pos="0 0 0.1">
+            <inertial class="arm" pos="0 0 0" mass="0.5" diaginertia="0.001 0.001 0.001"/>
             <joint name="wrist" type="slide" axis="1 0 0"/>
             <geom name="palm" type="sphere" size="0.05"/>
           </body>

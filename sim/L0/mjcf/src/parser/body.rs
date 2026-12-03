@@ -8,8 +8,8 @@ use crate::error::{MjcfError, Result};
 use crate::keywords;
 
 use crate::types::{
-    MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfItem, MjcfJoint, MjcfJointType,
-    MjcfPluginRef, MjcfSite,
+    MjcfBody, MjcfChildClass, MjcfClassedChild, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial,
+    MjcfItem, MjcfJoint, MjcfJointType, MjcfPluginRef, MjcfSite,
 };
 
 use super::attrs::{Attrs, skip_element, unread_child, unread_child_of};
@@ -129,6 +129,9 @@ pub(super) fn parse_body<R: BufRead>(
                         body.items.push(MjcfItem::Body);
                     }
                     tag @ (b"joint" | b"freejoint") => {
+                        if tag == b"freejoint" {
+                            child_class(e, MjcfClassedChild::Freejoint, &mut body.child_classes)?;
+                        }
                         // <freejoint/> is MuJoCo shorthand for <joint type="free"/>
                         let mut joint = if tag == b"joint" {
                             parse_leaf(reader, e, child_empty, parse_joint_attrs)?
@@ -154,6 +157,7 @@ pub(super) fn parse_body<R: BufRead>(
                         body.items.push(MjcfItem::Geom);
                     }
                     b"inertial" => {
+                        child_class(e, MjcfClassedChild::Inertial, &mut body.child_classes)?;
                         body.inertial =
                             Some(parse_leaf(reader, e, child_empty, parse_inertial_attrs)?);
                     }
@@ -167,15 +171,18 @@ pub(super) fn parse_body<R: BufRead>(
                         body.items.push(MjcfItem::Frame);
                     }
                     b"composite" => {
+                        child_class(e, MjcfClassedChild::Composite, &mut body.child_classes)?;
                         let composite = parse_composite(reader, e, child_empty)?;
                         body.composites.push(composite);
                         body.items.push(MjcfItem::Composite);
                     }
                     b"flexcomp" => {
+                        child_class(e, MjcfClassedChild::Flexcomp, &mut body.child_classes)?;
                         body.flexcomps.push(parse_flexcomp(reader, e, child_empty)?);
                         body.items.push(MjcfItem::Flexcomp);
                     }
                     b"plugin" => {
+                        child_class(e, MjcfClassedChild::Plugin, &mut body.child_classes)?;
                         body.plugin = Some(parse_plugin_ref(
                             reader,
                             e,
@@ -485,12 +492,14 @@ pub(super) fn parse_frame<R: BufRead>(
                         frame.items.push(MjcfItem::Frame);
                     }
                     b"composite" => {
+                        child_class(e, MjcfClassedChild::Composite, &mut frame.child_classes)?;
                         frame
                             .composites
                             .push(parse_composite(reader, e, child_empty)?);
                         frame.items.push(MjcfItem::Composite);
                     }
                     b"flexcomp" => {
+                        child_class(e, MjcfClassedChild::Flexcomp, &mut frame.child_classes)?;
                         frame
                             .flexcomps
                             .push(parse_flexcomp(reader, e, child_empty)?);
@@ -532,6 +541,23 @@ pub(super) fn parse_frame<R: BufRead>(
     }
 
     Ok(frame)
+}
+
+/// The `class` written on `e`, a `child` of a body or frame that a class
+/// changes nothing in, added to `classes` to be looked up with the others
+/// ([`MjcfChildClass`]).
+fn child_class(
+    e: &BytesStart,
+    child: MjcfClassedChild,
+    classes: &mut Vec<MjcfChildClass>,
+) -> Result<()> {
+    if let Some(class) = Attrs::peek(e)?.text("class") {
+        classes.push(MjcfChildClass {
+            child,
+            class: class.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The refusal of a `<replicate>` or an `<attach>`, which sim-mjcf does not

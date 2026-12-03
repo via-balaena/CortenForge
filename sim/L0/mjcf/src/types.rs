@@ -2855,6 +2855,10 @@ pub struct MjcfFrame {
     /// Flexcomps within this frame: their bodies are the frame's body's, and
     /// the frame does not move them, as in MuJoCo.
     pub flexcomps: Vec<MjcfFlexcomp>,
+    /// The classes written on its composites and flexcomps, in the order
+    /// written ([`MjcfChildClass`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub child_classes: Vec<MjcfChildClass>,
     /// Its geoms, sites, bodies, frames, composites, flexcomps, cameras and
     /// lights in the order the document writes them, one entry each, as
     /// [`MjcfBody::items`] lists a
@@ -2893,8 +2897,44 @@ impl Default for MjcfFrame {
             items: Vec::new(),
             cameras: Vec::new(),
             lights: Vec::new(),
+            child_classes: Vec::new(),
         }
     }
+}
+
+/// A child of a body or a frame that a class changes nothing in, whose
+/// `class` MuJoCo 3.5.0's reader looks up all the same
+/// ([`MjcfChildClass`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum MjcfClassedChild {
+    /// An `<inertial>`.
+    Inertial,
+    /// A `<freejoint>`.
+    Freejoint,
+    /// A `<composite>`.
+    Composite,
+    /// A `<flexcomp>`.
+    Flexcomp,
+    /// A body's `<plugin>`.
+    Plugin,
+}
+
+/// The `class` written on a child of a body or a frame that a class changes
+/// nothing in.
+///
+/// MuJoCo 3.5.0's reader looks up the class of every child it reads
+/// (`mjXReader::GetClass`, `xml_native_reader.cc:3517`), refusing one no
+/// `<default>` makes ("unknown default class name"; ledger L251). Its schema
+/// takes no `class` on these, so a document writes one only in a frame's
+/// subtree, which the schema does not check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct MjcfChildClass {
+    /// The child.
+    pub child: MjcfClassedChild,
+    /// The class it names.
+    pub class: String,
 }
 
 // ============================================================================
@@ -3334,6 +3374,10 @@ pub struct MjcfBody {
     pub user: Vec<f64>,
     /// Plugin reference (passive force plugin on this body). §66.
     pub plugin: Option<MjcfPluginRef>,
+    /// The classes written on its inertials, freejoints, composites,
+    /// flexcomps and plugin, in the order written ([`MjcfChildClass`]).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub child_classes: Vec<MjcfChildClass>,
 }
 
 impl Default for MjcfBody {
@@ -3365,6 +3409,7 @@ impl Default for MjcfBody {
             gravcomp: None,
             user: Vec::new(),
             plugin: None,
+            child_classes: Vec::new(),
         }
     }
 }
