@@ -2698,6 +2698,21 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "unknown body 'nope' in skin",
         "unknown body 'nope' in skin (skin #0)",
     ),
+    // A numeric's size beside a height field's fault: MuJoCo's reader meets
+    // the numeric before it compiles the height fields, and this crate reads
+    // it since RL-12a3c (measured 2026-11-27, RL-11b's review round 1, RA).
+    (
+        "a height field with no data beside numeric size",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
+        "attribute 'data' has too much data",
+        "expected at most 1 values, found 2 in attribute 'data' on <numeric> (line 1: custom > numeric 'n')",
+    ),
+    (
+        "a height field's top of 0 beside numeric size",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
+        "attribute 'data' has too much data",
+        "expected at most 1 values, found 2 in attribute 'data' on <numeric> (line 1: custom > numeric 'n')",
+    ),
 ];
 
 #[test]
@@ -4133,8 +4148,7 @@ fn a_fault_beside_an_equalitys_refusal_is_named_as_ledgered() {
 /// faults with a flex's, where this crate and MuJoCo 3.5.0 name different
 /// ones (ledger L353): an actuator's or a tendon's reference or a tendon's
 /// range, which this crate's validation resolves before it builds the model
-/// and MuJoCo after the height fields; a numeric's size, which MuJoCo's
-/// reader meets before the height fields and this crate after; a flex's, which MuJoCo
+/// and MuJoCo after the height fields; a flex's, which MuJoCo
 /// compiles before the height fields and this crate builds after the
 /// elements MuJoCo compiles after them, so of three faults it names the
 /// height field's. `(what, document, MuJoCo's reason, this crate's error)`,
@@ -4152,12 +4166,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor site="nope"/></actuator></mujoco>"#,
         "hfield not specified",
         "unknown site 'nope' (actuator #0)",
-    ),
-    (
-        "a height field with no data beside numeric size",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
-        "attribute 'data' has too much data",
-        "hfield not specified (hfield 'h')",
     ),
     (
         "a height field with no data beside tendon joint",
@@ -4188,12 +4196,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor site="nope"/></actuator></mujoco>"#,
         "size parameter is not positive in hfield",
         "unknown site 'nope' (actuator #0)",
-    ),
-    (
-        "a height field's top of 0 beside numeric size",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><custom><numeric name="n" size="1" data="1 2"/></custom></mujoco>"#,
-        "attribute 'data' has too much data",
-        "size parameter is not positive in hfield (hfield 'h')",
     ),
     (
         "a height field's top of 0 beside tendon joint",

@@ -4952,3 +4952,4 @@ fc269299709e6230	sim/L0/mjcf/tests/skin.rs:732
 a60f456430a5008d	sim/L0/mjcf/tests/skin_files.rs:258
 bdf65aee95f89671	sim/L0/mjcf/tests/texture_files.rs:822
 e13fcf076d54c882	sim/L0/mjcf/tests/texture_files.rs:818
+48d51a9952303969	sim/L0/mjcf/tests/custom_values.rs:151

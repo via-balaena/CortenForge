@@ -1,0 +1,156 @@
+//! `<custom>`'s numerics and texts, read as MuJoCo 3.5.0's reader reads them
+//! (`mjXReader::Custom`, `xml_native_reader.cc:3024-3089`): each refused where
+//! that reader refuses it, with no effect where it loads (registry
+//! `D-CUSTOM-NUMERIC-TEXT`). Each document was measured on MuJoCo 3.5.0
+//! (2026-12-02; most are the start catalog's `cus_num_*` and `cus_txt_*`,
+//! Rigid-loading PR RL-12a3c): it loads there, but where a test says MuJoCo
+//! refuses it.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use sim_mjcf::{load_model, parse_mjcf_str};
+
+/// `inner` in a `<custom>` of a model of one free body.
+fn outcome(inner: &str) -> Option<String> {
+    load_model(&format!(
+        r#"<mujoco><worldbody><body pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody><custom>{inner}</custom></mujoco>"#
+    ))
+    .err()
+    .map(|e| e.to_string())
+}
+
+#[test]
+fn what_mujocos_reader_refuses_of_a_numeric_or_text_is_refused() {
+    let ones = |n| vec!["1"; n].join(" ");
+    let cases: Vec<(String, &str)> = vec![
+        // A name, required; one a numeric before repeats, the text's apart.
+        (
+            r#"<numeric data="1"/>"#.into(),
+            "required attribute missing: 'name'",
+        ),
+        (
+            r#"<numeric name="n" data="1"/><numeric name="n" data="2"/>"#.into(),
+            "repeated name 'n' in numeric",
+        ),
+        // A size of 1 to 500, data taken as its size where none is written
+        // (or 501, which means none); more data than a size of 0 or above.
+        (
+            r#"<numeric name="n"/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" data=""/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" size="0"/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" size="-1"/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" size="-1" data="1"/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" size="501"/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" size="502" data="1"/>"#.into(),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" size="0" data="1"/>"#.into(),
+            "attribute 'data'",
+        ),
+        (
+            r#"<numeric name="n" size="2" data="1 2 3"/>"#.into(),
+            "attribute 'data'",
+        ),
+        (
+            format!(r#"<numeric name="n" data="{}"/>"#, ones(502)),
+            "attribute 'data'",
+        ),
+        // 501 values and no size: the size they give is out of range.
+        (
+            format!(r#"<numeric name="n" data="{}"/>"#, ones(501)),
+            "custom field size must be between 1 and 500",
+        ),
+        (
+            r#"<numeric name="n" data="1 x"/>"#.into(),
+            "attribute 'data'",
+        ),
+        (
+            r#"<numeric name="n" size="2.5" data="1"/>"#.into(),
+            "attribute 'size'",
+        ),
+        // A text's name and data, required, its data not empty.
+        (
+            r#"<text data="x"/>"#.into(),
+            "required attribute missing: 'name'",
+        ),
+        (
+            r#"<text name="t"/>"#.into(),
+            "required attribute missing: 'data'",
+        ),
+        (
+            r#"<text name="t" data=""/>"#.into(),
+            "text field cannot be empty",
+        ),
+        (
+            r#"<text name="t" data="a"/><text name="t" data="b"/>"#.into(),
+            "repeated name 't' in text",
+        ),
+    ];
+    for (inner, words) in cases {
+        let error = outcome(&inner).unwrap_or_else(|| panic!("{inner}: loads"));
+        assert!(error.contains(words), "{inner}: {error}");
+    }
+}
+
+#[test]
+fn what_mujoco_loads_of_a_numeric_or_text_loads() {
+    let ones = ["1"; 500].join(" ");
+    let data_500 = format!(r#"<numeric name="n" data="{ones}"/>"#);
+    for inner in [
+        r#"<numeric name="n" data="1 2 3"/>"#,
+        // Empty names, which may repeat; one name in each list.
+        r#"<numeric name="" data="1"/><numeric name="" data="2"/>"#,
+        r#"<numeric name="a" data="1"/><text name="a" data="x"/><tuple name="a"><element objtype="numeric" objname="a"/></tuple>"#,
+        r#"<numeric name="n" size="3"/>"#,
+        r#"<numeric name="n" size="500"/>"#,
+        r#"<numeric name="n" size="501" data="1 2"/>"#,
+        r#"<numeric name="n" size="4" data="1 2"/>"#,
+        r#"<numeric name="n" size="+2"/>"#,
+        data_500.as_str(),
+        r#"<text name="t" data="hello world"/>"#,
+        r#"<text name="t" data="  "/>"#,
+    ] {
+        assert_eq!(outcome(inner), None, "{inner}");
+    }
+}
+
+/// A repeated name is refused as the element is read, before its other
+/// attributes, as MuJoCo's `mjs_setName` refuses it: of a second numeric's
+/// repeated name and its size, the name (MuJoCo 3.5.0, measured 2026-12-02).
+#[test]
+fn a_repeated_name_comes_before_its_elements_values() {
+    let error = outcome(r#"<numeric name="n" data="1"/><numeric name="n" size="0"/>"#).unwrap();
+    assert!(error.contains("repeated name 'n' in numeric"), "{error}");
+}
+
+/// A numeric's data is its numbers, zeros to its size, and a text's its words
+/// as written, as MuJoCo 3.5.0 keeps them (measured 2026-12-02:
+/// `numeric_data` 1 2 0 0, `text_data` two spaces).
+#[test]
+fn a_numerics_data_is_its_numbers_then_zeros() {
+    let model = parse_mjcf_str(
+        r#"<mujoco><custom><numeric name="n" size="4" data="1 2"/><text name="t" data="  "/></custom></mujoco>"#,
+    )
+    .unwrap();
+    assert_eq!(model.numerics[0].data, [1.0, 2.0, 0.0, 0.0]);
+    assert_eq!(model.texts[0].data, "  ");
+}

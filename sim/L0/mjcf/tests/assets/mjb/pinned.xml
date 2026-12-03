@@ -68,6 +68,8 @@
     <flex name="cord" dim="1" body="hand arm" vertex="0 0 0  0 0 0" element="0 1" material="plain"/>
   </deformable>
   <custom>
+    <numeric name="gains" size="3" data="1 2"/>
+    <text name="note" data="pinned"/>
     <tuple name="pair">
       <element objtype="body" objname="hand"/>
       <element objtype="geom" objname="palm"/>

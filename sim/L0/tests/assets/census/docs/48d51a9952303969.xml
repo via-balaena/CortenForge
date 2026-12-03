@@ -1,0 +1,1 @@
+<mujoco><custom><numeric name="n" size="4" data="1 2"/><text name="t" data="  "/></custom></mujoco>

@@ -27,8 +27,8 @@
 //! (ledger L353).
 //!
 //! A body's cameras and lights are checked after its sites (ledger L376).
-//! A material's, a texture's and a `<custom>` element's names are not
-//! checked (ledger L376; a tuple's: `D-TUPLE-UNCHECKED`). A mesh's and a
+//! A `<custom>` element's name is checked as it is read (`parser::custom`),
+//! as MuJoCo's reader checks it. A mesh's and a
 //! height field's written names are checked before any other, before the
 //! classes are applied (`builder::mesh::check_written_names`), then the
 //! names they take from their files (`builder::mesh::name_assets`), which
