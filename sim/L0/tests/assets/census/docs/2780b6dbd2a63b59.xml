@@ -1,0 +1,1 @@
+<mujoco><!-- it's " here --><include file="inner.xml"><!-- c --></include></mujoco>

@@ -167,11 +167,16 @@ fn read_file(
     file_path: &str,
 ) -> std::result::Result<FileMesh, String> {
     let failed = |e: mesh_io::IoError| format!("failed to load '{file_path}': {e}");
+    // Read whole by mesh-io only where `read_asset` would read it: a file of
+    // 1 to `i32::MAX` bytes this process may open.
     let readable = |what: &str| {
-        if read_asset(path).is_empty() {
-            Err(format!("{what} file '{file_path}' is empty"))
-        } else {
+        let size = std::fs::File::open(path).and_then(|f| f.metadata());
+        if size.is_ok_and(|m| {
+            m.is_file() && (1..=u64::from(i32::MAX.unsigned_abs())).contains(&m.len())
+        }) {
             Ok(())
+        } else {
+            Err(format!("{what} file '{file_path}' is empty"))
         }
     };
     match format {

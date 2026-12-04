@@ -1,0 +1,1 @@
+<mujoco><compiler texturedir="td"/><include file="parts/c.xml"/></mujoco>

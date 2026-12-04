@@ -1,0 +1,1 @@
+<mujoco><compiler texturedir="td"/><asset><include file="parts/t.xml"/><material name="mt" texture="t"/></asset><worldbody><geom size=".1" material="mt"/></worldbody></mujoco>

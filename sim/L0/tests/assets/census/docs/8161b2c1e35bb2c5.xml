@@ -1,0 +1,1 @@
+<mujoco><compiler assetdir="ad" meshdir="md"/><include file="parts/h.xml"/></mujoco>

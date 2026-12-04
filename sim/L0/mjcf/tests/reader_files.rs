@@ -9,13 +9,21 @@
 //! (`ResolveFilePath`, `xml_util.cc:79-107`). Each document of [`CASES`] was
 //! measured on MuJoCo 3.5.0 with these files (Rigid-loading PR RL-12a4c's
 //! start set, 2026-12-04): it loads where MuJoCo loads it, and is refused in
-//! the words written here, MuJoCo's message less "XML Error: " after this
-//! crate's "include error: ", where MuJoCo refuses it. A mesh's and a height
+//! the words written here where MuJoCo refuses it: for an include's own fault
+//! MuJoCo's message less "XML Error: " after this crate's "include error: ",
+//! its line breaks spaces, a missing `file` in this crate's words for a
+//! required attribute. Each is opened by its absolute path (a self-include's
+//! line, 0, is the absolute path's: opened as its bare name from its own
+//! directory, both MuJoCo and this crate refuse it at line 1). A mesh's and a height
 //! field's file read to its size, as MuJoCo's file provider reads it
 //! (`FileToMemory`, `user_util.cc:1118-1175`; ledger L504).
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
 
+#[path = "reader_trees/mod.rs"]
+mod reader_trees;
+
+use reader_trees::{Entry, Tree, write_tree};
 use sim_mjcf::load_model_from_file;
 use std::path::Path;
 
@@ -430,9 +438,10 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "i_empty_file_attr",
+        // The model's directory opened as a file: on Windows not measured.
         xml: r#"<mujoco><include file=""/><worldbody><geom size=".1"/></worldbody></mujoco>"#,
         words: Some(r"include error: Empty file '' (line 1: include)"),
-        unix: false,
+        unix: true,
     },
     Case {
         name: "i_foo_root",
@@ -683,48 +692,30 @@ fn each_document_loads_or_is_refused_as_mujoco_does() {
 }
 
 /// Two files that include each other, reached through an include whose
-/// directory is not the model's: MuJoCo's set, by path text, holds each as
-/// the including file's directory with its name and looks it up by its name
-/// alone, so it recurses until it crashes (measured: SIGSEGV); this crate
-/// refuses the file met again inside its own expansion as a repeat (registry
+/// directory is not the model's, the model opened by its absolute path:
+/// MuJoCo's set of included files, by path text, never meets the cycle, and
+/// MuJoCo recurses until it crashes (measured: SIGSEGV); this crate expands
+/// as MuJoCo does and refuses an include nested deeper than 1000 (registry
 /// D-INCLUDE-CYCLE).
 #[test]
-fn a_file_included_inside_its_own_expansion_is_refused() {
+fn a_cycle_of_includes_is_refused_past_its_depth() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     std::fs::create_dir_all(d.join("sub")).unwrap();
-    std::fs::write(
-        d.join("sub/top.xml"),
-        r#"<mujoco><include file="hb.xml"/></mujoco>"#,
-    )
-    .unwrap();
-    std::fs::write(
-        d.join("hb.xml"),
-        r#"<mujoco><include file="hc.xml"/></mujoco>"#,
-    )
-    .unwrap();
-    std::fs::write(
-        d.join("hc.xml"),
-        r#"<mujoco><include file="hb.xml"/></mujoco>"#,
-    )
-    .unwrap();
+    for (name, xml) in [
+        (
+            "sub/top.xml",
+            r#"<mujoco><include file="hb.xml"/></mujoco>"#,
+        ),
+        ("hb.xml", r#"<mujoco><include file="hc.xml"/></mujoco>"#),
+        ("hc.xml", r#"<mujoco><include file="hb.xml"/></mujoco>"#),
+    ] {
+        std::fs::write(d.join(name), xml).unwrap();
+    }
     let path = d.join("model.xml");
     std::fs::write(&path, r#"<mujoco><include file="sub/top.xml"/></mujoco>"#).unwrap();
     let err = load_model_from_file(&path).unwrap_err().to_string();
-    let hb = format!("{}/hb.xml", d.to_str().unwrap().replace('\\', "/"));
-    assert!(
-        err.starts_with("include error: File '")
-            && err.ends_with("hb.xml' already included (line 0: include)"),
-        "{err}"
-    );
-    // The repeat is the file, not its first include: `hb.xml` opened from
-    // the model's directory, its name kept as written there.
-    if cfg!(unix) {
-        assert_eq!(
-            err,
-            format!("include error: File '{hb}' already included (line 0: include)")
-        );
-    }
+    assert_eq!(err, "nested deeper than 1000 (line 0: include)");
 }
 
 /// A mesh's, a mesh flexcomp's and a height field's file read to its size, as
@@ -732,9 +723,10 @@ fn a_file_included_inside_its_own_expansion_is_refused() {
 /// `user_util.cc:1118-1175`): a device whose size reads 0 and a file past
 /// `i32::MAX` bytes are empty, each refused as its format refuses an empty
 /// file, where this crate read them to their end (measured: killed past
-/// 2,500 MB). MuJoCo names the file it opened, this crate the file as
-/// written; a PLY, which MuJoCo 3.5.0 does not read ("unsupported mesh
-/// type", registry D-MESH-FORMAT), is refused before mesh-io reads it.
+/// 2,500 MB). MuJoCo names the file it opened; this crate a mesh's and a
+/// flexcomp's file as written, a height field's as opened; a PLY, which MuJoCo
+/// 3.5.0 does not read ("unsupported mesh type", registry D-MESH-FORMAT), is
+/// refused before mesh-io reads it.
 #[cfg(unix)]
 #[test]
 fn a_mesh_or_height_field_file_is_read_to_its_size() {
@@ -849,4 +841,468 @@ fn an_include_in_another_case_whose_file_reads_is_refused_for_its_name() {
             "{xml}"
         );
     }
+}
+
+/// `files` written under a fresh directory, then the model `model.xml` there
+/// loaded by its absolute path: `None` where it loads, else its words, the
+/// directory written `{D}`. A file of `None` is a directory.
+fn outcome_in(files: &[(&str, Option<&[u8]>)]) -> (Option<String>, Option<sim_core::Model>) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match bytes {
+            Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+            None => std::fs::create_dir_all(&path).unwrap(),
+        }
+    }
+    match load_model_from_file(dir.path().join("model.xml")) {
+        Ok(model) => (None, Some(model)),
+        Err(e) => (
+            Some(e.to_string().replace(dir.path().to_str().unwrap(), "{D}")),
+            None,
+        ),
+    }
+}
+
+/// An `<include>` written over several lines keeps its line ends after the
+/// content spliced in its place on one line, so an element the model's file
+/// writes after it is located at its own line, as MuJoCo locates it
+/// (measured: line 5 for a tag or an element pair over two lines, line 4 for
+/// a one-line include of a file of five; review RW-4).
+#[test]
+fn an_include_of_several_lines_keeps_the_lines_after_it() {
+    let world = br#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#;
+    let five = b"<mujoco>\n<worldbody>\n<geom size=\".1\"/>\n</worldbody>\n</mujoco>";
+    let bad = r#"<worldbody><geom type="bogus" size=".1"/></worldbody>"#;
+    for (model, inc, line) in [
+        (
+            format!("<mujoco>\n<include\n file=\"inc.xml\"/>\n<worldbody/>\n{bad}\n</mujoco>"),
+            &world[..],
+            5,
+        ),
+        (
+            format!(
+                "<mujoco>\n<include file=\"inc.xml\">\n</include>\n<worldbody/>\n{bad}\n</mujoco>"
+            ),
+            &world[..],
+            5,
+        ),
+        (
+            format!("<mujoco>\n<include file=\"inc.xml\"/>\n<worldbody/>\n{bad}\n</mujoco>"),
+            &five[..],
+            4,
+        ),
+    ] {
+        let (words, _) = outcome_in(&[
+            ("model.xml", Some(model.as_bytes())),
+            ("inc.xml", Some(inc)),
+        ]);
+        assert_eq!(
+            words.as_deref(),
+            Some(format!(r#"invalid keyword "bogus" in attribute 'type' on <geom> (line {line}: worldbody > geom)"#).as_str()),
+            "{model}"
+        );
+    }
+}
+
+/// A line end inside an included element's attribute keeps the line end
+/// tinyxml2 keeps there (a CR LF one line feed): a body named over two lines
+/// is that body, referred to from the model's file (measured: MuJoCo 3.5.0
+/// loads each; review RB-1).
+#[test]
+fn a_line_end_in_an_included_name_is_kept() {
+    for end in ["\n", "\r\n"] {
+        let model = format!(
+            "<mujoco>{end}<include file=\"inc.xml\"/>{end}<sensor><framepos objtype=\"body\" objname=\"a{end}b\"/></sensor>{end}</mujoco>{end}"
+        );
+        let inc = format!(
+            "<mujoco><worldbody><body name=\"a{end}b\"><joint/><geom size=\".1\"/></body></worldbody></mujoco>{end}"
+        );
+        let (words, model) = outcome_in(&[
+            ("model.xml", Some(model.as_bytes())),
+            ("inc.xml", Some(inc.as_bytes())),
+        ]);
+        assert_eq!(words, None, "{end:?}");
+        assert_eq!(
+            model.unwrap().body_name[1].as_deref(),
+            Some("a\nb"),
+            "{end:?}"
+        );
+    }
+}
+
+/// An include's `file` read as tinyxml2 reads it: a tab or a line end in it
+/// kept, a CR LF one line feed (measured: MuJoCo 3.5.0 opens each file so
+/// named and loads; review RA-6). Unix only: Windows names no file so.
+#[cfg(unix)]
+#[test]
+fn an_includes_file_is_read_as_tinyxml2_reads_it() {
+    let world: &[u8] = br#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#;
+    for (written, name) in [
+        ("a\tb.xml", "a\tb.xml"),
+        ("a\nb.xml", "a\nb.xml"),
+        ("a\r\nb.xml", "a\nb.xml"),
+    ] {
+        let model = format!(r#"<mujoco><include file="{written}"/></mujoco>"#);
+        let (words, _) = outcome_in(&[("model.xml", Some(model.as_bytes())), (name, Some(world))]);
+        assert_eq!(words, None, "{written:?}");
+    }
+}
+
+/// The model's file opened as MuJoCo 3.5.0's loader opens it (`ParseXML`):
+/// its path reduced as text, so `lnk/../x.xml` is `x.xml` whatever `lnk`
+/// links to (measured: MuJoCo loads `./x.xml`, two geoms, where this crate
+/// read `real/x.xml`, one); read to its size, so a link to `/dev/zero` and a
+/// directory read as empty, `ParseXML: empty file` (measured on MuJoCo, where
+/// this crate read the device to its end; review RW-6, RB-3).
+#[cfg(unix)]
+#[test]
+fn the_model_file_is_opened_by_its_path_as_text_and_read_to_its_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("real/deep")).unwrap();
+    std::fs::write(
+        d.join("real/x.xml"),
+        r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("x.xml"),
+        r#"<mujoco><worldbody><geom size=".1"/><geom size=".2"/></worldbody></mujoco>"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("real/deep", d.join("lnk")).unwrap();
+    let model = load_model_from_file(d.join("lnk/../x.xml")).unwrap();
+    assert_eq!(model.ngeom, 2);
+    std::os::unix::fs::symlink("/dev/zero", d.join("zero.xml")).unwrap();
+    std::fs::create_dir_all(d.join("dir.xml")).unwrap();
+    for name in ["zero.xml", "dir.xml"] {
+        let path = d.join(name);
+        let err = load_model_from_file(&path).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!("ParseXML: empty file '{}'", path.display()),
+            "{name}"
+        );
+    }
+}
+
+/// A comment holding a quote, before a nested include whose only child is a
+/// comment: the include is refused for its child at line 0, the quote no
+/// attribute's (measured on MuJoCo 3.5.0).
+#[test]
+fn a_quote_in_a_comment_reads_no_attribute() {
+    let (words, _) = outcome_in(&[
+        ("model.xml", Some(br#"<mujoco><include file="inc.xml"/></mujoco>"#)),
+        (
+            "inc.xml",
+            Some(br#"<mujoco><!-- it's " here --><include file="inner.xml"><!-- c --></include></mujoco>"#),
+        ),
+        ("inner.xml", Some(br#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#)),
+    ]);
+    assert_eq!(
+        words.as_deref(),
+        Some("include error: Include element cannot have children (line 0: include)")
+    );
+}
+
+/// Review round 1 RA's trees, each opened by its absolute path, each measured
+/// on MuJoCo 3.5.0 (RA's documents, rerun): an include in another case whose
+/// file includes one beside it, or none; a file this process may not read
+/// (found, then read as empty, as MuJoCo's provider finds it by `stat`); a
+/// tab or a line end in an include's `file`; the model's own name in the set;
+/// the set by text where a cycle is met one level down, or not at all
+/// (MuJoCo loads, through a chain of links); each look of an included asset (`texturedir`,
+/// `assetdir`, a skin in `<asset>` and in `<deformable>`, a flexcomp in a
+/// `<frame>` and under a `meshdir` that misses, a cube, a height field); a
+/// directory named with a quote, an ampersand, UTF-8. Where both refuse, the
+/// words are this crate's: MuJoCo's for an include's fault, its own for a
+/// flexcomp's missing file, a mesh named as written, a texture's element, an
+/// include in another case refused by its name.
+const TREES: &[Tree] = &[
+    Tree {
+        name: r"I01_upper_nested_beside",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><INCLUDE file="sub/x.xml"/></mujoco>"#)),
+            (r"sub/x.xml", Entry::Text(r#"<mujoco><include file="y.xml"/></mujoco>"#)),
+            (r"sub/y.xml", Entry::Text(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#)),
+        ],
+        words: Some(r"unrecognized element <INCLUDE> in <mujoco> (line 1: INCLUDE)"),
+        unix: false,
+    },
+    Tree {
+        name: r"I02_upper_nested_absent",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><INCLUDE file="sub/x.xml"/></mujoco>"#)),
+            (r"sub/x.xml", Entry::Text(r#"<mujoco><include file="y.xml"/></mujoco>"#)),
+        ],
+        words: Some(r"include error: Error opening file '{CASE}/sub/y.xml' (line 0: include)"),
+        unix: false,
+    },
+    Tree {
+        name: r"I03_perm_denied",
+        entries: &[
+            (r"inc.xml", Entry::Locked(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#.as_bytes())),
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="inc.xml"/></mujoco>"#)),
+        ],
+        words: Some(r"include error: Empty file 'inc.xml' (line 1: include)"),
+        unix: true,
+    },
+    Tree {
+        name: r"I04_perm_denied_nested",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="sub/x.xml"/></mujoco>"#)),
+            (r"sub/x.xml", Entry::Text(r#"<mujoco><include file="y.xml"/></mujoco>"#)),
+            (r"sub/y.xml", Entry::Locked(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#.as_bytes())),
+        ],
+        words: Some(r"include error: Empty file '{CASE}/sub/y.xml' (line 0: include)"),
+        unix: true,
+    },
+    Tree {
+        name: r"I12_literal_tab_in_file",
+        entries: &[
+            (r"a	b.xml", Entry::Text(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#)),
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="a	b.xml"/></mujoco>"#)),
+        ],
+        words: None,
+        unix: true,
+    },
+    Tree {
+        name: r"I14_literal_newline_in_file",
+        entries: &[
+            (r"a
+b.xml", Entry::Text(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#)),
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="a
+b.xml"/></mujoco>"#)),
+        ],
+        words: None,
+        unix: true,
+    },
+    Tree {
+        name: r"I20_model_self_abs",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="{CASE}/m.xml"/></mujoco>"#)),
+        ],
+        words: Some(r"include error: File '{CASE}/m.xml' already included (line 1: include)"),
+        unix: false,
+    },
+    Tree {
+        name: r"I29_cycle_other_file_named",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="sub/X.xml"/></mujoco>"#)),
+            (r"sub/A.xml", Entry::Text(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#)),
+            (r"sub/X.xml", Entry::Text(r#"<mujoco><include file="A.xml"/><include file="X.xml"/></mujoco>"#)),
+        ],
+        words: Some(r"include error: File '{CASE}/sub/A.xml' already included (line 0: include)"),
+        unix: false,
+    },
+    Tree {
+        name: r"I31_guard_vs_mujoco_load",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="sub/X.xml"/></mujoco>"#)),
+            (r"sub/L", Entry::Link(r"../sub2")),
+            (r"sub/X.xml", Entry::Text(r#"<mujoco><include file="L/X.xml"/></mujoco>"#)),
+            (r"sub2/L", Entry::Link(r"../sub3")),
+            (r"sub2/X.xml", Entry::Link(r"../sub/X.xml")),
+            (r"sub3/X.xml", Entry::Text(r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#)),
+        ],
+        words: None,
+        unix: true,
+    },
+    Tree {
+        name: r"I45_cycle_three_in_sub_rel",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="sub/x.xml"/></mujoco>"#)),
+            (r"sub/x.xml", Entry::Text(r#"<mujoco><include file="y.xml"/></mujoco>"#)),
+            (r"sub/y.xml", Entry::Text(r#"<mujoco><include file="z.xml"/></mujoco>"#)),
+            (r"sub/z.xml", Entry::Text(r#"<mujoco><include file="y.xml"/></mujoco>"#)),
+        ],
+        words: Some(r"include error: File '{CASE}/sub/y.xml' already included (line 0: include)"),
+        unix: false,
+    },
+    Tree {
+        name: r"A03_texture_ignores_meshdir",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><compiler meshdir="m"/><include file="parts/t.xml"/></mujoco>"#)),
+            (r"parts/t.png", Entry::Bytes(b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x02\x00\x00\x00\x02\x08\x00\x00\x00\x00W\xddR\xf8\x00\x00\x00\x0eIDATx\x9cc\x10P`0p\x00\x00\x01v\x00\xa1\xec0\x8a\xf4\x00\x00\x00\x00IEND\xaeB`\x82")),
+            (r"parts/t.xml", Entry::Text(r#"<mujoco><asset><texture name="t" type="2d" file="t.png"/><material name="mt" texture="t"/></asset><worldbody><geom size=".1" material="mt"/></worldbody></mujoco>"#)),
+            (r"m/t.png", Entry::Bytes(b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x02\x00\x00\x00\x02\x08\x00\x00\x00\x00W\xddR\xf8\x00\x00\x00\x0eIDATx\x9cc\x10P`0p\x00\x00\x01v\x00\xa1\xec0\x8a\xf4\x00\x00\x00\x00IEND\xaeB`\x82")),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A04_assetdir_first_look_hit",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><compiler assetdir="ad"/><include file="parts/a.xml"/></mujoco>"#)),
+            (r"ad/x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+            (r"parts/a.xml", Entry::Text(r#"<mujoco><asset><mesh name="x" file="x.stl"/></asset><worldbody><geom type="mesh" mesh="x"/></worldbody></mujoco>"#)),
+            (r"parts/x.stl", Entry::Text(r"")),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A06_skin_beside_include",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><worldbody><body name="b"><geom size=".1"/></body></worldbody><include file="parts/s.xml"/></mujoco>"#)),
+            (r"parts/s.skn", Entry::Bytes(b"\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x80?\x00\x00\x80?\x00\x00\x80?")),
+            (r"parts/s.xml", Entry::Text(r#"<mujoco><deformable><skin name="s" file="s.skn"/></deformable></mujoco>"#)),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A06b_skin_in_asset_beside_include",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><worldbody><body name="b"><geom size=".1"/></body></worldbody><include file="parts/s.xml"/></mujoco>"#)),
+            (r"parts/s.skn", Entry::Bytes(b"\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x80?\x00\x00\x80?\x00\x00\x80?")),
+            (r"parts/s.xml", Entry::Text(r#"<mujoco><asset><skin name="s" file="s.skn"/></asset></mujoco>"#)),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A07_flexcomp_in_frame",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="parts/f.xml"/></mujoco>"#)),
+            (r"parts/f.xml", Entry::Text(r#"<mujoco><worldbody><frame><flexcomp name="f" type="mesh" file="x.stl" dim="2"/></frame></worldbody></mujoco>"#)),
+            (r"parts/x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A08_flexcomp_model_first_meshdir_misses",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><compiler meshdir="m"/><include file="parts/f.xml"/></mujoco>"#)),
+            (r"x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+            (r"parts/f.xml", Entry::Text(r#"<mujoco><worldbody><body name="fb"><flexcomp name="f" type="mesh" file="x.stl" dim="2"/></body></worldbody></mujoco>"#)),
+            (r"parts/x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+        ],
+        words: Some(r"invalid file on <flexcomp>: asset file not found: 'x.stl' (resolved to '{CASE}/m/x.stl') (flex 'f')"),
+        unix: false,
+    },
+    Tree {
+        name: r"A09_dir_quot",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="q&quot;u/part.xml"/></mujoco>"#)),
+            (r#"q"u/part.xml"#, Entry::Text(r#"<mujoco><asset><mesh name="x" file="x.stl"/></asset><worldbody><geom type="mesh" mesh="x"/></worldbody></mujoco>"#)),
+            (r#"q"u/x.stl"#, Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A09_dir_amp",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="p&amp;q/part.xml"/></mujoco>"#)),
+            (r"p&q/part.xml", Entry::Text(r#"<mujoco><asset><mesh name="x" file="x.stl"/></asset><worldbody><geom type="mesh" mesh="x"/></worldbody></mujoco>"#)),
+            (r"p&q/x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A09_dir_utf8",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="été/part.xml"/></mujoco>"#)),
+            (r"été/part.xml", Entry::Text(r#"<mujoco><asset><mesh name="x" file="x.stl"/></asset><worldbody><geom type="mesh" mesh="x"/></worldbody></mujoco>"#)),
+            (r"été/x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A15_first_look_perm_denied",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><include file="parts/a.xml"/></mujoco>"#)),
+            (r"x.stl", Entry::Locked(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+            (r"parts/a.xml", Entry::Text(r#"<mujoco><asset><mesh name="x" file="x.stl"/></asset><worldbody><geom type="mesh" mesh="x"/></worldbody></mujoco>"#)),
+            (r"parts/x.stl", Entry::Bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80?\x00\x00")),
+        ],
+        words: Some(r"mesh 'x': STL file 'x.stl' is empty"),
+        unix: true,
+    },
+    Tree {
+        name: r"A19_cube_with_file_and_texturedir",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><compiler texturedir="td"/><include file="parts/c.xml"/></mujoco>"#)),
+            (r"td/r.png", Entry::Text(r"")),
+            (r"parts/c.xml", Entry::Text(r#"<mujoco><asset><texture name="c" type="cube" fileright="r.png" fileleft="r.png" fileup="r.png" filedown="r.png" filefront="r.png" fileback="r.png"/><material name="m" texture="c"/></asset><worldbody><geom size=".1" material="m"/></worldbody></mujoco>"#)),
+            (r"parts/r.png", Entry::Bytes(b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x02\x00\x00\x00\x02\x08\x00\x00\x00\x00W\xddR\xf8\x00\x00\x00\x0eIDATx\x9cc\x10P`0p\x00\x00\x01v\x00\xa1\xec0\x8a\xf4\x00\x00\x00\x00IEND\xaeB`\x82")),
+        ],
+        words: Some(r"empty PNG file '{CASE}/td/r.png' (texture 'c')"),
+        unix: false,
+    },
+    Tree {
+        name: r"A20_hfield_assetdir_hit",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><compiler assetdir="ad" meshdir="md"/><include file="parts/h.xml"/></mujoco>"#)),
+            (r"ad/h.bin", Entry::Bytes(b"\x02\x00\x00\x00\x02\x00\x00\x00\xcd\xcc\xcc=\xcd\xccL>\x9a\x99\x99>\xcd\xcc\xcc>")),
+            (r"md/h.bin", Entry::Bytes(b"\x02\x00\x00\x00\x02\x00\x00\x00\xcd\xcc\xcc=\xcd\xccL>\x9a\x99\x99>\xcd\xcc\xcc>")),
+            (r"parts/h.bin", Entry::Text(r"")),
+            (r"parts/h.xml", Entry::Text(r#"<mujoco><asset><hfield name="h" file="h.bin" size="1 1 1 1"/></asset><worldbody><geom type="hfield" hfield="h"/></worldbody></mujoco>"#)),
+        ],
+        words: None,
+        unix: false,
+    },
+    Tree {
+        name: r"A28_texture_in_asset_include_in_asset_texturedir_hit",
+        entries: &[
+            (r"m.xml", Entry::Text(r#"<mujoco><compiler texturedir="td"/><asset><include file="parts/t.xml"/><material name="mt" texture="t"/></asset><worldbody><geom size=".1" material="mt"/></worldbody></mujoco>"#)),
+            (r"td/t.png", Entry::Bytes(b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x02\x00\x00\x00\x02\x08\x00\x00\x00\x00W\xddR\xf8\x00\x00\x00\x0eIDATx\x9cc\x10P`0p\x00\x00\x01v\x00\xa1\xec0\x8a\xf4\x00\x00\x00\x00IEND\xaeB`\x82")),
+            (r"parts/t.png", Entry::Text(r"")),
+            (r"parts/t.xml", Entry::Text(r#"<mujoco><texture name="t" type="2d" file="t.png"/></mujoco>"#)),
+        ],
+        words: None,
+        unix: false,
+    },
+];
+
+/// Each of [`TREES`] loads or is refused in its words.
+#[test]
+fn each_tree_loads_or_is_refused_as_mujoco_does() {
+    let mut measured = 0;
+    for tree in TREES {
+        if tree.unix && !cfg!(unix) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        if !write_tree(dir.path(), tree) {
+            continue;
+        }
+        let case = dir.path().to_str().unwrap();
+        let got = load_model_from_file(dir.path().join("m.xml"))
+            .err()
+            .map(|e| e.to_string());
+        assert_eq!(
+            got,
+            tree.words.map(|w| w.replace("{CASE}", case)),
+            "{}",
+            tree.name
+        );
+        measured += 1;
+    }
+    assert!(measured >= TREES.iter().filter(|t| !t.unix).count());
+}
+
+/// An included file's end tag holding an attribute over two lines, which the
+/// reader's text blanks and the file's own text keeps, then an include whose
+/// content is a line end alone: the include has no child, and the model loads
+/// (measured on MuJoCo 3.5.0) — the two texts, of different lengths once the
+/// attribute's line end is kept, are not read side by side.
+#[test]
+fn an_end_tags_attribute_over_two_lines_leaves_the_next_include_read() {
+    let (words, model) = outcome_in(&[
+        ("model.xml", Some(br#"<mujoco><include file="inc.xml"/></mujoco>"#)),
+        (
+            "inc.xml",
+            Some(b"<mujoco><worldbody><body name=\"b\"><geom size=\".1\"/></body x=\"1\n2\"><include file=\"inner.xml\">\n</include></worldbody></mujoco>"),
+        ),
+        ("inner.xml", Some(br#"<mujoco><geom size=".2"/></mujoco>"#)),
+    ]);
+    assert_eq!(words, None);
+    assert_eq!(model.unwrap().ngeom, 2);
 }

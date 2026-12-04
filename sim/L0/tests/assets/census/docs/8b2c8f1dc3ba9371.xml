@@ -1,0 +1,1 @@
+<mujoco><compiler meshdir="m"/><include file="parts/t.xml"/></mujoco>

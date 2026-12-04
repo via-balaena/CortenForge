@@ -15,9 +15,12 @@
 //! MuJoCo's schema or reader refuses it. Each refusal is located at the
 //! `<include>`: at its line where the model's file writes it, at line 0 where
 //! an included file does (MuJoCo's copy of an included element keeps no line).
+//! MuJoCo's set of included files, by path text, can miss a cycle, and it then
+//! recurses until it crashes; this crate refuses an include nested deeper than
+//! [`MAX_NESTING`] (registry D-INCLUDE-CYCLE).
 //!
-//! A `<mesh>`, `<texture>` or `<hfield>` of an `<asset>`, a `<skin>` of a
-//! `<deformable>` and a body's `<flexcomp>`, written in an included file, has
+//! A `<mesh>`, `<texture>`, `<hfield>` or `<skin>` of an `<asset>`, a `<skin>`
+//! of a `<deformable>` and a body's `<flexcomp>`, written in an included file, has
 //! its file taken from that file's directory where it is not found from the
 //! directory MuJoCo's reader first looks in (`ResolveFilePath`,
 //! `xml_util.cc:79-107`): the `file` is rewritten to that path, as MuJoCo
@@ -25,14 +28,18 @@
 //! first look reads.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use quick_xml::Reader;
-use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::builder::asset::{abs_prefix, combine, path_reduce, read_asset};
 use crate::error::{Location, MjcfError, Result};
+
+/// The deepest this crate nests includes: MuJoCo's set of included files, by
+/// path text, misses a cycle reached through a directory not the model's, and
+/// MuJoCo then recurses until it crashes (registry D-INCLUDE-CYCLE).
+const MAX_NESTING: usize = 1000;
 
 /// `xml`, the text of the model's file `model_file` as MuJoCo's XML reader
 /// gives it ([`crate::xml::XmlRead::text`]), with its includes expanded as
@@ -58,7 +65,7 @@ pub fn expand_includes(xml: &str, original: &str, model_file: &Path) -> Result<S
         included: HashSet::from([name]),
         dirs: CompilerDirs::default(),
         holes: Vec::new(),
-        open: Vec::new(),
+        depth: 0,
         out: String::with_capacity(xml.len()),
     };
     let main = Within {
@@ -133,9 +140,8 @@ struct Expansion {
     included: HashSet<String>,
     dirs: CompilerDirs,
     holes: Vec<Hole>,
-    /// The files being expanded, outermost first (registry
-    /// D-INCLUDE-CYCLE).
-    open: Vec<PathBuf>,
+    /// How many includes are being expanded, the outermost first ([`MAX_NESTING`]).
+    depth: usize,
     out: String,
 }
 
@@ -264,12 +270,10 @@ impl Expansion {
         if children.is_empty() {
             return Err(refuse(format!("Empty include file '{shown}'")));
         }
-        // A file met again inside its own expansion: MuJoCo recurses until it
-        // crashes where its set, by path text, misses it (registry
-        // D-INCLUDE-CYCLE); this crate refuses it as a repeat.
-        let identity = std::fs::canonicalize(&resource).unwrap_or_else(|_| resource.clone().into());
-        if self.open.contains(&identity) {
-            return Err(refuse(format!("File '{shown}' already included")));
+        // Nested deeper than MuJoCo nests without crashing on a cycle its set
+        // misses (registry D-INCLUDE-CYCLE).
+        if self.depth >= MAX_NESTING {
+            return Err(MjcfError::too_deep(MAX_NESTING).at(at));
         }
         let next_dir = dir_of(&resource).to_owned();
         let lower = name == "include";
@@ -282,9 +286,14 @@ impl Expansion {
             },
             main: false,
         };
-        self.open.push(identity);
+        self.depth += 1;
         if lower {
             self.walk(&children, &children_original, &inner, parents)?;
+            // The include's own line ends, after the content spliced in its
+            // place on one line: an element the model's file writes after an
+            // include of several lines keeps its line.
+            let ends = xml[tag.before..end].matches('\n').count();
+            self.out.extend(std::iter::repeat_n('\n', ends));
         } else {
             // Expanded for its own faults, then left as written: MuJoCo's
             // schema or reader refuses the name.
@@ -294,7 +303,7 @@ impl Expansion {
             self.holes.truncate(holes);
             self.out.push_str(&xml[tag.before..end]);
         }
-        self.open.pop();
+        self.depth -= 1;
         Ok(())
     }
 
@@ -346,10 +355,7 @@ impl Expansion {
             if at < copied || at + value.len() > span.end {
                 continue;
             }
-            let file = attr
-                .normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|e| MjcfError::xml(format!("invalid file attribute: {e}")))?
-                .into_owned();
+            let file = tinyxml2_value(value)?;
             self.out.push_str(&xml[copied..at]);
             self.holes.push(Hole {
                 at: self.out.len(),
@@ -446,7 +452,9 @@ fn file_attributes(name: &[u8], parent: Option<&str>) -> &'static [(&'static str
     match (name, parent) {
         (b"mesh", Some("asset")) => &[("file", FirstLook::Mesh)],
         (b"texture", Some("asset")) => CUBE,
-        (b"hfield", Some("asset")) | (b"skin", Some("deformable")) => &[("file", FirstLook::Asset)],
+        (b"hfield", Some("asset")) | (b"skin", Some("asset" | "deformable")) => {
+            &[("file", FirstLook::Asset)]
+        }
         (b"flexcomp", Some("worldbody" | "body" | "frame")) => &[("file", FirstLook::Model)],
         _ => &[],
     }
@@ -462,10 +470,12 @@ fn resolve_file(filename: &str, dir: &str, nearest: Option<&str>) -> String {
     path_reduce(&combine(nearest.unwrap_or(""), filename))
 }
 
-/// Whether the file system opens `path` (MuJoCo's file provider; a
-/// directory opens where the platform's `fopen` opens one).
+/// Whether MuJoCo's file provider opens `path`: where `stat` finds it
+/// (`OpenFile`, `user_vfs.cc:49-60`), a directory or a file it may not read
+/// among them, whose read then gives no byte (`FileToMemory`,
+/// `user_util.cc:1118-1175`).
 fn opens(path: &str) -> bool {
-    std::fs::File::open(path).is_ok()
+    std::fs::metadata(path).is_ok()
 }
 
 /// The content of an include not closed on itself, read to its end tag:
@@ -500,10 +510,11 @@ fn scan_content(
 /// MuJoCo copies into the include (`DeepClone` of each, `xml.cc:222-233`),
 /// empty where the root holds none; and the same spans of `original`, the
 /// text tinyxml2 read (of `xml`'s length). Each line end is a space: the
-/// copy spans no line of the document it is put in, so every element the
+/// copy spans no line of the document it is put in, and the include's own
+/// line ends follow it ([`Expansion::include`]), so every element the
 /// model's file writes keeps its line there, as in MuJoCo; one the copy
 /// holds is located at its include's line, where MuJoCo's copy has none
-/// (line 0). An attribute's line end is read as a space either way.
+/// (line 0). A line end inside an attribute's value is kept ([`one_line`]).
 fn root_children(xml: &str, original: &str) -> (String, String) {
     let mut reader = Reader::from_str(xml);
     let mut depth = 0usize;
@@ -542,8 +553,92 @@ fn root_children(xml: &str, original: &str) -> (String, String) {
         text.push_str(&xml[span.clone()]);
         read.push_str(original.get(span.clone()).unwrap_or_else(|| &xml[span]));
     }
-    let one_line = |t: String| t.replace(['\n', '\r'], " ");
-    (one_line(text), one_line(read))
+    // One length each, as the walk reads them side by side; where a
+    // line end in an end tag's attribute, which the reader's text blanks,
+    // makes them differ, the reader's text stands for both.
+    let (text, read) = (one_line(&text), one_line(&read));
+    if text.len() == read.len() {
+        (text, read)
+    } else {
+        (text.clone(), text)
+    }
+}
+
+/// `xml` on one line: a line end inside an attribute's value written as
+/// `&#10;`, which the parser reads as the line end tinyxml2 keeps there (a CR
+/// LF or a CR one line feed, `StrPair::GetStr`); any other a space (review
+/// RB-1: a name holding a line end kept it). A comment, CDATA or a processing
+/// instruction is passed over whole, its quotes no attribute's.
+fn one_line(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(c) = rest.chars().next() {
+        if c == '<' {
+            let close = ["<!--", "<![CDATA[", "<?"]
+                .iter()
+                .zip(["-->", "]]>", "?>"])
+                .find(|(open, _)| rest.starts_with(**open))
+                .map(|(_, close)| close);
+            let end = match close {
+                Some(close) => rest.find(close).map_or(rest.len(), |at| at + close.len()),
+                None => tag_end(rest),
+            };
+            let (part, after) = rest.split_at(end);
+            if close.is_some() {
+                out.push_str(&part.replace(['\n', '\r'], " "));
+            } else {
+                push_tag(&mut out, part);
+            }
+            rest = after;
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            out.push_str(&rest[..end].replace(['\n', '\r'], " "));
+            rest = &rest[end..];
+        }
+    }
+    out
+}
+
+/// Where the tag `xml` starts with ends: past its `>`, quotes read.
+fn tag_end(xml: &str) -> usize {
+    let mut quote = None;
+    for (at, c) in xml.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), _) if q == c => quote = None,
+            (None, '>') => return at + 1,
+            _ => {}
+        }
+    }
+    xml.len()
+}
+
+/// The tag `tag` on one line: a line end in a quoted value `&#10;` (a CR LF one),
+/// one between attributes a space.
+fn push_tag(out: &mut String, tag: &str) {
+    let mut quote = None;
+    let mut chars = tag.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                out.push(c);
+            }
+            (Some(q), _) if q == c => {
+                quote = None;
+                out.push(c);
+            }
+            (Some(_), '\r') => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("&#10;");
+            }
+            (Some(_), '\n') => out.push_str("&#10;"),
+            (None, '\n' | '\r') => out.push(' '),
+            _ => out.push(c),
+        }
+    }
 }
 
 /// The reader's place in `xml`, as an offset.
@@ -593,19 +688,27 @@ fn file_attribute(e: &BytesStart<'_>) -> Result<Option<String>> {
     attribute(e, "file")
 }
 
-/// `e`'s attribute `key` as the reader reads it: entities replaced, tabs
-/// and line ends spaces (`normalized_value`; MJCF is XML 1.0, which
-/// `Implicit1_0` reads as `Explicit1_0` does).
+/// `e`'s attribute `key` as tinyxml2 reads it ([`tinyxml2_value`]).
 fn attribute(e: &BytesStart<'_>, key: &str) -> Result<Option<String>> {
     for attr in e.attributes().with_checks(false).flatten() {
         if attr.key.as_ref() == key.as_bytes() {
-            let value = attr
-                .normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|e| MjcfError::include(format!("invalid include file attr: {e}")))?;
-            return Ok(Some(value.into_owned()));
+            return tinyxml2_value(&attr.value).map(Some);
         }
     }
     Ok(None)
+}
+
+/// An attribute's written value as tinyxml2 reads it (`StrPair::GetStr`,
+/// `ATTRIBUTE_VALUE`): a CR LF or a CR a line feed, then each entity
+/// replaced; a tab or a line end kept, where XML's normalization would make it
+/// a space (measured: MuJoCo 3.5.0 opens an include's file named with either).
+fn tinyxml2_value(raw: &[u8]) -> Result<String> {
+    let text = String::from_utf8_lossy(raw)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    quick_xml::escape::unescape(&text)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|e| MjcfError::include(format!("invalid attribute value: {e}")))
 }
 
 /// `value` written as an attribute's value in either quote.

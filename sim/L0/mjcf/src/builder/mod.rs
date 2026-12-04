@@ -916,7 +916,7 @@ const SPLICED_DEPTH_LIMIT: usize = 498;
 /// ```
 pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
     let path = path.as_ref();
-    let xml = std::fs::read_to_string(path).map_err(|e| MjcfError::io(path, e))?;
+    let xml = read_model_file(path)?;
     if xml.is_empty() {
         // MuJoCo 3.5.0's words for a file of no bytes (`xml.cc:353`).
         return Err(MjcfError::document(format!(
@@ -951,6 +951,30 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         })?;
         let mjcf = crate::parser::parse_read(spliced.text())?;
         model_from_mjcf_unwrapped(&mjcf, base_path, true)
+    })
+}
+
+/// The model's file read as MuJoCo 3.5.0's loader reads it (`ParseXML`,
+/// `xml.cc:323-370`): opened by its path reduced as text, so `lnk/../x.xml` is
+/// `x.xml` whatever `lnk` links to (`VFS::Open`, `user_vfs.cc:151-152`), and
+/// read to its size ([`asset::read_asset`]: none past `i32::MAX` or from a
+/// device whose size reads 0, a file of no bytes to its caller). A path that is
+/// not UTF-8 is opened as given.
+///
+/// # Errors
+///
+/// [`MjcfError::Io`] where the path names nothing, or the file is not UTF-8.
+fn read_model_file(path: &Path) -> Result<String> {
+    let opened = path.to_str().map_or_else(
+        || path.to_path_buf(),
+        |name| asset::path_reduce(name).into(),
+    );
+    std::fs::metadata(&opened).map_err(|e| MjcfError::io(path, e))?;
+    String::from_utf8(asset::read_asset(&opened)).map_err(|e| {
+        MjcfError::io(
+            path,
+            std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+        )
     })
 }
 
