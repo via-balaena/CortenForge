@@ -1,0 +1,3 @@
+<mujoco>
+<include file="inc/vt.xml"/>
+</mujoco>

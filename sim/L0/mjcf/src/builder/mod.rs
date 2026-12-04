@@ -939,6 +939,7 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         let spliced = crate::xml::read(&expanded_xml).map_err(|e| {
             if e.is_depth_exceeded() {
                 MjcfError::too_deep(SPLICED_DEPTH_LIMIT)
+                    .at(crate::parser::locate_element(&expanded_xml, e.offset()))
             } else {
                 e.into()
             }

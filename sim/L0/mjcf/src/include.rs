@@ -66,7 +66,8 @@ fn expand_includes_inner(
                 }
 
                 // Read the included file
-                let content = read_included(&resolved)?;
+                let content = read_included(&resolved, &file_attr)
+                    .map_err(|err| located_in_main(err, xml, reader.buffer_position(), main))?;
 
                 // Extract root children and splice them in
                 let children_xml = extract_root_children(&content, &resolved)?;
@@ -96,7 +97,8 @@ fn expand_includes_inner(
                     )));
                 }
 
-                let content = read_included(&resolved)?;
+                let content = read_included(&resolved, &file_attr)
+                    .map_err(|err| located_in_main(err, xml, reader.buffer_position(), main))?;
 
                 let children_xml = extract_root_children(&content, &resolved)?;
                 let expanded = expand_includes_inner(&children_xml, base_dir, seen, false)?;
@@ -135,12 +137,44 @@ fn expand_includes_inner(
     String::from_utf8(result).map_err(|e| MjcfError::include(format!("UTF-8 error: {e}")))
 }
 
-/// An included file's text, read as MuJoCo 3.5.0's XML reader reads it
-/// ([`crate::xml::read`]): its refusal in MuJoCo's words.
-fn read_included(path: &Path) -> Result<String> {
+/// An included file's text, read as MuJoCo 3.5.0's `IncludeXML` reads it
+/// (`xml.cc:170-201`): a file of no bytes refused before it is parsed, "Empty
+/// file '…'" (the file as its `<include>` writes it); a file MuJoCo's XML
+/// reader refuses ([`crate::xml::read`]), "Include error: 'XML parse error
+/// …'", its line breaks spaces. Each is cut at 499 bytes as MuJoCo cuts it
+/// ([`crate::xml::cut_as_mujoco`]); this crate's variant is named "include
+/// error", so the message is what follows MuJoCo's "Include error: ".
+fn read_included(path: &Path, file: &str) -> Result<String> {
     let content = std::fs::read_to_string(path).map_err(|e| MjcfError::io(path, e))?;
-    let read = crate::xml::read(&content).map_err(|e| MjcfError::include(e.to_string()))?;
+    if content.is_empty() {
+        return Err(MjcfError::include(crate::xml::cut_as_mujoco(&format!(
+            "Empty file '{file}'"
+        ))));
+    }
+    let read = crate::xml::read(&content).map_err(|e| {
+        let words = format!(
+            "Include error: 'XML parse error {}:\n{}\n'",
+            e.id(),
+            e.tinyxml2_text()
+        );
+        let words = crate::xml::cut_as_mujoco(&words).replace("\n'", "'");
+        let words = words.replace('\n', " ");
+        MjcfError::include(words.trim_start_matches("Include error: ").to_owned())
+    })?;
     Ok(read.text().to_owned())
+}
+
+/// `err`, raised for an `<include>` the main document writes, located at that
+/// element (`position`: the reader's, just after it), as MuJoCo names the
+/// `<include>` element's line; one an included file writes carries no
+/// location (ledger L302).
+fn located_in_main(err: MjcfError, xml: &str, position: u64, main: bool) -> MjcfError {
+    if main {
+        let offset = usize::try_from(position).unwrap_or(xml.len());
+        err.at(crate::parser::locate_element(xml, offset))
+    } else {
+        err
+    }
 }
 
 /// Extract the `file` attribute from an `<include>` element.

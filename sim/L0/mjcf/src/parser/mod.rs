@@ -59,7 +59,8 @@ use self::tendon::parse_tendons;
 ///
 /// Returns an error if MuJoCo 3.5.0's XML reader refuses the document
 /// ([`crate::xml`], in its words), its root is not `<mujoco>` (MuJoCo's
-/// loader's words), it breaks MuJoCo 3.5.0's schema (an element or attribute
+/// loader's words; `mujoco` in another case the schema's fault, `<robot>` not
+/// supported), it breaks MuJoCo 3.5.0's schema (an element or attribute
 /// it does not take, this crate's extensions aside, or an element it takes
 /// once written twice; `parser/schema`), holds an `<include>` (only a file's
 /// are expanded), or is missing required elements.
@@ -75,26 +76,23 @@ pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
 }
 
 /// MuJoCo 3.5.0's loader's root rule (`xml.cc`, `SpecFromXML`): a document's
-/// root is read as MJCF when its name is `mujoco` in any case, and as URDF when
-/// it is `robot`; any other root, and none, is refused in MuJoCo's words.
-/// `mujoco` in another case is refused here as MuJoCo's schema then refuses it
-/// ("Schema violation: unrecognized element"), and a URDF document as not
-/// supported (registry D-MJCF-URDF-ROOT: sim-urdf reads it).
+/// root is read as MJCF when its name is `mujoco` in any case — another case is
+/// refused after the includes are expanded, by the schema check, as MuJoCo's
+/// schema refuses it — and as URDF when it is `robot`, which this crate
+/// refuses as not supported (registry D-MJCF-URDF-ROOT: sim-urdf reads it); any
+/// other root, and none, is refused in MuJoCo's words (without its `XML Error:`
+/// prefix, as this crate gives MuJoCo's words elsewhere).
 pub fn check_root(read: &crate::xml::XmlRead) -> Result<()> {
-    let at = || locate(read.text(), read.text().find('<').unwrap_or(0));
     match read.root() {
         None => Err(MjcfError::document("XML root element not found")),
-        Some("mujoco") => Ok(()),
-        Some(root) if root.eq_ignore_ascii_case("mujoco") => {
-            Err(MjcfError::document(format!("unrecognized element <{root}>")).at(at()))
-        }
+        Some(root) if root.eq_ignore_ascii_case("mujoco") => Ok(()),
         Some(root) if root.eq_ignore_ascii_case("robot") => Err(MjcfError::unsupported(format!(
             "a URDF document (root <{root}>), which MuJoCo 3.5.0 reads as URDF: sim-urdf reads it"
         ))
-        .at(at())),
-        Some(root) => Err(MjcfError::document(format!(
+        .at(locate(read.text(), read.text().find('<').unwrap_or(0)))),
+        Some(root) => Err(MjcfError::document(crate::xml::cut_as_mujoco(&format!(
             "Unrecognized XML model type: '{root}'"
-        ))),
+        )))),
     }
 }
 
@@ -122,6 +120,11 @@ pub fn parse_read(xml: &str) -> Result<MjcfModel> {
 /// Where byte `offset` of `xml` falls: the line of the last element that
 /// starts before it, and the path of elements open at that element (the root
 /// `<mujoco>` left out, the last eight kept).
+pub fn locate_element(xml: &str, offset: usize) -> Location {
+    locate(xml, offset)
+}
+
+/// [`locate_element`].
 fn locate(xml: &str, offset: usize) -> Location {
     let (end, _, last) = scan_to(xml, offset);
     let Some((before, path)) = last else {
@@ -210,30 +213,20 @@ fn parse_mjcf_reader<R: BufRead>(
     locate_at: &dyn Fn(u64) -> Location,
 ) -> Result<MjcfModel> {
     let mut buf = Vec::new();
-    let mut model: Option<MjcfModel> = None;
-
+    // The text holds the root alone (`crate::xml::XmlRead::text`), and the
+    // schema check took its name: the first element read is the `<mujoco>`.
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e)))
-                if e.name().as_ref() == b"mujoco" =>
-            {
+            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let empty = matches!(event, Event::Empty(_));
-                // MuJoCo 3.5.0 reads the first root element (tinyxml2's
-                // `RootElement`); a later one is skipped.
-                if model.is_none() {
-                    model = Some(parse_mujoco(reader, e, empty, locate_at)?);
-                } else {
-                    skip_element(reader, b"mujoco", empty)?;
-                }
+                return parse_mujoco(reader, e, empty, locate_at);
             }
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => return Err(MjcfError::xml("no root element read")),
             Ok(_) => {}
             Err(e) => return Err(MjcfError::xml(e)),
         }
         buf.clear();
     }
-
-    model.ok_or_else(|| MjcfError::xml("no <mujoco> root element"))
 }
 
 /// Parse the mujoco root element and its children (`empty`: it closed

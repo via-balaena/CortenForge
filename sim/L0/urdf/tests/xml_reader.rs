@@ -247,3 +247,19 @@ fn an_empty_file_is_refused_in_mujocos_words() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(err, format!("ParseXML: empty file '{}'", path.display()));
 }
+
+/// MuJoCo 3.5.0 cuts its loader's words at 499 bytes (measured: a 600-byte
+/// root name's "XML Error: Unrecognized XML model type" is 510 characters
+/// with its prefix; round 1 RA-5).
+#[test]
+fn the_loaders_words_are_cut_as_mujoco_cuts_them() {
+    let name = "b".repeat(600);
+    let err = load_urdf_model(&format!(r#"<{name}><link name="x"/></{name}>"#))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err.len(), 499, "{err}");
+    assert!(
+        err.starts_with("Unrecognized XML model type: 'bbb"),
+        "{err}"
+    );
+}

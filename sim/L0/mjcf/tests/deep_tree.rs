@@ -127,6 +127,15 @@ fn the_depth_rule_reads_the_document_after_its_includes_are_spliced() {
         matches!(err, MjcfError::TooDeep { limit: 498, .. }),
         "{err}"
     );
+    // Located in the spliced document, at the element past the limit, as
+    // main's quick-xml check located it (round 1 RW-1, RB-1).
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "nested deeper than 498 (line 1: … >{})",
+            " body >".repeat(7) + " body"
+        ),
+    );
 }
 
 /// A chain of `n` bodies built in code without recursing, the innermost

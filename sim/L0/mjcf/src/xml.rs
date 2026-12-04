@@ -5,10 +5,11 @@
 //! does (`tinyxml2.cpp`, the copy MuJoCo 3.5.0 fetches), and refuses it in
 //! MuJoCo's words ([`XmlError`]: tinyxml2's error, its line and its detail).
 //! A document it accepts comes back as the same text with what tinyxml2 drops
-//! or reads otherwise blanked to spaces, each byte at its offset and each line
+//! or reads otherwise blanked to spaces, of the same length and with each line
 //! end kept ([`XmlRead::text`]). quick-xml, which sim-mjcf and sim-urdf read
 //! elements with, then reads the elements and attributes tinyxml2 read, and an
-//! offset into the text is where the document wrote it. Blanked or moved:
+//! offset into the text is where the document wrote it, but in a tag whose
+//! name the list below moves. Blanked or moved:
 //!
 //! - every node outside the root element (MuJoCo reads `RootElement()`
 //!   only), a byte-order mark, and the bytes from a NUL on (tinyxml2 parses a
@@ -51,6 +52,17 @@ const MISMATCHED_ELEMENT: u8 = 14;
 const PARSING: u8 = 15;
 const DEPTH_EXCEEDED: u8 = 18;
 
+/// MuJoCo 3.5.0's text for a loader's fault as its `mjXError` keeps it: cut
+/// at 499 bytes (`char temp[500]`, `xml_util.cc:259-266`), at a character's
+/// boundary (MuJoCo cuts mid-character).
+pub fn cut_as_mujoco(text: &str) -> String {
+    let mut end = text.len().min(499);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
 /// A document tinyxml2 refuses, as MuJoCo 3.5.0 reports it: "XML parse error
 /// %d:\n%s\n" (`xml.cc:261`), its line breaks written as spaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +70,8 @@ pub struct XmlError {
     id: u8,
     line: usize,
     detail: Option<String>,
+    /// Where the parse stood in the document when it failed (bytes).
+    offset: usize,
 }
 
 impl XmlError {
@@ -92,10 +106,17 @@ impl XmlError {
     pub(crate) fn is_depth_exceeded(&self) -> bool {
         self.id == DEPTH_EXCEEDED
     }
-}
 
-impl fmt::Display for XmlError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// Where the parse stood in the document when it failed (bytes).
+    pub(crate) fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// tinyxml2's own text (`ErrorStr`): "Error=… Line number=L[: detail]",
+    /// cut at 999 bytes, at a character's boundary (this crate's text is
+    /// UTF-8: tinyxml2 cuts mid-character, which MuJoCo's Python binding then
+    /// cannot decode, measured).
+    pub(crate) fn tinyxml2_text(&self) -> String {
         let mut text = format!(
             "Error={} ErrorID={} (0x{:x}) Line number={}",
             self.name(),
@@ -111,7 +132,14 @@ impl fmt::Display for XmlError {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        write!(f, "XML parse error {}: {}", self.id, &text[..end])
+        text.truncate(end);
+        text
+    }
+}
+
+impl fmt::Display for XmlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "XML parse error {}: {}", self.id, self.tinyxml2_text())
     }
 }
 
@@ -126,7 +154,7 @@ pub struct XmlRead {
 
 impl XmlRead {
     /// The document with what tinyxml2 drops or reads otherwise blanked or
-    /// moved (the module's list), each byte at its offset.
+    /// moved (the module's list), its length and line ends the document's.
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -176,9 +204,10 @@ fn read_parsed(xml: &str) -> Result<(XmlRead, Parser<'_>), XmlError> {
             id: EMPTY_DOCUMENT,
             line: 0,
             detail: None,
+            offset: p,
         });
     }
-    parser.parse_deep(p, None);
+    parser.parse_document(p);
     if let Some(error) = parser.error.take() {
         return Err(error);
     }
@@ -283,16 +312,26 @@ enum ClosingType {
     Closing,
 }
 
-/// What an element's parse met.
-enum Parsed {
-    /// A closing tag, `</name …>`.
-    Closing(String),
-    /// An element, and the name of the end tag its children's parse met.
-    Element {
-        name: String,
-        closing: ClosingType,
-        end: Option<String>,
-    },
+/// A tag tinyxml2 read: its name, how it closed, and the position after it.
+struct Tag {
+    name: String,
+    closing: ClosingType,
+    end: usize,
+}
+
+/// An element whose children are being read: its name, its line, and where it
+/// starts.
+struct Open {
+    name: String,
+    line: usize,
+    start: usize,
+}
+
+/// A level of the parse: the document's (`open` `None`) or an open element's
+/// children, and whether its nodes so far are all declarations.
+struct Level {
+    open: Option<Open>,
+    only_declarations: bool,
 }
 
 struct Parser<'a> {
@@ -333,7 +372,17 @@ impl Parser<'_> {
     }
 
     fn set_error(&mut self, id: u8, line: usize, detail: Option<String>) {
-        self.error = Some(XmlError { id, line, detail });
+        self.set_error_at(id, line, detail, 0);
+    }
+
+    /// [`Self::set_error`], the parse standing at byte `offset`.
+    fn set_error_at(&mut self, id: u8, line: usize, detail: Option<String>, offset: usize) {
+        self.error = Some(XmlError {
+            id,
+            line,
+            detail,
+            offset,
+        });
     }
 
     /// `XMLUtil::SkipWhiteSpace`, counting line ends.
@@ -415,130 +464,159 @@ impl Parser<'_> {
         Some((kind, line, q + kind.prefix()))
     }
 
-    /// `XMLNode::ParseDeep` (`tinyxml2.cpp:1072-1186`): the nodes from `p` to
-    /// the end, an error or a closing tag, whose name it writes to
-    /// `parent_end` (`None`: the document's level, where a closing tag ends
-    /// the parse). The position after the closing tag, or `None`.
-    fn parse_deep(&mut self, p: usize, parent_end: Option<&mut Option<String>>) -> Option<usize> {
-        // `DepthTracker`.
-        self.depth += 1;
-        if self.depth == MAX_DEPTH {
-            let line = self.line;
-            self.set_error(
-                DEPTH_EXCEEDED,
-                line,
-                Some("Element nesting is too deep.".into()),
-            );
-        }
-        let result = if self.error.is_some() {
-            None
-        } else {
-            self.parse_nodes(p, parent_end)
-        };
-        self.depth -= 1;
-        result
-    }
-
-    /// [`Self::parse_deep`]'s loop.
-    fn parse_nodes(
-        &mut self,
-        mut p: usize,
-        mut parent_end: Option<&mut Option<String>>,
-    ) -> Option<usize> {
-        let document = parent_end.is_none();
-        // This level's nodes so far are all declarations.
-        let mut only_declarations = true;
-        while let Some((kind, line, from)) = self.identify(p) {
+    /// `XMLNode::ParseDeep` (`tinyxml2.cpp:1072-1186`) for the document and,
+    /// for each open element, its children, without recursing: `levels` holds
+    /// the document's level and each open element's, the innermost last, and
+    /// `depth` counts them as tinyxml2's `DepthTracker` counts its calls. The
+    /// parse stops at the first error, at the document's end, or at a closing
+    /// tag at the document's level, which ends it without an error.
+    fn parse_document(&mut self, mut p: usize) {
+        let mut levels = vec![Level {
+            open: None,
+            only_declarations: true,
+        }];
+        self.depth = 1;
+        while let Some(level) = levels.last() {
+            let document = level.open.is_none();
+            let only_declarations = level.only_declarations;
+            let Some((kind, line, from)) = self.identify(p) else {
+                // The end inside an open element: its parse returned nothing,
+                // and its parent names it (`XML_ERROR_PARSING`).
+                if let Some(open) = &level.open {
+                    let line = open.line;
+                    self.set_error(PARSING, line, None);
+                }
+                return;
+            };
             let start = if kind == Kind::Text {
                 p
             } else {
                 from - kind.prefix()
             };
-            if !document {
-                // Whitespace between nodes quick-xml would read as text.
-                for at in p..start {
-                    if matches!(self.s[at], 0x0b | 0x0c) {
-                        self.edits.push(Edit::Space(at));
-                    }
+            if kind == Kind::Element {
+                #[cfg(test)]
+                if document {
+                    self.in_root = self.root.is_none();
                 }
+                let Some(tag) = self.parse_tag(from, line) else {
+                    // A tag's own error stands; a name that does not start
+                    // is `XML_ERROR_PARSING` at the tag's line.
+                    if self.error.is_none() {
+                        self.set_error(PARSING, line, None);
+                    }
+                    return;
+                };
+                p = tag.end;
+                let complete = match tag.closing {
+                    // A closing tag at the document's level ends the parse.
+                    ClosingType::Closing if document => return,
+                    // A closing tag ends its level: the element it closes is
+                    // complete if the names match.
+                    ClosingType::Closing => {
+                        #[cfg(test)]
+                        if self.in_root {
+                            self.seen.push(Seen::End(tag.name.clone()));
+                        }
+                        let open = levels.pop().and_then(|l| l.open);
+                        self.depth -= 1;
+                        let Some(open) = open else { return };
+                        if open.name != tag.name {
+                            self.set_error(
+                                MISMATCHED_ELEMENT,
+                                open.line,
+                                Some(format!("XMLElement name={}", open.name)),
+                            );
+                            return;
+                        }
+                        Some((open.name, open.start))
+                    }
+                    ClosingType::Closed => Some((tag.name, start)),
+                    // The document's end just after the tag: no end tag.
+                    ClosingType::Open if p >= self.s.len() => {
+                        self.set_error(
+                            MISMATCHED_ELEMENT,
+                            line,
+                            Some(format!("XMLElement name={}", tag.name)),
+                        );
+                        return;
+                    }
+                    ClosingType::Open => {
+                        levels.push(Level {
+                            open: Some(Open {
+                                name: tag.name,
+                                line,
+                                start,
+                            }),
+                            only_declarations: true,
+                        });
+                        // `DepthTracker`, at the start of the children's parse.
+                        self.depth += 1;
+                        if self.depth == MAX_DEPTH {
+                            let line = self.line;
+                            self.set_error_at(
+                                DEPTH_EXCEEDED,
+                                line,
+                                Some("Element nesting is too deep.".into()),
+                                p,
+                            );
+                            return;
+                        }
+                        None
+                    }
+                };
+                if let Some((name, start)) = complete
+                    && let Some(parent) = levels.last_mut()
+                {
+                    if parent.open.is_none() && self.root.is_none() {
+                        self.root = Some(Root {
+                            name,
+                            start,
+                            end: p,
+                        });
+                    }
+                    parent.only_declarations = false;
+                }
+                continue;
             }
-            let mut parsed = None;
             let after = match kind {
                 Kind::Declaration => self.parse_text(from, b"?>").ok_or(PARSING_DECLARATION),
                 Kind::Comment => self.parse_text(from, b"-->").ok_or(PARSING_COMMENT),
                 Kind::CData => self.parse_text(from, b"]]>").ok_or(PARSING_CDATA),
                 Kind::Unknown => self.parse_text(from, b">").ok_or(PARSING_UNKNOWN),
-                Kind::Text => self.parse_text_node(from, line),
-                Kind::Element => {
-                    #[cfg(test)]
-                    if document {
-                        self.in_root = self.root.is_none();
-                    }
-                    self.parse_element(from, line, &mut parsed)
-                }
+                // An element was read above.
+                Kind::Text | Kind::Element => self.parse_text_node(from, line),
             };
             let q = match after {
                 Ok(q) => q,
                 Err(id) => {
-                    // A node's own error stands; otherwise `XML_ERROR_PARSING`
-                    // at the node's line.
+                    // The node's own error (a comment's, a declaration's, …,
+                    // a text's at the document's end) stands; a text that
+                    // ends at the last byte, `<`, is `XML_ERROR_PARSING`.
                     if self.error.is_none() {
                         self.set_error(id, line, None);
                     }
-                    return None;
+                    return;
                 }
             };
-            match (kind, parsed) {
-                (Kind::Declaration, _) if !(document && only_declarations) => {
-                    let value = normalize_line_ends(&self.s[from..q - 2]);
-                    self.set_error(
-                        PARSING_DECLARATION,
-                        line,
-                        Some(format!("XMLDeclaration value={value}")),
-                    );
-                    return None;
-                }
-                (Kind::Element, Some(Parsed::Closing(name))) => {
-                    #[cfg(test)]
-                    if !document && self.in_root {
-                        self.seen.push(Seen::End(name.clone()));
-                    }
-                    if let Some(parent) = parent_end.as_deref_mut() {
-                        *parent = Some(name);
-                    }
-                    return Some(q);
-                }
-                (Kind::Element, Some(Parsed::Element { name, closing, end })) => {
-                    let mismatch = match (closing, &end) {
-                        (ClosingType::Open, None) => true,
-                        (ClosingType::Open, Some(end)) => *end != name,
-                        (_, end) => end.is_some(),
-                    };
-                    if mismatch {
-                        self.set_error(
-                            MISMATCHED_ELEMENT,
-                            line,
-                            Some(format!("XMLElement name={name}")),
-                        );
-                        return None;
-                    }
-                    if document && self.root.is_none() {
-                        self.root = Some(Root {
-                            name,
-                            start,
-                            end: q,
-                        });
-                    }
-                }
-                // Inside an element, a node that is not one is blanked; at
-                // the document's level every byte but the root's is.
-                (_, _) if !document => self.edits.push(Edit::Blank(start, q)),
-                _ => {}
+            if kind == Kind::Declaration && !(document && only_declarations) {
+                let value = normalize_line_ends(&self.s[from..q - 2]);
+                self.set_error(
+                    PARSING_DECLARATION,
+                    line,
+                    Some(format!("XMLDeclaration value={value}")),
+                );
+                return;
             }
-            only_declarations &= kind == Kind::Declaration;
+            // Inside an element, a node that is not one is blanked; at the
+            // document's level every byte but the root's is.
+            if !document {
+                self.edits.push(Edit::Blank(start, q));
+            }
+            if let Some(level) = levels.last_mut() {
+                level.only_declarations &= kind == Kind::Declaration;
+            }
             p = q;
         }
-        None
     }
 
     /// `XMLText::ParseDeep` (`tinyxml2.cpp:1233-1257`): text ends before a
@@ -554,15 +632,11 @@ impl Parser<'_> {
         }
     }
 
-    /// `XMLElement::ParseDeep` (`tinyxml2.cpp:2075-2097`) from just after the
-    /// `<`: its name, attributes and, an open one's, children, what it met in
-    /// `parsed`. The position after it, or the error to set when none is.
-    fn parse_element(
-        &mut self,
-        from: usize,
-        line: usize,
-        parsed: &mut Option<Parsed>,
-    ) -> Result<usize, u8> {
+    /// `XMLElement::ParseDeep`'s tag (`tinyxml2.cpp:2075-2091`) from just after
+    /// the `<`: its name, attributes and how it closed, and the position after
+    /// it; `None` when it does not parse (the error set, or a name that does
+    /// not start, for the caller to name).
+    fn parse_tag(&mut self, from: usize, line: usize) -> Option<Tag> {
         let mut p = self.skip_tag_whitespace(from);
         let mut closing = ClosingType::Open;
         let slash = p;
@@ -570,14 +644,10 @@ impl Parser<'_> {
             closing = ClosingType::Closing;
             p += 1;
         }
-        let Some(name_end) = self.parse_name(p) else {
-            return Err(PARSING);
-        };
+        let name_end = self.parse_name(p)?;
         let name = String::from_utf8_lossy(&self.s[p..name_end]).into_owned();
         let was_closing = closing == ClosingType::Closing;
-        let Some(q) = self.parse_attributes(name_end, &mut closing, &name, line) else {
-            return Err(PARSING);
-        };
+        let q = self.parse_attributes(name_end, &mut closing, &name, line)?;
         // The tag as quick-xml is to read it: `<name` or `</name`, then the
         // whitespace that stood before.
         if was_closing && closing == ClosingType::Closed {
@@ -597,11 +667,9 @@ impl Parser<'_> {
         }
         if closing == ClosingType::Closing {
             self.edits.push(Edit::Blank(name_end, q - 1));
-            *parsed = Some(Parsed::Closing(name));
-            return Ok(q);
         }
         #[cfg(test)]
-        if self.in_root {
+        if self.in_root && closing != ClosingType::Closing {
             let text =
                 |from: usize, to: usize| String::from_utf8_lossy(&self.s[from..to]).into_owned();
             let attributes = self
@@ -615,18 +683,11 @@ impl Parser<'_> {
                 closing == ClosingType::Closed,
             ));
         }
-        if q >= self.s.len() || closing == ClosingType::Closed {
-            *parsed = Some(Parsed::Element {
-                name,
-                closing,
-                end: None,
-            });
-            return Ok(q);
-        }
-        let mut end = None;
-        let after = self.parse_deep(q, Some(&mut end));
-        *parsed = Some(Parsed::Element { name, closing, end });
-        after.ok_or(PARSING)
+        Some(Tag {
+            name,
+            closing,
+            end: q,
+        })
     }
 
     /// `XMLElement::ParseAttributes` (`tinyxml2.cpp:1959-2016`) from the name's
@@ -837,8 +898,11 @@ mod tests {
     }
 
     /// For each document the reader accepts, quick-xml reads from its text
-    /// the elements and attributes tinyxml2 read, in order: the census's
-    /// documents, and each with four changes made by a fixed sequence.
+    /// the elements and attributes the reader read, in order: the census's
+    /// documents, and each with four changes made by a fixed sequence. It
+    /// holds the blanking to the reader's own reading; the reader against
+    /// tinyxml2 is measured outside the suite (the PR's fuzz on MuJoCo 3.5.0,
+    /// its review's tinyxml2 compiled alone: round 1 RA-8).
     #[test]
     fn quick_xml_reads_what_tinyxml2_read() {
         let dir =

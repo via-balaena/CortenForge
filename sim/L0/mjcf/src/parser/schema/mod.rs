@@ -165,6 +165,14 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
     if let Some(include) = first_include(&elements, root) {
         return Err(MjcfError::unexpanded_include().at(locate(include.end_of_tag)));
     }
+    // The root's name in another case (`MUJOCO`), which MuJoCo's loader reads
+    // as MJCF and its schema refuses ("Schema violation: unrecognized
+    // element"), its includes expanded first.
+    let name = &elements[root].name;
+    if name != "mujoco" {
+        let at = locate(xml.find('<').unwrap_or(0));
+        return Err(MjcfError::document(format!("unrecognized element <{name}>")).at(at));
+    }
     let checker = Checker {
         elements: &elements,
         locate,

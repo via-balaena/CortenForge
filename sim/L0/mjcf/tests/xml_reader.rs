@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use sim_mjcf::{load_model, load_model_from_file};
+use sim_mjcf::{load_model, load_model_from_file, parse_mjcf_str};
 
 /// What MuJoCo 3.5.0 makes of a document.
 enum Want {
@@ -399,19 +399,39 @@ const CASES: &[(&str, &str, Want)] = &[
     ),
 ];
 
+/// Each case through `parse_mjcf_str` (the parse alone), `load_model` (its
+/// text) and `load_model_from_file` (the same text written to a file), as
+/// MuJoCo 3.5.0 read the file (round 1 RW-3, RA-1: the file path's and the
+/// parse's root rules were held by no test).
 #[test]
 fn each_document_is_read_as_mujocos_xml_reader_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
     let mut wrong = Vec::new();
     for (name, xml, want) in CASES {
-        match (load_model(xml), want) {
-            (Ok(m), Want::Loads(model, nbody, ngeom))
-                if (m.name.as_str(), m.nbody, m.ngeom) == (*model, *nbody, *ngeom) => {}
+        let path = dir.path().join(format!("{name}.xml"));
+        std::fs::write(&path, xml).unwrap();
+        match (parse_mjcf_str(xml), want) {
+            (Ok(_), Want::Loads(..)) => {}
             (Err(e), Want::Refused(words)) if e.to_string() == *words => {}
-            (Ok(m), _) => wrong.push(format!(
-                "{name}: loads ({}, {}, {})",
-                m.name, m.nbody, m.ngeom
-            )),
-            (Err(e), _) => wrong.push(format!("{name}: {e}")),
+            (Ok(_), _) => wrong.push(format!("{name} (parse): parses")),
+            (Err(e), _) => wrong.push(format!("{name} (parse): {e}")),
+        }
+        for how in ["text", "file"] {
+            let loaded = if how == "text" {
+                load_model(xml)
+            } else {
+                load_model_from_file(&path)
+            };
+            match (loaded, want) {
+                (Ok(m), Want::Loads(model, nbody, ngeom))
+                    if (m.name.as_str(), m.nbody, m.ngeom) == (*model, *nbody, *ngeom) => {}
+                (Err(e), Want::Refused(words)) if e.to_string() == *words => {}
+                (Ok(m), _) => wrong.push(format!(
+                    "{name} ({how}): loads ({}, {}, {})",
+                    m.name, m.nbody, m.ngeom
+                )),
+                (Err(e), _) => wrong.push(format!("{name} ({how}): {e}")),
+            }
         }
     }
     assert!(
@@ -535,4 +555,178 @@ fn a_line_end_inside_a_node_is_counted() {
     ] {
         assert_eq!(load_model(xml).unwrap_err().to_string(), words, "{xml:?}");
     }
+}
+
+/// The files an `<include>` names below (each in `inc/`).
+const INCLUDED: [(&str, &str); 6] = [
+    (
+        "part.xml",
+        r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#,
+    ),
+    (
+        "textend.xml",
+        r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>junk"#,
+    ),
+    (
+        "vt.xml",
+        "<mujoco><worldbody\u{b}><geom size=\".1\"/></worldbody></mujoco>",
+    ),
+    (
+        "decl.xml",
+        r#"<mujoco><?pi x?><worldbody><geom size=".1"/></worldbody></mujoco>"#,
+    ),
+    ("empty.xml", ""),
+    (
+        "bad.xml",
+        "<mujoco>\n<worldbody><geom size=/></worldbody></mujoco>",
+    ),
+];
+
+/// A main file `xml` in a directory holding [`INCLUDED`], loaded.
+fn load_with_includes(xml: &str) -> sim_mjcf::Result<sim_core::Model> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("inc")).unwrap();
+    for (name, text) in INCLUDED {
+        std::fs::write(dir.path().join("inc").join(name), text).unwrap();
+    }
+    let path = dir.path().join("main.xml");
+    std::fs::write(&path, xml).unwrap();
+    load_model_from_file(&path)
+}
+
+/// An included file read as MuJoCo 3.5.0's `IncludeXML` reads it, in its
+/// words, at its `<include>` element's line (each measured; round 1 RW-2,
+/// RA-1, RA-6, RB-3, RB-5): one MuJoCo's XML reader refuses ("Include error:
+/// 'XML parse error …'", the included file's line), one of no bytes ("Empty
+/// file '…'", refused before it is parsed), one it accepts (a vertical tab in
+/// a tag, loading). `<include>`'s own repeated or malformed `file` is the main
+/// file's XML fault (ledger L315; round 1 RW-5). A root `mujoco` in another
+/// case has its includes expanded before the schema refuses it (round 1 RB-2:
+/// MuJoCo names a missing include first).
+#[test]
+fn an_included_file_is_read_as_mujocos_include_reads_it() {
+    let words7 =
+        "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=";
+    for (xml, words) in [
+        (
+            "<mujoco>\n<include file=\"inc/textend.xml\"/>\n</mujoco>".to_owned(),
+            "include error: 'XML parse error 8: Error=XML_ERROR_PARSING_TEXT ErrorID=8 (0x8) Line number=1' (line 2: include)".to_owned(),
+        ),
+        (
+            "<mujoco>\n<include file=\"inc/decl.xml\"/>\n</mujoco>".to_owned(),
+            "include error: 'XML parse error 11: Error=XML_ERROR_PARSING_DECLARATION ErrorID=11 (0xb) Line number=1: XMLDeclaration value=pi x' (line 2: include)".to_owned(),
+        ),
+        (
+            "<mujoco>\n<include file=\"inc/empty.xml\"/>\n</mujoco>".to_owned(),
+            "include error: Empty file 'inc/empty.xml' (line 2: include)".to_owned(),
+        ),
+        (
+            "<mujoco>\n\n<include file=\"inc/bad.xml\"/>\n</mujoco>".to_owned(),
+            format!("include error: '{words7}2: XMLElement name=geom' (line 3: include)"),
+        ),
+        (
+            r#"<mujoco><include file="inc/part.xml" file="inc/part.xml"/></mujoco>"#.to_owned(),
+            format!("{words7}1: XMLElement name=include"),
+        ),
+        (
+            "<mujoco><include file=/></mujoco>".to_owned(),
+            format!("{words7}1: XMLElement name=include"),
+        ),
+        (
+            r#"<MUJOCO><include file="inc/part.xml"/></MUJOCO>"#.to_owned(),
+            "unrecognized element <MUJOCO> (line 1)".to_owned(),
+        ),
+    ] {
+        let err = load_with_includes(&xml).unwrap_err().to_string();
+        assert_eq!(err, words, "{xml}");
+    }
+    let err = load_with_includes(r#"<MUJOCO><include file="inc/missing.xml"/></MUJOCO>"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with("cannot read '") && err.contains("missing.xml"),
+        "{err}"
+    );
+    let m = load_with_includes("<mujoco>\n<include file=\"inc/vt.xml\"/>\n</mujoco>").unwrap();
+    assert_eq!((m.nbody, m.ngeom), (1, 1));
+}
+
+/// A location after a node blanked for quick-xml that spans lines (a
+/// declaration and a comment, a comment) is MuJoCo 3.5.0's line: the blanking
+/// keeps each line end (measured: "Element 'geom', line 6"; round 1 RA-2).
+#[test]
+fn a_location_after_a_blanked_node_of_several_lines_is_mujocos() {
+    for xml in [
+        "<?xml version=\"1.0\"?>\n<!-- a\nb -->\n<mujoco>\n<worldbody>\n<geom size=\"x\"/>\n</worldbody>\n</mujoco>",
+        "<mujoco>\n<!-- a\nb\nc -->\n<worldbody>\n<geom size=\"x\"/>\n</worldbody>\n</mujoco>",
+    ] {
+        assert_eq!(
+            load_model(xml).unwrap_err().to_string(),
+            "bad number \"x\" in attribute 'size' on <geom> (line 6: worldbody > geom)",
+            "{xml:?}"
+        );
+    }
+}
+
+/// tinyxml2's rules the round 1 review's mutants showed held by no test (RA-3),
+/// each in MuJoCo 3.5.0's words (measured): a text node is named at its first
+/// byte that is not whitespace, its leading line ends counted once; a tag that
+/// runs to the document's end is named at its own line; a declaration's
+/// `\n\r` is one line end; text that ends at a last `<` is error 15, not 8.
+#[test]
+fn more_of_tinyxml2s_rules_in_mujocos_words() {
+    for (xml, words) in [
+        (
+            "<mujoco>\n x<worldbody><geom size=/></worldbody></mujoco>",
+            "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=2: XMLElement name=geom",
+        ),
+        (
+            "<mujoco/>\n\nabc",
+            "XML parse error 8: Error=XML_ERROR_PARSING_TEXT ErrorID=8 (0x8) Line number=3",
+        ),
+        (
+            "<mujoco>\n<worldbody\n\n",
+            "XML parse error 6: Error=XML_ERROR_PARSING_ELEMENT ErrorID=6 (0x6) Line number=2: XMLElement name=worldbody",
+        ),
+        (
+            "<mujoco/><?a\n\rb?>",
+            "XML parse error 11: Error=XML_ERROR_PARSING_DECLARATION ErrorID=11 (0xb) Line number=1: XMLDeclaration value=a\nb",
+        ),
+        (
+            "<mujoco/>abc<",
+            "XML parse error 15: Error=XML_ERROR_PARSING ErrorID=15 (0xf) Line number=1",
+        ),
+    ] {
+        assert_eq!(load_model(xml).unwrap_err().to_string(), words, "{xml:?}");
+    }
+}
+
+/// tinyxml2 cuts its text at 999 bytes in the middle of a character, which
+/// MuJoCo 3.5.0's Python binding cannot then decode (measured); this crate
+/// cuts at the character before (round 1 RA-3's M07, RA-4).
+#[test]
+fn a_long_error_is_cut_at_a_characters_boundary() {
+    let xml = format!(
+        "<mujoco><?{}{}?></mujoco>",
+        "a".repeat(905),
+        "\u{e9}".repeat(60)
+    );
+    let err = load_model(&xml).unwrap_err().to_string();
+    let tail = err.strip_prefix("XML parse error 11: ").unwrap();
+    assert!(tail.len() == 998 || tail.len() == 999, "{}", tail.len());
+    assert!(tail.ends_with('\u{e9}'), "{err}");
+}
+
+/// MuJoCo 3.5.0 cuts its loader's words at 499 bytes (`mjXError`'s `temp[500]`;
+/// measured: a 600-byte root name's "XML Error: Unrecognized XML model type"
+/// is 510 characters with its prefix; round 1 RA-5).
+#[test]
+fn the_loaders_words_are_cut_as_mujoco_cuts_them() {
+    let name = "a".repeat(600);
+    let err = load_model(&format!("<{name}/>")).unwrap_err().to_string();
+    assert_eq!(err.len(), 499, "{err}");
+    assert!(
+        err.starts_with("Unrecognized XML model type: 'aaa"),
+        "{err}"
+    );
 }

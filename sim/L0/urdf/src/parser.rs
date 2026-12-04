@@ -199,9 +199,9 @@ fn read_tree(xml: &str) -> Result<Element> {
             )));
         }
         Some(root) => {
-            return Err(UrdfError::Document(format!(
+            return Err(UrdfError::Document(sim_mjcf::xml::cut_as_mujoco(&format!(
                 "Unrecognized XML model type: '{root}'"
-            )));
+            ))));
         }
     }
     let mut reader = Reader::from_str(read.text());
@@ -1482,6 +1482,31 @@ mod tests {
                 "XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED ErrorID=18 (0x12) Line number=1: Element nesting is too deep.",
                 "{n}"
             );
+        }
+    }
+
+    /// MuJoCo's XML reader's rules are read without recursing (sim-mjcf's
+    /// `xml::read` and this crate's tree): a URDF nested to the limit and one
+    /// nested a million deep are read on a thread of 64 kibibytes (round 1
+    /// RW-4: the recursive reader needed 128 to 256 kibibytes, measured).
+    #[test]
+    fn a_deep_urdf_is_read_on_a_small_stack() {
+        let doc = |n: usize, last: &str| {
+            format!(
+                r#"<robot name="r"><link name="base">{}{last}{}</link></robot>"#,
+                "<x>".repeat(n - 1),
+                "</x>".repeat(n - 1)
+            )
+        };
+        for (n, loads) in [(496, true), (1_000_000, false)] {
+            let urdf = doc(n, "<x/>");
+            let read = std::thread::Builder::new()
+                .stack_size(64 << 10)
+                .spawn(move || parse_urdf_str(&urdf).is_ok())
+                .expect("a thread starts")
+                .join()
+                .expect("read without overflowing 64 KiB");
+            assert_eq!(read, loads, "{n}");
         }
     }
 
