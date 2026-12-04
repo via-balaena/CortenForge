@@ -57,7 +57,7 @@ perceptron. *DOF*: degree of freedom.
 | Draft | Here | Kind |
 |---|---|---|
 | Offline Tet10 Neo-Hookean FEM in C++/CUDA | sim-soft, CPU, `f64` (`CpuNewtonSolver`, `sim/L0/soft/src/solver/backward_euler/mod.rs:164`) | in the tree; decided (§9) |
-| Eigen | `faer`, `nalgebra` (`sim/L0/soft/Cargo.toml:148`, `:176`) | in the tree |
+| Eigen | `nalgebra`, `faer` (`sim/L0/soft/Cargo.toml:148`, `:176`) | in the tree |
 | Jolt Physics | sim-core, MuJoCo-aligned (`sim/L0/core/src/lib.rs:3`); soft–rigid coupling (`StaggeredCoupling`, `sim/L1/coupling/src/lib.rs:89`) | in the tree |
 | GLSL compute | wgpu (`sim/L0/gpu/Cargo.toml:19`) | in the tree |
 | fTetWild | SDF → tetrahedra (§4.1) | decided |
@@ -104,8 +104,10 @@ vertex count × components (lines 61–66); a body needing more splits into mesh
 3. **Near-incompressible tissue — in the tree, statically.** Pure-displacement Tet10 at
    `ν = 0.49` passes its pre-registered Lamé gate (`tet10_at_nu_0_49_decision_gate`,
    `sim/L0/soft/tests/tet10_lame_decision.rs:1617`) at 40,008 DOF (`:301-302`): 0.0314
-   against a 0.10 bar (`:459`, `:524`), and at `ν = 0.499` 0.0191 (`:513`); its two load
-   rules are not independent evidence (`:464-468`). Its limits (`:1585-1604`): a sphere
+   against a 0.10 bar (`:459`, `:524`); its two load rules are not independent evidence
+   (`:464-468`). A probe test also reads 0.0191 at `ν = 0.499`, inside the bar
+   (`oracle_locking_sensitivity_saturates_beyond_nu_0_49`, `:1835`), so the gate's own
+   "`ν = 0.49`, not 0.499 … untested" (`:1609`) is stale. Its limits (`:1585-1604`): a sphere
    inflation — no contact, no distorted mesh — read in mean displacement, the pressure
    field unexamined. In bending Tet10 does not lock (0.8058 against 0.8725; Tet4 0.2341,
    `sim/L0/soft/tests/tet10_bending_locking.rs:57-58`). The materials take any `λ` through
@@ -178,23 +180,27 @@ vertex count × components (lines 61–66); a body needing more splits into mesh
   tree's finding is that "reduction cuts `ms/iteration`, never iteration count"
   (`sim/L0/soft/tests/stick_impact.rs:20-23`). **Decided: contact enters layer 3 as
   layer 4's forces**, as the draft has it. The in-tree alternative, IPC inside the reduced
-  solve, measured `I = 11.3–12.3 ms` on 18,750 DOF, its margin gone by ~26k free DOF
-  (`docs/SIM_SOFT_REALTIME_RECON.md:3018`). Neither is measured against the other on
-  accuracy; that is Phase 1's.
+  solve, has run: 181–185 ms a step on 18,750 DOF under the inertial predictor, its
+  irreducible floor `I` 11.3–12.3 ms (`docs/SIM_SOFT_REALTIME_RECON.md:1925-1929`) — a
+  margin judged against a 60 Hz frame (`:3018`), and over a 90 Hz one. Neither is measured
+  against the other on accuracy; that is Phase 1's.
 - **Layer 4, tissue — decided: the explicit solver on a surface band.** The *band* is the
   tissue within a fixed depth of the skin, meshed in Tet4; its inner nodes follow layer 3,
-  its surface takes contact. That is the recon's R4 — full DOF under contact, reduced bulk
-  (`docs/SIM_SOFT_REALTIME_RECON.md:3019`) — with the full-DOF region fixed over the whole
-  skin, so R5's moving patch (`:3020`) is not needed; the *seam* is where the band meets
-  layer 3. The explicit solver runs sim-soft's Yeoh and neo-Hookean law with averaged
+  its surface takes contact. It borrows the split of the recon's R4 — full DOF under contact, reduced
+  bulk (`docs/SIM_SOFT_REALTIME_RECON.md:3019`) — with the full-DOF region fixed over the
+  whole skin, so R5's moving patch (`:3020`) is not needed; not R4's assessment, which is
+  of a patch of a few hundred DOF in one implicit solve, its coupling "open research"
+  (`:2855-2865`). The *seam* is where the band meets layer 3. The explicit solver runs sim-soft's Yeoh and neo-Hookean law with averaged
   nodal pressure, an optional volumetric stabilisation and a Kelvin–Voigt viscosity
   (`sim/L0/soft-explicit/src/lib.rs:22-27`), in `f32` on the GPU (`:13`); against its
   thick-tube oracle its worst corner reads +5.29 % at `ν = 0.495`
   (`sim/L0/soft-explicit/tests/tube_release.rs:20-27`). No test grades it against the
   full-order solve: to build, at zero viscosity, since the full-order solve has none. It
   takes one obstacle (`GpuExecutor::new`, `sim/L0/gpu/src/soft.rs:550-553`); hands and
-  props together are to build. Viscosity shrinks its stable step more than tenfold
-  (`sim/L0/soft-explicit/tests/k6_release.rs:66-70`), so the band runs elastic.
+  props together are to build. The band runs elastic, as the full-order solve it is graded against does.
+  Viscosity's cost to the step is measured at other sizes only: more than tenfold on
+  K6's fine blocks (`sim/L0/soft-explicit/tests/k6_release.rs:66-70`), about twofold at
+  rest in the tube runs (`docs/SOFT_CONTACT_ARCHITECTURE_RECON.md:5728`).
   **Measured** 2026-12-03 on the development machine (Apple M4 Pro, Metal) by a probe not
   kept in the tree — Tet4 slabs 2 cm deep, `μ = 3 kPa`, elastic, at rest, no contact,
   each frame its steps plus one state read back:
@@ -206,7 +212,10 @@ vertex count × components (lines 61–66); a body needing more splits into mesh
   | 10 mm | 120,000 | 9 / 20 | 4.98 / 9.62 |
   | 5 mm | 9,600 | 18 / 38 | 3.37 / 5.07 |
 
-  At `μ = 30 kPa` the step count roughly triples (28 / 62 at 10 mm). The cost per step,
+  At `μ = 30 kPa` the step count roughly triples (28 / 62 at 10 mm). Under a press the
+  step falls: runs in the tree took 2.28–2.36 times the steps they would at their first
+  size (`docs/SOFT_CONTACT_ARCHITECTURE_RECON.md:5662-5666`), and a collapsing element
+  took it to 0.06–0.40 of its rest value, one run going non-finite (`:1379-1382`). The cost per step,
   ~0.17 ms, is the same at 1,200 and 19,200 tets: it is per-step overhead, and a fused
   step is untried. **Reverses** if, after a fused step, the band's GPU time at a body's
   size still exceeds its share of layer 4 (1.0 of the draft's 1.8 ms): the band is then
@@ -217,10 +226,13 @@ vertex count × components (lines 61–66); a body needing more splits into mesh
   `sim-deformable`, was deleted for flex (`sim/docs/ARCHITECTURE.md:504-505`); flex has
   cables, shells and solids (`flex_dim`, `sim/L0/core/src/types/model.rs:440`) and
   collides with itself and other flexes (`sim/L0/core/src/collision/flex_flex.rs:1`).
-  Colliding one way, from the body to the cloth, in v1. **Reverses** to a new XPBD crate —
-  the use sim-soft's study names for XPBD, real-time cloth, hair and rope
+  Colliding one way, from the body to the cloth, in v1. Flex runs on the CPU (sim-core
+  has no wgpu; sim-gpu has no flex, `sim/L0/gpu/src/lib.rs:7-10`), where the draft gives
+  layer 4 0.3 ms and strands none. **Reverses** to a new XPBD crate on the GPU — the use
+  sim-soft's study names for XPBD, real-time cloth, hair and rope
   (`docs/studies/soft_body_architecture/src/50-time-integration/01-projective/01-xpbd.md:44-50`)
-  — if flex misses its share (0.8 ms cloth, 1.0 ms strands). Cosserat rods are absent
+  — if flex does not fit that CPU share; the GPU shares (0.8 ms cloth, 1.0 ms strands)
+  then apply. Cosserat rods are absent
   (searched cosserat, "discrete elastic rod").
 - **Body against body** — absent from sim-soft (`sim/L0/soft/src/contact/mod.rs:41-42`;
   `docs/SIM_SOFT_ROADMAP.md:39`); to build after contact with kinematic shapes.
@@ -242,7 +254,7 @@ reference hardware, an RTX 4070-class GPU and an 8-core CPU — every figure a *
 | 2. Pose corrective | 0.3 | — | shader inference | CPU inference, which the draft gives no CPU share; morphs in the vertex shader |
 | 3. Subspace dynamics | 0.2 | 1.0 | ~10 regions × 40 modes, CPU solve | |
 | 4. Contact and cloth | 1.8 | 0.3 | surface layer, one outfit, body SDFs | tissue band 1.0, cloth 0.8 (§5) |
-| 4. Strands | 1.0 | — | ~300 guide strands | flex first |
+| 4. Strands | 1.0 | — | ~300 guide strands | flex first, on the CPU (§5) |
 | Composition and normals | 0.5 | 0.2 | with upload and sync | |
 | **Total** | **4.0** | **1.5** | | |
 
@@ -316,9 +328,10 @@ Taken 2026-12-03, the engine by the project's owner, the rest delegated:
 5. **Assets.** Render mesh, skeleton and skin weights as glTF 2.0 binary — loaded by
    Bevy's glTF loader and read in the bake by a Rust glTF reader; neither is in
    `Cargo.lock`, and both are held to §2's rule. No VRM in v1: one format to support
-   first. Simulation data as flat little-endian `f32` arrays, 16-byte aligned, because the
-   runtime layers run in `f32`; the recon's precision rung is still open
-   (`docs/SIM_SOFT_REALTIME_RECON.md:3017`) and may revise it. A JSON manifest carries a
+   first. Simulation data as flat little-endian `f32` arrays, 16-byte aligned, for layers 1, 2
+   and 4, which run in `f32`; layer 3's reduced solve is `f64`
+   (`sim/L0/soft/src/solver/backward_euler/reduced/newton.rs:387`) until the recon's
+   precision rung, still open (`docs/SIM_SOFT_REALTIME_RECON.md:3017`), decides. A JSON manifest carries a
    format version, content hashes and a required SPDX license identifier, with no
    default: that is a legal choice. A package is a directory; the bake's inputs are kept so
    it can be rebaked.
