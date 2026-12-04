@@ -174,7 +174,7 @@ Sketched during the 2026-05-04 conversation; refine and re-validate during itera
 
 Not in this list (deliberate Fork B parking):
 
-- Phase H — F-bar reformulation / Tet10 quadratic elements / accurate ν=0.49 silicone behavior. Parked. Calibration absorbs the ν=0.40 locking error for now.
+- Phase H — F-bar reformulation / Tet10 quadratic elements / accurate ν=0.49 silicone behavior. Parked. Calibration absorbs the ν=0.40 locking error for now. (⚠ UPDATE 2026-12-03: F-bar and Tet10 have since landed — `src/solver/backward_euler/fbar.rs`; `docs/SIM_SOFT_TET10_PLAN.md`, its ladder complete 2026-07-26 — and pure-displacement Tet10 at ν = 0.49 passes its pre-registered static Lamé gate, `tests/tet10_lame_decision.rs`. Still Phase H: Mooney-Rivlin, corotational, viscoelasticity, HGO anisotropy and thermal coupling, `src/material/mod.rs:9-11`.)
 - Coulomb-Stribeck friction. Parked unless a specific example demands it.
 - Differentiable-design adjoint methods. Parked.
 - Multi-physics (electrical/thermal coupling for the conductive composite middle layer). Parked.
