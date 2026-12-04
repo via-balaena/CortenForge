@@ -1,0 +1,11 @@
+<mujoco>
+<worldbody>
+<geom size="x"/>
+</worldbody>
+<visual>
+<global fovy="x"/>
+</visual>
+<asset>
+<mesh name="m" class="nope" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/>
+</asset>
+</mujoco>

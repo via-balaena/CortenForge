@@ -1,0 +1,10 @@
+<mujoco>
+<worldbody>
+<body>
+<geom size="x"/>
+</body>
+<body>
+<geom class="nope" size=".1"/>
+</body>
+</worldbody>
+</mujoco>

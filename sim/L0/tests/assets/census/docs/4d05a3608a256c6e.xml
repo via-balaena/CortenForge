@@ -1,0 +1,11 @@
+<mujoco>
+<worldbody>
+<geom class="w1" size=".1"/>
+</worldbody>
+<actuator>
+<motor class="a1" joint="j"/>
+</actuator>
+<sensor>
+<jointpos joint="j" noise="x"/>
+</sensor>
+</mujoco>

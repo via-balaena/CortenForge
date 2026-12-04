@@ -1,0 +1,8 @@
+<mujoco>
+<sensor>
+<jointpos joint="j" noise="x"/>
+</sensor>
+<worldbody>
+<geom class="w1" size=".1"/>
+</worldbody>
+</mujoco>

@@ -28,11 +28,16 @@ enum Pending<'a> {
     Frame(&'a mut MjcfFrame, Option<String>, String, Option<String>),
 }
 
-/// Every element given its class: the body tree's (`apply_to_body_tree`),
-/// then each mesh, actuator, tendon, sensor, contact pair and equality. An
-/// actuator stays as written: its class's actuator default, written by the
-/// actuator (`DefaultResolver::apply_to_actuator`), is returned in its
-/// place, one per actuator in order, for the builder.
+/// Every element given its class, in the order MuJoCo 3.5.0's reader reads
+/// their sections (`xml_native_reader.cc:1034-1082`), so that of two classes
+/// no `<default>` makes, or a class and an actuator's value its kind refuses,
+/// the one MuJoCo's reader meets first is named (ledger L353): each mesh and
+/// material, contact pair, equality, tendon, actuator and sensor, then the
+/// body tree's (`apply_to_body_tree`), whose `fromto` refusals MuJoCo's
+/// compiler makes after its reader. An actuator stays as written: its
+/// class's actuator default, written by the actuator
+/// (`DefaultResolver::apply_to_actuator`), is returned in its place, one per
+/// actuator in order, for the builder.
 ///
 /// # Errors
 ///
@@ -45,7 +50,6 @@ pub fn apply_defaults(
     mjcf: &mut MjcfModel,
     resolver: &DefaultResolver,
 ) -> Result<Vec<ActuatorSpec>> {
-    apply_to_body_tree(&mut mjcf.worldbody, resolver)?;
     for (i, mesh) in mjcf.meshes.iter_mut().enumerate() {
         let at = Location::nth(ElementKind::Mesh, Some(&mesh.name), i);
         *mesh = resolver.apply_to_mesh(mesh).map_err(|e| e.at(at))?;
@@ -53,6 +57,15 @@ pub fn apply_defaults(
     for (i, material) in mjcf.materials.iter_mut().enumerate() {
         let at = Location::nth(ElementKind::Material, Some(&material.name), i);
         *material = resolver.apply_to_material(material).map_err(|e| e.at(at))?;
+    }
+    for (i, pair) in mjcf.contact.pairs.iter_mut().enumerate() {
+        let at = Location::nth(ElementKind::Pair, pair.name.as_deref(), i);
+        *pair = resolver.apply_to_pair(pair).map_err(|e| e.at(at))?;
+    }
+    apply_to_equalities(&mut mjcf.equality, resolver)?;
+    for (i, tendon) in mjcf.tendons.iter_mut().enumerate() {
+        let at = Location::nth(ElementKind::Tendon, Some(&tendon.name), i);
+        *tendon = resolver.apply_to_tendon(tendon).map_err(|e| e.at(at))?;
     }
     let mut actuators = Vec::with_capacity(mjcf.actuators.len());
     for (i, actuator) in mjcf.actuators.iter().enumerate() {
@@ -63,19 +76,11 @@ pub fn apply_defaults(
                 .map_err(|e| e.with_location_if_unknown(at))?,
         );
     }
-    for (i, tendon) in mjcf.tendons.iter_mut().enumerate() {
-        let at = Location::nth(ElementKind::Tendon, Some(&tendon.name), i);
-        *tendon = resolver.apply_to_tendon(tendon).map_err(|e| e.at(at))?;
-    }
     for (i, sensor) in mjcf.sensors.iter_mut().enumerate() {
         let at = Location::nth(ElementKind::Sensor, Some(&sensor.name), i);
         *sensor = resolver.apply_to_sensor(sensor).map_err(|e| e.at(at))?;
     }
-    for (i, pair) in mjcf.contact.pairs.iter_mut().enumerate() {
-        let at = Location::nth(ElementKind::Pair, pair.name.as_deref(), i);
-        *pair = resolver.apply_to_pair(pair).map_err(|e| e.at(at))?;
-    }
-    apply_to_equalities(&mut mjcf.equality, resolver)?;
+    apply_to_body_tree(&mut mjcf.worldbody, resolver)?;
     Ok(actuators)
 }
 

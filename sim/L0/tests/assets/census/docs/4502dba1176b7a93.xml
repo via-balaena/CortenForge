@@ -1,0 +1,1 @@
+<mujoco><worldbody><geom name="a" size=".1"/><geom name="b" size=".1"/></worldbody><contact><pair class="nope" geom1="a" geom2="b" friction="x"/></contact></mujoco>

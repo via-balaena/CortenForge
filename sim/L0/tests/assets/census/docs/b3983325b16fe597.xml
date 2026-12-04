@@ -1,0 +1,10 @@
+<mujoco>
+<default>
+<default class="a">
+<default class="b"/>
+</default>
+</default>
+<worldbody>
+<geom class="b" size="x"/>
+</worldbody>
+</mujoco>

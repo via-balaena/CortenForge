@@ -1,0 +1,1 @@
+<mujoco><worldbody><frame><inertial class="nope" pos="0 0 0" mass="1"/></frame></worldbody></mujoco>

@@ -1,0 +1,6 @@
+<mujoco>
+<include file="inc/defaults.xml"/>
+<worldbody>
+<geom class="k" size="x"/>
+</worldbody>
+</mujoco>

@@ -1,0 +1,9 @@
+<mujoco>
+<size memory="x"/>
+<asset>
+<mesh name="m" class="nope" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/>
+</asset>
+<worldbody>
+<geom size="x"/>
+</worldbody>
+</mujoco>
