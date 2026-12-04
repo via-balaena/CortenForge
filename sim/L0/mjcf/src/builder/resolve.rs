@@ -35,11 +35,12 @@ enum Pending<'a> {
 /// `<default>` makes, or of a class and an actuator's value MuJoCo's reader
 /// refuses, the one MuJoCo's reader meets first is named (ledger L353), and
 /// the body tree's `fromto` refusals, which MuJoCo's compiler makes, come
-/// after both. A refusal this crate makes where MuJoCo builds the actuator
-/// ([`Refusal::Divergence`]) is held until the body tree is given its
-/// classes, and given up for a fault MuJoCo makes in a later actuator; then
-/// each sensor's class, which MuJoCo's schema gives no sensor (registry
-/// D-SENSOR-DEFAULTS), as they came after the body tree's before. An
+/// after both. A refusal this crate makes where MuJoCo's reader takes the
+/// actuator ([`Refusal::Divergence`]) is held until the body tree is given
+/// its classes, and given up for a fault MuJoCo makes in a later actuator;
+/// then each sensor's class, which MuJoCo's schema gives no sensor (registry
+/// D-SENSOR-DEFAULTS: MuJoCo refuses the attribute before anything else),
+/// last, as this crate's own extension, after the body tree's as before. An
 /// actuator stays as written: its class's actuator default, written by the
 /// actuator (`DefaultResolver::apply_to_actuator`), is returned in its place,
 /// one per actuator in order, for the builder.

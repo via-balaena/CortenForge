@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><actuator><cylinder joint="j" bias="1 2 3"/></actuator><sensor><jointpos joint="j" class="nope"/></sensor></mujoco>

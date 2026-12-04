@@ -265,7 +265,8 @@ fn parse_mjcf_reader<R: BufRead>(
 /// makes is named (`class_before`: the section and the reader's position at
 /// the fault in, that class's refusal out; [`classes`]), as MuJoCo's reader
 /// looks a class up before the element's attributes and its sections in its
-/// own order (ledgers L353, L506).
+/// own order (ledgers L353, L506) — none where a `<default>` holds a fault of
+/// its own MuJoCo meets first (`classes::ClassLookups::unknown_before`).
 fn parse_mujoco<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,

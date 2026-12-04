@@ -2861,8 +2861,8 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "invalid gain on <adhesion>: adhesion gain cannot be negative (actuator #0)",
     ),
     // A refusal this crate makes where MuJoCo builds the actuator (a cylinder's
-    // bias, D-CYLINDER-BIAS), held, gives way to a later actuator's MuJoCo
-    // makes; a muscle's negative `tausmooth` is MuJoCo's, named before the
+    // bias, D-CYLINDER-BIAS), held, gives way to a refusal MuJoCo makes in a
+    // later actuator; a muscle's negative `tausmooth` is MuJoCo's, named before the
     // body tree's class (RL-12a4b C2; review round 1 RW-1, RA-1, RB-1).
     (
         "a cylinder's bias held past a later position's kv and dampratio",
@@ -2881,6 +2881,33 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><intvelocity joint="j" ctrlrange="-1 1" inheritrange="1"/></actuator></mujoco>"#,
         "unknown default class name 'nope'",
         "unknown default class name 'nope' (geom in body 'world')",
+    ),
+    // A refusal MuJoCo's reader makes in an actuator, named before this
+    // crate's own refusal of it, which would be held past the body tree
+    // (RL-12a4b C3; fix-diff FW-1 = FA-1).
+    (
+        "a damper's class kv beside its negative ctrlrange, then a geom's unknown class",
+        r#"<mujoco><default><default class="d"><damper kv="2"/></default></default><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><damper class="d" joint="j" ctrlrange="-1 0"/></actuator></mujoco>"#,
+        "damper control range cannot be negative",
+        "invalid ctrlrange on <damper>: damper control range cannot be negative (actuator #0)",
+    ),
+    (
+        "an intvelocity's negative kv beside its actrange and inheritrange, then a geom's unknown class",
+        r#"<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><intvelocity joint="j" kv="-1" actrange="0 1" inheritrange="1"/></actuator></mujoco>"#,
+        "actrange and inheritrange cannot both be defined",
+        "invalid inheritrange on <intvelocity>: actrange and inheritrange cannot both be defined (actuator #0)",
+    ),
+    (
+        "a muscle's negative timeconst beside its negative tausmooth, then a geom's unknown class",
+        r#"<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><muscle joint="j" timeconst="-1 0.04" tausmooth="-1"/></actuator></mujoco>"#,
+        "muscle tausmooth cannot be negative",
+        "invalid tausmooth on <muscle>: muscle tausmooth cannot be negative (actuator #0)",
+    ),
+    (
+        "a muscle's negative timeconst and tausmooth, then a position's kv and dampratio",
+        r#"<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom name="g1" size=".1"/><site name="s0"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><actuator><muscle name="a" joint="j" timeconst="-1 0.04" tausmooth="-1"/><position name="a2" joint="j" kv="1" dampratio="1"/></actuator></mujoco>"#,
+        "muscle tausmooth cannot be negative",
+        "invalid tausmooth on <muscle>: muscle tausmooth cannot be negative (actuator 'a')",
     ),
 ];
 

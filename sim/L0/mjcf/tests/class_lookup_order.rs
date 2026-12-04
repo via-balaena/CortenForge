@@ -591,6 +591,24 @@ const CASES: &[Case] = &[
         words: "required attribute missing: 'plugin' on <plugin> (line 1: extension > plugin)",
         mujoco: "required attribute missing: 'plugin' (Element 'plugin', line 1)",
     },
+    Case {
+        name: "x_toplevel_empty_class_then_class",
+        xml: r#"<mujoco><default class=""><geom size=".2"/></default><worldbody><geom class="nope" size=".1"/><geom size="x"/></worldbody></mujoco>"#,
+        words: "unknown default class name 'nope' (line 1: worldbody > geom)",
+        mujoco: "unknown default class name 'nope' (Element 'geom', line 1)",
+    },
+    Case {
+        name: "x_contact_class_then_deformable_fault",
+        xml: r#"<mujoco><worldbody><geom name="g0" size=".1"/><geom name="g1" size=".1"/></worldbody><contact><pair class="nope" geom1="g0" geom2="g1"/></contact><deformable><flex name="f" dim="x" vertex="0 0 0" element="0"/></deformable></mujoco>"#,
+        words: "unknown default class name 'nope' (line 1: contact > pair)",
+        mujoco: "unknown default class name 'nope' (Element 'pair', line 1)",
+    },
+    Case {
+        name: "x_deformable_fault_then_contact_class",
+        xml: r#"<mujoco><worldbody><geom name="g0" size=".1"/><geom name="g1" size=".1"/></worldbody><deformable><flex name="f" dim="x" vertex="0 0 0" element="0"/></deformable><contact><pair class="nope" geom1="g0" geom2="g1"/></contact></mujoco>"#,
+        words: "unknown default class name 'nope' (line 1: contact > pair)",
+        mujoco: "unknown default class name 'nope' (Element 'pair', line 1)",
+    },
 ];
 
 const COSTS: &[Case] = &[
@@ -644,6 +662,24 @@ const COSTS: &[Case] = &[
         name: "s1_sensor_class_and_geom_class",
         xml: r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><sensor><jointpos joint="j" class="nope2"/></sensor></mujoco>"#,
         words: "unknown default class name 'nope' (geom in body 'world')",
+        mujoco: "Schema violation: unrecognized attribute: 'class' (Element 'jointpos', line 1)",
+    },
+    Case {
+        name: "x_nested_empty_class_then_class",
+        xml: r#"<mujoco><default><default class=""/></default><worldbody><geom class="nope" size=".1"/><geom size="x"/></worldbody></mujoco>"#,
+        words: r#"bad number "x" in attribute 'size' on <geom> (line 1: worldbody > geom)"#,
+        mujoco: "empty class name (Element 'default', line 1)",
+    },
+    Case {
+        name: "h3_default_position_then_class",
+        xml: r#"<mujoco><default><position kv="1" dampratio="1"/></default><worldbody><geom class="nope" size=".1"/><geom size="x"/></worldbody></mujoco>"#,
+        words: "unknown default class name 'nope' (line 1: worldbody > geom)",
+        mujoco: "kv and dampratio cannot both be defined (Element 'position', line 1)",
+    },
+    Case {
+        name: "h7_cylinder_bias_and_sensor_class",
+        xml: r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><actuator><cylinder joint="j" bias="1 2 3"/></actuator><sensor><jointpos joint="j" class="nope"/></sensor></mujoco>"#,
+        words: "invalid bias on <cylinder>: a cylinder's bias takes its first value only: the others must be 0 (actuator #0)",
         mujoco: "Schema violation: unrecognized attribute: 'class' (Element 'jointpos', line 1)",
     },
 ];
@@ -713,9 +749,14 @@ fn mujocos_place(words: &str) -> Option<(&str, &str)> {
 /// a nested one without a class or named `main` — which this crate meets
 /// after the parse: the reader's fault is named, as at main; (r1) a
 /// replicate's `count`, which MuJoCo reads before its `childclass` and this
-/// crate does not read (it refuses `<replicate>`, D-REPLICATE); (s1) a
+/// crate does not read (it refuses `<replicate>`, D-REPLICATE); (s1, h7) a
 /// sensor's class, which MuJoCo's schema refuses first and this crate takes
-/// (D-SENSOR-DEFAULTS), looking it up after the body tree's, as at main.
+/// (D-SENSOR-DEFAULTS), looking it up after the body tree's and after a held
+/// actuator's refusal, as at main; (`x_nested_empty_class_then_class`) a
+/// nested `<default class="">`, one of d9's kind; (h3) a `<default>`'s
+/// actuator its `mjs_setTo*` refuses, which MuJoCo meets reading its
+/// `<default>`s and this crate after the parse: the class is named (fix-diff
+/// FW-2).
 /// Each loaded from its text (s1's parse reads it: the class is refused when
 /// the model is built).
 #[test]
@@ -728,48 +769,68 @@ fn each_cost_is_named_as_measured() {
             case.name
         );
     }
-    assert_eq!(COSTS.len(), 7);
+    assert_eq!(COSTS.len(), 10);
 }
 
-/// An actuator MuJoCo 3.5.0 builds and this crate refuses (a registered
-/// divergence), or the control, one MuJoCo's reader refuses: its name, its
-/// `<default>`, its element, and whether MuJoCo refuses it.
-const ACTUATORS: &[(&str, &str, &str, bool)] = &[
+/// An actuator MuJoCo 3.5.0's reader takes and this crate refuses (a
+/// registered divergence; MuJoCo's compiler refuses the three muscles, their
+/// joint unlimited), or one MuJoCo's reader refuses, with its words: its name,
+/// its `<default>`, its element, and MuJoCo's refusal.
+const ACTUATORS: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "damperclasskv",
         r#"<default><default class="d"><damper kv="2"/></default></default>"#,
         r#"<damper class="d" joint="j" ctrlrange="0 1"/>"#,
-        false,
+        None,
     ),
     (
         "muscleneg",
         "",
         r#"<muscle joint="j" timeconst="-1 0.04"/>"#,
-        false,
+        None,
     ),
     (
         "intvelservo",
         "",
         r#"<intvelocity joint="j" kv="1" dampratio="1" actrange="-1 1"/>"#,
-        false,
+        None,
     ),
-    (
-        "cylbias",
-        "",
-        r#"<cylinder joint="j" bias="1 2 3"/>"#,
-        false,
-    ),
+    ("cylbias", "", r#"<cylinder joint="j" bias="1 2 3"/>"#, None),
     (
         "musclesentinel",
         r#"<default><default class="m"><muscle range="1 2"/></default></default>"#,
         r#"<muscle class="m" joint="j"/>"#,
-        false,
+        None,
+    ),
+    (
+        "musclenegforce",
+        r#"<default><default class="f"><muscle force="5"/></default></default>"#,
+        r#"<muscle class="f" joint="j" force="-1"/>"#,
+        None,
     ),
     (
         "positionkvdr",
         "",
         r#"<position joint="j" kv="1" dampratio="1"/>"#,
-        true,
+        Some("kv and dampratio cannot both be defined"),
+    ),
+    (
+        "damperkvneg",
+        "",
+        r#"<damper joint="j" kv="-1"/>"#,
+        Some("damping coefficient cannot be negative"),
+    ),
+    (
+        "damperctrlneg",
+        "",
+        r#"<damper joint="j" kv="1" ctrlrange="-1 0"/>"#,
+        Some("damper control range cannot be negative"),
+    ),
+    (
+        "intvelactrange",
+        "",
+        r#"<intvelocity joint="j" actrange="0 1" inheritrange="1"/>"#,
+        Some("actrange and inheritrange cannot both be defined"),
     ),
 ];
 
@@ -827,14 +888,15 @@ fn with_actuator(defaults: &str, tree: &str, actuator: Option<&str>) -> String {
     .concat()
 }
 
-/// A refusal this crate makes where MuJoCo 3.5.0 builds the actuator comes
-/// after the body tree's faults MuJoCo makes: beside each, the tree's fault is
-/// named as it is alone; a refusal MuJoCo's reader makes in the `<actuator>`,
-/// which it reads before the `<worldbody>`, comes first — but the cost: a
-/// world frame's `<joint>`, which this crate's reader refuses, naming its
-/// class, before the actuator's refusal it makes after the parse (ledger
-/// L353). Each document measured on MuJoCo 3.5.0, 2026-12-04 (review round 1
-/// RA, RW-1).
+/// A refusal this crate makes where MuJoCo 3.5.0's reader takes the actuator
+/// comes after the body tree's faults MuJoCo makes: beside each, the tree's
+/// fault is named as it is alone; a refusal MuJoCo's reader makes in the
+/// `<actuator>`, which it reads before the `<worldbody>`, comes first — but
+/// the cost: a world frame's `<joint>`, which this crate's reader refuses,
+/// naming its class, before the actuator's refusal it makes after the parse
+/// (ledger L353). Alone, each actuator is refused at it; of two refused this
+/// crate's way, the first. Each document measured on MuJoCo 3.5.0,
+/// 2026-12-04 (review round 1 RA, RW-1; the fix-diff pass FA, FW).
 #[test]
 fn a_refusal_this_crate_makes_where_mujoco_builds_the_actuator_comes_after_mujocos() {
     let (mut documents, mut costs, mut wrong) = (0, 0, Vec::new());
@@ -848,13 +910,11 @@ fn a_refusal_this_crate_makes_where_mujoco_builds_the_actuator_comes_after_mujoc
             let got = load_model(&with_actuator(defaults, tree, Some(actuator)))
                 .err()
                 .map(|e| e.to_string());
-            let cost = mujocos && tree_name == "worldframejoint";
+            let cost = mujocos.is_some() && tree_name == "worldframejoint";
             costs += usize::from(cost);
-            let named = if mujocos && !cost {
-                got.as_deref()
-                    .is_some_and(|e| e.contains("kv and dampratio cannot both be defined"))
-            } else {
-                got == alone
+            let named = match mujocos {
+                Some(words) if !cost => got.as_deref().is_some_and(|e| e.contains(words)),
+                _ => got == alone,
             };
             if !named {
                 wrong.push(format!(
@@ -863,7 +923,30 @@ fn a_refusal_this_crate_makes_where_mujoco_builds_the_actuator_comes_after_mujoc
             }
         }
     }
-    assert_eq!((documents, costs), (72, 1));
+    for &(name, defaults, actuator, mujocos) in ACTUATORS {
+        let got = load_model(&with_actuator(defaults, "", Some(actuator)))
+            .err()
+            .map(|e| e.to_string());
+        let at_it = got.as_deref().is_some_and(|e| {
+            e.ends_with("(actuator #0)") && mujocos.is_none_or(|words| e.contains(words))
+        });
+        if !at_it {
+            wrong.push(format!("{name} alone: {got:?}"));
+        }
+    }
+    let two = with_actuator(
+        "",
+        "",
+        Some(r#"<cylinder joint="j" bias="1 2 3"/><cylinder joint="j" bias="1 0 5"/>"#),
+    );
+    let first = load_model(&two).err().map(|e| e.to_string());
+    if !first
+        .as_deref()
+        .is_some_and(|e| e.ends_with("(actuator #0)"))
+    {
+        wrong.push(format!("two cylinders: {first:?}"));
+    }
+    assert_eq!((documents, costs), (120, 4));
     assert!(
         wrong.is_empty(),
         "{} wrong:\n{}",

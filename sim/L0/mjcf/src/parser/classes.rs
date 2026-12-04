@@ -19,9 +19,11 @@
 //! (`:3665-3668`): a fault in those, MuJoCo's, is not seen here (this crate
 //! refuses `<replicate>`, registry D-REPLICATE). The classes it knows are
 //! those every `<default>` makes, read first: `main` and each nested
-//! `<default>`'s (`mjXReader::Default`, `:2881-2903`), where it refuses a
+//! `<default>`'s (`mjXReader::Default`, `:2884-2904`), where it refuses a
 //! nested `<default>` without a class, a class made twice or named `main`,
-//! and a top-level `<default>` named other than `main`.
+//! and a top-level `<default>` named other than `main` — and, among a
+//! class's elements, an actuator its `mjs_setTo*` refuses, which this scan
+//! does not see (this crate meets it after the parse; ledger L353).
 
 use std::collections::HashSet;
 
@@ -96,8 +98,9 @@ pub(super) struct ClassLookups {
     known: HashSet<String>,
     /// Each class MuJoCo's reader looks up, in the document's order.
     lookups: Vec<Lookup>,
-    /// Whether a `<default>` holds a fault MuJoCo's reader meets before it
-    /// looks any class up.
+    /// Whether a `<default>` holds one of the three faults of its own that
+    /// MuJoCo's reader meets before it looks any class up (an actuator a
+    /// class writes is not seen).
     defaults_fault: bool,
 }
 

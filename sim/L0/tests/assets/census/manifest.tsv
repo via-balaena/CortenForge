@@ -5274,3 +5274,13 @@ a4fc9164ab959f0c	sim/L0/mjcf/tests/class_lookup_order.rs:621
 db1958c18847a49d	sim/L0/mjcf/tests/class_lookup_order.rs:584
 dec7b8fba57a1e67	sim/L0/mjcf/tests/class_lookup_order.rs:615
 e43746ce641b2e3e	sim/L0/mjcf/tests/class_lookup_order.rs:578
+09072ffa2ac33c73	sim/L0/mjcf/tests/class_lookup_order.rs:669
+0f97ad14523bd7e9	sim/L0/mjcf/tests/class_lookup_order.rs:681
+6443b9953bd79d09	sim/L0/mjcf/tests/class_lookup_order.rs:608
+79e2c4c178d0aa59	sim/L0/mjcf/tests/class_lookup_order.rs:602
+9187afa19f6870b2	sim/L0/mjcf/tests/refusal_order.rs:2908
+a872ad673772e826	sim/L0/mjcf/tests/refusal_order.rs:2902
+b600eed1b5837db4	sim/L0/mjcf/tests/refusal_order.rs:2896
+b6ad443510646d01	sim/L0/mjcf/tests/class_lookup_order.rs:675
+cdff9b13fe4f1628	sim/L0/mjcf/tests/class_lookup_order.rs:596
+db192a97cb0d8e3d	sim/L0/mjcf/tests/refusal_order.rs:2890

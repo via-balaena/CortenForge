@@ -1,0 +1,1 @@
+<mujoco><default class=""><geom size=".2"/></default><worldbody><geom class="nope" size=".1"/><geom size="x"/></worldbody></mujoco>

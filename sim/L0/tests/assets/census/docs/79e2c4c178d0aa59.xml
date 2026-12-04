@@ -1,0 +1,1 @@
+<mujoco><worldbody><geom name="g0" size=".1"/><geom name="g1" size=".1"/></worldbody><contact><pair class="nope" geom1="g0" geom2="g1"/></contact><deformable><flex name="f" dim="x" vertex="0 0 0" element="0"/></deformable></mujoco>

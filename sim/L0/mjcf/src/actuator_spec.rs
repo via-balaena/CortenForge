@@ -341,11 +341,12 @@ impl ActuatorSpec {
     /// `mjs_setToIntVelocity` (`user_api.cc:942-954`): `mjs_setToPosition`,
     /// whose refusal it drops, then integrator dynamics, its activation
     /// always limited, and `actrange` beside `inheritrange` refused, the
-    /// refusal MuJoCo reports. Dropping a refusal builds the servo with no
-    /// bias; that is refused here (D-INTVELOCITY-SERVO): a gain's at once, a
-    /// class's too; a `ctrlrange` beside `inheritrange` after MuJoCo's own
-    /// refusal, an actuator's alone: a class's loads, as in MuJoCo (measured),
-    /// and refuses each actuator that takes both.
+    /// refusal MuJoCo reports, with the `inheritrange` `OneActuator` passes
+    /// it (the element's, else the spec's). Dropping a refusal builds the
+    /// servo with no bias; that is refused here (D-INTVELOCITY-SERVO), after
+    /// MuJoCo's own: a gain's, a class's too; a `ctrlrange` beside
+    /// `inheritrange`, an actuator's alone: a class's loads, as in MuJoCo
+    /// (measured), and refuses each actuator that takes both.
     fn set_to_int_velocity(
         &mut self,
         actuator: &MjcfActuator,
@@ -353,13 +354,14 @@ impl ActuatorSpec {
     ) -> std::result::Result<(), Refusal> {
         let dropped = match self.set_to_position(actuator) {
             Ok(()) => None,
-            Err(ServoRefusal::Gains(refusal)) => return Err(Refusal::Divergence(refusal)),
-            Err(ServoRefusal::Range(refusal)) => Some(refusal),
+            Err(ServoRefusal::Gains(refusal)) => Some(refusal),
+            Err(ServoRefusal::Range(refusal)) => (writer == Writer::Actuator).then_some(refusal),
         };
         self.dyntype = Some(ActuatorDynamics::Integrator);
         self.actlimited = Some(TfAuto::True);
         let (lo, hi) = Self::range(self.actrange);
-        if self.inheritrange.is_some_and(|r| r > 0.0) && (lo != 0.0 || hi != 0.0) {
+        let inheritrange = actuator.inheritrange.or(self.inheritrange);
+        if inheritrange.is_some_and(|r| r > 0.0) && (lo != 0.0 || hi != 0.0) {
             return Err(MjcfError::invalid_value(
                 "intvelocity",
                 "inheritrange",
@@ -367,10 +369,7 @@ impl ActuatorSpec {
             )
             .into());
         }
-        match dropped {
-            Some(refusal) if writer == Writer::Actuator => Err(Refusal::Divergence(refusal)),
-            _ => Ok(()),
-        }
+        dropped.map_or(Ok(()), |refusal| Err(Refusal::Divergence(refusal)))
     }
 
     /// `mjs_setToVelocity` (`user_api.cc:959-967`), its `kv` the element's,
@@ -389,8 +388,8 @@ impl ActuatorSpec {
     /// that writes no `kv` drops a damping its class carries (an affine
     /// gain's velocity term) or one a class's damper dropped before it. An
     /// actuator that would be built so is refused here (D-DAMPER-CLASS-KV;
-    /// MuJoCo builds kv 0, measured); a class records the drop for its
-    /// actuators.
+    /// MuJoCo builds kv 0, measured), after MuJoCo's own refusals; a class
+    /// records the drop for its actuators.
     fn set_to_damper(
         &mut self,
         actuator: &MjcfActuator,
@@ -402,13 +401,14 @@ impl ActuatorSpec {
             None if carried => Some(self.gain(2)),
             None => self.provenance.lost_damping,
         };
-        if let (Some(damping), Writer::Actuator) = (dropped, writer) {
-            return Err(Refusal::Divergence(MjcfError::invalid_value(
+        let divergence = match (dropped, writer) {
+            (Some(damping), Writer::Actuator) => Some(MjcfError::invalid_value(
                 "damper",
                 "kv",
                 format!("a damper takes no kv from its class (damping {damping}): write its own"),
-            )));
-        }
+            )),
+            _ => None,
+        };
         let kv = actuator.kv.unwrap_or(0.0);
         for k in 0..9 {
             self.set_gain(k, 0.0);
@@ -436,7 +436,7 @@ impl ActuatorSpec {
             )
             .into());
         }
-        Ok(())
+        divergence.map_or(Ok(()), |refusal| Err(Refusal::Divergence(refusal)))
     }
 
     /// `mjs_setToCylinder` (`user_api.cc:992-1004`), its `timeconst`, first
@@ -489,8 +489,20 @@ impl ActuatorSpec {
         actuator: &MjcfActuator,
         writer: Writer,
     ) -> std::result::Result<(), Refusal> {
-        // Every refusal here but `tausmooth`'s is this crate's: MuJoCo builds
-        // the muscle (D-MUSCLE-NEGATIVE, D-MUSCLE-SENTINEL).
+        // MuJoCo's one refusal, before any value is written
+        // (`user_api.cc:1025-1026`; the defaults it sets first leave
+        // `dynprm[2]` alone).
+        let tausmooth = actuator.tausmooth.unwrap_or_else(|| self.dynamics(2));
+        if tausmooth < 0.0 {
+            return Err(MjcfError::invalid_value(
+                "muscle",
+                "tausmooth",
+                "muscle tausmooth cannot be negative",
+            )
+            .into());
+        }
+        // Every other refusal here is this crate's where MuJoCo builds the
+        // muscle (D-MUSCLE-NEGATIVE, D-MUSCLE-SENTINEL).
         let refuse = |attribute: &str, reason: String| {
             Err(Refusal::Divergence(MjcfError::invalid_value(
                 "muscle", attribute, reason,
@@ -586,15 +598,6 @@ impl ActuatorSpec {
                 }
                 self.provenance.lost[slot] = lost;
             }
-        }
-        let tausmooth = actuator.tausmooth.unwrap_or_else(|| self.dynamics(2));
-        if tausmooth < 0.0 {
-            return Err(MjcfError::invalid_value(
-                "muscle",
-                "tausmooth",
-                "muscle tausmooth cannot be negative",
-            )
-            .into());
         }
         self.set_dynamics(2, tausmooth);
         if let Some(force) = actuator.force {
@@ -736,18 +739,19 @@ impl ServoRefusal {
     }
 }
 
-/// A refusal of [`ActuatorSpec::write`]'s: one MuJoCo 3.5.0 makes
-/// (`OneActuator`, `mjs_setTo*`), or one this crate makes where MuJoCo builds
-/// the actuator otherwise than the document asks (a registered divergence:
-/// D-INTVELOCITY-SERVO, D-DAMPER-CLASS-KV, D-CYLINDER-BIAS,
-/// D-MUSCLE-NEGATIVE, D-MUSCLE-SENTINEL), which the loader names after the
-/// faults MuJoCo makes that it meets in the same pass
-/// (`resolve::apply_defaults`; ledger L353).
+/// A refusal of [`ActuatorSpec::write`]'s: one MuJoCo 3.5.0's reader makes
+/// (`OneActuator`, `mjs_setTo*`), or one this crate makes where MuJoCo's
+/// reader takes the actuator otherwise than the document asks (a registered
+/// divergence: D-INTVELOCITY-SERVO, D-DAMPER-CLASS-KV, D-CYLINDER-BIAS,
+/// D-MUSCLE-NEGATIVE, D-MUSCLE-SENTINEL; its compiler may still refuse it),
+/// made only where the actuator holds no refusal MuJoCo's reader makes, and
+/// which the loader names after the classes and the body tree's faults of its
+/// pass (`resolve::apply_defaults`; ledger L353).
 #[derive(Debug)]
 pub enum Refusal {
     /// MuJoCo's.
     Mujoco(MjcfError),
-    /// This crate's, where MuJoCo builds the actuator.
+    /// This crate's, where MuJoCo's reader takes the actuator.
     Divergence(MjcfError),
 }
 
