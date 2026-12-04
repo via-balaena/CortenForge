@@ -6,6 +6,7 @@ mod actuator;
 mod asset;
 mod attrs;
 mod body;
+mod classes;
 mod composite;
 mod contact;
 mod custom;
@@ -113,7 +114,14 @@ pub fn parse_read(xml: &str) -> Result<MjcfModel> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let locate_at = |position: u64| locate(xml, offset_of(position, xml));
-    parse_mjcf_reader(&mut reader, &locate_at).map_err(|e| {
+    // Read only when the reader refuses the document: one that reads is read
+    // as it would be without it.
+    let class_before = |section: &[u8], position: u64| {
+        classes::ClassLookups::scan(xml)
+            .unknown_before(section, offset_of(position, xml))
+            .map(|class| MjcfError::unknown_class(class.name).at(locate(xml, class.tag_end)))
+    };
+    parse_mjcf_reader(&mut reader, &locate_at, &class_before).map_err(|e| {
         // An error quick-xml raises (MuJoCo's XML reader accepted the text:
         // a fault of this crate's reading) stops the reader where it was
         // found, so it is named there; an element read after the reader
@@ -217,10 +225,12 @@ fn line_at(xml: &str, offset: usize) -> usize {
     xml[..offset].matches('\n').count() + 1
 }
 
-/// Parse MJCF from a reader; `locate_at` locates a reader position.
+/// Parse MJCF from a reader; `locate_at` locates a reader position, and
+/// `class_before` gives the class [`parse_mujoco`] names before a fault.
 fn parse_mjcf_reader<R: BufRead>(
     reader: &mut Reader<R>,
     locate_at: &dyn Fn(u64) -> Location,
+    class_before: &dyn Fn(&[u8], u64) -> Option<MjcfError>,
 ) -> Result<MjcfModel> {
     let mut buf = Vec::new();
     // The text holds the root alone (`crate::xml::XmlRead::text`), and the
@@ -229,7 +239,7 @@ fn parse_mjcf_reader<R: BufRead>(
         match reader.read_event_into(&mut buf) {
             Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let empty = matches!(event, Event::Empty(_));
-                return parse_mujoco(reader, e, empty, locate_at);
+                return parse_mujoco(reader, e, empty, locate_at, class_before);
             }
             Ok(Event::Eof) => return Err(MjcfError::xml("no root element read")),
             Ok(_) => {}
@@ -250,12 +260,19 @@ fn parse_mjcf_reader<R: BufRead>(
 /// `<option>`, the `<size>`'s before the `<visual>`'s. Of a fault in another
 /// section and one in a section written after it that MuJoCo reads first
 /// (a camera's in `<worldbody>` before a `<default>`'s), this crate names the
-/// first written (ledger L353).
+/// first written (ledger L353). In place of a fault in any other section,
+/// the first class MuJoCo's reader looks up before it that no `<default>`
+/// makes is named (`class_before`: the section and the reader's position at
+/// the fault in, that class's refusal out; [`classes`]), as MuJoCo's reader
+/// looks a class up before the element's attributes and its sections in its
+/// own order (ledgers L353, L506) — none where a `<default>` holds a fault of
+/// its own MuJoCo meets first (`classes::ClassLookups::unknown_before`).
 fn parse_mujoco<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,
     empty: bool,
     locate_at: &dyn Fn(u64) -> Location,
+    class_before: &dyn Fn(&[u8], u64) -> Option<MjcfError>,
 ) -> Result<MjcfModel> {
     // A model without a `model` attribute takes MuJoCo 3.5.0's default name
     // (`user_model.cc:158`); `model=""` names it "" (measured).
@@ -303,7 +320,8 @@ fn parse_mujoco<R: BufRead>(
                     let read_first = matches!(section.as_ref(), b"compiler" | b"option");
                     return Err(match size_fault.or(visual_fault) {
                         Some(fault) if !read_first => fault,
-                        _ => error,
+                        _ => class_before(section.as_ref(), reader.buffer_position())
+                            .unwrap_or(error),
                     });
                 }
             }

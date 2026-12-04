@@ -1,0 +1,5 @@
+<mujoco>
+<worldbody>
+<geom class="main" size="x"/>
+</worldbody>
+</mujoco>

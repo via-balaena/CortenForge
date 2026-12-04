@@ -1,0 +1,8 @@
+<mujoco>
+<asset>
+<material name="m" class="nope"/>
+</asset>
+<worldbody name="w">
+<geom size=".1"/>
+</worldbody>
+</mujoco>

@@ -1,0 +1,1 @@
+<mujoco><actuator><motor joint="j" gear="x"/><motor class="nope" joint="j"/></actuator></mujoco>

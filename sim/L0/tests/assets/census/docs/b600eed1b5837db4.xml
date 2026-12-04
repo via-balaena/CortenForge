@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><intvelocity joint="j" kv="-1" actrange="0 1" inheritrange="1"/></actuator></mujoco>

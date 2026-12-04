@@ -1,0 +1,6 @@
+<mujoco>
+<worldbody>
+<geom size=".1"/>
+</worldbody>
+<include file="inc/world.xml"/>
+</mujoco>

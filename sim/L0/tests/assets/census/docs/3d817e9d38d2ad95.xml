@@ -1,0 +1,1 @@
+<mujoco><asset><mesh name="m" class="nope" scale="x" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><geom size=".1"/></worldbody></mujoco>

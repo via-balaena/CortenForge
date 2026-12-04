@@ -1,0 +1,9 @@
+<mujoco>
+<worldbody>
+<frame>
+<body class="a" childclass="b" pos="x">
+<geom size=".1"/>
+</body>
+</frame>
+</worldbody>
+</mujoco>

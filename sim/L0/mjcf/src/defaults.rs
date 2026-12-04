@@ -40,7 +40,7 @@ use std::collections::HashMap;
 
 use nalgebra::{Vector3, Vector4};
 
-use crate::actuator_spec::{ActuatorSpec, Writer};
+use crate::actuator_spec::{ActuatorSpec, Refusal, Writer};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
     MjcfActuator, MjcfCamera, MjcfContactPair, MjcfDefault, MjcfEqualityDefaults, MjcfGeom,
@@ -390,9 +390,13 @@ impl DefaultResolver {
     ///
     /// # Errors
     ///
-    /// [`MjcfError::UnknownClass`] for a class no `<default>` makes; a value
-    /// the actuator's kind refuses.
-    pub fn apply_to_actuator(&self, actuator: &MjcfActuator) -> Result<ActuatorSpec> {
+    /// [`Refusal::Mujoco`] of [`MjcfError::UnknownClass`] for a class no
+    /// `<default>` makes; a value the actuator's kind refuses, MuJoCo's or
+    /// this crate's ([`Refusal`]).
+    pub fn apply_to_actuator(
+        &self,
+        actuator: &MjcfActuator,
+    ) -> std::result::Result<ActuatorSpec, Refusal> {
         let key = Self::key(actuator.class.as_deref())?;
         let mut spec = self
             .classes
@@ -911,7 +915,7 @@ fn write_class_actuators(spec: &mut ActuatorSpec, entry: &MjcfDefault) -> Result
     };
     for actuator in &entry.actuators {
         spec.write(actuator, Writer::Class)
-            .map_err(|e| e.with_location_if_unknown(at()))?;
+            .map_err(|e| e.into_error().with_location_if_unknown(at()))?;
     }
     Ok(())
 }

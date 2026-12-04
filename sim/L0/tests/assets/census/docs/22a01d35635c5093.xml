@@ -1,0 +1,1 @@
+<mujoco><worldbody><replicate count="x" childclass="nope"><geom size=".1"/></replicate></worldbody></mujoco>

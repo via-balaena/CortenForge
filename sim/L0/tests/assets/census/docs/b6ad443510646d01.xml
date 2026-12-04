@@ -1,0 +1,1 @@
+<mujoco><default><position kv="1" dampratio="1"/></default><worldbody><geom class="nope" size=".1"/><geom size="x"/></worldbody></mujoco>

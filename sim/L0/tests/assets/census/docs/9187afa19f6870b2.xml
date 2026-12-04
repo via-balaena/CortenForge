@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom name="g1" size=".1"/><site name="s0"/></body><geom name="g2" size=".1" pos="1 0 0"/></worldbody><actuator><muscle name="a" joint="j" timeconst="-1 0.04" tausmooth="-1"/><position name="a2" joint="j" kv="1" dampratio="1"/></actuator></mujoco>

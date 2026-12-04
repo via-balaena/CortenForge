@@ -1,0 +1,1 @@
+<mujoco><asset><mesh name="m" class="nope" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><geom type="mesh" mesh="m" fromto="0 0 0 0 0 1"/></worldbody></mujoco>
