@@ -925,7 +925,6 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         )));
     }
 
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let base_path = path.parent();
     crate::stack::on_large_stack(|| {
         // The document is read as MuJoCo's XML reader reads it and its root
@@ -933,7 +932,7 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         // the expansion recurses once per nested include.
         let read = crate::xml::read(&xml)?;
         crate::parser::check_root(&read)?;
-        let expanded_xml = crate::include::expand_includes(read.text(), base_dir)?;
+        let expanded_xml = crate::include::expand_includes(read.text(), &xml, path)?;
         // A root `mujoco` in another case, refused once the includes are in,
         // as MuJoCo's schema refuses it, before this crate's depth rule for the
         // spliced document (D-INCLUDE-DEPTH) is met.

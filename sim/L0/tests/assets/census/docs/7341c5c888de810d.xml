@@ -1,0 +1,1 @@
+<mujoco><worldbody><flexcomp name="f" type="mesh" file="zero.stl" dim="2"/></worldbody></mujoco>

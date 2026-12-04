@@ -876,12 +876,11 @@ fn a_custom_file_shorter_than_its_header_is_refused() {
     ]);
 }
 
-/// A texture next to an included file in another directory is not looked for
-/// there: refused, where MuJoCo 3.5.0 finds it in the include's directory and
-/// loads it (the start catalog's `tex_file_in_include_dir`; ledger L426,
-/// registry `D-TEXTURE`).
+/// A texture next to an included file in another directory is found there,
+/// as MuJoCo 3.5.0 finds it in the include's directory and loads it (the
+/// start catalog's `tex_file_in_include_dir`).
 #[test]
-fn a_texture_next_to_an_included_file_is_not_found() {
+fn a_texture_next_to_an_included_file_is_found() {
     let files = vec![
         ("sub/t.png", png(4, 4)),
         (
@@ -890,8 +889,8 @@ fn a_texture_next_to_an_included_file_is_not_found() {
                 .to_vec(),
         ),
     ];
-    let error = outcome(&files, r#"<mujoco><include file="sub/inc.xml"/></mujoco>"#).unwrap();
-    assert!(error.contains("asset file not found: 't.png'"), "{error}");
+    let error = outcome(&files, r#"<mujoco><include file="sub/inc.xml"/></mujoco>"#);
+    assert_eq!(error, None);
 }
 
 /// Every colour type and bit depth lodepng takes, plain and interlaced,

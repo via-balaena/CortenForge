@@ -247,7 +247,7 @@ fn blank(out: &mut [u8], range: std::ops::Range<usize>) {
 
 /// tinyxml2's whitespace (`XMLUtil::IsWhiteSpace`, `tinyxml2.h:565-569`):
 /// C's `isspace`, a vertical tab and a form feed among it.
-fn is_whitespace(byte: u8) -> bool {
+pub(crate) fn is_whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 

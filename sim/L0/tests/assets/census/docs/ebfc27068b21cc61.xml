@@ -1,0 +1,1 @@
+<mujoco><worldbody><body><INCLUDE file="inc/empty_bytes.xml"/></body></worldbody></mujoco>

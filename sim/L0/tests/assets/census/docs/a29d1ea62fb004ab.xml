@@ -1,0 +1,1 @@
+<mujoco><asset><texture name="c" type="cube" fileright="tex.png" fileleft="tex.png" fileup="tex.png" filedown="tex.png" filefront="tex.png" fileback="tex.png"/><material name="m" texture="c"/></asset><worldbody><geom size=".1" material="m"/></worldbody></mujoco>

@@ -1462,9 +1462,9 @@ fn a_class_a_default_makes_is_not_named() {
 
 /// A class an included file's `<default>` makes is known when the main
 /// file's elements are read, and an unknown class an included file writes is
-/// named before a fault written after it, located in the document the
-/// includes are spliced into (MuJoCo 3.5.0: the main file's line 4, and line
-/// 0 for an element an included file holds; ledger L302).
+/// named before a fault written after it: an element of the main file at its
+/// line there (MuJoCo 3.5.0: line 4), one an included file holds at its
+/// include's line (MuJoCo: line 0, its copy keeping none).
 #[test]
 fn a_class_an_included_file_makes_or_writes() {
     let dir = tempfile::tempdir().unwrap();
@@ -1484,11 +1484,11 @@ fn a_class_an_included_file_makes_or_writes() {
     for (main, words) in [
         (
             "<mujoco>\n<include file=\"inc/defaults.xml\"/>\n<worldbody>\n<geom class=\"k\" size=\"x\"/>\n</worldbody>\n</mujoco>\n",
-            r#"bad number "x" in attribute 'size' on <geom> (line 8: worldbody > geom)"#,
+            r#"bad number "x" in attribute 'size' on <geom> (line 4: worldbody > geom)"#,
         ),
         (
             "<mujoco>\n<worldbody>\n<geom size=\".1\"/>\n</worldbody>\n<include file=\"inc/world.xml\"/>\n</mujoco>\n",
-            "unknown default class name 'nope' (line 7: worldbody > geom)",
+            "unknown default class name 'nope' (line 5: worldbody > geom)",
         ),
     ] {
         let path = dir.path().join("main.xml");
