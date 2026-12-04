@@ -198,9 +198,9 @@ vertex count × components (lines 61–66); a body needing more splits into mesh
   full-order solve: to build, at zero viscosity, since the full-order solve has none. It
   takes one obstacle (`GpuExecutor::new`, `sim/L0/gpu/src/soft.rs:550-553`); hands and
   props together are to build. The band runs elastic, as the full-order solve it is graded against does.
-  Viscosity's cost to the step is measured at other sizes only: more than tenfold on
-  K6's fine blocks (`sim/L0/soft-explicit/tests/k6_release.rs:66-70`), about twofold at
-  rest in the tube runs (`docs/SOFT_CONTACT_ARCHITECTURE_RECON.md:5728`).
+  Viscosity's cost to the step is measured only at other sizes, more than tenfold on
+  K6's fine blocks (`sim/L0/soft-explicit/tests/k6_release.rs:66-70`); at the band's
+  size it is unmeasured.
   **Measured** 2026-12-03 on the development machine (Apple M4 Pro, Metal) by a probe not
   kept in the tree — Tet4 slabs 2 cm deep, `μ = 3 kPa`, elastic, at rest, no contact,
   each frame its steps plus one state read back:
@@ -213,9 +213,9 @@ vertex count × components (lines 61–66); a body needing more splits into mesh
   | 5 mm | 9,600 | 18 / 38 | 3.37 / 5.07 |
 
   At `μ = 30 kPa` the step count roughly triples (28 / 62 at 10 mm). Under a press the
-  step falls: runs in the tree took 2.28–2.36 times the steps they would at their first
-  size (`docs/SOFT_CONTACT_ARCHITECTURE_RECON.md:5662-5666`), and a collapsing element
-  took it to 0.06–0.40 of its rest value, one run going non-finite (`:1379-1382`). The cost per step,
+  solver re-estimates the step and shrinks it at once when the limit falls
+  (`sim/L0/soft-explicit/src/stepping.rs:16`, `:61-62`); how far an elastic band's step
+  falls is unmeasured. The cost per step,
   ~0.17 ms, is the same at 1,200 and 19,200 tets: it is per-step overhead, and a fused
   step is untried. **Reverses** if, after a fused step, the band's GPU time at a body's
   size still exceeds its share of layer 4 (1.0 of the draft's 1.8 ms): the band is then
@@ -328,9 +328,10 @@ Taken 2026-12-03, the engine by the project's owner, the rest delegated:
 5. **Assets.** Render mesh, skeleton and skin weights as glTF 2.0 binary — loaded by
    Bevy's glTF loader and read in the bake by a Rust glTF reader; neither is in
    `Cargo.lock`, and both are held to §2's rule. No VRM in v1: one format to support
-   first. Simulation data as flat little-endian `f32` arrays, 16-byte aligned, for layers 1, 2
-   and 4, which run in `f32`; layer 3's reduced solve is `f64`
-   (`sim/L0/soft/src/solver/backward_euler/reduced/newton.rs:387`) until the recon's
+   first. Simulation data as flat little-endian arrays, 16-byte aligned, each in the precision
+   of the layer that reads it — `f32` for the tissue band
+   (`sim/L0/soft-explicit/src/lib.rs:13`), `f64` for layer 3's reduced solve
+   (`sim/L0/soft/src/solver/backward_euler/reduced/newton.rs:387`) — until the recon's
    precision rung, still open (`docs/SIM_SOFT_REALTIME_RECON.md:3017`), decides. A JSON manifest carries a
    format version, content hashes and a required SPDX license identifier, with no
    default: that is a legal choice. A package is a directory; the bake's inputs are kept so
