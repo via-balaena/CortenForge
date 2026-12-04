@@ -147,9 +147,9 @@ struct Element {
     end_of_tag: usize,
 }
 
-/// Check `xml` against the schema. Its syntax has been checked already
-/// (`check_xml_syntax`), as MuJoCo's XML parser refuses a document before its
-/// schema is checked.
+/// Check `xml` against the schema. MuJoCo's XML reader has read it already
+/// ([`crate::xml::read`]), as MuJoCo's refuses a document before its schema is
+/// checked.
 ///
 /// # Errors
 /// The root's subtree's first `<include>` ([`MjcfError::Include`]); otherwise the
@@ -165,6 +165,13 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
     if let Some(include) = first_include(&elements, root) {
         return Err(MjcfError::unexpanded_include().at(locate(include.end_of_tag)));
     }
+    // The root's name in another case (`MUJOCO`), which MuJoCo's loader reads
+    // as MJCF and its schema refuses ("Schema violation: unrecognized
+    // element"), its includes expanded first.
+    let name = &elements[root].name;
+    if name != "mujoco" {
+        return Err(super::other_case_root(xml, name));
+    }
     let checker = Checker {
         elements: &elements,
         locate,
@@ -173,8 +180,8 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
 }
 
 /// The document's elements in document order, and the root's index; `None`
-/// if the reader meets a syntax error (refused before, by `check_xml_syntax`)
-/// or the document holds no element.
+/// if quick-xml meets an error (MuJoCo's XML reader accepted the text,
+/// [`crate::xml::read`]) or the document holds no element.
 fn read_tree(xml: &str) -> Option<(Vec<Element>, usize)> {
     let mut reader = Reader::from_str(xml);
     let mut elements: Vec<Element> = Vec::new();

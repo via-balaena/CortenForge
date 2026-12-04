@@ -879,17 +879,23 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 /// `base_path`).
 ///
 /// Models containing `<include>` elements cannot be loaded from strings —
-/// use [`load_model_from_file`] instead. This function will return an error
-/// if `<include` is detected in the XML.
+/// use [`load_model_from_file`] instead. This function returns an error when
+/// an element of the root's tree is an `<include>` (the schema check's; one in
+/// a comment is not an element).
 pub fn load_model(xml: &str) -> Result<Model> {
-    if xml.contains("<include") {
-        return Err(MjcfError::unexpanded_include());
-    }
     crate::stack::on_large_stack(|| {
-        let mjcf = crate::parser::parse_mjcf_unwrapped(xml)?;
+        let read = crate::xml::read(xml)?;
+        crate::parser::check_root(&read)?;
+        let mjcf = crate::parser::parse_read(read.text())?;
         model_from_mjcf_unwrapped(&mjcf, None, true)
     })
 }
+
+/// The deepest an element that is not self-closing nests in a document
+/// spliced from its `<include>`s, the root at 1: MuJoCo 3.5.0's XML reader's
+/// limit for one file ([`crate::xml`]), which this crate applies to the
+/// spliced document (registry D-INCLUDE-DEPTH).
+const SPLICED_DEPTH_LIMIT: usize = 498;
 
 /// Load Model from an MJCF file path.
 ///
@@ -911,14 +917,40 @@ pub fn load_model(xml: &str) -> Result<Model> {
 pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
     let path = path.as_ref();
     let xml = std::fs::read_to_string(path).map_err(|e| MjcfError::io(path, e))?;
+    if xml.is_empty() {
+        // MuJoCo 3.5.0's words for a file of no bytes (`xml.cc:353`).
+        return Err(MjcfError::document(format!(
+            "ParseXML: empty file '{}'",
+            path.display()
+        )));
+    }
 
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let base_path = path.parent();
     crate::stack::on_large_stack(|| {
-        // <include>s are expanded first, on the loader's stack: the expansion
-        // recurses once per nested include.
-        let expanded_xml = crate::include::expand_includes(&xml, base_dir)?;
-        let mjcf = crate::parser::parse_mjcf_unwrapped(&expanded_xml)?;
+        // The document is read as MuJoCo's XML reader reads it and its root
+        // checked, then its <include>s are expanded, on the loader's stack:
+        // the expansion recurses once per nested include.
+        let read = crate::xml::read(&xml)?;
+        crate::parser::check_root(&read)?;
+        let expanded_xml = crate::include::expand_includes(read.text(), base_dir)?;
+        // A root `mujoco` in another case, refused once the includes are in,
+        // as MuJoCo's schema refuses it, before this crate's depth rule for the
+        // spliced document (D-INCLUDE-DEPTH) is met.
+        if let Some(name) = read.root().filter(|name| *name != "mujoco") {
+            return Err(crate::parser::other_case_root(&expanded_xml, name));
+        }
+        // The spliced document is held to the reader's depth limit whole,
+        // where MuJoCo holds each file to it (registry D-INCLUDE-DEPTH).
+        let spliced = crate::xml::read(&expanded_xml).map_err(|e| {
+            if e.is_depth_exceeded() {
+                MjcfError::too_deep(SPLICED_DEPTH_LIMIT)
+                    .at(crate::parser::locate_element(&expanded_xml, e.offset()))
+            } else {
+                e.into()
+            }
+        })?;
+        let mjcf = crate::parser::parse_read(spliced.text())?;
         model_from_mjcf_unwrapped(&mjcf, base_path, true)
     })
 }

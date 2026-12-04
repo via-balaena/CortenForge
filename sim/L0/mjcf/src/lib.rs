@@ -204,6 +204,7 @@ mod parser;
 mod stack;
 mod types;
 mod validation;
+pub mod xml;
 
 // Re-export main types
 pub use error::{ElementKind, Location, MjcfError, Result, ValueCount};

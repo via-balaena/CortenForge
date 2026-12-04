@@ -28,7 +28,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "RA/urdf3/vis_geom_dup_attr",
         r#"<robot name="r"><link name="a"><inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><visual><geometry><sphere radius="1" radius="2"/></geometry></visual></link></robot>"#,
         "XML parse error 7:",
-        "duplicated attribute",
+        "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=1: XMLElement name=sphere",
     ),
     (
         "RA/urdf3/vis_rgba_float_overflow",
@@ -40,13 +40,13 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "RA/urdf4/col_dup_attr",
         r#"<robot name="r"><link name="a"><inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision name="c"><geometry><sphere radius="1" radius="x"/></geometry></collision></link></robot>"#,
         "XML parse error 7:",
-        "duplicated attribute",
+        "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=1: XMLElement name=sphere",
     ),
     (
         "RA/urdf4/link_dup_attr",
         r#"<robot name="r"><link name="a" name="b"><inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial></link></robot>"#,
         "XML parse error 7:",
-        "duplicated attribute",
+        "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=1: XMLElement name=link",
     ),
     (
         "RA/urdf5/o_duplink_vs_missing_ixy",

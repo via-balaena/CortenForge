@@ -57,33 +57,68 @@ use self::tendon::parse_tendons;
 ///
 /// # Errors
 ///
-/// Returns an error if the XML is malformed, nested deeper than MuJoCo's XML
-/// reader takes, breaks MuJoCo 3.5.0's schema (an element or attribute it
-/// does not take, this crate's extensions aside, or an element it takes once
-/// written twice; `parser/schema`), holds an `<include>` (only a file's are
-/// expanded), or is missing required elements.
+/// Returns an error if MuJoCo 3.5.0's XML reader refuses the document
+/// ([`crate::xml`], in its words), its root is not `<mujoco>` (MuJoCo's
+/// loader's words; `mujoco` in another case the schema's fault, `<robot>` not
+/// supported), it breaks MuJoCo 3.5.0's schema (an element or attribute
+/// it does not take, this crate's extensions aside, or an element it takes
+/// once written twice; `parser/schema`), holds an `<include>` (only a file's
+/// are expanded), or is missing required elements.
 pub fn parse_mjcf_str(xml: &str) -> Result<MjcfModel> {
     crate::stack::on_large_stack(|| parse_mjcf_unwrapped(xml))
 }
 
-/// MuJoCo 3.5.0's XML reader (tinyxml2) takes an element that is not
-/// self-closing, an empty `<body></body>` included, at depth 498 at most, the
-/// root at depth 1 (measured, research A4 §1.1); a self-closing one may sit one
-/// deeper. It bounds the parser's recursion.
-const XML_DEPTH_LIMIT: usize = 498;
-
 /// [`parse_mjcf_str`]'s work, on the caller's stack.
 pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
-    check_xml_syntax(xml)?;
+    let read = crate::xml::read(xml)?;
+    check_root(&read)?;
+    parse_read(read.text())
+}
+
+/// A root named `mujoco` in another case (`MUJOCO`), which MuJoCo 3.5.0's
+/// loader reads as MJCF and its schema refuses ("Schema violation:
+/// unrecognized element"), refused at its line in `xml` (the text the reader
+/// gives, [`crate::xml::XmlRead::text`]: its first `<` is the root's).
+pub fn other_case_root(xml: &str, name: &str) -> MjcfError {
+    MjcfError::document(format!("unrecognized element <{name}>"))
+        .at(locate(xml, xml.find('<').unwrap_or(0)))
+}
+
+/// MuJoCo 3.5.0's loader's root rule (`xml.cc`, `SpecFromXML`): a document's
+/// root is read as MJCF when its name is `mujoco` in any case — another case is
+/// refused after the includes are expanded, by the schema check, as MuJoCo's
+/// schema refuses it — and as URDF when it is `robot`, which this crate
+/// refuses as not supported (registry D-MJCF-URDF-ROOT: sim-urdf reads it); any
+/// other root ("Unrecognized XML model type: '…'", MuJoCo's words without the
+/// `XML Error: ` prefix its `mjXError` adds), and none ("XML root element not
+/// found"), is refused in MuJoCo's words.
+pub fn check_root(read: &crate::xml::XmlRead) -> Result<()> {
+    match read.root() {
+        None => Err(MjcfError::document("XML root element not found")),
+        Some(root) if root.eq_ignore_ascii_case("mujoco") => Ok(()),
+        Some(root) if root.eq_ignore_ascii_case("robot") => Err(MjcfError::unsupported(format!(
+            "a URDF document (root <{root}>), which MuJoCo 3.5.0 reads as URDF: sim-urdf reads it"
+        ))
+        .at(locate(read.text(), read.text().find('<').unwrap_or(0)))),
+        Some(root) => Err(MjcfError::document(crate::xml::cut_as_mujoco(&format!(
+            "Unrecognized XML model type: '{root}'"
+        )))),
+    }
+}
+
+/// A document MuJoCo 3.5.0's XML reader accepted, its root `<mujoco>`, as
+/// [`crate::xml::XmlRead::text`] gives it: its schema checked, then read.
+pub fn parse_read(xml: &str) -> Result<MjcfModel> {
     schema::check(xml, &|offset| locate(xml, offset))?;
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let locate_at = |position: u64| locate(xml, offset_of(position, xml));
     parse_mjcf_reader(&mut reader, &locate_at).map_err(|e| {
-        // A syntax error stops the reader where it was found, so it is named
-        // there; an element read after the reader passed it, at the position
-        // kept for it; any other error was raised after the reader read the
-        // element it is about.
+        // An error quick-xml raises (MuJoCo's XML reader accepted the text:
+        // a fault of this crate's reading) stops the reader where it was
+        // found, so it is named there; an element read after the reader
+        // passed it, at the position kept for it; any other error was raised
+        // after the reader read the element it is about.
         let at = match reader.error_position() {
             0 => locate(xml, offset_of(reader.buffer_position(), xml)),
             p => locate_syntax_error(xml, p),
@@ -92,65 +127,14 @@ pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
     })
 }
 
-/// The document's XML, read without recursing, in document order, before the
-/// schema is checked or an element read, as tinyxml2 parses the whole
-/// document before MuJoCo looks at it: an element nested past MuJoCo's limit,
-/// an attribute that is malformed (`size=`) or given twice, any other error
-/// quick-xml raises (not tinyxml2's rules in every case: ledger L488), and an
-/// element left open at the end. An end tag closing another element, and the
-/// end with an element open, are named at that element's start, as tinyxml2
-/// names them; any other error where the reader met it (`tests/schema.rs`,
-/// `tests/refusal_order.rs`).
-fn check_xml_syntax(xml: &str) -> Result<()> {
-    let mut reader = Reader::from_str(xml);
-    // Each open element's name and the offset just after its start tag.
-    let mut open: Vec<(String, usize)> = Vec::new();
-    loop {
-        let event = reader.read_event();
-        let after = usize::try_from(reader.buffer_position()).unwrap_or(xml.len());
-        match event {
-            Ok(Event::Empty(e)) => {
-                Attrs::peek(&e).map_err(|err| err.at(locate(xml, after)))?;
-            }
-            Ok(Event::Start(e)) => {
-                Attrs::peek(&e).map_err(|err| err.at(locate(xml, after)))?;
-                open.push((
-                    String::from_utf8_lossy(e.name().as_ref()).into_owned(),
-                    after,
-                ));
-                if open.len() > XML_DEPTH_LIMIT {
-                    return Err(MjcfError::too_deep(XML_DEPTH_LIMIT).at(locate(xml, after)));
-                }
-            }
-            Ok(Event::End(_)) => {
-                open.pop();
-            }
-            Ok(Event::Eof) => {
-                return match open.last() {
-                    Some((tag, start)) => Err(MjcfError::eof_in(tag).at(locate(xml, *start))),
-                    None => Ok(()),
-                };
-            }
-            Err(e) => {
-                let at = match (&e, open.last()) {
-                    (
-                        quick_xml::Error::IllFormed(
-                            quick_xml::errors::IllFormedError::MismatchedEndTag { .. },
-                        ),
-                        Some((_, start)),
-                    ) => locate(xml, *start),
-                    _ => locate_syntax_error(xml, reader.error_position()),
-                };
-                return Err(MjcfError::xml(e).at(at));
-            }
-            Ok(_) => {}
-        }
-    }
-}
-
 /// Where byte `offset` of `xml` falls: the line of the last element that
 /// starts before it, and the path of elements open at that element (the root
 /// `<mujoco>` left out, the last eight kept).
+pub fn locate_element(xml: &str, offset: usize) -> Location {
+    locate(xml, offset)
+}
+
+/// [`locate_element`].
 fn locate(xml: &str, offset: usize) -> Location {
     let (end, _, last) = scan_to(xml, offset);
     let Some((before, path)) = last else {
@@ -239,30 +223,20 @@ fn parse_mjcf_reader<R: BufRead>(
     locate_at: &dyn Fn(u64) -> Location,
 ) -> Result<MjcfModel> {
     let mut buf = Vec::new();
-    let mut model: Option<MjcfModel> = None;
-
+    // The text holds the root alone (`crate::xml::XmlRead::text`), and the
+    // schema check took its name: the first element read is the `<mujoco>`.
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e)))
-                if e.name().as_ref() == b"mujoco" =>
-            {
+            Ok(ref event @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let empty = matches!(event, Event::Empty(_));
-                // MuJoCo 3.5.0 reads the first root element (tinyxml2's
-                // `RootElement`); a later one is skipped.
-                if model.is_none() {
-                    model = Some(parse_mujoco(reader, e, empty, locate_at)?);
-                } else {
-                    skip_element(reader, b"mujoco", empty)?;
-                }
+                return parse_mujoco(reader, e, empty, locate_at);
             }
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => return Err(MjcfError::xml("no root element read")),
             Ok(_) => {}
             Err(e) => return Err(MjcfError::xml(e)),
         }
         buf.clear();
     }
-
-    model.ok_or_else(|| MjcfError::xml("no <mujoco> root element"))
 }
 
 /// Parse the mujoco root element and its children (`empty`: it closed

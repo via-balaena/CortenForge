@@ -1,0 +1,3 @@
+<mujoco>
+<include file="inc/decl.xml"/>
+</mujoco>

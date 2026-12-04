@@ -129,13 +129,16 @@ fn assert_located(xml: &str, at: &str) -> MjcfError {
 }
 
 #[test]
-fn a_syntax_error_names_its_own_line_and_the_elements_open_there() {
-    // An unclosed quote on line 3; MuJoCo 3.5.0 reports line 3 too.
+fn a_syntax_error_is_refused_in_mujocos_words_at_its_line() {
+    // An unclosed quote on line 3: MuJoCo 3.5.0's words (measured).
     let err = refusal(
         "<mujoco>\n  <worldbody>\n    <body name=\"a>\n    </body>\n  </worldbody>\n</mujoco>",
     );
-    assert!(matches!(err, MjcfError::Xml { .. }), "{err}");
-    assert!(err.to_string().ends_with("(line 3: worldbody)"), "{err}");
+    assert!(matches!(err, MjcfError::XmlParse { .. }), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=3: XMLElement name=body"
+    );
 }
 
 #[test]
@@ -600,8 +603,8 @@ fn an_actuators_actdim_is_refused_as_not_read() {
 
 #[test]
 fn a_syntax_error_in_a_document_with_includes_names_its_line() {
-    // The include expander reads the document first; its syntax error is
-    // named as the parser would name it.
+    // The document is read before its includes are expanded, as MuJoCo 3.5.0
+    // reads it (measured: its words).
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("part.xml"),
@@ -615,8 +618,11 @@ fn a_syntax_error_in_a_document_with_includes_names_its_line() {
     )
     .unwrap();
     let err = load_model_from_file(&path).unwrap_err();
-    assert!(matches!(err, MjcfError::Xml { .. }), "{err}");
-    assert!(err.to_string().ends_with("(line 4: worldbody)"), "{err}");
+    assert!(matches!(err, MjcfError::XmlParse { .. }), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=4: XMLElement name=body"
+    );
 }
 
 /// A rangefinder's `data` read as MuJoCo 3.5.0 reads it: words of its map,

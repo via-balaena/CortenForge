@@ -1,0 +1,3 @@
+<mujoco>
+<include file="inc/empty.xml"/>
+</mujoco>

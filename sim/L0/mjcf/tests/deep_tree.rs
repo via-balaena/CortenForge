@@ -49,24 +49,30 @@ fn the_deepest_document_mujoco_loads_loads_from_a_small_thread() {
     assert_eq!(model.unwrap(), 497);
 }
 
-fn depth_limit(xml: &str) -> Option<usize> {
-    match load_model(xml) {
-        Ok(_) => None,
-        Err(MjcfError::TooDeep { limit, .. }) => Some(limit),
-        Err(other) => panic!("{other}"),
-    }
+/// MuJoCo 3.5.0's words for a document nested past its XML reader's limit
+/// (measured).
+const TOO_DEEP: &str = "XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED ErrorID=18 (0x12) Line number=1: Element nesting is too deep.";
+
+fn refusal(xml: &str) -> Option<String> {
+    load_model(xml).err().map(|e| e.to_string())
 }
 
 #[test]
 fn a_document_nests_as_deep_as_mujocos_reader_takes() {
     // Not self-closing: the innermost body at depth 498 loads, at 499 is
-    // refused.
-    assert_eq!(depth_limit(&nested_bodies(496, false, false)), None);
-    assert_eq!(depth_limit(&nested_bodies(497, false, false)), Some(498));
+    // refused (measured, each of the four).
+    assert_eq!(refusal(&nested_bodies(496, false, false)), None);
+    assert_eq!(
+        refusal(&nested_bodies(497, false, false)).as_deref(),
+        Some(TOO_DEEP)
+    );
     // Self-closing at depth 499 loads; one at 500 sits in a body at 499 that
     // is not self-closing, refused first.
-    assert_eq!(depth_limit(&nested_bodies(497, false, true)), None);
-    assert_eq!(depth_limit(&nested_bodies(498, false, true)), Some(498));
+    assert_eq!(refusal(&nested_bodies(497, false, true)), None);
+    assert_eq!(
+        refusal(&nested_bodies(498, false, true)).as_deref(),
+        Some(TOO_DEEP)
+    );
 }
 
 #[test]
@@ -120,6 +126,15 @@ fn the_depth_rule_reads_the_document_after_its_includes_are_spliced() {
     assert!(
         matches!(err, MjcfError::TooDeep { limit: 498, .. }),
         "{err}"
+    );
+    // Located in the spliced document, at the element past the limit, as
+    // main's quick-xml check located it (round 1 RW-1, RB-1).
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "nested deeper than 498 (line 1: … >{})",
+            " body >".repeat(7) + " body"
+        ),
     );
 }
 
@@ -331,4 +346,22 @@ fn a_cable_too_long_to_nest_is_refused_before_it_is_built() {
         "{err}"
     );
     assert!(err.to_string().contains("(body 'rope')"), "{err}");
+}
+
+/// The depth error names the line tinyxml2 stood at when it met the limit,
+/// past a start tag that spans lines (fix-diff FA-4; measured: MuJoCo 3.5.0
+/// `Line number=995` for 498 bodies, each `<body` and its `>` two lines apart).
+#[test]
+fn the_depth_error_names_the_line_the_reader_stood_at() {
+    let xml = format!(
+        "<mujoco><worldbody>{}{}</worldbody></mujoco>",
+        "<body\n\n>".repeat(498),
+        "</body>".repeat(498)
+    );
+    assert_eq!(
+        refusal(&xml).as_deref(),
+        Some(
+            "XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED ErrorID=18 (0x12) Line number=995: Element nesting is too deep."
+        )
+    );
 }

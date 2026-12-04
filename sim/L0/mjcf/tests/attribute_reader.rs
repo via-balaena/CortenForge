@@ -454,14 +454,22 @@ fn an_entity_in_a_name_is_unescaped() {
     assert_eq!(m.body_name[1].as_deref(), Some("a&b"));
 }
 
+/// A malformed attribute and one written twice, refused by MuJoCo 3.5.0's XML
+/// reader in its words (measured).
 #[test]
 fn a_malformed_or_repeated_attribute_is_refused() {
-    let err = refused(r"<mujoco><worldbody><body><geom size=/></body></worldbody></mujoco>");
-    assert!(matches!(&err, MjcfError::Xml { .. }), "{err}");
-    let err = refused(
+    for xml in [
+        r"<mujoco><worldbody><body><geom size=/></body></worldbody></mujoco>",
         r#"<mujoco><worldbody><body><geom size="0.1" size="0.2"/></body></worldbody></mujoco>"#,
-    );
-    assert!(matches!(&err, MjcfError::Xml { .. }), "{err}");
+    ] {
+        let err = refused(xml);
+        assert!(matches!(&err, MjcfError::XmlParse { .. }), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=1: XMLElement name=geom",
+            "{xml}"
+        );
+    }
 }
 
 // ── each reader's count, as MuJoCo's call reads it ──
@@ -1050,14 +1058,31 @@ fn a_quaternion_of_zeros_is_refused() {
 
 #[test]
 fn a_malformed_attribute_is_refused_on_an_element_sim_mjcf_does_not_read() {
-    // tinyxml2 refuses the document before MuJoCo reads any element (measured).
-    for xml in [
-        r"<mujoco><visual><global fovy=/></visual><worldbody/></mujoco>",
-        r#"<mujoco><statistic extent="1" extent="2"/><worldbody/></mujoco>"#,
-        r"<mujoco><worldbody><light pos=></light></worldbody></mujoco>",
+    // tinyxml2 refuses the document before MuJoCo reads any element, in its
+    // words (measured).
+    for (xml, element) in [
+        (
+            r"<mujoco><visual><global fovy=/></visual><worldbody/></mujoco>",
+            "global",
+        ),
+        (
+            r#"<mujoco><statistic extent="1" extent="2"/><worldbody/></mujoco>"#,
+            "statistic",
+        ),
+        (
+            r"<mujoco><worldbody><light pos=></light></worldbody></mujoco>",
+            "light",
+        ),
     ] {
         let err = refused(xml);
-        assert!(matches!(&err, MjcfError::Xml { .. }), "{xml}: {err}");
+        assert!(matches!(&err, MjcfError::XmlParse { .. }), "{xml}: {err}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=1: XMLElement name={element}"
+            ),
+            "{xml}"
+        );
     }
 }
 
