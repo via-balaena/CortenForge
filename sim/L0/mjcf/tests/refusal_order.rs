@@ -2844,6 +2844,44 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "unknown default class name 'nope'",
         "unknown default class name 'nope' (line 1: equality > weld)",
     ),
+    // The body tree's `fromto` refusals, which MuJoCo's compiler makes, after
+    // every other section's classes and its actuators' refusals MuJoCo's
+    // reader makes (RL-12a4b's `apply_defaults` order; review round 1 RW-2:
+    // main named the `fromto` first).
+    (
+        "a mesh's unknown class beside a mesh geom's fromto",
+        r#"<mujoco><asset><mesh name="m" class="nope" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><geom type="mesh" mesh="m" fromto="0 0 0 0 0 1"/></worldbody></mujoco>"#,
+        "unknown default class name 'nope'",
+        "unknown default class name 'nope' (mesh 'm')",
+    ),
+    (
+        "an adhesion's negative gain beside a fromto of zero length",
+        r#"<mujoco><worldbody><body name="b"><joint/><geom type="capsule" size=".1" fromto="0 0 0 0 0 0"/></body></worldbody><actuator><adhesion body="b" gain="-1"/></actuator></mujoco>"#,
+        "adhesion gain cannot be negative",
+        "invalid gain on <adhesion>: adhesion gain cannot be negative (actuator #0)",
+    ),
+    // A refusal this crate makes where MuJoCo builds the actuator (a cylinder's
+    // bias, D-CYLINDER-BIAS), held, gives way to a later actuator's MuJoCo
+    // makes; a muscle's negative `tausmooth` is MuJoCo's, named before the
+    // body tree's class (RL-12a4b C2; review round 1 RW-1, RA-1, RB-1).
+    (
+        "a cylinder's bias held past a later position's kv and dampratio",
+        r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody><actuator><cylinder joint="j" bias="1 2 3"/><position joint="j" kv="1" dampratio="1"/></actuator></mujoco>"#,
+        "kv and dampratio cannot both be defined",
+        "invalid dampratio on <position>: kv and dampratio cannot both be defined (actuator #1)",
+    ),
+    (
+        "a muscle's negative tausmooth beside a geom's unknown class",
+        r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><muscle joint="j" tausmooth="-1"/></actuator></mujoco>"#,
+        "muscle tausmooth cannot be negative",
+        "invalid tausmooth on <muscle>: muscle tausmooth cannot be negative (actuator #0)",
+    ),
+    (
+        "an intvelocity's ctrlrange beside its inheritrange, held past a geom's unknown class",
+        r#"<mujoco><worldbody><body name="b"><joint name="j" range="-1 1"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><actuator><intvelocity joint="j" ctrlrange="-1 1" inheritrange="1"/></actuator></mujoco>"#,
+        "unknown default class name 'nope'",
+        "unknown default class name 'nope' (geom in body 'world')",
+    ),
 ];
 
 #[test]
@@ -3531,9 +3569,10 @@ fn a_flex_fault_beside_another_is_named_as_ledgered() {
 /// MuJoCo's reader meets a repeated name or a composite's fault written
 /// before the flexcomp first, where this crate checks names after making it
 /// and its reader's checks before the composites (an unknown class written
-/// before it is named first since RL-12a4b, `TWO_FAULTS`); and MuJoCo makes the flexcomp before a later parse fault or
-/// unknown class, which this crate meets first, as it did before the flexcomp
-/// was made; of two flexcomps of one name MuJoCo names their first bodies'
+/// before it is named first since RL-12a4b, `TWO_FAULTS`); and MuJoCo makes
+/// the flexcomp before a later parse fault or unknown class, which this crate
+/// meets first, as it did before the flexcomp was made; of two flexcomps of
+/// one name MuJoCo names their first bodies'
 /// name, this crate their flexes', checked before the bodies'.
 const FLEXCOMP_COSTS: &[(&str, &str, &str, &str)] = &[
     (

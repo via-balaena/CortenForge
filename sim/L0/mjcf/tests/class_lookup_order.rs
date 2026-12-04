@@ -454,7 +454,7 @@ const CASES: &[Case] = &[
         mujoco: "bad format in attribute 'size' (Element 'geom', line 4)",
     },
     Case {
-        name: "h21_eq_flex_class_deformable",
+        name: "h21_skin_class_in_deformable",
         xml: r#"<mujoco>
 <deformable>
 <skin class="nope" vertex="0 0 0" face="0 0 0"/>
@@ -567,11 +567,36 @@ const CASES: &[Case] = &[
         words: r#"bad number "x" in attribute 'gear' on <motor> (line 1: actuator > motor)"#,
         mujoco: "bad format in attribute 'gear' (Element 'motor', line 1)",
     },
+    Case {
+        name: "d30_deformable_fault_asset_class_after",
+        xml: r#"<mujoco><deformable><flex name="f" dim="x"/></deformable><asset><material name="m" class="nope"/></asset><worldbody/></mujoco>"#,
+        words: "unknown default class name 'nope' (line 1: asset > material 'm')",
+        mujoco: "unknown default class name 'nope' (Element 'material', line 1)",
+    },
+    Case {
+        name: "d31_deformable_fault_equality_class",
+        xml: r#"<mujoco><equality><connect class="nope" body1="world" body2="world" anchor="0 0 0"/></equality><deformable><flex name="f" dim="x"/></deformable><worldbody/></mujoco>"#,
+        words: r#"bad number "x" in attribute 'dim' on <flex> (line 1: deformable > flex 'f')"#,
+        mujoco: "problem reading attribute 'dim' (Element 'flex', line 1)",
+    },
+    Case {
+        name: "e1_asset_class_then_extension_fault",
+        xml: r#"<mujoco><asset><material name="m" class="nope"/></asset><extension><plugin/></extension></mujoco>"#,
+        words: "required attribute missing: 'plugin' on <plugin> (line 1: extension > plugin)",
+        mujoco: "required attribute missing: 'plugin' (Element 'plugin', line 1)",
+    },
+    Case {
+        name: "e2_extension_fault_then_asset_class",
+        xml: r#"<mujoco><extension><plugin/></extension><asset><material name="m" class="nope"/></asset></mujoco>"#,
+        words: "required attribute missing: 'plugin' on <plugin> (line 1: extension > plugin)",
+        mujoco: "required attribute missing: 'plugin' (Element 'plugin', line 1)",
+    },
 ];
 
-const COSTS: &[Case] = &[Case {
-    name: "h28_fault_then_visual_then_class",
-    xml: r#"<mujoco>
+const COSTS: &[Case] = &[
+    Case {
+        name: "h28_fault_then_visual_then_class",
+        xml: r#"<mujoco>
 <worldbody>
 <geom size="x"/>
 </worldbody>
@@ -582,9 +607,46 @@ const COSTS: &[Case] = &[Case {
 <mesh name="m" class="nope" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/>
 </asset>
 </mujoco>"#,
-    words: "unknown default class name 'nope' (line 9: asset > mesh 'm')",
-    mujoco: "bad format in attribute 'fovy' (Element 'global', line 6)",
-}];
+        words: "unknown default class name 'nope' (line 9: asset > mesh 'm')",
+        mujoco: "bad format in attribute 'fovy' (Element 'global', line 6)",
+    },
+    Case {
+        name: "d9a_repeated_default_then_world_class",
+        xml: r#"<mujoco><default><default class="a"/><default class="a"/></default><worldbody><geom class="nope" size="x"/></worldbody></mujoco>"#,
+        words: r#"bad number "x" in attribute 'size' on <geom> (line 1: worldbody > geom)"#,
+        mujoco: "repeated default class name (Element 'default', line 1)",
+    },
+    Case {
+        name: "d9c_renamed_root_default_then_class",
+        xml: r#"<mujoco><default class="x"/><worldbody><geom class="nope" size="x"/></worldbody></mujoco>"#,
+        words: r#"bad number "x" in attribute 'size' on <geom> (line 1: worldbody > geom)"#,
+        mujoco: "top-level default class 'main' cannot be renamed (Element 'default', line 1)",
+    },
+    Case {
+        name: "d9d_empty_nested_default_then_class",
+        xml: r#"<mujoco><default><default><geom size=".1"/></default></default><worldbody><geom class="nope" size="x"/></worldbody></mujoco>"#,
+        words: r#"bad number "x" in attribute 'size' on <geom> (line 1: worldbody > geom)"#,
+        mujoco: "empty class name (Element 'default', line 1)",
+    },
+    Case {
+        name: "d9e_nested_main_default_then_class",
+        xml: r#"<mujoco><default><default class="main"/></default><worldbody><geom class="nope" size="x"/></worldbody></mujoco>"#,
+        words: r#"bad number "x" in attribute 'size' on <geom> (line 1: worldbody > geom)"#,
+        mujoco: "repeated default class name (Element 'default', line 1)",
+    },
+    Case {
+        name: "r1_replicate_count_bad_childclass",
+        xml: r#"<mujoco><worldbody><replicate count="x" childclass="nope"><geom size=".1"/></replicate></worldbody></mujoco>"#,
+        words: "unknown default class name 'nope' (line 1: worldbody > replicate)",
+        mujoco: "bad format in attribute 'count' (Element 'replicate', line 1)",
+    },
+    Case {
+        name: "s1_sensor_class_and_geom_class",
+        xml: r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom size=".1"/></body><geom class="nope" size=".1"/></worldbody><sensor><jointpos joint="j" class="nope2"/></sensor></mujoco>"#,
+        words: "unknown default class name 'nope' (geom in body 'world')",
+        mujoco: "Schema violation: unrecognized attribute: 'class' (Element 'jointpos', line 1)",
+    },
+];
 
 /// Each case through `parse_mjcf_str` (the parse alone), `load_model` (its
 /// text) and `load_model_from_file` (the same text written to a file).
@@ -613,6 +675,17 @@ fn each_document_names_the_fault_mujocos_reader_meets_first() {
             "{}",
             case.name
         );
+        let (element, line) = mujocos_place(case.mujoco).unwrap();
+        let here = case
+            .words
+            .rsplit_once(&format!("(line {line}: "))
+            .map(|(_, p)| p);
+        let last = here.and_then(|p| p.trim_end_matches(')').rsplit(" > ").next());
+        assert!(
+            last.is_some_and(|l| l == element || l.starts_with(&format!("{element} '"))),
+            "{}: MuJoCo's element {element}, line {line}",
+            case.name
+        );
     }
     assert!(
         wrong.is_empty(),
@@ -622,31 +695,181 @@ fn each_document_names_the_fault_mujocos_reader_meets_first() {
     );
 }
 
-/// A fault MuJoCo 3.5.0's reader meets in a section it reads before the
-/// class's, written after a fault this crate's reader meets first in the
-/// document's order: this crate names the class MuJoCo looks up before that
-/// fault, MuJoCo the earlier section's (main named the fault its reader met;
-/// ledger L353: the sections' order).
+/// The element and line MuJoCo 3.5.0's words name (`… (Element 'geom',
+/// line 1)`).
+fn mujocos_place(words: &str) -> Option<(&str, &str)> {
+    let (_, rest) = words.rsplit_once("(Element '")?;
+    let (element, line) = rest.split_once("', line ")?;
+    Some((element, line.trim_end_matches(')')))
+}
+
+/// The costs, each refused for another fault than MuJoCo 3.5.0's: (h28) a
+/// fault MuJoCo's reader meets in a section it reads before the class's,
+/// written after a fault this crate's reader meets first in the document's
+/// order, where this crate names the class MuJoCo looks up before that fault
+/// (main named the fault its reader met; ledger L353: the sections' order);
+/// (d9a, d9c–d9e) a `<default>` fault MuJoCo meets before it looks any class
+/// up — a class made twice, a top-level `<default>` named other than `main`,
+/// a nested one without a class or named `main` — which this crate meets
+/// after the parse: the reader's fault is named, as at main; (r1) a
+/// replicate's `count`, which MuJoCo reads before its `childclass` and this
+/// crate does not read (it refuses `<replicate>`, D-REPLICATE); (s1) a
+/// sensor's class, which MuJoCo's schema refuses first and this crate takes
+/// (D-SENSOR-DEFAULTS), looking it up after the body tree's, as at main.
+/// Each loaded from its text (s1's parse reads it: the class is refused when
+/// the model is built).
 #[test]
-fn a_fault_written_later_in_a_section_mujoco_reads_first_is_a_cost() {
+fn each_cost_is_named_as_measured() {
     for case in COSTS {
-        for result in [
-            parse_mjcf_str(case.xml).map(|_| ()),
-            load_model(case.xml).map(|_| ()),
-        ] {
-            assert_eq!(
-                result.err().map(|e| e.to_string()).as_deref(),
-                Some(case.words),
-                "{}",
-                case.name
-            );
-        }
-        assert!(
-            case.words.starts_with("unknown default")
-                && !case.mujoco.starts_with("unknown default")
+        assert_eq!(
+            load_model(case.xml).err().map(|e| e.to_string()).as_deref(),
+            Some(case.words),
+            "{}",
+            case.name
         );
     }
-    assert_eq!(COSTS.len(), 1);
+    assert_eq!(COSTS.len(), 7);
+}
+
+/// An actuator MuJoCo 3.5.0 builds and this crate refuses (a registered
+/// divergence), or the control, one MuJoCo's reader refuses: its name, its
+/// `<default>`, its element, and whether MuJoCo refuses it.
+const ACTUATORS: &[(&str, &str, &str, bool)] = &[
+    (
+        "damperclasskv",
+        r#"<default><default class="d"><damper kv="2"/></default></default>"#,
+        r#"<damper class="d" joint="j" ctrlrange="0 1"/>"#,
+        false,
+    ),
+    (
+        "muscleneg",
+        "",
+        r#"<muscle joint="j" timeconst="-1 0.04"/>"#,
+        false,
+    ),
+    (
+        "intvelservo",
+        "",
+        r#"<intvelocity joint="j" kv="1" dampratio="1" actrange="-1 1"/>"#,
+        false,
+    ),
+    (
+        "cylbias",
+        "",
+        r#"<cylinder joint="j" bias="1 2 3"/>"#,
+        false,
+    ),
+    (
+        "musclesentinel",
+        r#"<default><default class="m"><muscle range="1 2"/></default></default>"#,
+        r#"<muscle class="m" joint="j"/>"#,
+        false,
+    ),
+    (
+        "positionkvdr",
+        "",
+        r#"<position joint="j" kv="1" dampratio="1"/>"#,
+        true,
+    ),
+];
+
+/// A fault in the body tree MuJoCo 3.5.0 makes: an unknown class or
+/// `childclass` (its reader's), a `fromto` of zero length (its compiler's).
+const TREE: &[(&str, &str)] = &[
+    ("geom", r#"<geom class="nope" size=".1"/>"#),
+    ("site", r#"<site class="nope"/>"#),
+    (
+        "bodyjoint",
+        r#"<body><joint class="nope"/><geom size=".1"/></body>"#,
+    ),
+    ("camera", r#"<camera class="nope"/>"#),
+    ("light", r#"<light class="nope"/>"#),
+    (
+        "bodychildclass",
+        r#"<body childclass="nope"><geom size=".1"/></body>"#,
+    ),
+    (
+        "framechildclass",
+        r#"<frame childclass="nope"><geom size=".1"/></frame>"#,
+    ),
+    ("worldframejoint", r#"<frame><joint class="nope"/></frame>"#),
+    (
+        "frameinertial",
+        r#"<frame><body><inertial class="nope" pos="0 0 0" mass="1"/><geom size=".1"/></body></frame>"#,
+    ),
+    (
+        "bodyfreejointinframe",
+        r#"<frame><body><freejoint class="nope"/><geom size=".1"/></body></frame>"#,
+    ),
+    (
+        "fromto0",
+        r#"<geom type="capsule" fromto="0 0 0 0 0 0" size=".1"/>"#,
+    ),
+    (
+        "sitefromto0",
+        r#"<site type="capsule" fromto="0 0 0 0 0 0" size=".1"/>"#,
+    ),
+];
+
+/// A document with the body tree's fault `tree`, after `defaults`, and
+/// `actuator` in an `<actuator>` (review round 1 RA's set 3).
+fn with_actuator(defaults: &str, tree: &str, actuator: Option<&str>) -> String {
+    let actuator = actuator.map(|a| ["<actuator>", a, "</actuator>"].concat());
+    [
+        "<mujoco>",
+        defaults,
+        r#"<worldbody><body name="b"><joint name="j"/><geom size=".1"/></body>"#,
+        tree,
+        "</worldbody>",
+        actuator.as_deref().unwrap_or(""),
+        "</mujoco>",
+    ]
+    .concat()
+}
+
+/// A refusal this crate makes where MuJoCo 3.5.0 builds the actuator comes
+/// after the body tree's faults MuJoCo makes: beside each, the tree's fault is
+/// named as it is alone; a refusal MuJoCo's reader makes in the `<actuator>`,
+/// which it reads before the `<worldbody>`, comes first — but the cost: a
+/// world frame's `<joint>`, which this crate's reader refuses, naming its
+/// class, before the actuator's refusal it makes after the parse (ledger
+/// L353). Each document measured on MuJoCo 3.5.0, 2026-12-04 (review round 1
+/// RA, RW-1).
+#[test]
+fn a_refusal_this_crate_makes_where_mujoco_builds_the_actuator_comes_after_mujocos() {
+    let (mut documents, mut costs, mut wrong) = (0, 0, Vec::new());
+    for &(tree_name, tree) in TREE {
+        let alone = load_model(&with_actuator("", tree, None))
+            .err()
+            .map(|e| e.to_string());
+        assert!(alone.is_some(), "{tree_name} alone loads");
+        for &(name, defaults, actuator, mujocos) in ACTUATORS {
+            documents += 1;
+            let got = load_model(&with_actuator(defaults, tree, Some(actuator)))
+                .err()
+                .map(|e| e.to_string());
+            let cost = mujocos && tree_name == "worldframejoint";
+            costs += usize::from(cost);
+            let named = if mujocos && !cost {
+                got.as_deref()
+                    .is_some_and(|e| e.contains("kv and dampratio cannot both be defined"))
+            } else {
+                got == alone
+            };
+            if !named {
+                wrong.push(format!(
+                    "{name} beside {tree_name}: {got:?}, alone {alone:?}"
+                ));
+            }
+        }
+    }
+    assert_eq!((documents, costs), (72, 1));
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 /// An element of a two-fault document: its name in the document's name, its
@@ -1091,12 +1314,13 @@ fn of_a_class_and_a_fault_the_one_mujocos_reader_meets_first_is_named() {
     );
 }
 
-/// Of two classes no `<default>` makes, and no other fault, the one MuJoCo
-/// 3.5.0's reader looks up first is named when the model is built (the parse
-/// reads the document): the one whose section it reads first or, in one
-/// section, the one written first — but the cost: a material written before a
-/// mesh, whose class this crate looks up first, as it holds meshes and
-/// materials apart (ledger L353).
+/// Of two classes no `<default>` makes, the one MuJoCo 3.5.0's reader looks
+/// up first is named: the one whose section it reads first or, in one
+/// section, the one written first — where the parse reads the document, when
+/// the model is built, and where a world frame's `<joint>` (in 60 of the 480)
+/// is refused by the reader, on its fault path — but the cost: a material
+/// written before a mesh, whose class this crate looks up first, as it holds
+/// meshes and materials apart (ledger L353).
 #[test]
 fn of_two_unknown_classes_the_one_mujocos_reader_meets_first_is_named() {
     let (mut documents, mut costs, mut wrong) = (0, 0, Vec::new());

@@ -260,12 +260,12 @@ fn parse_mjcf_reader<R: BufRead>(
 /// `<option>`, the `<size>`'s before the `<visual>`'s. Of a fault in another
 /// section and one in a section written after it that MuJoCo reads first
 /// (a camera's in `<worldbody>` before a `<default>`'s), this crate names the
-/// first written (ledger L353). A fault in any other section is named after
+/// first written (ledger L353). In place of a fault in any other section,
 /// the first class MuJoCo's reader looks up before it that no `<default>`
-/// makes (`class_before`: the section and the reader's position at the fault
-/// in, that class's refusal out; [`classes`]), as MuJoCo's reader looks a
-/// class up before the element's attributes and its sections in its own
-/// order (ledgers L353, L506).
+/// makes is named (`class_before`: the section and the reader's position at
+/// the fault in, that class's refusal out; [`classes`]), as MuJoCo's reader
+/// looks a class up before the element's attributes and its sections in its
+/// own order (ledgers L353, L506).
 fn parse_mujoco<R: BufRead>(
     reader: &mut Reader<R>,
     start: &BytesStart,

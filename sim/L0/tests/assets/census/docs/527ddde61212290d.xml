@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint/><geom type="capsule" size=".1" fromto="0 0 0 0 0 0"/></body></worldbody><actuator><adhesion body="b" gain="-1"/></actuator></mujoco>

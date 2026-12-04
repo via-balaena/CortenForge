@@ -12,7 +12,7 @@
 //! the default returned for it; it applies no class.
 
 use super::geom::{resolve_geom_fromto, resolve_site_fromto};
-use crate::actuator_spec::ActuatorSpec;
+use crate::actuator_spec::{ActuatorSpec, Refusal};
 use crate::defaults::{DefaultResolver, MAIN};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
@@ -29,15 +29,20 @@ enum Pending<'a> {
 }
 
 /// Every element given its class, in the order MuJoCo 3.5.0's reader reads
-/// their sections (`xml_native_reader.cc:1034-1082`), so that of two classes
-/// no `<default>` makes, or a class and an actuator's value its kind refuses,
-/// the one MuJoCo's reader meets first is named (ledger L353): each mesh and
-/// material, contact pair, equality, tendon, actuator and sensor, then the
-/// body tree's (`apply_to_body_tree`), whose `fromto` refusals MuJoCo's
-/// compiler makes after its reader. An actuator stays as written: its
-/// class's actuator default, written by the actuator
-/// (`DefaultResolver::apply_to_actuator`), is returned in its place, one per
-/// actuator in order, for the builder.
+/// their sections (`xml_native_reader.cc:1034-1082`): each mesh and material,
+/// contact pair, equality, tendon and actuator, then the body tree's
+/// (`apply_to_body_tree`; first until RL-12a4b). So of two classes no
+/// `<default>` makes, or of a class and an actuator's value MuJoCo's reader
+/// refuses, the one MuJoCo's reader meets first is named (ledger L353), and
+/// the body tree's `fromto` refusals, which MuJoCo's compiler makes, come
+/// after both. A refusal this crate makes where MuJoCo builds the actuator
+/// ([`Refusal::Divergence`]) is held until the body tree is given its
+/// classes, and given up for a fault MuJoCo makes in a later actuator; then
+/// each sensor's class, which MuJoCo's schema gives no sensor (registry
+/// D-SENSOR-DEFAULTS), as they came after the body tree's before. An
+/// actuator stays as written: its class's actuator default, written by the
+/// actuator (`DefaultResolver::apply_to_actuator`), is returned in its place,
+/// one per actuator in order, for the builder.
 ///
 /// # Errors
 ///
@@ -68,19 +73,25 @@ pub fn apply_defaults(
         *tendon = resolver.apply_to_tendon(tendon).map_err(|e| e.at(at))?;
     }
     let mut actuators = Vec::with_capacity(mjcf.actuators.len());
+    let mut held = None;
     for (i, actuator) in mjcf.actuators.iter().enumerate() {
         let at = Location::nth(ElementKind::Actuator, Some(&actuator.name), i);
-        actuators.push(
-            resolver
-                .apply_to_actuator(actuator)
-                .map_err(|e| e.with_location_if_unknown(at))?,
-        );
+        match resolver.apply_to_actuator(actuator) {
+            Ok(spec) => actuators.push(spec),
+            Err(Refusal::Mujoco(e)) => return Err(e.with_location_if_unknown(at)),
+            Err(Refusal::Divergence(e)) => {
+                held.get_or_insert_with(|| e.with_location_if_unknown(at));
+            }
+        }
+    }
+    apply_to_body_tree(&mut mjcf.worldbody, resolver)?;
+    if let Some(refusal) = held {
+        return Err(refusal);
     }
     for (i, sensor) in mjcf.sensors.iter_mut().enumerate() {
         let at = Location::nth(ElementKind::Sensor, Some(&sensor.name), i);
         *sensor = resolver.apply_to_sensor(sensor).map_err(|e| e.at(at))?;
     }
-    apply_to_body_tree(&mut mjcf.worldbody, resolver)?;
     Ok(actuators)
 }
 

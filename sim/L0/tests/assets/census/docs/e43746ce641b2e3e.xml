@@ -1,0 +1,1 @@
+<mujoco><equality><connect class="nope" body1="world" body2="world" anchor="0 0 0"/></equality><deformable><flex name="f" dim="x"/></deformable><worldbody/></mujoco>

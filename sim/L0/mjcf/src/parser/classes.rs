@@ -9,13 +9,19 @@
 //! `<equality>`, `<tendon>`, `<actuator>`, `<sensor>` and `<keyframe>`, and
 //! the `<worldbody>` last. It looks up an element's `class` before anything
 //! else of the element (`mjXReader::GetClass`, `:4558-4571`) for each child of
-//! an `<asset>`, `<contact>`, `<deformable>`, `<equality>`, `<tendon>` and
-//! `<actuator>` (`:3298`, `:3840`, `:3915`, `:3887`, `:3951`, `:4017`), and
-//! for each child of the world body, a body, a frame or a replicate (`:3518`,
-//! before the world body's own checks); then a body's, a frame's or a
-//! replicate's `childclass` (`:3631-3634`, `:3679-3682`, `:3732-3735`).
-//! The classes it knows are those every `<default>` makes, read first: `main`
-//! and each nested `<default>`'s (`mjXReader::Default`, `:2881-2903`).
+//! an `<asset>`, `<contact>`, `<equality>`, `<tendon>` and `<actuator>`
+//! (`:3298`, `:3840`, `:3887`, `:3951`, `:4017`; a `<deformable>`'s too,
+//! `:3915`, but its schema gives none a class), and for each child of the
+//! world body, a body, a frame or a replicate (`:3518`, before the world
+//! body's own checks); then a frame's, a replicate's or a body's `childclass`
+//! (`:3631-3634`, `:3679-3682`, `:3732-3735`). A replicate's `count`,
+//! `offset`, `euler` and `sep` are read before its `childclass`
+//! (`:3665-3668`): a fault in those, MuJoCo's, is not seen here (this crate
+//! refuses `<replicate>`, registry D-REPLICATE). The classes it knows are
+//! those every `<default>` makes, read first: `main` and each nested
+//! `<default>`'s (`mjXReader::Default`, `:2881-2903`), where it refuses a
+//! nested `<default>` without a class, a class made twice or named `main`,
+//! and a top-level `<default>` named other than `main`.
 
 use std::collections::HashSet;
 
@@ -47,14 +53,7 @@ const SECTION_ORDER: &[&[u8]] = &[
 
 /// The sections whose every child MuJoCo 3.5.0's reader looks a class up
 /// for (the world body's children aside).
-const CLASSED_SECTIONS: &[&[u8]] = &[
-    b"asset",
-    b"contact",
-    b"deformable",
-    b"equality",
-    b"tendon",
-    b"actuator",
-];
+const CLASSED_SECTIONS: &[&[u8]] = &[b"asset", b"contact", b"equality", b"tendon", b"actuator"];
 
 /// The body-loop children whose own children MuJoCo 3.5.0's reader reads as
 /// a body's, and whose `childclass` it looks up.
@@ -97,6 +96,9 @@ pub(super) struct ClassLookups {
     known: HashSet<String>,
     /// Each class MuJoCo's reader looks up, in the document's order.
     lookups: Vec<Lookup>,
+    /// Whether a `<default>` holds a fault MuJoCo's reader meets before it
+    /// looks any class up.
+    defaults_fault: bool,
 }
 
 /// A class MuJoCo 3.5.0's reader looks up that no `<default>` makes.
@@ -115,6 +117,7 @@ impl ClassLookups {
     pub(super) fn scan(xml: &str) -> Self {
         let mut known = HashSet::from(["main".to_owned()]);
         let mut lookups = Vec::new();
+        let mut defaults_fault = false;
         let mut reader = Reader::from_str(xml);
         // What MuJoCo's reader does with each open element's children.
         let mut open: Vec<Children> = Vec::new();
@@ -150,12 +153,19 @@ impl ClassLookups {
                 Some(Children::Sections) => match place(name) {
                     Some(at) if name == b"worldbody" => Children::Body(at),
                     Some(at) if CLASSED_SECTIONS.contains(&name) => Children::Classed(at),
-                    _ if name == b"default" => Children::Defaults,
+                    _ if name == b"default" => {
+                        let class = attribute(&element, "class");
+                        defaults_fault |= class.is_some_and(|c| !c.is_empty() && c != "main");
+                        Children::Defaults
+                    }
                     _ => Children::Unread,
                 },
                 Some(Children::Defaults) if name == b"default" => {
-                    if let Some(class) = attribute(&element, "class") {
-                        known.insert(class);
+                    match attribute(&element, "class") {
+                        Some(class) if !class.is_empty() => {
+                            defaults_fault |= !known.insert(class);
+                        }
+                        _ => defaults_fault = true,
                     }
                     Children::Defaults
                 }
@@ -178,7 +188,11 @@ impl ClassLookups {
                 open.push(children);
             }
         }
-        Self { known, lookups }
+        Self {
+            known,
+            lookups,
+            defaults_fault,
+        }
     }
 
     /// The first class MuJoCo 3.5.0's reader looks up, in its order, that no
@@ -186,8 +200,13 @@ impl ClassLookups {
     /// `position` of a `section` this crate's reader stopped in: every class
     /// of a section it reads earlier, wherever written, and of `section`'s
     /// kind the classes written before `position`. `None` for a section read
-    /// before any class is looked up, or one not listed.
+    /// before any class is looked up, or one not listed, and where a
+    /// `<default>` holds a fault MuJoCo's reader meets first (this crate meets
+    /// it after the parse, `DefaultResolver::new`).
     pub(super) fn unknown_before(&self, section: &[u8], position: usize) -> Option<UnknownClass> {
+        if self.defaults_fault {
+            return None;
+        }
         let section = place(section)?;
         self.lookups
             .iter()
