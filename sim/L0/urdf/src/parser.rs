@@ -1498,7 +1498,7 @@ mod tests {
                 "</x>".repeat(n - 1)
             )
         };
-        for (n, loads) in [(496, true), (1_000_000, false)] {
+        for (n, loads) in [(497, true), (1_000_000, false)] {
             let urdf = doc(n, "<x/>");
             let read = std::thread::Builder::new()
                 .stack_size(64 << 10)

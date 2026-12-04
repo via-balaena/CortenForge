@@ -1,0 +1,4 @@
+<mujoco>
+<include file="inc/bad.xml"/>
+<worldbody/>
+</mujoco>

@@ -35,11 +35,11 @@ pub enum MjcfError {
     },
 
     /// A document MuJoCo 3.5.0's loader does not read as MJCF, in its words
-    /// (`xml.cc`, without its `XML Error: ` prefix, as this crate gives MuJoCo's
-    /// words elsewhere): no root element ("XML root element not found"), a
-    /// root that is not `<mujoco>` ("Unrecognized XML model type: 'foo'", cut
-    /// at 499 bytes as MuJoCo cuts it), an empty file ("ParseXML: empty file
-    /// '…'"); and a root `mujoco` in another case, which MuJoCo's schema
+    /// (`xml.cc`): no root element ("XML root element not found"), a root
+    /// that is not `<mujoco>` ("Unrecognized XML model type: 'foo'", without
+    /// the `XML Error: ` prefix MuJoCo's `mjXError` adds, cut at 499 bytes as
+    /// it cuts it), an empty file ("ParseXML: empty file '…'"); and a root
+    /// `mujoco` in another case, which MuJoCo's schema
     /// refuses, in this crate's words for the schema's fault (`unrecognized
     /// element <MUJOCO>`).
     #[error("{message}{at}")]
@@ -523,7 +523,8 @@ impl fmt::Display for ValueCount {
 ///
 /// Display-only. A line counts lines of the text that was parsed: for
 /// [`crate::load_model_from_file`] that is the text after `<include>`s are
-/// expanded, not the included file. A document MuJoCo's XML reader refuses
+/// expanded, not the included file, but the location of an `<include>` the
+/// main document writes, a line of the main document. A document MuJoCo's XML reader refuses
 /// ([`MjcfError::XmlParse`]) carries tinyxml2's line in MuJoCo's words and no
 /// location; an included file it refuses ([`MjcfError::Include`]) carries the
 /// included file's line in MuJoCo's words and, where the main document writes

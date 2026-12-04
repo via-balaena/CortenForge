@@ -75,13 +75,23 @@ pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
     parse_read(read.text())
 }
 
+/// A root named `mujoco` in another case (`MUJOCO`), which MuJoCo 3.5.0's
+/// loader reads as MJCF and its schema refuses ("Schema violation:
+/// unrecognized element"), refused at its line in `xml` (the text the reader
+/// gives, [`crate::xml::XmlRead::text`]: its first `<` is the root's).
+pub fn other_case_root(xml: &str, name: &str) -> MjcfError {
+    MjcfError::document(format!("unrecognized element <{name}>"))
+        .at(locate(xml, xml.find('<').unwrap_or(0)))
+}
+
 /// MuJoCo 3.5.0's loader's root rule (`xml.cc`, `SpecFromXML`): a document's
 /// root is read as MJCF when its name is `mujoco` in any case — another case is
 /// refused after the includes are expanded, by the schema check, as MuJoCo's
 /// schema refuses it — and as URDF when it is `robot`, which this crate
 /// refuses as not supported (registry D-MJCF-URDF-ROOT: sim-urdf reads it); any
-/// other root, and none, is refused in MuJoCo's words (without its `XML Error:`
-/// prefix, as this crate gives MuJoCo's words elsewhere).
+/// other root ("Unrecognized XML model type: '…'", MuJoCo's words without the
+/// `XML Error: ` prefix its `mjXError` adds), and none ("XML root element not
+/// found"), is refused in MuJoCo's words.
 pub fn check_root(read: &crate::xml::XmlRead) -> Result<()> {
     match read.root() {
         None => Err(MjcfError::document("XML root element not found")),

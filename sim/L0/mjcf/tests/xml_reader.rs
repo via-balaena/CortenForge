@@ -730,3 +730,158 @@ fn the_loaders_words_are_cut_as_mujoco_cuts_them() {
         "{err}"
     );
 }
+
+/// A directory of files an `<include>` names (in `inc/`, one under a long
+/// path), and the long path's directory.
+fn include_dir() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let inc = dir.path().join("inc");
+    std::fs::create_dir(&inc).unwrap();
+    let deep = format!(
+        "<mujoco>{}{}</mujoco>",
+        "<body>".repeat(300),
+        "</body>".repeat(300)
+    );
+    for (name, text) in [
+        (
+            "part.xml",
+            r#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#,
+        ),
+        (
+            "bad.xml",
+            "<mujoco>\n<worldbody><geom size=/></worldbody></mujoco>",
+        ),
+        (
+            "longdecl.xml",
+            &format!("<mujoco><?{}?></mujoco>", "a".repeat(600)),
+        ),
+        ("spaces.xml", " \n\t "),
+        ("quote.xml", "<mujoco/><?a\n'b?>"),
+        (
+            "outer.xml",
+            r#"<mujoco><include file="inc/bad.xml"/></mujoco>"#,
+        ),
+        ("deep300.xml", &deep),
+    ] {
+        std::fs::write(inc.join(name), text).unwrap();
+    }
+    let long_dir = ["x", "y", "z"].map(|c| c.repeat(200)).join("/");
+    std::fs::create_dir_all(inc.join(&long_dir)).unwrap();
+    std::fs::write(inc.join(&long_dir).join("empty.xml"), "").unwrap();
+    (dir, long_dir)
+}
+
+/// `xml` written as the main file of `dir`, loaded.
+fn load_in(dir: &tempfile::TempDir, xml: &str) -> sim_mjcf::Result<sim_core::Model> {
+    let path = dir.path().join("main.xml");
+    std::fs::write(&path, xml).unwrap();
+    load_model_from_file(&path)
+}
+
+/// An included file's words cut at 499 bytes as MuJoCo 3.5.0 cuts them, the
+/// wrapper's and an empty file's (fix-diff FA-1; measured: MuJoCo's text 499
+/// bytes, of which "Include error: " is this crate's variant's name).
+#[test]
+fn the_include_path_cuts_as_mujoco_cuts() {
+    let (dir, long_dir) = include_dir();
+    let refused = |xml: &str| load_in(&dir, xml).unwrap_err().to_string();
+    let long = refused("<mujoco>\n<include file=\"inc/longdecl.xml\"/>\n</mujoco>");
+    let message = long
+        .strip_prefix("include error: ")
+        .and_then(|m| m.strip_suffix(" (line 2: include)"))
+        .unwrap();
+    assert!(
+        message.starts_with("'XML parse error 11: Error=XML_ERROR_PARSING_DECLARATION"),
+        "{long}"
+    );
+    assert_eq!(message.len(), 499 - 15, "{long}");
+    let empty = refused(&format!(
+        "<mujoco>\n<include file=\"inc/{long_dir}/empty.xml\"/>\n</mujoco>"
+    ));
+    let message = empty
+        .strip_prefix("include error: ")
+        .and_then(|m| m.strip_suffix(" (line 2: include)"))
+        .unwrap();
+    assert!(message.starts_with("Empty file 'inc/xxx"), "{empty}");
+    assert_eq!(message.len(), 499, "{empty}");
+}
+
+/// What the fix-diff pass found held by no test (each measured on MuJoCo
+/// 3.5.0): tinyxml2's own text kept as it is in the wrapper, a line break
+/// before a quote too (FA-8, FW-7); a whitespace-only included file,
+/// tinyxml2's empty document (FW-13); the `<include>`'s location — none for a
+/// nested include's fault (MuJoCo names line 0), the start-tag form's, and an
+/// `<include>` an element follows (FA-5); an other-case root at its line, and
+/// refused before the spliced document's depth rule (FA-6, FA-9); the main
+/// file's text as the reader gives it to the include expander (FA-3, RA-1's
+/// WM5: a vertical tab in `<include`, `< include`, an end tag's attribute, an
+/// `<include>` after the root, each loading).
+#[test]
+fn the_include_path_is_read_as_mujocos() {
+    let (dir, _) = include_dir();
+    let load = |xml: &str| load_in(&dir, xml);
+    let refused = |xml: &str| load(xml).unwrap_err().to_string();
+    let words7 = "'XML parse error 7: Error=XML_ERROR_PARSING_ATTRIBUTE ErrorID=7 (0x7) Line number=2: XMLElement name=geom'";
+    for (xml, words) in [
+        (
+            "<mujoco>\n<include file=\"inc/quote.xml\"/>\n</mujoco>",
+            "include error: 'XML parse error 11: Error=XML_ERROR_PARSING_DECLARATION ErrorID=11 (0xb) Line number=1: XMLDeclaration value=a\n'b' (line 2: include)".to_owned(),
+        ),
+        (
+            "<mujoco>\n<include file=\"inc/spaces.xml\"/>\n</mujoco>",
+            "include error: 'XML parse error 13: Error=XML_ERROR_EMPTY_DOCUMENT ErrorID=13 (0xd) Line number=0' (line 2: include)".to_owned(),
+        ),
+        (
+            "<mujoco>\n<include file=\"inc/outer.xml\"/>\n</mujoco>",
+            format!("include error: {words7}"),
+        ),
+        (
+            "<mujoco>\n<include file=\"inc/bad.xml\"></include>\n</mujoco>",
+            format!("include error: {words7} (line 2: include)"),
+        ),
+        (
+            "<mujoco>\n<include file=\"inc/bad.xml\"/>\n<worldbody/>\n</mujoco>",
+            format!("include error: {words7} (line 2: include)"),
+        ),
+        (
+            "\n\n<MUJOCO><worldbody><geom size=\".1\"/></worldbody></MUJOCO>",
+            "unrecognized element <MUJOCO> (line 3)".to_owned(),
+        ),
+        (
+            &format!(
+                "<MUJOCO><worldbody>{}<include file=\"inc/deep300.xml\"/>{}</worldbody></MUJOCO>",
+                "<body>".repeat(300),
+                "</body>".repeat(300)
+            ),
+            "unrecognized element <MUJOCO> (line 1)".to_owned(),
+        ),
+    ] {
+        assert_eq!(refused(xml), words, "{xml:?}");
+    }
+    for (xml, ngeom) in [
+        ("<mujoco><include\u{b}file=\"inc/part.xml\"/></mujoco>", 1),
+        (r#"<mujoco>< include file="inc/part.xml"/></mujoco>"#, 1),
+        (
+            r#"<mujoco><include file="inc/part.xml"></include a="1"></mujoco>"#,
+            1,
+        ),
+        (
+            r#"<mujoco><worldbody/></mujoco><include file="inc/bad.xml"/>"#,
+            0,
+        ),
+    ] {
+        let m = load(xml).unwrap_or_else(|e| panic!("{xml}: {e}"));
+        assert_eq!((m.nbody, m.ngeom), (1, ngeom), "{xml}");
+    }
+}
+
+/// `xml::cut_as_mujoco` cuts at a character's boundary: MuJoCo cuts a root's
+/// 499 bytes inside an `é`, which its Python binding cannot then decode
+/// (measured); this crate's words are the 498 bytes before it (FA-2).
+#[test]
+fn the_loaders_cut_falls_on_a_characters_boundary() {
+    let xml = format!("<{}{}/>", "a".repeat(468), "\u{e9}".repeat(20));
+    let err = load_model(&xml).unwrap_err().to_string();
+    assert_eq!(err.len(), 498, "{err}");
+    assert!(err.ends_with('a'), "{err}");
+}

@@ -347,3 +347,21 @@ fn a_cable_too_long_to_nest_is_refused_before_it_is_built() {
     );
     assert!(err.to_string().contains("(body 'rope')"), "{err}");
 }
+
+/// The depth error names the line tinyxml2 stood at when it met the limit,
+/// past a start tag that spans lines (fix-diff FA-4; measured: MuJoCo 3.5.0
+/// `Line number=995` for 498 bodies, each `<body` and its `>` two lines apart).
+#[test]
+fn the_depth_error_names_the_line_the_reader_stood_at() {
+    let xml = format!(
+        "<mujoco><worldbody>{}{}</worldbody></mujoco>",
+        "<body\n\n>".repeat(498),
+        "</body>".repeat(498)
+    );
+    assert_eq!(
+        refusal(&xml).as_deref(),
+        Some(
+            "XML parse error 18: Error=XML_ELEMENT_DEPTH_EXCEEDED ErrorID=18 (0x12) Line number=995: Element nesting is too deep."
+        )
+    );
+}

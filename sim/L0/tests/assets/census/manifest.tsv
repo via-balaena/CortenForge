@@ -5184,3 +5184,13 @@ be4afebe720800cb	sim/L0/mjcf/tests/xml_reader.rs:572
 cc789a09ca8a54d4	sim/L0/mjcf/tests/xml_reader.rs:581
 d265a264810e71b3	sim/L0/mjcf/tests/xml_reader.rs:628
 e4cd65b6b0dfa3ae	sim/L0/mjcf/tests/xml_reader.rs:632
+57fd6c856750fa49	sim/L0/mjcf/tests/xml_reader.rs:839
+5b1b0f1909dd48cc	sim/L0/mjcf/tests/xml_reader.rs:827
+7d718394b620ad3f	sim/L0/mjcf/tests/xml_reader.rs:865
+83f44241ffb40664	sim/L0/mjcf/tests/xml_reader.rs:788
+8b8b13ad200a4e4d	sim/L0/mjcf/tests/xml_reader.rs:863
+b37dad4d68445376	sim/L0/mjcf/tests/xml_reader.rs:762
+bbf33d94d5fc46de	sim/L0/mjcf/tests/xml_reader.rs:862
+c3dfe040a40f5814	sim/L0/mjcf/tests/xml_reader.rs:831
+c9b44da4e301be1c	sim/L0/mjcf/tests/xml_reader.rs:835
+f03e6d6343cb8c40	sim/L0/mjcf/tests/xml_reader.rs:843

@@ -139,11 +139,15 @@ fn expand_includes_inner(
 
 /// An included file's text, read as MuJoCo 3.5.0's `IncludeXML` reads it
 /// (`xml.cc:170-201`): a file of no bytes refused before it is parsed, "Empty
-/// file '…'" (the file as its `<include>` writes it); a file MuJoCo's XML
-/// reader refuses ([`crate::xml::read`]), "Include error: 'XML parse error
-/// …'", its line breaks spaces. Each is cut at 499 bytes as MuJoCo cuts it
-/// ([`crate::xml::cut_as_mujoco`]); this crate's variant is named "include
-/// error", so the message is what follows MuJoCo's "Include error: ".
+/// file '…'" (the file as its `<include>` writes it: MuJoCo's words for an
+/// include the main document writes; for a nested one MuJoCo names the
+/// including file's directory with it, ledger L302); a file MuJoCo's XML
+/// reader refuses ([`crate::xml::read`]), "Include error: 'XML parse error N:
+/// …'", the two line breaks MuJoCo frames tinyxml2's text with written as a
+/// space and dropped, tinyxml2's text as it is. Each is cut at 499 bytes as
+/// MuJoCo cuts it ([`crate::xml::cut_as_mujoco`]); this crate's variant is
+/// named "include error", so the message is what follows MuJoCo's "Include
+/// error: ".
 fn read_included(path: &Path, file: &str) -> Result<String> {
     let content = std::fs::read_to_string(path).map_err(|e| MjcfError::io(path, e))?;
     if content.is_empty() {
@@ -152,14 +156,19 @@ fn read_included(path: &Path, file: &str) -> Result<String> {
         ))));
     }
     let read = crate::xml::read(&content).map_err(|e| {
-        let words = format!(
-            "Include error: 'XML parse error {}:\n{}\n'",
-            e.id(),
-            e.tinyxml2_text()
+        let frame = format!("'XML parse error {}:", e.id());
+        let words =
+            crate::xml::cut_as_mujoco(&format!("Include error: {frame}\n{}\n'", e.tinyxml2_text()));
+        let words = words.trim_start_matches("Include error: ").replacen(
+            &format!("{frame}\n"),
+            &format!("{frame} "),
+            1,
         );
-        let words = crate::xml::cut_as_mujoco(&words).replace("\n'", "'");
-        let words = words.replace('\n', " ");
-        MjcfError::include(words.trim_start_matches("Include error: ").to_owned())
+        let words = match words.strip_suffix("\n'") {
+            Some(text) => format!("{text}'"),
+            None => words.strip_suffix('\n').unwrap_or(&words).to_owned(),
+        };
+        MjcfError::include(words)
     })?;
     Ok(read.text().to_owned())
 }

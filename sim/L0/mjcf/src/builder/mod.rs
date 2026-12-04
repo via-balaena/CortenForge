@@ -934,6 +934,12 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         let read = crate::xml::read(&xml)?;
         crate::parser::check_root(&read)?;
         let expanded_xml = crate::include::expand_includes(read.text(), base_dir)?;
+        // A root `mujoco` in another case, refused once the includes are in,
+        // as MuJoCo's schema refuses it, before this crate's depth rule for the
+        // spliced document (D-INCLUDE-DEPTH) is met.
+        if let Some(name) = read.root().filter(|name| *name != "mujoco") {
+            return Err(crate::parser::other_case_root(&expanded_xml, name));
+        }
         // The spliced document is held to the reader's depth limit whole,
         // where MuJoCo holds each file to it (registry D-INCLUDE-DEPTH).
         let spliced = crate::xml::read(&expanded_xml).map_err(|e| {

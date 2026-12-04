@@ -170,8 +170,7 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
     // element"), its includes expanded first.
     let name = &elements[root].name;
     if name != "mujoco" {
-        let at = locate(xml.find('<').unwrap_or(0));
-        return Err(MjcfError::document(format!("unrecognized element <{name}>")).at(at));
+        return Err(super::other_case_root(xml, name));
     }
     let checker = Checker {
         elements: &elements,

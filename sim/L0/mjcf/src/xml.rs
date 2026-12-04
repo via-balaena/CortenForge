@@ -70,7 +70,8 @@ pub struct XmlError {
     id: u8,
     line: usize,
     detail: Option<String>,
-    /// Where the parse stood in the document when it failed (bytes).
+    /// Where the parse stood in the document (bytes) when it failed past the
+    /// depth limit; 0 for another error.
     offset: usize,
 }
 
@@ -107,7 +108,8 @@ impl XmlError {
         self.id == DEPTH_EXCEEDED
     }
 
-    /// Where the parse stood in the document when it failed (bytes).
+    /// Where the parse stood in the document (bytes) when it failed past the
+    /// depth limit; 0 for another error.
     pub(crate) fn offset(&self) -> usize {
         self.offset
     }
@@ -904,7 +906,7 @@ mod tests {
     /// tinyxml2 is measured outside the suite (the PR's fuzz on MuJoCo 3.5.0,
     /// its review's tinyxml2 compiled alone: round 1 RA-8).
     #[test]
-    fn quick_xml_reads_what_tinyxml2_read() {
+    fn quick_xml_reads_what_the_reader_read() {
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/assets/census/docs");
         let mut paths: Vec<_> = std::fs::read_dir(&dir)
