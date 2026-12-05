@@ -5606,3 +5606,12 @@ f869ce4d1662b9a4	sim/L0/mjcf/tests/delay_history.rs:350
 fcf9b4ae148e5ad1	sim/L0/mjcf/tests/refusal_order.rs:2932
 ff0729153ccf8f3a	sim/L0/mjcf/tests/refusal_order.rs:3867
 ff597a376c199f58	sim/L0/mjcf/tests/delay_history.rs:384
+521dc436ffef64dd	sim/L0/mjcf/tests/delay_history.rs:249
+56b84072787bd4d2	sim/L0/mjcf/tests/refusal_order.rs:3956
+57b0e132d945262b	sim/L0/mjcf/tests/delay_history.rs:231
+7ac8e337b5e5d939	sim/L0/mjcf/tests/delay_history.rs:255
+a5cea719aba849f8	sim/L0/mjcf/tests/delay_history.rs:545
+c1187d0c5c29a3bb	sim/L0/mjcf/tests/refusal_order.rs:3968
+c20402fac69f5434	sim/L0/mjcf/tests/refusal_order.rs:3962
+d06efef3ee7347d5	sim/L0/mjcf/tests/delay_history.rs:243
+d2888fb2bd48c265	sim/L0/mjcf/tests/delay_history.rs:237

@@ -1,8 +1,9 @@
 //! An actuator's and a sensor's delay and history as MuJoCo 3.5.0's compiler
 //! checks and compiles them (Rigid-loading RL-12b, book L48, ledger L34's
 //! sim-mjcf half), and a joint sensor's joint type (ledger L392): each
-//! document of RL-12b's start set measured on MuJoCo 3.5.0, by path, in its
-//! own process (2026-12-04).
+//! document measured on MuJoCo 3.5.0, by path, in its own process —
+//! RL-12b's start set (2026-12-04), and the documents its review round 1 and
+//! fix-diff pass wrote or asked for (2026-12-05).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -224,6 +225,36 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="-0.03" delay="0.01"/></sensor></mujoco>"#,
         "negative interval in sensor",
         "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "muscle lmin and cap",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><muscle joint="h" lmin="1.5" nsample="16777217"/></actuator></mujoco>"#,
+        "lmin<1<lmax required in muscle",
+        "invalid gainprm on <actuator>: lmin<1<lmax required in muscle (actuator #0)",
+    ),
+    (
+        "muscle range and cap",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><muscle joint="h" range="1.2 0.5" nsample="16777217"/></actuator></mujoco>"#,
+        "range[0]<range[1] required in muscle",
+        "invalid gainprm on <actuator>: range[0]<range[1] required in muscle (actuator #0)",
+    ),
+    (
+        "actrange no dynamics and cap",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><general joint="h" actlimited="true" actrange="0 1" nsample="16777217"/></actuator></mujoco>"#,
+        "actrange specified but dyntype is 'none' in actuator",
+        "invalid actrange on <actuator>: actrange specified but dyntype is 'none' in actuator (actuator #0)",
+    ),
+    (
+        "phase at minus period and cap",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="0.1 -0.3" nsample="16777217"/></sensor></mujoco>"#,
+        "phase must be greater than -period in sensor",
+        "phase must be greater than -period in sensor (sensor #0)",
+    ),
+    (
+        "ball jointpos and phase at minus period",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="ba" nsample="2" interval="0.1 -0.3"/></sensor></mujoco>"#,
+        "phase must be greater than -period in sensor",
+        "phase must be greater than -period in sensor (sensor #0)",
     ),
 ];
 
@@ -507,6 +538,16 @@ const LOADS: &[(&str, &str, Compiled)] = &[
             sensors: &[],
             intervals: &[],
             nhistory: 6,
+        },
+    ),
+    (
+        "sensor interp linear",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="3" interp="linear" delay="0.01"/></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[],
+            sensors: &[(3, 1, 0.01, 0)],
+            intervals: &[(0.0, 0.0)],
+            nhistory: 8,
         },
     ),
     (

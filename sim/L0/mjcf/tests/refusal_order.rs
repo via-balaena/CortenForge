@@ -71,8 +71,8 @@
 //! `SENSOR_COSTS` (ledger L353). RL-12b's (book L48, ledger L392): the
 //! checks of a history main made as it read each element (a delay with no
 //! buffer, a negative interval) and `jointactuatorfrc`'s joint type stay
-//! there, so an earlier element's is named before a later element's, as
-//! MuJoCo names it (`TWO_FAULTS`, review round 1); the ones added (a positive
+//! there, so an earlier element's is named before a later element's it reads
+//! after, as MuJoCo names it (`TWO_FAULTS`, review round 1); the ones added (a positive
 //! phase, a phase at or below minus the period, more than 2^24 samples, the
 //! other joint sensors' types) run with RL-7d's, in MuJoCo's order, after
 //! every check above; where either order is not MuJoCo's: `HISTORY_COSTS`.
@@ -3707,16 +3707,21 @@ fn a_sensors_fault_beside_another_is_named_as_ledgered() {
 /// Two faults, one an actuator's or a sensor's history (a delay with no
 /// buffer, a negative interval, a positive phase, a phase at or below minus
 /// the period, more than 2^24 samples) or a joint sensor's joint type, where
-/// this crate names another than MuJoCo 3.5.0 (ledger L353): a check main made
+/// this crate names another than MuJoCo 3.5.0 (ledger L353). A check main made
 /// as it read the element (a delay with no buffer, a negative interval,
-/// `jointactuatorfrc`'s joint type) is named before that element's other
-/// compile faults and an earlier one's; one added since (the phase, the
-/// samples, the other joint types) after a later element's fault this crate
-/// finds as it reads it; a sensor's history after its own unknown object.
+/// `jointactuatorfrc`'s joint type) is named before its own element's compile
+/// faults (a noise, a cutoff, a phase, a range, a muscle's parameters); before
+/// an earlier element's compile fault (an actuator's range, a sensor's noise,
+/// user data or joint type); before a joint's, an equality's or an exclude's
+/// fault, which MuJoCo compiles before the actuators; and after a later
+/// actuator's unknown target, which this crate's validation finds before it
+/// reads any actuator. One added since (the phase, the samples, the other
+/// joint types) is named after a later element's fault this crate finds as it
+/// reads it; a sensor's history after its own unknown object.
 /// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`, measured
-/// 2026-12-05 (RL-12b's start set and its review round 1, RA's and RW's
-/// documents), each as main names it or, for a check main did not make, the
-/// other fault.
+/// 2026-12-05 (RL-12b's start set, its review round 1's RA's and RW's
+/// documents and its fix-diff pass's FA's), each as main names it or, for a
+/// check main did not make, the other fault.
 const HISTORY_COSTS: &[(&str, &str, &str, &str)] = &[
     (
         "a14 ctrlrange and delay no buffer",
@@ -3945,6 +3950,24 @@ const HISTORY_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><contact><exclude body1="b" body2="nope"/></contact><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
         "body 'nope' not found in bodypair 0",
         "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "a jointactuatorfrc on a ball joint with a negative interval",
+        r#"<mujoco model="fa"><option timestep="0.002"/><size nuser_actuator="1" nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom name="g2" type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><tendon><fixed name="ft"><joint joint="h" coef="1"/></fixed></tendon><actuator></actuator><sensor><jointactuatorfrc joint="ball" interval="-1"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "joint must be slide or hinge in sensor (sensor #0)",
+    ),
+    (
+        "sensor 0's negative noise, sensor 1 a jointactuatorfrc on a ball joint",
+        r#"<mujoco model="fa"><option timestep="0.002"/><size nuser_actuator="1" nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom name="g2" type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><tendon><fixed name="ft"><joint joint="h" coef="1"/></fixed></tendon><actuator></actuator><sensor><jointpos joint="h" noise="-1"/><jointactuatorfrc joint="ball"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "joint must be slide or hinge in sensor (sensor #1)",
+    ),
+    (
+        "an actuator's control range backwards, a sensor's negative interval",
+        r#"<mujoco model="fa"><option timestep="0.002"/><size nuser_actuator="1" nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom name="g2" type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><tendon><fixed name="ft"><joint joint="h" coef="1"/></fixed></tendon><actuator><motor joint="h" ctrllimited="true" ctrlrange="1 0"/></actuator><sensor><jointpos joint="h" interval="-1"/></sensor></mujoco>"#,
+        "invalid control range for actuator",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
 ];
 

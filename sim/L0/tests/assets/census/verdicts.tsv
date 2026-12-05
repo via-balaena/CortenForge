@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2716
+# agree_floor 2717
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -1758,6 +1758,7 @@
 51e8993b88f71a17	agree
 51f7eb4734af2aee	agree
 5204a339ca3e3e24	agree
+521dc436ffef64dd	both-refuse
 522f95a9b49660e3	both-refuse
 523302880e97a6f5	agree
 524b90e618bdc706	agree
@@ -1855,6 +1856,7 @@
 568f49f59fa0a71b	agree
 56981dd75348c746	both-refuse
 569a4b0ca4ed2b21	agree
+56b84072787bd4d2	both-refuse
 56b901d58ff44100	both-refuse
 56bc69bae2a99d80	both-refuse
 56dc734508c94f7f	both-refuse
@@ -1876,6 +1878,7 @@
 578c8e4a47f32a58	both-refuse
 5797876d18664911	agree
 57a509ecd412be07	agree
+57b0e132d945262b	both-refuse
 57b197378c7a9d6d	agree
 57bd088c132ce52a	both-refuse
 57c2b0bb17d61916	agree
@@ -2622,6 +2625,7 @@
 7aa3fc3b8eb5d3ef	agree
 7aaa924c2ac1a2d2	both-refuse
 7ab34229ac72d329	both-refuse
+7ac8e337b5e5d939	both-refuse
 7acc82511a214a41	both-refuse
 7ad5a27cd99555d3	agree
 7ae121d9f93cf4e8	both-refuse
@@ -3491,6 +3495,7 @@ a5c537655549ad9b	agree
 a5c570fa775ead32	both-refuse
 a5c5df6b9944a616	both-refuse
 a5ca300f0445357e	agree
+a5cea719aba849f8	agree
 a5e3e3a8623ffabf	both-refuse
 a5ea8e2d2db9a045	agree
 a60f456430a5008d	both-refuse
@@ -4061,6 +4066,7 @@ c0ee34db9c96288c	agree
 c10039bb1a6ec24b	both-refuse
 c1031b9212b51fee	both-refuse
 c10b50f7458fbc2c	agree
+c1187d0c5c29a3bb	both-refuse
 c11abee16822de24	agree
 c11fdf6346a72751	agree
 c12472b56e3e16a3	agree
@@ -4082,6 +4088,7 @@ c1ea7105ab6b98b0	agree
 c1ee4c19880ddc0b	agree
 c2011360de0ea3f6	agree
 c202dabe27fc2c2b	ours-refused	divergence=D-AUTO-RANGE
+c20402fac69f5434	both-refuse
 c212957428e75cc3	agree
 c2215e1c57fb51f3	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 c229b22b887addbf	both-refuse
@@ -4415,6 +4422,7 @@ d04afc66a9f8b864	both-refuse
 d054c6db6fe85e74	both-refuse
 d05cc553ff6edf89	both-refuse
 d0663fa9a18d9138	agree
+d06efef3ee7347d5	both-refuse
 d08a1384c3ac92df	both-refuse
 d0a16d7523804df2	agree
 d0a5404e535a1291	agree
@@ -4454,6 +4462,7 @@ d2625a39c3c900fe	agree
 d265a264810e71b3	both-refuse
 d27f71f4be012335	both-refuse
 d28602e709816d1c	both-refuse
+d2888fb2bd48c265	both-refuse
 d2913a815c073efb	agree
 d2934ad2946a2799	agree
 d2947dae423de94f	both-refuse
