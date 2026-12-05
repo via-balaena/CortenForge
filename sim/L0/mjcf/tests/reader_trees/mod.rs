@@ -15,8 +15,6 @@ pub enum Entry {
     Bytes(&'static [u8]),
     /// A link to the path given.
     Link(&'static str),
-    /// An empty directory.
-    Dir,
     /// A file this process may not read (mode 000).
     Locked(&'static [u8]),
 }
@@ -24,7 +22,8 @@ pub enum Entry {
 /// A tree: its name, its files (the model `m.xml` among them), and this
 /// crate's words for MuJoCo's refusal (`None` where both load), `{CASE}` the
 /// tree's directory; `unix` where it needs a link, a locked file or a name
-/// Windows does not take.
+/// Windows does not take, or its words name the directory (Windows writes a
+/// path's separators otherwise, review FW-1).
 pub struct Tree {
     pub name: &'static str,
     pub entries: &'static [(&'static str, Entry)],
@@ -43,7 +42,6 @@ pub fn write_tree(root: &Path, tree: &Tree) -> bool {
         match *entry {
             Entry::Text(text) => std::fs::write(&path, text.replace("{CASE}", case)).unwrap(),
             Entry::Bytes(bytes) => std::fs::write(&path, bytes).unwrap(),
-            Entry::Dir => std::fs::create_dir_all(&path).unwrap(),
             #[cfg(unix)]
             Entry::Link(target) => std::os::unix::fs::symlink(target, &path).unwrap(),
             #[cfg(unix)]

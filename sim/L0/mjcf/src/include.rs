@@ -36,9 +36,12 @@ use quick_xml::events::{BytesStart, Event};
 use crate::builder::asset::{abs_prefix, combine, path_reduce, read_asset};
 use crate::error::{Location, MjcfError, Result};
 
-/// The deepest this crate nests includes: MuJoCo's set of included files, by
-/// path text, misses a cycle reached through a directory not the model's, and
-/// MuJoCo then recurses until it crashes (registry D-INCLUDE-CYCLE).
+/// The deepest this crate nests includes, its own bound: MuJoCo's set of
+/// included files, by path text, misses a cycle reached through a directory
+/// not the model's, and MuJoCo then recurses until it crashes; a chain of
+/// distinct files it loads to 2500 deep and crashes on at 2750 (measured from
+/// Python's main thread, macOS arm64), so one of 1001 to 2500, which MuJoCo
+/// loads, is refused here (registry D-INCLUDE-CYCLE).
 const MAX_NESTING: usize = 1000;
 
 /// `xml`, the text of the model's file `model_file` as MuJoCo's XML reader
@@ -140,7 +143,7 @@ struct Expansion {
     included: HashSet<String>,
     dirs: CompilerDirs,
     holes: Vec<Hole>,
-    /// How many includes are being expanded, the outermost first ([`MAX_NESTING`]).
+    /// How many includes are being expanded around the walk ([`MAX_NESTING`]).
     depth: usize,
     out: String,
 }
@@ -170,7 +173,7 @@ impl Expansion {
                     let empty = matches!(event, Event::Empty(_));
                     let name = e.name();
                     if name.as_ref().eq_ignore_ascii_case(b"compiler") {
-                        self.dirs.read(e)?;
+                        self.dirs.read(e);
                     }
                     if name.as_ref().eq_ignore_ascii_case(b"include") {
                         let tag = Tag {
@@ -240,7 +243,7 @@ impl Expansion {
             }
             end
         };
-        let Some(file) = file_attribute(tag.element)? else {
+        let Some(file) = file_attribute(tag.element) else {
             return Err(MjcfError::missing_attribute("include", "file").at(at.clone()));
         };
         // `ReadAttrFile` with the model's directory (`xml.cc:138-139`).
@@ -270,8 +273,8 @@ impl Expansion {
         if children.is_empty() {
             return Err(refuse(format!("Empty include file '{shown}'")));
         }
-        // Nested deeper than MuJoCo nests without crashing on a cycle its set
-        // misses (registry D-INCLUDE-CYCLE).
+        // This crate's bound on nesting, where MuJoCo expands a cycle its set
+        // misses until it crashes ([`MAX_NESTING`]; registry D-INCLUDE-CYCLE).
         if self.depth >= MAX_NESTING {
             return Err(MjcfError::too_deep(MAX_NESTING).at(at));
         }
@@ -355,7 +358,7 @@ impl Expansion {
             if at < copied || at + value.len() > span.end {
                 continue;
             }
-            let file = tinyxml2_value(value)?;
+            let file = tinyxml2_value(value);
             self.out.push_str(&xml[copied..at]);
             self.holes.push(Hole {
                 at: self.out.len(),
@@ -422,17 +425,16 @@ struct Tag<'e, 'x> {
 
 impl CompilerDirs {
     /// The directories `compiler` sets, a later one over an earlier.
-    fn read(&mut self, compiler: &BytesStart<'_>) -> Result<()> {
+    fn read(&mut self, compiler: &BytesStart<'_>) {
         for (key, dir) in [
             ("assetdir", &mut self.asset),
             ("meshdir", &mut self.mesh),
             ("texturedir", &mut self.texture),
         ] {
-            if let Some(value) = attribute(compiler, key)? {
+            if let Some(value) = attribute(compiler, key) {
                 *dir = path_reduce(&value);
             }
         }
-        Ok(())
     }
 }
 
@@ -471,7 +473,7 @@ fn resolve_file(filename: &str, dir: &str, nearest: Option<&str>) -> String {
 }
 
 /// Whether MuJoCo's file provider opens `path`: where `stat` finds it
-/// (`OpenFile`, `user_vfs.cc:49-60`), a directory or a file it may not read
+/// (`OpenFile`, `user_vfs.cc:50-62`), a directory or a file it may not read
 /// among them, whose read then gives no byte (`FileToMemory`,
 /// `user_util.cc:1118-1175`).
 fn opens(path: &str) -> bool {
@@ -514,7 +516,8 @@ fn scan_content(
 /// line ends follow it ([`Expansion::include`]), so every element the
 /// model's file writes keeps its line there, as in MuJoCo; one the copy
 /// holds is located at its include's line, where MuJoCo's copy has none
-/// (line 0). A line end inside an attribute's value is kept ([`one_line`]).
+/// (line 0). A line end inside an attribute's value is kept ([`one_line`]),
+/// the two texts edited alike.
 fn root_children(xml: &str, original: &str) -> (String, String) {
     let mut reader = Reader::from_str(xml);
     let mut depth = 0usize;
@@ -553,92 +556,54 @@ fn root_children(xml: &str, original: &str) -> (String, String) {
         text.push_str(&xml[span.clone()]);
         read.push_str(original.get(span.clone()).unwrap_or_else(|| &xml[span]));
     }
-    // One length each, as the walk reads them side by side; where a
-    // line end in an end tag's attribute, which the reader's text blanks,
-    // makes them differ, the reader's text stands for both.
-    let (text, read) = (one_line(&text), one_line(&read));
-    if text.len() == read.len() {
-        (text, read)
-    } else {
-        (text.clone(), text)
-    }
+    one_line(&text, &read)
 }
 
-/// `xml` on one line: a line end inside an attribute's value written as
-/// `&#10;`, which the parser reads as the line end tinyxml2 keeps there (a CR
-/// LF or a CR one line feed, `StrPair::GetStr`); any other a space (review
-/// RB-1: a name holding a line end kept it). A comment, CDATA or a processing
-/// instruction is passed over whole, its quotes no attribute's.
-fn one_line(xml: &str) -> String {
-    let mut out = String::with_capacity(xml.len());
-    let mut rest = xml;
-    while let Some(c) = rest.chars().next() {
-        if c == '<' {
-            let close = ["<!--", "<![CDATA[", "<?"]
-                .iter()
-                .zip(["-->", "]]>", "?>"])
-                .find(|(open, _)| rest.starts_with(**open))
-                .map(|(_, close)| close);
-            let end = match close {
-                Some(close) => rest.find(close).map_or(rest.len(), |at| at + close.len()),
-                None => tag_end(rest),
-            };
-            let (part, after) = rest.split_at(end);
-            if close.is_some() {
-                out.push_str(&part.replace(['\n', '\r'], " "));
+/// `text`, the reader's, on one line, and `original`, the file's (of the same
+/// length), with the same edits at the same bytes, so they keep one length: a
+/// line end inside a quoted attribute value written `&#10;`, which the parser
+/// reads as the line end tinyxml2 keeps there (a CR LF one line feed,
+/// `StrPair::GetStr`; review RB-1: a name holding a line end kept it); any
+/// other a space. Only `text` is read for quotes: inside the root it holds
+/// tags alone, every text, CDATA, comment and `<!…>` node blanked
+/// ([`crate::xml::XmlRead::text`]), so a quote in one is none of an
+/// attribute's.
+fn one_line(text: &str, original: &str) -> (String, String) {
+    let (t, o) = (text.as_bytes(), original.as_bytes());
+    debug_assert_eq!(t.len(), o.len());
+    let (mut out_t, mut out_o) = (Vec::with_capacity(t.len()), Vec::with_capacity(t.len()));
+    let (mut in_tag, mut quote) = (false, None);
+    let mut at = 0;
+    while at < t.len() {
+        let byte = t[at];
+        if byte == b'\r' || byte == b'\n' {
+            let crlf = byte == b'\r' && t.get(at + 1) == Some(&b'\n');
+            let span = if crlf { 2 } else { 1 };
+            if quote.is_some() {
+                out_t.extend_from_slice(b"&#10;");
+                out_o.extend_from_slice(b"&#10;");
             } else {
-                push_tag(&mut out, part);
+                out_t.extend(std::iter::repeat_n(b' ', span));
+                out_o.extend(std::iter::repeat_n(b' ', span));
             }
-            rest = after;
-        } else {
-            let end = rest.find('<').unwrap_or(rest.len());
-            out.push_str(&rest[..end].replace(['\n', '\r'], " "));
-            rest = &rest[end..];
+            at += span;
+            continue;
         }
-    }
-    out
-}
-
-/// Where the tag `xml` starts with ends: past its `>`, quotes read.
-fn tag_end(xml: &str) -> usize {
-    let mut quote = None;
-    for (at, c) in xml.char_indices() {
-        match (quote, c) {
-            (None, '"' | '\'') => quote = Some(c),
-            (Some(q), _) if q == c => quote = None,
-            (None, '>') => return at + 1,
+        match (in_tag, quote) {
+            (false, _) if byte == b'<' => in_tag = true,
+            (true, None) if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            (true, Some(q)) if byte == q => quote = None,
+            (true, None) if byte == b'>' => in_tag = false,
             _ => {}
         }
+        out_t.push(byte);
+        out_o.push(o.get(at).copied().unwrap_or(byte));
+        at += 1;
     }
-    xml.len()
-}
-
-/// The tag `tag` on one line: a line end in a quoted value `&#10;` (a CR LF one),
-/// one between attributes a space.
-fn push_tag(out: &mut String, tag: &str) {
-    let mut quote = None;
-    let mut chars = tag.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                out.push(c);
-            }
-            (Some(q), _) if q == c => {
-                quote = None;
-                out.push(c);
-            }
-            (Some(_), '\r') => {
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                out.push_str("&#10;");
-            }
-            (Some(_), '\n') => out.push_str("&#10;"),
-            (None, '\n' | '\r') => out.push(' '),
-            _ => out.push(c),
-        }
-    }
+    (
+        String::from_utf8_lossy(&out_t).into_owned(),
+        String::from_utf8_lossy(&out_o).into_owned(),
+    )
 }
 
 /// The reader's place in `xml`, as an offset.
@@ -684,31 +649,28 @@ fn include_parse_error(e: &crate::xml::XmlError) -> MjcfError {
 }
 
 /// An include's `file`: `None` where it writes none.
-fn file_attribute(e: &BytesStart<'_>) -> Result<Option<String>> {
+fn file_attribute(e: &BytesStart<'_>) -> Option<String> {
     attribute(e, "file")
 }
 
 /// `e`'s attribute `key` as tinyxml2 reads it ([`tinyxml2_value`]).
-fn attribute(e: &BytesStart<'_>, key: &str) -> Result<Option<String>> {
-    for attr in e.attributes().with_checks(false).flatten() {
-        if attr.key.as_ref() == key.as_bytes() {
-            return tinyxml2_value(&attr.value).map(Some);
-        }
-    }
-    Ok(None)
+fn attribute(e: &BytesStart<'_>, key: &str) -> Option<String> {
+    e.attributes()
+        .with_checks(false)
+        .flatten()
+        .find(|attr| attr.key.as_ref() == key.as_bytes())
+        .map(|attr| tinyxml2_value(&attr.value))
 }
 
-/// An attribute's written value as tinyxml2 reads it (`StrPair::GetStr`,
-/// `ATTRIBUTE_VALUE`): a CR LF or a CR a line feed, then each entity
-/// replaced; a tab or a line end kept, where XML's normalization would make it
-/// a space (measured: MuJoCo 3.5.0 opens an include's file named with either).
-fn tinyxml2_value(raw: &[u8]) -> Result<String> {
-    let text = String::from_utf8_lossy(raw)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    quick_xml::escape::unescape(&text)
-        .map(std::borrow::Cow::into_owned)
-        .map_err(|e| MjcfError::include(format!("invalid attribute value: {e}")))
+/// An attribute's written value as tinyxml2 reads it, as the parser reads
+/// every attribute ([`crate::parser::unescape`], `StrPair::GetStr`):
+/// line ends a line feed, the five entities and character references
+/// replaced, any other `&` kept, a reference of code 0 ending it; a tab or a
+/// line end kept, where XML's normalization would make it a space (measured:
+/// MuJoCo 3.5.0 opens an include's file named with either, or with a bare
+/// `&`).
+fn tinyxml2_value(raw: &[u8]) -> String {
+    crate::parser::unescape(&String::from_utf8_lossy(raw))
 }
 
 /// `value` written as an attribute's value in either quote.

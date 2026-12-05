@@ -5450,3 +5450,17 @@ ed3816610604138b	sim/L0/mjcf/tests/reader_files_relative.rs:29
 efe20e21782ceb1a	sim/L0/mjcf/tests/reader_files.rs:1161
 efe20e21782ceb1a	sim/L0/mjcf/tests/reader_files_relative.rs:70
 f2abab35d94d941b	sim/L0/mjcf/tests/reader_files.rs:1302
+05f2fa98dc776d7f	sim/L0/mjcf/tests/reader_files.rs:1412
+14d01cc59db9127f	sim/L0/mjcf/tests/reader_files.rs:1376
+14d01cc59db9127f	sim/L0/mjcf/tests/reader_files.rs:1387
+14d01cc59db9127f	sim/L0/mjcf/tests/reader_files.rs:1528
+364f7e5e15dbcd93	sim/L0/mjcf/tests/reader_files.rs:1554
+68f28ce208e47753	sim/L0/mjcf/tests/reader_files.rs:1517
+6debd06bf85c2e75	sim/L0/mjcf/tests/reader_files.rs:1456
+75eba5061bf526bb	sim/L0/mjcf/tests/reader_files.rs:1355
+91fad862ba2eeead	sim/L0/mjcf/tests/reader_files.rs:1347
+9789721bfc497f83	sim/L0/mjcf/tests/reader_files.rs:1365
+a45f70eaeb9c6f96	sim/L0/mjcf/tests/reader_files.rs:1433
+e0755495e6d5b52d	sim/L0/mjcf/tests/reader_files.rs:1501
+ed34f1a7a8ba4b49	sim/L0/mjcf/tests/reader_files.rs:1408
+f28d1543b739b3eb	sim/L0/mjcf/tests/reader_files.rs:1507

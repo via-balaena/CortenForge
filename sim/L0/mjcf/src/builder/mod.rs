@@ -925,7 +925,17 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         )));
     }
 
-    let base_path = path.parent();
+    // Assets resolved from the directory the file is opened from: its
+    // path's, reduced as text ([`read_model_file`]; review FA-5: `a\x.xml`).
+    let reduced_dir = path.to_str().map(|name| {
+        let reduced = asset::path_reduce(name);
+        let cut = reduced.rfind(['/', '\\']).map_or(0, |at| at + 1);
+        reduced[..cut].to_owned()
+    });
+    let base_path = reduced_dir
+        .as_deref()
+        .map(Path::new)
+        .or_else(|| path.parent());
     crate::stack::on_large_stack(|| {
         // The document is read as MuJoCo's XML reader reads it and its root
         // checked, then its <include>s are expanded, on the loader's stack:

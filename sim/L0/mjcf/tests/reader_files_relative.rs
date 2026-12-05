@@ -39,7 +39,7 @@ const REL_TREES: &[Tree] = &[
             (r"m.xml", Entry::Text(r#"<mujoco><include file="{CASE}/m.xml"/></mujoco>"#)),
         ],
         words: Some(r"include error: File '{CASE}/m.xml' already included (line 0: include)"),
-        unix: false,
+        unix: true,
     },
     Tree {
         name: r"I29_cycle_other_file_named",

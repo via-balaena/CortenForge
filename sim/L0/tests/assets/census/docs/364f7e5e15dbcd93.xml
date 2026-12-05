@@ -1,0 +1,1 @@
+<mujoco><asset><mesh name="m" file="m.stl"/></asset><worldbody><geom size=".1"/><geom size=".2"/><geom type="mesh" mesh="m"/></worldbody></mujoco>

@@ -5,6 +5,7 @@
 mod actuator;
 mod asset;
 mod attrs;
+pub use attrs::unescape;
 mod body;
 mod classes;
 mod composite;
