@@ -22,6 +22,7 @@ pub mod fluid;
 pub mod frame;
 mod fuse;
 pub mod geom;
+mod history;
 mod init;
 mod items;
 pub mod joint;
@@ -716,7 +717,9 @@ fn model_from_mjcf_unwrapped(
     // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it), a frame sensor of a
     // camera or in a camera's frame (`D-FRAME-SENSOR-CAMERA`, which MuJoCo
     // makes), a rangefinder on a camera (`D-RANGEFINDER-CAMERA`, which
-    // MuJoCo makes); every check above has taken MuJoCo's value.
+    // MuJoCo makes), a history MuJoCo takes other than written (a negative
+    // delay, an interval with no buffer, a phase with no period, a delay past
+    // the buffer: `D-HISTORY-*`); every check above has taken MuJoCo's value.
     joint::check_ball_then_slide(&model)?;
     tendon::check_fixed_tendon_armature(&model)?;
     if let Some(error) = automatic {
@@ -755,6 +758,7 @@ fn model_from_mjcf_unwrapped(
     flex::check_flex_condims(&mjcf.flex)?;
     flex::check_flex_elasticity(&mjcf.flex)?;
     contact::check_pair_geom_names(&mjcf.contact)?;
+    history::check_history(&model)?;
 
     // Each actuator's length range, as MuJoCo's compiler computes it after
     // `mj_setConst` (`user_model.cc:5132`), with every tendon's length at

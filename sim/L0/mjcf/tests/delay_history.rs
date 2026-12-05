@@ -227,6 +227,114 @@ fn a_history_or_joint_type_fault_is_refused_as_mujoco_refuses_it() {
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
 
+/// `(what, document, this crate's error)`: MuJoCo 3.5.0 loads each and takes
+/// its history other than written (a negative delay, an interval with no
+/// buffer, a phase with no period, a delay longer than its buffer); this crate
+/// refuses it, naming the registry row (`D-HISTORY-*`, stricter), after every
+/// check MuJoCo makes.
+const STRICTER: &[(&str, &str, &str)] = &[
+    (
+        "neg delay buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="-0.01"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: a negative delay (registry D-HISTORY-NEGATIVE-DELAY) (actuator #0)",
+    ),
+    (
+        "neg delay no buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" delay="-0.01"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: a negative delay (registry D-HISTORY-NEGATIVE-DELAY) (actuator #0)",
+    ),
+    (
+        "delay over buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.03"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: delay 0.03 is longer than the history buffer, 2 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+    ),
+    (
+        "delay past tol",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.0200001"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: delay 0.0200001 is longer than the history buffer, 2 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+    ),
+    (
+        "class delay over",
+        r#"<mujoco><option timestep="0.01"/><default><motor nsample="2" delay="0.5"/></default><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: delay 0.5 is longer than the history buffer, 2 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+    ),
+    (
+        "dt0002 census like",
+        r#"<mujoco><option timestep="0.002"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="5" delay="0.02"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: delay 0.02 is longer than the history buffer, 5 samples of timestep 0.002 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+    ),
+    (
+        "phase without period",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" interval="0 -0.01"/></sensor></mujoco>"#,
+        "invalid interval on <sensor>: a phase with no period (registry D-HISTORY-PHASE-NO-PERIOD) (sensor #0)",
+    ),
+    (
+        "phase without period no nsample",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="0 -0.01"/></sensor></mujoco>"#,
+        "invalid interval on <sensor>: a phase with no period (registry D-HISTORY-PHASE-NO-PERIOD) (sensor #0)",
+    ),
+    (
+        "interval without nsample",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="0.03"/></sensor></mujoco>"#,
+        "invalid interval on <sensor>: an interval with no history buffer (nsample must be > 0, registry D-HISTORY-INTERVAL-NO-BUFFER) (sensor #0)",
+    ),
+    (
+        "negative delay",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" delay="-0.01"/></sensor></mujoco>"#,
+        "invalid delay on <sensor>: a negative delay (registry D-HISTORY-NEGATIVE-DELAY) (sensor #0)",
+    ),
+    (
+        "delay over buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" delay="0.03"/></sensor></mujoco>"#,
+        "invalid delay on <sensor>: delay 0.03 is longer than the history buffer, 2 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+    ),
+];
+
+#[test]
+fn a_history_mujoco_takes_otherwise_is_refused() {
+    let mut missed = Vec::new();
+    for &(what, xml, expected) in STRICTER {
+        match load_model(xml) {
+            Err(e) if e.to_string() == expected && expected.contains("registry D-HISTORY-") => {}
+            Err(e) => missed.push(format!("{what}: {e}")),
+            Ok(_) => missed.push(format!("{what}: loads")),
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+/// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`: a history
+/// this crate refuses and MuJoCo takes, beside a keyframe MuJoCo refuses
+/// (after the sensors): the keyframe's fault is named, as MuJoCo names it
+/// (measured 2026-12-05, outside RL-12b's pre-registered start set).
+const ORDER: &[(&str, &str, &str, &str)] = &[
+    (
+        "act neg delay keyframe size",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="-0.01"/></actuator><keyframe><key qpos="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/></keyframe></mujoco>"#,
+        "keyframe '': invalid qpos size, expected 13, got 20",
+        "invalid qpos on <key>: length 20 does not match 13 (key #0)",
+    ),
+    (
+        "sensor interval no buffer keyframe size",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="0.03"/></sensor><keyframe><key qpos="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/></keyframe></mujoco>"#,
+        "keyframe '': invalid qpos size, expected 13, got 20",
+        "invalid qpos on <key>: length 20 does not match 13 (key #0)",
+    ),
+];
+
+#[test]
+fn a_history_this_crate_refuses_waits_for_mujocos_faults() {
+    let mut missed = Vec::new();
+    for &(what, xml, mujoco, expected) in ORDER {
+        match load_model(xml) {
+            Err(e) if e.to_string() == expected => {}
+            Err(e) => missed.push(format!("{what}: {e} (MuJoCo: {mujoco})")),
+            Ok(_) => missed.push(format!("{what}: loads (MuJoCo: {mujoco})")),
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
 /// `(what, document, each actuator's nsample, each sensor's nsample, each
 /// sensor's interval as (period, phase), nhistory)`: MuJoCo loads each, with
 /// these values (its `actuator_history`, `sensor_history`, `sensor_interval`,
@@ -248,6 +356,38 @@ const LOADS: &[(&str, &str, &[i32], &[i32], &[(f64, f64)], usize)] = &[
         &[],
         &[],
         6,
+    ),
+    (
+        "delay within tol",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.020000000000001"/></actuator></mujoco>"#,
+        &[2],
+        &[],
+        &[],
+        6,
+    ),
+    (
+        "delay at buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" delay="0.02"/></sensor></mujoco>"#,
+        &[],
+        &[2],
+        &[(0.0, 0.0)],
+        6,
+    ),
+    (
+        "nsample neg",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="-1"/></actuator></mujoco>"#,
+        &[-1],
+        &[],
+        &[],
+        0,
+    ),
+    (
+        "interp no buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" interp="linear"/></actuator></mujoco>"#,
+        &[0],
+        &[],
+        &[],
+        0,
     ),
     (
         "filter delay",

@@ -14,7 +14,7 @@ use sim_core::{
     Data, HistoryError, Integrator, InterpolationType, MakeDataError, MjSensorType, Model,
     ResetError,
 };
-use sim_mjcf::load_model;
+use sim_mjcf::{load_model, model_from_mjcf, parse_mjcf_str};
 
 const TOL: f64 = 1e-12;
 
@@ -49,10 +49,30 @@ fn case<'a>(golden: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no case {name}"))
 }
 
+/// `xml`'s model as MuJoCo 3.5.0 compiles it: each actuator's written delay
+/// built as 0 and set after, since this crate refuses a negative delay and one
+/// longer than its buffer, which MuJoCo takes and these cases measured
+/// (registry D-HISTORY-NEGATIVE-DELAY, D-HISTORY-DELAY-PAST-BUFFER).
+fn load_as_mujoco(xml: &str) -> Model {
+    let mut mjcf = parse_mjcf_str(xml).expect("parse");
+    let written: Vec<Option<f64>> = mjcf
+        .actuators
+        .iter_mut()
+        .map(|actuator| actuator.delay.replace(0.0))
+        .collect();
+    let mut model = model_from_mjcf(&mjcf, None).expect("load");
+    for (i, delay) in written.into_iter().enumerate() {
+        if let Some(delay) = delay {
+            model.actuator_delay[i] = delay;
+        }
+    }
+    model
+}
+
 /// The case's model. sim-mjcf reads an `interval`'s period and phase (book
 /// L48), so the sensor models' interval-with-phase sensor has its phase.
 fn model_of(case: &Value) -> Model {
-    let model = load_model(case["xml"].as_str().expect("xml")).expect("load");
+    let model = load_as_mujoco(case["xml"].as_str().expect("xml"));
     let name = case["name"].as_str().expect("name");
     if name.starts_with("sens_") {
         assert_eq!(model.sensor_interval[11], (0.03, -0.01), "{name}");
@@ -455,7 +475,7 @@ fn api_golden() -> Value {
 /// interval phase read as [`model_of`] reads it.
 fn api_model(golden: &Value, kind: &str) -> Model {
     let xml = golden["api"][kind]["xml"].as_str().expect("xml");
-    let model = load_model(xml).expect("load");
+    let model = load_as_mujoco(xml);
     if kind == "sens" {
         assert_eq!(model.sensor_interval[11], (0.03, -0.01), "{kind}");
     }

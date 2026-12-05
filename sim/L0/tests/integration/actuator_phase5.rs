@@ -868,6 +868,7 @@ fn spec_d_t4_initial_history_state() {
 fn spec_d_t5_default_class_inheritance() {
     let mjcf = r#"
         <mujoco model="spec_d_t5">
+            <option timestep="0.01"/>
             <default>
                 <default class="hist">
                     <general nsample="8" interp="linear" delay="0.02"/>
@@ -1172,10 +1173,12 @@ fn spec_d_t14_cubic_insufficient_samples() {
     assert_eq!(model.actuator_nsample[0], 2);
 }
 
-/// T15 (supplementary): delay exceeds buffer capacity
-/// MuJoCo conformance — silently accepted, we must not validate.
+/// T15 (supplementary): delay exceeds buffer capacity. MuJoCo 3.5.0 loads it
+/// and reads the delay from its oldest sample, a shorter delay than written;
+/// this crate refuses it (registry D-HISTORY-DELAY-PAST-BUFFER, stricter;
+/// book L48, Q19).
 #[test]
-fn spec_d_t15_delay_exceeds_buffer() {
+fn spec_d_t15_delay_exceeds_buffer_refused() {
     let mjcf = r#"
         <mujoco model="spec_d_t15">
             <option timestep="0.002"/>
@@ -1190,11 +1193,15 @@ fn spec_d_t15_delay_exceeds_buffer() {
             </actuator>
         </mujoco>
     "#;
-    // delay=0.1 with nsample=2, timestep=0.002 → buffer covers ~0.004s
-    // MuJoCo silently accepts this — no validation
-    let model = load_model(mjcf).expect("delay exceeding buffer should be accepted");
-    assert_relative_eq!(model.actuator_delay[0], 0.1, epsilon = 1e-15);
-    assert_eq!(model.actuator_nsample[0], 2);
+    // delay=0.1 with nsample=2, timestep=0.002: the buffer spans 0.004 s
+    let err = load_model(mjcf)
+        .expect_err("a delay past the buffer is refused")
+        .to_string();
+    assert!(
+        err.contains("is longer than the history buffer")
+            && err.contains("D-HISTORY-DELAY-PAST-BUFFER"),
+        "{err}"
+    );
 }
 
 /// T16 (supplementary): interp="linear" with nsample=0
