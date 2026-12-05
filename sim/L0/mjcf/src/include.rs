@@ -562,38 +562,46 @@ fn root_children(xml: &str, original: &str) -> (String, String) {
 /// `text`, the reader's, on one line, and `original`, the file's (of the same
 /// length), with the same edits at the same bytes, so they keep one length: a
 /// line end inside a quoted attribute value written `&#10;`, which the parser
-/// reads as the line end tinyxml2 keeps there (a CR LF one line feed,
-/// `StrPair::GetStr`; review RB-1: a name holding a line end kept it); any
-/// other a space. Only `text` is read for quotes: inside the root it holds
-/// tags alone, every text, CDATA, comment and `<!…>` node blanked
-/// ([`crate::xml::XmlRead::text`]), so a quote in one is none of an
+/// reads as the line end tinyxml2 keeps there (a CR LF or an LF CR one line
+/// feed, `StrPair::GetStr`; review RB-1, HC-1); any other a space in `text`,
+/// and in `original` a space where it holds a line end too, else its own
+/// byte (whitespace the reader moved after a name may lie inside one of the
+/// file's characters there; review HC-2). Only `text` is read for quotes:
+/// inside the root it holds tags alone, every text, CDATA, comment and `<!…>`
+/// node blanked ([`crate::xml::XmlRead::text`]), so a quote is an
 /// attribute's.
 fn one_line(text: &str, original: &str) -> (String, String) {
     let (t, o) = (text.as_bytes(), original.as_bytes());
     debug_assert_eq!(t.len(), o.len());
     let (mut out_t, mut out_o) = (Vec::with_capacity(t.len()), Vec::with_capacity(t.len()));
-    let (mut in_tag, mut quote) = (false, None);
+    let mut quote = None;
     let mut at = 0;
     while at < t.len() {
         let byte = t[at];
         if byte == b'\r' || byte == b'\n' {
-            let crlf = byte == b'\r' && t.get(at + 1) == Some(&b'\n');
-            let span = if crlf { 2 } else { 1 };
+            let pair = matches!(
+                (byte, t.get(at + 1)),
+                (b'\r', Some(b'\n')) | (b'\n', Some(b'\r'))
+            );
+            let span = if pair { 2 } else { 1 };
             if quote.is_some() {
                 out_t.extend_from_slice(b"&#10;");
                 out_o.extend_from_slice(b"&#10;");
             } else {
-                out_t.extend(std::iter::repeat_n(b' ', span));
-                out_o.extend(std::iter::repeat_n(b' ', span));
+                for k in at..at + span {
+                    out_t.push(b' ');
+                    out_o.push(match o.get(k) {
+                        Some(b'\r' | b'\n') | None => b' ',
+                        Some(&kept) => kept,
+                    });
+                }
             }
             at += span;
             continue;
         }
-        match (in_tag, quote) {
-            (false, _) if byte == b'<' => in_tag = true,
-            (true, None) if byte == b'"' || byte == b'\'' => quote = Some(byte),
-            (true, Some(q)) if byte == q => quote = None,
-            (true, None) if byte == b'>' => in_tag = false,
+        match quote {
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            Some(q) if byte == q => quote = None,
             _ => {}
         }
         out_t.push(byte);
@@ -668,7 +676,8 @@ fn attribute(e: &BytesStart<'_>, key: &str) -> Option<String> {
 /// replaced, any other `&` kept, a reference of code 0 ending it; a tab or a
 /// line end kept, where XML's normalization would make it a space (measured:
 /// MuJoCo 3.5.0 opens an include's file named with either, or with a bare
-/// `&`).
+/// `&`). The byte tinyxml2 leaves stale once an entity has shortened the text
+/// is not kept (registry D-XML-STALE-BYTE, every attribute's).
 fn tinyxml2_value(raw: &[u8]) -> String {
     crate::parser::unescape(&String::from_utf8_lossy(raw))
 }

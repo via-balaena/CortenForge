@@ -845,16 +845,13 @@ fn an_include_in_another_case_whose_file_reads_is_refused_for_its_name() {
 
 /// `files` written under a fresh directory, then the model `model.xml` there
 /// loaded by its absolute path: `None` where it loads, else its words, the
-/// directory written `{D}`. A file of `None` is a directory.
-fn outcome_in(files: &[(&str, Option<&[u8]>)]) -> (Option<String>, Option<sim_core::Model>) {
+/// directory written `{D}`.
+fn outcome_in(files: &[(&str, &[u8])]) -> (Option<String>, Option<sim_core::Model>) {
     let dir = tempfile::tempdir().unwrap();
     for (name, bytes) in files {
         let path = dir.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        match bytes {
-            Some(bytes) => std::fs::write(&path, bytes).unwrap(),
-            None => std::fs::create_dir_all(&path).unwrap(),
-        }
+        std::fs::write(&path, bytes).unwrap();
     }
     match load_model_from_file(dir.path().join("model.xml")) {
         Ok(model) => (None, Some(model)),
@@ -894,10 +891,7 @@ fn an_include_of_several_lines_keeps_the_lines_after_it() {
             4,
         ),
     ] {
-        let (words, _) = outcome_in(&[
-            ("model.xml", Some(model.as_bytes())),
-            ("inc.xml", Some(inc)),
-        ]);
+        let (words, _) = outcome_in(&[("model.xml", model.as_bytes()), ("inc.xml", inc)]);
         assert_eq!(
             words.as_deref(),
             Some(format!(r#"invalid keyword "bogus" in attribute 'type' on <geom> (line {line}: worldbody > geom)"#).as_str()),
@@ -919,10 +913,8 @@ fn a_line_end_in_an_included_name_is_kept() {
         let inc = format!(
             "<mujoco><worldbody><body name=\"a{end}b\"><joint/><geom size=\".1\"/></body></worldbody></mujoco>{end}"
         );
-        let (words, model) = outcome_in(&[
-            ("model.xml", Some(model.as_bytes())),
-            ("inc.xml", Some(inc.as_bytes())),
-        ]);
+        let (words, model) =
+            outcome_in(&[("model.xml", model.as_bytes()), ("inc.xml", inc.as_bytes())]);
         assert_eq!(words, None, "{end:?}");
         assert_eq!(
             model.unwrap().body_name[1].as_deref(),
@@ -945,7 +937,7 @@ fn an_includes_file_is_read_as_tinyxml2_reads_it() {
         ("a\r\nb.xml", "a\nb.xml"),
     ] {
         let model = format!(r#"<mujoco><include file="{written}"/></mujoco>"#);
-        let (words, _) = outcome_in(&[("model.xml", Some(model.as_bytes())), (name, Some(world))]);
+        let (words, _) = outcome_in(&[("model.xml", model.as_bytes()), (name, world)]);
         assert_eq!(words, None, "{written:?}");
     }
 }
@@ -1277,19 +1269,19 @@ fn each_tree_loads_or_is_refused_as_mujoco_does() {
 #[test]
 fn an_end_tags_attribute_over_two_lines_leaves_the_next_include_read() {
     let (words, model) = outcome_in(&[
-        ("model.xml", Some(br#"<mujoco><include file="inc.xml"/></mujoco>"#)),
+        ("model.xml", br#"<mujoco><include file="inc.xml"/></mujoco>"#),
         (
             "inc.xml",
-            Some(b"<mujoco><worldbody><body name=\"b\"><geom size=\".1\"/></body x=\"1\n2\"><include file=\"inner.xml\">\n</include></worldbody></mujoco>"),
+            b"<mujoco><worldbody><body name=\"b\"><geom size=\".1\"/></body x=\"1\n2\"><include file=\"inner.xml\">\n</include></worldbody></mujoco>",
         ),
-        ("inner.xml", Some(br#"<mujoco><geom size=".2"/></mujoco>"#)),
+        ("inner.xml", br#"<mujoco><geom size=".2"/></mujoco>"#),
     ]);
     assert_eq!(words, None);
     assert_eq!(model.unwrap().ngeom, 2);
 }
 
 /// `files` written under a fresh directory, then `model` there loaded by its
-/// absolute path: the model, or its words with the directory written `{D}`.
+/// absolute path: the model, or its words.
 fn load_tree(files: &[(&str, &[u8])], model: &str) -> Result<sim_core::Model, String> {
     let dir = tempfile::tempdir().unwrap();
     for (name, bytes) in files {
@@ -1297,8 +1289,7 @@ fn load_tree(files: &[(&str, &[u8])], model: &str) -> Result<sim_core::Model, St
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, bytes).unwrap();
     }
-    load_model_from_file(dir.path().join(model))
-        .map_err(|e| e.to_string().replace(dir.path().to_str().unwrap(), "{D}"))
+    load_model_from_file(dir.path().join(model)).map_err(|e| e.to_string())
 }
 
 /// A nested include whose child is a comment or text is refused, at line 0,
@@ -1609,5 +1600,98 @@ fn a_line_end_in_an_included_value_leaves_the_next_include_read() {
             "m.xml",
         );
         assert_eq!(got.is_ok(), loads, "{child:?}: {:?}", got.err());
+    }
+}
+
+/// A line feed then a carriage return inside an included value is one line
+/// end, as tinyxml2 folds it (`StrPair::GetStr`): a body so named is the body
+/// the model's file names with one line feed (measured: MuJoCo 3.5.0 loads;
+/// review HC-1, where this crate made it two and refused it, as main did not).
+#[test]
+fn a_line_feed_then_a_return_in_an_included_value_is_one_line_end() {
+    let model = load_tree(
+        &[
+            (
+                "m.xml",
+                b"<mujoco>\n<include file=\"inc.xml\"/>\n<sensor><framepos objtype=\"body\" objname=\"a\nb\"/></sensor>\n</mujoco>",
+            ),
+            (
+                "inc.xml",
+                b"<mujoco><worldbody><body name=\"a\n\rb\"><joint/><geom size=\".1\"/></body></worldbody></mujoco>",
+            ),
+        ],
+        "m.xml",
+    )
+    .unwrap();
+    assert_eq!(model.body_name[1].as_deref(), Some("a\nb"));
+}
+
+/// The same in an included mesh's `file` and an included include's `file`,
+/// each naming a file with one line feed (measured: MuJoCo 3.5.0 loads).
+/// Unix only: Windows names no file so.
+#[cfg(unix)]
+#[test]
+fn a_line_feed_then_a_return_in_an_included_file_name_is_one_line_end() {
+    let tet = stl();
+    let world: &[u8] = br#"<mujoco><worldbody><geom size=".1"/></worldbody></mujoco>"#;
+    let mesh: &[u8] = b"<mujoco><asset><mesh name=\"x\" file=\"x\n\r.stl\"/></asset><worldbody><geom type=\"mesh\" mesh=\"x\"/></worldbody></mujoco>";
+    for files in [
+        vec![
+            (
+                "m.xml",
+                &br#"<mujoco><include file="inc.xml"/></mujoco>"#[..],
+            ),
+            ("inc.xml", mesh),
+            ("x\n.stl", &tet[..]),
+        ],
+        vec![
+            (
+                "m.xml",
+                &br#"<mujoco><include file="inc.xml"/></mujoco>"#[..],
+            ),
+            (
+                "inc.xml",
+                &b"<mujoco><include file=\"a\n\rb.xml\"/></mujoco>"[..],
+            ),
+            ("a\nb.xml", world),
+        ],
+    ] {
+        assert!(load_tree(&files, "m.xml").is_ok(), "{:?}", files[1].1);
+    }
+}
+
+/// A line end the reader moved after a name that is not ASCII (`<⏎é/>`) lies
+/// inside the file's character there: the file's byte is kept, the two texts
+/// keep one length, and the include after it is read at its place — of a
+/// space, no child (the schema refuses `é`, as MuJoCo's does); of `€x`, a
+/// child (MuJoCo refuses the include first, line 0; each measured; review
+/// HC-2).
+#[test]
+fn a_line_end_moved_after_a_name_not_ascii_leaves_the_next_include_read() {
+    let inner: &[u8] = br#"<mujoco><geom size=".2"/></mujoco>"#;
+    for (child, words) in [
+        (
+            " ",
+            "unrecognized element <é> in <worldbody> (line 1: worldbody > é)",
+        ),
+        (
+            "€x",
+            "include error: Include element cannot have children (line 0: include)",
+        ),
+    ] {
+        let inc = format!(
+            r#"<mujoco><worldbody><{}é/><include file="inner.xml">{child}</include></worldbody></mujoco>"#,
+            '\n'
+        );
+        let got = load_tree(
+            &[
+                ("m.xml", br#"<mujoco><include file="inc.xml"/></mujoco>"#),
+                ("inc.xml", inc.as_bytes()),
+                ("inner.xml", inner),
+            ],
+            "m.xml",
+        )
+        .err();
+        assert_eq!(got.as_deref(), Some(words), "{child:?}");
     }
 }

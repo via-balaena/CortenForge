@@ -1,0 +1,2 @@
+<mujoco><worldbody><body name="a
+b"><joint/><geom size=".1"/></body></worldbody></mujoco>
