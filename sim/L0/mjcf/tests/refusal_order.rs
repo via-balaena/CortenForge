@@ -64,15 +64,18 @@
 //! limit check, sensor by sensor, each sensor's in MuJoCo's order: a
 //! negative noise, a negative cutoff, the limit, a height field in a geom
 //! distance, then a cutoff on a quaternion or an axis. MuJoCo checks a
-//! sensor's noise and cutoff before its object and a user sensor's dim, and
-//! a sensor's whole compile before a later sensor's; this crate checks those
-//! as it reads each sensor, before RL-7d's, and a timestep not above zero
-//! (`D-OPTION-TIMESTEP`) before all of them, and names them: `SENSOR_COSTS`
-//! (ledger L353). RL-12b's (book L48, ledger L392): a sensor's interval,
-//! phase, delay and samples, and its joint's type, run with RL-7d's, in
-//! MuJoCo's order; twelve of `SENSOR_COSTS`' rows, whose other fault was a
-//! delay without a history buffer or a negative interval, moved to
-//! `TWO_FAULTS`.
+//! sensor's noise and cutoff before its object, interval, delay and a user
+//! sensor's dim, and a sensor's whole compile before a later sensor's; this
+//! crate checks those as it reads each sensor, before RL-7d's, and a timestep
+//! not above zero (`D-OPTION-TIMESTEP`) before all of them, and names them:
+//! `SENSOR_COSTS` (ledger L353). RL-12b's (book L48, ledger L392): the
+//! checks of a history main made as it read each element (a delay with no
+//! buffer, a negative interval) and `jointactuatorfrc`'s joint type stay
+//! there, so an earlier element's is named before a later element's, as
+//! MuJoCo names it (`TWO_FAULTS`, review round 1); the ones added (a positive
+//! phase, a phase at or below minus the period, more than 2^24 samples, the
+//! other joint sensors' types) run with RL-7d's, in MuJoCo's order, after
+//! every check above; where either order is not MuJoCo's: `HISTORY_COSTS`.
 //! RL-8a's checks of a flex (book L31, L32): a bending flex's thickness runs
 //! with RL-6a's, after the bodies' and before the height fields' sizes, as
 //! MuJoCo compiles the flexes before the height fields; a flex equality's
@@ -1656,7 +1659,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "height-field distance beside its own negative interval",
         r#"<mujoco model="p_H_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><distance geom1="hfg" geom2="s" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
         "negative interval in sensor",
-        "negative interval in sensor (sensor #0)",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
     (
         "height-field distance beside an earlier sensor's unknown object",
@@ -1722,7 +1725,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "quaternion cutoff beside its own negative interval",
         r#"<mujoco model="p_Q_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><framequat objtype="site" objname="st" cutoff="0.5" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
         "negative interval in sensor",
-        "negative interval in sensor (sensor #0)",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
     (
         "quaternion cutoff beside its own unknown object",
@@ -2913,77 +2916,154 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "muscle tausmooth cannot be negative",
         "invalid tausmooth on <muscle>: muscle tausmooth cannot be negative (actuator 'a')",
     ),
+    // An earlier element's history or joint-type fault beside a later
+    // element's fault this crate finds as it reads it: MuJoCo compiles each
+    // element whole, actuators before sensors, so the earlier one's is named,
+    // as main named it (RL-12b review round 1, RW-1 and RA-1: a commit of
+    // RL-12b moved these checks late and named the later fault).
     (
-        "negative cutoff beside its own negative interval",
-        r#"<mujoco model="p_C_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" cutoff="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
-        "negative cutoff in sensor",
-        "negative cutoff in sensor (sensor #0)",
+        "xa03 actuator 0 a delay with no buffer actuator 1 inheritrange ball",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/><position joint="ball" kp="1" inheritrange="1"/></actuator><sensor></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
     (
-        "negative noise beside its own negative interval",
-        r#"<mujoco model="p_N_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" noise="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
-        "negative noise in sensor",
-        "negative noise in sensor (sensor #0)",
+        "xa04 actuator 0 a delay with no buffer actuator 1 user data past its nuser",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_actuator="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/><motor joint="h" user="1 2"/></actuator><sensor></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
     (
-        "negative noise beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "negative noise in sensor (sensor #0)",
+        "ae33 actuator 0 a delay with no buffer actuator 1 no target",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/><general/></actuator><sensor></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
     (
-        "negative noise beside a later sensor's negative interval",
-        r#"<mujoco model="later_N_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "negative noise in sensor (sensor #0)",
+        "xa08 actuator 0 a delay with no buffer sens0 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/></actuator><sensor><jointpos joint="nope"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
     (
-        "negative cutoff beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "negative cutoff in sensor",
-        "negative cutoff in sensor (sensor #0)",
+        "xa15 actuator 0 a delay with no buffer sens0 user data past its nuser",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/></actuator><sensor><jointpos joint="h" user="1 2"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
     (
-        "negative cutoff beside a later sensor's negative interval",
-        r#"<mujoco model="later_C_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "negative cutoff in sensor",
-        "negative cutoff in sensor (sensor #0)",
+        "xa23 actuator 0 a delay with no buffer sens0 distance same geom",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/></actuator><sensor><distance geom1="g1" geom2="g1"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
     (
-        "quaternion cutoff beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_Q_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "cutoff applied to axis or quaternion datatype in sensor",
-        "cutoff applied to axis or quaternion datatype in sensor (sensor #0)",
+        "xs01 sensor 0 a delay with no buffer sensor 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" delay="0.01"/><jointpos joint="nope"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
     ),
     (
-        "quaternion cutoff beside a later sensor's negative interval",
-        r#"<mujoco model="later_Q_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "cutoff applied to axis or quaternion datatype in sensor",
-        "cutoff applied to axis or quaternion datatype in sensor (sensor #0)",
+        "xs11 sensor 0 a delay with no buffer sensor 1 user data past its nuser",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" delay="0.01"/><jointpos joint="h" user="1 2"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
     ),
     (
-        "height-field distance beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_H_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "height fields are not supported in geom distance sensors",
-        "height fields are not supported in geom distance sensors (sensor #0)",
+        "xs17 sensor 0 a delay with no buffer sensor 1 distance same geom",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" delay="0.01"/><distance geom1="g1" geom2="g1"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
     ),
     (
-        "height-field distance beside a later sensor's negative interval",
-        r#"<mujoco model="later_H_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "height fields are not supported in geom distance sensors",
-        "height fields are not supported in geom distance sensors (sensor #0)",
+        "xs25 sensor 0 a delay with no buffer sensor 1 user data past its nuser axis dim2",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" delay="0.01"/><user dim="2" datatype="axis"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
     ),
     (
-        "negative noise beside its own delay without a history buffer",
-        r#"<mujoco model="same_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1" delay="0.1"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "negative noise in sensor (sensor #0)",
+        "xs02 sensor 0 a negative interval sensor 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="-0.1"/><jointpos joint="nope"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
     (
-        "negative cutoff beside its own delay without a history buffer",
-        r#"<mujoco model="same_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1" delay="0.1"/></sensor></mujoco>"#,
-        "negative cutoff in sensor",
-        "negative cutoff in sensor (sensor #0)",
+        "xs16 sensor 0 a negative interval sensor 1 frame an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="-0.1"/><framepos objtype="body" objname="nope"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "xs21 sensor 0 jointactuatorfrc ball sensor 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointactuatorfrc joint="ball"/><jointpos joint="nope"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "joint must be slide or hinge in sensor (sensor #0)",
+    ),
+    (
+        "xs22 sensor 0 jointactuatorfrc ball sensor 1 user data past its nuser",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointactuatorfrc joint="ball"/><jointpos joint="h" user="1 2"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "joint must be slide or hinge in sensor (sensor #0)",
+    ),
+    (
+        "xs24 sensor 0 jointactuatorfrc ball sensor 1 frame an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointactuatorfrc joint="ball"/><framepos objtype="body" objname="nope"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "joint must be slide or hinge in sensor (sensor #0)",
+    ),
+    (
+        "r01 s interval then s unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" interval="-1"/><jointvel joint="nope"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "r02 s delay then s unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" delay="0.1"/><jointvel joint="nope"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "r04 s delay then s user data past its nuser long",
+        r#"<mujoco model="r"><size nuser_sensor="1"/><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" delay="0.1"/><jointvel joint="j" user="1 2"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "r05 s interval then user data past its nuser dim",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" interval="-1"/><user dim="-1"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "r07 a delay then s unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="j" delay="0.1"/></actuator><sensor><jointvel joint="nope"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "r09 a delay then s user data past its nuser long",
+        r#"<mujoco model="r"><size nuser_sensor="1"/><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="j" delay="0.1"/></actuator><sensor><jointvel joint="j" user="1 2"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "r13 s actfrc ball then s unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointactuatorfrc joint="bj"/><jointvel joint="nope"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "joint must be slide or hinge in sensor (sensor #0)",
+    ),
+    (
+        "r15 a delay then a user data past its nuser long",
+        r#"<mujoco model="r"><size nuser_actuator="1"/><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="j" delay="0.1"/><motor joint="dj" user="1 2"/></actuator></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "r18 s interval then s unknown body",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" interval="-1"/><framepos objtype="body" objname="nope"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
 ];
 
@@ -3061,12 +3141,6 @@ const THREE_FAULTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><site name="s2" pos="0.2 0 0"/></body><geom name="bx" type="box" size="0.1 0.1 0.1"/></worldbody><tendon><spatial><site site="s"/><geom geom="bx"/><site site="s2"/></spatial></tendon><sensor><jointpos/></sensor></mujoco>"#,
         "required attribute missing: 'joint'",
         "required attribute missing: 'objname' on <sensor> (sensor #0)",
-    ),
-    (
-        "a flex's unknown body, a height field with no data and an actuator's delay with no history",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="1" body="b nope" vertex="0 0 0 0 0 0" element="0 1"/></deformable><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
-        "unknown body 'nope' in flex",
-        "unknown body 'nope' (flex 'fl')",
     ),
 ];
 
@@ -3430,6 +3504,12 @@ fn a_sensors_reader_fault_beside_a_worldbody_fault_is_named_as_ledgered() {
 /// 2026-11-05.
 const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
     (
+        "negative cutoff beside its own negative interval",
+        r#"<mujoco model="p_C_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" cutoff="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
+        "negative cutoff in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
         "negative cutoff beside a later sensor's unknown object",
         r#"<mujoco model="p_C_obj_after"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" cutoff="-0.1"/><jointvel joint="nope"/></sensor><keyframe></keyframe></mujoco>"#,
         "negative cutoff in sensor",
@@ -3458,6 +3538,12 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="p_H_suser_after"><size nuser_sensor="1"/><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" user="1 2"/></sensor><keyframe></keyframe></mujoco>"#,
         "height fields are not supported in geom distance sensors",
         "invalid user on <sensor>: user data exceeds nuser_sensor=1",
+    ),
+    (
+        "negative noise beside its own negative interval",
+        r#"<mujoco model="p_N_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" noise="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
+        "negative noise in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
     (
         "negative noise beside a later sensor's unknown object",
@@ -3490,10 +3576,28 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
         "invalid user on <sensor>: user data exceeds nuser_sensor=1",
     ),
     (
+        "negative noise beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #1)",
+    ),
+    (
         "negative noise beside a later user sensor's negative dim",
         r#"<mujoco model="later_N_dimneg"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><user dim="-1"/></sensor></mujoco>"#,
         "negative noise in sensor",
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
+    ),
+    (
+        "negative noise beside a later sensor's negative interval",
+        r#"<mujoco model="later_N_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
+    ),
+    (
+        "negative cutoff beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #1)",
     ),
     (
         "negative cutoff beside a later user sensor's negative dim",
@@ -3502,16 +3606,58 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
     ),
     (
+        "negative cutoff beside a later sensor's negative interval",
+        r#"<mujoco model="later_C_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
+    ),
+    (
+        "quaternion cutoff beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_Q_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "cutoff applied to axis or quaternion datatype in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #1)",
+    ),
+    (
         "quaternion cutoff beside a later user sensor's negative dim",
         r#"<mujoco model="later_Q_dimneg"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><user dim="-1"/></sensor></mujoco>"#,
         "cutoff applied to axis or quaternion datatype in sensor",
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
     ),
     (
+        "quaternion cutoff beside a later sensor's negative interval",
+        r#"<mujoco model="later_Q_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "cutoff applied to axis or quaternion datatype in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
+    ),
+    (
+        "height-field distance beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_H_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "height fields are not supported in geom distance sensors",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #1)",
+    ),
+    (
         "height-field distance beside a later user sensor's negative dim",
         r#"<mujoco model="later_H_dimneg"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><user dim="-1"/></sensor></mujoco>"#,
         "height fields are not supported in geom distance sensors",
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
+    ),
+    (
+        "height-field distance beside a later sensor's negative interval",
+        r#"<mujoco model="later_H_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "height fields are not supported in geom distance sensors",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
+    ),
+    (
+        "negative noise beside its own delay without a history buffer",
+        r#"<mujoco model="same_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1" delay="0.1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "negative cutoff beside its own delay without a history buffer",
+        r#"<mujoco model="same_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1" delay="0.1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
     ),
     (
         "negative noise beside its own negative user dim",
@@ -3549,6 +3695,263 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
 fn a_sensors_fault_beside_another_is_named_as_ledgered() {
     let mut moved = Vec::new();
     for &(what, xml, _mujoco, ours) in SENSOR_COSTS {
+        match load_model(xml) {
+            Err(e) if e.to_string() == ours => {}
+            Err(e) => moved.push(format!("{what}: {e}")),
+            Ok(_) => moved.push(format!("{what}: loads")),
+        }
+    }
+    assert!(moved.is_empty(), "{}", moved.join("\n"));
+}
+
+/// Two faults, one an actuator's or a sensor's history (a delay with no
+/// buffer, a negative interval, a positive phase, a phase at or below minus
+/// the period, more than 2^24 samples) or a joint sensor's joint type, where
+/// this crate names another than MuJoCo 3.5.0 (ledger L353): a check main made
+/// as it read the element (a delay with no buffer, a negative interval,
+/// `jointactuatorfrc`'s joint type) is named before that element's other
+/// compile faults and an earlier one's; one added since (the phase, the
+/// samples, the other joint types) after a later element's fault this crate
+/// finds as it reads it; a sensor's history after its own unknown object.
+/// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`, measured
+/// 2026-12-05 (RL-12b's start set and its review round 1, RA's and RW's
+/// documents), each as main names it or, for a check main did not make, the
+/// other fault.
+const HISTORY_COSTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "a14 ctrlrange and delay no buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" ctrllimited="true" ctrlrange="1 0" delay="0.01"/></actuator></mujoco>"#,
+        "invalid control range for actuator",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "s14 noise and delay no buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" noise="-1" delay="0.01"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "ae20 muscle range and delay no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><muscle joint="h" range="1.2 0.5" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "range[0]<range[1] required in muscle",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "ae23 actrange no dyn and delay no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><general joint="h" actlimited="true" actrange="0 1" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "actrange specified but dyntype is 'none' in actuator",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "ae25 user data past its nuser and delay no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_actuator="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" user="1 2" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "user has more values than nuser_actuator in actuator '' (id = 0)",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "ws01 noise and a negative interval",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" noise="-1" interval="-0.1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "ws02 cutoff and a negative interval",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" cutoff="-1" interval="-0.1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "ws03 a positive phase and a delay with no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="0.1 0.5" delay="0.1"/></sensor></mujoco>"#,
+        "positive phase in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "ws04 a phase at or below minus the period and a delay with no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="0.1 -0.3" delay="0.1"/></sensor></mujoco>"#,
+        "phase must be greater than -period in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "ws07 user data past its nuser and a delay with no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" user="1 2" delay="0.1"/></sensor></mujoco>"#,
+        "user has more values than nuser_sensor in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "ws08 a delay with no buffer and its own unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="nope" delay="0.1"/></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "unknown joint 'nope' (sensor #0)",
+    ),
+    (
+        "ws09 a negative interval and its own unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="nope" interval="-1"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "unknown joint 'nope' (sensor #0)",
+    ),
+    (
+        "ws13 frame an unknown object and a positive phase",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><framepos objtype="body" objname="nope" interval="0.1 0.5"/></sensor></mujoco>"#,
+        "positive phase in sensor",
+        "unknown body 'nope' (sensor #0)",
+    ),
+    (
+        "ws14 jointactuatorfrc free and 2^24 + 1 samples",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointactuatorfrc joint="free" nsample="16777217"/></sensor></mujoco>"#,
+        "at most 2^24 samples in sensor history buffer, got 16777217",
+        "joint must be slide or hinge in sensor (sensor #0)",
+    ),
+    (
+        "xa01 actuator 0 a delay with no buffer actuator 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/><motor joint="nope"/></actuator><sensor></sensor></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "unknown joint 'nope' (actuator #1)",
+    ),
+    (
+        "xa02 actuator 0 2^24 + 1 samples actuator 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" nsample="16777217"/><motor joint="nope"/></actuator><sensor></sensor></mujoco>"#,
+        "at most 2^24 samples in history buffer, got 16777217",
+        "unknown joint 'nope' (actuator #1)",
+    ),
+    (
+        "xa07 actuator 0 ctrlrange actuator 1 a delay with no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" ctrllimited="true" ctrlrange="1 -1"/><motor joint="h" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "invalid control range for actuator",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #1)",
+    ),
+    (
+        "xa10 actuator 0 a delay with no buffer eq joint an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><equality><joint joint1="nope"/></equality><actuator><motor joint="h" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "unknown element 'nope' in equality constraint",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "xa11 actuator 0 a delay with no buffer eq connect an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><equality><connect body1="nope" anchor="0 0 0"/></equality><actuator><motor joint="h" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "unknown element 'nope' in equality constraint",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "xa16 actuator 0 a delay with no buffer joint range",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide" limited="true" range="1 -1"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" delay="0.01"/></actuator><sensor></sensor></mujoco>"#,
+        "range[0] should be smaller than range[1] in joint",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "xa19 sens0 a delay with no buffer actuator 0 ctrlrange",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" ctrllimited="true" ctrlrange="1 -1"/></actuator><sensor><jointpos joint="h" delay="0.01"/></sensor></mujoco>"#,
+        "invalid control range for actuator",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
+    ),
+    (
+        "xa24 actuator 0 2^24 + 1 samples actuator 1 inheritrange ball",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" nsample="16777217"/><position joint="ball" kp="1" inheritrange="1"/></actuator><sensor></sensor></mujoco>"#,
+        "at most 2^24 samples in history buffer, got 16777217",
+        "invalid inheritrange on <position>: inheritrange can only be used with hinge and slide joints (actuator #1)",
+    ),
+    (
+        "xa26 actuator 0 2^24 + 1 samples sensor 0 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="h" nsample="16777217"/></actuator><sensor><jointpos joint="nope"/></sensor></mujoco>"#,
+        "at most 2^24 samples in history buffer, got 16777217",
+        "unknown joint 'nope' (sensor #0)",
+    ),
+    (
+        "xs03 sensor 0 a positive phase sensor 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="0.1 0.5"/><jointpos joint="nope"/></sensor></mujoco>"#,
+        "positive phase in sensor",
+        "unknown joint 'nope' (sensor #1)",
+    ),
+    (
+        "xs06 sensor 0 jointpos ball sensor 1 a delay with no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="ball"/><jointpos joint="h" delay="0.01"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #1)",
+    ),
+    (
+        "xs09 sensor 0 noise sensor 1 a negative interval",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" noise="-1"/><jointpos joint="h" interval="-0.1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
+    ),
+    (
+        "xs10 sensor 0 user data past its nuser sensor 1 a delay with no buffer",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" user="1 2"/><jointpos joint="h" delay="0.01"/></sensor></mujoco>"#,
+        "user has more values than nuser_sensor in sensor",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #1)",
+    ),
+    (
+        "xs19 sensor 0 2^24 + 1 samples sensor 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="16777217"/><jointpos joint="nope"/></sensor></mujoco>"#,
+        "at most 2^24 samples in sensor history buffer, got 16777217",
+        "unknown joint 'nope' (sensor #1)",
+    ),
+    (
+        "xs26 sensor 0 a positive phase sensor 1 user data past its nuser axis dim2",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="0.1 0.5"/><user dim="2" datatype="axis"/></sensor></mujoco>"#,
+        "positive phase in sensor",
+        "invalid dim on <user>: datatype AXIS requires dim=3 in sensor (sensor #1)",
+    ),
+    (
+        "xs27 sensor 0 jointpos ball sensor 1 an unknown object",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="ball"/><jointpos joint="nope"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "unknown joint 'nope' (sensor #1)",
+    ),
+    (
+        "xs28 sensor 0 2^24 + 1 samples sensor 1 user data past its nuser",
+        r#"<mujoco model="ra"><option timestep="0.002"/><size nuser_sensor="1"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="16777217"/><jointpos joint="h" user="1 2"/></sensor></mujoco>"#,
+        "at most 2^24 samples in sensor history buffer, got 16777217",
+        "invalid user on <sensor>: user data exceeds nuser_sensor=1",
+    ),
+    (
+        "r03 s phase then s unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" nsample="2" interval="0.03 0.01"/><jointvel joint="nope"/></sensor></mujoco>"#,
+        "positive phase in sensor",
+        "unknown joint 'nope' (sensor #1)",
+    ),
+    (
+        "r06 a delay then a unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="j" delay="0.1"/><motor joint="nope"/></actuator></mujoco>"#,
+        "setting delay > 0 without a history buffer",
+        "unknown joint 'nope' (actuator #1)",
+    ),
+    (
+        "r08 a 2^24 + 1 samples then a unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator><motor joint="j" nsample="16777217"/><motor joint="nope"/></actuator></mujoco>"#,
+        "at most 2^24 samples in history buffer, got 16777217",
+        "unknown joint 'nope' (actuator #1)",
+    ),
+    (
+        "r10 s own unknown and interval",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="nope" interval="-1"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "unknown joint 'nope' (sensor #0)",
+    ),
+    (
+        "r12 a delay then eq unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><equality><joint joint1="nope"/></equality><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
+        "unknown element 'nope' in equality constraint",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+    (
+        "r14 s jointpos ball then s unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="bj"/><jointvel joint="nope"/></sensor></mujoco>"#,
+        "joint must be slide or hinge in sensor",
+        "unknown joint 'nope' (sensor #1)",
+    ),
+    (
+        "r19 a delay then exclude unknown",
+        r#"<mujoco model="r"><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/><body name="c" pos="0 0 0.3"><joint name="bj" type="ball"/><geom name="s2" type="sphere" size="0.05" mass="0.5"/></body></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><contact><exclude body1="b" body2="nope"/></contact><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
+        "body 'nope' not found in bodypair 0",
+        "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
+    ),
+];
+
+#[test]
+fn a_history_or_joint_type_fault_beside_another_is_named_as_ledgered() {
+    let mut moved = Vec::new();
+    for &(what, xml, _mujoco, ours) in HISTORY_COSTS {
         match load_model(xml) {
             Err(e) if e.to_string() == ours => {}
             Err(e) => moved.push(format!("{what}: {e}")),
@@ -4347,9 +4750,7 @@ fn a_fault_beside_an_equalitys_refusal_is_named_as_ledgered() {
 /// and MuJoCo after the height fields; a flex's, which MuJoCo
 /// compiles before the height fields and this crate builds after the
 /// elements MuJoCo compiles after them, so of three faults it names the
-/// height field's beside an exclude's body, and beside a flex's pins under
-/// bending its own limitation of the flex's vertex body. `(what, document,
-/// MuJoCo's reason, this crate's error)`,
+/// height field's. `(what, document, MuJoCo's reason, this crate's error)`,
 /// measured 2026-11-27 (RL-11b's review round 1, RA's documents; the
 /// flexes' its fix-diff pass, FA's).
 const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
@@ -4414,6 +4815,12 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "unknown site 'nope' (tendon #0)",
     ),
     (
+        "a flex's unknown body, a height field with no data and an actuator's delay with no history",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="1" body="b nope" vertex="0 0 0 0 0 0" element="0 1"/></deformable><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
+        "unknown body 'nope' in flex",
+        "hfield not specified (hfield 'h')",
+    ),
+    (
         "a flex's element past its vertices, a height field with no data and an exclude's unknown body",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="1" body="b b2" vertex="0 0 0 0 0 0" element="0 5"/></deformable><contact><exclude body1="b" body2="nope"/></contact></mujoco>"#,
         "elem vertex id out of range",
@@ -4423,7 +4830,7 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "a flex's pins under bending, a height field with no data and a sensor's delay with no history",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="2" body="b b2 b3" vertex="0 0 0 0 0 0 0 0 0" element="0 1 2"><elasticity young="1" thickness="-1" elastic2d="bend"/></flex></deformable><sensor><jointpos joint="j" delay="0.1"/></sensor></mujoco>"#,
         "pins are not supported for bending",
-        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): vertex body 'b' has joints other than three slides along x, y and z (flex 'fl')",
+        "hfield not specified (hfield 'h')",
     ),
 ];
 

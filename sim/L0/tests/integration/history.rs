@@ -52,7 +52,10 @@ fn case<'a>(golden: &'a Value, name: &str) -> &'a Value {
 /// `xml`'s model as MuJoCo 3.5.0 compiles it: each actuator's written delay
 /// built as 0 and set after, since this crate refuses a negative delay and one
 /// longer than its buffer, which MuJoCo takes and these cases measured
-/// (registry D-HISTORY-NEGATIVE-DELAY, D-HISTORY-DELAY-PAST-BUFFER).
+/// (registry D-HISTORY-NEGATIVE-DELAY, D-HISTORY-DELAY-PAST-BUFFER). Built by
+/// `parse_mjcf_str` and `model_from_mjcf`, not `load_model`; a delay a
+/// `<default>` gives would be built as 0 and not set after (none of the
+/// goldens holds a `<default>`; review RW-10).
 fn load_as_mujoco(xml: &str) -> Model {
     let mut mjcf = parse_mjcf_str(xml).expect("parse");
     let written: Vec<Option<f64>> = mjcf

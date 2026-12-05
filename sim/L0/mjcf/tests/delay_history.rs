@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use sim_core::InterpolationType;
 use sim_mjcf::load_model;
 
 /// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`: MuJoCo
@@ -25,12 +26,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="16777217"/></actuator></mujoco>"#,
         "at most 2^24 samples in history buffer, got 16777217",
         "invalid nsample on <actuator>: at most 2^24 samples in history buffer, got 16777217 (actuator #0)",
-    ),
-    (
-        "ctrlrange and delay no buffer",
-        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" ctrllimited="true" ctrlrange="1 0" delay="0.01"/></actuator></mujoco>"#,
-        "invalid control range for actuator",
-        "invalid ctrlrange on <actuator>: invalid control range for actuator (actuator #0)",
     ),
     (
         "ctrlrange and cap",
@@ -78,7 +73,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "negative interval",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" interval="-0.03"/></sensor></mujoco>"#,
         "negative interval in sensor",
-        "negative interval in sensor (sensor #0)",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
     (
         "cap over",
@@ -90,13 +85,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "delay no buffer",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" delay="0.01"/></sensor></mujoco>"#,
         "setting delay > 0 without a history buffer",
-        "setting delay > 0 without a history buffer (sensor #0)",
-    ),
-    (
-        "noise and delay no buffer",
-        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" noise="-1" delay="0.01"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "negative noise in sensor (sensor #0)",
+        "invalid delay on <sensor>: setting delay > 0 without a history buffer (sensor #0)",
     ),
     (
         "noise and positive phase",
@@ -212,6 +201,30 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "setting delay > 0 without a history buffer",
         "invalid delay on <actuator>: setting delay > 0 without a history buffer (actuator #0)",
     ),
+    (
+        "a negative period and a positive phase",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="-0.1 0.5"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "a positive phase with a period of 0",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="0 0.5"/></sensor></mujoco>"#,
+        "positive phase in sensor",
+        "positive phase in sensor (sensor #0)",
+    ),
+    (
+        "a period of -1e-300",
+        r#"<mujoco model="ra"><option timestep="0.002"/><worldbody><body name="b1"><joint name="h" type="hinge" range="-1 1" limited="true"/><geom name="g1" type="capsule" size="0.05 0.1" mass="1"/><site name="site0"/><camera name="cam0"/><body name="b2" pos="0 0 0.3"><joint name="s" type="slide"/><geom type="sphere" size="0.05" mass="1"/><body name="b3" pos="0 0 0.3"><joint name="ball" type="ball"/><geom type="sphere" size="0.05" mass="1"/></body></body></body><body name="fb" pos="1 0 0"><freejoint name="free"/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" interval="-1e-300"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
+    (
+        "negative interval and delay no buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="-0.03" delay="0.01"/></sensor></mujoco>"#,
+        "negative interval in sensor",
+        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+    ),
 ];
 
 #[test]
@@ -288,6 +301,16 @@ const STRICTER: &[(&str, &str, &str)] = &[
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" delay="0.03"/></sensor></mujoco>"#,
         "invalid delay on <sensor>: delay 0.03 is longer than the history buffer, 2 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
+    (
+        "delay just past tol",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.02000000000005"/></actuator></mujoco>"#,
+        "invalid delay on <actuator>: delay 0.02000000000005 is longer than the history buffer, 2 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+    ),
+    (
+        "negative delay and interval no buffer",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="0.03" delay="-0.01"/></sensor></mujoco>"#,
+        "invalid delay on <sensor>: a negative delay (registry D-HISTORY-NEGATIVE-DELAY) (sensor #0)",
+    ),
 ];
 
 #[test]
@@ -304,9 +327,11 @@ fn a_history_mujoco_takes_otherwise_is_refused() {
 }
 
 /// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`: a history
-/// this crate refuses and MuJoCo takes, beside a keyframe MuJoCo refuses
-/// (after the sensors): the keyframe's fault is named, as MuJoCo names it
-/// (measured 2026-12-05, outside RL-12b's pre-registered start set).
+/// this crate refuses and MuJoCo takes, beside a fault MuJoCo meets after the
+/// sensors (a keyframe, a length range, the init sleep): MuJoCo's is named, as
+/// MuJoCo names it (measured 2026-12-05: the keyframes outside RL-12b's
+/// pre-registered start set; the length ranges and init sleeps its review
+/// round 1's, RW-2 and RB-2).
 const ORDER: &[(&str, &str, &str, &str)] = &[
     (
         "act neg delay keyframe size",
@@ -319,6 +344,72 @@ const ORDER: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" interval="0.03"/></sensor><keyframe><key qpos="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/></keyframe></mujoco>"#,
         "keyframe '': invalid qpos size, expected 13, got 20",
         "invalid qpos on <key>: length 20 does not match 13 (key #0)",
+    ),
+    (
+        "a sensor's negative delay beside a length range MuJoCo refuses",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><site name="s0" pos="0 0 1"/><body name="arm" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0" limited="true" range="-30 60"/><geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/><site name="s1" pos="0 0 0"/></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial></tendon><actuator><muscle tendon="t"/></actuator><sensor><jointpos joint="h" delay="-0.01"/></sensor></mujoco>"#,
+        "Invalid lengthrange (0, 0) in actuator 0",
+        "Invalid lengthrange (0, 0) in actuator 0",
+    ),
+    (
+        "an actuator's negative delay beside a length range MuJoCo refuses",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><site name="s0" pos="0 0 1"/><body name="arm" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0" limited="true" range="-30 60"/><geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/><site name="s1" pos="0 0 0"/></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial></tendon><actuator><muscle tendon="t" nsample="2" delay="-0.01"/></actuator></mujoco>"#,
+        "Invalid lengthrange (0, 0) in actuator 0",
+        "Invalid lengthrange (0, 0) in actuator 0",
+    ),
+    (
+        "an actuator's delay past its buffer beside a length range MuJoCo refuses",
+        r#"<mujoco model="m"><option timestep="0.002"/><worldbody><site name="s0" pos="0 0 1"/><body name="arm" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0" limited="true" range="-30 60"/><geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/><site name="s1" pos="0 0 0"/></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial></tendon><actuator><muscle tendon="t" nsample="2" delay="0.1"/></actuator></mujoco>"#,
+        "Invalid lengthrange (0, 0) in actuator 0",
+        "Invalid lengthrange (0, 0) in actuator 0",
+    ),
+    (
+        "a negative delay beside a length range that does not converge",
+        r#"<mujoco model="m"><compiler><lengthrange maxforce="1e-6"/></compiler><option timestep="0.002"><flag sleep="enable"/></option><worldbody><body name="arm" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0" limited="true" range="-30 60"/><geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/></body></worldbody><actuator><muscle joint="h" delay="-0.01"/></actuator></mujoco>"#,
+        "Lengthrange computation did not converge in actuator 0:",
+        "Lengthrange computation did not converge in actuator 0:
+  eval (-0.000279302, -0.000217279)
+  range (-0.000279302, 0.000279302)",
+    ),
+    (
+        "a delay past its buffer beside a length range that does not converge",
+        r#"<mujoco model="m"><compiler><lengthrange maxforce="1e-6"/></compiler><option timestep="0.002"><flag sleep="enable"/></option><worldbody><body name="arm" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0" limited="true" range="-30 60"/><geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/></body></worldbody><actuator><muscle joint="h" nsample="2" delay="0.05"/></actuator></mujoco>"#,
+        "Lengthrange computation did not converge in actuator 0:",
+        "Lengthrange computation did not converge in actuator 0:
+  eval (-0.000279302, -0.000217279)
+  range (-0.000279302, 0.000279302)",
+    ),
+    (
+        "an interval with no buffer beside a length range that does not converge",
+        r#"<mujoco model="m"><compiler><lengthrange maxforce="1e-6"/></compiler><option timestep="0.002"><flag sleep="enable"/></option><worldbody><body name="arm" pos="0 0 1"><joint name="h" type="hinge" axis="0 1 0" limited="true" range="-30 60"/><geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/></body></worldbody><actuator><muscle joint="h"/></actuator><sensor><jointpos joint="h" interval="0.01"/></sensor></mujoco>"#,
+        "Lengthrange computation did not converge in actuator 0:",
+        "Lengthrange computation did not converge in actuator 0:
+  eval (-0.000279302, -0.000217279)
+  range (-0.000279302, 0.000279302)",
+    ),
+    (
+        "a negative delay beside an init sleep MuJoCo refuses",
+        r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option><worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><joint name="jc" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="sc"/></body></worldbody><sensor><jointpos joint="jc" delay="-0.01"/></sensor></mujoco>"#,
+        "engine error: _resetData: 1 trees were marked as sleep='init' but only 0 could be slept.",
+        "1 trees were marked as sleep='init' but only 0 could be slept. Body 'b' (id=2) is the root of the first tree that could not be slept.",
+    ),
+    (
+        "a delay past its buffer beside an init sleep MuJoCo refuses",
+        r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option><worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><joint name="jc" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="sc"/></body></worldbody><sensor><jointpos joint="jc" nsample="2" delay="0.01"/></sensor></mujoco>"#,
+        "engine error: _resetData: 1 trees were marked as sleep='init' but only 0 could be slept.",
+        "1 trees were marked as sleep='init' but only 0 could be slept. Body 'b' (id=2) is the root of the first tree that could not be slept.",
+    ),
+    (
+        "an interval with no buffer beside an init sleep MuJoCo refuses",
+        r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option><worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><joint name="jc" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="sc"/></body></worldbody><sensor><jointpos joint="jc" interval="0.01"/></sensor></mujoco>"#,
+        "engine error: _resetData: 1 trees were marked as sleep='init' but only 0 could be slept.",
+        "1 trees were marked as sleep='init' but only 0 could be slept. Body 'b' (id=2) is the root of the first tree that could not be slept.",
+    ),
+    (
+        "a phase with no period beside an init sleep MuJoCo refuses",
+        r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option><worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><joint name="jc" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="sc"/></body></worldbody><sensor><jointpos joint="jc" interval="0 -0.01"/></sensor></mujoco>"#,
+        "engine error: _resetData: 1 trees were marked as sleep='init' but only 0 could be slept.",
+        "1 trees were marked as sleep='init' but only 0 could be slept. Body 'b' (id=2) is the root of the first tree that could not be slept.",
     ),
 ];
 
@@ -335,118 +426,183 @@ fn a_history_this_crate_refuses_waits_for_mujocos_faults() {
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
 
-/// `(what, document, each actuator's nsample, each sensor's nsample, each
-/// sensor's interval as (period, phase), nhistory)`: MuJoCo loads each, with
-/// these values (its `actuator_history`, `sensor_history`, `sensor_interval`,
-/// `nhistory`).
-#[allow(clippy::type_complexity)]
-const LOADS: &[(&str, &str, &[i32], &[i32], &[(f64, f64)], usize)] = &[
+/// The history MuJoCo 3.5.0 compiles for a document: each actuator's and
+/// each sensor's `(nsample, interp, delay, historyadr)` (its `*_history`,
+/// `*_delay` and `*_historyadr`), each sensor's interval as `(period, phase)`,
+/// and `nhistory`.
+struct Compiled {
+    actuators: &'static [(i32, i32, f64, i32)],
+    sensors: &'static [(i32, i32, f64, i32)],
+    intervals: &'static [(f64, f64)],
+    nhistory: usize,
+}
+
+/// `(what, document, what MuJoCo compiles)`: MuJoCo loads each.
+const LOADS: &[(&str, &str, Compiled)] = &[
     (
         "cap at",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="16777216"/></actuator></mujoco>"#,
-        &[16_777_216],
-        &[],
-        &[],
-        33_554_434,
+        Compiled {
+            actuators: &[(16_777_216, 0, 0.0, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 33_554_434,
+        },
     ),
     (
         "delay at buffer",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.02"/></actuator></mujoco>"#,
-        &[2],
-        &[],
-        &[],
-        6,
+        Compiled {
+            actuators: &[(2, 0, 0.02, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 6,
+        },
     ),
     (
         "delay within tol",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.020000000000001"/></actuator></mujoco>"#,
-        &[2],
-        &[],
-        &[],
-        6,
+        Compiled {
+            actuators: &[(2, 0, 0.020_000_000_000_001, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 6,
+        },
     ),
     (
         "delay at buffer",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" delay="0.02"/></sensor></mujoco>"#,
-        &[],
-        &[2],
-        &[(0.0, 0.0)],
-        6,
+        Compiled {
+            actuators: &[],
+            sensors: &[(2, 0, 0.02, 0)],
+            intervals: &[(0.0, 0.0)],
+            nhistory: 6,
+        },
     ),
     (
         "nsample neg",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="-1"/></actuator></mujoco>"#,
-        &[-1],
-        &[],
-        &[],
-        0,
+        Compiled {
+            actuators: &[(-1, 0, 0.0, -1)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 0,
+        },
     ),
     (
         "interp no buffer",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" interp="linear"/></actuator></mujoco>"#,
-        &[0],
-        &[],
-        &[],
-        0,
+        Compiled {
+            actuators: &[(0, 1, 0.0, -1)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 0,
+        },
+    ),
+    (
+        "delay just within tol",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" delay="0.02000000000001"/></actuator></mujoco>"#,
+        Compiled {
+            actuators: &[(2, 0, 0.020_000_000_000_01, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 6,
+        },
     ),
     (
         "filter delay",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><general joint="h" dyntype="filter" dynprm="0.1" nsample="3" delay="0.02"/></actuator></mujoco>"#,
-        &[3],
-        &[],
-        &[],
-        8,
+        Compiled {
+            actuators: &[(3, 0, 0.02, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 8,
+        },
     ),
     (
         "interval phase",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" interval="0.03 -0.01"/></sensor></mujoco>"#,
-        &[],
-        &[2],
-        &[(0.03, -0.01)],
-        6,
+        Compiled {
+            actuators: &[],
+            sensors: &[(2, 0, 0.0, 0)],
+            intervals: &[(0.03, -0.01)],
+            nhistory: 6,
+        },
     ),
     (
         "cap at",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="16777216"/></sensor></mujoco>"#,
-        &[],
-        &[16_777_216],
-        &[(0.0, 0.0)],
-        33_554_434,
+        Compiled {
+            actuators: &[],
+            sensors: &[(16_777_216, 0, 0.0, 0)],
+            intervals: &[(0.0, 0.0)],
+            nhistory: 33_554_434,
+        },
     ),
     (
         "delay over buffer interval",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><jointpos joint="h" nsample="2" delay="0.03" interval="0.05"/></sensor></mujoco>"#,
-        &[],
-        &[2],
-        &[(0.05, 0.0)],
-        6,
+        Compiled {
+            actuators: &[],
+            sensors: &[(2, 0, 0.03, 0)],
+            intervals: &[(0.05, 0.0)],
+            nhistory: 6,
+        },
     ),
     (
         "framepos interval phase",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><framepos objtype="body" objname="b" nsample="3" interval="0.02 -0.01"/></sensor></mujoco>"#,
-        &[],
-        &[3],
-        &[(0.02, -0.01)],
-        14,
+        Compiled {
+            actuators: &[],
+            sensors: &[(3, 0, 0.0, 0)],
+            intervals: &[(0.02, -0.01)],
+            nhistory: 14,
+        },
     ),
     (
         "ballangvel ball ok",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><sensor><ballangvel joint="ba" nsample="2" delay="0.01"/></sensor></mujoco>"#,
-        &[],
-        &[2],
-        &[(0.0, 0.0)],
-        10,
+        Compiled {
+            actuators: &[],
+            sensors: &[(2, 0, 0.01, 0)],
+            intervals: &[(0.0, 0.0)],
+            nhistory: 10,
+        },
     ),
 ];
 
+/// `(nsample, interp, delay, historyadr)` of each element of one kind.
+fn history(
+    nsample: &[i32],
+    interp: &[InterpolationType],
+    delay: &[f64],
+    historyadr: &[i32],
+) -> Vec<(i32, i32, f64, i32)> {
+    (0..nsample.len())
+        .map(|i| (nsample[i], interp[i] as i32, delay[i], historyadr[i]))
+        .collect()
+}
+
 #[test]
-#[allow(clippy::float_cmp)] // the interval as written, read exactly
+#[allow(clippy::float_cmp)] // the values as written and compiled, read exactly
 fn a_history_mujoco_loads_is_compiled_as_mujoco_compiles_it() {
-    for &(what, xml, actuators, sensors, intervals, nhistory) in LOADS {
+    for (what, xml, compiled) in LOADS {
         let model = load_model(xml).unwrap_or_else(|e| panic!("{what}: {e}"));
-        assert_eq!(model.actuator_nsample, actuators, "{what}");
-        assert_eq!(model.sensor_nsample, sensors, "{what}");
-        assert_eq!(model.sensor_interval, intervals, "{what}");
-        assert_eq!(model.nhistory, nhistory, "{what}");
+        let actuators = history(
+            &model.actuator_nsample,
+            &model.actuator_interp,
+            &model.actuator_delay,
+            &model.actuator_historyadr,
+        );
+        let sensors = history(
+            &model.sensor_nsample,
+            &model.sensor_interp,
+            &model.sensor_delay,
+            &model.sensor_historyadr,
+        );
+        assert_eq!(actuators, compiled.actuators, "{what}");
+        assert_eq!(sensors, compiled.sensors, "{what}");
+        assert_eq!(model.sensor_interval, compiled.intervals, "{what}");
+        assert_eq!(model.nhistory, compiled.nhistory, "{what}");
     }
 }

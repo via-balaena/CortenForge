@@ -64,6 +64,8 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 
 /// Current MJB format version.
 ///
+/// 52 since Rigid-loading PR RL-12b: `MjcfSensor`'s `interval` a period and a
+/// phase (review RB-1).
 /// 51 since Rigid-loading PR RL-12a3d's fifteenth commit: `MjcfChildClass`
 /// took `item`, `CompositeJoint` `joint_type`.
 /// 50 since Rigid-loading PR RL-12a3d's tenth commit: `MjcfBody` took
@@ -163,7 +165,7 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 /// one below mjMINVAL is refused (Rigid-loading PR RL-3b): a version-6 file
 /// holds 0.0 there for a flexcomp that did not write it. 6 since `MjcfFlex`
 /// took `vertex_bodies` (Rigid-loading L10).
-pub const MJB_VERSION: u32 = 51;
+pub const MJB_VERSION: u32 = 52;
 
 /// Header size in bytes (magic + version + flags).
 pub const MJB_HEADER_SIZE: usize = 12;

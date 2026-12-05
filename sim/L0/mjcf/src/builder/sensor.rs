@@ -23,12 +23,14 @@ impl ModelBuilder {
     /// MuJoCo 3.5.0's checks of a sensor this crate did not make before
     /// Rigid-loading PRs RL-6b, RL-7d and RL-12b, sensor by sensor, each
     /// sensor's in `mjCSensor::Compile`'s order (`user_objects.cc:7286-7632`):
-    /// a negative noise ('negative noise in sensor'), a negative cutoff; its
-    /// history (`:7305-7328`): a negative interval, a positive phase, a phase
-    /// not greater than minus a positive period, a delay with no buffer, more
-    /// than 2^24 samples; then its object: a joint position, velocity or
-    /// actuator force on a joint neither slide nor hinge, a ball quaternion
-    /// or angular velocity on a joint not ball (`:7392-7439`), a joint or
+    /// a negative noise ('negative noise in sensor'), a negative cutoff; of
+    /// its history (`:7310-7328`), a positive phase, a phase not greater than
+    /// minus a positive period, more than 2^24 samples (a negative interval
+    /// and a delay with no buffer are checked as the sensor is read, where
+    /// main checked them: review RW-1, RA-1); then its object: a joint
+    /// position or velocity on a joint neither slide nor hinge, a ball
+    /// quaternion or angular velocity on a joint not ball (`:7391-7439`; a
+    /// joint actuator force's, as it is read), a joint or
     /// tendon limit force on a joint or tendon that is not limited, a geom
     /// distance, normal or segment naming a height-field geom, then a cutoff
     /// on a quaternion, or on an axis other than a geom normal's. The caller
@@ -42,27 +44,21 @@ impl ModelBuilder {
         for (i, &kind) in self.sensor_type.iter().enumerate() {
             let (objid, cutoff) = (self.sensor_objid[i], self.sensor_cutoff[i]);
             let (period, phase) = self.sensor_interval[i];
-            let (nsample, delay) = (self.sensor_nsample[i], self.sensor_delay[i]);
+            let nsample = self.sensor_nsample[i];
             // A joint sensor's object is a joint (`resolve_sensor_object`).
             let joint_not = |types: &[MjJointType]| !types.contains(&self.jnt_type[objid]);
             let words: Cow<'static, str> = if self.sensor_noise[i] < 0.0 {
                 "negative noise in sensor".into()
             } else if cutoff < 0.0 {
                 "negative cutoff in sensor".into()
-            } else if period < 0.0 {
-                "negative interval in sensor".into()
             } else if phase > 0.0 {
                 "positive phase in sensor".into()
             } else if period > 0.0 && phase <= -period {
                 "phase must be greater than -period in sensor".into()
-            } else if delay > 0.0 && nsample <= 0 {
-                "setting delay > 0 without a history buffer".into()
             } else if nsample > MAX_SAMPLES {
                 format!("at most 2^24 samples in sensor history buffer, got {nsample}").into()
-            } else if matches!(
-                kind,
-                MjSensorType::JointPos | MjSensorType::JointVel | MjSensorType::JointActuatorFrc
-            ) && joint_not(&[MjJointType::Slide, MjJointType::Hinge])
+            } else if matches!(kind, MjSensorType::JointPos | MjSensorType::JointVel)
+                && joint_not(&[MjJointType::Slide, MjJointType::Hinge])
             {
                 "joint must be slide or hinge in sensor".into()
             } else if matches!(kind, MjSensorType::BallQuat | MjSensorType::BallAngVel)
@@ -194,10 +190,28 @@ impl ModelBuilder {
             None => InterpolationType::Zoh,
         };
 
-        // Its history as written; `check_sensors` checks it in MuJoCo's order.
+        // Its history as written. A negative interval, then a delay with no
+        // buffer, MuJoCo's checks (`user_objects.cc:7305-7323`), made as the
+        // sensor is read, where main made them: a later element's fault is met
+        // after them, as MuJoCo compiles each sensor whole before the next
+        // (review RW-1, RA-1); `check_sensors` makes the ones added since.
         let nsample = mjcf_sensor.nsample.unwrap_or(0);
         let delay = mjcf_sensor.delay.unwrap_or(0.0);
         let interval = mjcf_sensor.interval.unwrap_or((0.0, 0.0));
+        if interval.0 < 0.0 {
+            return Err(MjcfError::invalid_value(
+                "sensor",
+                "interval",
+                "negative interval in sensor",
+            ));
+        }
+        if delay > 0.0 && nsample <= 0 {
+            return Err(MjcfError::invalid_value(
+                "sensor",
+                "delay",
+                "setting delay > 0 without a history buffer",
+            ));
+        }
 
         self.sensor_type.push(sensor_type);
         self.sensor_datatype.push(datatype);
@@ -482,13 +496,18 @@ impl ModelBuilder {
                 }
             }
 
-            // JointActuatorFrc: objname is a joint name, slide or hinge
-            // (`check_sensors`)
+            // JointActuatorFrc: objname is a joint name, slide or hinge, as
+            // main checked it here (MuJoCo's words, `user_objects.cc:7391-7402`)
             MjSensorType::JointActuatorFrc => {
                 let id = *self
                     .joint_name_to_id
                     .get(name)
                     .ok_or_else(|| MjcfError::undefined(ElementKind::Joint, name))?;
+                if !matches!(self.jnt_type[id], MjJointType::Hinge | MjJointType::Slide) {
+                    return Err(MjcfError::invalid_model(
+                        "joint must be slide or hinge in sensor",
+                    ));
+                }
                 Ok((MjObjectType::Joint, id))
             }
 

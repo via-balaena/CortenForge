@@ -19,9 +19,9 @@ const SPAN_TOLERANCE: f64 = 1e-12;
 /// (`D-HISTORY-INTERVAL-NO-BUFFER`: recomputed every step); a phase with no
 /// period (`D-HISTORY-PHASE-NO-PERIOD`: ignored); a delay longer than its
 /// buffer's `nsample` timesteps, an actuator's or a sensor's with no interval
-/// (`D-HISTORY-DELAY-PAST-BUFFER`: read from the oldest sample). The caller
-/// runs it after the keyframes, with the other refusals MuJoCo does not make,
-/// so a fault MuJoCo meets is named first.
+/// (`D-HISTORY-DELAY-PAST-BUFFER`: read from the oldest sample). Within an
+/// element, in that order. The caller runs it last, after the length ranges
+/// and the init sleep, so every fault MuJoCo meets is named first.
 #[allow(clippy::float_cmp)] // MuJoCo's tests: a period or phase of exactly 0 is none.
 pub fn check_history(model: &Model) -> Result<()> {
     let past = |nsample: i32, delay: f64| {
