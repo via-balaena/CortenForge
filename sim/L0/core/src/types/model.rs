@@ -753,8 +753,8 @@ pub struct Model {
     /// and read from its buffer between. A reset records `phase` (or
     /// `-period` when `phase` is 0) as its last tick, so it is first computed
     /// one period after that (MuJoCo `_resetData`, `engine_io.c:1404`).
-    /// sim-mjcf reads a one-value `interval` as the period with `phase` 0 and
-    /// a two-value one as no interval, until Rigid-loading L48.
+    /// sim-mjcf reads `interval="period [phase]"` as MuJoCo 3.5.0 reads it,
+    /// the phase 0 when one value is written (Rigid-loading L48).
     pub sensor_interval: Vec<(f64, f64)>,
 
     // ==================== Actuators (indexed by actuator_id) ====================

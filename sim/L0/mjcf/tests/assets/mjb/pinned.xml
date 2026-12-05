@@ -103,6 +103,7 @@
   </actuator>
   <sensor>
     <jointpos joint="shoulder"/>
+    <jointvel joint="shoulder" nsample="2" interval="0.03 -0.01"/>
     <framepos objtype="site" objname="tip"/>
     <touch site="s0"/>
     <tendonpos tendon="st"/>

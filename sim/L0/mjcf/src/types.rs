@@ -4407,9 +4407,10 @@ pub struct MjcfSensor {
     /// Time delay in seconds. MuJoCo: `mjsSensor_::delay`.
     /// Default: None (builder treats as 0.0).
     pub delay: Option<f64>,
-    /// Sampling interval (period) in seconds. MuJoCo: `mjsSensor_::interval`.
-    /// Default: None (builder treats as 0.0). Phase is always 0.0.
-    pub interval: Option<f64>,
+    /// Sampling interval as `(period, phase)` in seconds, as MuJoCo 3.5.0
+    /// reads `interval="period [phase]"` (`mjsSensor_::interval`, the phase 0
+    /// when one value is written). `None` means not written (`(0, 0)`).
+    pub interval: Option<(f64, f64)>,
     /// A user sensor's number of values (required on `<user>`, 0 or more).
     pub dim: Option<i32>,
     /// A user sensor's stage keyword (MuJoCo's `needstage`: `pos`, `vel` or
@@ -4535,10 +4536,10 @@ impl MjcfSensor {
         self
     }
 
-    /// Set sampling interval (period) in seconds.
+    /// Set the sampling interval: its period and phase, in seconds.
     #[must_use]
-    pub fn with_interval(mut self, interval: f64) -> Self {
-        self.interval = Some(interval);
+    pub fn with_interval(mut self, period: f64, phase: f64) -> Self {
+        self.interval = Some((period, phase));
         self
     }
 

@@ -14,6 +14,7 @@ use sim_mjcf::{MjcfError, load_model};
 fn spec_d_t01_parse_basic_history_attrs() {
     let mjcf = r#"
         <mujoco model="spec_d_t01">
+            <option timestep="0.005"/>
             <worldbody>
                 <body>
                     <joint type="hinge" name="j1"/>
@@ -46,7 +47,7 @@ fn spec_d_t02_parse_interval() {
                 </body>
             </worldbody>
             <sensor>
-                <jointpos name="s" joint="j1" interval="0.5"/>
+                <jointpos name="s" joint="j1" nsample="1" interval="0.5"/>
             </sensor>
         </mujoco>
     "#;
@@ -412,8 +413,10 @@ fn spec_d_t12_negative_nsample_accepted() {
     assert_eq!(model.nhistory, 0);
 }
 
+/// MuJoCo 3.5.0 loads a negative delay and the sensor ignores it; this crate
+/// refuses it (registry D-HISTORY-NEGATIVE-DELAY, stricter).
 #[test]
-fn spec_d_t12_negative_delay_accepted() {
+fn spec_d_t12_negative_delay_refused() {
     let mjcf = r#"
         <mujoco model="spec_d_t12b">
             <worldbody>
@@ -427,16 +430,24 @@ fn spec_d_t12_negative_delay_accepted() {
             </sensor>
         </mujoco>
     "#;
-    let model = load_model(mjcf).expect("should build");
-    assert!((model.sensor_delay[0] - (-0.01)).abs() < 1e-15);
+    let err = load_model(mjcf)
+        .expect_err("a negative delay is refused")
+        .to_string();
+    assert!(
+        err.contains("a negative delay") && err.contains("D-HISTORY-NEGATIVE-DELAY"),
+        "{err}"
+    );
 }
 
 // ============================================================================
 // T13: Attributes stored without nsample → AC18, AC19
 // ============================================================================
 
+/// MuJoCo 3.5.0 loads an interval with no history buffer and computes the
+/// sensor every step; this crate refuses it (registry
+/// D-HISTORY-INTERVAL-NO-BUFFER, stricter).
 #[test]
-fn spec_d_t13_interval_without_nsample() {
+fn spec_d_t13_interval_without_nsample_refused() {
     let mjcf = r#"
         <mujoco model="spec_d_t13a">
             <worldbody>
@@ -450,9 +461,14 @@ fn spec_d_t13_interval_without_nsample() {
             </sensor>
         </mujoco>
     "#;
-    let model = load_model(mjcf).expect("should build");
-    assert_eq!(model.sensor_interval[0], (0.5, 0.0));
-    assert_eq!(model.sensor_historyadr[0], -1);
+    let err = load_model(mjcf)
+        .expect_err("an interval with no buffer is refused")
+        .to_string();
+    assert!(
+        err.contains("an interval with no history buffer")
+            && err.contains("D-HISTORY-INTERVAL-NO-BUFFER"),
+        "{err}"
+    );
 }
 
 #[test]

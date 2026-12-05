@@ -22,6 +22,7 @@ pub mod fluid;
 pub mod frame;
 mod fuse;
 pub mod geom;
+mod history;
 mod init;
 mod items;
 pub mod joint;
@@ -772,6 +773,12 @@ fn model_from_mjcf_unwrapped(
     // puts them last: after the length ranges, so after this crate's own
     // refusals above (ledger L353).
     sleep::check_init_sleep(&model)?;
+
+    // A history MuJoCo takes other than written (a negative delay, an interval
+    // with no buffer, a phase with no period, a delay past the buffer:
+    // `D-HISTORY-*`), last: after every refusal MuJoCo makes, the length
+    // ranges' and the init sleep's included (review RW-2).
+    history::check_history(&model)?;
 
     Ok(model)
 }
