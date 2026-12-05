@@ -140,7 +140,7 @@ fn is_separator(c: char) -> bool {
 /// or everything to a `:/` or `:\` (a drive, or a scheme such as
 /// `file:/`). MuJoCo's resource providers' own prefixes are not read here:
 /// sim-mjcf registers none.
-fn abs_prefix(path: &str) -> &str {
+pub fn abs_prefix(path: &str) -> &str {
     if path.starts_with(is_separator) {
         return &path[..1];
     }
@@ -154,7 +154,7 @@ fn abs_prefix(path: &str) -> &str {
 /// them (`user_util.cc:993-1004`): `second` alone where it is absolute,
 /// else the two with a `/` between unless `first` is empty or ends in a
 /// separator.
-fn combine(first: &str, second: &str) -> String {
+pub fn combine(first: &str, second: &str) -> String {
     if !abs_prefix(second).is_empty() {
         return second.to_string();
     }
@@ -170,7 +170,7 @@ fn combine(first: &str, second: &str) -> String {
 /// split at every `/` and `\`; a `.` part dropped; a `..` part taking the
 /// part before it away, unless there is none or that part is `..` itself;
 /// the parts, empty ones among them, joined by `/`.
-fn path_reduce(path: &str) -> String {
+pub fn path_reduce(path: &str) -> String {
     let prefix = abs_prefix(path);
     let mut parts: Vec<&str> = Vec::new();
     let mut rest = &path[prefix.len()..];

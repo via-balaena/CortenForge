@@ -1,0 +1,1 @@
+<mujoco><include file="inc/empty_bytes.xml"/><worldbody><geom size=".1"/></worldbody></mujoco>

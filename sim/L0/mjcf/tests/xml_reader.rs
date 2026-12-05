@@ -643,9 +643,9 @@ fn an_included_file_is_read_as_mujocos_include_reads_it() {
     let err = load_with_includes(r#"<MUJOCO><include file="inc/missing.xml"/></MUJOCO>"#)
         .unwrap_err()
         .to_string();
-    assert!(
-        err.starts_with("cannot read '") && err.contains("missing.xml"),
-        "{err}"
+    assert_eq!(
+        err,
+        "include error: Error opening file 'inc/missing.xml' (line 1: MUJOCO > include)"
     );
     let m = load_with_includes("<mujoco>\n<include file=\"inc/vt.xml\"/>\n</mujoco>").unwrap();
     assert_eq!((m.nbody, m.ngeom), (1, 1));
@@ -809,8 +809,8 @@ fn the_include_path_cuts_as_mujoco_cuts() {
 /// What the fix-diff pass found held by no test (each measured on MuJoCo
 /// 3.5.0): tinyxml2's own text kept as it is in the wrapper, a line break
 /// before a quote too (FA-8, FW-7); a whitespace-only included file,
-/// tinyxml2's empty document (FW-13); the `<include>`'s location — none for a
-/// nested include's fault (MuJoCo names line 0), the start-tag form's, and an
+/// tinyxml2's empty document (FW-13); the `<include>`'s location — line 0 for
+/// a nested include's fault, as MuJoCo names it, the start-tag form's, and an
 /// `<include>` an element follows (FA-5); an other-case root at its line, and
 /// refused before the spliced document's depth rule (FA-6, FA-9); the main
 /// file's text as the reader gives it to the include expander (FA-3, RA-1's
@@ -833,7 +833,7 @@ fn the_include_path_is_read_as_mujocos() {
         ),
         (
             "<mujoco>\n<include file=\"inc/outer.xml\"/>\n</mujoco>",
-            format!("include error: {words7}"),
+            format!("include error: {words7} (line 0: include)"),
         ),
         (
             "<mujoco>\n<include file=\"inc/bad.xml\"></include>\n</mujoco>",

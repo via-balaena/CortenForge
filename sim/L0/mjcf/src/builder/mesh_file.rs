@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::asset::{AssetKind, in_type_dir, resolve_asset_path, stripped_file};
+use super::asset::{AssetKind, in_type_dir, read_asset, resolve_asset_path, stripped_file};
 use super::mesh::InitialMesh;
 use super::obj::read_obj;
 use crate::error::{ElementKind, MjcfError, Result};
@@ -113,8 +113,9 @@ pub(super) fn load_mesh_file(
 /// A mesh `<flexcomp>`'s file read as MuJoCo 3.5.0's `MakeMesh` reads it
 /// (`user_flexcomp.cc:1148-1173`): refused as a legacy MSH by its path's type
 /// before it is opened (`IsMSH`, `user_mesh.cc:626-629`), then opened from the
-/// type's directory and the model's ([`resolve_asset_path`]; an included
-/// file's own directory is not searched, as for a `<mesh>`, ledger L426), read as a
+/// type's directory and the model's ([`resolve_asset_path`]; one an included
+/// file writes already taken from its directory where MuJoCo's reader takes
+/// it, `crate::include`), read as a
 /// `<mesh>`'s file is ([`read_file`]: this crate's readers' extensions with
 /// them, registry `D-MESH-FORMAT`, `D-STL-ASCII`, `D-STL-FACES`), and its
 /// repeated vertices merged, whatever its format, as a default mesh's
@@ -151,7 +152,10 @@ pub(super) fn load_flexcomp_mesh(
 /// The file at `path`, of `format`, read by that format's reader: an STL, an
 /// MSH or an OBJ as MuJoCo 3.5.0's `LoadSTL`, `LoadMSH` or `LoadOBJ` reads one
 /// ([`read_stl`], [`read_msh`], [`read_obj`]); PLY and, with the `threemf`
-/// feature, 3MF by mesh-io ([`mesh_io_file`]).
+/// feature, 3MF by mesh-io ([`mesh_io_file`]). Its bytes are read as MuJoCo's
+/// file provider reads them ([`read_asset`]: to its size, none past
+/// `i32::MAX` or from a device whose size reads 0), so such a file is empty to
+/// each reader; mesh-io is handed only a file it can read to its end.
 ///
 /// # Errors
 ///
@@ -162,20 +166,31 @@ fn read_file(
     format: Format,
     file_path: &str,
 ) -> std::result::Result<FileMesh, String> {
-    let read = |what: &str| {
-        std::fs::read(path).map_err(|e| format!("could not read {what} file '{file_path}': {e}"))
-    };
     let failed = |e: mesh_io::IoError| format!("failed to load '{file_path}': {e}");
+    // Read whole by mesh-io only where `read_asset` would read it: a file of
+    // 1 to `i32::MAX` bytes this process may open.
+    let readable = |what: &str| {
+        let size = std::fs::File::open(path).and_then(|f| f.metadata());
+        if size.is_ok_and(|m| {
+            m.is_file() && (1..=u64::from(i32::MAX.unsigned_abs())).contains(&m.len())
+        }) {
+            Ok(())
+        } else {
+            Err(format!("{what} file '{file_path}' is empty"))
+        }
+    };
     match format {
-        Format::Stl => read_stl(&read("STL")?, file_path),
-        Format::Msh => read_msh(&read("MSH")?, file_path),
-        Format::Obj => read_obj(&read("OBJ")?, file_path),
+        Format::Stl => read_stl(&read_asset(path), file_path),
+        Format::Msh => read_msh(&read_asset(path), file_path),
+        Format::Obj => read_obj(&read_asset(path), file_path),
         Format::Ply => {
+            readable("PLY")?;
             let mesh = mesh_io::load_ply(path).map_err(failed)?;
             Ok(mesh_io_file(&mesh.vertices, &mesh.faces))
         }
         #[cfg(feature = "threemf")]
         Format::ThreeMf => {
+            readable("3MF")?;
             let mesh = mesh_io::load_3mf(path).map_err(failed)?;
             Ok(mesh_io_file(&mesh.vertices, &mesh.faces))
         }

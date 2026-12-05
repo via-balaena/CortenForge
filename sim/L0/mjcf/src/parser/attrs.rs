@@ -63,7 +63,7 @@ fn mantissa_is_nonzero(token: &str) -> bool {
 /// a stale byte once an entity has shortened the text (D-XML-STALE-BYTE). A character reference
 /// of code 0 ends the text, as the NUL tinyxml2 writes ends the C string
 /// MuJoCo reads (measured: `pos="1 2 3&#0;junk"` is 1 2 3).
-fn unescape(raw: &str) -> String {
+pub fn unescape(raw: &str) -> String {
     const ENTITIES: [(&str, char); 5] = [
         ("quot;", '"'),
         ("amp;", '&'),

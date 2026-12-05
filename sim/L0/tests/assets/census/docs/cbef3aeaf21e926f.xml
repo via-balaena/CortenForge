@@ -1,0 +1,1 @@
+<mujoco><bogus/><INCLUDE file="inc/nope.xml"/><worldbody><geom size=".1"/></worldbody></mujoco>

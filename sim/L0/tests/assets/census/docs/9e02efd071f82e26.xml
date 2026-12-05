@@ -1,0 +1,4 @@
+<mujoco>
+<worldbody/>
+<include file="inc/asset_part.xml"><geom size=".1"/></include>
+<worldbody><geom size=".1"/></worldbody></mujoco>

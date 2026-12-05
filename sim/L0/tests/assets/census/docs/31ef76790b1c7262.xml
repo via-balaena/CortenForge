@@ -1,0 +1,1 @@
+<mujoco><compiler meshdir="meshes"/><include file="parts/arm.xml"/></mujoco>

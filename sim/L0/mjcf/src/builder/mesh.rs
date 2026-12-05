@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tracing::warn;
 
 use super::ModelBuilder;
-use super::asset::{AssetKind, resolve_asset_path, stripped_file};
+use super::asset::{AssetKind, read_asset, resolve_asset_path, stripped_file};
 use super::eig3::eig3;
 use super::mass::MJ_MINVAL;
 use super::mesh_file::{asset_content_type, load_mesh_file};
@@ -597,8 +597,10 @@ fn read_hfield_file(
         return read_hfield_png(&[], file);
     }
     let path = resolve_asset_path(file, base_path, compiler, AssetKind::Mesh)?;
-    let bytes =
-        std::fs::read(&path).map_err(|e| format!("could not read hfield file '{file}': {e}"))?;
+    // Read as MuJoCo's file provider reads it ([`read_asset`]): to its size,
+    // none past `i32::MAX` or from a device whose size reads 0, each then
+    // refused by its format as empty.
+    let bytes = read_asset(&path);
     let name = path.display().to_string();
     if kind == "image/png" {
         read_hfield_png(&bytes, &name)

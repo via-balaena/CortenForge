@@ -1,0 +1,1 @@
+<mujoco><include file="inc/bad_xml.xml"/><worldbody><geom size=".1"/></worldbody></mujoco>

@@ -1,0 +1,1 @@
+<mujoco><asset><texture name="t" type="2d" file="tex.png"/><material name="m" texture="t"/></asset><worldbody><geom size=".1" material="m"/></worldbody></mujoco>

@@ -1,0 +1,3 @@
+<mujoco><worldbody><body name="b"><geom size=".1"/></body x="1
+2"><include file="inner.xml">
+</include></worldbody></mujoco>
