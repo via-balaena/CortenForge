@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2736
+# agree_floor 2743
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -55,6 +55,7 @@
 023281a43b976d51	both-refuse
 02417b001702f8a2	both-refuse
 024d94738d315696	both-refuse
+024fe54350b39cb2	agree
 0283333c63d83e03	both-refuse
 0289228fc53453cc	agree
 028a5aba35da44bb	both-refuse
@@ -254,7 +255,7 @@
 0b505f8397d42aa1	both-refuse
 0b51fa215a9a863e	agree
 0b55e2f3472bbe39	agree
-0b59df231ce84fa6	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+0b59df231ce84fa6	agree
 0b5cac5f41563f25	agree
 0b63f032a499b8fe	both-refuse
 0b6bc543ad3ce1ab	agree
@@ -508,6 +509,7 @@
 17630b31b441aa5e	agree
 176a72e12af48cf4	both-refuse
 177dd925df30a950	both-refuse
+17946b0abffc424a	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
 17ad8156df6db3c7	both-refuse
 17ae01493bb45227	both-refuse
 17b4c6114c6683eb	agree
@@ -599,7 +601,7 @@
 1b6af483121565f6	both-refuse
 1b6ba3527df10ccb	agree
 1b773f4738cc05cc	both-refuse
-1b87bdaddfa22292	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+1b87bdaddfa22292	agree
 1b9aff7e39343cee	both-refuse
 1b9d1e3bc4e9ae8f	agree
 1baccb7b1ca1213d	agree
@@ -649,6 +651,7 @@
 1dd022d80c047df3	both-refuse
 1ddb92b928752b84	model:nsite	divergence=D-CABLE-ONE-BODY
 1de2df5e6cfba237	agree
+1df1ca8da9f857a6	ours-refused	divergence=D-HISTORY-NEGATIVE-NSAMPLE
 1df6da8cb4de1a9c	both-refuse
 1dfb0ae985a09777	agree
 1e04831efe9031a3	both-refuse
@@ -794,7 +797,7 @@
 24cdcbd2055d86bd	agree
 24cefa42a0c9b00f	both-refuse
 24e6f3e689501b9a	both-refuse
-24fd188a7a9b0ef6	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+24fd188a7a9b0ef6	agree
 250b609073e1b5cc	both-refuse
 2519c0ad92437d89	both-refuse
 251c59049dab062a	agree
@@ -1922,7 +1925,7 @@
 58923bdface6bf9f	agree
 589418f6fa84fb2e	agree
 58a466125d4d3d92	agree
-58ad01212edcf46e	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+58ad01212edcf46e	agree
 58b61e09a4b212cf	agree
 58ce5bdb0d56fe65	both-refuse
 58dc62c91ee0d7ea	both-refuse
@@ -3291,7 +3294,7 @@
 9a17ebd7ae950a38	both-refuse
 9a27b0d6f6d1d517	both-refuse
 9a2aaae0615e9bd2	agree
-9a398486bd174ee7	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+9a398486bd174ee7	ours-refused	divergence=D-HISTORY-NEGATIVE-DELAY
 9a3df6f926f92cf1	both-refuse
 9a51402a43295954	both-refuse
 9a70320d3a52c073	agree
@@ -4152,7 +4155,7 @@ c2e729bde368113f	agree
 c2fd196ca10aa3d6	agree
 c2fff38383aa1746	agree
 c30d3eef4ba5738b	both-refuse
-c31710111ad911c1	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+c31710111ad911c1	agree
 c3172a20f073adb3	agree
 c31a6ac0c655bf6e	agree
 c31b75e357222093	agree
@@ -4840,7 +4843,7 @@ e20908281b6bd76d	agree
 e2090e0212f37aa9	agree
 e218dd6315ff26d5	agree
 e21968e4574bbd81	e1:s1:qfrc_passive
-e220ee16ac384bd0	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
+e220ee16ac384bd0	agree
 e2296b456c509964	agree
 e22bc5397becf2a6	both-refuse
 e22fc7d957f378c9	agree
@@ -5006,6 +5009,7 @@ e93f1926c278363a	both-refuse
 e93ff3908058020e	agree
 e9431e2694761dc1	agree
 e94d7c1b19633405	agree
+e95c9b315d1e23ef	ours-refused	divergence=D-HISTORY-PHASE-NO-PERIOD
 e9609c1eae71743b	both-refuse
 e964e88f30b49a41	both-refuse
 e96920f453ac2bc1	agree

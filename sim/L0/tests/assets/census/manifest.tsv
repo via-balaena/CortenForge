@@ -5668,3 +5668,7 @@ fae32f5fc8f99729	sim/L0/mjcf/tests/delay_history.rs:936
 0dd216f2db6677aa	sim/L0/mjcf/tests/delay_history.rs:966
 8356321779c84a73	sim/L0/mjcf/tests/delay_history.rs:956
 9e681d0bb329475d	sim/L0/mjcf/tests/delay_history.rs:976
+024fe54350b39cb2	sim/L0/mjcf/tests/delay_history.rs:1032
+17946b0abffc424a	sim/L0/mjcf/tests/delay_history.rs:456
+1df1ca8da9f857a6	sim/L0/mjcf/tests/delay_history.rs:461
+e95c9b315d1e23ef	sim/L0/mjcf/tests/delay_history.rs:466

@@ -4,8 +4,9 @@
 //! document measured on MuJoCo 3.5.0, by path, in its own process —
 //! RL-12b's start set (2026-12-04), the documents its review round 1 and
 //! fix-diff pass wrote or asked for (2026-12-05), and RL-12c1's start set
-//! (2026-12-05: an interval sensor's span, ledger L512; cubic one sample
-//! fewer; a negative `nsample` beside a buffer, L511).
+//! (2026-12-05: an interval sensor's span, ledger L512; a negative `nsample`
+//! beside a buffer, L511), three loads added after its hand mutants and four
+//! for review round 1's surviving mutants.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -348,77 +349,47 @@ const STRICTER: &[(&str, &str, &str)] = &[
     (
         "interval past span",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="2" interval="0.03" delay="0.0425"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.0425 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.0425 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 4 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval rb3",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="2" interval="0.03" delay="0.05"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.05 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.05 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 4 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval nonmultiple past",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="3" interval="0.025" delay="0.065"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.065 is longer than the history buffer, 3 samples at interval 0.025 of timestep 0.01, spanning 0.06 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.065 is longer than the history buffer, 3 samples at interval 0.025 of timestep 0.01, spanning 6 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval under dt past",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="3" interval="0.005" delay="0.035"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.035 is longer than the history buffer, 3 samples at interval 0.005 of timestep 0.01, spanning 0.03 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.035 is longer than the history buffer, 3 samples at interval 0.005 of timestep 0.01, spanning 3 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval one sample past",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="1" interval="0.03" delay="0.02"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.02 is longer than the history buffer, 1 samples at interval 0.03 of timestep 0.01, spanning 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.02 is longer than the history buffer, 1 samples at interval 0.03 of timestep 0.01, spanning 1 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval phase past",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="2" interval="0.03 -0.01" delay="0.045"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.045 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.045 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 4 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval past tol",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="2" interval="0.03" delay="0.0400001"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.0400001 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.0400001 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 4 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "interval framepos past",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><framepos objtype="site" objname="st" nsample="2" interval="0.02" delay="0.04"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.04 is longer than the history buffer, 2 samples at interval 0.02 of timestep 0.01, spanning 0.03 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
-    ),
-    (
-        "cubic act gap",
-        r#"<mujoco><option timestep="0.002"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="3" interp="cubic" delay="0.005"/></actuator><sensor></sensor></mujoco>"#,
-        "invalid delay on <actuator>: delay 0.005 is longer than the history buffer, 3 samples of timestep 0.002 read by cubic interpolation, spanning 0.004 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
-    ),
-    (
-        "cubic act n dt",
-        r#"<mujoco><option timestep="0.002"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="3" interp="cubic" delay="0.006"/></actuator><sensor></sensor></mujoco>"#,
-        "invalid delay on <actuator>: delay 0.006 is longer than the history buffer, 3 samples of timestep 0.002 read by cubic interpolation, spanning 0.004 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
-    ),
-    (
-        "cubic sens gap",
-        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="5" interp="cubic" delay="0.045"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.045 is longer than the history buffer, 5 samples of timestep 0.01 read by cubic interpolation, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.04 is longer than the history buffer, 2 samples at interval 0.02 of timestep 0.01, spanning 3 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "cubic one sample past",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="1" interp="cubic" delay="0.015"/></actuator><sensor></sensor></mujoco>"#,
-        "invalid delay on <actuator>: delay 0.015 is longer than the history buffer, 1 samples of timestep 0.01 read by cubic interpolation, spanning 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
-    ),
-    (
-        "cubic two samples gap",
-        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" interp="cubic" delay="0.015"/></actuator><sensor></sensor></mujoco>"#,
-        "invalid delay on <actuator>: delay 0.015 is longer than the history buffer, 2 samples of timestep 0.01 read by cubic interpolation, spanning 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
-    ),
-    (
-        "cubic interval past",
-        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="3" interp="cubic" interval="0.03" delay="0.05"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.05 is longer than the history buffer, 3 samples at interval 0.03 of timestep 0.01 read by cubic interpolation, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
-    ),
-    (
-        "cubic class gap",
-        r#"<mujoco><option timestep="0.01"/><default><motor nsample="3" interp="cubic" delay="0.025"/></default><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h"/></actuator><sensor></sensor></mujoco>"#,
-        "invalid delay on <actuator>: delay 0.025 is longer than the history buffer, 3 samples of timestep 0.01 read by cubic interpolation, spanning 0.02 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+        "invalid delay on <actuator>: delay 0.015 is longer than the history buffer, 1 samples of timestep 0.01 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
     ),
     (
         "act beside act",
@@ -468,17 +439,32 @@ const STRICTER: &[(&str, &str, &str)] = &[
     (
         "cubic gap then sensor neg delay",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="3" interp="cubic" delay="0.025"/></actuator><sensor><jointpos joint="h" nsample="2" delay="-0.01"/></sensor></mujoco>"#,
-        "invalid delay on <actuator>: delay 0.025 is longer than the history buffer, 3 samples of timestep 0.01 read by cubic interpolation, spanning 0.02 (registry D-HISTORY-DELAY-PAST-BUFFER) (actuator #0)",
+        "invalid delay on <sensor>: a negative delay (registry D-HISTORY-NEGATIVE-DELAY) (sensor #0)",
     ),
     (
         "interval past then neg delay",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="2" interval="0.03" delay="0.05"/><jointvel joint="h" nsample="2" delay="-0.01"/></sensor></mujoco>"#,
-        "invalid delay on <sensor>: delay 0.05 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 0.04 (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+        "invalid delay on <sensor>: delay 0.05 is longer than the history buffer, 2 samples at interval 0.03 of timestep 0.01, spanning 4 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
     ),
     (
         "neg nsample then past buffer",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="-1"/><motor joint="h" nsample="2" delay="0.03"/></actuator><sensor></sensor></mujoco>"#,
         "invalid nsample on <actuator>: a negative nsample beside a history buffer (registry D-HISTORY-NEGATIVE-NSAMPLE) (actuator #0)",
+    ),
+    (
+        "interval half ratio past",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="2" interval="0.015" delay="0.025"/></sensor></mujoco>"#,
+        "invalid delay on <sensor>: delay 0.025 is longer than the history buffer, 2 samples at interval 0.015 of timestep 0.01, spanning 2 timesteps (registry D-HISTORY-DELAY-PAST-BUFFER) (sensor #0)",
+    ),
+    (
+        "negative beside one sample",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="1" delay="0.01"/></actuator><sensor><jointpos joint="h" nsample="-3"/></sensor></mujoco>"#,
+        "invalid nsample on <sensor>: a negative nsample beside a history buffer (registry D-HISTORY-NEGATIVE-NSAMPLE) (sensor #0)",
+    ),
+    (
+        "phase no period and negative",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2"/></actuator><sensor><jointpos joint="h" nsample="-1" interval="0 -0.01"/></sensor></mujoco>"#,
+        "invalid interval on <sensor>: a phase with no period (registry D-HISTORY-PHASE-NO-PERIOD) (sensor #0)",
     ),
 ];
 
@@ -882,11 +868,41 @@ const LOADS: &[(&str, &str, Compiled)] = &[
         },
     ),
     (
+        "cubic act gap",
+        r#"<mujoco><option timestep="0.002"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="3" interp="cubic" delay="0.005"/></actuator><sensor></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[(3, 2, 0.005, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 8,
+        },
+    ),
+    (
+        "cubic act n dt",
+        r#"<mujoco><option timestep="0.002"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="3" interp="cubic" delay="0.006"/></actuator><sensor></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[(3, 2, 0.006, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 8,
+        },
+    ),
+    (
         "cubic sens at",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="5" interp="cubic" delay="0.04"/></sensor></mujoco>"#,
         Compiled {
             actuators: &[],
             sensors: &[(5, 2, 0.04, 0)],
+            intervals: &[(0.0, 0.0)],
+            nhistory: 12,
+        },
+    ),
+    (
+        "cubic sens gap",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="5" interp="cubic" delay="0.045"/></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[],
+            sensors: &[(5, 2, 0.045, 0)],
             intervals: &[(0.0, 0.0)],
             nhistory: 12,
         },
@@ -902,12 +918,42 @@ const LOADS: &[(&str, &str, Compiled)] = &[
         },
     ),
     (
+        "cubic two samples gap",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="2" interp="cubic" delay="0.015"/></actuator><sensor></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[(2, 2, 0.015, 0)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 6,
+        },
+    ),
+    (
         "cubic interval at",
         r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="3" interp="cubic" interval="0.03" delay="0.04"/></sensor></mujoco>"#,
         Compiled {
             actuators: &[],
             sensors: &[(3, 2, 0.04, 0)],
             intervals: &[(0.03, 0.0)],
+            nhistory: 8,
+        },
+    ),
+    (
+        "cubic interval past",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator></actuator><sensor><jointpos joint="h" nsample="3" interp="cubic" interval="0.03" delay="0.05"/></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[],
+            sensors: &[(3, 2, 0.05, 0)],
+            intervals: &[(0.03, 0.0)],
+            nhistory: 8,
+        },
+    ),
+    (
+        "cubic class gap",
+        r#"<mujoco><option timestep="0.01"/><default><motor nsample="3" interp="cubic" delay="0.025"/></default><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h"/></actuator><sensor></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[(3, 2, 0.025, 0)],
+            sensors: &[],
+            intervals: &[],
             nhistory: 8,
         },
     ),
@@ -979,6 +1025,16 @@ const LOADS: &[(&str, &str, Compiled)] = &[
             sensors: &[(0, 0, 0.0, -1), (2, 0, 0.01, 0)],
             intervals: &[(0.0, 0.0), (0.0, 0.0)],
             nhistory: 6,
+        },
+    ),
+    (
+        "negative beside zero alone",
+        r#"<mujoco><option timestep="0.01"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><body name="c" pos="0 0 .3"><joint name="s" type="slide"/><geom size=".1"/><body name="d" pos="0 0 .3"><joint name="ba" type="ball"/><geom size=".1"/><site name="st"/></body></body></body><body name="f" pos="1 0 0"><freejoint name="fr"/><geom size=".1"/></body></worldbody><actuator><motor joint="h" nsample="-1"/><motor joint="s"/></actuator><sensor></sensor></mujoco>"#,
+        Compiled {
+            actuators: &[(-1, 0, 0.0, -1), (0, 0, 0.0, -1)],
+            sensors: &[],
+            intervals: &[],
+            nhistory: 0,
         },
     ),
 ];
