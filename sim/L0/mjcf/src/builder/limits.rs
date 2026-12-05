@@ -213,7 +213,16 @@ pub enum ActuatorFault {
     /// A muscle gain's or bias's parameters (`gainprm` or `biasprm`), with
     /// MuJoCo's words.
     Muscle(&'static str, &'static str),
+    /// A delay with no history buffer (`nsample` not positive).
+    DelayWithoutBuffer,
+    /// More history samples than [`MAX_SAMPLES`]: the number written.
+    TooManySamples(i32),
 }
+
+/// The most history samples MuJoCo 3.5.0 takes, 2^24, the integers a
+/// single-precision cursor holds exactly (`user_objects.cc:6969-6973`,
+/// `:7325-7328`).
+pub const MAX_SAMPLES: i32 = 1 << 24;
 
 impl ActuatorFault {
     /// The error for this fault, with MuJoCo's words.
@@ -228,6 +237,16 @@ impl ActuatorFault {
             Self::Muscle(attribute, words) => {
                 MjcfError::invalid_value("actuator", attribute, words)
             }
+            Self::DelayWithoutBuffer => MjcfError::invalid_value(
+                "actuator",
+                "delay",
+                "setting delay > 0 without a history buffer",
+            ),
+            Self::TooManySamples(nsample) => MjcfError::invalid_value(
+                "actuator",
+                "nsample",
+                format!("at most 2^24 samples in history buffer, got {nsample}"),
+            ),
         }
     }
 }
@@ -237,14 +256,17 @@ impl ActuatorFault {
 /// does not increase, in the same order (`:6882-6891`); then a limited
 /// activation with no dynamics (`:6892-6894`); then the parameters of a
 /// muscle gain, then of a muscle bias (`:6914-6945`), each `[range0, range1,
-/// force, scale, lmin, lmax, vmax, fpmax, fvmax]`. An automatic range that
-/// does not increase is not among them (`D-AUTO-RANGE`, [`automatic_pair`]).
+/// force, scale, lmin, lmax, vmax, fpmax, fvmax]`; then its history
+/// (`:6964-6973`): a delay with no buffer, more than 2^24 samples. An
+/// automatic range that does not increase is not among them (`D-AUTO-RANGE`,
+/// [`automatic_pair`]).
 pub fn actuator_fault(
     force: Limit,
     ctrl: Limit,
     act: Limit,
     dynamics: bool,
     muscle: [Option<(&'static str, &[f64; 9])>; 2],
+    (nsample, delay): (i32, f64),
 ) -> Option<ActuatorFault> {
     let pairs = [(Pair::Force, force), (Pair::Ctrl, ctrl), (Pair::Act, act)];
     let fault_of = |checklimited: bool| {
@@ -263,7 +285,7 @@ pub fn actuator_fault(
     if act.limited && !dynamics {
         return Some(ActuatorFault::ActivationWithoutDynamics);
     }
-    muscle.into_iter().flatten().find_map(|(attribute, prm)| {
+    let muscle = muscle.into_iter().flatten().find_map(|(attribute, prm)| {
         let words = if prm[0] >= prm[1] {
             "range[0]<range[1] required in muscle"
         } else if prm[4] >= 1.0 || prm[5] <= 1.0 {
@@ -274,6 +296,13 @@ pub fn actuator_fault(
             return None;
         };
         Some(ActuatorFault::Muscle(attribute, words))
+    });
+    muscle.or(if delay > 0.0 && nsample <= 0 {
+        Some(ActuatorFault::DelayWithoutBuffer)
+    } else if nsample > MAX_SAMPLES {
+        Some(ActuatorFault::TooManySamples(nsample))
+    } else {
+        None
     })
 }
 

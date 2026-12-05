@@ -64,11 +64,15 @@
 //! limit check, sensor by sensor, each sensor's in MuJoCo's order: a
 //! negative noise, a negative cutoff, the limit, a height field in a geom
 //! distance, then a cutoff on a quaternion or an axis. MuJoCo checks a
-//! sensor's noise and cutoff before its object, interval, delay and a user
-//! sensor's dim, and a sensor's whole compile before a later sensor's; this
-//! crate checks those as it reads each sensor, before RL-7d's, and a timestep
-//! not above zero (`D-OPTION-TIMESTEP`) before all of them, and names them:
-//! `SENSOR_COSTS` (ledger L353).
+//! sensor's noise and cutoff before its object and a user sensor's dim, and
+//! a sensor's whole compile before a later sensor's; this crate checks those
+//! as it reads each sensor, before RL-7d's, and a timestep not above zero
+//! (`D-OPTION-TIMESTEP`) before all of them, and names them: `SENSOR_COSTS`
+//! (ledger L353). RL-12b's (book L48, ledger L392): a sensor's interval,
+//! phase, delay and samples, and its joint's type, run with RL-7d's, in
+//! MuJoCo's order; twelve of `SENSOR_COSTS`' rows, whose other fault was a
+//! delay without a history buffer or a negative interval, moved to
+//! `TWO_FAULTS`.
 //! RL-8a's checks of a flex (book L31, L32): a bending flex's thickness runs
 //! with RL-6a's, after the bodies' and before the height fields' sizes, as
 //! MuJoCo compiles the flexes before the height fields; a flex equality's
@@ -1652,7 +1656,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "height-field distance beside its own negative interval",
         r#"<mujoco model="p_H_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><distance geom1="hfg" geom2="s" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
         "negative interval in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+        "negative interval in sensor (sensor #0)",
     ),
     (
         "height-field distance beside an earlier sensor's unknown object",
@@ -1718,7 +1722,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "quaternion cutoff beside its own negative interval",
         r#"<mujoco model="p_Q_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><framequat objtype="site" objname="st" cutoff="0.5" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
         "negative interval in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
+        "negative interval in sensor (sensor #0)",
     ),
     (
         "quaternion cutoff beside its own unknown object",
@@ -2909,6 +2913,78 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "muscle tausmooth cannot be negative",
         "invalid tausmooth on <muscle>: muscle tausmooth cannot be negative (actuator 'a')",
     ),
+    (
+        "negative cutoff beside its own negative interval",
+        r#"<mujoco model="p_C_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" cutoff="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
+        "negative cutoff in sensor",
+        "negative cutoff in sensor (sensor #0)",
+    ),
+    (
+        "negative noise beside its own negative interval",
+        r#"<mujoco model="p_N_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" noise="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
+        "negative noise in sensor",
+        "negative noise in sensor (sensor #0)",
+    ),
+    (
+        "negative noise beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "negative noise in sensor (sensor #0)",
+    ),
+    (
+        "negative noise beside a later sensor's negative interval",
+        r#"<mujoco model="later_N_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "negative noise in sensor (sensor #0)",
+    ),
+    (
+        "negative cutoff beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "negative cutoff in sensor (sensor #0)",
+    ),
+    (
+        "negative cutoff beside a later sensor's negative interval",
+        r#"<mujoco model="later_C_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "negative cutoff in sensor (sensor #0)",
+    ),
+    (
+        "quaternion cutoff beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_Q_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "cutoff applied to axis or quaternion datatype in sensor",
+        "cutoff applied to axis or quaternion datatype in sensor (sensor #0)",
+    ),
+    (
+        "quaternion cutoff beside a later sensor's negative interval",
+        r#"<mujoco model="later_Q_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "cutoff applied to axis or quaternion datatype in sensor",
+        "cutoff applied to axis or quaternion datatype in sensor (sensor #0)",
+    ),
+    (
+        "height-field distance beside a later sensor's delay without a history buffer",
+        r#"<mujoco model="later_H_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
+        "height fields are not supported in geom distance sensors",
+        "height fields are not supported in geom distance sensors (sensor #0)",
+    ),
+    (
+        "height-field distance beside a later sensor's negative interval",
+        r#"<mujoco model="later_H_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
+        "height fields are not supported in geom distance sensors",
+        "height fields are not supported in geom distance sensors (sensor #0)",
+    ),
+    (
+        "negative noise beside its own delay without a history buffer",
+        r#"<mujoco model="same_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1" delay="0.1"/></sensor></mujoco>"#,
+        "negative noise in sensor",
+        "negative noise in sensor (sensor #0)",
+    ),
+    (
+        "negative cutoff beside its own delay without a history buffer",
+        r#"<mujoco model="same_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1" delay="0.1"/></sensor></mujoco>"#,
+        "negative cutoff in sensor",
+        "negative cutoff in sensor (sensor #0)",
+    ),
 ];
 
 #[test]
@@ -2985,6 +3061,12 @@ const THREE_FAULTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><site name="s2" pos="0.2 0 0"/></body><geom name="bx" type="box" size="0.1 0.1 0.1"/></worldbody><tendon><spatial><site site="s"/><geom geom="bx"/><site site="s2"/></spatial></tendon><sensor><jointpos/></sensor></mujoco>"#,
         "required attribute missing: 'joint'",
         "required attribute missing: 'objname' on <sensor> (sensor #0)",
+    ),
+    (
+        "a flex's unknown body, a height field with no data and an actuator's delay with no history",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="1" body="b nope" vertex="0 0 0 0 0 0" element="0 1"/></deformable><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
+        "unknown body 'nope' in flex",
+        "unknown body 'nope' (flex 'fl')",
     ),
 ];
 
@@ -3348,12 +3430,6 @@ fn a_sensors_reader_fault_beside_a_worldbody_fault_is_named_as_ledgered() {
 /// 2026-11-05.
 const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
     (
-        "negative cutoff beside its own negative interval",
-        r#"<mujoco model="p_C_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" cutoff="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
-        "negative cutoff in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
-    ),
-    (
         "negative cutoff beside a later sensor's unknown object",
         r#"<mujoco model="p_C_obj_after"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" cutoff="-0.1"/><jointvel joint="nope"/></sensor><keyframe></keyframe></mujoco>"#,
         "negative cutoff in sensor",
@@ -3382,12 +3458,6 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="p_H_suser_after"><size nuser_sensor="1"/><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" user="1 2"/></sensor><keyframe></keyframe></mujoco>"#,
         "height fields are not supported in geom distance sensors",
         "invalid user on <sensor>: user data exceeds nuser_sensor=1",
-    ),
-    (
-        "negative noise beside its own negative interval",
-        r#"<mujoco model="p_N_interval_same"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="1 1 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5" ><joint name="j" type="hinge" axis="0 1 0" /><geom name="s" type="sphere" size="0.1" mass="1" /><site name="st" size="0.01"/></body><body name="c" pos="0.5 0 0.5"><geom name="s2" type="sphere" size="0.1" /></body></worldbody><contact></contact><equality></equality><tendon></tendon><actuator></actuator><sensor><jointpos joint="j" noise="-0.1" interval="-1"/></sensor><keyframe></keyframe></mujoco>"#,
-        "negative noise in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
     (
         "negative noise beside a later sensor's unknown object",
@@ -3420,28 +3490,10 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
         "invalid user on <sensor>: user data exceeds nuser_sensor=1",
     ),
     (
-        "negative noise beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "invalid delay on <sensor>: setting delay > 0 without a history buffer (nsample must be > 0) (sensor #1)",
-    ),
-    (
         "negative noise beside a later user sensor's negative dim",
         r#"<mujoco model="later_N_dimneg"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><user dim="-1"/></sensor></mujoco>"#,
         "negative noise in sensor",
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
-    ),
-    (
-        "negative noise beside a later sensor's negative interval",
-        r#"<mujoco model="later_N_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
-    ),
-    (
-        "negative cutoff beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "negative cutoff in sensor",
-        "invalid delay on <sensor>: setting delay > 0 without a history buffer (nsample must be > 0) (sensor #1)",
     ),
     (
         "negative cutoff beside a later user sensor's negative dim",
@@ -3450,58 +3502,16 @@ const SENSOR_COSTS: &[(&str, &str, &str, &str)] = &[
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
     ),
     (
-        "negative cutoff beside a later sensor's negative interval",
-        r#"<mujoco model="later_C_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "negative cutoff in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
-    ),
-    (
-        "quaternion cutoff beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_Q_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "cutoff applied to axis or quaternion datatype in sensor",
-        "invalid delay on <sensor>: setting delay > 0 without a history buffer (nsample must be > 0) (sensor #1)",
-    ),
-    (
         "quaternion cutoff beside a later user sensor's negative dim",
         r#"<mujoco model="later_Q_dimneg"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><user dim="-1"/></sensor></mujoco>"#,
         "cutoff applied to axis or quaternion datatype in sensor",
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
     ),
     (
-        "quaternion cutoff beside a later sensor's negative interval",
-        r#"<mujoco model="later_Q_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><framequat objtype="site" objname="st" cutoff="1"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "cutoff applied to axis or quaternion datatype in sensor",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
-    ),
-    (
-        "height-field distance beside a later sensor's delay without a history buffer",
-        r#"<mujoco model="later_H_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" delay="0.1"/></sensor></mujoco>"#,
-        "height fields are not supported in geom distance sensors",
-        "invalid delay on <sensor>: setting delay > 0 without a history buffer (nsample must be > 0) (sensor #1)",
-    ),
-    (
         "height-field distance beside a later user sensor's negative dim",
         r#"<mujoco model="later_H_dimneg"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><user dim="-1"/></sensor></mujoco>"#,
         "height fields are not supported in geom distance sensors",
         "invalid dim on <user>: sensor dim must be non-negative in sensor (sensor #1)",
-    ),
-    (
-        "height-field distance beside a later sensor's negative interval",
-        r#"<mujoco model="later_H_interval"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><distance geom1="hfg" geom2="s"/><jointvel joint="j" interval="-1"/></sensor></mujoco>"#,
-        "height fields are not supported in geom distance sensors",
-        "invalid interval on <sensor>: negative interval in sensor (sensor #1)",
-    ),
-    (
-        "negative noise beside its own delay without a history buffer",
-        r#"<mujoco model="same_N_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" noise="-1" delay="0.1"/></sensor></mujoco>"#,
-        "negative noise in sensor",
-        "invalid delay on <sensor>: setting delay > 0 without a history buffer (nsample must be > 0) (sensor #0)",
-    ),
-    (
-        "negative cutoff beside its own delay without a history buffer",
-        r#"<mujoco model="same_C_delay"><asset><hfield name="hf" nrow="3" ncol="3" size="1 1 0.1 0.1" elevation="0 0 0 0 0 0 0 0 0"/></asset><worldbody><geom name="floor" type="plane" size="2 2 0.1"/><geom name="hfg" type="hfield" hfield="hf" pos="5 0 0"/><body name="b" pos="0 0 0.5"><joint name="j" type="hinge" axis="0 1 0"/><geom name="s" type="sphere" size="0.1" mass="1"/><site name="st" size="0.01"/></body><body name="d" pos="1 0 0.5"><joint name="dj" type="slide" axis="1 0 0"/><geom name="s3" type="box" size="0.1 0.1 0.1" mass="1"/></body></worldbody><sensor><jointpos joint="j" cutoff="-1" delay="0.1"/></sensor></mujoco>"#,
-        "negative cutoff in sensor",
-        "invalid delay on <sensor>: setting delay > 0 without a history buffer (nsample must be > 0) (sensor #0)",
     ),
     (
         "negative noise beside its own negative user dim",
@@ -4337,7 +4347,9 @@ fn a_fault_beside_an_equalitys_refusal_is_named_as_ledgered() {
 /// and MuJoCo after the height fields; a flex's, which MuJoCo
 /// compiles before the height fields and this crate builds after the
 /// elements MuJoCo compiles after them, so of three faults it names the
-/// height field's. `(what, document, MuJoCo's reason, this crate's error)`,
+/// height field's beside an exclude's body, and beside a flex's pins under
+/// bending its own limitation of the flex's vertex body. `(what, document,
+/// MuJoCo's reason, this crate's error)`,
 /// measured 2026-11-27 (RL-11b's review round 1, RA's documents; the
 /// flexes' its fix-diff pass, FA's).
 const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
@@ -4402,12 +4414,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "unknown site 'nope' (tendon #0)",
     ),
     (
-        "a flex's unknown body, a height field with no data and an actuator's delay with no history",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="1" body="b nope" vertex="0 0 0 0 0 0" element="0 1"/></deformable><actuator><motor joint="j" delay="0.1"/></actuator></mujoco>"#,
-        "unknown body 'nope' in flex",
-        "hfield not specified (hfield 'h')",
-    ),
-    (
         "a flex's element past its vertices, a height field with no data and an exclude's unknown body",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="1" body="b b2" vertex="0 0 0 0 0 0" element="0 5"/></deformable><contact><exclude body1="b" body2="nope"/></contact></mujoco>"#,
         "elem vertex id out of range",
@@ -4417,7 +4423,7 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "a flex's pins under bending, a height field with no data and a sensor's delay with no history",
         r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><camera name="c" pos="0 0 3"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/><body name="b2" pos="0 0 0.5"><joint name="j2" type="slide"/><geom name="g2" size="0.1"/><geom name="gx" type="box" size="0.1 0.1 0.1"/><site name="s2" pos="0.2 0 0"/><body name="b3" pos="0 0 0.5"><joint name="jb" type="ball"/><geom name="g3" size="0.1"/></body></body></body></worldbody><deformable><flex name="fl" dim="2" body="b b2 b3" vertex="0 0 0 0 0 0 0 0 0" element="0 1 2"><elasticity young="1" thickness="-1" elastic2d="bend"/></flex></deformable><sensor><jointpos joint="j" delay="0.1"/></sensor></mujoco>"#,
         "pins are not supported for bending",
-        "hfield not specified (hfield 'h')",
+        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): vertex body 'b' has joints other than three slides along x, y and z (flex 'fl')",
     ),
 ];
 

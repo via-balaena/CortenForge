@@ -121,6 +121,10 @@ impl ModelBuilder {
         });
         self.actuator_automatic
             .push(limits::automatic_pair(force, ctrl, act));
+        // Its history as written; checked with its other faults, in MuJoCo's
+        // order.
+        let nsample = spec.nsample.unwrap_or(0);
+        let delay = spec.delay.unwrap_or(0.0);
         self.actuator_fault.push(limits::actuator_fault(
             force,
             ctrl,
@@ -130,6 +134,7 @@ impl ModelBuilder {
                 (gaintype == GainType::Muscle).then_some(("gainprm", &gainprm)),
                 (biastype == BiasType::Muscle).then_some(("biasprm", &biasprm)),
             ],
+            (nsample, delay),
         ));
         self.actuator_actearly.push(spec.actearly.unwrap_or(false));
         self.actuator_cranklength.push(cranklength);
@@ -140,17 +145,6 @@ impl ModelBuilder {
                 .ok_or_else(|| MjcfError::invalid_keyword("actuator", "interp", s))?,
             None => InterpolationType::Zoh,
         };
-
-        // MuJoCo compiler validation: delay > 0 requires nsample > 0
-        let nsample = spec.nsample.unwrap_or(0);
-        let delay = spec.delay.unwrap_or(0.0);
-        if delay > 0.0 && nsample <= 0 {
-            return Err(MjcfError::invalid_value(
-                "actuator",
-                "delay",
-                "setting delay > 0 without a history buffer (nsample must be > 0)",
-            ));
-        }
 
         self.actuator_nsample.push(nsample);
         self.actuator_interp.push(interp);

@@ -610,15 +610,18 @@ fn a_pair_friction_written_short_keeps_the_pair_default() {
 }
 
 #[test]
-fn a_sensor_interval_reads_its_period() {
-    // The phase, MuJoCo's second value, is read with delay and history (book L48).
-    let m = load(
-        r#"<mujoco>
+fn a_sensor_interval_reads_its_period_and_phase() {
+    // MuJoCo 3.5.0 reads `period [phase]`, the phase 0 when one value is
+    // written (`xml_native_reader.cc:4055`; measured: `(0.03, -0.01)`).
+    for (interval, read) in [("0.03 -0.01", (0.03, -0.01)), ("0.03", (0.03, 0.0))] {
+        let m = load(&format!(
+            r#"<mujoco>
             <worldbody><body><joint name="j"/><geom size="0.1"/></body></worldbody>
-            <sensor><jointpos joint="j" nsample="2" interval="0.03 -0.01"/></sensor>
-        </mujoco>"#,
-    );
-    assert_eq!(m.sensor_interval[0].0, 0.03);
+            <sensor><jointpos joint="j" nsample="2" interval="{interval}"/></sensor>
+        </mujoco>"#
+        ));
+        assert_eq!(m.sensor_interval[0], read, "{interval}");
+    }
 }
 
 #[test]

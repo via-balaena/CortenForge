@@ -193,11 +193,11 @@ pub(super) fn parse_sensor_attrs(
             sensor.nsample = a.int("nsample")?;
             sensor.interp = a.keyword_text("interp", keywords::interp)?;
             sensor.delay = a.real("delay")?;
-            // MuJoCo reads `period [phase]` (`exact = false`); the phase is read with
-            // the rest of delay and history (book L48), the period here.
+            // MuJoCo reads `period [phase]` (`exact = false`), the phase 0 when
+            // one value is written (`xml_native_reader.cc:4055`).
             sensor.interval = a
                 .prefix::<2>("interval")?
-                .map(|interval| interval.given()[0]);
+                .map(|interval| interval.over([0.0, 0.0]).into());
 
             if sensor_type == MjcfSensorType::Rangefinder {
                 // MuJoCo's reader checks the attachment before the data

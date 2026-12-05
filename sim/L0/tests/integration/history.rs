@@ -49,14 +49,13 @@ fn case<'a>(golden: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no case {name}"))
 }
 
-/// The case's model. sim-mjcf reads an `interval`'s period but not its phase
-/// until Rigid-loading's delay and history entry (book L48), so the
-/// interval-with-phase sensor of the sensor models gets its phase here.
+/// The case's model. sim-mjcf reads an `interval`'s period and phase (book
+/// L48), so the sensor models' interval-with-phase sensor has its phase.
 fn model_of(case: &Value) -> Model {
-    let mut model = load_model(case["xml"].as_str().expect("xml")).expect("load");
+    let model = load_model(case["xml"].as_str().expect("xml")).expect("load");
     let name = case["name"].as_str().expect("name");
     if name.starts_with("sens_") {
-        model.sensor_interval[11] = (0.03, -0.01);
+        assert_eq!(model.sensor_interval[11], (0.03, -0.01), "{name}");
     }
     model
 }
@@ -452,13 +451,13 @@ fn api_golden() -> Value {
         .expect("history API golden parses")
 }
 
-/// The API golden's `kind` model ("act" or "sens"), with the sensor model's
-/// interval phase set in code as [`model_of`] sets it.
+/// The API golden's `kind` model ("act" or "sens"), the sensor model's
+/// interval phase read as [`model_of`] reads it.
 fn api_model(golden: &Value, kind: &str) -> Model {
     let xml = golden["api"][kind]["xml"].as_str().expect("xml");
-    let mut model = load_model(xml).expect("load");
+    let model = load_model(xml).expect("load");
     if kind == "sens" {
-        model.sensor_interval[11] = (0.03, -0.01);
+        assert_eq!(model.sensor_interval[11], (0.03, -0.01), "{kind}");
     }
     model
 }

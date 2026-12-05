@@ -10,7 +10,10 @@ use sim_core::{
 };
 use tracing::warn;
 
+use std::borrow::Cow;
+
 use super::ModelBuilder;
+use super::limits::MAX_SAMPLES;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::keywords;
 use crate::parser::OBJECT_TYPES;
@@ -18,9 +21,14 @@ use crate::types::{MjcfSensor, MjcfSensorType};
 
 impl ModelBuilder {
     /// MuJoCo 3.5.0's checks of a sensor this crate did not make before
-    /// Rigid-loading PRs RL-6b and RL-7d, sensor by sensor, each sensor's in
-    /// `mjCSensor::Compile`'s order (`user_objects.cc:7286-7632`): a negative
-    /// noise ('negative noise in sensor'), a negative cutoff, a joint or
+    /// Rigid-loading PRs RL-6b, RL-7d and RL-12b, sensor by sensor, each
+    /// sensor's in `mjCSensor::Compile`'s order (`user_objects.cc:7286-7632`):
+    /// a negative noise ('negative noise in sensor'), a negative cutoff; its
+    /// history (`:7305-7328`): a negative interval, a positive phase, a phase
+    /// not greater than minus a positive period, a delay with no buffer, more
+    /// than 2^24 samples; then its object: a joint position, velocity or
+    /// actuator force on a joint neither slide nor hinge, a ball quaternion
+    /// or angular velocity on a joint not ball (`:7392-7439`), a joint or
     /// tendon limit force on a joint or tendon that is not limited, a geom
     /// distance, normal or segment naming a height-field geom, then a cutoff
     /// on a quaternion, or on an axis other than a geom normal's. The caller
@@ -33,27 +41,51 @@ impl ModelBuilder {
         };
         for (i, &kind) in self.sensor_type.iter().enumerate() {
             let (objid, cutoff) = (self.sensor_objid[i], self.sensor_cutoff[i]);
-            let words = if self.sensor_noise[i] < 0.0 {
-                "negative noise in sensor"
+            let (period, phase) = self.sensor_interval[i];
+            let (nsample, delay) = (self.sensor_nsample[i], self.sensor_delay[i]);
+            // A joint sensor's object is a joint (`resolve_sensor_object`).
+            let joint_not = |types: &[MjJointType]| !types.contains(&self.jnt_type[objid]);
+            let words: Cow<'static, str> = if self.sensor_noise[i] < 0.0 {
+                "negative noise in sensor".into()
             } else if cutoff < 0.0 {
-                "negative cutoff in sensor"
+                "negative cutoff in sensor".into()
+            } else if period < 0.0 {
+                "negative interval in sensor".into()
+            } else if phase > 0.0 {
+                "positive phase in sensor".into()
+            } else if period > 0.0 && phase <= -period {
+                "phase must be greater than -period in sensor".into()
+            } else if delay > 0.0 && nsample <= 0 {
+                "setting delay > 0 without a history buffer".into()
+            } else if nsample > MAX_SAMPLES {
+                format!("at most 2^24 samples in sensor history buffer, got {nsample}").into()
+            } else if matches!(
+                kind,
+                MjSensorType::JointPos | MjSensorType::JointVel | MjSensorType::JointActuatorFrc
+            ) && joint_not(&[MjJointType::Slide, MjJointType::Hinge])
+            {
+                "joint must be slide or hinge in sensor".into()
+            } else if matches!(kind, MjSensorType::BallQuat | MjSensorType::BallAngVel)
+                && joint_not(&[MjJointType::Ball])
+            {
+                "joint must be ball in sensor".into()
             } else if kind == MjSensorType::JointLimitFrc && !self.jnt_limited[objid] {
-                "joint must be limited in sensor"
+                "joint must be limited in sensor".into()
             } else if kind == MjSensorType::TendonLimitFrc && !self.tendon_limited[objid] {
-                "tendon must be limited in sensor"
+                "tendon must be limited in sensor".into()
             } else if matches!(
                 kind,
                 MjSensorType::GeomDist | MjSensorType::GeomNormal | MjSensorType::GeomFromTo
             ) && (height_field(self.sensor_objtype[i], objid)
                 || height_field(self.sensor_reftype[i], self.sensor_refid[i]))
             {
-                "height fields are not supported in geom distance sensors"
+                "height fields are not supported in geom distance sensors".into()
             } else if cutoff > 0.0
                 && (kind.data_kind() == MjSensorDataKind::Quaternion
                     || (kind.data_kind() == MjSensorDataKind::Axis
                         && kind != MjSensorType::GeomNormal))
             {
-                "cutoff applied to axis or quaternion datatype in sensor"
+                "cutoff applied to axis or quaternion datatype in sensor".into()
             } else {
                 continue;
             };
@@ -162,26 +194,10 @@ impl ModelBuilder {
             None => InterpolationType::Zoh,
         };
 
-        // MuJoCo compiler validation: delay > 0 requires nsample > 0
+        // Its history as written; `check_sensors` checks it in MuJoCo's order.
         let nsample = mjcf_sensor.nsample.unwrap_or(0);
         let delay = mjcf_sensor.delay.unwrap_or(0.0);
-        if delay > 0.0 && nsample <= 0 {
-            return Err(MjcfError::invalid_value(
-                "sensor",
-                "delay",
-                "setting delay > 0 without a history buffer (nsample must be > 0)",
-            ));
-        }
-
-        // MuJoCo compiler validation: negative interval rejected
-        let interval = mjcf_sensor.interval.unwrap_or(0.0);
-        if interval < 0.0 {
-            return Err(MjcfError::invalid_value(
-                "sensor",
-                "interval",
-                "negative interval in sensor",
-            ));
-        }
+        let interval = mjcf_sensor.interval.unwrap_or((0.0, 0.0));
 
         self.sensor_type.push(sensor_type);
         self.sensor_datatype.push(datatype);
@@ -204,7 +220,7 @@ impl ModelBuilder {
         self.sensor_nsample.push(nsample);
         self.sensor_interp.push(interp);
         self.sensor_delay.push(delay);
-        self.sensor_interval.push((interval, 0.0));
+        self.sensor_interval.push(interval);
         self.sensor_user_raw.push(mjcf_sensor.user.clone());
 
         *adr += dim;
@@ -466,19 +482,13 @@ impl ModelBuilder {
                 }
             }
 
-            // JointActuatorFrc: objname is a joint name (hinge/slide only)
+            // JointActuatorFrc: objname is a joint name, slide or hinge
+            // (`check_sensors`)
             MjSensorType::JointActuatorFrc => {
                 let id = *self
                     .joint_name_to_id
                     .get(name)
                     .ok_or_else(|| MjcfError::undefined(ElementKind::Joint, name))?;
-                // Validate joint type: MuJoCo rejects ball/free joints
-                let jnt_type = self.jnt_type[id];
-                if jnt_type != MjJointType::Hinge && jnt_type != MjJointType::Slide {
-                    return Err(MjcfError::invalid_model(format!(
-                        "jointactuatorfrc sensor: joint '{name}' must be slide or hinge"
-                    )));
-                }
                 Ok((MjObjectType::Joint, id))
             }
 
