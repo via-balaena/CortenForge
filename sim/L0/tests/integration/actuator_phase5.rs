@@ -637,7 +637,8 @@ fn test_mjcf_slidercrank_roundtrip() {
 
 // --- T9: MJCF error — cranksite without slidersite → AC10 ---
 
-/// Missing slidersite with cranksite present should error.
+/// A crank site with no slider site is refused, in MuJoCo 3.5.0's words: its
+/// compiler names the missing base site (`user_objects.cc:6746-6749`).
 #[test]
 fn test_mjcf_cranksite_without_slidersite() {
     let mjcf = r#"
@@ -657,15 +658,16 @@ fn test_mjcf_cranksite_without_slidersite() {
 
     let err = load_model(mjcf).unwrap_err();
     let msg = format!("{err}");
-    assert!(
-        msg.contains("slidersite"),
-        "error should mention slidersite, got: {msg}"
+    assert_eq!(
+        msg,
+        "missing base site for slider-crank '' (id = 0) (actuator #0)"
     );
 }
 
 // --- T10: MJCF error — non-positive cranklength → AC11 ---
 
-/// Zero cranklength should error.
+/// A crank length of 0 is refused, in MuJoCo 3.5.0's words
+/// (`user_objects.cc:6757-6760`).
 #[test]
 fn test_mjcf_nonpositive_cranklength() {
     let mjcf = r#"
@@ -686,9 +688,9 @@ fn test_mjcf_nonpositive_cranklength() {
 
     let err = load_model(mjcf).unwrap_err();
     let msg = format!("{err}");
-    assert!(
-        msg.contains("cranklength"),
-        "error should mention cranklength, got: {msg}"
+    assert_eq!(
+        msg,
+        "crank length must be positive in actuator '' (id = 0) (actuator #0)"
     );
 }
 
