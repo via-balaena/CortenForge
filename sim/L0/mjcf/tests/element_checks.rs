@@ -1,7 +1,9 @@
 //! The checks MuJoCo 3.5.0's reader and compiler make on one element that
 //! Rigid-loading RL-12c2 brings here (ledger L470, L477, L481, L486): an
 //! actuator's transmission as the reader checks it (its targets' count, a
-//! slider-crank's `cranklength` and `slidersite`, a site's `refsite`) and a
+//! slider-crank's `cranklength` and `slidersite`, a site's `refsite`), in its
+//! order — after the values it reads before the targets, before the rest, and
+//! before a fault in a section it reads after the actuators — and a
 //! slider-crank's base site and crank length as the compiler resolves them; a
 //! frame sensor's `reftype` without a `refname`, its reference's unknown
 //! name, and a reference of a type MuJoCo knows that is not a frame's; a
@@ -16,7 +18,9 @@
 //! documents added after its hand mutants, four of its generated set and two
 //! orders; and C3's: twelve orders, a flex, a skin and a plugin instance,
 //! and the 41 of [`REFTYPES`]; and C4's: nineteen of a tendon's faults beside
-//! another, from its review's first round).
+//! another, from its review's first round; and C5's: twenty-three of an
+//! actuator's transmission fault beside a fault MuJoCo's reader meets before
+//! or after it, from the same round).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -529,6 +533,78 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "tendon 't' (id = 0): spatial path must contain at least two objects",
         "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
     ),
+    (
+        "an actuator's two targets, then a custom numeric's size",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><custom><numeric name="n" size="-1"/></custom></mujoco>"#,
+        "custom field size must be between 1 and 500",
+        "invalid size on <numeric>: custom field size must be between 1 and 500 (line 1: custom > numeric 'n')",
+    ),
+    (
+        "an actuator's two targets, then a sensor's noise that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><sensor><jointpos joint="h" noise="x"/></sensor></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > general)",
+    ),
+    (
+        "an actuator's two targets, then a keyframe's qpos that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><keyframe><key qpos="x"/></keyframe></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > general)",
+    ),
+    (
+        "an actuator's two targets, then a later actuator's ctrlrange that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/><general joint="h2" ctrlrange="x"/></actuator></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > general)",
+    ),
+    (
+        "an actuator's two targets, then a tendon's unknown class",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><tendon><fixed class="nosuch" name="u"><joint joint="h" coef="1"/></fixed></tendon></mujoco>"#,
+        "unknown default class name 'nosuch'",
+        "unknown default class name 'nosuch' (line 1: tendon > fixed 'u')",
+    ),
+    (
+        "two targets and a gainprm that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" body="c" gainprm="a"/></actuator><sensor></sensor></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > general)",
+    ),
+    (
+        "a refsite beside a joint and an unknown dyntype",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" refsite="s0" dyntype="bogus"/></actuator><sensor></sensor></mujoco>"#,
+        "refsite can only be used with site transmission",
+        "refsite can only be used with site transmission (line 1: actuator > general)",
+    ),
+    (
+        "a position's two targets and a kv that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><position joint="h" site="s0" kv="x"/></actuator></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > position)",
+    ),
+    (
+        "a crank length beside a joint and a kp that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><position joint="h" cranklength="1" kp="x"/></actuator><sensor></sensor></mujoco>"#,
+        "cranklength and slidersite can only be used in slidercrank transmission",
+        "cranklength and slidersite can only be used in slidercrank transmission (line 1: actuator > position)",
+    ),
+    (
+        "two targets and a crank length that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" body="c" cranklength="x"/></actuator><sensor></sensor></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > general)",
+    ),
+    (
+        "two targets and user data that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" body="c" user="x"/></actuator><sensor></sensor></mujoco>"#,
+        "actuator can have at most one of transmission target",
+        "actuator can have at most one of transmission target (line 1: actuator > general)",
+    ),
+    (
+        "two targets and an unknown class",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general class="nosuch" joint="h" body="c"/></actuator></mujoco>"#,
+        "unknown default class name 'nosuch'",
+        "unknown default class name 'nosuch' (line 1: actuator > general)",
+    ),
 ];
 
 #[test]
@@ -825,10 +901,12 @@ fn what_mujoco_takes_otherwise_is_refused() {
 
 /// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`: MuJoCo
 /// refuses each for a fault this crate names in its own words (a keyframe's
-/// size, a schema violation's, a tendon's user data), beside a fault this PR
-/// checks — so the stricter rows wait for MuJoCo's fault, an attribute a class
-/// may not hold is refused before the actuator's checks, and a tendon's user
-/// data before its path and an actuator's fault.
+/// size, a schema violation's, a tendon's user data, a value or keyword that
+/// does not read), beside a fault this PR checks — so the stricter rows wait
+/// for MuJoCo's fault, an attribute a class may not hold is refused before the
+/// actuator's checks, a tendon's user data before its path and an actuator's
+/// fault, and a section MuJoCo's reader reads first, or an actuator's value it
+/// reads before the targets, before an actuator's transmission.
 const ORDER: &[(&str, &str, &str, &str)] = &[
     (
         "class refsite joint",
@@ -871,6 +949,72 @@ const ORDER: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" frictionloss="-1"><site site="s0"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor><keyframe><key qpos="0 0 0 0 0"/></keyframe></mujoco>"#,
         "keyframe '': invalid qpos size, expected 2, got 5",
         "invalid qpos on <key>: length 5 does not match 2 (key #0)",
+    ),
+    (
+        "an actuator's two targets, then an option's timestep that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><option timestep="abc"/></mujoco>"#,
+        "bad format in attribute 'timestep'",
+        "bad number \"abc\" in attribute 'timestep' on <option> (line 1: option)",
+    ),
+    (
+        "an actuator's two targets, then a tendon's limited keyword",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><tendon><fixed name="u" limited="maybe"><joint joint="h" coef="1"/></fixed></tendon></mujoco>"#,
+        "invalid keyword: 'maybe'",
+        "invalid keyword \"maybe\" in attribute 'limited' on <fixed> (line 1: tendon > fixed 'u')",
+    ),
+    (
+        "a crank length beside a joint, then a compiler's angle keyword",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" cranklength="1"/></actuator><compiler angle="sideways"/></mujoco>"#,
+        "invalid keyword: 'sideways'",
+        "invalid keyword \"sideways\" in attribute 'angle' on <compiler> (line 1: compiler)",
+    ),
+    (
+        "a refsite beside a joint, then a class's ctrlrange that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" refsite="s0"/></actuator><default><general ctrlrange="x"/></default></mujoco>"#,
+        "bad format in attribute 'ctrlrange'",
+        "bad number \"x\" in attribute 'ctrlrange' on <general> (line 1: default > general)",
+    ),
+    (
+        "an actuator's two targets, then a texture's builtin keyword",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><asset><texture name="t" type="2d" builtin="nonsense" width="8" height="8"/></asset></mujoco>"#,
+        "invalid keyword: 'nonsense'",
+        "invalid keyword \"nonsense\" in attribute 'builtin' on <texture> (line 1: asset > texture 't')",
+    ),
+    (
+        "an actuator's two targets, then an equality's polycoef that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><equality><joint joint1="h" polycoef="x"/></equality></mujoco>"#,
+        "bad format in attribute 'polycoef'",
+        "bad number \"x\" in attribute 'polycoef' on <joint> (line 1: equality > joint)",
+    ),
+    (
+        "an actuator's two targets, then a size's njmax that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general joint="h" body="c"/></actuator><size njmax="x"/></mujoco>"#,
+        "problem reading attribute 'njmax'",
+        "bad number \"x\" in attribute 'njmax' on <size> (line 1: size)",
+    ),
+    (
+        "two targets and a ctrlrange of one number",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" body="c" ctrlrange="1"/></actuator><sensor></sensor></mujoco>"#,
+        "attribute 'ctrlrange' does not have enough data",
+        "expected exactly 2 values, found 1 in attribute 'ctrlrange' on <general> (line 1: actuator > general)",
+    ),
+    (
+        "a slider site beside a joint and a crank length that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" slidersite="s0" cranklength="x"/></actuator><sensor></sensor></mujoco>"#,
+        "bad format in attribute 'cranklength'",
+        "bad number \"x\" in attribute 'cranklength' on <general> (line 1: actuator > general)",
+    ),
+    (
+        "two targets and a gear that does not read",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon></tendon><actuator><general joint="h" body="c" gear="x"/></actuator><sensor></sensor></mujoco>"#,
+        "bad format in attribute 'gear'",
+        "bad number \"x\" in attribute 'gear' on <general> (line 1: actuator > general)",
+    ),
+    (
+        "an unknown site target and an unknown refsite",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><actuator><general site="nosite" refsite="noref"/></actuator></mujoco>"#,
+        "reference site 'noref' not found for actuator 0",
+        "unknown site 'noref' (actuator #0)",
     ),
 ];
 

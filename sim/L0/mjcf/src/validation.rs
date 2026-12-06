@@ -269,21 +269,21 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             return Err(MjcfError::undefined(ElementKind::Joint, joint_name).at(at()));
         }
 
-        // Check that site reference is valid
-        if let Some(ref site_name) = actuator.site
-            && !site_names_set.contains(site_name.as_str())
-        {
-            return Err(MjcfError::undefined(ElementKind::Site, site_name).at(at()));
-        }
-
-        // Check that refsite reference is valid: only beside a site target, as
-        // MuJoCo 3.5.0 resolves it (its reader refuses a refsite beside any
-        // other target; with none, its compile names the missing target).
+        // A site target's refsite, then the site, in MuJoCo 3.5.0's order
+        // (`mjCActuator::ResolveReferences`, `user_objects.cc:6771-6782`): its
+        // refsite is looked up only beside a site target (its reader refuses
+        // a refsite beside any other target; with none, its compile names the
+        // missing target).
         if let Some(ref refsite_name) = actuator.refsite
             && actuator.site.is_some()
             && !site_names_set.contains(refsite_name.as_str())
         {
             return Err(MjcfError::undefined(ElementKind::Site, refsite_name).at(at()));
+        }
+        if let Some(ref site_name) = actuator.site
+            && !site_names_set.contains(site_name.as_str())
+        {
+            return Err(MjcfError::undefined(ElementKind::Site, site_name).at(at()));
         }
 
         // Mutual exclusivity of the transmission targets, in MuJoCo 3.5.0's
