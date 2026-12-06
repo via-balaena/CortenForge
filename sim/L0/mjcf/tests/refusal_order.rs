@@ -166,7 +166,8 @@
 //! round's, RA's) set a flex's thickness, a flex equality, a flex vertex
 //! equality, a flexcomp's stretch beside its edge equality, or a refusal made
 //! after the keyframes beside another fault: fifteen in `TWO_FAULTS`, three
-//! in `FLEX_COSTS`. RL-8b's
+//! in `FLEX_COSTS` (the one beside a tendon's joint in `TWO_FAULTS` since
+//! RL-12c2 checks a tendon at MuJoCo's place). RL-8b's
 //! (measured 2026-11-07, the 503 two-fault documents generated at its start,
 //! each fault alone refused by MuJoCo but the forms it loads) set a
 //! flexcomp's check or a refused form beside another fault: four in
@@ -191,7 +192,8 @@
 //! five in `INERTIAL_COSTS`; its review's (measured 2026-11-09) set those and
 //! a body's non-finite inertia from its geoms beside an orientation, a
 //! `fullinertia`, a reference, a mocap body's place or another body's checks:
-//! ten in `TWO_FAULTS`, twenty-six in `INERTIAL_COSTS`. Each is a sample
+//! ten in `TWO_FAULTS`, twenty-six in `INERTIAL_COSTS` (of the thirty-one, the
+//! two beside a tendon's joint in `TWO_FAULTS` since RL-12c2). Each is a sample
 //! of the pairs, not all of them. RL-9b's review's (measured 2026-11-10,
 //! RB's documents) set `shellinertia` on an SDF or mesh geom beside a condim,
 //! a plane in a moving body, a `zaxis`, a `user` count or an earlier geom's
@@ -278,7 +280,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "pos geom user overflow",
         r#"<mujoco><size nuser_tendon="1"/><worldbody><site name="s0" pos="0.1 0 1.2"/><site name="s9" pos="-0.1 0 1.2"/><body name="b1" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/><inertial pos="0 0 -0.15" mass="0.5" diaginertia="0.004 0.004 0.0002"/><site name="s1" pos="0.05 0 -0.1"/><body name="b2" pos="0 0 -0.3"><joint name="j2" type="hinge" axis="0 1 0"/><inertial pos="0 0 -0.15" mass="0.5" diaginertia="0.004 0.004 0.0002"/><site name="s2" pos="0.05 0 -0.2"/></body></body><body name="wb" pos="0.1 0 0.9"><geom name="w" type="sphere" size="0.04"/></body></worldbody><tendon><spatial armature="0.2" user="1 2"><site site="s0"/><geom geom="w"/><site site="s2"/></spatial></tendon></mujoco>"#,
         "user has more values than nuser_tendon in tendon",
-        "invalid user on <tendon>: user data exceeds nuser_tendon=1",
+        "invalid user on <tendon>: user data exceeds nuser_tendon=1 (tendon #0)",
     ),
     (
         "fixed neg then spatial neg",
@@ -308,7 +310,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "neg user overflow",
         r#"<mujoco><size nuser_tendon="1"/><worldbody><site name="s0" pos="0.1 0 1.2"/><site name="s9" pos="-0.1 0 1.2"/><body name="b1" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/><inertial pos="0 0 -0.15" mass="0.5" diaginertia="0.004 0.004 0.0002"/><site name="s1" pos="0.05 0 -0.1"/><body name="b2" pos="0 0 -0.3"><joint name="j2" type="hinge" axis="0 1 0"/><inertial pos="0 0 -0.15" mass="0.5" diaginertia="0.004 0.004 0.0002"/><site name="s2" pos="0.05 0 -0.2"/></body></body><body name="wb" pos="0.1 0 0.9"><geom name="w" type="sphere" size="0.04"/></body></worldbody><tendon><spatial armature="-0.1" user="1 2"><site site="s0"/><site site="s2"/></spatial></tendon></mujoco>"#,
         "user has more values than nuser_tendon in tendon",
-        "invalid user on <tendon>: user data exceeds nuser_tendon=1",
+        "invalid user on <tendon>: user data exceeds nuser_tendon=1 (tendon #0)",
     ),
     (
         "axis then spatial negative",
@@ -4785,7 +4787,7 @@ const EQUALITY_COSTS: &[(&str, &str, &str, &str)] = &[
         "a ball joint's coupling beside a tendon's user data too long",
         r#"<mujoco model="m"><option timestep="0.002"/><size nuser_tendon="1"/><worldbody><body name="a" pos="0 0 1"><joint name="j1" type="ball"/><geom name="ga" type="capsule" fromto="0 0 0 0.3 0 0" size="0.02"/><site name="s1" pos="0.1 0 0"/></body><body name="b" pos="0.6 0 1"><joint name="j2" type="hinge" axis="0 1 0"/><geom name="gb" type="capsule" fromto="0 0 0 0.3 0.05 0" size="0.02"/><site name="s2" pos="0.1 0 0"/></body></worldbody><equality><joint joint1="j1" joint2="j2"/></equality><tendon><spatial user="1 2"><site site="s1"/><site site="s2"/></spatial></tendon></mujoco>"#,
         "only HINGE and SLIDE joint allowed in constraint",
-        "invalid user on <tendon>: user data exceeds nuser_tendon=1",
+        "invalid user on <tendon>: user data exceeds nuser_tendon=1 (tendon #0)",
     ),
 ];
 

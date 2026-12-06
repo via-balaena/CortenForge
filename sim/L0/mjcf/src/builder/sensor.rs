@@ -725,8 +725,10 @@ impl ModelBuilder {
 /// geom and a body (`xml_native_reader.cc:4318-4329`), a `reftype` without a
 /// `refname` (`:4210-4212`, whatever the type) and a `refname` without a
 /// `reftype` (`:4213-4214`). In the words and at the place
-/// [`ModelBuilder::process_sensors`] gives each as it resolves the names. A
-/// read document's is named right after the front end
+/// [`ModelBuilder::process_sensors`] gives each as it resolves the names, but
+/// the `reftype` without a `refname`, which it refuses in MuJoCo's compiler's
+/// words ("missing name of reference frame object in sensor") and only for a
+/// type MuJoCo knows. A read document's is named right after the front end
 /// (`model_from_mjcf_unwrapped`); a model built in code's as its sensors are
 /// built.
 pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {

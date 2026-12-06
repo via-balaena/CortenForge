@@ -187,8 +187,8 @@ pub(super) fn parse_tendon_attrs(
             if let Some(sl) = a.prefix::<2>("springlength")? {
                 tendon.springlength = springlength(sl.given());
                 // The element's own, which no class replaces, refused where this
-                // crate refused it before book L21; a class's once applied
-                // (`validation.rs`).
+                // crate refused it before book L21; a class's at the tendon's
+                // place (`builder::tendon`, `check_tendons`).
                 if let Some((low, high)) = tendon.springlength
                     && low > high
                 {
@@ -229,8 +229,8 @@ pub(super) fn parse_tendon_attrs(
 /// (`xml_native_reader.cc:2269-2272`). A negative value is a length, as
 /// MuJoCo takes it, and `-1 -1` asks for the tendon's length at
 /// `qpos_spring`, as MuJoCo makes it (`engine_setconst.c:1069-1084`). A low
-/// above its high is refused by the caller, and a class's once applied
-/// (`validation.rs`).
+/// above its high is refused by the caller, and a class's at the tendon's
+/// place (`builder::tendon`, `check_tendons`).
 pub(super) fn springlength(parts: &[f64]) -> Option<(f64, f64)> {
     match parts {
         [] => None,

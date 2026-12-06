@@ -261,7 +261,9 @@ fn parse_mjcf_reader<R: BufRead>(
 /// `<option>`, the `<size>`'s before the `<visual>`'s. An actuator's
 /// transmission fault (`actuator::parse_actuators`) is held too, returned
 /// once the document is read, after the `<size>`'s and the `<visual>`'s, or
-/// in place of a later fault in a section MuJoCo reads after the actuators.
+/// in place of a later fault MuJoCo's reader does not meet first: one in a
+/// section it reads after the actuators, or one its reader does not make
+/// (`reader_makes`) unless a class it looks up there comes first.
 /// Of a fault in another section and one in a section written after it that
 /// MuJoCo reads first (a camera's in `<worldbody>` before a `<default>`'s),
 /// this crate names the first written (ledger L353). In place of a fault in
@@ -343,11 +345,17 @@ fn parse_mujoco<R: BufRead>(
                     }
                     if let Err(error) = read {
                         let read_first = matches!(section.as_ref(), b"compiler" | b"option");
+                        let class = class_before(section.as_ref(), reader.buffer_position());
+                        // A held transmission fault gives way to a later one
+                        // only where MuJoCo's reader meets it first: in a
+                        // section it reads before the actuators, a fault its
+                        // reader makes, or a class it looks up there.
+                        let yields = read_before_actuators(section.as_ref())
+                            && (class.is_some() || reader_makes(&error));
                         return Err(match (size_fault.or(visual_fault), actuator_fault) {
                             (Some(fault), _) if !read_first => fault,
-                            (_, Some(fault)) if !read_before_actuators(section.as_ref()) => fault,
-                            _ => class_before(section.as_ref(), reader.buffer_position())
-                                .unwrap_or(error),
+                            (_, Some(fault)) if !yields => fault,
+                            _ => class.unwrap_or(error),
                         });
                     }
                 }
@@ -368,14 +376,14 @@ fn parse_mujoco<R: BufRead>(
 }
 
 /// Whether MuJoCo 3.5.0's reader reads `section` before the actuators
-/// (`mjXReader::Parse`, `xml_native_reader.cc:990-1057`).
+/// (`mjXReader::Parse`, `xml_native_reader.cc:990-1057`); a `<size>` and a
+/// `<visual>`, which it reads before them too, are held apart
+/// ([`parse_mujoco`]).
 fn read_before_actuators(section: &[u8]) -> bool {
     matches!(
         section,
         b"compiler"
             | b"option"
-            | b"size"
-            | b"visual"
             | b"statistic"
             | b"default"
             | b"extension"
@@ -386,6 +394,24 @@ fn read_before_actuators(section: &[u8]) -> bool {
             | b"equality"
             | b"tendon"
     )
+}
+
+/// Whether MuJoCo 3.5.0's reader makes `fault`, which this crate's parser
+/// met: not this crate's own refusals (a non-finite value,
+/// `D-NONFINITE`; what it does not take, `D-*`), nor a fault MuJoCo makes
+/// only as it compiles (an element's spring length that does not increase,
+/// read with no check at `xml_native_reader.cc:2269`) or not at all (a
+/// pair's missing geom, which its compile binds to an unnamed geom,
+/// `D-PAIR-NO-GEOM`).
+fn reader_makes(fault: &MjcfError) -> bool {
+    match fault {
+        MjcfError::NonFinite { .. } | MjcfError::Unsupported { .. } => false,
+        MjcfError::InvalidValue { attribute, .. } => attribute != "springlength",
+        MjcfError::MissingAttribute {
+            element, attribute, ..
+        } => !(element == "pair" && matches!(attribute.as_str(), "geom1" | "geom2")),
+        _ => true,
+    }
 }
 
 /// One section of the root, other than `<size>`, read onto `model`

@@ -339,8 +339,10 @@ fn model_from_mjcf_unwrapped(
     // ([`sensor::sensor_read_fault`]), named before every fault MuJoCo's
     // compiler meets once the document is read, and after the front end's,
     // some of which MuJoCo's reader meets after the sensors (ledger L353). A
-    // model built in code, which MuJoCo's spec takes with no reader, meets it
-    // as its sensors are built ([`ModelBuilder::process_sensors`]).
+    // model built in code, which MuJoCo's spec takes with no reader, meets
+    // three of them as its sensors are built
+    // ([`ModelBuilder::process_sensors`]), and a `reftype` of a type MuJoCo
+    // knows with no `refname` in its compiler's words.
     if read
         && let Some(fault) = mjcf.sensors.iter().enumerate().find_map(|(i, s)| {
             sensor::sensor_read_fault(s).map(|e| {
@@ -788,9 +790,10 @@ fn model_from_mjcf_unwrapped(
 
     // What MuJoCo loads and takes other than written, last: after every
     // refusal MuJoCo makes, the length ranges' and the init sleep's included,
-    // in MuJoCo's compile order of the elements — a tendon's pulley of
-    // divisor 0, then a tendon's negative frictionloss, then each actuator's
-    // and sensor's history, then a frame sensor's unknown `reftype`.
+    // by kind, in MuJoCo's compile order of the kinds' elements — a tendon's
+    // pulley of divisor 0, then a tendon's negative frictionloss (the first
+    // tendon of each kind, not tendon by tendon), then each actuator's and
+    // sensor's history, then a frame sensor's unknown `reftype`.
     if let Some(error) = pulley_divisor_fault {
         return Err(error);
     }

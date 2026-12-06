@@ -84,7 +84,7 @@ impl ModelBuilder {
             let fault = match tendon.tendon_type {
                 MjcfTendonType::Fixed => {
                     // MuJoCo 3.5.0's tendon compile: an empty path, then each
-                    // joint looked up (`user_objects.cc:6305-6309`, `:6325`),
+                    // joint looked up (`user_objects.cc:6305-6309`, `:6327`),
                     // held for `check_tendons` as a spatial path's fault is.
                     let mut fault = tendon.joints.is_empty().then(|| {
                         MjcfError::invalid_model(format!(
@@ -340,7 +340,8 @@ impl ModelBuilder {
                     "tendon",
                     "user",
                     format!("user data exceeds nuser_tendon={nuser}"),
-                ));
+                )
+                .at(self.tendon_location(t)));
             }
             if let Some(fault) = self.tendon_path_fault[t].take() {
                 return Err(fault.at(self.tendon_location(t)));
@@ -385,7 +386,11 @@ pub fn check_frictionloss(model: &Model) -> Result<()> {
         Some(t) => Err(MjcfError::invalid_value(
             "tendon",
             "frictionloss",
-            format!("negative frictionloss {}", model.tendon_frictionloss[t]),
+            format!(
+                "negative frictionloss {}, which MuJoCo 3.5.0 loads and makes no friction row for \
+                 (registry D-TENDON-FRICTIONLOSS)",
+                model.tendon_frictionloss[t]
+            ),
         )
         .at(Location::nth(
             ElementKind::Tendon,

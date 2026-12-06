@@ -293,21 +293,8 @@ impl ModelBuilder {
         act_id: usize,
         cranklength: f64,
     ) -> Result<(ActuatorTransmission, [usize; 2])> {
-        // A target written empty is a missing one, as MuJoCo 3.5.0's compile
-        // refuses it before it resolves any (`user_objects.cc:6816-6818`).
-        let targets = [
-            &actuator.joint,
-            &actuator.tendon,
-            &actuator.site,
-            &actuator.body,
-            &actuator.jointinparent,
-            &actuator.cranksite,
-        ];
-        if targets.iter().any(|target| target.as_deref() == Some("")) {
-            return Err(MjcfError::invalid_model(
-                "missing transmission target for actuator",
-            ));
-        }
+        // A target written empty was refused before the model was built
+        // (`validation.rs`), as a missing one.
         if let Some(ref joint_name) = actuator.joint {
             let jnt_id = self
                 .joint_name_to_id
