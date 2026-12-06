@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2770
+# agree_floor 2777
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -405,6 +405,7 @@
 1163e0a914b64c83	agree
 1165034c95653484	both-refuse
 1165f34301a0ace9	agree
+118a657e0ddd2840	agree
 11976cd3f27cf755	agree
 119b1a59221d6b85	agree
 11afd11f0818f685	agree
@@ -2641,6 +2642,7 @@
 7516e931cf667f4b	agree
 751b97e4c0d7689c	both-refuse
 7531311aa92490d9	both-refuse
+753b945da9a16426	agree
 753d219e66dc524c	agree
 75477eed150228ad	agree
 755e47b6f9d49257	both-refuse
@@ -2857,6 +2859,7 @@
 7f215abd74f6e414	agree
 7f30d50b62b71a4c	both-refuse
 7f41d52456413bb8	both-refuse
+7f4a1d68f08c2e4a	agree
 7f545ee40b84bdce	agree
 7f5ae808b424afef	agree
 7f5b4f334fa6cdaa	both-refuse
@@ -4433,6 +4436,7 @@ c7e8288f312b29b1	agree
 c7edd41249f1a46c	both-refuse
 c7ee1a65134fdc4b	agree
 c7ee66dd49d767a1	both-refuse
+c804b9aea40f6de2	agree
 c80e899448ec2574	agree
 c81b82c5b5c7a096	mj-refuses	divergence=D-EQ-DISTANCE
 c82c7111634d8be1	agree
@@ -4613,6 +4617,7 @@ cede670364654604	agree
 ceef6e322c393617	agree
 cf05d8cf4e8bdf6e	both-refuse
 cf06864e85003991	both-refuse
+cf0a20de4d6d016d	agree
 cf0e230d7b20f2de	agree
 cf0f1e4ffd99c19a	both-refuse
 cf224c2bddf9deb3	agree
@@ -4638,6 +4643,7 @@ d03eae4de6bed1ed	agree
 d04afc66a9f8b864	both-refuse
 d054c6db6fe85e74	both-refuse
 d05cc553ff6edf89	both-refuse
+d06380937b29ae77	agree
 d0663fa9a18d9138	agree
 d06efef3ee7347d5	both-refuse
 d07e82cea3ad90ae	both-refuse
@@ -4961,6 +4967,7 @@ debd43062f6f5574	both-refuse
 dec026ed88edf9c7	both-refuse
 dec7b8fba57a1e67	both-refuse
 dec8258847fffc60	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
+ded2b0d3247b35de	agree
 dede2afcb5e45fea	both-refuse
 dedfcc471e1d1cfe	agree
 dedfd11225e8180c	both-refuse

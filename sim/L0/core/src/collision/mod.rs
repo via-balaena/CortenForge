@@ -72,9 +72,10 @@ pub(crate) fn bodies_allow(model: &Model, geom1: usize, geom2: usize) -> bool {
     let body1 = model.geom_body[geom1];
     let body2 = model.geom_body[geom2];
 
-    // Check body-pair exclude list (from <contact><exclude>)
+    // An excluded body pair (`<contact><exclude>`), found by binary search in
+    // the ascending list (`Model::check_excludes`).
     let exclude_key = (body1.min(body2), body1.max(body2));
-    if model.contact_excludes.contains(&exclude_key) {
+    if model.contact_excludes.binary_search(&exclude_key).is_ok() {
         return false;
     }
 

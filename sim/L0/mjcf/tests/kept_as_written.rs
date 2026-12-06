@@ -1,6 +1,7 @@
 //! What MuJoCo 3.5.0 keeps as written, which this crate kept otherwise
 //! before Rigid-loading RL-12c3: a user data width `<size>` writes where no
-//! object of the kind exists (ledger L461). And a model built in code whose
+//! object of the kind exists (ledger L461); every `<exclude>`, a repeat too,
+//! in MuJoCo's order (ledger L390). And a model built in code whose
 //! equality order names an equality twice or leaves one out, refused (ledger
 //! L347; no document can write either).
 //!
@@ -76,6 +77,59 @@ fn a_user_data_width_is_the_count_size_writes() {
         ];
         assert_eq!(&got, want, "{doc}");
     }
+}
+
+/// Excludes of the bodies `world` 0, `a` 1, `b` 2 and `c` 3, and MuJoCo
+/// 3.5.0's list for each (measured): each pair `(lower, higher)`, a repeat
+/// kept, the list ascending.
+const EXCLUDES: &[(&str, &[(usize, usize)])] = &[
+    (
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="a" body2="b"/><exclude body1="a" body2="b"/></contact></mujoco>"#,
+        &[(1, 2), (1, 2)],
+    ),
+    (
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="a" body2="b"/><exclude body1="b" body2="a"/></contact></mujoco>"#,
+        &[(1, 2), (1, 2)],
+    ),
+    (
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="b" body2="c"/><exclude body1="a" body2="c"/><exclude body1="a" body2="b"/></contact></mujoco>"#,
+        &[(1, 2), (1, 3), (2, 3)],
+    ),
+    (
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="b" body2="c"/><exclude body1="a" body2="b"/><exclude body1="b" body2="c"/><exclude body1="c" body2="b"/></contact></mujoco>"#,
+        &[(1, 2), (2, 3), (2, 3), (2, 3)],
+    ),
+    (
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="world" body2="a"/><exclude body1="c" body2="world"/><exclude body1="a" body2="world"/></contact></mujoco>"#,
+        &[(0, 1), (0, 1), (0, 3)],
+    ),
+    (
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="c" body2="a"/></contact></mujoco>"#,
+        &[(1, 3)],
+    ),
+];
+
+#[test]
+fn every_exclude_is_kept_in_mujocos_order() {
+    for (doc, mujoco) in EXCLUDES {
+        let m = load_model(doc).expect(doc);
+        assert_eq!(m.contact_excludes, *mujoco, "{doc}");
+    }
+}
+
+/// Three overlapping bodies, `a`, `b` and `c`, two of their pairs excluded,
+/// one of them twice in both orders: MuJoCo 3.5.0 lists the one contact left,
+/// of geoms 0 and 2 (`mj_forward`, measured; with no exclude, all three).
+#[test]
+fn a_repeated_exclude_still_excludes_its_pair() {
+    let m = load_model(
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 1.05"><freejoint/><geom size="0.1"/></body><body name="c" pos="0.05 0 1"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="b" body2="c"/><exclude body1="a" body2="b"/><exclude body1="c" body2="b"/></contact></mujoco>"#,
+    )
+    .unwrap();
+    let mut d = m.make_data();
+    d.forward(&m).unwrap();
+    let geoms: Vec<_> = d.contacts.iter().take(d.ncon).map(|c| c.geom).collect();
+    assert_eq!(geoms, [[Some(0), Some(2)]]);
 }
 
 /// A model with two free bodies, `a` and `b`, given `equality`, built.

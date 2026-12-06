@@ -284,7 +284,7 @@ impl ModelBuilder {
             // Contact pairs / excludes (populated by process_contact)
             contact_pairs: vec![],
             contact_pair_set: HashSet::new(),
-            contact_excludes: HashSet::new(),
+            contact_excludes: Vec::new(),
 
             nflex: 0,
             nflexvert: 0,

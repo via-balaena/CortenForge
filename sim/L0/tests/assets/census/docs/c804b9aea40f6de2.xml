@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1"/></body><body name="b" pos="0 0 2"><freejoint/><geom size="0.1"/></body><body name="c" pos="0 0 3"><freejoint/><geom size="0.1"/></body></worldbody><contact><exclude body1="b" body2="c"/><exclude body1="a" body2="b"/><exclude body1="b" body2="c"/><exclude body1="c" body2="b"/></contact></mujoco>

@@ -23,8 +23,8 @@ impl ModelBuilder {
     /// first, and the pairs are sorted by their bodies, stably, as MuJoCo
     /// compiles them.
     ///
-    /// For each `<exclude>`: resolve body names to indices and insert into the
-    /// exclude set.
+    /// For each `<exclude>`: its bodies resolved to indices and held as
+    /// `(lower, higher)`, a repeat kept, the list sorted as MuJoCo compiles it.
     pub(crate) fn process_contact(&mut self, contact: &MjcfContact) -> Result<()> {
         // Process pairs
         for (i, mjcf_pair) in contact.pairs.iter().enumerate() {
@@ -121,9 +121,14 @@ impl ModelBuilder {
             };
             let b1 = body(&mjcf_exclude.body1)?;
             let b2 = body(&mjcf_exclude.body2)?;
-            // Canonical key for symmetry
-            self.contact_excludes.insert((b1.min(b2), b1.max(b2)));
+            self.contact_excludes.push((b1.min(b2), b1.max(b2)));
         }
+        // Each as (lower, higher), a repeat kept, the list in ascending order:
+        // MuJoCo's `exclude_signature`, `(body1 << 16) + body2` with the lower
+        // body first (`user_objects.cc:5869-5883`), sorted
+        // (`user_model.cc:4969-4973`). MuJoCo's sort is stable; here two equal
+        // entries are the same pair of ids, so stability shows nowhere.
+        self.contact_excludes.sort_unstable();
 
         Ok(())
     }
@@ -263,11 +268,11 @@ mod tests {
         assert_eq!(model.contact_pair_set.len(), 1);
     }
 
-    /// `<exclude>` resolves both body names and inserts under a canonical
-    /// (min, max) key; specifying the same pair in opposite order is a
-    /// no-op duplicate.
+    /// `<exclude>` resolves both body names and holds the pair as
+    /// `(lower, higher)`; the same pair written again, in either order, is
+    /// kept again, as MuJoCo keeps it.
     #[test]
-    fn exclude_canonical_key_dedups() {
+    fn a_repeated_exclude_is_kept_lower_body_first() {
         let xml = r#"
             <mujoco model="m">
                 <worldbody>
@@ -281,11 +286,9 @@ mod tests {
             </mujoco>
         "#;
         let model = load_model(xml).expect("load");
-        assert_eq!(model.contact_excludes.len(), 1);
         let a = *model.body_name_to_id.get("a").unwrap();
         let b = *model.body_name_to_id.get("b").unwrap();
-        let key = (a.min(b), a.max(b));
-        assert!(model.contact_excludes.contains(&key));
+        assert_eq!(model.contact_excludes, [(a.min(b), a.max(b)); 2]);
     }
 
     /// Both `<pair>` and `<exclude>` resolve names to ids and surface an

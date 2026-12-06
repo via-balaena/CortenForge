@@ -229,6 +229,7 @@ pub use types::{
     // Name↔index lookup (§59)
     ElementType,
     EqualityType,
+    ExcludeError,
     FlexBendingType,
     FlexSelfCollide,
     GainType,

@@ -1424,7 +1424,7 @@ pub struct ModelBuilder {
     // Contact pairs / excludes (populated by process_contact)
     pub(crate) contact_pairs: Vec<ContactPair>,
     pub(crate) contact_pair_set: HashSet<(usize, usize)>,
-    pub(crate) contact_excludes: HashSet<(usize, usize)>,
+    pub(crate) contact_excludes: Vec<(usize, usize)>,
 
     // Flex deformable body arrays (populated by process_flex_bodies)
     pub(crate) nflex: usize,

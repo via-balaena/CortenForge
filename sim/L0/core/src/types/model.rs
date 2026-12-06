@@ -1185,9 +1185,12 @@ pub struct Model {
     /// Canonical key: `(min(geom1, geom2), max(geom1, geom2))`.
     /// Used to suppress automatic-pipeline contacts for pairs that have explicit overrides.
     pub contact_pair_set: HashSet<(usize, usize)>,
-    /// Excluded body-pair set from `<contact><exclude>`.
-    /// Canonical key: `(min(body1, body2), max(body1, body2))`.
-    pub contact_excludes: HashSet<(usize, usize)>,
+    /// The excluded body pairs, MuJoCo's `exclude_signature`: each
+    /// `<contact><exclude>`'s bodies as `(lower, higher)`, the list in
+    /// ascending order with a repeated exclude kept, as MuJoCo's compiler
+    /// sorts it (`user_model.cc:4969-4973`). Collision finds a pair by binary
+    /// search, so the order is required: [`Self::check_excludes`] checks it.
+    pub contact_excludes: Vec<(usize, usize)>,
 
     // ==================== User Callbacks (DT-79) ====================
     /// Passive force callback; when it runs: [`CbPassive`](super::callbacks::CbPassive).
