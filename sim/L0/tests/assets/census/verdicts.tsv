@@ -160,6 +160,7 @@
 0612f863bec54980	both-refuse
 063a41bc810f31b8	agree
 064dc1d4c46c365d	both-refuse
+0660b2f13ae730a8	both-refuse
 066364a957f30c4b	agree
 067b3f71b113c874	agree
 068395ff46233bff	both-refuse
@@ -382,6 +383,7 @@
 107302b3a42d4647	both-refuse
 107e51ecee0158fc	agree
 108398e1fa9f380a	both-refuse
+10977c56785192f6	both-refuse
 10a16afa1c0c27da	both-refuse
 10c63eb1deebfea8	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
 10ccc3c288ae2387	both-refuse
@@ -409,6 +411,7 @@
 11b5b9bba9b71c49	agree
 11beabb117c3d1e6	agree
 11c09d44bd2ef843	both-refuse
+11c64d15d22da5ba	both-refuse
 11ce1fd51d2db2e8	mj-refuses	divergence=D-HILLMUSCLE
 11d15f269f210f88	both-refuse
 11e0a6cf9b1bcd61	model:meaninertia;dyn:e1:t0:qM	divergence=D-FUSESTATIC-INERTIA
@@ -2882,6 +2885,7 @@
 80859c8b9a5bff71	agree
 809ac3f334a5fc73	both-refuse
 809fc2ad17ccbc42	e1:t0:sensordata	divergence=D-STATIC-ACCELEROMETER
+80abf2b527dac4b0	both-refuse
 80c7d863d71f6ab2	both-refuse
 80da5a6e93ad3d8a	agree
 80de2f3dcca2bcff	agree

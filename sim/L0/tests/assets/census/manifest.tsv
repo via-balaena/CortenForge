@@ -5870,3 +5870,7 @@ e53fbc4d37661d55	sim/L0/mjcf/tests/element_checks.rs:1395
 f1a2bd1967ab4fdd	sim/L0/mjcf/tests/element_checks.rs:1371
 f372a5e23330357b	sim/L0/mjcf/tests/element_checks.rs:1353
 f6ffb53b2ab4eb96	sim/L0/mjcf/tests/element_checks.rs:840
+0660b2f13ae730a8	sim/L0/mjcf/tests/element_checks.rs:896
+10977c56785192f6	sim/L0/mjcf/tests/element_checks.rs:902
+11c64d15d22da5ba	sim/L0/mjcf/tests/element_checks.rs:1427
+80abf2b527dac4b0	sim/L0/mjcf/tests/element_checks.rs:890

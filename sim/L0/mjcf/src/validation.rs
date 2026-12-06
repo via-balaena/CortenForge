@@ -256,6 +256,7 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
 
     // Check actuators
     let mut all_actuator_names = Vec::new();
+    let mut empty_target = false;
     for (i, actuator) in model.actuators.iter().enumerate() {
         let at = || Location::nth(ElementKind::Actuator, Some(&actuator.name), i);
         if !actuator.name.is_empty() {
@@ -263,10 +264,12 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
         }
 
         // A target written empty is a missing one, which MuJoCo 3.5.0's
-        // compile refuses before it resolves the actuator's names
-        // (`user_objects.cc:6816-6818`): refused at the actuator's turn, before
-        // its names are looked up here (where this crate looks them up, before
-        // every compile check: ledger L353).
+        // compile refuses as it compiles the actuator, after the tendons and
+        // before it resolves the actuator's names (`user_objects.cc:6816-6818`):
+        // the builder refuses it there. MuJoCo resolves no later actuator's
+        // names before it, so neither this actuator's nor a later one's are
+        // looked up here (where this crate looks them up, before every compile
+        // check: ledger L353).
         let targets = [
             &actuator.joint,
             &actuator.jointinparent,
@@ -275,10 +278,9 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             &actuator.site,
             &actuator.body,
         ];
-        if targets.iter().any(|target| target.as_deref() == Some("")) {
-            return Err(
-                MjcfError::invalid_model("missing transmission target for actuator").at(at()),
-            );
+        empty_target |= targets.iter().any(|target| target.as_deref() == Some(""));
+        if empty_target {
+            continue;
         }
 
         // Check that joint reference is valid

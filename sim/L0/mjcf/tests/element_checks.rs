@@ -28,7 +28,9 @@
 //! document measured, its checks read from MuJoCo's compiler; and C7's:
 //! thirty-one from the fix-diff pass — an empty target beside a refsite or
 //! before a later actuator's fault, a transmission fault before a later fault
-//! MuJoCo's reader does not make, and branches no test reached).
+//! MuJoCo's reader does not make, and branches no test reached; and C8's:
+//! four of a tendon's fault before an actuator's empty target, from the
+//! same pass's documents).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -883,6 +885,24 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "transmission target 'nosuch' not found in actuator 1",
         "transmission target 'nosuch' not found in actuator 1 (actuator #1)",
     ),
+    (
+        "a tendon's actuator force range, then an actuator's empty joint target",
+        r#"<mujoco><worldbody><body name="b"><joint name="j" limited="true" range="-1 1"/><geom name="g" size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 -.1"/></body><body name="b2" pos="1 0 0"><joint name="j2"/><geom size=".1" mass="1"/></body></worldbody><tendon><fixed name="t0" actuatorfrclimited="true" actuatorfrcrange="1 0"><joint joint="j" coef="1"/></fixed></tendon><actuator><motor joint=""/></actuator></mujoco>"#,
+        "invalid actuatorfrcrange in tendon",
+        "invalid actuatorfrcrange on <tendon>: invalid actuatorfrcrange in tendon (tendon 't0')",
+    ),
+    (
+        "a class's spring length, then an actuator's empty tendon target",
+        r#"<mujoco><default><default class="cs"><tendon springlength="2 1"/></default></default><worldbody><body name="b"><joint name="j" limited="true" range="-1 1"/><geom name="g" size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 -.1"/></body><body name="b2" pos="1 0 0"><joint name="j2"/><geom size=".1" mass="1"/></body></worldbody><tendon><fixed name="t0" class="cs"><joint joint="j" coef="1"/></fixed></tendon><actuator><motor tendon=""/></actuator></mujoco>"#,
+        "invalid springlength in tendon",
+        "invalid springlength on <tendon>: invalid springlength in tendon (tendon 't0')",
+    ),
+    (
+        "a tendon of one site, then an actuator's empty tendon target",
+        r#"<mujoco><worldbody><body name="b"><joint name="j" limited="true" range="-1 1"/><geom name="g" size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 -.1"/></body><body name="b2" pos="1 0 0"><joint name="j2"/><geom size=".1" mass="1"/></body></worldbody><tendon><spatial name="t0" ><site site="s1"/></spatial></tendon><actuator><motor tendon=""/></actuator></mujoco>"#,
+        "tendon 't0' (id = 0): spatial path must contain at least two objects",
+        "tendon 't0' (id = 0): spatial path must contain at least two objects (tendon 't0')",
+    ),
 ];
 
 #[test]
@@ -1401,6 +1421,12 @@ const ORDER: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body name="b"><joint name="j"/><geom name="g" size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 0"/></body></worldbody><actuator><motor joint="j" ctrllimited="bogus" forcerange="x"/></actuator></mujoco>"#,
         "invalid keyword: 'bogus'",
         "invalid keyword \"bogus\" in attribute 'ctrllimited' on <motor> (line 1: actuator > motor)",
+    ),
+    (
+        "a tendon's user data, then an actuator's empty joint target",
+        r#"<mujoco><size nuser_tendon="1"/><worldbody><body name="b"><joint name="j" limited="true" range="-1 1"/><geom name="g" size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 -.1"/></body><body name="b2" pos="1 0 0"><joint name="j2"/><geom size=".1" mass="1"/></body></worldbody><tendon><fixed name="t0" user="1 2"><joint joint="j" coef="1"/></fixed></tendon><actuator><motor joint=""/></actuator></mujoco>"#,
+        "user has more values than nuser_tendon in tendon",
+        "invalid user on <tendon>: user data exceeds nuser_tendon=1 (tendon 't0')",
     ),
 ];
 
