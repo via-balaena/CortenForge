@@ -165,7 +165,9 @@ pub fn short_arrays(m: &Model) -> (Vec<String>, Vec<&'static str>) {
     check("actuator_dyntype", m.actuator_dyntype.len(), m.nu);
     check("actuator_trnid", m.actuator_trnid.len(), m.nu);
     check("actuator_gear", m.actuator_gear.len(), m.nu);
+    check("actuator_ctrllimited", m.actuator_ctrllimited.len(), m.nu);
     check("actuator_ctrlrange", m.actuator_ctrlrange.len(), m.nu);
+    check("actuator_forcelimited", m.actuator_forcelimited.len(), m.nu);
     check("actuator_forcerange", m.actuator_forcerange.len(), m.nu);
     check("actuator_name", m.actuator_name.len(), m.nu);
     check("actuator_act_adr", m.actuator_act_adr.len(), m.nu);

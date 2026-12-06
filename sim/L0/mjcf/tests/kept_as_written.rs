@@ -1,9 +1,11 @@
 //! What MuJoCo 3.5.0 keeps as written, which this crate kept otherwise
 //! before Rigid-loading RL-12c3: a user data width `<size>` writes where no
 //! object of the kind exists (ledger L461); every `<exclude>`, a repeat too,
-//! in MuJoCo's order (ledger L390). And a model built in code whose
-//! equality order names an equality twice or leaves one out, refused (ledger
-//! L347; no document can write either).
+//! in MuJoCo's order (ledger L390); an actuator's control, force and
+//! activation ranges, limited or not, each clamp reading its flag (ledger
+//! L364). And a model built in code whose equality order names an equality
+//! twice or leaves one out, refused (ledger L347; no document can write
+//! either).
 //!
 //! Each document's expected values are MuJoCo 3.5.0's, measured on the
 //! document by path.
@@ -236,5 +238,141 @@ fn an_equality_the_order_leaves_out_is_refused_whatever_its_kind() {
             e.to_string(),
             format!("the equality order does not name {tag} #0")
         );
+    }
+}
+
+/// Actuator documents and MuJoCo 3.5.0's `actuator_ctrllimited`,
+/// `actuator_forcelimited` and `actuator_actlimited`, then the control, force
+/// and activation ranges (measured): each range as written, limited or not,
+/// `0 0` where none.
+const RANGES: &[(&str, [bool; 3], [(f64, f64); 3])] = &[
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" ctrllimited="false" ctrlrange="-1 1"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(-1.0, 1.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" forcelimited="false" forcerange="-2 2"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (-2.0, 2.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><general joint="j" dyntype="filter" dynprm="0.1" actlimited="false" actrange="-1 1"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (-1.0, 1.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" ctrllimited="false" ctrlrange="1 -1"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(1.0, -1.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" forcelimited="false" forcerange="3 -3"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (3.0, -3.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><general joint="j" dyntype="filter" dynprm="0.1" actlimited="false" actrange="2 -2"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (2.0, -2.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" ctrllimited="true" ctrlrange="-1 1"/></actuator></mujoco>"#,
+        [true, false, false],
+        [(-1.0, 1.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><position joint="j" kp="10" ctrllimited="false" ctrlrange="-0.5 0.5"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(-0.5, 0.5), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge" limited="true" range="-1 1"/><geom size="0.1"/></body></worldbody><actuator><muscle joint="j"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><default><motor ctrllimited="false" ctrlrange="-3 3"/></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(-3.0, 3.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><general joint="j" dyntype="filter" dynprm="0.1"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" ctrlrange="0 0"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" forcelimited="auto"/></actuator></mujoco>"#,
+        [false, false, false],
+        [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><intvelocity joint="j" kp="5" actrange="-1 1"/></actuator></mujoco>"#,
+        [false, false, true],
+        [(0.0, 0.0), (0.0, 0.0), (-1.0, 1.0)],
+    ),
+    (
+        r#"<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j" forcerange="-2 2"/></actuator></mujoco>"#,
+        [false, true, false],
+        [(0.0, 0.0), (-2.0, 2.0), (0.0, 0.0)],
+    ),
+];
+
+#[test]
+fn every_actuator_range_is_stored_as_written() {
+    for (doc, limited, ranges) in RANGES {
+        let m = load_model(doc).expect(doc);
+        let flags = [
+            m.actuator_ctrllimited[0],
+            m.actuator_forcelimited[0],
+            m.actuator_actlimited[0],
+        ];
+        assert_eq!(flags, *limited, "{doc}");
+        let stored = [
+            m.actuator_ctrlrange[0],
+            m.actuator_forcerange[0],
+            m.actuator_actrange[0],
+        ];
+        assert_eq!(stored, *ranges, "{doc}");
+    }
+}
+
+/// A range clamps only where limited: a motor's force under a control of 5
+/// and of -5, MuJoCo 3.5.0's (`mj_forward`, measured) — a range written but
+/// not limited, reversed or not, clamps nothing; a limited control or force
+/// range clamps.
+#[test]
+fn a_range_clamps_only_where_limited() {
+    for (doc, want) in [
+        (RANGES[0].0, [5.0, -5.0]),
+        (RANGES[2].0, [5.0, -5.0]),
+        (RANGES[4].0, [5.0, -5.0]),
+        (RANGES[5].0, [5.0, -5.0]),
+        (RANGES[7].0, [1.0, -1.0]),
+        (RANGES[15].0, [2.0, -2.0]),
+    ] {
+        let m = load_model(doc).expect(doc);
+        let mut d = m.make_data();
+        let forces = [5.0, -5.0].map(|ctrl| {
+            d.ctrl[0] = ctrl;
+            d.forward(&m).expect("forward");
+            d.actuator_force[0]
+        });
+        for (got, mujoco) in forces.iter().zip(want) {
+            assert!(
+                (got - mujoco).abs() < 1e-12,
+                "{doc}: forces {forces:?}, MuJoCo's {want:?}"
+            );
+        }
     }
 }

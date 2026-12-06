@@ -235,10 +235,10 @@ fn actuator_left_out(model: &Model, data: &Data, i: usize) -> bool {
     {
         return true;
     }
-    // An unlimited force range is (-inf, inf) (MuJoCo's forcelimited 0).
+    // MuJoCo's test (`engine_derivative.c:1092-1097`).
     let (lo, hi) = model.actuator_forcerange[i];
     let force = data.actuator_force[i];
-    (lo > f64::NEG_INFINITY || hi < f64::INFINITY) && (force <= lo || force >= hi)
+    model.actuator_forcelimited[i] && (force <= lo || force >= hi)
 }
 
 /// Whether an actuator force limit acts on the nominal state: a limited
@@ -2932,7 +2932,7 @@ pub fn mjd_transition_hybrid(
     // is.
     let clamps = !disabled(model, DISABLE_CLAMPCTRL);
     if (0..model.nu).any(|i| {
-        let (lo, hi) = model.actuator_ctrlrange[i];
+        let (lo, hi) = model.actuator_ctrl_bounds(i);
         is_bad(actuator_ctrl_input(model, data, i))
             || (clamps && !(lo..=hi).contains(&data.ctrl[i]))
     }) {
@@ -3670,7 +3670,7 @@ pub fn mjd_transition_hybrid(
                 continue; // Handled in piggybacked FD below
             }
             // Sensor-only FD for this analytical B column
-            let range = model.actuator_ctrlrange[actuator_idx];
+            let range = model.actuator_ctrl_bounds(actuator_idx);
             let nudge_fwd = in_ctrl_range(
                 data.ctrl[actuator_idx],
                 data.ctrl[actuator_idx] + eps,
@@ -3713,7 +3713,7 @@ pub fn mjd_transition_hybrid(
     // piggyback sensor recording
     let nx = 2 * nv + na;
     for &j in &ctrl_fd_indices {
-        let range = model.actuator_ctrlrange[j];
+        let range = model.actuator_ctrl_bounds(j);
         let nudge_fwd = in_ctrl_range(data.ctrl[j], data.ctrl[j] + eps, range);
         let nudge_back = (config.centered || !nudge_fwd)
             && in_ctrl_range(data.ctrl[j] - eps, data.ctrl[j], range);

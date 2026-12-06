@@ -380,7 +380,9 @@ impl ModelBuilder {
             actuator_dyntype: self.actuator_dyntype,
             actuator_trnid: self.actuator_trnid,
             actuator_gear: self.actuator_gear,
+            actuator_ctrllimited: self.actuator_ctrllimited,
             actuator_ctrlrange: self.actuator_ctrlrange,
+            actuator_forcelimited: self.actuator_forcelimited,
             actuator_forcerange: self.actuator_forcerange,
             actuator_name: self.actuator_name,
             actuator_act_adr: self.actuator_act_adr,
@@ -666,10 +668,8 @@ mod tests {
         assert!(!model.jnt_limited[0]);
         assert!(!model.tendon_limited[0]);
         assert!(!model.actuator_actlimited[0]);
-        let (lo, hi) = model.actuator_ctrlrange[1];
-        assert!(lo.is_infinite() && hi.is_infinite(), "ctrl ({lo}, {hi})");
-        let (lo, hi) = model.actuator_forcerange[1];
-        assert!(lo.is_infinite() && hi.is_infinite(), "force ({lo}, {hi})");
+        assert!(!model.actuator_ctrllimited[1]);
+        assert!(!model.actuator_forcelimited[1]);
         assert!(model.try_make_data().is_ok());
         let one_zero_bound = load_model(
             r#"<mujoco><worldbody><body><joint type="hinge" axis="0 1 0" range="0 1"/>

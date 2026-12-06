@@ -767,9 +767,18 @@ pub struct Model {
     pub actuator_trnid: Vec<[usize; 2]>,
     /// Transmission gear ratio (6D: [tx ty tz rx ry rz]).
     pub actuator_gear: Vec<[f64; 6]>,
-    /// Control input limits [min, max].
+    /// Whether the forward pass clamps each actuator's control to its
+    /// `actuator_ctrlrange` (MuJoCo's `actuator_ctrllimited`).
+    pub actuator_ctrllimited: Vec<bool>,
+    /// Each actuator's control range `(min, max)`, as MuJoCo's compiler stores
+    /// it: the range written (or its class's, or the one inherited), limited
+    /// or not, `(0, 0)` where none. Its clamp: [`Self::actuator_ctrl_bounds`].
     pub actuator_ctrlrange: Vec<(f64, f64)>,
-    /// Force output limits [min, max].
+    /// Whether the forward pass clamps each actuator's force to its
+    /// `actuator_forcerange` (MuJoCo's `actuator_forcelimited`).
+    pub actuator_forcelimited: Vec<bool>,
+    /// Each actuator's force range `(min, max)`, stored as the control range
+    /// is. Its clamp: [`Self::actuator_force_bounds`].
     pub actuator_forcerange: Vec<(f64, f64)>,
     /// Optional actuator names.
     pub actuator_name: Vec<Option<String>>,
@@ -813,7 +822,9 @@ pub struct Model {
     /// When true, activation is clamped to `actuator_actrange` after integration.
     /// MuJoCo reference: `m->actuator_actlimited[i]`.
     pub actuator_actlimited: Vec<bool>,
-    /// Activation clamping range (min, max) per actuator.
+    /// Activation clamping range (min, max) per actuator, stored as the control
+    /// range is (sim-mjcf gives a Hill or Millard muscle with neither
+    /// `actlimited` nor `actrange` written `(0, 1)`, limited: CortenForge's).
     /// Only enforced when `actuator_actlimited[i]` is true.
     /// MuJoCo reference: `m->actuator_actrange[2*i]`, `m->actuator_actrange[2*i+1]`.
     pub actuator_actrange: Vec<(f64, f64)>,
@@ -1296,6 +1307,37 @@ impl Model {
             JacobianType::Dense => false,
             JacobianType::Sparse => true,
             JacobianType::Auto => self.nv >= 60,
+        }
+    }
+
+    /// The bounds the forward pass clamps actuator `i`'s control to, unless
+    /// `DISABLE_CLAMPCTRL` is set: its `actuator_ctrlrange` where
+    /// `actuator_ctrllimited`, else none, `(-inf, inf)`, as MuJoCo's
+    /// `clampVec` reads the two (`engine_forward.c:307-309`).
+    ///
+    /// # Panics
+    /// Panics if `i` is not an actuator of the model's flags and ranges.
+    #[must_use]
+    pub fn actuator_ctrl_bounds(&self, i: usize) -> (f64, f64) {
+        if self.actuator_ctrllimited[i] {
+            self.actuator_ctrlrange[i]
+        } else {
+            (f64::NEG_INFINITY, f64::INFINITY)
+        }
+    }
+
+    /// The bounds the forward pass clamps actuator `i`'s force to: its
+    /// `actuator_forcerange` where `actuator_forcelimited`, else none,
+    /// `(-inf, inf)` (`engine_forward.c:540-541`).
+    ///
+    /// # Panics
+    /// Panics if `i` is not an actuator of the model's flags and ranges.
+    #[must_use]
+    pub fn actuator_force_bounds(&self, i: usize) -> (f64, f64) {
+        if self.actuator_forcelimited[i] {
+            self.actuator_forcerange[i]
+        } else {
+            (f64::NEG_INFINITY, f64::INFINITY)
         }
     }
 

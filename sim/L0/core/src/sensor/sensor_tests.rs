@@ -267,7 +267,9 @@ fn test_actuator_pos_sensor() {
     model.actuator_trnid.push([0, usize::MAX]); // joint 0
     model.actuator_gear.push([2.0, 0.0, 0.0, 0.0, 0.0, 0.0]); // gear ratio 2
     model.actuator_dyntype.push(ActuatorDynamics::None);
+    model.actuator_ctrllimited.push(true);
     model.actuator_ctrlrange.push((-1.0, 1.0));
+    model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
     model.actuator_act_adr.push(0);
@@ -314,7 +316,9 @@ fn test_actuator_vel_sensor() {
     model.actuator_trnid.push([0, usize::MAX]);
     model.actuator_gear.push([3.0, 0.0, 0.0, 0.0, 0.0, 0.0]); // gear ratio 3
     model.actuator_dyntype.push(ActuatorDynamics::None);
+    model.actuator_ctrllimited.push(true);
     model.actuator_ctrlrange.push((-1.0, 1.0));
+    model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
     model.actuator_act_adr.push(0);
@@ -869,7 +873,9 @@ fn test_multiple_sensors_coexist() {
     model.actuator_trnid.push([0, usize::MAX]);
     model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     model.actuator_dyntype.push(ActuatorDynamics::None);
+    model.actuator_ctrllimited.push(true);
     model.actuator_ctrlrange.push((-1.0, 1.0));
+    model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
     model.actuator_act_adr.push(0);

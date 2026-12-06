@@ -867,11 +867,15 @@ fn generate(
         model.actuator_trnid.push([tendon_id, 0]);
         model.actuator_name.push(Some(act.name().to_string()));
 
+        // Limited, as MuJoCo reads the `forcerange` the MJCF this crate
+        // writes always holds.
         let (flo, fhi) = act.force_range();
+        model.actuator_forcelimited.push(true);
         model.actuator_forcerange.push((flo, fhi));
 
         // Gear: scale ctrl → force
         if let Some((clo, chi)) = act.ctrl_range() {
+            model.actuator_ctrllimited.push(true);
             model.actuator_ctrlrange.push((clo, chi));
             let max_ctrl = chi.abs().max(clo.abs());
             let max_force = fhi.abs().max(flo.abs());
@@ -882,11 +886,9 @@ fn generate(
             };
             model.actuator_gear.push([gear, 0.0, 0.0, 0.0, 0.0, 0.0]);
         } else {
-            // Unlimited, as sim-core stores it (and as the MJCF this crate
-            // writes leaves `ctrlrange` out).
-            model
-                .actuator_ctrlrange
-                .push((f64::NEG_INFINITY, f64::INFINITY));
+            // Unlimited, `(0, 0)`: no control range.
+            model.actuator_ctrllimited.push(false);
+            model.actuator_ctrlrange.push((0.0, 0.0));
             model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         }
 
@@ -1539,6 +1541,56 @@ mod tests {
             "actuator force {} for ctrl 7",
             data.actuator_force[0]
         );
+    }
+
+    /// An actuator's control is clamped to its ctrl range and its force to its
+    /// force range, as MuJoCo reads the MJCF this crate writes for them.
+    #[test]
+    fn an_actuators_ctrl_and_force_ranges_clamp() {
+        let force = |ctrl_range: Option<(f64, f64)>, ctrl: f64| {
+            let mut motor = ActuatorDef::new("motor", "cable", ActuatorKind::Motor, (-50.0, 50.0));
+            if let Some((lo, hi)) = ctrl_range {
+                motor = motor.with_ctrl_range(lo, hi);
+            }
+            let m = Mechanism::builder("actuated")
+                .part(cuboid_part("a"))
+                .part(cuboid_part("b"))
+                .joint(JointDef::new(
+                    "j",
+                    "a",
+                    "b",
+                    JointKind::Revolute,
+                    Point3::new(5.0, 0.0, 0.0),
+                    Vector3::x(),
+                ))
+                .tendon(TendonDef::new(
+                    "cable",
+                    vec![
+                        TendonWaypoint::new("a", Point3::origin()),
+                        TendonWaypoint::new("b", Point3::new(0.0, 5.0, 0.0)),
+                    ],
+                    0.5,
+                ))
+                .actuator(motor)
+                .build();
+            let model = m.to_model(2.0, 2.0).unwrap();
+            let mut data = model.make_data();
+            data.ctrl[0] = ctrl;
+            data.forward(&model).unwrap();
+            data.actuator_force[0]
+        };
+        for (ctrl_range, ctrl, want) in [
+            (Some((-1.0, 1.0)), 7.0, 1.0),
+            (Some((-1.0, 1.0)), -7.0, -1.0),
+            (None, 70.0, 50.0),
+            (None, -70.0, -50.0),
+        ] {
+            let got = force(ctrl_range, ctrl);
+            assert!(
+                (got - want).abs() < 1e-12,
+                "ctrl {ctrl}, ctrl range {ctrl_range:?}: actuator force {got}"
+            );
+        }
     }
 
     // ── 8. Single part mechanism ───────────────────────────────────

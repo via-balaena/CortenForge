@@ -1,0 +1,1 @@
+<mujoco><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><general joint="j" dyntype="filter" dynprm="0.1" actlimited="false" actrange="-1 1"/></actuator></mujoco>

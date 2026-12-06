@@ -1,0 +1,1 @@
+<mujoco><default><motor ctrllimited="false" ctrlrange="-3 3"/></default><worldbody><body pos="0 0 1"><joint name="j" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>

@@ -109,7 +109,7 @@ impl Pid {
     /// own `NextActivation`, Euler here).
     fn ctrl(model: &Model, data: &Data, i: usize, actearly: bool) -> f64 {
         if model.actuator_dyntype[i] == ActuatorDynamics::None {
-            let (lo, hi) = model.actuator_ctrlrange[i];
+            let (lo, hi) = model.actuator_ctrl_bounds(i);
             return data.ctrl[i].clamp(lo, hi);
         }
         let adr = model.actuator_act_adr[i] + model.actuator_act_num[i] - 1;
@@ -324,11 +324,12 @@ fn patched(case: &Value) -> Model {
         floats(&compiled["forcerange"]),
     );
     for a in 0..model.nu {
-        let want = if limited[a] == 1 {
-            (range[2 * a], range[2 * a + 1])
-        } else {
-            (f64::NEG_INFINITY, f64::INFINITY)
-        };
+        assert_eq!(
+            model.actuator_forcelimited[a],
+            limited[a] == 1,
+            "{name}: forcelimited {a}"
+        );
+        let want = (range[2 * a], range[2 * a + 1]);
         assert_eq!(model.actuator_forcerange[a], want, "{name}: forcerange {a}");
     }
     let gear0: Vec<f64> = model.actuator_gear.iter().map(|g| g[0]).collect();

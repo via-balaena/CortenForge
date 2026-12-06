@@ -80,20 +80,16 @@ impl ModelBuilder {
                 .map_or(DEFAULT_GEAR, |gear| gear.over(DEFAULT_GEAR)),
         );
 
-        // A limited control or force range as written, `0 0` when none
-        // (refused by `check_actuators`, as MuJoCo refuses it); an unlimited
-        // one unbounded, which the forward pass clamps to.
-        let unbounded = (f64::NEG_INFINITY, f64::INFINITY);
-        self.actuator_ctrlrange.push(if ctrl.limited {
-            ctrlrange.unwrap_or((0.0, 0.0))
-        } else {
-            unbounded
-        });
-        self.actuator_forcerange.push(if force.limited {
-            spec.forcerange.unwrap_or((0.0, 0.0))
-        } else {
-            unbounded
-        });
+        // A control or force range as MuJoCo's compiler stores it: as written,
+        // limited or not, `0 0` when none (a limited one with none refused by
+        // `check_actuators`, as MuJoCo refuses it); its flag says whether the
+        // forward pass clamps to it.
+        self.actuator_ctrllimited.push(ctrl.limited);
+        self.actuator_ctrlrange
+            .push(ctrlrange.unwrap_or((0.0, 0.0)));
+        self.actuator_forcelimited.push(force.limited);
+        self.actuator_forcerange
+            .push(spec.forcerange.unwrap_or((0.0, 0.0)));
 
         // A Hill or Millard muscle's activation (CortenForge's) is limited to
         // (0, 1) when neither its `actlimited` nor its `actrange` is written
@@ -114,11 +110,7 @@ impl ModelBuilder {
             actrange = Some((0.0, 1.0));
         }
         self.actuator_actlimited.push(act.limited);
-        self.actuator_actrange.push(if act.limited {
-            actrange.unwrap_or((0.0, 0.0))
-        } else {
-            (0.0, 0.0) // Unused when actlimited=false
-        });
+        self.actuator_actrange.push(actrange.unwrap_or((0.0, 0.0)));
         self.actuator_automatic
             .push(limits::automatic_pair(force, ctrl, act));
         // Its history as written: its samples checked with its other faults, in
@@ -1435,10 +1427,7 @@ mod tests {
         let bits = |r: (f64, f64)| (r.0.to_bits(), r.1.to_bits());
         let ctrl = |act: &str, default: &str| {
             let model = load_model(&inheritrange_model(act, default)).expect(act);
-            assert!(
-                model.actuator_ctrlrange[0].0.is_finite(),
-                "{act}: not limited"
-            );
+            assert!(model.actuator_ctrllimited[0], "{act}: not limited");
             bits(model.actuator_ctrlrange[0])
         };
         let hinge = bits((-0.5235987755982989, 1.0471975511965976));
@@ -1497,7 +1486,7 @@ mod tests {
             class,
         ))
         .expect("motor");
-        assert!(motor.actuator_ctrlrange[0].0.is_infinite());
+        assert!(!motor.actuator_ctrllimited[0]);
         // An actuator takes a class's inheritrange only with a position
         // servo's gain and bias: no bias, a bias not -kp, an affine gain each
         // take nothing (MuJoCo: ctrllimited 0, measured).
@@ -1507,7 +1496,7 @@ mod tests {
             r#"<general joint="h" class="c" gaintype="affine" biastype="affine" gainprm="5" biasprm="0 -5"/>"#,
         ] {
             let model = load_model(&inheritrange_model(general, class)).expect(general);
-            assert!(model.actuator_ctrlrange[0].0.is_infinite(), "{general}");
+            assert!(!model.actuator_ctrllimited[0], "{general}");
         }
         // A class's inheritrange reaches a class below it.
         let nested = r#"<default><default class="p"><position inheritrange="1"/><default class="c"><position kp="3"/></default></default></default>"#;
@@ -1535,7 +1524,7 @@ mod tests {
             "",
         ))
         .expect("negative");
-        assert!(negative.actuator_ctrlrange[0].0.is_infinite());
+        assert!(!negative.actuator_ctrllimited[0]);
         // An intvelocity's activation range.
         let act = |a: &str| {
             let model = load_model(&inheritrange_model(a, "")).expect(a);

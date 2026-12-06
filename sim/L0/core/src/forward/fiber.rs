@@ -341,8 +341,10 @@ mod tests {
         model.actuator_dyntype = vec![ActuatorDynamics::Muscle];
         model.actuator_trnid = vec![[0, usize::MAX]]; // joint 0
         model.actuator_gear = vec![[gear, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("muscle".to_string())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![1];
@@ -512,8 +514,10 @@ mod tests {
         model.actuator_dyntype = vec![ActuatorDynamics::None];
         model.actuator_trnid = vec![[0, usize::MAX]];
         model.actuator_gear = vec![[2.0, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("motor".to_string())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![0];
@@ -563,6 +567,7 @@ mod tests {
     #[test]
     fn test_control_clamping() {
         let mut model = build_muscle_model_joint(1.0);
+        model.actuator_ctrllimited[0] = true;
         model.actuator_ctrlrange[0] = (-1.0, 1.0);
 
         let mut data = model.make_data();
@@ -591,6 +596,7 @@ mod tests {
     #[test]
     fn test_force_clamping() {
         let mut model = build_muscle_model_joint(1.0);
+        model.actuator_forcelimited[0] = true;
         model.actuator_forcerange[0] = (-100.0, 0.0);
 
         let mut data = model.make_data();
@@ -810,8 +816,10 @@ mod tests {
         model.actuator_dyntype = vec![dyntype];
         model.actuator_trnid = vec![[0, usize::MAX]];
         model.actuator_gear = vec![[gear, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("act".to_string())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![0];
@@ -1037,8 +1045,10 @@ mod tests {
         model.actuator_dyntype = vec![ActuatorDynamics::None];
         model.actuator_trnid = vec![[0, usize::MAX]];
         model.actuator_gear = vec![[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("act".to_string())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![0];
@@ -1157,8 +1167,10 @@ mod tests {
             [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], // position: gear=1
             [3.0, 0.0, 0.0, 0.0, 0.0, 0.0], // motor: gear=3
         ];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY); 2];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY); 2];
+        model.actuator_ctrllimited = vec![false; 2];
+        model.actuator_ctrlrange = vec![(0.0, 0.0); 2];
+        model.actuator_forcelimited = vec![false; 2];
+        model.actuator_forcerange = vec![(0.0, 0.0); 2];
         model.actuator_name = vec![Some("pos_act".to_string()), Some("motor_act".to_string())];
         model.actuator_act_adr = vec![0, 0];
         model.actuator_act_num = vec![0, 0];
@@ -1309,8 +1321,10 @@ mod tests {
         model.actuator_dyntype = vec![ActuatorDynamics::None];
         model.actuator_trnid = vec![[0, usize::MAX]];
         model.actuator_gear = vec![[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("motor".to_string())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![0];
@@ -1429,8 +1443,10 @@ mod tests {
         model.actuator_dyntype = vec![ActuatorDynamics::HillMuscle];
         model.actuator_trnid = vec![[0, usize::MAX]];
         model.actuator_gear = vec![[gear, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("hill".to_string())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![1];
@@ -1631,12 +1647,10 @@ mod tests {
         model.actuator_dyntype.push(ActuatorDynamics::Muscle);
         model.actuator_trnid.push([0, usize::MAX]);
         model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        model
-            .actuator_ctrlrange
-            .push((f64::NEG_INFINITY, f64::INFINITY));
-        model
-            .actuator_forcerange
-            .push((f64::NEG_INFINITY, f64::INFINITY));
+        model.actuator_ctrllimited.push(false);
+        model.actuator_ctrlrange.push((0.0, 0.0));
+        model.actuator_forcelimited.push(false);
+        model.actuator_forcerange.push((0.0, 0.0));
         model.actuator_name.push(Some("muscle_ref".to_string()));
         model.actuator_act_adr.push(1);
         model.actuator_act_num.push(1);

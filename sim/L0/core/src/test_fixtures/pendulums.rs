@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn an_unlimited_motor_reads_a_bad_control_as_zero() {
         let m = pendulum_with_angle_sensor();
-        assert_eq!(m.actuator_ctrlrange[0], (f64::NEG_INFINITY, f64::INFINITY));
+        assert!(!m.actuator_ctrllimited[0]);
         for (ctrl, force, count) in [(f64::INFINITY, 0.0, 1), (1e11, 0.0, 1), (1e10, 1e10, 0)] {
             let mut d = m.make_data();
             d.ctrl[0] = ctrl;

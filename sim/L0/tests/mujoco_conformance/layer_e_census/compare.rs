@@ -420,8 +420,10 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     d.close_rows("actuator_biasprm", nu, |i| {
         params_used(str_at(&mj["actuator_biastype"], i))
     });
-    let act_limited = d.where_mj(nu, |m, i| int_at(&m["actuator_actlimited"], i) != 0);
-    d.close_at("actuator_actrange", &act_limited);
+    // Every activation range, limited or not: MuJoCo's as stored, as this
+    // crate stores it since Rigid-loading RL-12c3 (before it, only where
+    // limited).
+    d.close("actuator_actrange");
     // Every actuator's length range: MuJoCo's compiler computes a muscle's
     // and keeps the rest as written or (0, 0), as this crate's loader does
     // since Rigid-loading PR RL-11a (before it, every actuator took its

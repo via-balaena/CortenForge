@@ -982,7 +982,7 @@ fn a_cylinder_under_a_servo_class_inheritrange() {
         (m.actuator_gainprm[0][0], m.actuator_biasprm[0][1]),
         (0.0, -1.0)
     );
-    assert!(m.actuator_ctrlrange[0].0.is_infinite());
+    assert!(!m.actuator_ctrllimited[0]);
     let err = load_model(
         r#"<mujoco><default><default class="c"><position kp="1" inheritrange="1"/></default></default><worldbody><body><joint name="h" type="hinge" range="-30 60"/><geom size="0.1"/></body></worldbody><actuator><cylinder class="c" joint="h" area="1"/></actuator></mujoco>"#,
     )

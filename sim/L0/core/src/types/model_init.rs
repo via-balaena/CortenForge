@@ -387,7 +387,9 @@ impl Model {
             actuator_dyntype: vec![],
             actuator_trnid: vec![],
             actuator_gear: vec![],
+            actuator_ctrllimited: vec![],
             actuator_ctrlrange: vec![],
+            actuator_forcelimited: vec![],
             actuator_forcerange: vec![],
             actuator_name: vec![],
             actuator_act_adr: vec![],
@@ -612,9 +614,8 @@ impl Model {
     /// - a limited ball joint: `lower == 0` (`:2912`);
     /// - a joint's limited actuator force range: `lower < upper` (`:2941`);
     ///   a tendon's: `lower < upper`, holding 0 (`:6431-6435`);
-    /// - an actuator's ctrl and force range: `lower < upper` (`:6883-6888`).
-    ///   They have no `limited` flag here; an unlimited one is stored as
-    ///   `(-inf, inf)`, so these two may have infinite bounds.
+    /// - an actuator's control and force range when limited: `lower < upper`
+    ///   (`:6883-6888`); these two may have infinite bounds.
     ///
     /// The others must also be finite, which MuJoCo does not check. A NaN
     /// bound fails every rule.
@@ -679,13 +680,21 @@ impl Model {
             }
         }
         let clamps = [
-            ("actuator_ctrlrange", &self.actuator_ctrlrange),
-            ("actuator_forcerange", &self.actuator_forcerange),
+            (
+                "actuator_ctrlrange",
+                &self.actuator_ctrllimited,
+                &self.actuator_ctrlrange,
+            ),
+            (
+                "actuator_forcerange",
+                &self.actuator_forcelimited,
+                &self.actuator_forcerange,
+            ),
         ];
-        for (field, ranges) in clamps {
-            for (index, &(lo, hi)) in ranges.iter().enumerate() {
+        for (field, limited, ranges) in clamps {
+            for (index, (&limited, &(lo, hi))) in limited.iter().zip(ranges).enumerate() {
                 let increasing = lo < hi;
-                if !increasing {
+                if limited && !increasing {
                     return Err(RangeError { field, index });
                 }
             }
@@ -2357,7 +2366,7 @@ mod joint_layout_tests {
         type Edit = fn(&mut Model);
         let inf = f64::INFINITY;
         let refused = |field| Err(RangeError { field, index: 0 });
-        let chain: [(&str, Edit, Result<(), RangeError>); 15] = [
+        let chain: [(&str, Edit, Result<(), RangeError>); 17] = [
             ("as built", |_| {}, Ok(())),
             (
                 "hinge backwards",
@@ -2395,14 +2404,30 @@ mod joint_layout_tests {
                 refused("actuator_ctrlrange"),
             ),
             (
-                "ctrl unlimited",
+                "ctrl limited infinite",
                 |m| m.actuator_ctrlrange[0] = (-f64::INFINITY, f64::INFINITY),
                 Ok(()),
             ),
             (
-                "force backwards",
-                |m| m.actuator_forcerange[0] = (2.0, -2.0),
+                "ctrl unlimited backwards",
+                |m| {
+                    m.actuator_ctrllimited[0] = false;
+                    m.actuator_ctrlrange[0] = (1.0, -1.0);
+                },
+                Ok(()),
+            ),
+            (
+                "force limited backwards",
+                |m| {
+                    m.actuator_forcelimited[0] = true;
+                    m.actuator_forcerange[0] = (2.0, -2.0);
+                },
                 refused("actuator_forcerange"),
+            ),
+            (
+                "force unlimited backwards",
+                |m| m.actuator_forcerange[0] = (2.0, -2.0),
+                Ok(()),
             ),
             (
                 "act limited backwards",

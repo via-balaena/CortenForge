@@ -730,9 +730,8 @@ pub fn unclamped_next_activation(
 
 /// The control input actuator `i` acts on: `data.ctrl[i]`, or for a delayed
 /// actuator its history buffer read at `time - actuator_delay[i]`, clamped to
-/// its `ctrlrange` unless `DISABLE_CLAMPCTRL` is set. sim-mjcf gives an
-/// actuator without a control limit the range `(-inf, inf)`, which clamping
-/// leaves as is.
+/// its bounds ([`Model::actuator_ctrl_bounds`]: its `ctrlrange` where
+/// limited) unless `DISABLE_CLAMPCTRL` is set.
 pub fn actuator_ctrl_input(model: &Model, data: &Data, i: usize) -> f64 {
     // MuJoCo tests the delay for non-zero (`engine_forward.c:304`).
     let ctrl = if model.nhistory > 0 && model.actuator_delay[i] != 0.0 {
@@ -743,7 +742,8 @@ pub fn actuator_ctrl_input(model: &Model, data: &Data, i: usize) -> f64 {
     if disabled(model, DISABLE_CLAMPCTRL) {
         ctrl
     } else {
-        ctrl.clamp(model.actuator_ctrlrange[i].0, model.actuator_ctrlrange[i].1)
+        let (lo, hi) = model.actuator_ctrl_bounds(i);
+        ctrl.clamp(lo, hi)
     }
 }
 
@@ -1032,9 +1032,9 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
         scale_tendon_forces(model, data);
     }
 
-    // --- 5. Every actuator's force clamped to its range (`:540-541`) ---
+    // --- 5. Every limited actuator's force clamped to its range (`:540-541`) ---
     for i in 0..model.nu {
-        let (lo, hi) = model.actuator_forcerange[i];
+        let (lo, hi) = model.actuator_force_bounds(i);
         data.actuator_force[i] = data.actuator_force[i].clamp(lo, hi);
     }
 
@@ -1279,10 +1279,12 @@ mod millard_engine_tests {
         model.actuator_dyntype = vec![ActuatorDynamics::MillardMuscle];
         model.actuator_trnid = vec![[0, usize::MAX]];
         model.actuator_gear = vec![[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]];
-        model.actuator_ctrlrange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
-        // DEFAULT (unbounded) force range on purpose: the muscle's non-negative floor
+        model.actuator_ctrllimited = vec![false];
+        model.actuator_ctrlrange = vec![(0.0, 0.0)];
+        // An unlimited force range on purpose: the muscle's non-negative floor
         // must come from the force model itself, not from a configured forcerange.
-        model.actuator_forcerange = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        model.actuator_forcelimited = vec![false];
+        model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("millard".into())];
         model.actuator_act_adr = vec![0];
         model.actuator_act_num = vec![1];

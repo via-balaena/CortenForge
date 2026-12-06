@@ -611,7 +611,8 @@ fn resolve_sensor(name: &str, model: &Model) -> Result<Extractor, SpaceError> {
 /// 4 for `mocap_quat`).
 #[derive(Debug, Clone)]
 enum Injector {
-    /// `action[offset..]` → `data.ctrl[range]`.  Clamped to `actuator_ctrlrange`.
+    /// `action[offset..]` → `data.ctrl[range]`.  Clamped to each actuator's
+    /// control bounds ([`Model::actuator_ctrl_bounds`]).
     Ctrl(Range<usize>),
     /// `action[offset..]` → `data.qfrc_applied[range]`.
     QfrcApplied(Range<usize>),
@@ -643,7 +644,7 @@ impl Injector {
             Self::Ctrl(r) => {
                 for (i, &val) in r.clone().zip(action_slice.iter()) {
                     let v = f64::from(val);
-                    let (lo, hi) = model.actuator_ctrlrange[i];
+                    let (lo, hi) = model.actuator_ctrl_bounds(i);
                     data.ctrl[i] = v.clamp(lo, hi);
                 }
             }
@@ -696,7 +697,7 @@ impl Injector {
 /// The action tensor is a flat `f32` vector.  Each injector consumes a
 /// contiguous slice of that vector and writes it to the corresponding
 /// `Data` field, casting `f32→f64`.  `Ctrl` injectors additionally clamp
-/// to `model.actuator_ctrlrange`.
+/// to each actuator's control bounds ([`Model::actuator_ctrl_bounds`]).
 ///
 /// Constructed via [`ActionSpace::builder()`].
 #[derive(Debug, Clone)]
@@ -722,7 +723,8 @@ impl ActionSpace {
 
     /// A [`TensorSpec`] describing this action space.
     ///
-    /// For `Ctrl` injectors the bounds come from `model.actuator_ctrlrange`.
+    /// For `Ctrl` injectors the bounds are each actuator's control bounds
+    /// ([`Model::actuator_ctrl_bounds`]).
     /// Other injectors are unbounded (`-inf..inf`).
     // f64 ctrl ranges → f32 TensorSpec bounds at the sim/ML boundary.
     #[must_use]
@@ -733,7 +735,7 @@ impl ActionSpace {
         for (offset, inj) in &self.injectors {
             if let Injector::Ctrl(r) = inj {
                 for (k, i) in r.clone().enumerate() {
-                    let (lo, hi) = model.actuator_ctrlrange[i];
+                    let (lo, hi) = model.actuator_ctrl_bounds(i);
                     low[offset + k] = lo as f32;
                     high[offset + k] = hi as f32;
                 }
@@ -748,8 +750,8 @@ impl ActionSpace {
 
     /// Apply an action tensor to a single `Data` instance.
     ///
-    /// Casts `f32→f64`.  Clamps `Ctrl` injectors to
-    /// `model.actuator_ctrlrange`.
+    /// Casts `f32→f64`.  Clamps `Ctrl` injectors to each actuator's control
+    /// bounds ([`Model::actuator_ctrl_bounds`]).
     pub fn apply(&self, action: &Tensor, data: &mut Data, model: &Model) {
         let slice = action.as_slice();
         for (offset, inj) in &self.injectors {
@@ -1620,6 +1622,18 @@ mod tests {
         let high = spec.high.unwrap();
         assert_eq!(low[0], -1.0_f32);
         assert_eq!(high[0], 1.0_f32);
+    }
+
+    /// An actuator with no control limit gives an unbounded action, whatever
+    /// its stored `ctrlrange`.
+    #[test]
+    fn action_spec_of_an_unlimited_actuator_is_unbounded() {
+        let (model, _data) = pendulum();
+        assert!(!model.actuator_ctrllimited[0]);
+        let space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
+        let spec = space.spec(&model);
+        assert_eq!(spec.low.unwrap()[0], f32::NEG_INFINITY);
+        assert_eq!(spec.high.unwrap()[0], f32::INFINITY);
     }
 
     #[test]
