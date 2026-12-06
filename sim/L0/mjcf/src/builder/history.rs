@@ -89,11 +89,14 @@ pub fn check_history(model: &Model) -> Result<()> {
 /// 1))`, `period` a sensor's interval period, 0 for an actuator or a sensor
 /// with none (a sample every timestep, so `nsample`). The floor's argument
 /// takes [`SPAN_TOLERANCE`], so a period written as a multiple of the
-/// timestep counts as one. Measured on MuJoCo 3.5.0 (RL-12c1, 400 generated
-/// documents, each read against MuJoCo's own held sample times): every delay
-/// longer than it read before the oldest sample at some step, none shorter
-/// did, but at a step whose sample MuJoCo's clock took a step late, and
-/// before any step had filled the buffer.
+/// timestep counts as one. Measured on MuJoCo 3.5.0 (RL-12c1): of 400
+/// generated documents, none within 0.004 of a timestep of their span, each
+/// read against MuJoCo's own held sample times, every one longer than its
+/// span read before the oldest sample at some step and none shorter did, but
+/// at a step whose sample MuJoCo's clock took a step late or before any step
+/// had filled the buffer; the fix-diff pass's exact emulation of MuJoCo's
+/// reset and inserts gave this span as the oldest sample's least age in 3,000
+/// of 3,000 configurations.
 fn span_steps(nsample: i32, period: f64, timestep: f64) -> f64 {
     let steps = f64::from(nsample - 1) * (period / timestep).max(1.0);
     1.0 + (steps * (1.0 + SPAN_TOLERANCE)).floor()
@@ -114,9 +117,11 @@ fn negative_nsample() -> String {
 fn past_buffer(nsample: i32, period: f64, delay: f64, timestep: f64) -> String {
     let buffer = if period > 0.0 {
         format!(
-            "{nsample} samples at interval {period} of timestep {timestep}, spanning {} \
-             timesteps",
-            span_steps(nsample, period, timestep)
+            "{nsample} samples at interval {period} of timestep {timestep}, spanning {}",
+            match span_steps(nsample, period, timestep) {
+                1.0 => "1 timestep".to_owned(),
+                steps => format!("{steps} timesteps"),
+            }
         )
     } else {
         format!("{nsample} samples of timestep {timestep}")
