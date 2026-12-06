@@ -9,7 +9,7 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     InertiaFromGeom, MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfModel,
-    MjcfOption, MjcfTendon, MjcfTendonType, SpatialPathElement, TfAuto,
+    MjcfOption, MjcfTendon, MjcfTendonType, TfAuto,
 };
 
 /// Validation result containing the flattened body tree structure.
@@ -275,17 +275,25 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             return Err(MjcfError::undefined(ElementKind::Site, site_name).at(at()));
         }
 
-        // Check that refsite reference is valid
+        // Check that refsite reference is valid: only beside a site target, as
+        // MuJoCo 3.5.0 resolves it (its reader refuses a refsite beside any
+        // other target; with none, its compile names the missing target).
         if let Some(ref refsite_name) = actuator.refsite
+            && actuator.site.is_some()
             && !site_names_set.contains(refsite_name.as_str())
         {
             return Err(MjcfError::undefined(ElementKind::Site, refsite_name).at(at()));
         }
 
-        // Check mutual exclusivity of transmission targets
+        // Mutual exclusivity of the transmission targets, in MuJoCo 3.5.0's
+        // reader's words (`xml_native_reader.cc:2342-2344`): a document's
+        // refused as it is read (`parser::actuator`), a model built in code's
+        // here.
         let target_count = [
             actuator.joint.is_some(),
+            actuator.jointinparent.is_some(),
             actuator.tendon.is_some(),
+            actuator.cranksite.is_some(),
             actuator.site.is_some(),
             actuator.body.is_some(),
         ]
@@ -293,9 +301,10 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
         .filter(|&&v| v)
         .count();
         if target_count > 1 {
-            return Err(
-                MjcfError::conflicting("actuator", &["joint", "tendon", "site", "body"]).at(at()),
-            );
+            return Err(MjcfError::invalid_model(
+                "actuator can have at most one of transmission target",
+            )
+            .at(at()));
         }
     }
 
@@ -886,7 +895,9 @@ fn check_tendons(model: &MjcfModel) -> Result<()> {
     for (i, tendon) in model.tendons.iter().enumerate() {
         let checked = match tendon.tendon_type {
             MjcfTendonType::Fixed => validate_fixed_tendon(tendon, i, &joint_names),
-            MjcfTendonType::Spatial => validate_spatial_tendon(tendon, &site_names, &geom_names),
+            // A spatial path's checks are MuJoCo 3.5.0's tendon compile's, in its
+            // order and words, where it makes them (`builder::tendon`).
+            MjcfTendonType::Spatial => Ok(()),
         }
         .and_then(|()| validate_tendon_params(tendon));
         checked.map_err(|e| {
@@ -921,141 +932,6 @@ fn validate_fixed_tendon(
             );
         }
     }
-    Ok(())
-}
-
-/// Validate a spatial tendon: path structure, adjacency rules, and name resolution.
-fn validate_spatial_tendon(
-    tendon: &MjcfTendon,
-    site_names: &HashSet<String>,
-    geom_names: &HashSet<String>,
-) -> Result<()> {
-    let site_count = tendon
-        .path_elements
-        .iter()
-        .filter(|e| matches!(e, SpatialPathElement::Site { .. }))
-        .count();
-
-    // Rule 3: must have at least 2 sites
-    if site_count < 2 {
-        return Err(MjcfError::invalid_model(format!(
-            "spatial tendon needs at least 2 sites, has {site_count}"
-        )));
-    }
-
-    // Rule 1: path must start and end with a Site
-    if let Some(first) = tendon.path_elements.first()
-        && !matches!(first, SpatialPathElement::Site { .. })
-    {
-        return Err(MjcfError::invalid_model(
-            "spatial tendon path must start with a Site element",
-        ));
-    }
-    if let Some(last) = tendon.path_elements.last()
-        && !matches!(last, SpatialPathElement::Site { .. })
-    {
-        return Err(MjcfError::invalid_model(
-            "spatial tendon path must end with a Site element",
-        ));
-    }
-
-    // Rules 2, 6: validate element adjacency
-    for (i, elem) in tendon.path_elements.iter().enumerate() {
-        match elem {
-            SpatialPathElement::Geom { .. } => {
-                // Rule 2: every Geom must be immediately followed by a Site
-                let next = tendon.path_elements.get(i + 1);
-                if !matches!(next, Some(SpatialPathElement::Site { .. })) {
-                    return Err(MjcfError::invalid_model(format!(
-                        "spatial tendon: Geom element at position {i} \
-                         must be immediately followed by a Site element"
-                    )));
-                }
-            }
-            SpatialPathElement::Pulley { divisor } => {
-                // Rule 7: divisor must be positive
-                if *divisor <= 0.0 {
-                    return Err(MjcfError::invalid_value(
-                        "pulley",
-                        "divisor",
-                        format!("Pulley at position {i} has non-positive divisor {divisor}"),
-                    ));
-                }
-                // Rule 6: Pulley must not be immediately followed by a Geom
-                let next = tendon.path_elements.get(i + 1);
-                if matches!(next, Some(SpatialPathElement::Geom { .. })) {
-                    return Err(MjcfError::invalid_model(format!(
-                        "spatial tendon: Pulley at position {i} \
-                         must not be immediately followed by a Geom element"
-                    )));
-                }
-            }
-            SpatialPathElement::Site { .. } => {}
-        }
-    }
-
-    // Rule 8: each pulley-delimited branch must contain at least 2 sites (warning)
-    {
-        let mut branch_start = 0;
-        let mut branch_idx = 0usize;
-        for (i, elem) in tendon.path_elements.iter().enumerate() {
-            if matches!(elem, SpatialPathElement::Pulley { .. }) {
-                let branch_sites = tendon.path_elements[branch_start..i]
-                    .iter()
-                    .filter(|e| matches!(e, SpatialPathElement::Site { .. }))
-                    .count();
-                if branch_sites < 2 {
-                    tracing::warn!(
-                        "Spatial tendon '{}': branch {} (elements {}..{}) \
-                         has fewer than 2 sites",
-                        tendon.name,
-                        branch_idx,
-                        branch_start,
-                        i
-                    );
-                }
-                branch_start = i + 1;
-                branch_idx += 1;
-            }
-        }
-        // Final branch (after last pulley or entire path if no pulleys)
-        let branch_sites = tendon.path_elements[branch_start..]
-            .iter()
-            .filter(|e| matches!(e, SpatialPathElement::Site { .. }))
-            .count();
-        if branch_sites < 2 {
-            tracing::warn!(
-                "Spatial tendon '{}': branch {} (elements {}..) \
-                 has fewer than 2 sites",
-                tendon.name,
-                branch_idx,
-                branch_start
-            );
-        }
-    }
-
-    // Rule 4: all referenced names must resolve
-    for elem in &tendon.path_elements {
-        match elem {
-            SpatialPathElement::Site { site } => {
-                if !site_names.contains(site.as_str()) {
-                    return Err(MjcfError::undefined(ElementKind::Site, site));
-                }
-            }
-            SpatialPathElement::Geom { geom, sidesite } => {
-                if !geom_names.contains(geom.as_str()) {
-                    return Err(MjcfError::undefined(ElementKind::Geom, geom));
-                }
-                if let Some(ss) = sidesite
-                    && !site_names.contains(ss.as_str())
-                {
-                    return Err(MjcfError::undefined(ElementKind::Site, ss));
-                }
-            }
-            SpatialPathElement::Pulley { .. } => {}
-        }
-    }
-
     Ok(())
 }
 

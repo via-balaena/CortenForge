@@ -283,7 +283,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "fixed neg then spatial neg",
         r#"<mujoco><worldbody><site name="s0" pos="0.1 0 1.2"/><site name="s9" pos="-0.1 0 1.2"/><body name="b1" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/><inertial pos="0 0 -0.15" mass="0.5" diaginertia="0.004 0.004 0.0002"/><site name="s1" pos="0.05 0 -0.1"/><body name="b2" pos="0 0 -0.3"><joint name="j2" type="hinge" axis="0 1 0"/><inertial pos="0 0 -0.15" mass="0.5" diaginertia="0.004 0.004 0.0002"/><site name="s2" pos="0.05 0 -0.2"/></body></body><body name="wb" pos="0.1 0 0.9"><geom name="w" type="sphere" size="0.04"/></body></worldbody><tendon><fixed armature="-0.1"><joint joint="j1" coef="1"/></fixed><spatial armature="-0.1"><site site="s0"/><site site="s2"/></spatial></tendon></mujoco>"#,
         "tendon '' (id = 1): tendon armature cannot be negative",
-        "invalid armature on <tendon>: tendon armature cannot be negative (tendon #1)",
+        "tendon '' (id = 1): tendon armature cannot be negative (tendon #1)",
     ),
     (
         "neg after bad flex",
@@ -319,7 +319,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "nested free then spatial negative",
         r#"<mujoco><worldbody><site name="s0" pos="0 0 2"/><body name="a" pos="0 0 1"><joint type="hinge"/><geom type="sphere" size="0.1"/><body name="b" pos="0 0 -0.3"><freejoint/><geom type="sphere" size="0.1"/><site name="s1"/></body></body></worldbody><tendon><spatial name="t" armature="-0.1"><site site="s0"/><site site="s1"/></spatial></tendon></mujoco>"#,
         "tendon 't' (id = 0): tendon armature cannot be negative",
-        "invalid armature on <tendon>: tendon armature cannot be negative (tendon 't')",
+        "tendon 't' (id = 0): tendon armature cannot be negative (tendon 't')",
     ),
     (
         "nested free then fixed negative",
@@ -331,7 +331,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "ball slide then spatial negative",
         r#"<mujoco><worldbody><site name="s0" pos="0 0 2"/><body name="b" pos="0 0 1"><joint type="ball"/><joint type="slide"/><geom type="sphere" size="0.1"/><site name="s1"/></body></worldbody><tendon><spatial name="t" armature="-0.1"><site site="s0"/><site site="s1"/></spatial></tendon></mujoco>"#,
         "tendon 't' (id = 0): tendon armature cannot be negative",
-        "invalid armature on <tendon>: tendon armature cannot be negative (tendon 't')",
+        "tendon 't' (id = 0): tendon armature cannot be negative (tendon 't')",
     ),
     (
         "fixed negative then bad keyframe qpos",
@@ -3065,6 +3065,24 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "negative interval in sensor",
         "invalid interval on <sensor>: negative interval in sensor (sensor #0)",
     ),
+    (
+        "a mesh too small in volume, then a spatial tendon with one site",
+        r#"<mujoco><asset><mesh name="flat" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 1 2 0 1 2 0 1 2 0 1 2"/></asset><worldbody><body name="b"><freejoint/><geom type="mesh" mesh="flat"/><geom size=".1"/><site name="s1"/></body></worldbody><tendon><spatial name="t"><site site="s1"/></spatial></tendon></mujoco>"#,
+        "mesh volume is too small: flat . Try setting inertia to shell",
+        "mesh 'flat': mesh volume is too small. Try setting inertia to shell",
+    ),
+    (
+        "a height field with no data beside tendon site",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><spatial><site site="s"/><site site="nope"/></spatial></tendon></mujoco>"#,
+        "hfield not specified",
+        "hfield not specified (hfield 'h')",
+    ),
+    (
+        "a height field's top of 0 beside tendon site",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><spatial><site site="s"/><site site="nope"/></spatial></tendon></mujoco>"#,
+        "size parameter is not positive in hfield",
+        "size parameter is not positive in hfield (hfield 'h')",
+    ),
 ];
 
 #[test]
@@ -4418,12 +4436,6 @@ const MESH_COSTS: &[(&str, &str, &str, &str)] = &[
         "unknown joint 'nope' (tendon 't')",
     ),
     (
-        "a mesh too small in volume, then a spatial tendon with one site",
-        r#"<mujoco><asset><mesh name="flat" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 1 2 0 1 2 0 1 2 0 1 2"/></asset><worldbody><body name="b"><freejoint/><geom type="mesh" mesh="flat"/><geom size=".1"/><site name="s1"/></body></worldbody><tendon><spatial name="t"><site site="s1"/></spatial></tendon></mujoco>"#,
-        "mesh volume is too small: flat . Try setting inertia to shell",
-        "spatial tendon needs at least 2 sites, has 1 (tendon 't')",
-    ),
-    (
         "a mesh too small in volume, then an actuator's unknown joint",
         r#"<mujoco><asset><mesh name="flat" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 1 2 0 1 2 0 1 2 0 1 2"/></asset><worldbody><body name="b"><freejoint/><geom type="mesh" mesh="flat"/><geom size=".1"/></body></worldbody><actuator><motor joint="nope"/></actuator></mujoco>"#,
         "mesh volume is too small: flat . Try setting inertia to shell",
@@ -4802,12 +4814,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
     ),
     (
-        "a height field with no data beside tendon site",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><spatial><site site="s"/><site site="nope"/></spatial></tendon></mujoco>"#,
-        "hfield not specified",
-        "unknown site 'nope' (tendon #0)",
-    ),
-    (
         "a height field's top of 0 beside actuator joint",
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor joint="nope"/></actuator></mujoco>"#,
         "size parameter is not positive in hfield",
@@ -4830,12 +4836,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed limited="true" range="1 0"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
         "size parameter is not positive in hfield",
         "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
-    ),
-    (
-        "a height field's top of 0 beside tendon site",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><spatial><site site="s"/><site site="nope"/></spatial></tendon></mujoco>"#,
-        "size parameter is not positive in hfield",
-        "unknown site 'nope' (tendon #0)",
     ),
     (
         "a flex's unknown body, a height field with no data and an actuator's delay with no history",

@@ -1108,8 +1108,9 @@ fn a_sleeping_trees_tendon_armature_is_mujocos() {
 }
 
 /// `(what, document)`: a negative armature on a spatial tendon, which MuJoCo
-/// refuses ("tendon armature cannot be negative"), and on a fixed tendon, which
-/// MuJoCo loads and sim-mjcf refuses (`D-TENDON-ARMATURE-NEGATIVE`).
+/// refuses ("tendon 't' (id = 0): tendon armature cannot be negative", its
+/// words since RL-12c2), and on a fixed tendon, which MuJoCo loads and sim-mjcf
+/// refuses (`D-TENDON-ARMATURE-NEGATIVE`).
 const NEGATIVE: &[(&str, &str)] = &[
     (
         "spatial",
@@ -1129,11 +1130,13 @@ const WRAP: &str = r#"<mujoco><option timestep="0.002"/><worldbody><site name="s
 fn a_negative_tendon_armature_is_refused() {
     let mut missed = Vec::new();
     for &(what, xml) in NEGATIVE {
+        let expected = if what == "spatial" {
+            "tendon 't' (id = 0): tendon armature cannot be negative (tendon 't')"
+        } else {
+            "invalid armature on <tendon>: tendon armature cannot be negative (tendon 't')"
+        };
         match load_model(xml) {
-            Err(e @ MjcfError::InvalidValue { .. })
-                if e.to_string()
-                    == "invalid armature on <tendon>: tendon armature cannot be negative (tendon 't')" =>
-                {}
+            Err(e) if e.to_string() == expected => {}
             Err(other) => missed.push(format!("{what}: {other}")),
             Ok(_) => missed.push(format!("{what}: loads")),
         }
@@ -1145,7 +1148,9 @@ fn a_negative_tendon_armature_is_refused() {
 fn armature_on_a_tendon_that_wraps_a_geom_is_refused() {
     match load_model(WRAP) {
         Err(e @ MjcfError::InvalidModel { .. })
-            if e.to_string() == "geom wrapping not supported by tendon armature (tendon 't')" => {}
+            if e.to_string()
+                == "tendon 't' (id = 0): geom wrapping not supported by tendon armature (tendon 't')" =>
+            {}
         other => panic!("{:?}", other.map(|m| m.ntendon)),
     }
 }

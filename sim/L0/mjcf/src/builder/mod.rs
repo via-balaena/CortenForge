@@ -609,6 +609,8 @@ fn model_from_mjcf_unwrapped(
     let automatic = builder.automatic_range_fault();
     let flex_equality = builder.flex_equality_fault.take();
     let camera_sensor = builder.camera_sensor_fault.take();
+    let reftype_fault = builder.reftype_fault.take();
+    let pulley_divisor_fault = builder.pulley_divisor_fault.take();
     // Of the flexcomps refused after the keyframes, the first in document
     // order (flex order), whichever stage found it; the type refused when made
     // (gmsh) has been named before any of them.
@@ -774,12 +776,24 @@ fn model_from_mjcf_unwrapped(
     // refusals above (ledger L353).
     sleep::check_init_sleep(&model)?;
 
+    // What MuJoCo loads and takes other than written, last: after every
+    // refusal MuJoCo makes, the length ranges' and the init sleep's included,
+    // in MuJoCo's compile order of the elements — a tendon's pulley of
+    // divisor 0, then each actuator's and sensor's history, then a frame
+    // sensor's unknown `reftype`.
+    if let Some(error) = pulley_divisor_fault {
+        return Err(error);
+    }
+
     // A history MuJoCo takes other than written (a negative delay, an interval
     // with no buffer, a phase with no period, a delay past the buffer, a
     // negative nsample beside a buffer: `D-HISTORY-*`), last: after every
     // refusal MuJoCo makes, the length ranges' and the init sleep's included
     // (review RW-2).
     history::check_history(&model)?;
+    if let Some(error) = reftype_fault {
+        return Err(error);
+    }
 
     Ok(model)
 }
@@ -1305,6 +1319,12 @@ pub struct ModelBuilder {
     /// rangefinder on a camera, which MuJoCo makes and this crate refuses
     /// after the keyframes (`D-FRAME-SENSOR-CAMERA`, `D-RANGEFINDER-CAMERA`).
     pub(crate) camera_sensor_fault: Option<MjcfError>,
+    /// The first frame sensor's unknown `reftype`, which MuJoCo loads and drops
+    /// the reference with: refused last (`D-SENSOR-UNKNOWN-REFTYPE`).
+    pub(crate) reftype_fault: Option<MjcfError>,
+    /// The first spatial tendon's pulley of divisor 0, which MuJoCo loads and
+    /// gives an infinite length: refused last (`D-TENDON-PULLEY-DIVISOR-ZERO`).
+    pub(crate) pulley_divisor_fault: Option<MjcfError>,
     /// The jointless bodies made for pinned flexcomp points, in id order:
     /// MuJoCo has no such body, so the mass pipeline's bounds skip them.
     pub(crate) flex_stand_ins: Vec<usize>,
@@ -1327,6 +1347,10 @@ pub struct ModelBuilder {
     pub(crate) tendon_stiffness: Vec<f64>,
     pub(crate) tendon_damping: Vec<f64>,
     pub(crate) tendon_armature: Vec<f64>,
+    /// Each tendon's first path fault as MuJoCo's tendon compile meets it, a
+    /// spatial tendon's ([`Self::spatial_path`]), named by
+    /// [`Self::check_tendons`].
+    pub(crate) tendon_path_fault: Vec<Option<MjcfError>>,
     pub(crate) tendon_frictionloss: Vec<f64>,
     pub(crate) tendon_solref_fri: Vec<[f64; 2]>,
     pub(crate) tendon_solimp_fri: Vec<[f64; 5]>,

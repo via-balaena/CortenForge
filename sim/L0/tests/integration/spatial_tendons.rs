@@ -997,7 +997,8 @@ fn test_mixed_segments_jacobian_finite_diff() {
 // Test 17: Parser/validation rejection — invalid MJCF patterns
 // ============================================================================
 
-/// Test 17a: Spatial tendon path must start with a Site element.
+/// Test 17a: A geom first in a spatial path, refused in MuJoCo 3.5.0's words
+/// ("geom at pos 0 not bracketed by sites", `mjCTendon::Compile`).
 #[test]
 fn test_reject_path_starts_with_geom() {
     let mjcf = r#"
@@ -1028,12 +1029,13 @@ fn test_reject_path_starts_with_geom() {
     assert!(result.is_err(), "Should reject path starting with Geom");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("start with a Site"),
+        err.contains("tendon 'bad' (id = 0): geom at pos 0 not bracketed by sites"),
         "Error should mention 'start with a Site', got: {err}"
     );
 }
 
-/// Test 17b: Spatial tendon path must end with a Site element.
+/// Test 17b: A geom last in a spatial path, refused in MuJoCo 3.5.0's words
+/// ("geom at pos 2 not bracketed by sites").
 #[test]
 fn test_reject_path_ends_with_geom() {
     let mjcf = r#"
@@ -1064,12 +1066,13 @@ fn test_reject_path_ends_with_geom() {
     assert!(result.is_err(), "Should reject path ending with Geom");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("end with a Site"),
+        err.contains("tendon 'bad' (id = 0): geom at pos 2 not bracketed by sites"),
         "Error should mention 'end with a Site', got: {err}"
     );
 }
 
-/// Test 17c: Geom must be immediately followed by a Site.
+/// Test 17c: Two geoms in a row, refused in MuJoCo 3.5.0's words ("geom at pos
+/// 1 not bracketed by sites").
 #[test]
 fn test_reject_consecutive_geoms() {
     let mjcf = r#"
@@ -1102,12 +1105,13 @@ fn test_reject_consecutive_geoms() {
     assert!(result.is_err(), "Should reject consecutive Geom elements");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("must be immediately followed by a Site"),
+        err.contains("tendon 'bad' (id = 0): geom at pos 1 not bracketed by sites"),
         "Error should mention Geom-Site adjacency, got: {err}"
     );
 }
 
-/// Test 17d: Pulley must not be immediately followed by a Geom.
+/// Test 17d: A geom after a pulley, refused in MuJoCo 3.5.0's words ("geom at
+/// pos 3 not bracketed by sites").
 #[test]
 fn test_reject_pulley_followed_by_geom() {
     let mjcf = r#"
@@ -1144,12 +1148,13 @@ fn test_reject_pulley_followed_by_geom() {
     );
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("Pulley") && err.contains("must not be immediately followed by a Geom"),
+        err.contains("tendon 'bad' (id = 0): geom at pos 3 not bracketed by sites"),
         "Error should mention Pulley-Geom adjacency, got: {err}"
     );
 }
 
-/// Test 17e: Spatial tendon with fewer than 2 sites should be rejected.
+/// Test 17e: A spatial path of one object, refused in MuJoCo 3.5.0's words
+/// ("spatial path must contain at least two objects").
 #[test]
 fn test_reject_fewer_than_two_sites() {
     let mjcf = r#"
@@ -1170,7 +1175,7 @@ fn test_reject_fewer_than_two_sites() {
     assert!(result.is_err(), "Should reject tendon with < 2 sites");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("needs at least 2 sites"),
+        err.contains("tendon 'bad' (id = 0): spatial path must contain at least two objects"),
         "Error should mention minimum site count, got: {err}"
     );
 }

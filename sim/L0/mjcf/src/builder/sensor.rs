@@ -596,12 +596,16 @@ impl ModelBuilder {
 
     /// Resolve reftype/refname to (MjObjectType, refid).
     ///
-    /// Resolution rules (matching MuJoCo):
-    /// - Both absent → (None, 0) — no transform
-    /// - reftype present, refname absent → (None, 0) — no transform
-    /// - refname present, reftype absent → infer type from name lookup
-    ///   (site → body as XBody → geom priority)
-    /// - Both present → dispatch on reftype string, look up refname
+    /// Resolution rules: both absent, or a `reftype` with no `refname` (a
+    /// document's refused earlier, [`sensor_read_fault`], as MuJoCo 3.5.0's
+    /// reader refuses it) → (None, 0), no transform; a `refname` with no
+    /// `reftype` refused, as MuJoCo's reader refuses it; both present →
+    /// dispatch on the `reftype`, look up the `refname`. An unknown `reftype`
+    /// MuJoCo loads and drops the reference with (`mju_str2Type`'s unknown
+    /// type: `sensor_reftype` 0, `sensor_refid` −1, measured RL-12c2): kept as
+    /// [`Self::reftype_fault`] and refused after every refusal MuJoCo makes
+    /// (`D-SENSOR-UNKNOWN-REFTYPE`, stricter), the sensor built meanwhile with
+    /// no reference.
     fn resolve_reference_object(
         &mut self,
         reftype_str: Option<&str>,
@@ -622,28 +626,28 @@ impl ModelBuilder {
                 let id = *self
                     .site_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Site, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::Site, id))
             }
             Some("body") => {
                 let id = *self
                     .body_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Body, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::Body, id))
             }
             Some("xbody") => {
                 let id = *self
                     .body_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Body, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::XBody, id))
             }
             Some("geom") => {
                 let id = *self
                     .geom_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Geom, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::Geom, id))
             }
             // As a frame sensor of a camera is: MuJoCo's fault where the
@@ -662,7 +666,19 @@ impl ModelBuilder {
                 });
                 Ok((MjObjectType::None, 0))
             }
-            Some(other) => Err(MjcfError::invalid_keyword("sensor", "reftype", other)),
+            Some(other) => {
+                self.reftype_fault.get_or_insert_with(|| {
+                    MjcfError::invalid_value(
+                        "sensor",
+                        "reftype",
+                        format!(
+                            "unknown reftype \"{other}\", which MuJoCo 3.5.0 drops with its \
+                             reference (registry D-SENSOR-UNKNOWN-REFTYPE)"
+                        ),
+                    )
+                });
+                Ok((MjObjectType::None, 0))
+            }
             // As MuJoCo's reader refuses it (`xml_native_reader.cc:4213-4214`).
             None => Err(MjcfError::invalid_value(
                 "sensor",
@@ -673,10 +689,11 @@ impl ModelBuilder {
     }
 }
 
-/// Three of the faults MuJoCo 3.5.0's reader meets reading a sensor's
+/// Four of the faults MuJoCo 3.5.0's reader meets reading a sensor's
 /// objects, before its compiler checks anything: a sensor naming no object,
 /// a distance, normal or fromto sensor whose side names other than one of a
-/// geom and a body (`xml_native_reader.cc:4318-4329`), a `refname` without a
+/// geom and a body (`xml_native_reader.cc:4318-4329`), a `reftype` without a
+/// `refname` (`:4210-4212`, whatever the type) and a `refname` without a
 /// `reftype` (`:4213-4214`). In the words and at the place
 /// [`ModelBuilder::process_sensors`] gives each as it resolves the names. A
 /// read document's is named right after the front end
@@ -711,6 +728,7 @@ pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {
         return Some(MjcfError::missing_attribute("sensor", "objname"));
     }
     match (&sensor.refname, &sensor.reftype) {
+        (None, Some(_)) => Some(MjcfError::missing_attribute("sensor", "refname")),
         (Some(name), None) => Some(MjcfError::invalid_value(
             "sensor",
             "refname",
@@ -718,6 +736,12 @@ pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {
         )),
         _ => None,
     }
+}
+
+/// A reference frame object's name the model holds no such object of, in
+/// MuJoCo 3.5.0's words (as for a camera's, above).
+fn unrecognized(name: &str) -> MjcfError {
+    MjcfError::invalid_model(format!("unrecognized name '{name}' of object"))
 }
 
 /// Map `MjcfSensorType` to pipeline `MjSensorType`.

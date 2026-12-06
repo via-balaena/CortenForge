@@ -98,7 +98,8 @@ pub(super) fn gain_or_bias(a: &Attrs, name: &str) -> Result<Option<Prefix<9>>> {
 }
 
 /// Parse actuator attributes: its name, class and target, then its values
-/// ([`actuator_values`]).
+/// ([`actuator_values`]), with the transmission checks MuJoCo 3.5.0's reader
+/// makes after its targets ([`check_transmission`]).
 pub(super) fn parse_actuator_attrs(
     e: &BytesStart,
     actuator_type: MjcfActuatorType,
@@ -121,9 +122,55 @@ pub(super) fn parse_actuator_attrs(
             actuator.jointinparent = a.string("jointinparent");
             actuator.cranksite = a.string("cranksite");
             actuator.slidersite = a.string("slidersite");
+            check_transmission(&actuator)?;
             Ok(actuator)
         },
     )
+}
+
+/// The transmission checks MuJoCo 3.5.0's reader makes on an actuator element
+/// after reading its targets (`xml_native_reader.cc:2297-2366`), in its order
+/// and words: more than one target of joint, jointinparent, tendon, cranksite
+/// (a slider-crank), site and body; then `cranklength` or `slidersite` written
+/// on the element with a transmission neither a slider-crank nor none; then
+/// `refsite` written with one neither a site nor none. A class's values are
+/// not the element's, so MuJoCo's reader does not check them.
+fn check_transmission(actuator: &MjcfActuator) -> Result<()> {
+    let targets = [
+        (actuator.joint.is_some(), Transmission::Other),
+        (actuator.jointinparent.is_some(), Transmission::Other),
+        (actuator.tendon.is_some(), Transmission::Other),
+        (actuator.cranksite.is_some(), Transmission::SliderCrank),
+        (actuator.site.is_some(), Transmission::Site),
+        (actuator.body.is_some(), Transmission::Other),
+    ];
+    let mut written = targets.iter().filter(|(given, _)| *given);
+    let transmission = written.next().map(|&(_, kind)| kind);
+    if written.next().is_some() {
+        return Err(MjcfError::invalid_model(
+            "actuator can have at most one of transmission target",
+        ));
+    }
+    let crank = actuator.cranklength.is_some() || actuator.slidersite.is_some();
+    if crank && !matches!(transmission, None | Some(Transmission::SliderCrank)) {
+        return Err(MjcfError::invalid_model(
+            "cranklength and slidersite can only be used in slidercrank transmission",
+        ));
+    }
+    if actuator.refsite.is_some() && !matches!(transmission, None | Some(Transmission::Site)) {
+        return Err(MjcfError::invalid_model(
+            "refsite can only be used with site transmission",
+        ));
+    }
+    Ok(())
+}
+
+/// The kind of transmission [`check_transmission`] tells apart.
+#[derive(Clone, Copy)]
+enum Transmission {
+    SliderCrank,
+    Site,
+    Other,
 }
 
 /// The values an actuator element writes, in a default class or not (MuJoCo
