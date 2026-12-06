@@ -930,7 +930,7 @@ fn t30_sensor_dim_adr_invariance() {
 }
 
 // ============================================================================
-// T31: Invalid reftype → MjcfError::InvalidKeyword → AC11
+// T31: An unknown reftype → refused, stricter (D-SENSOR-UNKNOWN-REFTYPE) → AC11
 // ============================================================================
 
 #[test]
@@ -950,19 +950,22 @@ fn t31_invalid_reftype_error() {
         </mujoco>
     "#;
 
+    // MuJoCo 3.5.0 loads it and drops the reference (`sensor_reftype` 0,
+    // `sensor_refid` -1): refused here, naming the registry row.
     let err = load_model(mjcf).unwrap_err();
     assert!(
-        matches!(
-            &err,
-            MjcfError::InvalidKeyword { attribute, value, .. }
-                if attribute == "reftype" && value == "invalid"
-        ),
+        matches!(&err, MjcfError::InvalidValue { attribute, .. } if attribute == "reftype"),
+        "{err}"
+    );
+    assert!(
+        err.to_string()
+            .contains("(registry D-SENSOR-UNKNOWN-REFTYPE)"),
         "{err}"
     );
 }
 
 // ============================================================================
-// T32: Unknown refname → MjcfError::UndefinedReference → AC12
+// T32: Unknown refname → MuJoCo's words, an invalid model → AC12
 // ============================================================================
 
 #[test]
@@ -984,14 +987,11 @@ fn t32_unknown_refname_error() {
 
     let err = load_model(mjcf).unwrap_err();
     let msg = format!("{err}");
-    assert!(
-        msg.contains("unknown body"),
-        "expected 'unknown body' in error, got: {msg}"
-    );
+    assert_eq!(msg, "unrecognized name 'nonexistent' of object (sensor #0)");
 }
 
 // ============================================================================
-// T33: reftype without refname → no transform → AC13
+// T33: reftype without refname → refused as MuJoCo 3.5.0's reader refuses it → AC13
 // ============================================================================
 
 #[test]
@@ -1011,23 +1011,12 @@ fn t33_reftype_without_refname() {
         </mujoco>
     "#;
 
-    let model = load_model(mjcf).expect("load");
-    // reftype without refname → resolve to (None, 0), no transform
-    assert_eq!(model.sensor_reftype[0], MjObjectType::None);
-    assert_eq!(model.sensor_refid[0], 0);
-
-    // Forward should give world-frame site position
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
-    let adr = model.sensor_adr[0];
-    let site_id = model.sensor_objid[0];
-    for i in 0..3 {
-        assert_relative_eq!(
-            data.sensordata[adr + i],
-            data.site_xpos[site_id][i],
-            epsilon = 1e-10
-        );
-    }
+    // `xml_native_reader.cc:4210-4212`: a written reftype requires a refname.
+    let err = load_model(mjcf).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "required attribute missing: 'refname' on <sensor> (sensor #0)"
+    );
 }
 
 // ============================================================================

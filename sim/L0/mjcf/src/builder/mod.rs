@@ -339,8 +339,10 @@ fn model_from_mjcf_unwrapped(
     // ([`sensor::sensor_read_fault`]), named before every fault MuJoCo's
     // compiler meets once the document is read, and after the front end's,
     // some of which MuJoCo's reader meets after the sensors (ledger L353). A
-    // model built in code, which MuJoCo's spec takes with no reader, meets it
-    // as its sensors are built ([`ModelBuilder::process_sensors`]).
+    // model built in code, which MuJoCo's spec takes with no reader, meets
+    // three of them as its sensors are built
+    // ([`ModelBuilder::process_sensors`]), and a `reftype` of a type MuJoCo
+    // knows with no `refname` in its compiler's words.
     if read
         && let Some(fault) = mjcf.sensors.iter().enumerate().find_map(|(i, s)| {
             sensor::sensor_read_fault(s).map(|e| {
@@ -382,6 +384,7 @@ fn model_from_mjcf_unwrapped(
     builder.resolver = resolver;
     builder.cable_joints = cable_joints;
     builder.compiler = mjcf.compiler.clone();
+    builder.nuser_tendon = usize::try_from(mjcf.nuser_tendon).ok();
 
     // Set model name
     builder.name.clone_from(&mjcf.name);
@@ -511,10 +514,9 @@ fn model_from_mjcf_unwrapped(
     let hfield_fault = builder.compile_hfields(&mjcf.hfields, base_path).err();
     let hfield_fault = skin_fault.or(hfield_fault);
 
-    // Process tendons (must be before actuators, since actuators may reference tendons)
-    if let Err(e) = builder.process_tendons(&mjcf.tendons) {
-        return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
-    }
+    // Process tendons (must be before actuators, since actuators may reference
+    // tendons); their faults are held for `check_tendons`.
+    builder.process_tendons(&mjcf.tendons);
 
     // Process actuators
     for (i, (actuator, spec)) in mjcf.actuators.iter().zip(&actuators).enumerate() {
@@ -524,6 +526,9 @@ fn model_from_mjcf_unwrapped(
                 Some(&actuator.name),
                 i,
             ));
+            // MuJoCo 3.5.0 compiles the tendons before the actuators and
+            // sensors: a tendon's fault first.
+            let e = builder.tendon_fault_or(e);
             return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
         }
     }
@@ -541,7 +546,10 @@ fn model_from_mjcf_unwrapped(
         builder.camera_names.extend(named.map(|c| c.name.clone()));
         cameras.extend(&body.children);
     }
+    builder.reference_names = sensor::reference_names(&mjcf);
     if let Err(e) = builder.process_sensors(&mjcf.sensors) {
+        // A tendon's fault first, as for an actuator's (above).
+        let e = builder.tendon_fault_or(e);
         return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
     }
 
@@ -570,6 +578,10 @@ fn model_from_mjcf_unwrapped(
     // resolved, validated and padded
     let tree_user = tree_user?;
     if let Err(e) = builder.finalize_user_data(&mjcf, tree_user) {
+        // A tendon's user data MuJoCo checks as it compiles the tendon, before
+        // its path, and an actuator's or a sensor's after every tendon: a
+        // tendon's fault first, its user data's among them.
+        let e = builder.tendon_fault_or(e);
         return Err(named_first(tree_fault, hfield_fault, e));
     }
 
@@ -609,6 +621,8 @@ fn model_from_mjcf_unwrapped(
     let automatic = builder.automatic_range_fault();
     let flex_equality = builder.flex_equality_fault.take();
     let camera_sensor = builder.camera_sensor_fault.take();
+    let reftype_fault = builder.reftype_fault.take();
+    let pulley_divisor_fault = builder.pulley_divisor_fault.take();
     // Of the flexcomps refused after the keyframes, the first in document
     // order (flex order), whichever stage found it; the type refused when made
     // (gmsh) has been named before any of them.
@@ -774,12 +788,26 @@ fn model_from_mjcf_unwrapped(
     // refusals above (ledger L353).
     sleep::check_init_sleep(&model)?;
 
+    // What MuJoCo loads and takes other than written, last: after every
+    // refusal MuJoCo makes, the length ranges' and the init sleep's included,
+    // by kind, in MuJoCo's compile order of the kinds' elements — a tendon's
+    // pulley of divisor 0, then a tendon's negative frictionloss (the first
+    // tendon of each kind, not tendon by tendon), then each actuator's and
+    // sensor's history, then a frame sensor's unknown `reftype`.
+    if let Some(error) = pulley_divisor_fault {
+        return Err(error);
+    }
+    tendon::check_frictionloss(&model)?;
+
     // A history MuJoCo takes other than written (a negative delay, an interval
     // with no buffer, a phase with no period, a delay past the buffer, a
     // negative nsample beside a buffer: `D-HISTORY-*`), last: after every
     // refusal MuJoCo makes, the length ranges' and the init sleep's included
     // (review RW-2).
     history::check_history(&model)?;
+    if let Some(error) = reftype_fault {
+        return Err(error);
+    }
 
     Ok(model)
 }
@@ -1305,6 +1333,18 @@ pub struct ModelBuilder {
     /// rangefinder on a camera, which MuJoCo makes and this crate refuses
     /// after the keyframes (`D-FRAME-SENSOR-CAMERA`, `D-RANGEFINDER-CAMERA`).
     pub(crate) camera_sensor_fault: Option<MjcfError>,
+    /// The first frame sensor's unknown `reftype`, which MuJoCo loads and drops
+    /// the reference with: refused last (`D-SENSOR-UNKNOWN-REFTYPE`).
+    pub(crate) reftype_fault: Option<MjcfError>,
+    /// The names of the model's objects of each type MuJoCo knows that is not
+    /// a frame's but a mesh and a height field (`sensor::reference_names`),
+    /// which a frame sensor's `refname` is looked up in where its `reftype`
+    /// names that type; a mesh's and a height field's are the builder's maps'.
+    pub(crate) reference_names: HashMap<&'static str, HashSet<String>>,
+    /// The first spatial tendon's pulley of divisor 0, which MuJoCo loads and
+    /// gives a length that is not finite: refused last
+    /// (`D-TENDON-PULLEY-DIVISOR-ZERO`).
+    pub(crate) pulley_divisor_fault: Option<MjcfError>,
     /// The jointless bodies made for pinned flexcomp points, in id order:
     /// MuJoCo has no such body, so the mass pipeline's bounds skip them.
     pub(crate) flex_stand_ins: Vec<usize>,
@@ -1327,6 +1367,10 @@ pub struct ModelBuilder {
     pub(crate) tendon_stiffness: Vec<f64>,
     pub(crate) tendon_damping: Vec<f64>,
     pub(crate) tendon_armature: Vec<f64>,
+    /// Each tendon's first path fault as MuJoCo's tendon compile meets it, a
+    /// spatial tendon's ([`Self::spatial_path`]), named by
+    /// [`Self::check_tendons`].
+    pub(crate) tendon_path_fault: Vec<Option<MjcfError>>,
     pub(crate) tendon_frictionloss: Vec<f64>,
     pub(crate) tendon_solref_fri: Vec<[f64; 2]>,
     pub(crate) tendon_solimp_fri: Vec<[f64; 5]>,
@@ -1452,6 +1496,10 @@ pub struct ModelBuilder {
     pub(crate) jnt_user_raw: Vec<Vec<f64>>,
     pub(crate) site_user_raw: Vec<Vec<f64>>,
     pub(crate) tendon_user_raw: Vec<Vec<f64>>,
+    /// The tendons' user data width as written (`nuser_tendon`; `None` for
+    /// -1, the longest), which [`Self::check_tendons`] holds each tendon's
+    /// user data to.
+    pub(crate) nuser_tendon: Option<usize>,
     pub(crate) actuator_user_raw: Vec<Vec<f64>>,
     pub(crate) sensor_user_raw: Vec<Vec<f64>>,
 }

@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="joint" refname="h"/></sensor><keyframe><key qpos="0 0 0"/></keyframe></mujoco>

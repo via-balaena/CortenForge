@@ -2755,7 +2755,7 @@ const CASES: &[(&str, Expect)] = &[
     // MuJoCo: "Error: unrecognized name 's' of object"
     (
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="s" pos="0 0 0.5"><geom size="0.2"/></body><body name="f" pos="0 0 2"><freejoint/><geom size="0.1"/></body></worldbody><sensor><framepos objtype="body" objname="f" reftype="xbody" refname="s"/></sensor></mujoco>"#,
-        Expect::Refused("unknown body 's' (sensor #0)"),
+        Expect::Refused("unrecognized name 's' of object (sensor #0)"),
     ),
     // MuJoCo: "Error: unrecognized name 's' of sensorized object"
     (

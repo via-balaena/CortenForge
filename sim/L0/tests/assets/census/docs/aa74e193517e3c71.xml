@@ -1,0 +1,1 @@
+<mujoco><worldbody><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><contact contype="0" conaffinity="0"/></flexcomp><site name="s0"/></worldbody><equality><flex name="eqf" flex="fc"/></equality><sensor><framepos objtype="site" objname="s0" reftype="equality" refname="eqf"/></sensor></mujoco>

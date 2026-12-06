@@ -215,6 +215,7 @@ impl ModelBuilder {
             tendon_stiffness: vec![],
             tendon_damping: vec![],
             tendon_armature: vec![],
+            tendon_path_fault: vec![],
             tendon_frictionloss: vec![],
             tendon_solref_fri: vec![],
             tendon_solimp_fri: vec![],
@@ -245,6 +246,9 @@ impl ModelBuilder {
             camera_names: HashSet::new(),
             material_names: HashSet::new(),
             camera_sensor_fault: None,
+            reftype_fault: None,
+            reference_names: HashMap::new(),
+            pulley_divisor_fault: None,
             flex_stand_ins: Vec::new(),
 
             // Equality constraints (populated by process_equality_constraints)
@@ -349,6 +353,7 @@ impl ModelBuilder {
             jnt_user_raw: vec![],
             site_user_raw: vec![],
             tendon_user_raw: vec![],
+            nuser_tendon: None,
             actuator_user_raw: vec![],
             sensor_user_raw: vec![],
         }
