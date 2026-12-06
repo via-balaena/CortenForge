@@ -353,6 +353,7 @@ impl ModelBuilder {
             jnt_user_raw: vec![],
             site_user_raw: vec![],
             tendon_user_raw: vec![],
+            nuser_tendon: None,
             actuator_user_raw: vec![],
             sensor_user_raw: vec![],
         }

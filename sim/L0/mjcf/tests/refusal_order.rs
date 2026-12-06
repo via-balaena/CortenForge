@@ -12,10 +12,10 @@
 //! once the model is built, and so does RL-6b's third, an automatic range
 //! that does not increase (`D-AUTO-RANGE`), which MuJoCo leaves unlimited, as
 //! every check before it takes it. RL-6b's limit checks MuJoCo makes run with
-//! RL-6a's, in MuJoCo's order; a limited tendon's range and an element's
-//! backwards spring length stay where this crate checked them, and a class's
-//! spring length is checked once the class is applied, after the actuators'
-//! references (ledger L353 holds the orders this leaves unlike MuJoCo's). Where
+//! RL-6a's, in MuJoCo's order; an element's backwards spring length is
+//! refused as it is read, and a tendon's limited range and a class's spring
+//! length at the tendon's place among its faults since RL-12c2 (ledger L353
+//! holds the orders this leaves unlike MuJoCo's). Where
 //! MuJoCo orders a new refusal before a check this crate makes later, this
 //! crate names the later one, as it did before. RL-6d's checks of a body (a
 //! `fullinertia` beside a diagonal inertia; its geoms' plane only in a static
@@ -121,8 +121,8 @@
 //! (its area, its volume, an exact mesh's orientation, its principal
 //! moments) are made as the meshes are built, after the checks this crate
 //! makes before building the model, where MuJoCo makes them before its
-//! bodies; a fault this crate checks first (a geom's size or `fromto`, a
-//! tendon's or an actuator's reference among them) is named first here:
+//! bodies; a fault this crate checks first (a geom's size or `fromto`, an
+//! actuator's reference among them) is named first here:
 //! `MESH_COSTS` (ledger L353). RL-9b3 fits a primitive geom to the mesh it
 //! names as its body is built, after those checks, where MuJoCo fits each
 //! geom as it compiles it; a size those checks refuse in a later body or a
@@ -202,7 +202,8 @@
 //! documents) set `shellinertia` beside a later element's fault this crate
 //! meets as it reads (seven in `SHELLINERTIA_COSTS`) and a mesh refused
 //! beside a tendon's or an actuator's reference (three more in
-//! `MESH_COSTS`). RL-9b3's (measured 2026-11-13, its start set) set a
+//! `MESH_COSTS`, the tendons' in `TWO_FAULTS` since RL-12c2 checks a tendon
+//! at MuJoCo's place). RL-9b3's (measured 2026-11-13, its start set) set a
 //! fitted size MuJoCo refuses beside a later body's or a site's size: two in
 //! `FIT_COSTS`. Its review's first round's (2026-11-14) set a fitted size
 //! beside a fault checked after the build, seven in `FIT_FIRST_COSTS`, and a
@@ -3083,6 +3084,60 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "size parameter is not positive in hfield",
         "size parameter is not positive in hfield (hfield 'h')",
     ),
+    (
+        "condim then a tendon's joint",
+        r#"<mujoco><worldbody><body name="b"><freejoint/><geom name="g" size=".1" condim="2"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
+        "invalid condim in geom",
+        "invalid condim in geom (geom 'g' in body 'b')",
+    ),
+    (
+        "a flex equality's rigid flexcomp then a tendon's unknown joint",
+        r#"<mujoco><default></default><worldbody><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><pin id="0 1 2 3"/><contact contype="0" conaffinity="0"/></flexcomp></worldbody><equality><flex flex="c"/></equality><tendon><fixed armature="-1"><joint joint="nojoint" coef="1"/></fixed></tendon></mujoco>"#,
+        "rigid flex 'c' in equality constraint 0",
+        "rigid flex 'c' in equality constraint 0 (equality #0)",
+    ),
+    (
+        "an inertial's degenerate xyaxes then a tendon's unknown joint",
+        r#"<mujoco><worldbody><body name="n"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" xyaxes="1 0 0 1 0 0"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
+        "error 'yaxis too small' in inertia alternative",
+        "error 'yaxis too small' in inertia alternative (body 'n')",
+    ),
+    (
+        "a body's geoms' principal axes then a tendon's unknown joint",
+        r#"<mujoco><worldbody><body name="n"><geom type="cylinder" size="1e-7 1" mass="0.5"/><geom type="cylinder" size="1e-7 1" mass="0.5" pos="0 0 3"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
+        "error 'inertia must have positive eigenvalues' in alternative for principal axes",
+        "error 'inertia must have positive eigenvalues' in alternative for principal axes (body 'n')",
+    ),
+    (
+        "a mesh too small in volume, then a tendon's unknown joint",
+        r#"<mujoco><asset><mesh name="flat" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 1 2 0 1 2 0 1 2 0 1 2"/></asset><worldbody><body name="b"><freejoint/><geom type="mesh" mesh="flat"/><geom size=".1"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
+        "mesh volume is too small: flat . Try setting inertia to shell",
+        "mesh 'flat': mesh volume is too small. Try setting inertia to shell",
+    ),
+    (
+        "a height field with no data beside tendon joint",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
+        "hfield not specified",
+        "hfield not specified (hfield 'h')",
+    ),
+    (
+        "a height field with no data beside tendon range",
+        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed limited="true" range="1 0"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
+        "hfield not specified",
+        "hfield not specified (hfield 'h')",
+    ),
+    (
+        "a height field's top of 0 beside tendon joint",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
+        "size parameter is not positive in hfield",
+        "size parameter is not positive in hfield (hfield 'h')",
+    ),
+    (
+        "a height field's top of 0 beside tendon range",
+        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed limited="true" range="1 0"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
+        "size parameter is not positive in hfield",
+        "size parameter is not positive in hfield (hfield 'h')",
+    ),
 ];
 
 #[test]
@@ -3348,12 +3403,6 @@ const CONDIM_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body name="b"><freejoint/><geom name="g" size=".1" condim="2"/></body><body name="c"><freejoint/><geom size=".1"/><frame xyaxes="1 0 0 1 0 0"><geom size=".1"/></frame></body></worldbody></mujoco>"#,
         "invalid condim in geom",
         "invalid xyaxes on <frame>: yaxis too small (frame in body 'c')",
-    ),
-    (
-        "condim then a tendon's joint",
-        r#"<mujoco><worldbody><body name="b"><freejoint/><geom name="g" size=".1" condim="2"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
-        "invalid condim in geom",
-        "unknown joint 'nope' (tendon 't')",
     ),
     (
         "condim then an actuator's joint",
@@ -4006,9 +4055,8 @@ fn a_history_or_joint_type_fault_beside_another_is_named_as_ledgered() {
 /// crate names the other: the thickness and the flex equalities are checked
 /// with the checks RL-6a added, after every check this crate makes before
 /// building the model, where a flex's repeated vertex is refused when the
-/// flexes are built, a connect's body when the equalities are made and a
-/// tendon's joint when the tendons are made; MuJoCo 3.5.0 checks the flex
-/// first (ledger L353). `(what, document, MuJoCo's reason, this crate's
+/// flexes are built and a connect's body when the equalities are made;
+/// MuJoCo 3.5.0 checks the flex first (ledger L353). `(what, document, MuJoCo's reason, this crate's
 /// error)`, measured 2026-11-07 (RL-8a's review round 1).
 const FLEX_COSTS: &[(&str, &str, &str, &str)] = &[
     (
@@ -4022,12 +4070,6 @@ const FLEX_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><default></default><worldbody><body name="v0" pos="0 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v1" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v2" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v3" pos="1 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="w0" pos="3 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="w1" pos="4 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="w2" pos="3 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="w3" pos="4 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="v0 v1 v2 v3" element="0 1 2  1 3 2" ><contact contype="0" conaffinity="0"/><elasticity elastic2d="bend" young="10000.0" thickness="-0.5"/></flex><flex name="g" dim="2" body="w0 w1 w2 w3" element="0 1 1  1 3 2" ><contact contype="0" conaffinity="0"/></flex></deformable><equality></equality></mujoco>"#,
         "thickness must be positive for bending stiffness",
         "invalid element on <flex>: repeated vertex in element (flex 'g')",
-    ),
-    (
-        "a flex equality's rigid flexcomp then a tendon's unknown joint",
-        r#"<mujoco><default></default><worldbody><flexcomp name="c" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><pin id="0 1 2 3"/><contact contype="0" conaffinity="0"/></flexcomp></worldbody><equality><flex flex="c"/></equality><tendon><fixed armature="-1"><joint joint="nojoint" coef="1"/></fixed></tendon></mujoco>"#,
-        "rigid flex 'c' in equality constraint 0",
-        "unknown joint 'nojoint' (tendon #0)",
     ),
 ];
 
@@ -4282,12 +4324,6 @@ const INERTIAL_COSTS: &[(&str, &str, &str, &str)] = &[
         "a mocap body must be a direct child of worldbody (body 'mc')",
     ),
     (
-        "an inertial's degenerate xyaxes then a tendon's unknown joint",
-        r#"<mujoco><worldbody><body name="n"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" xyaxes="1 0 0 1 0 0"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
-        "error 'yaxis too small' in inertia alternative",
-        "unknown joint 'nope' (tendon 't')",
-    ),
-    (
         "an inertial's degenerate xyaxes then a weld's unknown body",
         r#"<mujoco><worldbody><body name="n"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1" xyaxes="1 0 0 1 0 0"/></body></worldbody><equality><weld body1="nope"/></equality></mujoco>"#,
         "error 'yaxis too small' in inertia alternative",
@@ -4328,12 +4364,6 @@ const INERTIAL_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><worldbody><body name="n"><geom type="cylinder" size="1e-7 1" mass="0.5"/><geom type="cylinder" size="1e-7 1" mass="0.5" pos="0 0 3"/></body><body name="q" pos="2 0 0"><freejoint/><inertial pos="0 0 0" mass="1" fullinertia="1 1 1 2 2 2"/></body></worldbody></mujoco>"#,
         "error 'inertia must have positive eigenvalues' in alternative for principal axes",
         "invalid fullinertia on <inertial>: inertia must have positive eigenvalues (body 'q')",
-    ),
-    (
-        "a body's geoms' principal axes then a tendon's unknown joint",
-        r#"<mujoco><worldbody><body name="n"><geom type="cylinder" size="1e-7 1" mass="0.5"/><geom type="cylinder" size="1e-7 1" mass="0.5" pos="0 0 3"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
-        "error 'inertia must have positive eigenvalues' in alternative for principal axes",
-        "unknown joint 'nope' (tendon 't')",
     ),
     (
         "a body's geoms' principal axes then a sensor's unknown joint",
@@ -4428,12 +4458,6 @@ const MESH_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><asset><mesh name="turn" inertia="exact" vertex="-0.5 -0.5 -0.5  0.5 -0.5 -0.5  0.5 0.5 -0.5  -0.5 0.5 -0.5  -0.5 -0.5 0.5  0.5 -0.5 0.5  0.5 0.5 0.5  -0.5 0.5 0.5" face="0 1 2  0 3 2  4 5 6  4 6 7  0 1 5  0 5 4  2 3 7  2 7 6  0 4 7  0 7 3  1 2 6  1 6 5"/><mesh name="m" vertex="-0.5 -0.5 -0.5  0.5 -0.5 -0.5  0.5 0.5 -0.5  -0.5 0.5 -0.5  -0.5 -0.5 0.5  0.5 -0.5 0.5  0.5 0.5 0.5  -0.5 0.5 0.5" face="0 2 1  0 3 2  4 5 6  4 6 7  0 1 5  0 5 4  2 3 7  2 7 6  0 4 7  0 7 3  1 2 6  1 6 5"/></asset><worldbody><body name="b"><freejoint/><geom type="mesh" mesh="turn" contype="0" conaffinity="0"/><geom size=".1"/></body><body name="c"><freejoint/><geom type="capsule" size=".1" fromto="0 0 0 0 0 0"/></body></worldbody></mujoco>"#,
         "faces of mesh 'turn' have inconsistent orientation. Please check the faces containing the vertices 1 and 2.",
         "invalid fromto on <geom>: fromto points too close (geom in body 'c')",
-    ),
-    (
-        "a mesh too small in volume, then a tendon's unknown joint",
-        r#"<mujoco><asset><mesh name="flat" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 1 2 0 1 2 0 1 2 0 1 2"/></asset><worldbody><body name="b"><freejoint/><geom type="mesh" mesh="flat"/><geom size=".1"/></body></worldbody><tendon><fixed name="t"><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
-        "mesh volume is too small: flat . Try setting inertia to shell",
-        "unknown joint 'nope' (tendon 't')",
     ),
     (
         "a mesh too small in volume, then an actuator's unknown joint",
@@ -4780,9 +4804,9 @@ fn a_fault_beside_an_equalitys_refusal_is_named_as_ledgered() {
 
 /// Two faults, one a height field's (no data, or a top of 0), and three
 /// faults with a flex's, where this crate and MuJoCo 3.5.0 name different
-/// ones (ledger L353): an actuator's or a tendon's reference or a tendon's
-/// range, which this crate's validation resolves before it builds the model
-/// and MuJoCo after the height fields; a flex's, which MuJoCo
+/// ones (ledger L353): an actuator's reference, which this crate's
+/// validation resolves before it builds the model and MuJoCo after the
+/// height fields; a flex's, which MuJoCo
 /// compiles before the height fields and this crate builds after the
 /// elements MuJoCo compiles after them, so of three faults it names the
 /// height field's. `(what, document, MuJoCo's reason, this crate's error)`,
@@ -4802,18 +4826,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         "unknown site 'nope' (actuator #0)",
     ),
     (
-        "a height field with no data beside tendon joint",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
-        "hfield not specified",
-        "unknown joint 'nope' (tendon #0)",
-    ),
-    (
-        "a height field with no data beside tendon range",
-        r#"<mujoco model="f"><asset><hfield name="h" size="1 1 0.5 0.1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed limited="true" range="1 0"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        "hfield not specified",
-        "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
-    ),
-    (
         "a height field's top of 0 beside actuator joint",
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor joint="nope"/></actuator></mujoco>"#,
         "size parameter is not positive in hfield",
@@ -4824,18 +4836,6 @@ const HFIELD_COMPILE_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><actuator><motor site="nope"/></actuator></mujoco>"#,
         "size parameter is not positive in hfield",
         "unknown site 'nope' (actuator #0)",
-    ),
-    (
-        "a height field's top of 0 beside tendon joint",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed><joint joint="nope" coef="1"/></fixed></tendon></mujoco>"#,
-        "size parameter is not positive in hfield",
-        "unknown joint 'nope' (tendon #0)",
-    ),
-    (
-        "a height field's top of 0 beside tendon range",
-        r#"<mujoco model="f"><asset><hfield name="h" nrow="2" ncol="2" size="1 1 0 0.1" elevation="0 0 1 1"/></asset><worldbody><geom name="hf" type="hfield" hfield="h"/><body name="b" pos="0 0 1"><joint name="j" type="hinge"/><geom name="g" size="0.1"/><site name="s"/></body></worldbody><tendon><fixed limited="true" range="1 0"><joint joint="j" coef="1"/></fixed></tendon></mujoco>"#,
-        "size parameter is not positive in hfield",
-        "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
     ),
     (
         "a flex's unknown body, a height field with no data and an actuator's delay with no history",

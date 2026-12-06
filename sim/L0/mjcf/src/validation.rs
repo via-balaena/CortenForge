@@ -9,7 +9,7 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     InertiaFromGeom, MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfModel,
-    MjcfOption, MjcfTendon, MjcfTendonType, TfAuto,
+    MjcfOption, MjcfTendonType,
 };
 
 /// Validation result containing the flattened body tree structure.
@@ -106,7 +106,8 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
 /// - Actuators reference valid joints
 /// - An inertial's mass and diagonal inertia finite (if present)
 /// - Valid simulation options
-/// - Tendons reference valid joints, sites and geoms, with valid parameters
+/// - Each fixed tendon's coefficients finite (its references and MuJoCo's
+///   checks of a tendon are the builder's, `builder::tendon`)
 /// - A body and frame tree no deeper than the loader takes
 /// - Each mesh or SDF geom names a mesh, after the rest (the loader checks
 ///   it as it builds the model)
@@ -856,122 +857,25 @@ pub fn checksize(kind: MjcfGeomType, size: [f64; 3]) -> Result<()> {
     Ok(())
 }
 
-/// Each tendon's references to joints, sites and geoms, and its parameters.
+/// Each fixed tendon's coefficients finite. A tendon's references and the
+/// checks MuJoCo 3.5.0's tendon compile makes are the builder's
+/// (`builder::tendon`), named at the tendon's place in MuJoCo's order; a
+/// negative frictionloss (`D-TENDON-FRICTIONLOSS`) after every refusal MuJoCo
+/// makes.
 fn check_tendons(model: &MjcfModel) -> Result<()> {
-    // Collect joint, site, and geom names from the body tree (joints/sites/geoms
-    // are nested inside MjcfBody, not top-level on MjcfModel).
-    let mut joint_names = HashSet::new();
-    let mut site_names = HashSet::new();
-    let mut geom_names = HashSet::new();
-    fn collect_names(
-        body: &MjcfBody,
-        joints: &mut HashSet<String>,
-        sites: &mut HashSet<String>,
-        geoms: &mut HashSet<String>,
-    ) {
-        for joint in &body.joints {
-            joints.insert(joint.name.clone());
-        }
-        for site in &body.sites {
-            sites.insert(site.name.clone());
-        }
-        for geom in &body.geoms {
-            if let Some(ref name) = geom.name {
-                geoms.insert(name.clone());
-            }
-        }
-        for child in &body.children {
-            collect_names(child, joints, sites, geoms);
-        }
-    }
-    // Collect from worldbody itself (may have sites/geoms) and all children
-    collect_names(
-        &model.worldbody,
-        &mut joint_names,
-        &mut site_names,
-        &mut geom_names,
-    );
-
     for (i, tendon) in model.tendons.iter().enumerate() {
-        let checked = match tendon.tendon_type {
-            MjcfTendonType::Fixed => validate_fixed_tendon(tendon, i, &joint_names),
-            // A spatial path's checks are MuJoCo 3.5.0's tendon compile's, in its
-            // order and words, where it makes them (`builder::tendon`).
-            MjcfTendonType::Spatial => Ok(()),
+        if tendon.tendon_type != MjcfTendonType::Fixed {
+            continue;
         }
-        .and_then(|()| validate_tendon_params(tendon));
-        checked.map_err(|e| {
-            e.with_location_if_unknown(Location::nth(ElementKind::Tendon, Some(&tendon.name), i))
-        })?;
-    }
-    Ok(())
-}
-
-/// Validate a fixed tendon: joints must exist and coefficients must be finite.
-fn validate_fixed_tendon(
-    tendon: &MjcfTendon,
-    index: usize,
-    joint_names: &HashSet<String>,
-) -> Result<()> {
-    if tendon.joints.is_empty() {
-        return Err(MjcfError::invalid_model(
-            "fixed tendon has no joint entries",
-        ));
-    }
-    for (joint_name, coef) in &tendon.joints {
-        if !joint_names.contains(joint_name.as_str()) {
-            return Err(MjcfError::undefined(ElementKind::Joint, joint_name));
-        }
-        if !coef.is_finite() {
+        if let Some((joint_name, coef)) = tendon.joints.iter().find(|(_, c)| !c.is_finite()) {
             return Err(
                 MjcfError::non_finite("joint", "coef", *coef).at(Location::named(
                     ElementKind::Joint,
                     joint_name,
                 )
-                .within_nth(ElementKind::Tendon, Some(&tendon.name), index)),
+                .within_nth(ElementKind::Tendon, Some(&tendon.name), i)),
             );
         }
-    }
-    Ok(())
-}
-
-/// Validate tendon physical parameters, as the tendon's class leaves them:
-/// frictionloss, a limited range, the spring length. A negative stiffness or
-/// damping loads, as MuJoCo
-/// 3.5.0 loads and applies it (`engine_passive.c:453-473`). A negative
-/// frictionloss is refused (`D-TENDON-FRICTIONLOSS`, stricter): MuJoCo loads
-/// it and makes no constraint row for it (`engine_core_constraint.c:737`).
-fn validate_tendon_params(tendon: &MjcfTendon) -> Result<()> {
-    let frictionloss = tendon.frictionloss.unwrap_or(0.0);
-    if frictionloss < 0.0 {
-        return Err(MjcfError::invalid_value(
-            "tendon",
-            "frictionloss",
-            format!("negative frictionloss {frictionloss}"),
-        ));
-    }
-    // A limited range that does not increase, or none, and a spring length
-    // whose low is above its high, as MuJoCo 3.5.0 refuses them, in its order
-    // (`user_objects.cc:6418-6421`, `:6438-6441`): the range where this
-    // crate checked it before book L21, a spring length a class gives once
-    // the class is applied, after the actuators' references (main refused a
-    // class's at parse, used or not; an element's own is still refused at
-    // parse). Ledger L353 holds the orders this leaves unlike MuJoCo's.
-    if tendon.limited == Some(TfAuto::True) && !tendon.range.is_some_and(|(lo, hi)| lo < hi) {
-        return Err(MjcfError::invalid_value(
-            "tendon",
-            "range",
-            "invalid limits in tendon",
-        ));
-    }
-    if let Some((low, high)) = tendon.springlength
-        && low > high
-    {
-        return Err(MjcfError::invalid_value(
-            "tendon",
-            "springlength",
-            "invalid springlength in tendon",
-        ));
     }
     Ok(())
 }

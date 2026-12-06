@@ -6,14 +6,17 @@
 //! frame sensor's `reftype` without a `refname`, its reference's unknown
 //! name, and a reference of a type MuJoCo knows that is not a frame's; a
 //! spatial tendon's path as `mjCTendon::Compile` checks it, in its order and
-//! words, and before an actuator's or a sensor's fault. And two rows stricter
+//! words, and a tendon's faults in its order: one tendon's all (its user
+//! data, its path, its range, a spring length its class gives) before the
+//! next's, and before an actuator's or a sensor's. And two rows stricter
 //! than MuJoCo, which loads each: an unknown `reftype`
 //! (`D-SENSOR-UNKNOWN-REFTYPE`) and a pulley of divisor 0
 //! (`D-TENDON-PULLEY-DIVISOR-ZERO`). Each document measured on MuJoCo 3.5.0,
 //! by path, in its own process (RL-12c2's start set, 2026-12-05; six
 //! documents added after its hand mutants, four of its generated set and two
 //! orders; and C3's: twelve orders, a flex, a skin and a plugin instance,
-//! and the 41 of [`REFTYPES`]).
+//! and the 41 of [`REFTYPES`]; and C4's: nineteen of a tendon's faults beside
+//! another, from its review's first round).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -430,6 +433,102 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "reference frame object must be (x)body, geom, site or camera in sensor",
         "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
     ),
+    (
+        "a tendon of one site and a backwards range",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" limited="true" range="1 0"><site site="s0"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon of one site, then a later tendon's backwards range",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/></spatial><spatial name="u" limited="true" range="1 0"><site site="s0"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon's unknown site, then a later fixed tendon's backwards range",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="nosuch"/></spatial><fixed name="u" limited="true" range="1 0"><joint joint="h" coef="1"/></fixed></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "site 'nosuch' not found in wrap 1",
+        "site 'nosuch' not found in wrap 1 (tendon 't')",
+    ),
+    (
+        "a tendon of one site and a negative frictionloss",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" frictionloss="-1"><site site="s0"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon of one site, then an actuator's user data",
+        r#"<mujoco><size nuser_actuator="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/></spatial></tendon><actuator><motor joint="h" user="1 2"/></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon of one site, then a later tendon's user data",
+        r#"<mujoco><size nuser_tendon="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/></spatial><spatial name="u" user="1 2"><site site="s0"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon's unknown site, then an actuator's user data",
+        r#"<mujoco><size nuser_actuator="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="nosuch"/></spatial></tendon><actuator><motor joint="h" user="1 2"/></actuator><sensor></sensor></mujoco>"#,
+        "site 'nosuch' not found in wrap 1",
+        "site 'nosuch' not found in wrap 1 (tendon 't')",
+    ),
+    (
+        "a tendon's width, then a sensor's user data",
+        r#"<mujoco><size nuser_sensor="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" width="0"><site site="s0"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor><jointpos joint="h" user="1 2"/></sensor></mujoco>"#,
+        "tendon 't' (id = 0) must have positive width",
+        "tendon 't' (id = 0) must have positive width (tendon 't')",
+    ),
+    (
+        "a tendon's repeated site, then a sensor's user data",
+        r#"<mujoco><size nuser_sensor="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="s0"/></spatial></tendon><actuator></actuator><sensor><jointpos joint="h" user="1 2"/></sensor></mujoco>"#,
+        "tendon 't' (id = 0): site 0 is repeated",
+        "tendon 't' (id = 0): site 0 is repeated (tendon 't')",
+    ),
+    (
+        "a tendon of one site, then a later fixed tendon's unknown joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/></spatial><fixed name="u"><joint joint="nosuch" coef="1"/></fixed></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon of one site, then a later fixed tendon with no joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/></spatial><fixed name="u"></fixed></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a tendon's backwards range and its class's backwards spring length",
+        r#"<mujoco><default><tendon springlength="2 1"/></default><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" limited="true" range="1 0"><site site="s0"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "invalid limits in tendon",
+        "invalid range on <tendon>: invalid limits in tendon (tendon 't')",
+    ),
+    (
+        "a fixed tendon with no joint",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><fixed name="u"></fixed></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 'u' (id = 0): path cannot be empty",
+        "tendon 'u' (id = 0): path cannot be empty (tendon 'u')",
+    ),
+    (
+        "a class's backwards spring length, then a later tendon of one site",
+        r#"<mujoco><default><default class="k"><tendon springlength="2 1"/></default></default><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" class="k"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s0"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "invalid springlength in tendon",
+        "invalid springlength on <tendon>: invalid springlength in tendon (tendon 't')",
+    ),
+    (
+        "a fixed tendon's backwards range, then an actuator's user data",
+        r#"<mujoco><size nuser_actuator="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><fixed name="u" limited="true" range="1 0"><joint joint="h" coef="1"/></fixed></tendon><actuator><motor joint="h" user="1 2"/></actuator><sensor></sensor></mujoco>"#,
+        "invalid limits in tendon",
+        "invalid range on <tendon>: invalid limits in tendon (tendon 'u')",
+    ),
+    (
+        "a tendon of one site, then a sensor's unknown object",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/></spatial></tendon><actuator></actuator><sensor><framepos objtype="site" objname="nosuch"/></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
 ];
 
 #[test]
@@ -726,9 +825,10 @@ fn what_mujoco_takes_otherwise_is_refused() {
 
 /// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`: MuJoCo
 /// refuses each for a fault this crate names in its own words (a keyframe's
-/// size, a schema violation's), beside a fault this PR checks — so the
-/// stricter rows wait for MuJoCo's fault, and an attribute a class may not
-/// hold is refused before the actuator's checks.
+/// size, a schema violation's, a tendon's user data), beside a fault this PR
+/// checks — so the stricter rows wait for MuJoCo's fault, an attribute a class
+/// may not hold is refused before the actuator's checks, and a tendon's user
+/// data before its path and an actuator's fault.
 const ORDER: &[(&str, &str, &str, &str)] = &[
     (
         "class refsite joint",
@@ -753,6 +853,24 @@ const ORDER: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option><worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><joint name="jc" axis="0 1 0" damping="0.1"/><geom type="sphere" size="0.05" mass="1"/><site name="s0"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 0"/><site name="s3" pos="0 .1 .1"/></body></worldbody><tendon><spatial name="u"><site site="s0"/><site site="s1"/><pulley divisor="0"/><site site="s2"/><site site="s3"/></spatial></tendon></mujoco>"#,
         "engine error: _resetData: 1 trees were marked as sleep='init' but only 0 could be slept.",
         "1 trees were marked as sleep='init' but only 0 could be slept. Body 'b' (id=2) is the root of the first tree that could not be slept.",
+    ),
+    (
+        "a tendon's user data, then a slider-crank with no base site",
+        r#"<mujoco><size nuser_tendon="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" user="1 2"><site site="s0"/><site site="s1"/></spatial></tendon><actuator><general cranksite="s2"/></actuator><sensor></sensor></mujoco>"#,
+        "user has more values than nuser_tendon in tendon",
+        "invalid user on <tendon>: user data exceeds nuser_tendon=1",
+    ),
+    (
+        "a tendon's user data and its path of one site",
+        r#"<mujoco><size nuser_tendon="1"/><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" user="1 2"><site site="s0"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "user has more values than nuser_tendon in tendon",
+        "invalid user on <tendon>: user data exceeds nuser_tendon=1",
+    ),
+    (
+        "a tendon's negative frictionloss, then a keyframe's size",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t" frictionloss="-1"><site site="s0"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor><keyframe><key qpos="0 0 0 0 0"/></keyframe></mujoco>"#,
+        "keyframe '': invalid qpos size, expected 2, got 5",
+        "invalid qpos on <key>: length 5 does not match 2 (key #0)",
     ),
 ];
 

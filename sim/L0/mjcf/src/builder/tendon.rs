@@ -13,9 +13,12 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{MjcfTendon, MjcfTendonType, SpatialPathElement};
 
 impl ModelBuilder {
-    pub(crate) fn process_tendons(&mut self, tendons: &[MjcfTendon]) -> Result<()> {
+    /// Each tendon's arrays and wraps, and its faults held for
+    /// [`Self::check_tendons`], which names them at MuJoCo 3.5.0's place: a
+    /// path's ([`Self::spatial_path`]; a fixed tendon's empty path or unknown
+    /// joint, its unresolved joints left out of its wraps) and its limits'.
+    pub(crate) fn process_tendons(&mut self, tendons: &[MjcfTendon]) {
         for (t_idx, tendon) in tendons.iter().enumerate() {
-            let at = || Location::nth(ElementKind::Tendon, Some(&tendon.name), t_idx);
             if !tendon.name.is_empty() {
                 self.tendon_name_to_id.insert(tendon.name.clone(), t_idx);
             }
@@ -78,17 +81,25 @@ impl ModelBuilder {
             let wrap_start = self.wrap_type.len();
             self.tendon_adr.push(wrap_start);
 
-            match tendon.tendon_type {
+            let fault = match tendon.tendon_type {
                 MjcfTendonType::Fixed => {
+                    // MuJoCo 3.5.0's tendon compile: an empty path, then each
+                    // joint looked up (`user_objects.cc:6305-6309`, `:6325`),
+                    // held for `check_tendons` as a spatial path's fault is.
+                    let mut fault = tendon.joints.is_empty().then(|| {
+                        MjcfError::invalid_model(format!(
+                            "tendon '{}' (id = {t_idx}): path cannot be empty",
+                            tendon.name
+                        ))
+                    });
                     for (joint_name, coef) in &tendon.joints {
                         // Resolve joint name → index → DOF address
-                        let jnt_idx =
-                            *self
-                                .joint_name_to_id
-                                .get(joint_name.as_str())
-                                .ok_or_else(|| {
-                                    MjcfError::undefined(ElementKind::Joint, joint_name).at(at())
-                                })?;
+                        let Some(&jnt_idx) = self.joint_name_to_id.get(joint_name.as_str()) else {
+                            fault.get_or_insert_with(|| {
+                                MjcfError::undefined(ElementKind::Joint, joint_name)
+                            });
+                            continue;
+                        };
                         // Fixed tendons couple to the first qpos component of the joint
                         // (MuJoCo ref: mj_tendon() in engine_core_smooth.c).
                         // For hinge/slide: qposadr == dofadr (scalar joint).
@@ -116,18 +127,13 @@ impl ModelBuilder {
                         self.wrap_prm.push(*coef);
                         self.wrap_sidesite.push(usize::MAX);
                     }
+                    fault
                 }
-                MjcfTendonType::Spatial => {
-                    let fault = self.spatial_path(t_idx, tendon);
-                    self.tendon_path_fault.push(fault);
-                    self.tendon_num.push(self.wrap_type.len() - wrap_start);
-                    continue;
-                }
-            }
-            self.tendon_path_fault.push(None);
+                MjcfTendonType::Spatial => self.spatial_path(t_idx, tendon),
+            };
+            self.tendon_path_fault.push(fault);
             self.tendon_num.push(self.wrap_type.len() - wrap_start);
         }
-        Ok(())
     }
 
     /// Spatial tendon `t`'s wraps, pushed as resolved (an unresolved name's
@@ -308,21 +314,34 @@ impl ModelBuilder {
         Location::nth(ElementKind::Tendon, self.tendon_name[t].as_deref(), t)
     }
 
-    /// MuJoCo 3.5.0's checks of a tendon (`mjCTendon::Compile`), tendon by
-    /// tendon: a spatial tendon's path as [`Self::spatial_path`] found it (its
-    /// size, width, references and elements, a negative armature and a geom
-    /// wrapped with armature among them), then a range without `limited`
-    /// under `autolimits="false"` (`user_objects.cc:6412-6416`). A limited range that does
-    /// not increase and a backwards spring length are refused before the
-    /// model is built (`validation.rs`; an element's spring length at
-    /// parse), and an automatic range after the keyframes (`D-AUTO-RANGE`). The
-    /// caller runs it after every check this crate makes before building the
-    /// model, after the bodies' joints and before the free joint's; a
-    /// keyframe's fault comes after it, in MuJoCo as here. It runs too where
-    /// processing an actuator or a sensor fails: MuJoCo checks the tendons
-    /// first.
+    /// MuJoCo 3.5.0's checks of a tendon (`mjCTendon::Compile`,
+    /// `user_objects.cc:6290-6442`), tendon by tendon, one tendon's all before
+    /// the next's: its user data longer than `nuser_tendon`, then its path as
+    /// [`Self::process_tendons`] found it (a spatial path's size, width,
+    /// references and elements, a negative armature and a geom wrapped with
+    /// armature among them; a fixed path's emptiness and joints), then its
+    /// range (without `limited` under `autolimits="false"`, or limited and not
+    /// increasing), its actuator force range, and a spring length its class
+    /// gives backwards (an element's own is refused at parse). An automatic
+    /// range that does not increase is refused after the keyframes
+    /// (`D-AUTO-RANGE`), and a negative frictionloss, which MuJoCo loads, last
+    /// (`D-TENDON-FRICTIONLOSS`, [`check_frictionloss`]). The caller runs it
+    /// after every check this crate makes before building the model, after
+    /// the bodies' joints and before the free joint's; a keyframe's fault
+    /// comes after it, in MuJoCo as here. It runs too where building an
+    /// element MuJoCo compiles after the tendons fails
+    /// ([`Self::tendon_fault_or`]).
     pub(crate) fn check_tendons(&mut self) -> Result<()> {
         for t in 0..self.tendon_type.len() {
+            if let Some(nuser) = self.nuser_tendon
+                && self.tendon_user_raw[t].len() > nuser
+            {
+                return Err(MjcfError::invalid_value(
+                    "tendon",
+                    "user",
+                    format!("user data exceeds nuser_tendon={nuser}"),
+                ));
+            }
             if let Some(fault) = self.tendon_path_fault[t].take() {
                 return Err(fault.at(self.tendon_location(t)));
             }
@@ -334,8 +353,46 @@ impl ModelBuilder {
                     .error(Pair::TendonActuatorForce)
                     .at(self.tendon_location(t)));
             }
+            let [low, high] = self.tendon_lengthspring[t];
+            if low > high {
+                return Err(MjcfError::invalid_value(
+                    "tendon",
+                    "springlength",
+                    "invalid springlength in tendon",
+                )
+                .at(self.tendon_location(t)));
+            }
         }
         Ok(())
+    }
+
+    /// `fault`, met building an element MuJoCo 3.5.0 compiles after every
+    /// tendon (an actuator, a sensor, their user data), or in its place the
+    /// tendons' first fault ([`Self::check_tendons`]): MuJoCo compiles the
+    /// tendons first (`user_model.cc:4956-4958`).
+    pub(crate) fn tendon_fault_or(&mut self, fault: MjcfError) -> MjcfError {
+        self.check_tendons().err().unwrap_or(fault)
+    }
+}
+
+/// A tendon's negative frictionloss in the built `model`, written or given by
+/// its class, refused (`D-TENDON-FRICTIONLOSS`, stricter): MuJoCo 3.5.0 loads
+/// it and makes no friction constraint row for it
+/// (`engine_core_constraint.c:737`). The caller runs it after every refusal
+/// MuJoCo makes.
+pub fn check_frictionloss(model: &Model) -> Result<()> {
+    match (0..model.ntendon).find(|&t| model.tendon_frictionloss[t] < 0.0) {
+        Some(t) => Err(MjcfError::invalid_value(
+            "tendon",
+            "frictionloss",
+            format!("negative frictionloss {}", model.tendon_frictionloss[t]),
+        )
+        .at(Location::nth(
+            ElementKind::Tendon,
+            model.tendon_name[t].as_deref(),
+            t,
+        ))),
+        None => Ok(()),
     }
 }
 

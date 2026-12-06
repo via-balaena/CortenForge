@@ -382,6 +382,7 @@ fn model_from_mjcf_unwrapped(
     builder.resolver = resolver;
     builder.cable_joints = cable_joints;
     builder.compiler = mjcf.compiler.clone();
+    builder.nuser_tendon = usize::try_from(mjcf.nuser_tendon).ok();
 
     // Set model name
     builder.name.clone_from(&mjcf.name);
@@ -511,10 +512,9 @@ fn model_from_mjcf_unwrapped(
     let hfield_fault = builder.compile_hfields(&mjcf.hfields, base_path).err();
     let hfield_fault = skin_fault.or(hfield_fault);
 
-    // Process tendons (must be before actuators, since actuators may reference tendons)
-    if let Err(e) = builder.process_tendons(&mjcf.tendons) {
-        return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
-    }
+    // Process tendons (must be before actuators, since actuators may reference
+    // tendons); their faults are held for `check_tendons`.
+    builder.process_tendons(&mjcf.tendons);
 
     // Process actuators
     for (i, (actuator, spec)) in mjcf.actuators.iter().zip(&actuators).enumerate() {
@@ -524,10 +524,9 @@ fn model_from_mjcf_unwrapped(
                 Some(&actuator.name),
                 i,
             ));
-            // MuJoCo 3.5.0 checks the tendons as it compiles them, before the
-            // actuators and sensors (`user_model.cc:4956-4958`): a tendon's
-            // fault is named before one met processing an actuator or a sensor.
-            let e = builder.check_tendons().err().unwrap_or(e);
+            // MuJoCo 3.5.0 compiles the tendons before the actuators and
+            // sensors: a tendon's fault first.
+            let e = builder.tendon_fault_or(e);
             return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
         }
     }
@@ -548,7 +547,7 @@ fn model_from_mjcf_unwrapped(
     builder.reference_names = sensor::reference_names(&mjcf);
     if let Err(e) = builder.process_sensors(&mjcf.sensors) {
         // A tendon's fault first, as for an actuator's (above).
-        let e = builder.check_tendons().err().unwrap_or(e);
+        let e = builder.tendon_fault_or(e);
         return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
     }
 
@@ -577,6 +576,10 @@ fn model_from_mjcf_unwrapped(
     // resolved, validated and padded
     let tree_user = tree_user?;
     if let Err(e) = builder.finalize_user_data(&mjcf, tree_user) {
+        // A tendon's user data MuJoCo checks as it compiles the tendon, before
+        // its path, and an actuator's or a sensor's after every tendon: a
+        // tendon's fault first, its user data's among them.
+        let e = builder.tendon_fault_or(e);
         return Err(named_first(tree_fault, hfield_fault, e));
     }
 
@@ -786,11 +789,12 @@ fn model_from_mjcf_unwrapped(
     // What MuJoCo loads and takes other than written, last: after every
     // refusal MuJoCo makes, the length ranges' and the init sleep's included,
     // in MuJoCo's compile order of the elements — a tendon's pulley of
-    // divisor 0, then each actuator's and sensor's history, then a frame
-    // sensor's unknown `reftype`.
+    // divisor 0, then a tendon's negative frictionloss, then each actuator's
+    // and sensor's history, then a frame sensor's unknown `reftype`.
     if let Some(error) = pulley_divisor_fault {
         return Err(error);
     }
+    tendon::check_frictionloss(&model)?;
 
     // A history MuJoCo takes other than written (a negative delay, an interval
     // with no buffer, a phase with no period, a delay past the buffer, a
@@ -1487,6 +1491,10 @@ pub struct ModelBuilder {
     pub(crate) jnt_user_raw: Vec<Vec<f64>>,
     pub(crate) site_user_raw: Vec<Vec<f64>>,
     pub(crate) tendon_user_raw: Vec<Vec<f64>>,
+    /// The tendons' user data width as written (`nuser_tendon`; `None` for
+    /// -1, the longest), which [`Self::check_tendons`] holds each tendon's
+    /// user data to.
+    pub(crate) nuser_tendon: Option<usize>,
     pub(crate) actuator_user_raw: Vec<Vec<f64>>,
     pub(crate) sensor_user_raw: Vec<Vec<f64>>,
 }
