@@ -11,13 +11,14 @@ use sim_core::{
 use tracing::warn;
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use super::ModelBuilder;
 use super::limits::MAX_SAMPLES;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::keywords;
 use crate::parser::OBJECT_TYPES;
-use crate::types::{MjcfSensor, MjcfSensorType};
+use crate::types::{EqualityKind, MjcfModel, MjcfSensor, MjcfSensorType};
 
 impl ModelBuilder {
     /// MuJoCo 3.5.0's checks of a sensor this crate did not make before
@@ -596,18 +597,31 @@ impl ModelBuilder {
 
     /// Resolve reftype/refname to (MjObjectType, refid).
     ///
-    /// Resolution rules (matching MuJoCo):
-    /// - Both absent → (None, 0) — no transform
-    /// - reftype present, refname absent → (None, 0) — no transform
-    /// - refname present, reftype absent → infer type from name lookup
-    ///   (site → body as XBody → geom priority)
-    /// - Both present → dispatch on reftype string, look up refname
+    /// Resolution rules: both absent → (None, 0), no transform; a `reftype`
+    /// with no `refname` — a document's refused earlier, as MuJoCo 3.5.0's
+    /// reader refuses it ([`sensor_read_fault`]), a model built in code's of
+    /// a type MuJoCo knows refused here, as its compiler refuses it — or of a
+    /// type it does not know → (None, 0); a `refname` with no
+    /// `reftype` refused, as MuJoCo's reader refuses it; both present →
+    /// dispatch on the `reftype`, look up the `refname`. An unknown `reftype`
+    /// MuJoCo loads and drops the reference with (`mju_str2Type`'s unknown
+    /// type: `sensor_reftype` 0, `sensor_refid` −1, measured RL-12c2): kept as
+    /// [`Self::reftype_fault`] and refused after every refusal MuJoCo makes
+    /// (`D-SENSOR-UNKNOWN-REFTYPE`, stricter), the sensor built meanwhile with
+    /// no reference.
     fn resolve_reference_object(
         &mut self,
         reftype_str: Option<&str>,
         refname: Option<&str>,
     ) -> Result<(MjObjectType, usize)> {
         let Some(name) = refname else {
+            // As MuJoCo's compiler refuses a missing name (`user_objects.cc:
+            // 7126-7130`).
+            if reftype_str.is_some_and(|t| OBJECT_TYPES.contains(&t)) {
+                return Err(MjcfError::invalid_model(
+                    "missing name of reference frame object in sensor",
+                ));
+            }
             return Ok((MjObjectType::None, 0));
         };
         // As an object's (`user_objects.cc:7126-7130`).
@@ -622,28 +636,28 @@ impl ModelBuilder {
                 let id = *self
                     .site_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Site, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::Site, id))
             }
             Some("body") => {
                 let id = *self
                     .body_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Body, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::Body, id))
             }
             Some("xbody") => {
                 let id = *self
                     .body_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Body, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::XBody, id))
             }
             Some("geom") => {
                 let id = *self
                     .geom_name_to_id
                     .get(name)
-                    .ok_or_else(|| MjcfError::undefined(ElementKind::Geom, name))?;
+                    .ok_or_else(|| unrecognized(name))?;
                 Ok((MjObjectType::Geom, id))
             }
             // As a frame sensor of a camera is: MuJoCo's fault where the
@@ -662,7 +676,39 @@ impl ModelBuilder {
                 });
                 Ok((MjObjectType::None, 0))
             }
-            Some(other) => Err(MjcfError::invalid_keyword("sensor", "reftype", other)),
+            // A type MuJoCo knows that is not a frame's: its compiler looks the
+            // name up among that type's objects, then refuses the type
+            // (`user_objects.cc:7131-7150`). A dof has no name.
+            Some(kind) if OBJECT_TYPES.contains(&kind) => {
+                let found = match kind {
+                    "mesh" => self.mesh_name_to_id.contains_key(name),
+                    "hfield" => self.hfield_name_to_id.contains_key(name),
+                    _ => self
+                        .reference_names
+                        .get(kind)
+                        .is_some_and(|names| names.contains(name)),
+                };
+                Err(if found {
+                    MjcfError::invalid_model(
+                        "reference frame object must be (x)body, geom, site or camera in sensor",
+                    )
+                } else {
+                    unrecognized(name)
+                })
+            }
+            Some(other) => {
+                self.reftype_fault.get_or_insert_with(|| {
+                    MjcfError::invalid_value(
+                        "sensor",
+                        "reftype",
+                        format!(
+                            "unknown reftype \"{other}\", which MuJoCo 3.5.0 drops with its \
+                             reference (registry D-SENSOR-UNKNOWN-REFTYPE)"
+                        ),
+                    )
+                });
+                Ok((MjObjectType::None, 0))
+            }
             // As MuJoCo's reader refuses it (`xml_native_reader.cc:4213-4214`).
             None => Err(MjcfError::invalid_value(
                 "sensor",
@@ -673,13 +719,16 @@ impl ModelBuilder {
     }
 }
 
-/// Three of the faults MuJoCo 3.5.0's reader meets reading a sensor's
+/// Four of the faults MuJoCo 3.5.0's reader meets reading a sensor's
 /// objects, before its compiler checks anything: a sensor naming no object,
 /// a distance, normal or fromto sensor whose side names other than one of a
-/// geom and a body (`xml_native_reader.cc:4318-4329`), a `refname` without a
+/// geom and a body (`xml_native_reader.cc:4318-4329`), a `reftype` without a
+/// `refname` (`:4210-4212`, whatever the type) and a `refname` without a
 /// `reftype` (`:4213-4214`). In the words and at the place
-/// [`ModelBuilder::process_sensors`] gives each as it resolves the names. A
-/// read document's is named right after the front end
+/// [`ModelBuilder::process_sensors`] gives each as it resolves the names, but
+/// the `reftype` without a `refname`, which it refuses in MuJoCo's compiler's
+/// words ("missing name of reference frame object in sensor") and only for a
+/// type MuJoCo knows. A read document's is named right after the front end
 /// (`model_from_mjcf_unwrapped`); a model built in code's as its sensors are
 /// built.
 pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {
@@ -711,6 +760,7 @@ pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {
         return Some(MjcfError::missing_attribute("sensor", "objname"));
     }
     match (&sensor.refname, &sensor.reftype) {
+        (None, Some(_)) => Some(MjcfError::missing_attribute("sensor", "refname")),
         (Some(name), None) => Some(MjcfError::invalid_value(
             "sensor",
             "refname",
@@ -718,6 +768,96 @@ pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {
         )),
         _ => None,
     }
+}
+
+/// The names of `model`'s objects of each type MuJoCo 3.5.0 knows that is
+/// not a frame's and has a name (`OBJECT_TYPES` but the body, xbody, geom,
+/// site and camera; a dof has none, and a mesh's and a height field's the
+/// builder keeps, with those their files give): the joints and lights of the
+/// tree, the flexes, skins, textures, materials, contact pairs, exclusions,
+/// equalities, tendons, actuators, sensors, numerics, texts, tuples,
+/// keyframes and plugin instances. A frame sensor's `refname` is looked up
+/// in its `reftype`'s, as MuJoCo's compiler looks it up.
+pub fn reference_names(model: &MjcfModel) -> HashMap<&'static str, HashSet<String>> {
+    let mut names: HashMap<&'static str, HashSet<String>> = HashMap::new();
+    let mut add = |kind: &'static str, name: &str| {
+        if !name.is_empty() {
+            names.entry(kind).or_default().insert(name.to_owned());
+        }
+    };
+    let mut bodies = vec![&model.worldbody];
+    while let Some(body) = bodies.pop() {
+        for joint in &body.joints {
+            add("joint", &joint.name);
+        }
+        for light in &body.lights {
+            add("light", &light.name);
+        }
+        bodies.extend(&body.children);
+    }
+    for flex in &model.flex {
+        add("flex", &flex.name);
+    }
+    for skin in &model.skins {
+        add("skin", &skin.name);
+    }
+    for texture in &model.textures {
+        add("texture", &texture.name);
+    }
+    for material in &model.materials {
+        add("material", &material.name);
+    }
+    for pair in &model.contact.pairs {
+        add("pair", pair.name.as_deref().unwrap_or(""));
+    }
+    for exclude in &model.contact.excludes {
+        add("exclude", exclude.name.as_deref().unwrap_or(""));
+    }
+    let equality = &model.equality;
+    for &(kind, idx) in &equality.order {
+        let name = match kind {
+            EqualityKind::Connect => equality.connects[idx].name.as_deref(),
+            EqualityKind::Weld => equality.welds[idx].name.as_deref(),
+            EqualityKind::Joint => equality.joints[idx].name.as_deref(),
+            EqualityKind::Distance => equality.distances[idx].name.as_deref(),
+            EqualityKind::Tendon => equality.tendons[idx].name.as_deref(),
+            EqualityKind::Flex => equality.flexes[idx].name.as_deref(),
+        };
+        add("equality", name.unwrap_or(""));
+    }
+    for tendon in &model.tendons {
+        add("tendon", &tendon.name);
+    }
+    for actuator in &model.actuators {
+        add("actuator", &actuator.name);
+    }
+    for sensor in &model.sensors {
+        add("sensor", &sensor.name);
+    }
+    for numeric in &model.numerics {
+        add("numeric", &numeric.name);
+    }
+    for text in &model.texts {
+        add("text", &text.name);
+    }
+    for tuple in &model.tuples {
+        add("tuple", &tuple.name);
+    }
+    for key in &model.keyframes {
+        add("key", &key.name);
+    }
+    for plugin in model.extensions.iter().flat_map(|e| &e.plugins) {
+        for instance in &plugin.instances {
+            add("plugin", &instance.name);
+        }
+    }
+    names
+}
+
+/// A reference frame object's name the model holds no such object of, in
+/// MuJoCo 3.5.0's words (as for a camera's, above).
+fn unrecognized(name: &str) -> MjcfError {
+    MjcfError::invalid_model(format!("unrecognized name '{name}' of object"))
 }
 
 /// Map `MjcfSensorType` to pipeline `MjSensorType`.

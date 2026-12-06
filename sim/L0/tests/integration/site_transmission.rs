@@ -763,7 +763,9 @@ fn test_unknown_refsite_error() {
     assert!(result.is_err(), "should fail for unknown refsite");
 }
 
-/// Criterion 21: Mutual exclusivity — joint + site on same actuator is error.
+/// Criterion 21: Mutual exclusivity — joint + site on same actuator is error,
+/// in MuJoCo 3.5.0's reader's words (`xml_native_reader.cc:2342-2344`): a
+/// document's as it is read, a model built in code's by `validate`.
 #[test]
 fn test_mutual_exclusivity_error() {
     let mjcf = r#"
@@ -781,12 +783,20 @@ fn test_mutual_exclusivity_error() {
         </mujoco>
     "#;
 
-    // validate() catches mutual exclusivity; load_model doesn't call validate().
-    let parsed = parse_mjcf_str(mjcf).expect("should parse");
-    let result = validate(&parsed);
+    let err = load_model(mjcf).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "actuator can have at most one of transmission target (line 11: actuator > general 'a1')"
+    );
+
+    // The same actuator built in code: one target parsed, the second set.
+    let mut parsed = parse_mjcf_str(&mjcf.replace(r#" site="s1""#, "")).expect("should parse");
+    parsed.actuators[0].site = Some("s1".to_owned());
+    let err = validate(&parsed).unwrap_err();
     assert!(
-        result.is_err(),
-        "should fail for multiple transmission targets"
+        err.to_string()
+            .starts_with("actuator can have at most one of transmission target"),
+        "{err}"
     );
 }
 

@@ -8,11 +8,10 @@
 //! `tendon_actfrclimited`) and sim-core's actuation applies.
 //!
 //! [`resolve`] decides whether a pair limits and finds its first fault; the
-//! builder records the fault and names it later (book L21, ledger L363): a
-//! limited tendon's range that does not increase where this crate refused it
-//! before L21 (`validation.rs`), MuJoCo's other faults after every check this
-//! crate makes before building the model, in MuJoCo's order, and
-//! `D-AUTO-RANGE`'s after the keyframes.
+//! builder records the fault and names it later (book L21, ledger L363):
+//! MuJoCo's faults after every check this crate makes before building the
+//! model, in MuJoCo's order (a tendon's among its tendon's faults,
+//! `ModelBuilder::check_tendons`), and `D-AUTO-RANGE`'s after the keyframes.
 
 use sim_core::MjJointType;
 

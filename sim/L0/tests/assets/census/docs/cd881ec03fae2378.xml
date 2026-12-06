@@ -1,0 +1,1 @@
+<mujoco><actuator><motor joint="j" site="s1"/></actuator><worldbody><body name="b"><joint name="j" type="slide"/><geom size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 0 -.1"/></body><site name="s0"/></worldbody><tendon><fixed springlength="2 1"><joint joint="j" coef="1"/></fixed></tendon></mujoco>

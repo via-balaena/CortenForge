@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".05"/><site name="s0"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><fixed name="t"><joint joint="h" coef="1"/></fixed></tendon><actuator><general joint="h"/></actuator><sensor><framepos objtype="site" objname="s0"/></sensor></mujoco>

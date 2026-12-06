@@ -1,0 +1,1 @@
+<mujoco><actuator><motor joint="j" refsite="s1"/></actuator><worldbody><body name="b"><joint name="j" limited="true" range="-1 1"/><geom name="g" size=".1" mass="1"/><site name="s1" pos="0 0 .1"/><site name="s2" pos="0 .1 0"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>
