@@ -524,6 +524,10 @@ fn model_from_mjcf_unwrapped(
                 Some(&actuator.name),
                 i,
             ));
+            // MuJoCo 3.5.0 checks the tendons as it compiles them, before the
+            // actuators and sensors (`user_model.cc:4956-4958`): a tendon's
+            // fault is named before one met processing an actuator or a sensor.
+            let e = builder.check_tendons().err().unwrap_or(e);
             return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
         }
     }
@@ -541,7 +545,10 @@ fn model_from_mjcf_unwrapped(
         builder.camera_names.extend(named.map(|c| c.name.clone()));
         cameras.extend(&body.children);
     }
+    builder.reference_names = sensor::reference_names(&mjcf);
     if let Err(e) = builder.process_sensors(&mjcf.sensors) {
+        // A tendon's fault first, as for an actuator's (above).
+        let e = builder.check_tendons().err().unwrap_or(e);
         return Err(named_first(tree_user.err().or(tree_fault), hfield_fault, e));
     }
 
@@ -1322,6 +1329,10 @@ pub struct ModelBuilder {
     /// The first frame sensor's unknown `reftype`, which MuJoCo loads and drops
     /// the reference with: refused last (`D-SENSOR-UNKNOWN-REFTYPE`).
     pub(crate) reftype_fault: Option<MjcfError>,
+    /// The names of the model's objects of each type MuJoCo knows that is not
+    /// a frame's (`sensor::reference_names`), which a frame sensor's
+    /// `refname` is looked up in where its `reftype` names that type.
+    pub(crate) reference_names: HashMap<&'static str, HashSet<String>>,
     /// The first spatial tendon's pulley of divisor 0, which MuJoCo loads and
     /// gives an infinite length: refused last (`D-TENDON-PULLEY-DIVISOR-ZERO`).
     pub(crate) pulley_divisor_fault: Option<MjcfError>,

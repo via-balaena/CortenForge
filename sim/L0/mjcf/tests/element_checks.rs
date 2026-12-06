@@ -3,14 +3,17 @@
 //! actuator's transmission as the reader checks it (its targets' count, a
 //! slider-crank's `cranklength` and `slidersite`, a site's `refsite`) and a
 //! slider-crank's base site and crank length as the compiler resolves them; a
-//! frame sensor's `reftype` without a `refname`, and its reference's unknown
-//! name; a spatial tendon's path as `mjCTendon::Compile` checks it, in its
-//! order and words. And two rows stricter than MuJoCo, which loads each: an
-//! unknown `reftype` (`D-SENSOR-UNKNOWN-REFTYPE`) and a pulley of divisor 0
+//! frame sensor's `reftype` without a `refname`, its reference's unknown
+//! name, and a reference of a type MuJoCo knows that is not a frame's; a
+//! spatial tendon's path as `mjCTendon::Compile` checks it, in its order and
+//! words, and before an actuator's or a sensor's fault. And two rows stricter
+//! than MuJoCo, which loads each: an unknown `reftype`
+//! (`D-SENSOR-UNKNOWN-REFTYPE`) and a pulley of divisor 0
 //! (`D-TENDON-PULLEY-DIVISOR-ZERO`). Each document measured on MuJoCo 3.5.0,
-//! by path, in its own process (RL-12c2's start set, 2026-12-05, and six
-//! documents added after its hand mutants: four of its generated set, two
-//! orders).
+//! by path, in its own process (RL-12c2's start set, 2026-12-05; six
+//! documents added after its hand mutants, four of its generated set and two
+//! orders; and C3's: twelve orders, a flex, a skin and a plugin instance,
+//! and the 41 of [`REFTYPES`]).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -337,6 +340,96 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "Invalid lengthrange (0, 0) in actuator 0",
         "Invalid lengthrange (0, 0) in actuator 0",
     ),
+    (
+        "a joint as a reference, then a keyframe's size",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="joint" refname="h"/></sensor><keyframe><key qpos="0 0 0"/></keyframe></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
+    (
+        "a tendon's width, then a joint as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial width="0"><site site="s0"/><site site="s1"/></spatial></tendon><sensor><framepos objtype="site" objname="s0" reftype="joint" refname="h"/></sensor></mujoco>"#,
+        "tendon '' (id = 0) must have positive width",
+        "tendon '' (id = 0) must have positive width (tendon #0)",
+    ),
+    (
+        "an actuator's crank length, then a joint as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><actuator><general cranksite="s0" slidersite="s1" cranklength="0"/></actuator><sensor><framepos objtype="site" objname="s0" reftype="joint" refname="h"/></sensor></mujoco>"#,
+        "crank length must be positive in actuator '' (id = 0)",
+        "crank length must be positive in actuator '' (id = 0) (actuator #0)",
+    ),
+    (
+        "an unknown reftype, then a joint as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="zzz" refname="h"/><framepos objtype="site" objname="s0" reftype="joint" refname="h"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #1)",
+    ),
+    (
+        "a joint as a reference, then an unknown reftype",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="joint" refname="h"/><framepos objtype="site" objname="s0" reftype="zzz" refname="h"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
+    (
+        "a light that is not there, then a keyframe's size",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="light" refname="nosuch"/></sensor><keyframe><key qpos="0 0 0"/></keyframe></mujoco>"#,
+        "unrecognized name 'nosuch' of object",
+        "unrecognized name 'nosuch' of object (sensor #0)",
+    ),
+    (
+        "a tendon of one site, then a joint as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial><site site="s0"/></spatial></tendon><sensor><framepos objtype="site" objname="s0" reftype="joint" refname="h"/></sensor></mujoco>"#,
+        "tendon '' (id = 0): spatial path must contain at least two objects",
+        "tendon '' (id = 0): spatial path must contain at least two objects (tendon #0)",
+    ),
+    (
+        "a tendon's width, then a sensor's unknown object",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial width="0"><site site="s0"/><site site="s1"/></spatial></tendon><sensor><framepos objtype="site" objname="nosuch"/></sensor></mujoco>"#,
+        "tendon '' (id = 0) must have positive width",
+        "tendon '' (id = 0) must have positive width (tendon #0)",
+    ),
+    (
+        "a tendon's width, then a sensor's unknown reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial width="0"><site site="s0"/><site site="s1"/></spatial></tendon><sensor><framepos objtype="site" objname="s0" reftype="body" refname="nosuch"/></sensor></mujoco>"#,
+        "tendon '' (id = 0) must have positive width",
+        "tendon '' (id = 0) must have positive width (tendon #0)",
+    ),
+    (
+        "a tendon's range, then a sensor's unknown object",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial limited="true" range="1 0"><site site="s0"/><site site="s1"/></spatial></tendon><sensor><framepos objtype="site" objname="nosuch"/></sensor></mujoco>"#,
+        "invalid limits in tendon",
+        "invalid range on <tendon>: invalid limits in tendon (tendon #0)",
+    ),
+    (
+        "a flex as a reference",
+        r#"<mujoco><asset><texture name="tx" type="2d" builtin="checker" width="8" height="8"/><material name="mt"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><hfield name="hf" nrow="2" ncol="2" size="1 1 1 1"/></asset><custom><numeric name="nu" data="1"/><text name="te" data="x"/><tuple name="tu"><element objtype="body" objname="b"/></tuple></custom><worldbody><light name="li"/><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body><body name="c" pos="1 0 0"><joint name="h2" type="hinge"/><geom name="g2" size=".1"/></body></worldbody><deformable><flex name="fl" dim="1" body="b c" vertex="0 0 0 0 0 0" element="0 1"/></deformable><contact><pair name="pa" geom1="g" geom2="g2"/><exclude name="ex" body1="b" body2="c"/></contact><equality><joint name="eq" joint1="h" joint2="h2"/></equality><tendon><fixed name="tn"><joint joint="h" coef="1"/></fixed></tendon><actuator><motor name="ac" joint="h"/></actuator><sensor><framepos name="se" objtype="site" objname="s0" reftype="flex" refname="fl"/><jointpos name="later" joint="h"/></sensor><keyframe><key name="ky"/></keyframe></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "a tendon's width, then an actuator with no target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial width="0"><site site="s0"/><site site="s1"/></spatial></tendon><actuator><general/></actuator></mujoco>"#,
+        "tendon '' (id = 0) must have positive width",
+        "tendon '' (id = 0) must have positive width (tendon #0)",
+    ),
+    (
+        "a tendon of one site, then a slider-crank with no base site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body></worldbody><tendon><spatial><site site="s0"/></spatial></tendon><actuator><general cranksite="s0" cranklength="1"/></actuator></mujoco>"#,
+        "tendon '' (id = 0): spatial path must contain at least two objects",
+        "tendon '' (id = 0): spatial path must contain at least two objects (tendon #0)",
+    ),
+    (
+        "a plugin instance as a reference",
+        r#"<mujoco><extension><plugin plugin="mujoco.pid"><instance name="pl"><config key="kp" value="1"/></instance></plugin></extension><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><site name="s0"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="plugin" refname="pl"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
+    (
+        "a skin as a reference",
+        r#"<mujoco><asset><texture name="tx" type="2d" builtin="checker" width="8" height="8"/><material name="mt"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><hfield name="hf" nrow="2" ncol="2" size="1 1 1 1"/></asset><custom><numeric name="nu" data="1"/><text name="te" data="x"/><tuple name="tu"><element objtype="body" objname="b"/></tuple></custom><worldbody><light name="li"/><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body><body name="c" pos="1 0 0"><joint name="h2" type="hinge"/><geom name="g2" size=".1"/></body></worldbody><deformable><skin name="sk" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2"><bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin></deformable><contact><pair name="pa" geom1="g" geom2="g2"/><exclude name="ex" body1="b" body2="c"/></contact><equality><joint name="eq" joint1="h" joint2="h2"/></equality><tendon><fixed name="tn"><joint joint="h" coef="1"/></fixed></tendon><actuator><motor name="ac" joint="h"/></actuator><sensor><framepos name="se" objtype="site" objname="s0" reftype="skin" refname="sk"/><jointpos name="later" joint="h"/></sensor><keyframe><key name="ky"/></keyframe></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
 ];
 
 #[test]
@@ -347,6 +440,245 @@ fn an_elements_fault_is_refused_in_mujocos_words() {
             Err(e) if e.to_string() == expected && expected.contains(mujoco) => {}
             Err(e) => missed.push(format!("{what}: {e} (MuJoCo: {mujoco})")),
             Ok(_) => missed.push(format!("{what}: loads (MuJoCo: {mujoco})")),
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+/// A frame sensor's model with a reference of type `kind` named `name`: one
+/// object of each type MuJoCo 3.5.0 knows that is not a frame's and that this
+/// template can hold (a joint `h`, a light `li`, a mesh `me`, a height field
+/// `hf`, a texture `tx`, a material `mt`, a contact pair `pa`, an exclusion
+/// `ex`, an equality `eq`, a tendon `tn`, an actuator `ac`, a later sensor
+/// `later`, a numeric `nu`, a text `te`, a tuple `tu`, a keyframe `ky`; no
+/// flex, skin or plugin instance), and the sensor `se`.
+fn reftype_document(kind: &str, name: &str) -> String {
+    format!(
+        r#"<mujoco><asset><texture name="tx" type="2d" builtin="checker" width="8" height="8"/><material name="mt"/><mesh name="me" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><hfield name="hf" nrow="2" ncol="2" size="1 1 1 1"/></asset><custom><numeric name="nu" data="1"/><text name="te" data="x"/><tuple name="tu"><element objtype="body" objname="b"/></tuple></custom><worldbody><light name="li"/><body name="b"><joint name="h" type="hinge"/><geom name="g" size=".1"/><site name="s0"/><site name="s1" pos="0 0 1"/></body><body name="c" pos="1 0 0"><joint name="h2" type="hinge"/><geom name="g2" size=".1"/></body></worldbody><contact><pair name="pa" geom1="g" geom2="g2"/><exclude name="ex" body1="b" body2="c"/></contact><equality><joint name="eq" joint1="h" joint2="h2"/></equality><tendon><fixed name="tn"><joint joint="h" coef="1"/></fixed></tendon><actuator><motor name="ac" joint="h"/></actuator><sensor><framepos name="se" objtype="site" objname="s0" reftype="{kind}" refname="{name}"/><jointpos name="later" joint="h"/></sensor><keyframe><key name="ky"/></keyframe></mujoco>"#
+    )
+}
+
+/// `(reftype, refname, this crate's error)`: each type MuJoCo 3.5.0 knows
+/// that is not a frame's, naming an object the template holds (a dof has no
+/// name, and the template no flex, skin or plugin instance) and naming none
+/// (`nosuch`), and a sensor naming itself. MuJoCo's compiler looks the name
+/// up among that type's objects, "unrecognized name '…' of object", then
+/// refuses the type, "reference frame object must be (x)body, geom, site or
+/// camera in sensor" (`user_objects.cc:7131-7150`); each measured on MuJoCo
+/// (RL-12c2 C3). An unknown `reftype` it loads instead
+/// (`D-SENSOR-UNKNOWN-REFTYPE`).
+const REFTYPES: &[(&str, &str, &str)] = &[
+    (
+        "actuator",
+        "ac",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "actuator",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    ("dof", "h", "unrecognized name 'h' of object (sensor 'se')"),
+    (
+        "dof",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "equality",
+        "eq",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "equality",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "exclude",
+        "ex",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "exclude",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "flex",
+        "fl",
+        "unrecognized name 'fl' of object (sensor 'se')",
+    ),
+    (
+        "flex",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "hfield",
+        "hf",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "hfield",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "joint",
+        "h",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "joint",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "key",
+        "ky",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "key",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "light",
+        "li",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "light",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "material",
+        "mt",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "material",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "mesh",
+        "me",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "mesh",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "numeric",
+        "nu",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "numeric",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "pair",
+        "pa",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "pair",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "plugin",
+        "pl",
+        "unrecognized name 'pl' of object (sensor 'se')",
+    ),
+    (
+        "plugin",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "sensor",
+        "later",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "sensor",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "sensor",
+        "se",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "skin",
+        "sk",
+        "unrecognized name 'sk' of object (sensor 'se')",
+    ),
+    (
+        "skin",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "tendon",
+        "tn",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "tendon",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "text",
+        "te",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "text",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "texture",
+        "tx",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "texture",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+    (
+        "tuple",
+        "tu",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor 'se')",
+    ),
+    (
+        "tuple",
+        "nosuch",
+        "unrecognized name 'nosuch' of object (sensor 'se')",
+    ),
+];
+
+#[test]
+fn a_reference_of_a_type_that_is_not_a_frame_is_refused_in_mujocos_words() {
+    let mut missed = Vec::new();
+    for &(kind, name, expected) in REFTYPES {
+        match load_model(&reftype_document(kind, name)) {
+            Err(e) if e.to_string() == expected => {}
+            Err(e) => missed.push(format!("{kind} {name}: {e}")),
+            Ok(_) => missed.push(format!("{kind} {name}: loads")),
         }
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));

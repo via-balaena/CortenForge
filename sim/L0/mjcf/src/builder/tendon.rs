@@ -318,7 +318,9 @@ impl ModelBuilder {
     /// parse), and an automatic range after the keyframes (`D-AUTO-RANGE`). The
     /// caller runs it after every check this crate makes before building the
     /// model, after the bodies' joints and before the free joint's; a
-    /// keyframe's fault comes after it, in MuJoCo as here.
+    /// keyframe's fault comes after it, in MuJoCo as here. It runs too where
+    /// processing an actuator or a sensor fails: MuJoCo checks the tendons
+    /// first.
     pub(crate) fn check_tendons(&mut self) -> Result<()> {
         for t in 0..self.tendon_type.len() {
             if let Some(fault) = self.tendon_path_fault[t].take() {

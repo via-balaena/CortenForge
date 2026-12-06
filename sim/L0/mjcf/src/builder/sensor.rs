@@ -11,13 +11,14 @@ use sim_core::{
 use tracing::warn;
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use super::ModelBuilder;
 use super::limits::MAX_SAMPLES;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::keywords;
 use crate::parser::OBJECT_TYPES;
-use crate::types::{MjcfSensor, MjcfSensorType};
+use crate::types::{EqualityKind, MjcfModel, MjcfSensor, MjcfSensorType};
 
 impl ModelBuilder {
     /// MuJoCo 3.5.0's checks of a sensor this crate did not make before
@@ -666,6 +667,26 @@ impl ModelBuilder {
                 });
                 Ok((MjObjectType::None, 0))
             }
+            // A type MuJoCo knows that is not a frame's: its compiler looks the
+            // name up among that type's objects, then refuses the type
+            // (`user_objects.cc:7131-7150`). A dof has no name.
+            Some(kind) if OBJECT_TYPES.contains(&kind) => {
+                let found = match kind {
+                    "mesh" => self.mesh_name_to_id.contains_key(name),
+                    "hfield" => self.hfield_name_to_id.contains_key(name),
+                    _ => self
+                        .reference_names
+                        .get(kind)
+                        .is_some_and(|names| names.contains(name)),
+                };
+                Err(if found {
+                    MjcfError::invalid_model(
+                        "reference frame object must be (x)body, geom, site or camera in sensor",
+                    )
+                } else {
+                    unrecognized(name)
+                })
+            }
             Some(other) => {
                 self.reftype_fault.get_or_insert_with(|| {
                     MjcfError::invalid_value(
@@ -736,6 +757,90 @@ pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {
         )),
         _ => None,
     }
+}
+
+/// The names of `model`'s objects of each type MuJoCo 3.5.0 knows that is
+/// not a frame's and has a name (`OBJECT_TYPES` but the body, xbody, geom,
+/// site and camera; a dof has none, and a mesh's and a height field's the
+/// builder keeps, with those their files give): the joints and lights of the
+/// tree, the flexes, skins, textures, materials, contact pairs, exclusions,
+/// equalities, tendons, actuators, sensors, numerics, texts, tuples,
+/// keyframes and plugin instances. A frame sensor's `refname` is looked up
+/// in its `reftype`'s, as MuJoCo's compiler looks it up.
+pub fn reference_names(model: &MjcfModel) -> HashMap<&'static str, HashSet<String>> {
+    let mut names: HashMap<&'static str, HashSet<String>> = HashMap::new();
+    let mut add = |kind: &'static str, name: &str| {
+        if !name.is_empty() {
+            names.entry(kind).or_default().insert(name.to_owned());
+        }
+    };
+    let mut bodies = vec![&model.worldbody];
+    while let Some(body) = bodies.pop() {
+        for joint in &body.joints {
+            add("joint", &joint.name);
+        }
+        for light in &body.lights {
+            add("light", &light.name);
+        }
+        bodies.extend(&body.children);
+    }
+    for flex in &model.flex {
+        add("flex", &flex.name);
+    }
+    for skin in &model.skins {
+        add("skin", &skin.name);
+    }
+    for texture in &model.textures {
+        add("texture", &texture.name);
+    }
+    for material in &model.materials {
+        add("material", &material.name);
+    }
+    for pair in &model.contact.pairs {
+        add("pair", pair.name.as_deref().unwrap_or(""));
+    }
+    for exclude in &model.contact.excludes {
+        add("exclude", exclude.name.as_deref().unwrap_or(""));
+    }
+    let equality = &model.equality;
+    for &(kind, idx) in &equality.order {
+        let name = match kind {
+            EqualityKind::Connect => equality.connects[idx].name.as_deref(),
+            EqualityKind::Weld => equality.welds[idx].name.as_deref(),
+            EqualityKind::Joint => equality.joints[idx].name.as_deref(),
+            EqualityKind::Distance => equality.distances[idx].name.as_deref(),
+            EqualityKind::Tendon => equality.tendons[idx].name.as_deref(),
+            EqualityKind::Flex => equality.flexes[idx].name.as_deref(),
+        };
+        add("equality", name.unwrap_or(""));
+    }
+    for tendon in &model.tendons {
+        add("tendon", &tendon.name);
+    }
+    for actuator in &model.actuators {
+        add("actuator", &actuator.name);
+    }
+    for sensor in &model.sensors {
+        add("sensor", &sensor.name);
+    }
+    for numeric in &model.numerics {
+        add("numeric", &numeric.name);
+    }
+    for text in &model.texts {
+        add("text", &text.name);
+    }
+    for tuple in &model.tuples {
+        add("tuple", &tuple.name);
+    }
+    for key in &model.keyframes {
+        add("key", &key.name);
+    }
+    for plugin in model.extensions.iter().flat_map(|e| &e.plugins) {
+        for instance in &plugin.instances {
+            add("plugin", &instance.name);
+        }
+    }
+    names
 }
 
 /// A reference frame object's name the model holds no such object of, in

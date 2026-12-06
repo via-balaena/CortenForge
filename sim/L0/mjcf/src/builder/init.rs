@@ -247,6 +247,7 @@ impl ModelBuilder {
             material_names: HashSet::new(),
             camera_sensor_fault: None,
             reftype_fault: None,
+            reference_names: HashMap::new(),
             pulley_divisor_fault: None,
             flex_stand_ins: Vec::new(),
 
