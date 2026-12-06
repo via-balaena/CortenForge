@@ -775,9 +775,10 @@ fn model_from_mjcf_unwrapped(
     sleep::check_init_sleep(&model)?;
 
     // A history MuJoCo takes other than written (a negative delay, an interval
-    // with no buffer, a phase with no period, a delay past the buffer:
-    // `D-HISTORY-*`), last: after every refusal MuJoCo makes, the length
-    // ranges' and the init sleep's included (review RW-2).
+    // with no buffer, a phase with no period, a delay past the buffer, a
+    // negative nsample beside a buffer: `D-HISTORY-*`), last: after every
+    // refusal MuJoCo makes, the length ranges' and the init sleep's included
+    // (review RW-2).
     history::check_history(&model)?;
 
     Ok(model)
