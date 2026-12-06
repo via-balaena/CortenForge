@@ -1108,8 +1108,9 @@ fn a_sleeping_trees_tendon_armature_is_mujocos() {
 }
 
 /// `(what, document)`: a negative armature on a spatial tendon, which MuJoCo
-/// refuses ("tendon 't' (id = 0): tendon armature cannot be negative", its
-/// words since RL-12c2), and on a fixed tendon, which MuJoCo loads and sim-mjcf
+/// refuses ("tendon 't' (id = 0): tendon armature cannot be negative", in
+/// MuJoCo's words here since RL-12c2), and on a fixed tendon, which MuJoCo
+/// loads and sim-mjcf
 /// refuses (`D-TENDON-ARMATURE-NEGATIVE`).
 const NEGATIVE: &[(&str, &str)] = &[
     (

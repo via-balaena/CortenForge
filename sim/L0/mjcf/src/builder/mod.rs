@@ -1334,11 +1334,13 @@ pub struct ModelBuilder {
     /// the reference with: refused last (`D-SENSOR-UNKNOWN-REFTYPE`).
     pub(crate) reftype_fault: Option<MjcfError>,
     /// The names of the model's objects of each type MuJoCo knows that is not
-    /// a frame's (`sensor::reference_names`), which a frame sensor's
-    /// `refname` is looked up in where its `reftype` names that type.
+    /// a frame's but a mesh and a height field (`sensor::reference_names`),
+    /// which a frame sensor's `refname` is looked up in where its `reftype`
+    /// names that type; a mesh's and a height field's are the builder's maps'.
     pub(crate) reference_names: HashMap<&'static str, HashSet<String>>,
     /// The first spatial tendon's pulley of divisor 0, which MuJoCo loads and
-    /// gives an infinite length: refused last (`D-TENDON-PULLEY-DIVISOR-ZERO`).
+    /// gives a length that is not finite: refused last
+    /// (`D-TENDON-PULLEY-DIVISOR-ZERO`).
     pub(crate) pulley_divisor_fault: Option<MjcfError>,
     /// The jointless bodies made for pinned flexcomp points, in id order:
     /// MuJoCo has no such body, so the mass pipeline's bounds skip them.

@@ -20,11 +20,16 @@
 //! and the 41 of [`REFTYPES`]; and C4's: nineteen of a tendon's faults beside
 //! another, from its review's first round; and C5's: twenty-three of an
 //! actuator's transmission fault beside a fault MuJoCo's reader meets before
-//! or after it, from the same round).
+//! or after it, from the same round; and C6's: forty-one — an empty side
+//! site, refsite, slider site, crank site or target as MuJoCo takes it, a
+//! slider-crank's faults in its words and order, a path's faults in a second
+//! tendon and before its references, an equality of each kind named as a
+//! reference, the stricter rows' first and their order, and a model built in
+//! code).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use sim_mjcf::load_model;
+use sim_mjcf::{MjcfActuator, load_model, model_from_mjcf, parse_mjcf_str};
 
 /// `(what, document, MuJoCo 3.5.0's reason, this crate's error)`: MuJoCo
 /// refuses each, and this crate names the same fault in its words.
@@ -605,6 +610,174 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "unknown default class name 'nosuch'",
         "unknown default class name 'nosuch' (line 1: actuator > general)",
     ),
+    (
+        "an empty slider site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="s0" slidersite="" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "missing base site for slider-crank '' (id = 0)",
+        "missing base site for slider-crank '' (id = 0) (actuator #0)",
+    ),
+    (
+        "an empty crank site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="" slidersite="s1" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an empty joint target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general joint=""/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an empty site target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general site=""/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an empty tendon target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial></tendon><actuator><general tendon=""/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an empty body target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general body=""/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an empty jointinparent target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general jointinparent=""/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an unknown crank site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="nosuch" slidersite="s1" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "transmission target 'nosuch' not found in actuator 0",
+        "transmission target 'nosuch' not found in actuator 0 (actuator #0)",
+    ),
+    (
+        "an empty crank site and slider site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="" slidersite="" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "missing transmission target for actuator",
+        "missing transmission target for actuator (actuator #0)",
+    ),
+    (
+        "an empty side site, then a negative divisor",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><geom geom="g" sidesite=""/><site site="s1"/><pulley divisor="-1"/><site site="s2"/><site site="s3"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "pulley has negative divisor in tendon 0, wrap 3",
+        "pulley has negative divisor in tendon 0, wrap 3 (tendon 't')",
+    ),
+    (
+        "a named third actuator's unknown slider site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><motor joint="h"/><motor joint="h2"/><general name="sc" cranksite="s0" slidersite="nosuch" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "base site 'nosuch' not found for actuator 2",
+        "base site 'nosuch' not found for actuator 2 (actuator 'sc')",
+    ),
+    (
+        "an unnamed second actuator's slider-crank with no base site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><motor joint="h"/><general cranksite="s0" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "missing base site for slider-crank '' (id = 1)",
+        "missing base site for slider-crank '' (id = 1) (actuator #1)",
+    ),
+    (
+        "a named second actuator's crank length of 0",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><motor joint="h"/><general name="sc" cranksite="s0" slidersite="s1" cranklength="0"/></actuator><sensor></sensor></mujoco>"#,
+        "crank length must be positive in actuator 'sc' (id = 1)",
+        "crank length must be positive in actuator 'sc' (id = 1) (actuator 'sc')",
+    ),
+    (
+        "a crank length of 0 and an unknown slider site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="s0" slidersite="nosuch" cranklength="0"/></actuator><sensor></sensor></mujoco>"#,
+        "base site 'nosuch' not found for actuator 0",
+        "base site 'nosuch' not found for actuator 0 (actuator #0)",
+    ),
+    (
+        "an unknown crank site and a crank length of 0",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="nosuch" slidersite="s1" cranklength="0"/></actuator><sensor></sensor></mujoco>"#,
+        "crank length must be positive in actuator '' (id = 0)",
+        "crank length must be positive in actuator '' (id = 0) (actuator #0)",
+    ),
+    (
+        "an unknown crank site and an unknown slider site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general cranksite="nosuch" slidersite="nosuch2" cranklength="1"/></actuator><sensor></sensor></mujoco>"#,
+        "base site 'nosuch2' not found for actuator 0",
+        "base site 'nosuch2' not found for actuator 0 (actuator #0)",
+    ),
+    (
+        "a width of 0 and an unknown site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t" width="0"><site site="s0"/><site site="nosuch"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0) must have positive width",
+        "tendon 't' (id = 0) must have positive width (tendon 't')",
+    ),
+    (
+        "a path of one unknown site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="nosuch"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): spatial path must contain at least two objects",
+        "tendon 't' (id = 0): spatial path must contain at least two objects (tendon 't')",
+    ),
+    (
+        "a second tendon's unknown geom",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s0"/><geom geom="nosuch"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "geom 'nosuch' not found in tendon 1, wrap 1",
+        "geom 'nosuch' not found in tendon 1, wrap 1 (tendon 'u')",
+    ),
+    (
+        "a second tendon's box",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s0"/><geom geom="gb"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "geom 'gb' in tendon 1, wrap 1 is not sphere or cylinder",
+        "geom 'gb' in tendon 1, wrap 1 is not sphere or cylinder (tendon 'u')",
+    ),
+    (
+        "a second tendon's sphere with an unknown side site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s0"/><geom geom="g" sidesite="nosuch"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "side site 'nosuch' not found in tendon 1, wrap 1",
+        "side site 'nosuch' not found in tendon 1, wrap 1 (tendon 'u')",
+    ),
+    (
+        "a second tendon's negative divisor",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s0"/><site site="s1"/><pulley divisor="-1"/><site site="s2"/><site site="s3"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "pulley has negative divisor in tendon 1, wrap 2",
+        "pulley has negative divisor in tendon 1, wrap 2 (tendon 'u')",
+    ),
+    (
+        "a second tendon's cylinder with an unknown side site",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s0"/><geom geom="gc" sidesite="nosuch"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "unknown wrap type in tendon 1, wrap 1",
+        "unknown wrap type in tendon 1, wrap 1 (tendon 'u')",
+    ),
+    (
+        "a negative armature and two pulleys in a row",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t" armature="-1"><site site="s0"/><site site="s1"/><pulley divisor="1"/><pulley divisor="1"/><site site="s2"/><site site="s3"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "tendon 't' (id = 0): tendon armature cannot be negative",
+        "tendon 't' (id = 0): tendon armature cannot be negative (tendon 't')",
+    ),
+    (
+        "a connect named as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality><connect name="eqc" body1="c" anchor="0 0 0"/></equality><tendon></tendon><actuator></actuator><sensor><framepos objtype="site" objname="s0" reftype="equality" refname="eqc"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
+    (
+        "a weld named as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality><weld name="eqw" body1="c"/></equality><tendon></tendon><actuator></actuator><sensor><framepos objtype="site" objname="s0" reftype="equality" refname="eqw"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
+    (
+        "a tendon equality named as a reference",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality><tendon name="eqt" tendon1="t" tendon2="u"/></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/></spatial><spatial name="u"><site site="s2"/><site site="s3"/></spatial></tendon><actuator></actuator><sensor><framepos objtype="site" objname="s0" reftype="equality" refname="eqt"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
+    (
+        "a flex equality named as a reference",
+        r#"<mujoco><worldbody><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" mass="1"><contact contype="0" conaffinity="0"/></flexcomp><site name="s0"/></worldbody><equality><flex name="eqf" flex="fc"/></equality><sensor><framepos objtype="site" objname="s0" reftype="equality" refname="eqf"/></sensor></mujoco>"#,
+        "reference frame object must be (x)body, geom, site or camera in sensor",
+        "reference frame object must be (x)body, geom, site or camera in sensor (sensor #0)",
+    ),
 ];
 
 #[test]
@@ -861,7 +1034,7 @@ fn a_reference_of_a_type_that_is_not_a_frame_is_refused_in_mujocos_words() {
 
 /// `(what, document, this crate's error)`: MuJoCo 3.5.0 loads each and takes
 /// it other than written — an unknown `reftype` it drops with its reference, a
-/// pulley of divisor 0 it gives an infinite length; this crate refuses it,
+/// pulley of divisor 0 it gives a length that is not finite; this crate refuses it,
 /// naming the registry row, after every refusal MuJoCo makes.
 const STRICTER: &[(&str, &str, &str)] = &[
     (
@@ -882,7 +1055,27 @@ const STRICTER: &[(&str, &str, &str)] = &[
     (
         "pulley divisor zero",
         r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/></body></worldbody><tendon><spatial name="t"><site site="s0"/><site site="s1"/><pulley divisor="0"/><site site="s2"/><site site="s3"/></spatial></tendon></mujoco>"#,
-        "invalid divisor on <pulley>: a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the tendon an infinite length (registry D-TENDON-PULLEY-DIVISOR-ZERO) (tendon 't')",
+        "invalid divisor on <pulley>: a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the tendon a length that is not finite (registry D-TENDON-PULLEY-DIVISOR-ZERO) (tendon 't')",
+    ),
+    (
+        "two unknown reftypes, the first named",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator></actuator><sensor><framepos name="f0" objtype="site" objname="s0" reftype="aaa" refname="s1"/><framepos name="f1" objtype="site" objname="s0" reftype="bbb" refname="s1"/></sensor></mujoco>"#,
+        "invalid reftype on <sensor>: unknown reftype \"aaa\", which MuJoCo 3.5.0 drops with its reference (registry D-SENSOR-UNKNOWN-REFTYPE)",
+    ),
+    (
+        "two tendons with a pulley of divisor 0, the first named",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/><pulley divisor="0"/><site site="s2"/><site site="s3"/></spatial><spatial name="u"><site site="s0"/><site site="s1"/><pulley divisor="0"/><site site="s2"/><site site="s3"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+        "invalid divisor on <pulley>: a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the tendon a length that is not finite (registry D-TENDON-PULLEY-DIVISOR-ZERO) (tendon 't')",
+    ),
+    (
+        "an unknown reftype and a negative delay, the history first",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator></actuator><sensor><framepos objtype="site" objname="s0" reftype="zzz" refname="s1"/><jointpos joint="h" nsample="2" delay="-0.01"/></sensor></mujoco>"#,
+        "invalid delay on <sensor>: a negative delay (registry D-HISTORY-NEGATIVE-DELAY) (sensor #1)",
+    ),
+    (
+        "a pulley of divisor 0 and an unknown reftype, the pulley first",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><site site="s1"/><pulley divisor="0"/><site site="s2"/><site site="s3"/></spatial></tendon><actuator></actuator><sensor><framepos objtype="site" objname="s0" reftype="zzz" refname="s1"/></sensor></mujoco>"#,
+        "invalid divisor on <pulley>: a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the tendon a length that is not finite (registry D-TENDON-PULLEY-DIVISOR-ZERO) (tendon 't')",
     ),
 ];
 
@@ -1016,6 +1209,18 @@ const ORDER: &[(&str, &str, &str, &str)] = &[
         "reference site 'noref' not found for actuator 0",
         "unknown site 'noref' (actuator #0)",
     ),
+    (
+        "an unknown reftype and an init sleep MuJoCo refuses",
+        r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option><worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/><site name="s0"/><site name="s1" pos="0 0 .1"/></body></worldbody><sensor><framepos objtype="site" objname="s0" reftype="zzz" refname="s1"/></sensor></mujoco>"#,
+        "engine error: _resetData: 1 trees were marked as sleep='init' but only 0 could be slept.",
+        "1 trees were marked as sleep='init' but only 0 could be slept. Body 'b' (id=2) is the root of the first tree that could not be slept.",
+    ),
+    (
+        "an empty refsite and an unknown site target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general site="nosuch" refsite=""/></actuator><sensor></sensor></mujoco>"#,
+        "transmission target 'nosuch' not found in actuator 0",
+        "unknown site 'nosuch' (actuator #0)",
+    ),
 ];
 
 #[test]
@@ -1073,6 +1278,18 @@ const LOADS: &[(&str, &str)] = &[
         "cylinder wrap ok",
         r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><spatial name="t"><site site="s0"/><geom geom="gc"/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
     ),
+    (
+        "an empty side site on a sphere",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><geom geom="g" sidesite=""/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+    ),
+    (
+        "an empty side site on a cylinder",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon><spatial name="t"><site site="s0"/><geom geom="gc" sidesite=""/><site site="s1"/></spatial></tendon><actuator></actuator><sensor></sensor></mujoco>"#,
+    ),
+    (
+        "an empty refsite beside a site target",
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom name="g" type="sphere" size=".05" pos="0 0 .3"/><geom name="gc" type="cylinder" size=".05 .1" pos="0 0 .6"/><geom name="gb" type="box" size=".05 .05 .05" pos="0 0 .9"/><site name="s0" pos="0 0 .1"/><site name="s1" pos="0 0 .5"/><site name="s2" pos=".1 0 .5"/><site name="s3" pos=".2 0 .5"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><equality></equality><tendon></tendon><actuator><general site="s0" refsite=""/></actuator><sensor></sensor></mujoco>"#,
+    ),
 ];
 
 #[test]
@@ -1084,4 +1301,41 @@ fn what_mujoco_loads_loads() {
         }
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+/// A model built in code, which MuJoCo 3.5.0's spec takes with no reader: an
+/// actuator's targets counted as its reader counts a document's (each of the
+/// six; `validation.rs`), and a frame sensor's `reftype` of a type MuJoCo
+/// knows with no `refname` refused as its compiler refuses it
+/// (`user_objects.cc:7126-7130`; a document's is refused as it is read).
+#[test]
+fn a_model_built_in_code_has_its_targets_and_its_reference_checked() {
+    let parsed = parse_mjcf_str(
+        r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".05"/><site name="s0"/><body name="c" pos="0 0 1"><joint name="h2" type="hinge"/><geom size=".05"/></body></body></worldbody><tendon><fixed name="t"><joint joint="h" coef="1"/></fixed></tendon><actuator><general joint="h"/></actuator><sensor><framepos objtype="site" objname="s0"/></sensor></mujoco>"#,
+    )
+    .unwrap();
+    assert!(model_from_mjcf(&parsed, None).is_ok());
+    let targets: [(&str, fn(&mut MjcfActuator)); 5] = [
+        ("jointinparent", |a| a.jointinparent = Some("h2".to_owned())),
+        ("tendon", |a| a.tendon = Some("t".to_owned())),
+        ("cranksite", |a| a.cranksite = Some("s0".to_owned())),
+        ("site", |a| a.site = Some("s0".to_owned())),
+        ("body", |a| a.body = Some("c".to_owned())),
+    ];
+    for (what, add) in targets {
+        let mut model = parsed.clone();
+        add(&mut model.actuators[0]);
+        let error = model_from_mjcf(&model, None).unwrap_err().to_string();
+        assert!(
+            error.starts_with("actuator can have at most one of transmission target"),
+            "{what}: {error}"
+        );
+    }
+    let mut model = parsed;
+    model.sensors[0].reftype = Some("site".to_owned());
+    let error = model_from_mjcf(&model, None).unwrap_err().to_string();
+    assert!(
+        error.starts_with("missing name of reference frame object in sensor"),
+        "{error}"
+    );
 }

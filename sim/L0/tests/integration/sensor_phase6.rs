@@ -965,7 +965,7 @@ fn t31_invalid_reftype_error() {
 }
 
 // ============================================================================
-// T32: Unknown refname → MjcfError::UndefinedReference → AC12
+// T32: Unknown refname → MuJoCo's words, an invalid model → AC12
 // ============================================================================
 
 #[test]

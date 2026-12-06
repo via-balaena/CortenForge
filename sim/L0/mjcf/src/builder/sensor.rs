@@ -597,9 +597,11 @@ impl ModelBuilder {
 
     /// Resolve reftype/refname to (MjObjectType, refid).
     ///
-    /// Resolution rules: both absent, or a `reftype` with no `refname` (a
-    /// document's refused earlier, [`sensor_read_fault`], as MuJoCo 3.5.0's
-    /// reader refuses it) → (None, 0), no transform; a `refname` with no
+    /// Resolution rules: both absent → (None, 0), no transform; a `reftype`
+    /// with no `refname` — a document's refused earlier, as MuJoCo 3.5.0's
+    /// reader refuses it ([`sensor_read_fault`]), a model built in code's of
+    /// a type MuJoCo knows refused here, as its compiler refuses it — or of a
+    /// type it does not know → (None, 0); a `refname` with no
     /// `reftype` refused, as MuJoCo's reader refuses it; both present →
     /// dispatch on the `reftype`, look up the `refname`. An unknown `reftype`
     /// MuJoCo loads and drops the reference with (`mju_str2Type`'s unknown
@@ -613,6 +615,13 @@ impl ModelBuilder {
         refname: Option<&str>,
     ) -> Result<(MjObjectType, usize)> {
         let Some(name) = refname else {
+            // As MuJoCo's compiler refuses a missing name (`user_objects.cc:
+            // 7126-7130`).
+            if reftype_str.is_some_and(|t| OBJECT_TYPES.contains(&t)) {
+                return Err(MjcfError::invalid_model(
+                    "missing name of reference frame object in sensor",
+                ));
+            }
             return Ok((MjObjectType::None, 0));
         };
         // As an object's (`user_objects.cc:7126-7130`).

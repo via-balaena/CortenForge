@@ -1030,7 +1030,7 @@ fn test_reject_path_starts_with_geom() {
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("tendon 'bad' (id = 0): geom at pos 0 not bracketed by sites"),
-        "Error should mention 'start with a Site', got: {err}"
+        "MuJoCo's words for a geom first in the path, got: {err}"
     );
 }
 
@@ -1067,7 +1067,7 @@ fn test_reject_path_ends_with_geom() {
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("tendon 'bad' (id = 0): geom at pos 2 not bracketed by sites"),
-        "Error should mention 'end with a Site', got: {err}"
+        "MuJoCo's words for a geom last in the path, got: {err}"
     );
 }
 
@@ -1106,7 +1106,7 @@ fn test_reject_consecutive_geoms() {
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("tendon 'bad' (id = 0): geom at pos 1 not bracketed by sites"),
-        "Error should mention Geom-Site adjacency, got: {err}"
+        "MuJoCo's words for a geom beside a geom, got: {err}"
     );
 }
 
@@ -1149,7 +1149,7 @@ fn test_reject_pulley_followed_by_geom() {
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("tendon 'bad' (id = 0): geom at pos 3 not bracketed by sites"),
-        "Error should mention Pulley-Geom adjacency, got: {err}"
+        "MuJoCo's words for a geom after a pulley, got: {err}"
     );
 }
 
@@ -1176,7 +1176,7 @@ fn test_reject_fewer_than_two_sites() {
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("tendon 'bad' (id = 0): spatial path must contain at least two objects"),
-        "Error should mention minimum site count, got: {err}"
+        "MuJoCo's words for a path of one object, got: {err}"
     );
 }
 

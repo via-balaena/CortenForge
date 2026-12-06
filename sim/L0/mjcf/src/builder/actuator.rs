@@ -293,6 +293,21 @@ impl ModelBuilder {
         act_id: usize,
         cranklength: f64,
     ) -> Result<(ActuatorTransmission, [usize; 2])> {
+        // A target written empty is a missing one, as MuJoCo 3.5.0's compile
+        // refuses it before it resolves any (`user_objects.cc:6816-6818`).
+        let targets = [
+            &actuator.joint,
+            &actuator.tendon,
+            &actuator.site,
+            &actuator.body,
+            &actuator.jointinparent,
+            &actuator.cranksite,
+        ];
+        if targets.iter().any(|target| target.as_deref() == Some("")) {
+            return Err(MjcfError::invalid_model(
+                "missing transmission target for actuator",
+            ));
+        }
         if let Some(ref joint_name) = actuator.joint {
             let jnt_id = self
                 .joint_name_to_id
@@ -324,7 +339,9 @@ impl ModelBuilder {
                 .site_name_to_id
                 .get(site_name)
                 .ok_or_else(|| MjcfError::undefined(ElementKind::Site, site_name))?;
-            let refsite_id = if let Some(ref refsite_name) = actuator.refsite {
+            // An empty refsite is none (`user_objects.cc:6773`).
+            let refsite = actuator.refsite.as_ref().filter(|r| !r.is_empty());
+            let refsite_id = if let Some(refsite_name) = refsite {
                 *self
                     .site_name_to_id
                     .get(refsite_name)
@@ -347,10 +364,12 @@ impl ModelBuilder {
             Ok((ActuatorTransmission::JointInParent, [*jnt_id, usize::MAX]))
         } else if let Some(ref crank_name) = actuator.cranksite {
             // As MuJoCo 3.5.0's `mjCActuator::ResolveReferences` resolves a
-            // slider-crank, in its order and words (`user_objects.cc:6746-6762`):
-            // the base site, then the crank length, then the crank site.
+            // slider-crank, in its order and words (`user_objects.cc:6746-6762`,
+            // `:6795-6796`): the base site (an empty one missing), then the
+            // crank length, then the crank site.
             let name = &actuator.name;
-            let slider_name = actuator.slidersite.as_ref().ok_or_else(|| {
+            let slider_name = actuator.slidersite.as_ref().filter(|s| !s.is_empty());
+            let slider_name = slider_name.ok_or_else(|| {
                 MjcfError::invalid_model(format!(
                     "missing base site for slider-crank '{name}' (id = {act_id})"
                 ))
@@ -371,7 +390,11 @@ impl ModelBuilder {
             let crank_id = *self
                 .site_name_to_id
                 .get(crank_name.as_str())
-                .ok_or_else(|| MjcfError::undefined(ElementKind::Site, crank_name))?;
+                .ok_or_else(|| {
+                    MjcfError::invalid_model(format!(
+                        "transmission target '{crank_name}' not found in actuator {act_id}"
+                    ))
+                })?;
             Ok((ActuatorTransmission::SliderCrank, [crank_id, slider_id]))
         } else {
             // In MuJoCo 3.5.0's words (`user_objects.cc`, `mjCActuator::Compile`).

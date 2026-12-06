@@ -262,8 +262,10 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             all_actuator_names.push(actuator.name.clone());
         }
 
-        // Check that joint reference is valid
+        // Check that joint reference is valid (an empty name is a missing
+        // target, which the builder refuses as MuJoCo's compile does)
         if let Some(ref joint_name) = actuator.joint
+            && !joint_name.is_empty()
             && !joint_names.contains(joint_name)
         {
             return Err(MjcfError::undefined(ElementKind::Joint, joint_name).at(at()));
@@ -273,14 +275,17 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
         // (`mjCActuator::ResolveReferences`, `user_objects.cc:6771-6782`): its
         // refsite is looked up only beside a site target (its reader refuses
         // a refsite beside any other target; with none, its compile names the
-        // missing target).
+        // missing target); an empty refsite is none, an empty site a missing
+        // target.
         if let Some(ref refsite_name) = actuator.refsite
+            && !refsite_name.is_empty()
             && actuator.site.is_some()
             && !site_names_set.contains(refsite_name.as_str())
         {
             return Err(MjcfError::undefined(ElementKind::Site, refsite_name).at(at()));
         }
         if let Some(ref site_name) = actuator.site
+            && !site_name.is_empty()
             && !site_names_set.contains(site_name.as_str())
         {
             return Err(MjcfError::undefined(ElementKind::Site, site_name).at(at()));

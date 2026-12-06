@@ -181,14 +181,13 @@ impl ModelBuilder {
                                 "geom '{geom}' in tendon {t}, wrap {i} is not sphere or cylinder"
                             ))
                         }
-                        Some(g) if self.geom_size[g].x <= 0.0 => Some(format!(
-                            "wrapping geom '{geom}' has zero or negative radius {}",
-                            self.geom_size[g].x
-                        )),
                         Some(_) => None,
                     };
+                    // An empty side site is none: MuJoCo looks one up only
+                    // when it is written non-empty (`user_objects.cc:6545`).
                     let side = sidesite
                         .as_ref()
+                        .filter(|ss| !ss.is_empty())
                         .map(|ss| (ss, self.site_name_to_id.get(ss.as_str()).copied()));
                     // A cylinder's missing side site: MuJoCo's first resolve has
                     // made the wrap a cylinder by then, and its second, without a
@@ -223,7 +222,8 @@ impl ModelBuilder {
                                 "pulley",
                                 "divisor",
                                 "a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the \
-                                 tendon an infinite length (registry D-TENDON-PULLEY-DIVISOR-ZERO)",
+                                 tendon a length that is not finite (registry \
+                                 D-TENDON-PULLEY-DIVISOR-ZERO)",
                             )
                             .at(Location::nth(
                                 ElementKind::Tendon,
