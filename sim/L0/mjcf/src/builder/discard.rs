@@ -204,7 +204,6 @@ impl ModelBuilder {
             self.body_geom_num[b] = kept_before(adr + num) - kept_before(adr);
         }
 
-        self.nuser_geom_before_discard = self.geom_user_raw.first().map(Vec::len);
         let kept: Vec<usize> = (0..keep.len()).filter(|&g| keep[g]).collect();
         self.select_geoms(&kept);
         for mesh in &mut self.geom_mesh {

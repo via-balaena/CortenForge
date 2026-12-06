@@ -1490,9 +1490,13 @@ pub struct ModelBuilder {
     // Per-element user data accumulation (§55, Spec C)
     pub(crate) body_user_raw: Vec<Vec<f64>>,
     pub(crate) geom_user_raw: Vec<Vec<f64>>,
-    /// The geoms' user data length before `discardvisual` deleted any, which
-    /// MuJoCo sets before it discards (`SetNuser`, `user_model.cc:4926`).
-    pub(crate) nuser_geom_before_discard: Option<usize>,
+    /// The bodies', joints', geoms', sites', tendons', actuators' and
+    /// sensors' user data widths, the model's `nuser_*`: `<size>`'s count
+    /// where written, kept where no object of the kind exists, else the
+    /// longest array, as MuJoCo's `SetNuser` sizes them before it compiles
+    /// or discards anything (`user_model.cc:1832-1878`, `:4926`); set by
+    /// [`Self::finalize_user_data`].
+    pub(crate) user_widths: [usize; 7],
     pub(crate) jnt_user_raw: Vec<Vec<f64>>,
     pub(crate) site_user_raw: Vec<Vec<f64>>,
     pub(crate) tendon_user_raw: Vec<Vec<f64>>,
@@ -1602,7 +1606,8 @@ impl ModelBuilder {
 
     /// The user data of the elements made after the tree (a flexcomp's
     /// bodies and joints) padded to the tree's widths `tree`, and the
-    /// tendons', actuators' and sensors' sized, checked and padded.
+    /// tendons', actuators' and sensors' sized, checked and padded; the
+    /// seven widths kept for the model ([`Self::user_widths`]).
     fn finalize_user_data(&mut self, mjcf: &MjcfModel, tree: [usize; 4]) -> Result<()> {
         let [body, jnt, geom, site] = tree;
         finalize_user_type("body", "body", Some(body), &mut self.body_user_raw)?;
@@ -1610,24 +1615,25 @@ impl ModelBuilder {
         finalize_user_type("geom", "geom", Some(geom), &mut self.geom_user_raw)?;
         finalize_user_type("site", "site", Some(site), &mut self.site_user_raw)?;
         let width = |nuser: i32| usize::try_from(nuser).ok();
-        finalize_user_type(
+        let tendon = finalize_user_type(
             "tendon",
             "tendon",
             width(mjcf.nuser_tendon),
             &mut self.tendon_user_raw,
         )?;
-        finalize_user_type(
+        let actuator = finalize_user_type(
             "actuator",
             "actuator",
             width(mjcf.nuser_actuator),
             &mut self.actuator_user_raw,
         )?;
-        finalize_user_type(
+        let sensor = finalize_user_type(
             "sensor",
             "sensor",
             width(mjcf.nuser_sensor),
             &mut self.sensor_user_raw,
         )?;
+        self.user_widths = [body, jnt, geom, site, tendon, actuator, sensor];
         Ok(())
     }
 }
