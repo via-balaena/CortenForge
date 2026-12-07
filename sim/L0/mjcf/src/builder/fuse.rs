@@ -60,11 +60,14 @@ impl FuseReferences {
     /// torque sensors' sites and its tendons' wrapped geoms.
     pub fn of(mjcf: &MjcfModel) -> Self {
         let mut bodies = Vec::new();
+        // An equality's second name, written "", is none, which MuJoCo does
+        // not look up (`user_objects.cc:6012`).
+        let second = |name: &Option<String>| name.clone().filter(|n| !n.is_empty());
         for connect in &mjcf.equality.connects {
-            bodies.extend(connect.body1.iter().chain(&connect.body2).cloned());
+            bodies.extend(connect.body1.iter().cloned().chain(second(&connect.body2)));
         }
         for weld in &mjcf.equality.welds {
-            bodies.extend(weld.body1.iter().chain(&weld.body2).cloned());
+            bodies.extend(weld.body1.iter().cloned().chain(second(&weld.body2)));
         }
         for exclude in &mjcf.contact.excludes {
             bodies.push(exclude.body1.clone());
@@ -475,12 +478,14 @@ impl ModelBuilder {
     }
 }
 
-/// Each non-empty name of `names` to its index.
+/// Each name of `names` to its index, as MuJoCo's map files them
+/// (`ProcessList_`, `user_model.cc:4436`): an unnamed one under "", the last
+/// over the earlier.
 fn index_of(names: &[Option<String>]) -> HashMap<String, usize> {
     names
         .iter()
         .enumerate()
-        .filter_map(|(i, name)| Some((name.clone().filter(|n| !n.is_empty())?, i)))
+        .map(|(i, name)| (name.clone().unwrap_or_default(), i))
         .collect()
 }
 

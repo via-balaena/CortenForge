@@ -103,6 +103,26 @@ fn named_first(tree: Option<MjcfError>, hfield: Option<MjcfError>, later: MjcfEr
     }
 }
 
+/// The object of a kind a reference names, as MuJoCo 3.5.0's compiler finds
+/// it (`FindObject`, `user_model.cc:1577-1582`, `findobject`, `:1531-1550`):
+/// its map files every object of the kind under its name, an unnamed one
+/// under "", a later one over an earlier (`ProcessList_`, `:4436`), so ""
+/// names the last unnamed object of `names`, and none where the kind has
+/// none; another name, the object `ids` files under it.
+pub fn find_object(
+    ids: &HashMap<String, usize>,
+    names: &[Option<String>],
+    name: &str,
+) -> Option<usize> {
+    if name.is_empty() {
+        names
+            .iter()
+            .rposition(|n| n.as_deref().is_none_or(str::is_empty))
+    } else {
+        ids.get(name).copied()
+    }
+}
+
 /// What MuJoCo 3.5.0 pads a keyframe's short fields with
 /// ([`ModelBuilder::key_qpos_writes`] folded, [`ModelBuilder::key_mocap_pad`]).
 struct KeyPads {
@@ -504,10 +524,7 @@ fn model_from_mjcf_unwrapped(
         base_path,
         // An empty name names an unnamed body, as MuJoCo's name map holds
         // one (`user_model.cc:4436`; review RA-3).
-        |name| {
-            builder.body_name_to_id.contains_key(name)
-                || (name.is_empty() && builder.body_name.iter().any(Option::is_none))
-        },
+        |name| find_object(&builder.body_name_to_id, &builder.body_name, name).is_some(),
         |name| materials.contains(name),
     )
     .err();

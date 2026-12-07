@@ -310,17 +310,18 @@ fn a_site_equality_on_one_body_has_its_dense_rows_at_the_sparse_size() {
     }
 }
 
-/// An empty site name is refused as no site's: MuJoCo binds an unnamed site
-/// to it (measured), D-EMPTY-NAME. A connect mixing forms names the site
-/// attribute it holds.
+/// An empty site name names the last unnamed site, as MuJoCo 3.5.0 binds it
+/// (measured: sites `sw`, then body `a`'s unnamed one, `eq_obj1id` 1;
+/// `tests/empty_names.rs`). A connect mixing forms is refused, named by the
+/// site attribute it holds.
 #[test]
-fn an_empty_or_mixed_connect_is_refused() {
-    let err = load_model(
+fn an_empty_site_binds_an_unnamed_one_and_a_mixed_connect_is_refused() {
+    let model = load_model(
         r#"<mujoco><worldbody><body name="a" pos="0 0 1"><freejoint/><geom size="0.1" mass="1"/><site pos="0.1 0 0"/></body>
 <site name="sw" pos="0 0 1.3"/></worldbody><equality><connect site1="" site2="sw"/></equality></mujoco>"#,
     )
-    .expect_err("empty site1");
-    assert!(err.to_string().contains("unknown site ''"), "{err}");
+    .expect("empty site1");
+    assert_eq!((model.eq_obj1id[0], model.eq_obj2id[0]), (1, 0));
     let err = load_model(
         r#"<mujoco><worldbody><body name="a"><freejoint/><geom size="0.1"/></body><site name="sw"/></worldbody>
 <equality><connect site2="sw" body1="a"/></equality></mujoco>"#,

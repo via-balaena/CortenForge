@@ -16,11 +16,11 @@
 //! (`:7113`, `:7142`), which this crate does not make (no sensor here takes a
 //! mesh).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sim_core::{EqualityType, MjObjectType, WrapType};
 
-use super::ModelBuilder;
+use super::{ModelBuilder, find_object};
 use crate::types::{MjcfGeom, MjcfModel, MjcfSensorType, SpatialPathElement};
 
 /// The names of the geoms MuJoCo marks not visual, so that `discardvisual`
@@ -174,13 +174,22 @@ impl ModelBuilder {
     /// inertial frame its geoms gave it, the visual ones among them, and
     /// every geom and mesh reference is renumbered.
     pub(crate) fn discard_visual(&mut self, referenced: &Referenced) {
+        // A reference written "" names the last unnamed geom before the
+        // discard ([`find_object`]), which MuJoCo marks not visual as it
+        // marks one a name finds.
+        let empty = referenced
+            .geoms
+            .contains("")
+            .then(|| find_object(&HashMap::new(), &self.geom_name, ""))
+            .flatten();
         let keep: Vec<bool> = (0..self.geom_type.len())
             .map(|g| {
-                !referenced.is_visual(
-                    self.geom_contype[g],
-                    self.geom_conaffinity[g],
-                    self.geom_name[g].as_deref(),
-                )
+                empty == Some(g)
+                    || !referenced.is_visual(
+                        self.geom_contype[g],
+                        self.geom_conaffinity[g],
+                        self.geom_name[g].as_deref(),
+                    )
             })
             .collect();
         let mesh_keep: Vec<bool> = self

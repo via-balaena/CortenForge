@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use nalgebra::Vector3;
 
-use super::{DEFAULT_SOLIMP, DEFAULT_SOLREF, ModelBuilder, written_over};
+use super::{DEFAULT_SOLIMP, DEFAULT_SOLREF, ModelBuilder, find_object, written_over};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
     EqualityKind, MjcfConnect, MjcfDistance, MjcfEquality, MjcfFlex, MjcfFlexEquality,
@@ -139,6 +139,25 @@ pub fn weld_form(weld: &MjcfWeld) -> Result<WeldForm<'_>> {
 /// weld's torquescale).
 const DEFAULT_EQ_DATA: [f64; 11] = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
+/// An equality's second name as MuJoCo 3.5.0's compiler takes it: an empty
+/// one is none, as an unwritten one is (`mjCEquality::ResolveReferences`
+/// looks one up only where it is not empty, `user_objects.cc:6012`), so a
+/// body's is the world (`:6025-6026`).
+fn second(name: Option<&str>) -> Option<&str> {
+    name.filter(|n| !n.is_empty())
+}
+
+/// A site-form equality's second site: an empty one is none, which MuJoCo
+/// 3.5.0 refuses once the model is made ("Invalid model: eq_obj2id out of
+/// bounds.", measured), here as naming no site.
+fn second_site(name: &str, site_id: impl Fn(&str) -> Result<usize>) -> Result<usize> {
+    if name.is_empty() {
+        Err(MjcfError::undefined(ElementKind::Site, name))
+    } else {
+        site_id(name)
+    }
+}
+
 /// MuJoCo refuses an equality whose two objects are one, the world standing
 /// for a connect's or a weld's unwritten `body2` ("element 'a' is repeated
 /// in equality constraint 0", `user_objects.cc:6024-6034`, measured on each
@@ -217,15 +236,11 @@ impl ModelBuilder {
     /// (`engine_setconst.c:800-803`).
     fn process_connect(&mut self, connect: &MjcfConnect) -> Result<()> {
         let body_id = |name: &str| {
-            self.body_name_to_id
-                .get(name)
-                .copied()
+            find_object(&self.body_name_to_id, &self.body_name, name)
                 .ok_or_else(|| MjcfError::undefined(ElementKind::Body, name))
         };
         let site_id = |name: &str| {
-            self.site_name_to_id
-                .get(name)
-                .copied()
+            find_object(&self.site_name_to_id, &self.site_name, name)
                 .ok_or_else(|| MjcfError::undefined(ElementKind::Site, name))
         };
         // A site-form connect's row is MuJoCo's zeros (`mj_setConst`,
@@ -238,7 +253,7 @@ impl ModelBuilder {
                 anchor,
             } => {
                 let body1_id = body_id(body1)?;
-                let body2_id = body2.map_or(Ok(0), body_id)?; // else the world
+                let body2_id = second(body2).map_or(Ok(0), body_id)?; // else the world
                 if body1_id == body2_id {
                     return Err(repeated("connect", "body2", body1, self.eq_type.len()));
                 }
@@ -250,7 +265,7 @@ impl ModelBuilder {
                 (body1_id, body2_id, MjObjectType::Body)
             }
             ConnectForm::Sites { site1, site2 } => {
-                let (s1, s2) = (site_id(site1)?, site_id(site2)?);
+                let (s1, s2) = (site_id(site1)?, second_site(site2, site_id)?);
                 if s1 == s2 {
                     return Err(repeated("connect", "site2", site1, self.eq_type.len()));
                 }
@@ -292,17 +307,32 @@ impl ModelBuilder {
     /// its `torquescale`: its points are the sites' positions and its turns
     /// the sites' (`engine_core_constraint.c:470-476`, `:502-507`).
     fn process_weld(&mut self, weld: &MjcfWeld) -> Result<()> {
-        let id = |names: &HashMap<String, usize>, kind: ElementKind, name: &str| {
-            names
-                .get(name)
-                .copied()
-                .ok_or_else(|| MjcfError::undefined(kind, name))
+        let id = |ids: &HashMap<String, usize>,
+                  names: &[Option<String>],
+                  kind: ElementKind,
+                  name: &str| {
+            find_object(ids, names, name).ok_or_else(|| MjcfError::undefined(kind, name))
+        };
+        let body_id = |name: &str| {
+            id(
+                &self.body_name_to_id,
+                &self.body_name,
+                ElementKind::Body,
+                name,
+            )
+        };
+        let site_id = |name: &str| {
+            id(
+                &self.site_name_to_id,
+                &self.site_name,
+                ElementKind::Site,
+                name,
+            )
         };
         let (obj1_id, obj2_id, objtype, data) = match weld_form(weld)? {
             WeldForm::Bodies { body1, body2 } => {
-                let body1_id = id(&self.body_name_to_id, ElementKind::Body, body1)?;
-                let body2_id =
-                    body2.map_or(Ok(0), |b| id(&self.body_name_to_id, ElementKind::Body, b))?; // else the world
+                let body1_id = body_id(body1)?;
+                let body2_id = second(body2).map_or(Ok(0), body_id)?; // else the world
                 if body1_id == body2_id {
                     return Err(repeated("weld", "body2", body1, self.eq_type.len()));
                 }
@@ -322,8 +352,8 @@ impl ModelBuilder {
                 (body1_id, body2_id, MjObjectType::Body, data)
             }
             WeldForm::Sites { site1, site2 } => {
-                let s1 = id(&self.site_name_to_id, ElementKind::Site, site1)?;
-                let s2 = id(&self.site_name_to_id, ElementKind::Site, site2)?;
+                let s1 = site_id(site1)?;
+                let s2 = second_site(site2, site_id)?;
                 if s1 == s2 {
                     return Err(repeated("weld", "site2", site1, self.eq_type.len()));
                 }
@@ -362,20 +392,13 @@ impl ModelBuilder {
     /// degree 10 (11 coefficients) because gait2392's coupled-knee roll-glide
     /// SimmSpline needs degree 8 to track to ≤0.17 mm (the G3 forward-dynamics arc).
     fn process_joint_equality(&mut self, joint_eq: &MjcfJointEquality) -> Result<()> {
-        let joint1_id = self
-            .joint_name_to_id
-            .get(&joint_eq.joint1)
-            .ok_or_else(|| MjcfError::undefined(ElementKind::Joint, &joint_eq.joint1))?;
-
-        let joint2_id = if let Some(ref joint2_name) = joint_eq.joint2 {
-            *self
-                .joint_name_to_id
-                .get(joint2_name)
-                .ok_or_else(|| MjcfError::undefined(ElementKind::Joint, joint2_name))?
-        } else {
-            usize::MAX
+        let joint_id = |name: &str| {
+            find_object(&self.joint_name_to_id, &self.jnt_name, name)
+                .ok_or_else(|| MjcfError::undefined(ElementKind::Joint, name))
         };
-        if *joint1_id == joint2_id {
+        let joint1_id = joint_id(&joint_eq.joint1)?;
+        let joint2_id = second(joint_eq.joint2.as_deref()).map_or(Ok(usize::MAX), joint_id)?;
+        if joint1_id == joint2_id {
             return Err(repeated(
                 "joint",
                 "joint2",
@@ -394,7 +417,7 @@ impl ModelBuilder {
         let (active, solref, solimp) = (joint_eq.active, joint_eq.solref, joint_eq.solimp);
 
         self.eq_type.push(EqualityType::Joint);
-        self.eq_obj1id.push(*joint1_id);
+        self.eq_obj1id.push(joint1_id);
         self.eq_obj2id.push(joint2_id);
         self.eq_objtype.push(MjObjectType::None);
         self.eq_data.push(data);
@@ -456,19 +479,12 @@ impl ModelBuilder {
 
     /// Process a single Tendon equality constraint (polynomial coupling).
     fn process_tendon_equality(&mut self, ten_eq: &MjcfTendonEquality) -> Result<()> {
-        let t1_id = *self
-            .tendon_name_to_id
-            .get(ten_eq.tendon1.as_str())
-            .ok_or_else(|| MjcfError::undefined(ElementKind::Tendon, &ten_eq.tendon1))?;
-
-        let t2_id = if let Some(ref t2_name) = ten_eq.tendon2 {
-            *self
-                .tendon_name_to_id
-                .get(t2_name.as_str())
-                .ok_or_else(|| MjcfError::undefined(ElementKind::Tendon, t2_name))?
-        } else {
-            usize::MAX
+        let tendon_id = |name: &str| {
+            find_object(&self.tendon_name_to_id, &self.tendon_name, name)
+                .ok_or_else(|| MjcfError::undefined(ElementKind::Tendon, name))
         };
+        let t1_id = tendon_id(&ten_eq.tendon1)?;
+        let t2_id = second(ten_eq.tendon2.as_deref()).map_or(Ok(usize::MAX), tendon_id)?;
         if t1_id == t2_id {
             return Err(repeated(
                 "tendon",

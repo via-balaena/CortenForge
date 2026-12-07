@@ -5,7 +5,7 @@
 //! or MuJoCo's pair defaults, every pair kept, a repeated one too, and the
 //! pairs stored in MuJoCo's order.
 
-use super::{DEFAULT_SOLIMP, DEFAULT_SOLREF, ModelBuilder};
+use super::{DEFAULT_SOLIMP, DEFAULT_SOLREF, ModelBuilder, find_object};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::MjcfContact;
 use sim_core::ContactPair;
@@ -111,7 +111,7 @@ impl ModelBuilder {
         // Process excludes
         for (i, mjcf_exclude) in contact.excludes.iter().enumerate() {
             let body = |name: &str| {
-                self.body_name_to_id.get(name).copied().ok_or_else(|| {
+                find_object(&self.body_name_to_id, &self.body_name, name).ok_or_else(|| {
                     MjcfError::undefined(ElementKind::Body, name).at(Location::nth(
                         ElementKind::Exclude,
                         mjcf_exclude.name.as_deref(),
