@@ -397,6 +397,7 @@ fn emitted_twin_registers_millard_actuators() {
         assert_eq!(model.actuator_dyntype[aid], ActuatorDynamics::MillardMuscle);
         assert_eq!(model.actuator_gaintype[aid], GainType::MillardMuscle);
         assert_eq!(model.actuator_biastype[aid], BiasType::MillardMuscle);
+        assert!(model.actuator_actlimited[aid]);
         assert_eq!(model.actuator_actrange[aid], (0.0, 1.0));
     }
 }

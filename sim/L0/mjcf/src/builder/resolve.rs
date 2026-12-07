@@ -113,7 +113,7 @@ pub fn apply_defaults(
 /// [`MjcfError::UnknownClass`](crate::MjcfError::UnknownClass) for a class no
 /// `<default>` makes; [`MjcfError::InvalidModel`](crate::MjcfError::InvalidModel)
 /// where the order names an equality its lists do not hold, names one twice,
-/// or leaves one out (a model built in code).
+/// or leaves one out (a model built in code, or read from an MJB file).
 fn apply_to_equalities(equality: &mut MjcfEquality, resolver: &DefaultResolver) -> Result<()> {
     let MjcfEquality {
         connects,

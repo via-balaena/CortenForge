@@ -177,7 +177,7 @@ pub fn pendulum_with_tip_site() -> Model {
 }
 
 /// Bench-timestep pendulum: timestep=0.002, motor with
-/// ctrllimited="-1 1", and both `jointpos` and `jointvel` sensors.
+/// ctrlrange="-1 1", and both `jointpos` and `jointvel` sensors.
 /// Matches `pendulum_model` in
 /// `sim-ml-chassis/benches/bridge_benchmarks.rs:62`.
 ///

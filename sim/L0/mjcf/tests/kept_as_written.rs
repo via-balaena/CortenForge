@@ -3,9 +3,9 @@
 //! object of the kind exists (ledger L461); every `<exclude>`, a repeat too,
 //! in MuJoCo's order (ledger L390); an actuator's control, force and
 //! activation ranges, limited or not, each clamp reading its flag (ledger
-//! L364). And a model built in code whose equality order names an equality
-//! twice or leaves one out, refused (ledger L347; no document can write
-//! either).
+//! L364). And a model built in code, or read from an MJB file, whose
+//! equality order names an equality twice or leaves one out, refused (ledger
+//! L347; no MJCF document can write either).
 //!
 //! Each document's expected values are MuJoCo 3.5.0's, measured on the
 //! document by path.

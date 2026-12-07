@@ -1574,7 +1574,8 @@ impl ModelBuilder {
 
     /// The tree's bodies', joints', geoms' and sites' user data sized
     /// (`nuser_*`, or the longest where it is -1, as MuJoCo's `SetNuser`
-    /// sizes it before compiling, `user_model.cc:4926`), each array checked
+    /// sizes it before the bodies compile, `user_model.cc:4926`, `:4933`),
+    /// each array checked
     /// against its width and padded to it, before `fusestatic` removes any
     /// body; the widths, for [`Self::finalize_user_data`].
     fn finalize_tree_user_data(&mut self, mjcf: &MjcfModel) -> Result<[usize; 4]> {

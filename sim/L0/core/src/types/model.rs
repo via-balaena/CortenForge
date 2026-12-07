@@ -768,14 +768,20 @@ pub struct Model {
     /// Transmission gear ratio (6D: [tx ty tz rx ry rz]).
     pub actuator_gear: Vec<[f64; 6]>,
     /// Whether the forward pass clamps each actuator's control to its
-    /// `actuator_ctrlrange` (MuJoCo's `actuator_ctrllimited`).
+    /// `actuator_ctrlrange` (MuJoCo's `actuator_ctrllimited`). One per
+    /// actuator, pushed with its range: [`Self::check_ranges`] checks no range
+    /// without its flag, and [`Self::actuator_ctrl_bounds`] panics where the
+    /// flag is missing.
     pub actuator_ctrllimited: Vec<bool>,
     /// Each actuator's control range `(min, max)`, as MuJoCo's compiler stores
     /// it: the range written (or its class's, or the one inherited), limited
     /// or not, `(0, 0)` where none. Its clamp: [`Self::actuator_ctrl_bounds`].
     pub actuator_ctrlrange: Vec<(f64, f64)>,
     /// Whether the forward pass clamps each actuator's force to its
-    /// `actuator_forcerange` (MuJoCo's `actuator_forcelimited`).
+    /// `actuator_forcerange` (MuJoCo's `actuator_forcelimited`). One per
+    /// actuator, pushed with its range: [`Self::check_ranges`] checks no range
+    /// without its flag, and [`Self::actuator_force_bounds`] panics where the
+    /// flag is missing.
     pub actuator_forcelimited: Vec<bool>,
     /// Each actuator's force range `(min, max)`, stored as the control range
     /// is. Its clamp: [`Self::actuator_force_bounds`].

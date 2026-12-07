@@ -404,8 +404,11 @@ fn an_elements_auto_lies_over_its_class() {
         r#"<joint limited="false"/>"#,
     ));
     assert!(m.jnt_limited[0]);
+    // The same for a tendon and an actuator, each over its class's `false`
+    // (measured: tendon_limited 1, ctrllimited 1; with no `auto` written,
+    // both 0).
     let m = load(
-        r#"<mujoco><worldbody><body><joint name="j" type="slide"/><geom size="0.1"/></body></worldbody>
+        r#"<mujoco><default><tendon limited="false"/><general ctrllimited="false"/></default><worldbody><body><joint name="j" type="slide"/><geom size="0.1"/></body></worldbody>
         <tendon><fixed limited="auto" range="-1 1"><joint joint="j" coef="1"/></fixed></tendon>
         <actuator><general joint="j" ctrllimited="auto" ctrlrange="-2 2"/></actuator></mujoco>"#,
     );
