@@ -5918,3 +5918,13 @@ edc49ab5ab741708	sim/L0/mjcf/tests/kept_as_written.rs:285
 8e95b3601de0b498	sim/L0/tests/integration/composite.rs:228
 93d6646315267885	sim/L0/tests/integration/composite.rs:781
 e0407d4dd96dda91	sim/L0/tests/integration/composite.rs:303
+15bdb7276feba089	sim/L0/mjcf/tests/unnamed_joints.rs:71
+29dbab013109c51d	sim/L0/mjcf/tests/unnamed_joints.rs:76
+5c3a012be4febccb	sim/L0/mjcf/tests/unnamed_joints.rs:55
+6d9c86efb0633749	sim/L0/mjcf/tests/unnamed_joints.rs:19
+ae2184a485c7a887	sim/L0/mjcf/tests/unnamed_joints.rs:86
+ae3c2bd4f4c353e2	sim/L0/mjcf/tests/unnamed_joints.rs:35
+baf0550b24a73e78	sim/L0/mjcf/tests/unnamed_joints.rs:81
+c3678e5edf434e15	sim/L0/mjcf/tests/unnamed_joints.rs:31
+ded6e1825dc945ae	sim/L0/mjcf/tests/unnamed_joints.rs:27
+f67fc8a6470fbf96	sim/L0/mjcf/tests/unnamed_joints.rs:23

@@ -1,0 +1,1 @@
+<mujoco><default><default class="c"><joint type="slide" axis="0 0 1"/></default></default><worldbody><body name="a" pos="0 0 1" childclass="c"><joint/><geom type="sphere" size=".05" pos=".1 0 0"/></body></worldbody></mujoco>

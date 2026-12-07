@@ -1278,7 +1278,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "an earlier body's axis then condim",
         r#"<mujoco><worldbody><body name="a"><joint type="hinge" axis="0 0 0"/><geom size=".1"/></body><body name="b"><freejoint/><geom name="g" size=".1" condim="2"/></body></worldbody></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'a_joint0' in body 'a')",
+        "invalid axis on <joint>: axis too small (joint #0 in body 'a')",
     ),
     (
         "condim then a massless moving body",
@@ -1446,7 +1446,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "fusestatic: a joint's axis, then a fused body's condim",
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="a" pos="0 0 1"><joint type="hinge" axis="0 0 0"/><geom name="ga" size=".1"/></body><body name="s" pos="2 0 0"><geom name="gs" size=".1" condim="2"/></body></worldbody></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'a_joint0' in body 'a')",
+        "invalid axis on <joint>: axis too small (joint #0 in body 'a')",
     ),
     (
         "fusestatic: a fullinertia, then a fused body's condim",
@@ -1458,13 +1458,13 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "fusestatic: a joint's axis, then a plane fused into its body",
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="a" pos="0 0 1"><joint type="hinge" axis="0 0 0"/><geom name="ga" size=".1"/><body name="s" pos="0 0 .3"><geom name="gp" type="plane" size="1 1 .1"/></body></body></worldbody></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'a_joint0' in body 'a')",
+        "invalid axis on <joint>: axis too small (joint #0 in body 'a')",
     ),
     (
         "fusestatic: a joint's axis, then a negative density fused into its body",
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="a" pos="0 0 1"><joint type="hinge" axis="0 0 0"/><geom name="ga" size=".1"/><body name="s" pos="0 0 .3"><geom name="gn" size=".1" density="-1"/></body></body></worldbody></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'a_joint0' in body 'a')",
+        "invalid axis on <joint>: axis too small (joint #0 in body 'a')",
     ),
     (
         "fusestatic: two fused bodies' condims, the first fused into a moving body",
@@ -1560,7 +1560,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a pair naming an empty geom, then a joint's axis",
         r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body><body name="c"><joint type="hinge" axis="0 0 0"/><geom size=".1"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'c_joint0' in body 'c')",
+        "invalid axis on <joint>: axis too small (joint #1 in body 'c')",
     ),
     (
         "a pair naming an empty geom, then a keyframe",
@@ -1752,13 +1752,13 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a flex vertex equality then a joint axis",
         r#"<mujoco><default></default><worldbody><body name="v0" pos="0 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v1" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v2" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v3" pos="1 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="j" pos="5 0 0"><joint type="hinge" axis="0 0 0"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="v0 v1 v2 v3" element="0 1 2  1 3 2" ><contact contype="0" conaffinity="0"/></flex></deformable><equality><flexvert flex="f"/></equality></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'j_joint0' in body 'j')",
+        "invalid axis on <joint>: axis too small (joint #12 in body 'j')",
     ),
     (
         "a flexcomp's vertex equality then a joint axis",
         r#"<mujoco><default></default><worldbody><body name="j" pos="5 0 0"><joint type="hinge" axis="0 0 0"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><flexcomp name="c" type="grid" count="3 3 1" spacing="0.1 0.1 0.1" dim="2" mass="1" radius="0.005"><edge equality="vert"/><contact contype="0" conaffinity="0"/></flexcomp></worldbody><equality></equality></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'j_joint0' in body 'j')",
+        "invalid axis on <joint>: axis too small (joint #0 in body 'j')",
     ),
     (
         "a flex vertex equality then a connect's unknown body",
@@ -2166,7 +2166,7 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "a joint's zero axis, then a later body's SDF geom naming no mesh",
         r#"<mujoco><worldbody><body name="a" pos="0 0 1"><joint type="hinge" axis="0 0 0"/><geom size=".1"/></body><body name="b" pos="1 0 1"><freejoint/><geom type="sdf"/></body></worldbody></mujoco>"#,
         "axis too small in joint",
-        "invalid axis on <joint>: axis too small (joint 'a_joint0' in body 'a')",
+        "invalid axis on <joint>: axis too small (joint #0 in body 'a')",
     ),
     (
         "an inertial's degenerate xyaxes beside an SDF geom naming no mesh",
