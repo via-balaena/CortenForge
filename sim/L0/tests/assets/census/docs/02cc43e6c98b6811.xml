@@ -1,0 +1,1 @@
+<mujoco><worldbody><composite type="cable" count="10 1 1" curve="s sin(s) 0" size="1 0.1 2" quat="0.7 0 0.7 0" initial="none"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>

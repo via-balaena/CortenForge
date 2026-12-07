@@ -5910,3 +5910,11 @@ c95de9759ce2fa94	sim/L0/mjcf/tests/kept_as_written.rs:255
 d0cce5c84fe7da0c	sim/L0/mjcf/tests/kept_as_written.rs:320
 edc49ab5ab741708	sim/L0/mjcf/tests/kept_as_written.rs:285
 065a4a1a68a9c14f	sim/L0/mjcf/tests/keywords.rs:411
+02cc43e6c98b6811	sim/L0/tests/integration/composite.rs:695
+0cb2d726dfbd44f6	sim/L0/tests/integration/composite.rs:335
+2530725c66a8e23c	sim/L0/tests/integration/composite.rs:363
+75077f3181cb106c	sim/L0/tests/integration/composite.rs:199
+8e2e4309496e7189	sim/L0/tests/integration/composite.rs:671
+8e95b3601de0b498	sim/L0/tests/integration/composite.rs:228
+93d6646315267885	sim/L0/tests/integration/composite.rs:781
+e0407d4dd96dda91	sim/L0/tests/integration/composite.rs:303

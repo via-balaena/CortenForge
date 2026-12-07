@@ -199,7 +199,7 @@ fn t5_cable_with_prefix() {
     let xml = r#"
         <mujoco model="cable_prefix">
             <worldbody>
-                <composite type="cable" prefix="R" count="3 1 1" curve="s 0 0" size="1">
+                <composite type="cable" prefix="R" count="4 1 1" curve="s 0 0" size="1">
                     <joint kind="main" damping="0.01"/>
                     <geom type="capsule" size=".005" rgba=".8 .2 .1 1"/>
                 </composite>
@@ -210,11 +210,13 @@ fn t5_cable_with_prefix() {
 
     // AC7: all element names start with prefix "R"
     assert_eq!(model.id2name(ElementType::Body, 1).unwrap(), "RB_first");
-    assert_eq!(model.id2name(ElementType::Body, 2).unwrap(), "RB_last");
+    assert_eq!(model.id2name(ElementType::Body, 2).unwrap(), "RB_1");
+    assert_eq!(model.id2name(ElementType::Body, 3).unwrap(), "RB_last");
     assert_eq!(model.id2name(ElementType::Joint, 0).unwrap(), "RJ_first");
-    assert_eq!(model.id2name(ElementType::Joint, 1).unwrap(), "RJ_last");
+    assert_eq!(model.id2name(ElementType::Joint, 1).unwrap(), "RJ_1");
+    assert_eq!(model.id2name(ElementType::Joint, 2).unwrap(), "RJ_last");
     assert_eq!(model.id2name(ElementType::Geom, 0).unwrap(), "RG0");
-    assert_eq!(model.id2name(ElementType::Geom, 1).unwrap(), "RG1");
+    assert_eq!(model.id2name(ElementType::Geom, 2).unwrap(), "RG2");
 }
 
 // ============================================================================
@@ -227,7 +229,7 @@ fn t6_cable_in_nested_body() {
         <mujoco model="cable_nested">
             <worldbody>
                 <body name="parent" pos="1 0 0">
-                    <composite type="cable" count="3 1 1" curve="s 0 0" size="1">
+                    <composite type="cable" count="4 1 1" curve="s 0 0" size="1">
                         <joint kind="main" damping="0.01"/>
                         <geom type="capsule" size=".005" rgba=".8 .2 .1 1"/>
                     </composite>
@@ -301,7 +303,7 @@ fn t9_multiple_composites() {
     let xml = r#"
         <mujoco model="cable_multi">
             <worldbody>
-                <composite type="cable" prefix="A" count="3 1 1" curve="s 0 0" size="1">
+                <composite type="cable" prefix="A" count="4 1 1" curve="s 0 0" size="1">
                     <joint kind="main" damping="0.01"/>
                     <geom type="capsule" size=".005" rgba=".8 .2 .1 1"/>
                 </composite>
@@ -314,8 +316,8 @@ fn t9_multiple_composites() {
     "#;
     let model = load_model(xml);
 
-    // A: 2 cable bodies, B: 3 cable bodies = 5 + world = 6
-    assert_eq!(model.nbody, 6, "Expected 6 bodies (world + 2 + 3)");
+    // A: 3 cable bodies, B: 3 cable bodies = 6 + world = 7
+    assert_eq!(model.nbody, 7, "Expected 7 bodies (world + 3 + 3)");
 
     // Verify both prefixes exist
     assert!(model.name2id(ElementType::Body, "AB_first").is_some());
@@ -333,7 +335,7 @@ fn t10_cable_cylinder_geom() {
     let xml = r#"
         <mujoco model="cable_cyl">
             <worldbody>
-                <composite type="cable" count="3 1 1" curve="s 0 0" size="1">
+                <composite type="cable" count="4 1 1" curve="s 0 0" size="1">
                     <joint kind="main" damping="0.01"/>
                     <geom type="cylinder" size=".005" rgba=".8 .2 .1 1"/>
                 </composite>
@@ -361,7 +363,7 @@ fn t11_cable_uservert() {
     let xml = r#"
         <mujoco model="cable_uservert">
             <worldbody>
-                <composite type="cable" vertex="0 0 0 1 0 0 2 0 1">
+                <composite type="cable" vertex="0 0 0 1 0 0 2 0 1 3 0 1">
                     <joint kind="main" damping="0.01"/>
                     <geom type="capsule" size=".005" rgba=".8 .2 .1 1"/>
                 </composite>
@@ -370,9 +372,10 @@ fn t11_cable_uservert() {
     "#;
     let model = load_model(xml);
 
-    // AC15: 3 vertices → 2 cable bodies
-    assert_eq!(model.nbody, 3, "Expected 3 bodies (world + 2 cable)");
-    assert_eq!(model.njnt, 2, "Expected 2 joints");
+    // AC15: 4 vertices → 3 cable bodies (3 vertices make 2, which MuJoCo
+    // refuses: `a_two_body_cable_is_refused_as_mujoco_refuses_it`)
+    assert_eq!(model.nbody, 4, "Expected 4 bodies (world + 3 cable)");
+    assert_eq!(model.njnt, 3, "Expected 3 joints");
 }
 
 // ============================================================================
@@ -611,135 +614,221 @@ fn cable_vertices_round_through_f32() {
 }
 
 #[test]
-fn two_body_cable_matches_mujoco_generator() {
-    // D-CABLE-TWO-BODY: MuJoCo 3.5.0 refuses this document ("body 'B_1' not
-    // found in bodypair 0"): its first body is also the second-last, and the
-    // exclude it adds names B_1, which it names B_last. The reference is
-    // MuJoCo's own expansion (MjSpec) with that one name corrected, written
-    // at 17 digits and reloaded; its qpos and qvel at steps 1, 10, 100, 500,
-    // measured on the unfused oracle (A9 §3.2, §3.5).
-    let model = load_model(
+fn a_two_body_cable_is_refused_as_mujoco_refuses_it() {
+    // MuJoCo 3.5.0 refuses this document, "body 'B_1' not found in bodypair
+    // 0": `AddCableBody` names the next body in its `first` branch before its
+    // `secondlast` branch, so the first of two bodies excludes `B_1`, a body
+    // the cable names `B_last` (`user_composite.cc:350-368`, `:429-433`).
+    // Refused here at the same exclude, in this crate's words for an exclude
+    // naming no body (ledger L454; D-CABLE-TWO-BODY, which loaded it, retired).
+    let err = sim_mjcf::load_model(
         r#"<mujoco model="cable_uservert"><worldbody>
             <composite type="cable" vertex="0 0 0 1 0 0 2 0 1">
                 <joint kind="main" damping="0.01"/>
                 <geom type="capsule" size=".005" rgba=".8 .2 .1 1"/>
             </composite></worldbody></mujoco>"#,
-    );
-    let first = model
-        .name2id(ElementType::Body, "B_first")
-        .expect("B_first");
-    let last = model.name2id(ElementType::Body, "B_last").expect("B_last");
-    assert_eq!(model.nbody, 3);
-    assert_eq!(model.contact_excludes.len(), 1);
-    assert!(
-        model.contact_excludes.contains(&(first, last))
-            || model.contact_excludes.contains(&(last, first))
-    );
-    let golden: [(usize, [f64; 8], [f64; 6]); 4] = [
+    )
+    .expect_err("a cable of two bodies");
+    assert_eq!(err.to_string(), "unknown body 'B_1' (exclude #0)");
+}
+
+/// 0 on macOS arm64, where MuJoCo's values were printed, and 1e-12 of an
+/// array's largest entry elsewhere, where the platform's libm (`atan2`,
+/// `sin`, `cos`) gives other last bits.
+const POSE_TOLERANCE: f64 = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    0.0
+} else {
+    1e-12
+};
+
+/// Equal bits pass; otherwise both entries are finite and within the
+/// tolerance of the array's largest finite entry, and two zeros have one sign.
+fn close(ours: &[f64], mujoco: &[f64]) -> bool {
+    let scale = mujoco
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    ours.len() == mujoco.len()
+        && ours.iter().zip(mujoco).all(|(a, b)| {
+            a.to_bits() == b.to_bits()
+                || (a.is_finite()
+                    && b.is_finite()
+                    && (a - b).abs() <= POSE_TOLERANCE * scale
+                    && !(*a == 0.0 && *b == 0.0))
+        })
+}
+
+#[test]
+fn a_cables_bodies_are_posed_as_mujocos() {
+    // Each body's position and quaternion (w, x, y, z), as MuJoCo 3.5.0
+    // compiles them: `AddCableBody` (`user_composite.cc:317-447`) turns its
+    // moving frame by `mjuu_updateFrame` (`user_util.cc:620-656`) and poses a
+    // later body by `mjuu_mulquat` of the previous frame's conjugate; the
+    // first sits at the offset plus its float vertex (ledger L382). Main's
+    // nalgebra frame differed in the last bits on each of the three.
+    let cases: [(&str, &[[f64; 7]]); 3] = [
         (
-            1,
-            [
-                0.999_999_999_751_946,
-                8.953_939_595_722_174e-19,
-                5.529_945_652_121_103e-21,
-                -2.227_348_174_714_429_7e-5,
-                0.999_999_999_705_911_1,
-                -3.769_642_584_006_882e-19,
-                6.284_181_367_740_443e-19,
-                2.425_237_540_270_774_7e-5,
-            ],
-            [
-                8.953_939_596_462_529e-16,
-                5.529_945_652_578_346e-18,
-                -0.022_273_481_748_985_975,
-                -3.769_642_584_376_418e-16,
-                6.284_181_368_356_479e-16,
-                0.024_252_375_405_085_198,
+            r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" offset="0.1 0.2 0.3" quat="0.9 0.1 0.3 -0.2" initial="none"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+            &[
+                [
+                    0.1,
+                    0.2,
+                    0.3,
+                    0.935_364_036_026_219_4,
+                    -0.0,
+                    0.314_150_561_219_036_45,
+                    -0.162_491_676_693_01,
+                ],
+                [0.328_971_460_673_178_34, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                [
+                    0.328_971_460_673_178_34,
+                    0.0,
+                    0.0,
+                    0.999_999_999_999_999_9,
+                    3.803_286_734_160_86e-9,
+                    -1.156_114_481_926_096e-9,
+                    -1.072_606_276_020_238_2e-8,
+                ],
             ],
         ),
         (
-            10,
-            [
-                0.999_999_253_068_526_3,
-                6.499_068_096_296_155e-18,
-                2.424_632_405_444_334_4e-19,
-                -0.001_222_236_633_906_899_4,
-                0.999_999_119_628_955_8,
-                -3.254_940_872_205_717e-18,
-                4.390_088_113_566_97e-18,
-                0.001_326_929_279_528_090_3,
-            ],
-            [
-                3.801_822_354_839_432e-16,
-                4.243_494_806_032_707e-17,
-                -0.221_930_447_818_991_4,
-                -4.036_741_762_827_343e-16,
-                2.300_527_761_263_919_6e-16,
-                0.240_492_891_165_991_98,
+            r#"<mujoco><worldbody><composite type="cable" count="10 1 1" curve="s sin(s) 0" size="1 0.1 2" quat="0.7 0 0.7 0" initial="none"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+            &[
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    -0.184_371_285_138_885_62,
+                    0.689_052_336_528_403_4,
+                    0.188_172_355_281_297_14,
+                    -0.675_133_521_200_712_5,
+                ],
+                [
+                    0.126_465_358_189_473_55,
+                    0.0,
+                    0.0,
+                    0.993_458_074_446_044_7,
+                    0.0,
+                    0.0,
+                    0.114_197_435_689_058_62,
+                ],
+                [
+                    0.114_155_621_476_785_3,
+                    0.0,
+                    0.0,
+                    0.978_763_115_762_001,
+                    -1.734_723_475_976_807e-17,
+                    7.088_501_452_479_079e-10,
+                    0.204_994_544_375_844,
+                ],
+                [
+                    0.109_557_376_977_126_52,
+                    0.0,
+                    0.0,
+                    0.985_601_387_353_881_6,
+                    -1.387_778_780_781_445_7e-17,
+                    -1.252_634_218_573_689_4e-9,
+                    0.169_085_496_853_230_9,
+                ],
+                [
+                    0.120_861_675_759_308_17,
+                    0.0,
+                    0.0,
+                    0.998_422_143_234_652_1,
+                    -2.775_557_561_562_891_4e-17,
+                    5.155_204_041_429_329e-11,
+                    0.056_153_574_229_285_34,
+                ],
+                [
+                    0.128_611_198_563_982_4,
+                    0.0,
+                    0.0,
+                    0.998_422_146_235_648_1,
+                    2.775_557_561_562_891_4e-17,
+                    2.468_043_769_354_722e-9,
+                    -0.056_153_520_870_932_74,
+                ],
+                [
+                    0.120_861_648_909_259_74,
+                    0.0,
+                    0.0,
+                    0.985_601_374_578_149_1,
+                    1.040_834_085_586_084_3e-17,
+                    -5.329_537_366_982_606e-9,
+                    -0.169_085_571_323_111_08,
+                ],
+                [
+                    0.109_557_421_407_838_35,
+                    0.0,
+                    0.0,
+                    0.978_763_114_283_876_9,
+                    2.775_557_561_562_891_4e-17,
+                    5.169_840_056_051_811e-9,
+                    -0.204_994_551_433_267_25,
+                ],
+                [
+                    0.114_155_600_156_273_63,
+                    0.0,
+                    0.0,
+                    0.993_458_086_337_725_8,
+                    0.0,
+                    -8.824_639_352_589_259e-9,
+                    -0.114_197_332_237_594_4,
+                ],
             ],
         ),
         (
-            100,
-            [
-                0.994_428_437_101_387_6,
-                9.658_378_725_269_55e-17,
-                1.581_522_154_775_960_5e-17,
-                -0.105_413_867_608_072_89,
-                0.994_933_276_017_639_5,
-                5.831_972_834_501_562e-17,
-                6.576_940_518_347_792e-17,
-                0.100_537_437_170_475_92,
-            ],
-            [
-                1.251_485_727_082_517_2e-15,
-                1.196_772_447_386_961_7e-16,
-                -1.990_439_464_273_854,
-                2.307_465_664_822_542_6e-15,
-                1.029_664_681_881_032_7e-15,
-                1.646_146_460_520_004_2,
-            ],
-        ),
-        (
-            500,
-            [
-                0.444_813_913_413_780_4,
-                -3.713_766_464_164_956e-17,
-                1.249_043_912_490_699_5e-16,
-                -0.895_623_013_568_498_6,
-                0.883_496_203_927_752_7,
-                -1.216_184_458_225_102e-16,
-                1.038_383_506_741_981_1e-16,
-                -0.468_438_317_866_131_1,
-            ],
-            [
-                -5.519_423_639_833_345_4e-15,
-                1.147_397_098_257_190_5e-15,
-                -6.212_247_956_365_928,
-                -6.700_500_083_138_36e-15,
-                -3.409_192_451_329_129_7e-15,
-                7.775_807_386_523_438_5,
+            r#"<mujoco><worldbody><composite type="cable" vertex="0 0 0  0.1 0.1 0  0.2 0 0  0.3 0.1 0  0.4 0 0.1" initial="ball"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+            &[
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.923_879_532_511_286_7,
+                    0.382_683_432_365_089_7,
+                    0.0,
+                ],
+                [
+                    0.141_421_358_344_651_94,
+                    0.0,
+                    0.0,
+                    0.707_106_781_186_547_5,
+                    0.0,
+                    0.0,
+                    0.707_106_781_186_547_4,
+                ],
+                [
+                    0.141_421_358_344_651_94,
+                    0.0,
+                    0.0,
+                    0.707_106_794_357_436_7,
+                    0.0,
+                    0.0,
+                    -0.707_106_768_015_657_5,
+                ],
+                [
+                    0.141_421_363_613_008_08,
+                    0.0,
+                    0.0,
+                    0.707_106_781_186_546_4,
+                    1.387_778_780_781_445_7e-16,
+                    0.408_248_300_602_819_14,
+                    0.577_350_262_020_301_6,
+                ],
             ],
         ),
     ];
-    let mut data = model.make_data();
-    let mut step = 0;
-    for (at, qpos, qvel) in golden {
-        while step < at {
-            data.step(&model).expect("step");
-            step += 1;
-        }
-        for (i, want) in qpos.iter().enumerate() {
+    for (xml, want) in cases {
+        let model = load_model(xml);
+        assert_eq!(model.nbody, want.len() + 1, "{xml}");
+        for (i, w) in want.iter().enumerate() {
+            let (p, q) = (model.body_pos[i + 1], model.body_quat[i + 1]);
+            let ours = [p.x, p.y, p.z, q.w, q.i, q.j, q.k];
             assert!(
-                (data.qpos[i] - want).abs() < 1e-12,
-                "step {at} qpos[{i}] {}",
-                data.qpos[i]
-            );
-        }
-        for (i, want) in qvel.iter().enumerate() {
-            assert!(
-                (data.qvel[i] - want).abs() < 1e-10,
-                "step {at} qvel[{i}] {}",
-                data.qvel[i]
+                close(&ours[..3], &w[..3]) && close(&ours[3..], &w[3..]),
+                "body {}: {ours:?}, MuJoCo {w:?}",
+                i + 1
             );
         }
     }

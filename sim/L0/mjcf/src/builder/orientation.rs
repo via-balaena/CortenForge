@@ -116,6 +116,33 @@ pub fn mulquat(qa: &[f64; 4], qb: &[f64; 4]) -> [f64; 4] {
     r
 }
 
+/// `mjuu_dot3` (`user_util.cc:126-128`): `a · b`, summed from the first
+/// product.
+pub fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// `mjuu_crossvec` (`user_util.cc:360-364`): `b × c`.
+pub fn crossvec(b: &[f64; 3], c: &[f64; 3]) -> [f64; 3] {
+    [
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    ]
+}
+
+/// `mjuu_axisAngle2Quat` (`user_util.cc:563-580`): the turn by `angle` about
+/// `axis` as given, not made unit; the identity at an angle of exactly 0.
+// The shortcut compares exactly, as MuJoCo's (`angle == 0`).
+#[allow(clippy::float_cmp)]
+pub fn axis_angle2quat(axis: &[f64; 3], angle: f64) -> [f64; 4] {
+    if angle == 0.0 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let s = (angle * 0.5).sin();
+    [(angle * 0.5).cos(), axis[0] * s, axis[1] * s, axis[2] * s]
+}
+
 /// `mjuu_quat2mat` (`user_util.cc:203-241`): the rotation matrix (row-major)
 /// of the quaternion, exactly the identity for (1, 0, 0, 0).
 pub fn quat2mat(q: &[f64; 4]) -> [f64; 9] {
@@ -170,7 +197,7 @@ pub fn mulvecmat_t(vec: &[f64; 3], mat: &[f64; 9]) -> [f64; 3] {
 /// `mjuu_frame2quat` (`user_util.cc:412-448`): the quaternion of the frame
 /// whose columns are `x`, `y` and `z`, taken from its largest component, made
 /// unit by `normvec`.
-fn frame2quat(x: &[f64; 3], y: &[f64; 3], z: &[f64; 3]) -> [f64; 4] {
+pub fn frame2quat(x: &[f64; 3], y: &[f64; 3], z: &[f64; 3]) -> [f64; 4] {
     // mat[c][r], as MuJoCo indexes it.
     let mat = [x, y, z];
     let mut q = [0.0; 4];

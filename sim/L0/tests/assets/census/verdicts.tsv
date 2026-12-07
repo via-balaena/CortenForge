@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2794
+# agree_floor 2802
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -66,6 +66,7 @@
 02bbcdf9e088e3c1	both-refuse
 02be4f103cb2322f	agree
 02c2dea4b75717f4	agree
+02cc43e6c98b6811	agree
 02d783a7637735b4	both-refuse
 02def638514a09ca	both-refuse
 02e5b21d810f7e61	both-refuse
@@ -217,7 +218,7 @@
 0928d11cfc732219	both-refuse
 092b6d0dd982b7be	both-refuse
 092fd48599ef0557	both-refuse
-09352da9b0ac726e	mj-refuses	divergence=D-CABLE-TWO-BODY
+09352da9b0ac726e	both-refuse
 095822bb5370d280	both-refuse
 0967e92dce4068f8	agree
 096caab2a0c593fc	agree
@@ -291,6 +292,7 @@
 0c6c0f2d3f263654	agree
 0c7094f00a0d9fd0	both-refuse
 0c737a49dd2c0c10	both-refuse
+0cb2d726dfbd44f6	agree
 0cba70b570d00e98	both-refuse
 0cd113388f2b9838	both-refuse
 0cd74fb70f8525c2	agree
@@ -650,7 +652,7 @@
 1c9c6563dc3a754b	agree
 1cb06d5494ce9199	agree
 1cb368c0461ea4c0	agree
-1cb45321c92c774a	mj-refuses	divergence=D-CABLE-TWO-BODY
+1cb45321c92c774a	both-refuse
 1cba73c43f118b54	ours-refused	divergence=D-AUTO-RANGE
 1ce86a926e55363d	agree
 1cec2ae666ff1244	both-refuse
@@ -833,6 +835,7 @@
 2525a05126a05da3	agree
 2527a9fa61efd8f2	agree
 2529ce5bef3785f7	agree
+2530725c66a8e23c	agree
 25476495f6a7b877	agree
 254c0245af6f1c64	both-refuse
 254c1b2c0f82fb2a	both-refuse
@@ -1672,7 +1675,7 @@
 4989fb5b114fb91f	agree
 499b364df2378dc1	agree
 49a534cbea0b29d5	both-refuse
-49b2f19df66d840c	mj-refuses	divergence=D-CABLE-TWO-BODY
+49b2f19df66d840c	both-refuse
 49b34b901986c983	both-refuse
 49c364ccde1aca78	agree
 49c4d41cee6f22d3	agree
@@ -2648,6 +2651,7 @@
 74fd8f9bc2ee2367	agree
 74ffebf8ef708db0	both-refuse
 7504c7486ea8e8a4	both-refuse
+75077f3181cb106c	agree
 7516e931cf667f4b	agree
 751b97e4c0d7689c	both-refuse
 7531311aa92490d9	both-refuse
@@ -3155,6 +3159,7 @@
 8e1037abcfd94699	mj-refuses	divergence=D-SENSOR-DEFAULTS
 8e16f33f2e842ae4	agree
 8e192e0a4e7d72c8	agree
+8e2e4309496e7189	agree
 8e39ddd83b5a5364	both-refuse
 8e3b64cff82d951c	both-refuse
 8e45945f5a537bce	ours-refused	divergence=D-CYLINDER-BIAS
@@ -3164,6 +3169,7 @@
 8e8dd149d63b48ac	both-refuse
 8e905b5934dfec0b	agree
 8e916ecff214019a	agree
+8e95b3601de0b498	agree
 8eb1bade2717293a	agree
 8eb53334ea400487	agree
 8ee3855ff707f302	agree
@@ -3288,6 +3294,7 @@
 93b70eb146910e3c	both-refuse
 93b8c3a1b4660341	both-refuse
 93c66ded6cc5b065	both-refuse
+93d6646315267885	agree
 93d677c73dc50c6a	both-refuse
 93e41a1a7e28f3c9	agree
 9409ba34ed61ed8a	both-refuse
@@ -3409,7 +3416,7 @@
 993381ddacc79a22	both-refuse
 993ce9a40d7d3525	both-refuse
 99433f168824e452	both-refuse
-995f27449fbaa4fb	mj-refuses	divergence=D-CABLE-TWO-BODY
+995f27449fbaa4fb	both-refuse
 9968986b6dfa9f65	agree
 996de36bc1273778	agree
 997720a49bff977a	agree
@@ -3894,7 +3901,7 @@ aeabf1685216e9c5	ours-refused	divergence=D-UNREAD-ELEMENT
 aeb763299c7d2303	agree
 aeb829cc18447e0c	agree
 aed37f47f998c45f	both-refuse
-aedf5a82db449d12	mj-refuses	divergence=D-CABLE-TWO-BODY
+aedf5a82db449d12	both-refuse
 aedf93af433d81cb	agree
 aee5e2a24f6e37c9	both-refuse
 aeed2155d7ad2495	agree
@@ -4505,13 +4512,13 @@ ca02e9ea5a076b6f	agree
 ca0ead8e53d2be72	both-refuse
 ca37817f35fcf4b3	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 ca44c0466416c589	agree
-ca5a8806109ac20f	mj-refuses	divergence=D-CABLE-TWO-BODY
+ca5a8806109ac20f	both-refuse
 ca5cec27c5f912c1	both-refuse
 ca61fc9ae71cd4ab	agree
 ca6940297f8221f8	agree
 ca7634f88bbe2d54	agree
 ca7e7f39b227e5de	both-refuse
-ca8218d312908549	mj-refuses	divergence=D-CABLE-TWO-BODY
+ca8218d312908549	both-refuse
 ca95061bc314d470	agree
 ca97ab36869a6e73	agree
 ca9a78bb75086ca4	both-refuse
@@ -4533,7 +4540,7 @@ cb3df2ee3e76df43	both-refuse
 cb665b2ef981a966	both-refuse
 cb73c487737612f6	agree
 cb7a3d0db134c867	agree
-cb8794bb6cf9702a	mj-refuses	divergence=D-CABLE-TWO-BODY
+cb8794bb6cf9702a	both-refuse
 cb9e78b137e85f0f	agree
 cb9f6b8495288068	both-refuse
 cbad522db8e2d604	agree
@@ -5017,6 +5024,7 @@ dffb9dbc11a61b11	agree
 e018e3277e71ded5	agree
 e0211670e52e82fc	both-refuse
 e030b89a47e7b7d3	both-refuse
+e0407d4dd96dda91	agree
 e041c2df1f06ebf3	ours-refused	divergence=D-HISTORY-DELAY-PAST-BUFFER
 e0554f47dc05a731	agree
 e0755495e6d5b52d	both-refuse
@@ -5507,7 +5515,7 @@ f6381d51f75b2ee1	both-refuse
 f6619ff4933c7768	both-refuse
 f6803cd63fb258d2	agree
 f68504d788549531	both-refuse
-f6881ce2578560ae	mj-refuses	divergence=D-CABLE-TWO-BODY
+f6881ce2578560ae	both-refuse
 f6882954f2a1ffda	both-refuse
 f6ae26d89413f653	both-refuse
 f6b297e7a0e2575e	agree
