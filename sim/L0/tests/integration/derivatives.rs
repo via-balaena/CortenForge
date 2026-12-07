@@ -26,7 +26,9 @@ fn add_torque_actuators(model: &mut Model, n: usize) {
         model.actuator_trnid.push([i, usize::MAX]);
         model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         model.actuator_dyntype.push(ActuatorDynamics::None);
+        model.actuator_ctrllimited.push(true);
         model.actuator_ctrlrange.push((-100.0, 100.0));
+        model.actuator_forcelimited.push(true);
         model.actuator_forcerange.push((-100.0, 100.0));
         model.actuator_name.push(None);
         model.actuator_act_adr.push(0);
@@ -56,7 +58,9 @@ fn add_affine_actuator(model: &mut Model, jnt_id: usize, gear: f64, gain_v: f64,
     model.actuator_trnid.push([jnt_id, usize::MAX]);
     model.actuator_gear.push([gear, 0.0, 0.0, 0.0, 0.0, 0.0]);
     model.actuator_dyntype.push(ActuatorDynamics::None);
+    model.actuator_ctrllimited.push(true);
     model.actuator_ctrlrange.push((-100.0, 100.0));
+    model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
     model.actuator_act_adr.push(0);
@@ -90,7 +94,9 @@ fn add_filter_actuator(model: &mut Model, jnt_id: usize, tau: f64) {
     model.actuator_trnid.push([jnt_id, usize::MAX]);
     model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     model.actuator_dyntype.push(ActuatorDynamics::Filter);
+    model.actuator_ctrllimited.push(true);
     model.actuator_ctrlrange.push((-100.0, 100.0));
+    model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
     model.actuator_act_adr.push(act_adr);
@@ -1549,7 +1555,9 @@ fn test_pos_deriv_affine_actuator() {
     model.actuator_trnid.push([0, usize::MAX]);
     model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     model.actuator_dyntype.push(ActuatorDynamics::None);
+    model.actuator_ctrllimited.push(true);
     model.actuator_ctrlrange.push((-100.0, 100.0));
+    model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
     model.actuator_act_adr.push(0);
@@ -5195,6 +5203,7 @@ fn fd_callback_counts_at_a_control_limit_and_under_flags() {
     };
     // 2nv + na + nu columns: 3.
     let mut limited = base.clone();
+    limited.actuator_ctrllimited[0] = true;
     limited.actuator_ctrlrange[0] = (-1.0, 1.0);
     let mut at_limit = data.clone();
     at_limit.ctrl[0] = 1.0;

@@ -80,10 +80,10 @@ impl ModelBuilder {
     /// Assemble the Model struct from builder fields.
     ///
     /// Moves all accumulated builder data into a fresh `Model`, performing only
-    /// the minimal pre-computations needed before the struct literal (nuser
-    /// resolution, flex address/count tables, element adjacency).
-    // The `len() as i32` casts on nuser_* fields are bounded by user-data
-    // sizes (< 100 in practice, MuJoCo-spec capped well below i32::MAX).
+    /// the minimal pre-computations needed before the struct literal (flex
+    /// address/count tables, element adjacency).
+    // The `as i32` casts on the nuser_* widths: each is a `<size>` count read
+    // as an i32, or the length of an array the document wrote.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     fn assemble_model(self) -> Model {
         let njnt = self.jnt_type.len();
@@ -94,18 +94,16 @@ impl ModelBuilder {
         let ntendon = self.tendon_type.len();
         let nsensor = self.sensor_type.len();
 
-        // Compute resolved nuser_* values before moving raw arrays.
-        // After finalize_user_data, all inner vecs have uniform length per type.
-        let nuser_body = self.body_user_raw.first().map_or(0, |v| v.len()) as i32;
-        let nuser_jnt = self.jnt_user_raw.first().map_or(0, |v| v.len()) as i32;
-        let nuser_geom = self
-            .nuser_geom_before_discard
-            .or_else(|| self.geom_user_raw.first().map(Vec::len))
-            .unwrap_or(0) as i32;
-        let nuser_site = self.site_user_raw.first().map_or(0, |v| v.len()) as i32;
-        let nuser_tendon = self.tendon_user_raw.first().map_or(0, |v| v.len()) as i32;
-        let nuser_actuator = self.actuator_user_raw.first().map_or(0, |v| v.len()) as i32;
-        let nuser_sensor = self.sensor_user_raw.first().map_or(0, |v| v.len()) as i32;
+        // The user data widths as MuJoCo keeps them (`finalize_user_data`).
+        let [
+            nuser_body,
+            nuser_jnt,
+            nuser_geom,
+            nuser_site,
+            nuser_tendon,
+            nuser_actuator,
+            nuser_sensor,
+        ] = self.user_widths.map(|width| width as i32);
 
         // Pre-compute flex address/count/crosssection tables before self is consumed.
         let flex_edgeadr = compute_flex_address_table(&self.flexedge_flexid, self.nflex);
@@ -382,7 +380,9 @@ impl ModelBuilder {
             actuator_dyntype: self.actuator_dyntype,
             actuator_trnid: self.actuator_trnid,
             actuator_gear: self.actuator_gear,
+            actuator_ctrllimited: self.actuator_ctrllimited,
             actuator_ctrlrange: self.actuator_ctrlrange,
+            actuator_forcelimited: self.actuator_forcelimited,
             actuator_forcerange: self.actuator_forcerange,
             actuator_name: self.actuator_name,
             actuator_act_adr: self.actuator_act_adr,
@@ -668,10 +668,8 @@ mod tests {
         assert!(!model.jnt_limited[0]);
         assert!(!model.tendon_limited[0]);
         assert!(!model.actuator_actlimited[0]);
-        let (lo, hi) = model.actuator_ctrlrange[1];
-        assert!(lo.is_infinite() && hi.is_infinite(), "ctrl ({lo}, {hi})");
-        let (lo, hi) = model.actuator_forcerange[1];
-        assert!(lo.is_infinite() && hi.is_infinite(), "force ({lo}, {hi})");
+        assert!(!model.actuator_ctrllimited[1]);
+        assert!(!model.actuator_forcelimited[1]);
         assert!(model.try_make_data().is_ok());
         let one_zero_bound = load_model(
             r#"<mujoco><worldbody><body><joint type="hinge" axis="0 1 0" range="0 1"/>

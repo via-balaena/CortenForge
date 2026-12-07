@@ -1247,6 +1247,8 @@ pub enum MakeDataError {
     Actuator(ActuatorError),
     /// A tendon ([`Model::check_tendons`](crate::Model::check_tendons)).
     Tendon(TendonError),
+    /// A contact exclude ([`Model::check_excludes`](crate::Model::check_excludes)).
+    Exclude(ExcludeError),
     /// The model sets a flag for a part of MuJoCo sim-core does not port.
     Unsupported {
         /// The flag and what it would take.
@@ -1273,6 +1275,7 @@ impl std::fmt::Display for MakeDataError {
             Self::InitForward(e) => write!(f, "{INIT_FORWARD}: {e}"),
             Self::Actuator(e) => write!(f, "{e}"),
             Self::Tendon(e) => write!(f, "{e}"),
+            Self::Exclude(e) => write!(f, "{e}"),
             Self::Unsupported { feature } => write!(f, "unsupported: {feature}"),
         }
     }
@@ -1286,6 +1289,7 @@ impl std::error::Error for MakeDataError {
             Self::InitForward(e) => Some(e),
             Self::Actuator(e) => Some(e),
             Self::Tendon(e) => Some(e),
+            Self::Exclude(e) => Some(e),
             Self::PluginInit { .. }
             | Self::InvalidTimestep
             | Self::DelayedUserSensor { .. }
@@ -1316,6 +1320,12 @@ impl From<ActuatorError> for MakeDataError {
 impl From<TendonError> for MakeDataError {
     fn from(e: TendonError) -> Self {
         Self::Tendon(e)
+    }
+}
+
+impl From<ExcludeError> for MakeDataError {
+    fn from(e: ExcludeError) -> Self {
+        Self::Exclude(e)
     }
 }
 
@@ -1627,6 +1637,45 @@ impl std::fmt::Display for TendonError {
 }
 
 impl std::error::Error for TendonError {}
+
+/// A contact exclude [`Model::check_excludes`](crate::Model::check_excludes)
+/// refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExcludeError {
+    /// Exclude `index` names a body the model does not hold (MuJoCo 3.5.0's
+    /// `mj_validateReferences`, `engine_io.c:2095-2103`).
+    BodyOutOfRange {
+        /// The entry of `contact_excludes`.
+        index: usize,
+    },
+    /// Exclude `index` is not `(lower, higher)`, or comes before the exclude
+    /// before it, so collision's binary search could miss a pair.
+    NotAscending {
+        /// The entry of `contact_excludes`.
+        index: usize,
+    },
+}
+
+impl std::fmt::Display for ExcludeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::BodyOutOfRange { index } => {
+                write!(
+                    f,
+                    "contact exclude {index} names a body the model does not hold"
+                )
+            }
+            Self::NotAscending { index } => write!(
+                f,
+                "contact exclude {index} is not (lower body, higher body) at or after the \
+                 exclude before it, the order collision searches"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ExcludeError {}
 
 /// Bending model for dim=2 flex bodies.
 ///

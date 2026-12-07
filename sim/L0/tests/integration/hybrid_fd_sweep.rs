@@ -635,7 +635,7 @@ fn run(case: &Case) -> Outcome {
     };
     let hybrid = mjd_transition_hybrid(&model, &data, &config);
     let fd = mjd_transition_fd(&model, &data, &config);
-    let (lo, hi) = model.actuator_ctrlrange[0];
+    let (lo, hi) = model.actuator_ctrl_bounds(0);
     let mut analytic = data.efc_type.is_empty() && ctrl.is_finite() && (lo..=hi).contains(&ctrl);
     let (differs, worst) = match (hybrid, fd) {
         (Ok(h), Ok(f)) => {

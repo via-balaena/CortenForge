@@ -10,9 +10,10 @@ use std::collections::{HashMap, HashSet};
 
 use super::body_wrench::BodyWrench;
 use super::enums::{
-    ActuatorDynamics, ActuatorError, DISABLE_NATIVECCD, ENABLE_SLEEP, EqualityType, Integrator,
-    JacobianType, JointLayoutError, MakeDataError, MjJointType, MjObjectType, MjSensorType,
-    RangeError, ResetError, SleepPolicy, SleepState, SolverType, StepError, TendonError, WrapType,
+    ActuatorDynamics, ActuatorError, DISABLE_NATIVECCD, ENABLE_SLEEP, EqualityType, ExcludeError,
+    Integrator, JacobianType, JointLayoutError, MakeDataError, MjJointType, MjObjectType,
+    MjSensorType, RangeError, ResetError, SleepPolicy, SleepState, SolverType, StepError,
+    TendonError, WrapType,
 };
 use super::model::Model;
 
@@ -386,7 +387,9 @@ impl Model {
             actuator_dyntype: vec![],
             actuator_trnid: vec![],
             actuator_gear: vec![],
+            actuator_ctrllimited: vec![],
             actuator_ctrlrange: vec![],
+            actuator_forcelimited: vec![],
             actuator_forcerange: vec![],
             actuator_name: vec![],
             actuator_act_adr: vec![],
@@ -519,7 +522,7 @@ impl Model {
             // Contact pairs / excludes (empty = no explicit pairs or excludes)
             contact_pairs: vec![],
             contact_pair_set: HashSet::new(),
-            contact_excludes: HashSet::new(),
+            contact_excludes: Vec::new(),
 
             // User callbacks (DT-79) — default: no callbacks
             cb_passive: None,
@@ -611,9 +614,8 @@ impl Model {
     /// - a limited ball joint: `lower == 0` (`:2912`);
     /// - a joint's limited actuator force range: `lower < upper` (`:2941`);
     ///   a tendon's: `lower < upper`, holding 0 (`:6431-6435`);
-    /// - an actuator's ctrl and force range: `lower < upper` (`:6883-6888`).
-    ///   They have no `limited` flag here; an unlimited one is stored as
-    ///   `(-inf, inf)`, so these two may have infinite bounds.
+    /// - an actuator's control and force range when limited: `lower < upper`
+    ///   (`:6883-6888`); these two may have infinite bounds.
     ///
     /// The others must also be finite, which MuJoCo does not check. A NaN
     /// bound fails every rule.
@@ -678,13 +680,21 @@ impl Model {
             }
         }
         let clamps = [
-            ("actuator_ctrlrange", &self.actuator_ctrlrange),
-            ("actuator_forcerange", &self.actuator_forcerange),
+            (
+                "actuator_ctrlrange",
+                &self.actuator_ctrllimited,
+                &self.actuator_ctrlrange,
+            ),
+            (
+                "actuator_forcerange",
+                &self.actuator_forcelimited,
+                &self.actuator_forcerange,
+            ),
         ];
-        for (field, ranges) in clamps {
-            for (index, &(lo, hi)) in ranges.iter().enumerate() {
+        for (field, limited, ranges) in clamps {
+            for (index, (&limited, &(lo, hi))) in limited.iter().zip(ranges).enumerate() {
                 let increasing = lo < hi;
-                if !increasing {
+                if limited && !increasing {
                     return Err(RangeError { field, index });
                 }
             }
@@ -706,7 +716,7 @@ impl Model {
     }
 
     /// Create the `Data` for this model, with every array allocated: the joint
-    /// layout, range and actuator checks, then the arrays, each
+    /// layout, range, actuator, tendon and exclude checks, then the arrays, each
     /// plugin's `init`, and a [`Data::reset`], which clears what `init` wrote
     /// outside the plugin state, sets the sleep state and runs each plugin's
     /// `reset`, as MuJoCo
@@ -718,6 +728,7 @@ impl Model {
     /// [`MakeDataError::Range`] ([`Self::check_ranges`]),
     /// [`MakeDataError::Actuator`] ([`Self::check_actuators`]),
     /// [`MakeDataError::Tendon`] ([`Self::check_tendons`]),
+    /// [`MakeDataError::Exclude`] ([`Self::check_excludes`]),
     /// the history buffers' refusals ([`MakeDataError::InvalidTimestep`],
     /// [`MakeDataError::DelayedUserSensor`]), [`MakeDataError::PluginInit`]
     /// if a plugin's `init` returns an error, or the reset's refusal of the
@@ -734,6 +745,7 @@ impl Model {
         self.check_ranges()?;
         self.check_actuators()?;
         self.check_tendons()?;
+        self.check_excludes()?;
         if self.disableflags & DISABLE_NATIVECCD != 0 {
             return Err(MakeDataError::Unsupported {
                 feature: NATIVECCD_DISABLED,
@@ -834,6 +846,30 @@ impl Model {
             {
                 return Err(TendonError::ArmatureWrapsGeom { tendon });
             }
+        }
+        Ok(())
+    }
+
+    /// Check the contact excludes: each names two of the model's bodies, as
+    /// MuJoCo 3.5.0's `mj_validateReferences` requires (`engine_io.c:2095-2103`),
+    /// as `(lower, higher)` and at or after the exclude before it, the order
+    /// MuJoCo's compiler sorts them in (`user_model.cc:4969-4973`) and
+    /// collision searches. The order is this crate's own check: MuJoCo's
+    /// collision walks its list on the same assumption, unchecked
+    /// (`engine_collision_driver.c:333-343`).
+    ///
+    /// # Errors
+    /// The first [`ExcludeError`] found.
+    pub fn check_excludes(&self) -> Result<(), ExcludeError> {
+        let mut previous = (0, 0);
+        for (index, &(lower, higher)) in self.contact_excludes.iter().enumerate() {
+            if lower >= self.nbody || higher >= self.nbody {
+                return Err(ExcludeError::BodyOutOfRange { index });
+            }
+            if lower > higher || (lower, higher) < previous {
+                return Err(ExcludeError::NotAscending { index });
+            }
+            previous = (lower, higher);
         }
         Ok(())
     }
@@ -1860,8 +1896,8 @@ mod joint_layout_tests {
         add_ball_joint, add_body, add_freejoint, add_hinge_joint, add_slide_joint, finalize,
     };
     use crate::types::{
-        ActuatorDynamics, ActuatorError, Data, JointLayoutError, MakeDataError, Model, ModelError,
-        RangeError,
+        ActuatorDynamics, ActuatorError, Data, ExcludeError, JointLayoutError, MakeDataError,
+        Model, ModelError, RangeError,
     };
     use nalgebra::Vector3;
 
@@ -1941,6 +1977,48 @@ mod joint_layout_tests {
                 joint: 0
             }))
         );
+    }
+
+    /// A contact exclude naming a body the model does not hold, or out of
+    /// the ascending `(lower, higher)` order, is refused; a repeat is not.
+    #[test]
+    fn try_make_data_refuses_an_exclude_out_of_range_or_order() {
+        let mut m = Model::empty();
+        let a = body(&mut m, 0, "a");
+        let b = body(&mut m, 0, "b");
+        finalize(&mut m);
+        let cases = [
+            (vec![(0, a), (0, a), (a, b), (b, b)], None),
+            (
+                vec![(a, b), (0, a)],
+                Some(ExcludeError::NotAscending { index: 1 }),
+            ),
+            (
+                vec![(0, a), (b, a)],
+                Some(ExcludeError::NotAscending { index: 1 }),
+            ),
+            (
+                vec![(a, 3)],
+                Some(ExcludeError::BodyOutOfRange { index: 0 }),
+            ),
+            (
+                vec![(3, a)],
+                Some(ExcludeError::BodyOutOfRange { index: 0 }),
+            ),
+            (
+                vec![(0, a), (3, 3)],
+                Some(ExcludeError::BodyOutOfRange { index: 1 }),
+            ),
+        ];
+        for (excludes, want) in cases {
+            m.contact_excludes = excludes.clone();
+            assert_eq!(m.check_excludes().err(), want, "{excludes:?}");
+            assert_eq!(
+                m.try_make_data().err(),
+                want.map(MakeDataError::Exclude),
+                "{excludes:?}"
+            );
+        }
     }
 
     /// A model whose joint layout `try_make_data` refuses cannot be stepped,
@@ -2292,7 +2370,7 @@ mod joint_layout_tests {
         type Edit = fn(&mut Model);
         let inf = f64::INFINITY;
         let refused = |field| Err(RangeError { field, index: 0 });
-        let chain: [(&str, Edit, Result<(), RangeError>); 15] = [
+        let chain: [(&str, Edit, Result<(), RangeError>); 17] = [
             ("as built", |_| {}, Ok(())),
             (
                 "hinge backwards",
@@ -2330,14 +2408,30 @@ mod joint_layout_tests {
                 refused("actuator_ctrlrange"),
             ),
             (
-                "ctrl unlimited",
+                "ctrl limited infinite",
                 |m| m.actuator_ctrlrange[0] = (-f64::INFINITY, f64::INFINITY),
                 Ok(()),
             ),
             (
-                "force backwards",
-                |m| m.actuator_forcerange[0] = (2.0, -2.0),
+                "ctrl unlimited backwards",
+                |m| {
+                    m.actuator_ctrllimited[0] = false;
+                    m.actuator_ctrlrange[0] = (1.0, -1.0);
+                },
+                Ok(()),
+            ),
+            (
+                "force limited backwards",
+                |m| {
+                    m.actuator_forcelimited[0] = true;
+                    m.actuator_forcerange[0] = (2.0, -2.0);
+                },
                 refused("actuator_forcerange"),
+            ),
+            (
+                "force unlimited backwards",
+                |m| m.actuator_forcerange[0] = (2.0, -2.0),
+                Ok(()),
             ),
             (
                 "act limited backwards",

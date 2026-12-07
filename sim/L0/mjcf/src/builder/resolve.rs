@@ -11,6 +11,8 @@
 //! builder reads each element as this pass leaves it, and each actuator with
 //! the default returned for it; it applies no class.
 
+use std::collections::HashSet;
+
 use super::geom::{resolve_geom_fromto, resolve_site_fromto};
 use crate::actuator_spec::{ActuatorSpec, Refusal};
 use crate::defaults::{DefaultResolver, MAIN};
@@ -51,7 +53,8 @@ enum Pending<'a> {
 /// or `childclass` no `<default>` makes; an actuator's value its kind
 /// refuses; a `fromto` the body tree's pass refuses;
 /// [`MjcfError::InvalidModel`](crate::MjcfError::InvalidModel) for an
-/// equality order naming an equality the model does not hold.
+/// equality order naming an equality the model does not hold, naming one
+/// twice, or leaving one out.
 pub fn apply_defaults(
     mjcf: &mut MjcfModel,
     resolver: &DefaultResolver,
@@ -98,12 +101,19 @@ pub fn apply_defaults(
 
 /// Each equality given its class, numbered among them all in document order.
 ///
+/// The order names each equality of the lists once: the parser writes it so,
+/// and a model built in code, or read from an MJB file (which stores the
+/// order as saved), that names one twice (built twice) or leaves one out
+/// (dropped) is refused, this crate's own check (ledger L347). MuJoCo's
+/// spec keeps its equalities in one list, which no document can make
+/// otherwise.
+///
 /// # Errors
 ///
 /// [`MjcfError::UnknownClass`](crate::MjcfError::UnknownClass) for a class no
 /// `<default>` makes; [`MjcfError::InvalidModel`](crate::MjcfError::InvalidModel)
-/// where the order names an equality its lists do not hold (a model built in
-/// code).
+/// where the order names an equality its lists do not hold, names one twice,
+/// or leaves one out (a model built in code, or read from an MJB file).
 fn apply_to_equalities(equality: &mut MjcfEquality, resolver: &DefaultResolver) -> Result<()> {
     let MjcfEquality {
         connects,
@@ -114,6 +124,15 @@ fn apply_to_equalities(equality: &mut MjcfEquality, resolver: &DefaultResolver) 
         flexes,
         order,
     } = equality;
+    let held = [
+        (EqualityKind::Connect, connects.len()),
+        (EqualityKind::Weld, welds.len()),
+        (EqualityKind::Joint, joints.len()),
+        (EqualityKind::Distance, distances.len()),
+        (EqualityKind::Tendon, tendons.len()),
+        (EqualityKind::Flex, flexes.len()),
+    ];
+    let mut named = HashSet::new();
     for (i, &(kind, k)) in order.iter().enumerate() {
         // The equality's name, class, and the three values a class gives.
         let (name, class, active, solref, solimp) = match kind {
@@ -179,9 +198,24 @@ fn apply_to_equalities(equality: &mut MjcfEquality, resolver: &DefaultResolver) 
             ))
             .at(Location::nth(ElementKind::Equality, None, i))
         })?;
+        if !named.insert((kind, k)) {
+            return Err(MjcfError::invalid_model(format!(
+                "the equality order names {} #{k} twice",
+                equality_tag(kind)
+            ))
+            .at(Location::nth(ElementKind::Equality, name.as_deref(), i)));
+        }
         resolver
             .apply_equality_defaults(class.as_deref(), active, solref, solimp)
             .map_err(|e| e.at(Location::nth(ElementKind::Equality, name.as_deref(), i)))?;
+    }
+    for (kind, len) in held {
+        if let Some(k) = (0..len).find(|&k| !named.contains(&(kind, k))) {
+            return Err(MjcfError::invalid_model(format!(
+                "the equality order does not name {} #{k}",
+                equality_tag(kind)
+            )));
+        }
     }
     Ok(())
 }

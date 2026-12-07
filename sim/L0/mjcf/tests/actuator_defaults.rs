@@ -460,6 +460,7 @@ fn a_class_used_by_another_kind() {
     let m = load(
         r#"<mujoco><default><damper kv="4" ctrlrange="0 1"/></default><worldbody><body><joint name="h" type="hinge" range="-30 60"/><geom size="0.1"/></body></worldbody><actuator><motor joint="h"/></actuator></mujoco>"#,
     );
+    assert!(m.actuator_ctrllimited[0]);
     assert_eq!(m.actuator_ctrlrange[0], (0.0, 1.0));
     // A <motor>'s gain 1 is no muscle range a muscle asked for.
     let m = load(
@@ -489,6 +490,7 @@ fn a_class_used_by_another_kind() {
     let m = load(
         r#"<mujoco><default><position timeconst="0.2"/></default><worldbody><body><joint name="h" type="hinge" range="-30 60"/><geom size="0.1"/></body></worldbody><actuator><intvelocity joint="h" actrange="-1 1"/></actuator></mujoco>"#,
     );
+    assert!(m.actuator_actlimited[0]);
     assert_eq!(
         (m.actuator_dynprm[0][0], m.actuator_actrange[0]),
         (0.2, (-1.0, 1.0))
@@ -709,6 +711,7 @@ fn a_damper_and_an_adhesion_are_control_limited_without_autolimits() {
         r#"<mujoco><compiler autolimits="false"/><worldbody><body><joint name="h" type="hinge"/><geom size="0.1"/></body></worldbody><actuator><damper joint="h" kv="1" ctrlrange="0 1"/><adhesion body="world" gain="1" ctrlrange="0 1"/></actuator></mujoco>"#,
     )
     .unwrap();
+    assert_eq!(model.actuator_ctrllimited, vec![true, true]);
     assert_eq!(model.actuator_ctrlrange, vec![(0.0, 1.0), (0.0, 1.0)]);
 }
 
@@ -964,6 +967,7 @@ fn values_each_kind_takes_from_its_class() {
     ] {
         let m = load(xml);
         assert_eq!(m.actuator_gainprm[0][..3], [1.0, 0.0, -4.0], "{xml}");
+        assert!(m.actuator_ctrllimited[0], "{xml}");
         assert_eq!(m.actuator_ctrlrange[0], (0.0, 1.0), "{xml}");
     }
 }
@@ -982,7 +986,7 @@ fn a_cylinder_under_a_servo_class_inheritrange() {
         (m.actuator_gainprm[0][0], m.actuator_biasprm[0][1]),
         (0.0, -1.0)
     );
-    assert!(m.actuator_ctrlrange[0].0.is_infinite());
+    assert!(!m.actuator_ctrllimited[0]);
     let err = load_model(
         r#"<mujoco><default><default class="c"><position kp="1" inheritrange="1"/></default></default><worldbody><body><joint name="h" type="hinge" range="-30 60"/><geom size="0.1"/></body></worldbody><actuator><cylinder class="c" joint="h" area="1"/></actuator></mujoco>"#,
     )

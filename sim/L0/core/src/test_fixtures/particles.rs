@@ -223,6 +223,7 @@ mod tests {
         let m = ratchet();
         assert_eq!(m.nu, 1);
         assert_eq!(m.actuator_name[0].as_deref(), Some("ratchet_ctrl"));
+        assert!(m.actuator_ctrllimited[0]);
         assert_eq!(m.actuator_ctrlrange[0], (0.0, 1.0));
         // gainprm[0] == 0 → actuator produces no joint force
         assert_eq!(m.actuator_gainprm[0][0], 0.0);
@@ -234,6 +235,7 @@ mod tests {
         let m = stochastic_resonance();
         assert_eq!(m.nu, 1);
         assert_eq!(m.actuator_name[0].as_deref(), Some("temp_ctrl"));
+        assert!(m.actuator_ctrllimited[0]);
         assert_eq!(m.actuator_ctrlrange[0], (0.0, 10.0));
         step_once(&m);
     }

@@ -1,0 +1,1 @@
+<mujoco><size nuser_sensor="2" nuser_actuator="1"/><worldbody><body><joint name="j"/><geom size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>

@@ -131,7 +131,9 @@ impl ModelBuilder {
             actuator_dyntype: vec![],
             actuator_trnid: vec![],
             actuator_gear: vec![],
+            actuator_ctrllimited: vec![],
             actuator_ctrlrange: vec![],
+            actuator_forcelimited: vec![],
             actuator_forcerange: vec![],
             actuator_name: vec![],
             actuator_act_adr: vec![],
@@ -284,7 +286,7 @@ impl ModelBuilder {
             // Contact pairs / excludes (populated by process_contact)
             contact_pairs: vec![],
             contact_pair_set: HashSet::new(),
-            contact_excludes: HashSet::new(),
+            contact_excludes: Vec::new(),
 
             nflex: 0,
             nflexvert: 0,
@@ -349,7 +351,7 @@ impl ModelBuilder {
             // Per-element user data accumulation (§55)
             body_user_raw: vec![vec![]], // World body (body 0) — always empty user data
             geom_user_raw: vec![],
-            nuser_geom_before_discard: None,
+            user_widths: [0; 7],
             jnt_user_raw: vec![],
             site_user_raw: vec![],
             tendon_user_raw: vec![],

@@ -411,17 +411,20 @@ fn check(cases: &[(&str, &str, Expect)]) {
             }
             Expect::Actuators { ctrl, force, act } => {
                 let model = loaded.unwrap_or_else(|e| panic!("{name}: {e}"));
+                // The bounds each clamp reads: a limited range, else none.
                 let unbounded = (f64::NEG_INFINITY, f64::INFINITY);
                 let clamp = |r: &[Option<(f64, f64)>]| -> Vec<(f64, f64)> {
                     r.iter().map(|r| r.unwrap_or(unbounded)).collect()
                 };
+                let ctrl_bounds: Vec<_> = (0..model.nu)
+                    .map(|i| model.actuator_ctrl_bounds(i))
+                    .collect();
+                let force_bounds: Vec<_> = (0..model.nu)
+                    .map(|i| model.actuator_force_bounds(i))
+                    .collect();
+                assert_eq!(bits(&ctrl_bounds), bits(&clamp(ctrl)), "{name}: ctrlrange");
                 assert_eq!(
-                    bits(&model.actuator_ctrlrange),
-                    bits(&clamp(ctrl)),
-                    "{name}: ctrlrange"
-                );
-                assert_eq!(
-                    bits(&model.actuator_forcerange),
+                    bits(&force_bounds),
                     bits(&clamp(force)),
                     "{name}: forcerange"
                 );

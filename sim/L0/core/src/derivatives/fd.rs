@@ -173,7 +173,7 @@ pub fn mjd_transition_fd(
     // actuator_ctrlrange. Uses forward-only, backward-only, or centered
     // differencing based on which nudges are feasible.
     for j in 0..nu {
-        let range = model.actuator_ctrlrange[j];
+        let range = model.actuator_ctrl_bounds(j);
         let nudge_fwd = in_ctrl_range(data.ctrl[j], data.ctrl[j] + eps, range);
         let nudge_back = (config.centered || !nudge_fwd)
             && in_ctrl_range(data.ctrl[j] - eps, data.ctrl[j], range);

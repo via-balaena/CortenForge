@@ -177,7 +177,7 @@ pub fn pendulum_with_tip_site() -> Model {
 }
 
 /// Bench-timestep pendulum: timestep=0.002, motor with
-/// ctrllimited="-1 1", and both `jointpos` and `jointvel` sensors.
+/// ctrlrange="-1 1", and both `jointpos` and `jointvel` sensors.
 /// Matches `pendulum_model` in
 /// `sim-ml-chassis/benches/bridge_benchmarks.rs:62`.
 ///
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn an_unlimited_motor_reads_a_bad_control_as_zero() {
         let m = pendulum_with_angle_sensor();
-        assert_eq!(m.actuator_ctrlrange[0], (f64::NEG_INFINITY, f64::INFINITY));
+        assert!(!m.actuator_ctrllimited[0]);
         for (ctrl, force, count) in [(f64::INFINITY, 0.0, 1), (1e11, 0.0, 1), (1e10, 1e10, 0)] {
             let mut d = m.make_data();
             d.ctrl[0] = ctrl;
@@ -269,6 +269,7 @@ mod tests {
     fn pendulum_clamped_shape() {
         let m = pendulum_clamped();
         assert_eq!(m.nu, 1);
+        assert!(m.actuator_ctrllimited[0]);
         assert_eq!(m.actuator_ctrlrange[0], (-1.0, 1.0));
         step_once(&m);
     }
@@ -297,6 +298,7 @@ mod tests {
     fn pendulum_bench_shape() {
         let m = pendulum_bench();
         assert_eq!(m.timestep, 0.002);
+        assert!(m.actuator_ctrllimited[0]);
         assert_eq!(m.actuator_ctrlrange[0], (-1.0, 1.0));
         assert_eq!(m.nsensor, 2);
         assert_eq!(m.nsensordata, 2);

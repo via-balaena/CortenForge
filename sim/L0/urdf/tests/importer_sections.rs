@@ -19,12 +19,9 @@
 //! `strippath`, `fitaabb`; no case loads a mesh, ledger L458), `usethread`
 //! and `saveinertial` (no `Model` field holds them), the sizes no `Model`
 //! holds (`memory`, `nuserdata`, `nconmax`, `njmax`, `nstack`, `nuser_cam`),
-//! `nuser_site`, `nuser_tendon`, `nuser_actuator` and `nuser_sensor` (a
-//! URDF makes no object of those kinds, and with none MuJoCo keeps the
-//! written count where sim-mjcf has 0: ledger L461), `nkey` (read since
-//! Rigid-loading RL-12a2; no case writes it), `<lengthrange>`'s options (a
-//! URDF makes no actuator), and the `nativeccd` flag (sim-mjcf refuses a
-//! model that disables it at load, D-NATIVECCD).
+//! `nkey` (read since Rigid-loading RL-12a2; no case writes it),
+//! `<lengthrange>`'s options (a URDF makes no actuator), and the `nativeccd`
+//! flag (sim-mjcf refuses a model that disables it at load, D-NATIVECCD).
 
 // The values are MuJoCo's, printed to the last digit.
 #![allow(clippy::unwrap_used, clippy::unreadable_literal)]
@@ -3135,6 +3132,44 @@ const CASES: &[(&str, Expect)] = &[
             counts: [0, 0, 2, 2, 100, 50, 0, 35, 10, 40],
             flags: [0, 0, 0],
             nuser: [2, 1, 3, 0, 0, 0, 0],
+        }),
+    ),
+    // nuser of the kinds a URDF makes none of: kept as written (ledger L461)
+    (
+        r#"<robot name="r"><mujoco><size nuser_site="1" nuser_tendon="2" nuser_actuator="3" nuser_sensor="4"/></mujoco><link name="base"><inertial><mass value="2"/><inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><link name="arm"><inertial><origin xyz="0.1 0 0"/><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><origin xyz="0 0 0.1"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision></link><joint name="j" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.5" rpy="0.3 0 0"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="2" velocity="1"/></joint></robot>"#,
+        Expect::Loads(&Model {
+            name: "r",
+            body_parent: &[0, 0],
+            body_quat: &[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.9887710779360422, 0.14943813247359922, 0.0, 0.0],
+            ],
+            body_mass: &[0.0, 1.0],
+            body_inertia: &[[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]],
+            body_ipos: &[[0.0, 0.0, 0.0], [0.1, 0.0, 0.0]],
+            body_iquat: &[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+            geom_name: &["", ""],
+            geom_type: &["Box", "Box"],
+            geom_body: &[0, 1],
+            geom_pos: &[[0.0, 0.0, 0.0], [0.0, 0.0, 0.1]],
+            geom_quat: &[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+            geom_size: &[[0.05, 0.1, 0.15], [0.05, 0.1, 0.15]],
+            geom_contype: &[1, 1],
+            geom_conaffinity: &[1, 1],
+            geom_group: &[0, 0],
+            geom_rgba: &[[0.5, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]],
+            jnt_limited: &[true],
+            jnt_range: &[[-1.0, 1.0]],
+            key_qpos: &[],
+            qpos5: &[0.0005111918664365472],
+            reals: [0.002, 1.0, 1e-08, 0.01, 1e-06, 1e-06, 0.0001, 0.0, 0.0, 0.0],
+            vectors: [0.0, 0.0, -9.81, 0.0, 0.0, 0.0, 0.0, -0.5, 0.0],
+            contact_override: [
+                0.02, 1.0, 0.9, 0.95, 0.001, 0.5, 2.0, 1.0, 1.0, 0.005, 0.0001, 0.0001,
+            ],
+            counts: [0, 0, 2, 2, 100, 50, 0, 35, 10, 40],
+            flags: [0, 0, 0],
+            nuser: [0, 0, 0, 1, 2, 3, 4],
         }),
     ),
     // nuserdata

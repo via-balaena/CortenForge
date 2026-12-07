@@ -165,12 +165,16 @@ pub fn model_json(m: &Model) -> Value {
         "geom_solref": rows(&m.geom_solref), "geom_solimp": rows(&m.geom_solimp),
         "geom_rbound": nums(m.geom_rbound.iter().copied()), "geom_aabb": rows(&m.geom_aabb),
     });
+    // The golden's control and force ranges are the bounds the forward pass
+    // clamps to, `(-inf, inf)` where not limited (`gen_census_golden.py`).
+    let ctrl_bounds: Vec<_> = (0..m.nu).map(|i| m.actuator_ctrl_bounds(i)).collect();
+    let force_bounds: Vec<_> = (0..m.nu).map(|i| m.actuator_force_bounds(i)).collect();
     let actuators = json!({
         "actuator_trntype": names(&m.actuator_trntype), "actuator_dyntype": names(&m.actuator_dyntype),
         "actuator_gaintype": names(&m.actuator_gaintype), "actuator_biastype": names(&m.actuator_biastype),
         "actuator_trnid": ids(m.actuator_trnid.iter().map(|t| t[0])),
-        "actuator_gear": rows(&m.actuator_gear), "actuator_ctrlrange": pairs(&m.actuator_ctrlrange),
-        "actuator_forcerange": pairs(&m.actuator_forcerange),
+        "actuator_gear": rows(&m.actuator_gear), "actuator_ctrlrange": pairs(&ctrl_bounds),
+        "actuator_forcerange": pairs(&force_bounds),
         "actuator_actlimited": flags(&m.actuator_actlimited), "actuator_actrange": pairs(&m.actuator_actrange),
         "actuator_actearly": flags(&m.actuator_actearly), "actuator_dynprm": rows(&m.actuator_dynprm),
         "actuator_gainprm": rows(&m.actuator_gainprm), "actuator_biasprm": rows(&m.actuator_biasprm),
@@ -306,7 +310,8 @@ fn initial_state(m: &Model, excitation: Excitation) -> Data {
     for i in 0..m.nv {
         d.qvel[i] = excitation.qvel(i);
     }
-    for (ctrl, &(lo, hi)) in d.ctrl.iter_mut().zip(&m.actuator_ctrlrange) {
+    for (i, ctrl) in d.ctrl.iter_mut().enumerate() {
+        let (lo, hi) = m.actuator_ctrl_bounds(i);
         *ctrl = if lo.is_finite() && hi.is_finite() {
             lo + 0.625 * (hi - lo)
         } else {

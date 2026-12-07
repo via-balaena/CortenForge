@@ -842,6 +842,7 @@ mod tests {
     #[test]
     fn vec_env_build_returns_the_make_data_refusal() {
         let mut model = sim_core::test_fixtures::pendulum_with_angle_sensor();
+        model.actuator_ctrllimited[0] = true;
         model.actuator_ctrlrange[0] = (1.0, -1.0);
         let model = Arc::new(model);
         let (obs, act) = make_spaces(&model);
