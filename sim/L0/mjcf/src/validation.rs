@@ -702,9 +702,8 @@ pub fn check_user_sizes(model: &MjcfModel) -> Result<()> {
 /// and the assets and before any body (`user_model.cc:4903`): its condim,
 /// one of 1, 3, 4 or 6 (`mjCPair::Compile`, `user_objects.cc:5666-5669`),
 /// then its two geoms, which the model names (`:5618-5638`). A geom named
-/// "", which MuJoCo binds to an unnamed geom (registry `D-PAIR-NO-GEOM`), is
-/// refused here only where the model has none, as MuJoCo refuses it; else
-/// after the keyframes (`builder::contact::check_pair_geom_names`).
+/// "", written or not, MuJoCo binds to the last unnamed geom
+/// (`builder::find_object`), and refuses where the model has none.
 fn check_pairs(model: &MjcfModel) -> Result<()> {
     let geoms: HashSet<&str> = bodies_in_order(&model.worldbody)
         .into_iter()

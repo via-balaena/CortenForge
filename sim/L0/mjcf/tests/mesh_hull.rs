@@ -172,7 +172,7 @@ fn polygons_part(ours: &MeshPolygons, theirs: &[([f64; 3], Vec<usize>)]) -> Opti
 #[test]
 fn each_meshs_hull_is_mujocos() {
     let cases = golden();
-    assert_eq!(cases.len(), 46, "golden cases");
+    assert_eq!(cases.len(), 49, "golden cases");
     let mut failures = Vec::new();
     for case in &cases {
         let loaded = load_model(&case.xml);

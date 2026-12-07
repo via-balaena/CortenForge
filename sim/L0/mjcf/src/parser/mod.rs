@@ -400,16 +400,11 @@ fn read_before_actuators(section: &[u8]) -> bool {
 /// met: not this crate's own refusals (a non-finite value,
 /// `D-NONFINITE`; what it does not take, `D-*`), nor a fault MuJoCo makes
 /// only as it compiles (an element's spring length that does not increase,
-/// read with no check at `xml_native_reader.cc:2269`) or not at all (a
-/// pair's missing geom, which its compile binds to an unnamed geom,
-/// `D-PAIR-NO-GEOM`).
+/// read with no check at `xml_native_reader.cc:2269`).
 fn reader_makes(fault: &MjcfError) -> bool {
     match fault {
         MjcfError::NonFinite { .. } | MjcfError::Unsupported { .. } => false,
         MjcfError::InvalidValue { attribute, .. } => attribute != "springlength",
-        MjcfError::MissingAttribute {
-            element, attribute, ..
-        } => !(element == "pair" && matches!(attribute.as_str(), "geom1" | "geom2")),
         _ => true,
     }
 }

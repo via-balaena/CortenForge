@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use sim_core::{EqualityType, MjObjectType, WrapType};
 
 use super::{ModelBuilder, find_object};
-use crate::types::{MjcfGeom, MjcfModel, MjcfSensorType, SpatialPathElement};
+use crate::types::{MjcfBody, MjcfGeom, MjcfModel, MjcfSensorType, SpatialPathElement};
 
 /// The names of the geoms MuJoCo marks not visual, so that `discardvisual`
 /// keeps them: those a contact pair, a spatial tendon's geom wrap, a sensor's
@@ -96,13 +96,22 @@ impl Referenced {
             meshes: HashSet::new(),
             named_meshes: HashSet::new(),
         };
+        // A reference written "" names the last unnamed geom
+        // ([`find_object`]), whose mesh is kept with it.
+        let empty = referenced
+            .geoms
+            .contains("")
+            .then(|| last_unnamed_geom(&mjcf.worldbody))
+            .flatten();
         let (mut meshes, mut named) = (HashSet::new(), HashSet::new());
         let mut bodies = vec![&mjcf.worldbody];
         while let Some(body) = bodies.pop() {
             for geom in &body.geoms {
                 if let Some(mesh) = geom.mesh.as_deref().filter(|m| !m.is_empty()) {
                     named.insert(mesh.to_string());
-                    if !referenced.geom_is_visual(geom) {
+                    if !referenced.geom_is_visual(geom)
+                        || empty.is_some_and(|e| std::ptr::eq(e, geom))
+                    {
                         meshes.insert(mesh.to_string());
                     }
                 }
@@ -167,6 +176,21 @@ fn retain<T>(v: &mut Vec<T>, keep: &[bool]) {
     v.retain(|_| *kept.next().unwrap_or(&true));
 }
 
+/// The last unnamed geom of the tree from `body`, in the model's order: each
+/// body's geoms, then its children's, from the world down, as MuJoCo's
+/// geom list holds them.
+pub(super) fn last_unnamed_geom(body: &MjcfBody) -> Option<&MjcfGeom> {
+    body.children
+        .iter()
+        .rev()
+        .find_map(last_unnamed_geom)
+        .or_else(|| {
+            body.geoms
+                .iter()
+                .rev()
+                .find(|g| g.name.as_deref().is_none_or(str::is_empty))
+        })
+}
 impl ModelBuilder {
     /// Delete the visual geoms and the meshes no kept geom names, as
     /// MuJoCo's `IndexAssets` does under `discardvisual`, once every element

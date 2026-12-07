@@ -6,8 +6,8 @@
 //! inside a frame or on a body `fusestatic` fuses. Each geom and pair
 //! condim document was run on MuJoCo 3.5.0 as written (2026-11-04): every
 //! refused one is refused there for the same element, every loaded one loads
-//! there with the same condims. A pair naming no geom, which MuJoCo binds to
-//! an unnamed geom, is refused here (registry `D-PAIR-NO-GEOM`).
+//! there with the same condims. A pair naming a geom "", written or not,
+//! binds the last unnamed geom, as MuJoCo binds it.
 //!
 //! A flex's condim, which MuJoCo does not check, is refused outside 1 to 6
 //! (ledger L234, registry `D-FLEX-CONDIM-RANGE`); MuJoCo loads each of its
@@ -165,35 +165,33 @@ fn a_pair_s_valid_condims_load_as_written() {
     assert_eq!(condims, [1, 4, 6]);
 }
 
-/// A pair whose `geom1` is empty or not written is refused (registry
-/// `D-PAIR-NO-GEOM`), where MuJoCo 3.5.0 binds it to an unnamed geom of
-/// the model (measured on these documents: the body's unnamed sphere, or
-/// the geom written `name=""`); an empty one after the keyframes, so that
-/// MuJoCo's own fault beside it is named.
+/// A pair whose `geom1` or `geom2` is "" or not written binds the last
+/// unnamed geom, as MuJoCo 3.5.0 binds it (measured on these documents:
+/// geoms `floor` 0, `g` 1 and an unnamed one 2, the pair's geoms (2, 1),
+/// (0, 2) and (2, 1); `tests/empty_names.rs`), and a fault beside it is named
+/// as MuJoCo names it.
 #[test]
-fn a_pair_naming_no_geom_is_refused() {
-    let empty = load_model(
-        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
-    )
-    .expect_err("an empty geom name");
-    assert_eq!(empty.to_string(), "unknown geom '' (pair #0)");
-    let empty_geom2 = load_model(
-        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body></worldbody><contact><pair geom1="floor" geom2=""/></contact></mujoco>"#,
-    )
-    .expect_err("an empty geom2");
-    assert_eq!(empty_geom2.to_string(), "unknown geom '' (pair #0)");
-    let unwritten = load_model(
-        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>"#,
-    )
-    .expect_err("no geom1");
-    assert!(
-        unwritten
-            .to_string()
-            .starts_with("required attribute missing: 'geom1' on <pair>"),
-        "{unwritten}"
-    );
+fn a_pair_naming_no_geom_binds_the_last_unnamed_geom() {
+    for (doc, geoms) in [
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
+            (2, 1),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body></worldbody><contact><pair geom1="floor" geom2=""/></contact></mujoco>"#,
+            (0, 2),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>"#,
+            (2, 1),
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        let pair = &model.contact_pairs[0];
+        assert_eq!((pair.geom1, pair.geom2), geoms, "{doc}");
+    }
     // A later body's size 0, which MuJoCo 3.5.0 names here (measured),
-    // having bound the pair, is named first.
+    // having bound the pair, is named.
     let before_a_size = load_model(
         r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body><body name="c"><freejoint/><geom name="z" size="0"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
     )

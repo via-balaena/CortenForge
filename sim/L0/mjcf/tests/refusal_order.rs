@@ -55,11 +55,11 @@
 //! `<option>` and then `<size>` before the other sections; `NUSER_COSTS`
 //! pins a fault the parser meets before a later `<size>`. A model built in
 //! code has its `nuser_` sizes checked before its names. A
-//! flex's condim outside 1 to 6, which MuJoCo loads, and a pair naming a
-//! geom "" where the model has an unnamed geom, which MuJoCo binds to it,
-//! are refused after the keyframes (`D-FLEX-CONDIM-RANGE`,
-//! `D-PAIR-NO-GEOM`); where it has none, MuJoCo refuses that pair where it
-//! compiles pairs, and so does this crate.
+//! flex's condim outside 1 to 6, which MuJoCo loads, is refused after the
+//! keyframes (`D-FLEX-CONDIM-RANGE`). A pair naming a geom "", written or
+//! not, binds the last unnamed geom, as MuJoCo binds it; where the model has
+//! none, MuJoCo refuses that pair where it compiles pairs, and so does this
+//! crate (RL-12c4 moved the pair with no `geom1` to `TWO_FAULTS`).
 //! RL-7d's checks of a sensor (ledger L197, L199, L391) run with RL-6b's
 //! limit check, sensor by sensor, each sensor's in MuJoCo's order: a
 //! negative noise, a negative cutoff, the limit, a height field in a geom
@@ -3140,6 +3140,12 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "size parameter is not positive in hfield",
         "size parameter is not positive in hfield (hfield 'h')",
     ),
+    (
+        "a pair with no geom1, bound as MuJoCo binds it, then a size",
+        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body><body name="c" pos="1 0 1"><freejoint/><geom name="z" size="0"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>"#,
+        "size 0 must be positive in geom",
+        "invalid size on <geom>: size 0 must be positive (geom 'z' in body 'c')",
+    ),
 ];
 
 #[test]
@@ -3376,11 +3382,10 @@ fn a_nuser_below_minus_1_set_in_code_is_refused_first() {
 /// crate names the other: a geom's condim is checked with the checks RL-6a
 /// added, after every check this crate makes before building the model, a
 /// pair's after the assets; a sphere's `fromto` is refused when the classes
-/// are applied, a body's orientation when the tree is built, and a pair
-/// with no `geom1` while parsing (registry `D-PAIR-NO-GEOM`); MuJoCo 3.5.0
-/// checks each condim and pair before these (ledger L353). `(what, document,
-/// MuJoCo's reason, this crate's error)`, measured 2026-11-04 (the last three:
-/// review round 1's).
+/// are applied and a body's orientation when the tree is built; MuJoCo
+/// 3.5.0 checks each condim and pair before these (ledger L353). `(what,
+/// document, MuJoCo's reason, this crate's error)`, measured 2026-11-04 (the
+/// last two: review round 1's).
 const CONDIM_COSTS: &[(&str, &str, &str, &str)] = &[
     (
         "condim then its size",
@@ -3483,12 +3488,6 @@ const CONDIM_COSTS: &[(&str, &str, &str, &str)] = &[
         r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="a" pos="0 0 1"><freejoint/><geom name="ga" size=".1" condim="2"/></body><body name="s" pos="2 0 0" zaxis="0 0 0"><geom name="gs" size=".1"/></body></worldbody></mujoco>"#,
         "invalid condim in geom",
         "invalid zaxis on <body>: zaxis too small (body 's')",
-    ),
-    (
-        "a pair with no geom1, bound by MuJoCo, then a size",
-        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b"><freejoint/><geom name="g" size=".1"/><geom size=".2"/></body><body name="c" pos="1 0 1"><freejoint/><geom name="z" size="0"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>"#,
-        "size 0 must be positive in geom",
-        "required attribute missing: 'geom1' on <pair> (line 1: contact > pair)",
     ),
 ];
 

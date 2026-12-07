@@ -208,6 +208,12 @@ pub fn meshes_needing_a_hull(mjcf: &MjcfModel) -> HashSet<String> {
         .iter()
         .flat_map(|pair| [pair.geom1.as_str(), pair.geom2.as_str()])
         .collect();
+    // MuJoCo marks the geom a pair binds (`pair->geom1->id`): "" the last
+    // unnamed geom ([`super::find_object`]).
+    let empty = paired
+        .contains("")
+        .then(|| super::discard::last_unnamed_geom(&mjcf.worldbody))
+        .flatten();
     let mut needed: HashSet<String> = mjcf
         .meshes
         .iter()
@@ -223,7 +229,8 @@ pub fn meshes_needing_a_hull(mjcf: &MjcfModel) -> HashSet<String> {
                 || geom
                     .name
                     .as_deref()
-                    .is_some_and(|name| paired.contains(name));
+                    .is_some_and(|name| !name.is_empty() && paired.contains(name))
+                || empty.is_some_and(|e| std::ptr::eq(e, geom));
             if shaped
                 && collides
                 && let Some(mesh) = &geom.mesh

@@ -743,9 +743,7 @@ fn model_from_mjcf_unwrapped(
     // condim outside 1 to 6 (`D-FLEX-CONDIM-RANGE`, which MuJoCo loads), a
     // flex's stretching or a dim-3 flex's Young's modulus (`D-FLEX-MEMBRANE`,
     // `D-FLEX-TET-ELASTICITY`, which MuJoCo computes), an edge of three
-    // triangles in a flex that bends (`D-FLEX-BEND-NONMANIFOLD`), a
-    // pair naming a geom "" where the model has an unnamed geom
-    // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it), a frame sensor of a
+    // triangles in a flex that bends (`D-FLEX-BEND-NONMANIFOLD`), a frame sensor of a
     // camera or in a camera's frame (`D-FRAME-SENSOR-CAMERA`, which MuJoCo
     // makes), a rangefinder on a camera (`D-RANGEFINDER-CAMERA`, which
     // MuJoCo makes); every check above has taken MuJoCo's value.
@@ -786,7 +784,6 @@ fn model_from_mjcf_unwrapped(
     }
     flex::check_flex_condims(&mjcf.flex)?;
     flex::check_flex_elasticity(&mjcf.flex)?;
-    contact::check_pair_geom_names(&mjcf.contact)?;
 
     // Each actuator's length range, as MuJoCo's compiler computes it after
     // `mj_setConst` (`user_model.cc:5132`), with every tendon's length at

@@ -243,3 +243,136 @@ fn a_geom_written_with_an_empty_name_is_unnamed() {
     let t = model.ntendon - 1;
     assert_eq!(model.wrap_objid[model.tendon_adr[t] + 1], 2);
 }
+
+/// A pair's geom written "" or not written is the last unnamed geom, as
+/// MuJoCo 3.5.0 binds it (geoms `floor` 0, `g` 1, two unnamed 2 and 3, `h`
+/// 4; measured: the pair's geoms, the lower body's first), the two the same
+/// geom where both are "".
+#[test]
+fn a_pairs_empty_or_unwritten_geom_is_the_last_unnamed_geom() {
+    for (doc, geoms) in [
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
+            (1, 3),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom1="floor" geom2=""/></contact></mujoco>"#,
+            (0, 3),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>"#,
+            (1, 3),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom1="floor"/></contact></mujoco>"#,
+            (0, 3),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair/></contact></mujoco>"#,
+            (3, 3),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom1="" geom2=""/></contact></mujoco>"#,
+            (3, 3),
+        ),
+        (
+            r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom name="" size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
+            (1, 3),
+        ),
+        (
+            r#"<mujoco><default><default class="k"><pair condim="1"/></default></default><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair class="k" geom2="g"/></contact></mujoco>"#,
+            (1, 3),
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        let pair = &model.contact_pairs[0];
+        assert_eq!((pair.geom1, pair.geom2), geoms, "{doc}");
+    }
+}
+
+/// Where every geom is named, a pair's geom "", written or not, names none:
+/// refused where MuJoCo 3.5.0 refuses it, in its words "geom '' not found in
+/// collision 0" (ledger L516).
+#[test]
+fn a_pairs_empty_geom_with_every_geom_named_is_refused() {
+    for doc in [
+        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/></body><body name="c" pos="1 0 1"><freejoint/><geom name="h" size=".1"/></body></worldbody><contact><pair geom2="g"/></contact></mujoco>"#,
+        r#"<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/></body><body name="c" pos="1 0 1"><freejoint/><geom name="h" size=".1"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>"#,
+    ] {
+        let Err(err) = load_model(doc) else {
+            panic!("{doc}: loaded");
+        };
+        assert_eq!(err.to_string(), "unknown geom '' (pair #0)", "{doc}");
+    }
+}
+
+/// Under `discardvisual`, the visual mesh geom a pair's "" names is kept,
+/// with its mesh, as MuJoCo 3.5.0 keeps it (measured: three geoms, one
+/// mesh, the geom's).
+#[test]
+fn under_discardvisual_a_pairs_empty_geom_keeps_the_geom_and_its_mesh() {
+    for doc in [
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom2="floor"/></contact></mujoco>"#,
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!((model.ngeom, model.nmesh), (3, 1), "{doc}");
+        assert_eq!(model.geom_mesh[2], Some(0), "{doc}");
+        let pair = &model.contact_pairs[0];
+        assert_eq!((pair.geom1, pair.geom2), (0, 2), "{doc}");
+    }
+}
+
+/// Under `fusestatic`, a wrap's geom "" is found in the geom map MuJoCo
+/// 3.5.0 tries each fusion against, which files "" as its compiler's does, so
+/// a named static body is fused (measured: bodies `world`, `m`). The wrap
+/// holds the unnamed geom, 1 once `gn` moves to the world; MuJoCo's holds its
+/// index from before the fusion, 0 (registry `D-FUSESTATIC-PAIR-GEOM`).
+#[test]
+fn under_fusestatic_a_wraps_empty_geom_keeps_no_body() {
+    let model = load_model(
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="m" pos="0 0 1"><freejoint/><geom type="sphere" size=".05"/><site name="sa" pos="0 0 .1"/><site name="sb" pos="0 .1 0"/></body><body name="n" pos="1 0 1"><geom name="gn" type="sphere" size=".1"/></body></worldbody><tendon><spatial><site site="sa"/><geom geom=""/><site site="sb"/></spatial></tendon></mujoco>"#,
+    )
+    .unwrap();
+    assert_eq!(model.nbody, 2);
+    assert_eq!(model.wrap_objid[1], 1);
+}
+
+/// Under `fusestatic`, a pair's geom "" is the last unnamed geom left once
+/// the static bodies are fused: 1 here, the fused body's sphere. MuJoCo 3.5.0
+/// binds the last unnamed geom's index from before the fusion, which the
+/// fusion renumbered, so its pair holds `gj`, now at 2 (measured; registry
+/// `D-FUSESTATIC-PAIR-GEOM`).
+#[test]
+fn under_fusestatic_a_pairs_empty_geom_is_the_last_unnamed_geom_left() {
+    let model = load_model(
+        r#"<mujoco><compiler fusestatic="true"/><worldbody><body name="a" pos="0 0 1"><joint name="ja" type="hinge" axis="0 1 0"/><geom name="ga" type="capsule" size=".05" fromto="0 0 0 .3 0 0"/><site name="sa" pos="0 0 .1"/><body pos="0 .5 1"><joint type="hinge" axis="0 1 0"/><geom name="gj" type="sphere" size=".04"/><site name="sj" pos="0 0 .05"/></body><body pos=".2 0 0"><geom  type="sphere" size=".03"/><site  pos="0 0 .04"/></body></body><body name="b" pos="0 -.5 1"><joint name="jb" type="hinge" axis="0 1 0"/><geom name="gb" type="sphere" size=".05"/><site name="sb" pos="0 0 .1"/></body></worldbody><contact><pair geom1="" geom2="gb"/></contact></mujoco>"#,
+    )
+    .unwrap();
+    let pair = &model.contact_pairs[0];
+    assert_eq!((pair.geom1, pair.geom2), (1, 3));
+}
+
+/// Under `discardvisual`, a pair's "" keeps the last unnamed geom and its
+/// mesh alone, from the tree in the model's order: a later body's
+/// (`m2`), or the later of one body's two where no later body has one
+/// (`m3`); MuJoCo 3.5.0 keeps those (measured: four geoms, one mesh).
+#[test]
+fn under_discardvisual_a_pairs_empty_geom_is_the_last_unnamed_one() {
+    for (doc, geom) in [
+        (
+            r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m1" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/><mesh name="m2" vertex="0 0 0 .2 0 0 0 .2 0 0 0 .2"/><mesh name="m3" vertex="0 0 0 .3 0 0 0 .3 0 0 0 .3"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m1" contype="0" conaffinity="0" group="1"/></body><body name="c" pos="1 0 1"><freejoint/><geom name="h" size=".1"/><geom type="mesh" mesh="m2" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
+            3,
+        ),
+        (
+            r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m1" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/><mesh name="m2" vertex="0 0 0 .2 0 0 0 .2 0 0 0 .2"/><mesh name="m3" vertex="0 0 0 .3 0 0 0 .3 0 0 0 .3"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m1" contype="0" conaffinity="0" group="1"/><geom type="mesh" mesh="m3" contype="0" conaffinity="0" group="1"/><body name="d" pos="0 0 .5"><joint type="hinge"/><geom name="k" size=".05"/></body></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
+            2,
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!((model.ngeom, model.nmesh), (4, 1), "{doc}");
+        assert_eq!(model.geom_mesh[geom], Some(0), "{doc}");
+        let pair = &model.contact_pairs[0];
+        assert_eq!((pair.geom1, pair.geom2), (0, geom), "{doc}");
+    }
+}
