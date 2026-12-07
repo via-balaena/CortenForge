@@ -102,8 +102,9 @@ pub fn apply_defaults(
 /// Each equality given its class, numbered among them all in document order.
 ///
 /// The order names each equality of the lists once: the parser writes it so,
-/// and a model built in code that names one twice (built twice) or leaves one
-/// out (dropped) is refused, this crate's own check (ledger L347). MuJoCo's
+/// and a model built in code, or read from an MJB file (which stores the
+/// order as saved), that names one twice (built twice) or leaves one out
+/// (dropped) is refused, this crate's own check (ledger L347). MuJoCo's
 /// spec keeps its equalities in one list, which no document can make
 /// otherwise.
 ///

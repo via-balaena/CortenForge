@@ -121,7 +121,9 @@ fn every_exclude_is_kept_in_mujocos_order() {
 
 /// Three overlapping bodies, `a`, `b` and `c`, two of their pairs excluded,
 /// one of them twice in both orders: MuJoCo 3.5.0 lists the one contact left,
-/// of geoms 0 and 2 (`mj_forward`, measured; with no exclude, all three).
+/// of geoms 0 and 2 (`mj_forward`, measured; with no exclude, all three). A
+/// guard: it passes on the `HashSet` this list replaced too, and pins that a
+/// repeated exclude still excludes, not how the list stores it.
 #[test]
 fn a_repeated_exclude_still_excludes_its_pair() {
     let m = load_model(

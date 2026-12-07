@@ -2700,7 +2700,9 @@ pub struct MjcfEquality {
     ///
     /// MuJoCo processes equality constraints in XML document order, not grouped
     /// by type. This vec records the insertion order so the model builder can
-    /// reproduce that ordering.
+    /// reproduce that ordering. It names each equality of the lists above
+    /// once: the model builder refuses an order naming one the lists do not
+    /// hold, naming one twice, or leaving one out.
     pub order: Vec<(EqualityKind, usize)>,
 }
 

@@ -1495,8 +1495,9 @@ pub struct ModelBuilder {
     /// The bodies', joints', geoms', sites', tendons', actuators' and
     /// sensors' user data widths, the model's `nuser_*`: `<size>`'s count
     /// where written, kept where no object of the kind exists, else the
-    /// longest array, as MuJoCo's `SetNuser` sizes them before it compiles
-    /// or discards anything (`user_model.cc:1832-1878`, `:4926`); set by
+    /// longest array, as MuJoCo's `SetNuser` sizes them
+    /// (`user_model.cc:1832-1878`, called at `:4926`) before the bodies
+    /// compile (`:4933`) and before `fusestatic` fuses any (`:4937`); set by
     /// [`Self::finalize_user_data`].
     pub(crate) user_widths: [usize; 7],
     pub(crate) jnt_user_raw: Vec<Vec<f64>>,

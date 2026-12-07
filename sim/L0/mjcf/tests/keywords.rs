@@ -410,6 +410,7 @@ fn an_elements_auto_lies_over_its_class() {
         <actuator><general joint="j" ctrllimited="auto" ctrlrange="-2 2"/></actuator></mujoco>"#,
     );
     assert!(m.tendon_limited[0]);
+    assert!(m.actuator_ctrllimited[0]);
     assert_eq!(m.actuator_ctrlrange[0], (-2.0, 2.0));
 }
 

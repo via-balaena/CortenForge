@@ -823,8 +823,9 @@ pub struct Model {
     /// MuJoCo reference: `m->actuator_actlimited[i]`.
     pub actuator_actlimited: Vec<bool>,
     /// Activation clamping range (min, max) per actuator, stored as the control
-    /// range is (sim-mjcf gives a Hill or Millard muscle with neither
-    /// `actlimited` nor `actrange` written `(0, 1)`, limited: CortenForge's).
+    /// range is (sim-mjcf gives a Hill or Millard muscle whose `actlimited` is
+    /// unwritten or `auto` and whose `actrange` is unwritten or `0 0` the range
+    /// `(0, 1)`, limited: CortenForge's).
     /// Only enforced when `actuator_actlimited[i]` is true.
     /// MuJoCo reference: `m->actuator_actrange[2*i]`, `m->actuator_actrange[2*i+1]`.
     pub actuator_actrange: Vec<(f64, f64)>,
@@ -1200,7 +1201,9 @@ pub struct Model {
     /// `<contact><exclude>`'s bodies as `(lower, higher)`, the list in
     /// ascending order with a repeated exclude kept, as MuJoCo's compiler
     /// sorts it (`user_model.cc:4969-4973`). Collision finds a pair by binary
-    /// search, so the order is required: [`Self::check_excludes`] checks it.
+    /// search, so the order is required: [`Self::check_excludes`] checks it,
+    /// called by [`Self::try_make_data`]; a list changed after that is not
+    /// checked again.
     pub contact_excludes: Vec<(usize, usize)>,
 
     // ==================== User Callbacks (DT-79) ====================

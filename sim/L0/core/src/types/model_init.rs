@@ -2002,6 +2002,10 @@ mod joint_layout_tests {
                 Some(ExcludeError::BodyOutOfRange { index: 0 }),
             ),
             (
+                vec![(3, a)],
+                Some(ExcludeError::BodyOutOfRange { index: 0 }),
+            ),
+            (
                 vec![(0, a), (3, 3)],
                 Some(ExcludeError::BodyOutOfRange { index: 1 }),
             ),

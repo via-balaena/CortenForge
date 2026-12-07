@@ -269,6 +269,7 @@ mod tests {
     fn pendulum_clamped_shape() {
         let m = pendulum_clamped();
         assert_eq!(m.nu, 1);
+        assert!(m.actuator_ctrllimited[0]);
         assert_eq!(m.actuator_ctrlrange[0], (-1.0, 1.0));
         step_once(&m);
     }
@@ -297,6 +298,7 @@ mod tests {
     fn pendulum_bench_shape() {
         let m = pendulum_bench();
         assert_eq!(m.timestep, 0.002);
+        assert!(m.actuator_ctrllimited[0]);
         assert_eq!(m.actuator_ctrlrange[0], (-1.0, 1.0));
         assert_eq!(m.nsensor, 2);
         assert_eq!(m.nsensordata, 2);
