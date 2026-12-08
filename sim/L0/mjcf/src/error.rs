@@ -552,7 +552,7 @@ impl fmt::Display for ValueCount {
 /// index counts the world as #0. A body's and a geom's are their ids as each
 /// body is built, before `fusestatic` fuses any or `discardvisual` deletes
 /// any, as MuJoCo checks each body and its geoms before both.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Location(Option<Box<Place>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -650,6 +650,30 @@ impl Location {
     /// at it by the parser's caller ([`MjcfError::at_reader_position`]).
     pub(crate) fn position(position: u64) -> Self {
         Self(Some(Box::new(Place::Position(position))))
+    }
+
+    /// The element whose start tag ends just before byte `offset` of a
+    /// document MuJoCo 3.5.0's XML reader read ([`crate::xml::XmlRead::text`]),
+    /// shown as that byte until [`Location::in_text`] places it: for a reader
+    /// of such a document outside this crate, as sim-urdf's.
+    #[must_use]
+    pub fn at_byte(offset: usize) -> Self {
+        Self::position(u64::try_from(offset).unwrap_or(u64::MAX))
+    }
+
+    /// This location placed in `text`, the document it is a byte of
+    /// ([`Location::at_byte`]): the line of that element's start tag and the
+    /// path of elements to it, as this crate names a parsed element. Any other
+    /// location is kept.
+    #[must_use]
+    pub fn in_text(self, text: &str) -> Self {
+        match self.0.as_deref() {
+            Some(Place::Position(position)) => crate::parser::locate_element(
+                text,
+                usize::try_from(*position).unwrap_or(text.len()),
+            ),
+            _ => self,
+        }
     }
 
     fn is_unknown(&self) -> bool {

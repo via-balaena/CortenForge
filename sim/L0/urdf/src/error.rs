@@ -45,13 +45,16 @@ pub enum UrdfError {
     },
 
     /// A sub-element MuJoCo 3.5.0's importer looks up by name, written twice
-    /// (`FindSubElem`: "repeated element").
-    #[error("repeated element: {element} in {context}")]
+    /// (`FindSubElem`: "repeated element"), located at the first, where
+    /// MuJoCo names it.
+    #[error("repeated element: {element} in {context}{at}")]
     RepeatedElement {
         /// The repeated element's tag.
         element: &'static str,
         /// The element holding it.
         context: String,
+        /// The first of them: its line and path in the document.
+        at: sim_mjcf::Location,
     },
 
     /// Missing required attribute.
@@ -64,7 +67,7 @@ pub enum UrdfError {
     },
 
     /// Invalid attribute value.
-    #[error("invalid value for {attribute} on {element}: {message}")]
+    #[error("invalid value for {attribute} on {element}: {message}{at}")]
     InvalidAttribute {
         /// The attribute with the invalid value.
         attribute: &'static str,
@@ -72,6 +75,9 @@ pub enum UrdfError {
         element: String,
         /// Description of why the value is invalid.
         message: String,
+        /// The element's line and path in the document, for `<compiler>`'s
+        /// `angle`, `eulerseq` and `discardvisual`; none elsewhere.
+        at: sim_mjcf::Location,
     },
 
     /// Unknown joint type.
@@ -152,9 +158,9 @@ pub enum UrdfError {
     Model(#[source] sim_mjcf::MjcfError),
 
     /// A URDF's own `<mujoco>` section refused by sim-mjcf's reader, as
-    /// MuJoCo 3.5.0's reader refuses it, in sim-mjcf's words. The location
-    /// it names is within the section, checked alone as a one-section
-    /// document, not the URDF's line.
+    /// MuJoCo 3.5.0's reader refuses it, in sim-mjcf's words. The section is
+    /// checked alone as a one-section document, each start tag on its URDF
+    /// line, so the line it names is the URDF's; the path is the section's.
     #[error("a <mujoco> section is refused: {0}")]
     Section(#[source] sim_mjcf::MjcfError),
 }
@@ -186,6 +192,7 @@ impl UrdfError {
             attribute,
             element: element.into(),
             message: message.into(),
+            at: sim_mjcf::Location::default(),
         }
     }
 

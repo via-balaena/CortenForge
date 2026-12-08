@@ -1,0 +1,6 @@
+<mujoco>
+<option timestep="0.002">
+
+<flag gravity="nope"/>
+</option>
+</mujoco>

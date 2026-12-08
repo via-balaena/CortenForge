@@ -1,0 +1,4 @@
+<mujoco>
+  <compiler
+    angle="x"/>
+</mujoco>

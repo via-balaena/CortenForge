@@ -58,8 +58,26 @@ pub fn parse_urdf_bytes(bytes: Vec<u8>) -> Result<UrdfRobot> {
     parse_read(&read)
 }
 
-/// A URDF document read by MuJoCo's XML reader's rules, parsed.
+/// A URDF document read by MuJoCo's XML reader's rules, parsed; a refusal
+/// located at an element placed at its line and path ([`placed`]).
 fn parse_read(read: &sim_mjcf::xml::XmlRead) -> Result<UrdfRobot> {
+    parse_tree(read).map_err(|e| placed(e, read.text()))
+}
+
+/// `error`, where it is located at a byte of `text`
+/// ([`sim_mjcf::Location::at_byte`]), placed at that element's line and
+/// path.
+fn placed(mut error: UrdfError, text: &str) -> UrdfError {
+    if let UrdfError::RepeatedElement { at, .. } | UrdfError::InvalidAttribute { at, .. } =
+        &mut error
+    {
+        *at = std::mem::take(at).in_text(text);
+    }
+    error
+}
+
+/// [`parse_read`]'s work, a refusal located at its element's byte.
+fn parse_tree(read: &sim_mjcf::xml::XmlRead) -> Result<UrdfRobot> {
     let root = read_tree(read)?;
     let mujoco = parse_mujoco(&root)?;
     let mut robot = UrdfRobot::new("");
@@ -130,18 +148,24 @@ fn parse_read(read: &sim_mjcf::xml::XmlRead) -> Result<UrdfRobot> {
 // ============================================================================
 
 /// An element of the document: its tag, its attributes as tinyxml2 gives
-/// them to MuJoCo ([`unescape`]), its child elements in order. Text is not
-/// kept: the importer reads none.
+/// them to MuJoCo ([`unescape`]), its child elements in order, and where its
+/// start tag is. Text is not kept: the importer reads none.
 struct Element {
     tag: String,
     attrs: Vec<(String, String)>,
     children: Vec<Self>,
+    /// The line of its start tag's `<`.
+    line: usize,
+    /// The byte just past its start tag, where a refusal of it is located
+    /// ([`sim_mjcf::Location::at_byte`]).
+    end_of_tag: usize,
 }
 
 impl Element {
-    /// A new element from its start tag. An attribute that is malformed or
-    /// written twice is an XML error, as tinyxml2's is in MuJoCo.
-    fn new(start: &BytesStart) -> Result<Self> {
+    /// A new element from its start tag, on line `line` and ending just
+    /// before byte `end_of_tag`. An attribute that is malformed or written
+    /// twice is an XML error, as tinyxml2's is in MuJoCo.
+    fn new(start: &BytesStart, line: usize, end_of_tag: usize) -> Result<Self> {
         let tag = String::from_utf8_lossy(start.name().as_ref()).into_owned();
         let mut attrs = Vec::new();
         for attr in start.attributes() {
@@ -157,6 +181,8 @@ impl Element {
             tag,
             attrs,
             children: Vec::new(),
+            line,
+            end_of_tag,
         })
     }
 
@@ -175,14 +201,17 @@ impl Element {
     }
 
     /// The child element `tag`, as MuJoCo's `FindSubElem` finds it
-    /// (`xml_util.cc:901-926`): written twice, refused ("repeated element").
+    /// (`xml_util.cc:901-926`): written twice, refused ("repeated element") at
+    /// the first, whose line MuJoCo names (measured: a section, a section's
+    /// child, `<inertial>`, `<origin>`, `<limit>`).
     fn find_sub(&self, tag: &'static str, required: bool) -> Result<Option<&Self>> {
-        let mut found = None;
+        let mut found: Option<&Self> = None;
         for child in self.children.iter().filter(|c| c.tag == tag) {
-            if found.is_some() {
+            if let Some(first) = found {
                 return Err(UrdfError::RepeatedElement {
                     element: tag,
                     context: self.tag.clone(),
+                    at: sim_mjcf::Location::at_byte(first.end_of_tag),
                 });
             }
             found = Some(child);
@@ -224,21 +253,32 @@ fn read_tree(read: &sim_mjcf::xml::XmlRead) -> Result<Element> {
             ))));
         }
     }
-    let mut reader = Reader::from_str(read.text());
+    let text = read.text();
+    let mut reader = Reader::from_str(text);
     let mut stack: Vec<Element> = Vec::new();
     let mut root = None;
     let mut buf = Vec::new();
+    // The line of byte `counted` of the text, counted as the reader goes.
+    let (mut line, mut counted) = (1, 0);
     loop {
+        let before = byte_of(&reader, text);
         let event = reader
             .read_event_into(&mut buf)
             .map_err(|e| UrdfError::XmlParse(e.to_string()))?;
         match event {
-            Event::Start(ref e) => stack.push(Element::new(e)?),
-            Event::Empty(ref e) => {
-                let element = Element::new(e)?;
-                match stack.last_mut() {
-                    Some(parent) => parent.children.push(element),
-                    None => root = root.or(Some(element)),
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let after = byte_of(&reader, text);
+                let tag = text[before..after].find('<').map_or(before, |i| before + i);
+                line += text[counted..tag].matches('\n').count();
+                counted = tag;
+                let element = Element::new(e, line, after)?;
+                if matches!(event, Event::Start(_)) {
+                    stack.push(element);
+                } else {
+                    match stack.last_mut() {
+                        Some(parent) => parent.children.push(element),
+                        None => root = root.or(Some(element)),
+                    }
                 }
             }
             Event::End(_) => {
@@ -256,6 +296,11 @@ fn read_tree(read: &sim_mjcf::xml::XmlRead) -> Result<Element> {
         buf.clear();
     }
     root.ok_or_else(|| UrdfError::XmlParse("no root element read".into()))
+}
+
+/// The byte of `text` the reader has read to.
+fn byte_of(reader: &Reader<&[u8]>, text: &str) -> usize {
+    usize::try_from(reader.buffer_position()).unwrap_or(text.len())
 }
 
 /// An attribute's text as tinyxml2 gives it to MuJoCo 3.5.0
@@ -512,32 +557,52 @@ fn read_attributes(element: &Element, reads: &[&str]) -> Vec<(String, String)> {
 }
 
 /// A keyword attribute's text, which must be one of `keywords` where
-/// written (MuJoCo's `MapValue`: "invalid keyword").
+/// written (MuJoCo's `MapValue`: "invalid keyword"), refused at the element
+/// ([`invalid_at`]).
 fn check_keyword(element: &Element, name: &'static str, keywords: &[&str]) -> Result<()> {
     match element.attr(name) {
-        Some(value) if !keywords.contains(&value) => Err(UrdfError::invalid_attribute(
+        Some(value) if !keywords.contains(&value) => Err(invalid_at(
+            element,
             name,
-            &element.tag,
             format!("invalid keyword: '{value}'"),
         )),
         _ => Ok(()),
     }
 }
 
-/// Each attribute of `element` in `reads`, in that order, which is the order
-/// MuJoCo 3.5.0's reader reads them in (not the document's), checked by
-/// sim-mjcf's reader with those read before it as the section `tag`
-/// (`converter::check_section`), or, where `child` names it, as that child
-/// of an empty `tag`: so a fault MuJoCo's reader finds between two
-/// attributes (`<size memory>` beside `njmax`) is met where MuJoCo meets it.
-fn check_in_order(tag: &str, child: Option<&str>, element: &Element, reads: &[&str]) -> Result<()> {
+/// `element`'s attribute `name` refused with `message`, located at the
+/// element, whose line MuJoCo 3.5.0 names (measured: `<compiler>`'s `angle`,
+/// `eulerseq` and `discardvisual`, the first line of a tag over two).
+fn invalid_at(element: &Element, name: &'static str, message: impl Into<String>) -> UrdfError {
+    UrdfError::InvalidAttribute {
+        attribute: name,
+        element: element.tag.clone(),
+        message: message.into(),
+        at: sim_mjcf::Location::at_byte(element.end_of_tag),
+    }
+}
+
+/// Each attribute of `section`, or of its `child` where given, in `reads`, in
+/// that order, which is the order MuJoCo 3.5.0's reader reads them in (not
+/// the document's), checked by sim-mjcf's reader with those read before it,
+/// as the section, or as that child of an empty section, each on its URDF
+/// line (`converter::check_section`): so a fault MuJoCo's reader finds
+/// between two attributes (`<size memory>` beside `njmax`) is met where
+/// MuJoCo meets it, and named at the URDF's line.
+fn check_in_order(section: &Element, child: Option<&Element>, reads: &[&str]) -> Result<()> {
+    let element = child.unwrap_or(section);
+    let at = (section.tag.as_str(), section.line);
     let mut read = Vec::new();
     for name in reads {
         if let Some(value) = element.attr(name) {
             read.push(((*name).to_owned(), value.to_owned()));
             match child {
-                Some(child) => crate::converter::check_section(tag, &[], Some((child, &read)))?,
-                None => crate::converter::check_section(tag, &read, None)?,
+                Some(child) => crate::converter::check_section(
+                    at,
+                    &[],
+                    Some(((child.tag.as_str(), child.line), &read)),
+                )?,
+                None => crate::converter::check_section(at, &read, None)?,
             }
         }
     }
@@ -573,9 +638,9 @@ fn parse_mujoco(root: &Element) -> Result<UrdfMujoco> {
                     "angle" => check_keyword(compiler, "angle", &["radian", "degree"])?,
                     "eulerseq" => {
                         if compiler.attr("eulerseq").is_some_and(|seq| seq.len() != 3) {
-                            return Err(UrdfError::invalid_attribute(
+                            return Err(invalid_at(
+                                compiler,
                                 "eulerseq",
-                                "compiler",
                                 "euler format must have length 3",
                             ));
                         }
@@ -583,14 +648,14 @@ fn parse_mujoco(root: &Element) -> Result<UrdfMujoco> {
                     "discardvisual" => {
                         check_keyword(compiler, "discardvisual", &["false", "true"])?;
                     }
-                    _ => check_in_order("compiler", None, compiler, &[name])?,
+                    _ => check_in_order(compiler, None, &[name])?,
                 }
             }
             let mut attributes = read_attributes(compiler, &COMPILER_READS);
             attributes.retain(|(name, _)| name != "angle" && name != "eulerseq");
             let lengthrange = compiler.find_sub("lengthrange", false)?;
             if let Some(l) = lengthrange {
-                check_in_order("compiler", Some("lengthrange"), l, &LENGTHRANGE_READS)?;
+                check_in_order(compiler, Some(l), &LENGTHRANGE_READS)?;
             }
             let child = lengthrange.map(|l| read_attributes(l, &LENGTHRANGE_READS));
             Some(UrdfSection { attributes, child })
@@ -599,10 +664,10 @@ fn parse_mujoco(root: &Element) -> Result<UrdfMujoco> {
     };
     let option = match mujoco.find_sub("option", false)? {
         Some(option) => {
-            check_in_order("option", None, option, &OPTION_READS)?;
+            check_in_order(option, None, &OPTION_READS)?;
             let flag = option.find_sub("flag", false)?;
             if let Some(f) = flag {
-                check_in_order("option", Some("flag"), f, &FLAG_READS)?;
+                check_in_order(option, Some(f), &FLAG_READS)?;
             }
             Some(UrdfSection {
                 attributes: read_attributes(option, &OPTION_READS),
@@ -613,7 +678,7 @@ fn parse_mujoco(root: &Element) -> Result<UrdfMujoco> {
     };
     let size = match mujoco.find_sub("size", false)? {
         Some(size) => {
-            check_in_order("size", None, size, &SIZE_READS)?;
+            check_in_order(size, None, &SIZE_READS)?;
             Some(UrdfSection {
                 attributes: read_attributes(size, &SIZE_READS),
                 child: None,
@@ -1244,6 +1309,8 @@ mod tests {
             tag: "origin".into(),
             attrs: vec![("xyz".into(), "  1   2 \t 3 \u{b} ".into())],
             children: Vec::new(),
+            line: 1,
+            end_of_tag: 0,
         };
         let v = read_vector3(&e, "xyz", false)
             .expect("reads")

@@ -1,0 +1,4 @@
+<mujoco>
+
+  <compiler discardvisual="maybe"/>
+</mujoco>

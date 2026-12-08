@@ -427,23 +427,48 @@ fn section_lines(
 /// checked as sim-mjcf's reader checks them in a converted model, alone in an
 /// MJCF model, in sim-mjcf's words. sim-mjcf reads them as MuJoCo 3.5.0's MJCF
 /// reader does, but for those it does not read, which it does not check
-/// (`<compiler saveinertial>`, …: ledger L315).
+/// (`<compiler saveinertial>`, …: ledger L315). Each start tag sits on its
+/// URDF line (the section's `line`, the child's), so the line sim-mjcf names
+/// is the URDF's, as MuJoCo's (ledger L464).
 ///
 /// # Errors
 ///
 /// [`UrdfError::Section`] with sim-mjcf's error.
 pub fn check_section(
-    tag: &str,
+    (tag, line): (&str, usize),
     attributes: &[(String, String)],
-    child: Option<(&str, &[(String, String)])>,
+    child: Option<((&str, usize), &[(String, String)])>,
 ) -> Result<()> {
-    let (child_tag, child_attributes) = child.map_or(("", None), |(t, a)| (t, Some(a)));
-    let mut lines = vec!["<mujoco>".to_owned()];
-    lines.extend(section_lines(tag, attributes, child_tag, child_attributes));
-    lines.push("</mujoco>".to_owned());
-    sim_mjcf::parse_mjcf_str(&lines.join("\n"))
+    let mut document = String::from("<mujoco>");
+    let mut at = 1;
+    to_line(&mut document, &mut at, line);
+    write!(document, "<{tag}{}", attribute_text(attributes)).ok();
+    match child {
+        Some(((child_tag, child_line), child_attributes)) => {
+            document.push('>');
+            to_line(&mut document, &mut at, child_line);
+            write!(
+                document,
+                "<{child_tag}{}/></{tag}>",
+                attribute_text(child_attributes)
+            )
+            .ok();
+        }
+        None => document.push_str("/>"),
+    }
+    document.push_str("</mujoco>");
+    sim_mjcf::parse_mjcf_str(&document)
         .map(drop)
         .map_err(UrdfError::Section)
+}
+
+/// `document`, whose last line is line `at`, continued to line `line` where
+/// that is past it.
+fn to_line(document: &mut String, at: &mut usize, line: usize) {
+    while *at < line {
+        document.push('\n');
+        *at += 1;
+    }
 }
 
 /// Internal converter state.
