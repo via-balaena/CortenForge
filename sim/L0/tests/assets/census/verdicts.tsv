@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2857
+# agree_floor 2859
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -1626,6 +1626,7 @@
 4691f0ca93fa446a	agree
 46a5290eff704e76	agree
 46aa4141314cc18d	both-refuse
+46bc16c4c8fe1d58	agree
 46c67454df1ff9ec	agree
 46db696264937e76	both-refuse
 46ea26d3b83725d9	agree
@@ -1723,6 +1724,7 @@
 4a7a6c7ccf0c3ada	agree
 4a83df48ed47f6c5	agree
 4a8b5c8c68a700ec	both-refuse
+4a947aa71c07362c	both-refuse
 4abd2b0bc1113a92	both-refuse
 4ad219cb8536a164	agree
 4ad56acab4887762	both-refuse
@@ -4117,6 +4119,7 @@ b600c18069333e95	agree
 b600eed1b5837db4	both-refuse
 b60f39659af4559c	model:nsite	divergence=D-CABLE-ONE-BODY
 b61602b6ccbbe5b8	both-refuse
+b62a630709ce7e8d	agree
 b6302b9e7d4fff9e	agree
 b63eec325f9408fc	both-refuse
 b645213c19860353	agree

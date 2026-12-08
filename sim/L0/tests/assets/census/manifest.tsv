@@ -5985,3 +5985,6 @@ c172fdace65ac37a	sim/L0/tests/integration/composite.rs:827
 6c75801e673e2387	sim/L0/mjcf/tests/empty_names.rs:516
 9787eb9c628c3732	sim/L0/mjcf/tests/empty_names.rs:493
 9d462332c66e4a51	sim/L0/mjcf/tests/empty_names.rs:521
+46bc16c4c8fe1d58	sim/L0/mjcf/tests/file_bytes.rs:94
+4a947aa71c07362c	sim/L0/mjcf/tests/file_bytes.rs:157
+b62a630709ce7e8d	sim/L0/mjcf/tests/file_bytes.rs:189

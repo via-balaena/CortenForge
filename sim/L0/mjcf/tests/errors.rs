@@ -23,20 +23,17 @@ fn a_repeated_body_name_is_a_duplicate_name() {
     );
 }
 
+/// A model path naming nothing, refused as MuJoCo 3.5.0's loader refuses it
+/// (its words: `tests/file_bytes.rs`).
 #[test]
-fn a_missing_file_is_an_io_error_naming_it() {
+fn a_missing_file_is_a_document_error_naming_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("missing.xml");
     let err = load_model_from_file(&path).unwrap_err();
-    match &err {
-        MjcfError::Io {
-            path: p, source, ..
-        } => {
-            assert_eq!(p, &path);
-            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
-        }
-        other => panic!("{other}"),
-    }
+    assert!(
+        matches!(&err, MjcfError::Document { message, .. } if message.contains("missing.xml")),
+        "{err}"
+    );
 }
 
 #[test]

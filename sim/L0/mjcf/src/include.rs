@@ -257,14 +257,14 @@ impl Expansion {
         if bytes.is_empty() {
             return Err(refuse(format!("Empty file '{shown}'")));
         }
-        let content = String::from_utf8(bytes).map_err(|e| {
-            MjcfError::io(
-                &resource,
-                std::io::Error::new(std::io::ErrorKind::InvalidData, e),
-            )
+        // Read as bytes, as MuJoCo reads the file ([`crate::xml::read_bytes`]);
+        // `content` the file as text, a byte that is not UTF-8 a `?` there.
+        let (content, read) = crate::xml::read_bytes(bytes).map_err(|e| match e {
+            crate::xml::ReadError::Xml(e) => include_parse_error(&e).at(at.clone()),
+            crate::xml::ReadError::NotUtf8(e) => {
+                MjcfError::include(format!("in file '{shown}', {e}")).at(at.clone())
+            }
         })?;
-        let read =
-            crate::xml::read(&content).map_err(|e| include_parse_error(&e).at(at.clone()))?;
         self.included.insert(shown.clone());
         if read.root().is_none() {
             return Err(refuse(format!("Root element missing in file '{shown}'")));

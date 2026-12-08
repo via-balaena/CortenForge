@@ -14,7 +14,9 @@ use thiserror::Error;
 #[non_exhaustive]
 pub enum MjcfError {
     // ── reading input ──
-    /// A file could not be read.
+    /// A file the MJB reader or writer could not open (a model's file and an
+    /// included file are opened as MuJoCo 3.5.0 opens them, refused in its
+    /// words: [`MjcfError::Document`], [`MjcfError::Include`]).
     #[error("cannot read '{}': {source}", path.display())]
     #[non_exhaustive]
     Io {
@@ -32,6 +34,20 @@ pub enum MjcfError {
     XmlParse {
         /// tinyxml2's error.
         error: crate::xml::XmlError,
+    },
+
+    /// A document MuJoCo 3.5.0's XML reader accepts whose tag — an element's
+    /// name, an attribute's name or value — holds a byte that is not UTF-8
+    /// ([`crate::xml::read_bytes`]; registry D-XML-NOT-UTF8): the first such
+    /// byte, at its line and the path of elements open there, each byte that
+    /// is not UTF-8 in a name shown as `?`.
+    #[error("a tag holds byte 0x{byte:02X}, which is not UTF-8{at}")]
+    #[non_exhaustive]
+    NotUtf8 {
+        /// The byte.
+        byte: u8,
+        /// Where it is.
+        at: Location,
     },
 
     /// A document MuJoCo 3.5.0's loader does not read as MJCF, in its words
@@ -677,6 +693,7 @@ fn write_element(f: &mut fmt::Formatter<'_>, kind: ElementKind, ident: &Ident) -
 // Constructors, each with an unknown location; `at` sets one.
 impl MjcfError {
     /// An [`MjcfError::Io`].
+    #[cfg(feature = "mjb")]
     pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         Self::Io {
             path: path.into(),
@@ -978,6 +995,7 @@ impl MjcfError {
     fn location_mut(&mut self) -> Option<&mut Location> {
         match self {
             Self::Xml { at, .. }
+            | Self::NotUtf8 { at, .. }
             | Self::Document { at, .. }
             | Self::Include { at, .. }
             | Self::TooDeep { at, .. }
@@ -1015,6 +1033,18 @@ impl MjcfError {
 impl From<crate::xml::XmlError> for MjcfError {
     fn from(error: crate::xml::XmlError) -> Self {
         Self::XmlParse { error }
+    }
+}
+
+impl From<crate::xml::ReadError> for MjcfError {
+    fn from(error: crate::xml::ReadError) -> Self {
+        match error {
+            crate::xml::ReadError::Xml(error) => Self::XmlParse { error },
+            crate::xml::ReadError::NotUtf8(e) => Self::NotUtf8 {
+                byte: e.byte(),
+                at: e.location().clone(),
+            },
+        }
     }
 }
 

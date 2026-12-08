@@ -1,0 +1,1 @@
+<mujoco><asset><mesh name="m" file="t#t.stl"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom type="mesh" mesh="m"/></body></worldbody></mujoco>
