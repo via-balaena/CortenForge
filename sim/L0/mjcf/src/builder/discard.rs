@@ -204,12 +204,14 @@ impl ModelBuilder {
                     )
             })
             .collect();
-        let empty_mesh = empty.and_then(|g| self.geom_mesh[g]);
+        // The mesh it names, whatever its type: MuJoCo marks the mesh of each
+        // geom that is not visual (`user_model.cc:1890-1895`), a primitive
+        // fitted to it among them (review RL-12c4 FA-1).
+        let empty_mesh = empty.and_then(|g| self.geom_mesh_named[g].as_deref());
         let mesh_keep: Vec<bool> = self
             .mesh_name
             .iter()
-            .enumerate()
-            .map(|(m, name)| referenced.keeps_mesh(name) || empty_mesh == Some(m))
+            .map(|name| referenced.keeps_mesh(name) || empty_mesh == Some(name.as_str()))
             .collect();
         let sdf_plugin = empty
             .filter(|&g| self.geom_sdf_plugin[g])

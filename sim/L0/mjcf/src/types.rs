@@ -4766,7 +4766,8 @@ pub struct MjcfContactPair {
     /// Defaults class (inherits `<default><pair .../>`).
     pub class: Option<String>,
     /// First geom, by name: "" where `geom1` is written "" or not written,
-    /// which binds the last unnamed geom, as MuJoCo 3.5.0's compiler binds it.
+    /// which binds the last unnamed geom, as MuJoCo 3.5.0's compiler binds it
+    /// except under `fusestatic` (registry D-FUSESTATIC-PAIR-GEOM).
     pub geom1: String,
     /// Second geom, by name, as `geom1`.
     pub geom2: String,

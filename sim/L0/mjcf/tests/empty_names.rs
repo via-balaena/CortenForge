@@ -480,3 +480,47 @@ fn under_fusestatic_an_sdf_plugin_geom_an_empty_name_binds_is_refused() {
         "{doc}"
     );
 }
+
+/// Under `discardvisual`, a primitive fitted to a mesh that a pair's ""
+/// binds is kept with that mesh, as MuJoCo 3.5.0 keeps the mesh of each geom
+/// it marks not visual, of any type (`IndexAssets`,
+/// `user_model.cc:1890-1895`; measured: one mesh, `t1`, and under
+/// `fusestatic` `m1`, the pair 0 and 1; review RL-12c4 FA-1).
+#[test]
+fn under_discardvisual_a_fitted_primitive_an_empty_name_binds_keeps_its_mesh() {
+    for (doc, mesh) in [
+        (
+            r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="t1" scale="1 1 1" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 2 1 0 1 3 0 3 2 1 2 3"/><mesh name="t2" scale="2 2 2" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 2 1 0 1 3 0 3 2 1 2 3"/><mesh name="t3" scale="3 3 3" vertex="0 0 0 1 0 0 0 1 0 0 0 1" face="0 2 1 0 1 3 0 3 2 1 2 3"/></asset><worldbody><geom type="box" mesh="t1" contype="0" conaffinity="0"/><body name="b" pos="1 0 1"><joint name="jb"/><geom name="gb" size="0.1"/><site name="sb"/></body></worldbody><contact><pair geom1="" geom2="gb"/></contact></mujoco>"#,
+            "t1",
+        ),
+        (
+            r#"<mujoco><compiler discardvisual="true" fusestatic="true"/><asset><mesh name="m1" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><mesh name="m2" vertex="0 0 0 2 0 0 0 2 0 0 0 2"/><mesh name="m3" vertex="0 0 0 3 0 0 0 3 0 0 0 3"/></asset><worldbody><body pos="0 1 1"><joint/><geom type="box" mesh="m1" contype="0" conaffinity="0"/></body><body pos="0 5 5"><geom type="mesh" mesh="m2" contype="0" conaffinity="0"/></body><body name="b" pos="1 0 1"><joint name="jb"/><geom name="gb" size="0.1"/><site name="sb"/></body></worldbody><contact><pair geom1="" geom2="gb"/></contact></mujoco>"#,
+            "m1",
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!((model.ngeom, model.nmesh), (2, 1), "{doc}");
+        assert_eq!(model.mesh_name, [mesh], "{doc}");
+        let pair = &model.contact_pairs[0];
+        assert_eq!((pair.geom1, pair.geom2), (0, 1), "{doc}");
+    }
+}
+
+/// A pair's "" binds a flexcomp's vertex sphere where it is the last unnamed
+/// geom, so the flat mesh `m` of the unnamed geom before it is not given a
+/// hull, which MuJoCo 3.5.0 and this crate refuse to make (measured: six
+/// geoms, the pair 0 and 5); with the flexcomp written first, "" binds `m`'s
+/// geom and both refuse (review RL-12c4 FW SF1).
+#[test]
+fn a_pairs_empty_geom_can_bind_a_flexcomps_vertex_sphere() {
+    let doc = r#"<mujoco><asset><mesh name="m" vertex="0 0 0  2 0 0  0 1 0  2 1 0" face="0 1 3  0 3 2" inertia="shell"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="s" type="sphere" size="0.1" pos="0 0 2" contype="0" conaffinity="0"/><geom type="mesh" mesh="m" contype="0" conaffinity="0"/></body><flexcomp name="f" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" pos="0 0 3" radius="0.01" dim="2"><contact vertcollide="true"/><edge equality="false"/></flexcomp></worldbody><contact><pair geom1="" geom2="s"/></contact></mujoco>"#;
+    let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+    assert_eq!(model.ngeom, 6, "{doc}");
+    let pair = &model.contact_pairs[0];
+    assert_eq!((pair.geom1, pair.geom2), (0, 5), "{doc}");
+    let doc = r#"<mujoco><asset><mesh name="m" vertex="0 0 0  2 0 0  0 1 0  2 1 0" face="0 1 3  0 3 2" inertia="shell"/></asset><worldbody><flexcomp name="f" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" pos="0 0 3" radius="0.01" dim="2"><contact vertcollide="true"/><edge equality="false"/></flexcomp><body name="b" pos="0 0 1"><freejoint/><geom name="s" type="sphere" size="0.1" pos="0 0 2" contype="0" conaffinity="0"/><geom type="mesh" mesh="m" contype="0" conaffinity="0"/></body></worldbody><contact><pair geom1="" geom2="s"/></contact></mujoco>"#;
+    let Err(err) = load_model(doc) else {
+        panic!("{doc}: loaded");
+    };
+    assert_eq!(err.to_string(), "mesh 'm': qhull error", "{doc}");
+}

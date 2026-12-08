@@ -5981,3 +5981,7 @@ da279d4b06665de6	sim/L0/mjcf/tests/empty_names.rs:368
 b0f18fa879ab4336	sim/L0/mjcf/tests/empty_names.rs:400
 b28d1ef3535886fd	sim/L0/mjcf/tests/empty_names.rs:392
 c172fdace65ac37a	sim/L0/tests/integration/composite.rs:827
+10dc60b5a45c54e8	sim/L0/mjcf/tests/empty_names.rs:497
+6c75801e673e2387	sim/L0/mjcf/tests/empty_names.rs:516
+9787eb9c628c3732	sim/L0/mjcf/tests/empty_names.rs:493
+9d462332c66e4a51	sim/L0/mjcf/tests/empty_names.rs:521

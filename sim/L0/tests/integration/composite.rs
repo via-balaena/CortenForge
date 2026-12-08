@@ -634,9 +634,7 @@ fn a_two_body_cable_is_refused_as_mujoco_refuses_it() {
 
 /// 0 on macOS arm64, where MuJoCo's values were printed, and 1e-12 of an
 /// array's largest entry elsewhere, where the platform's libm (`atan2`,
-/// `sin`, `cos`) may give other last bits: a change of `sin` and `cos` in
-/// `axis_angle2quat` by about one ulp passes at 1e-12 and fails at 0
-/// (measured, review RL-12c4 RA-6); no run off macOS has been measured.
+/// `sin`, `cos`) may give other last bits.
 const POSE_TOLERANCE: f64 = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     0.0
 } else {
@@ -668,9 +666,9 @@ fn a_cables_bodies_are_posed_as_mujocos() {
     // later body by `mjuu_mulquat` of the previous frame's conjugate; the
     // first sits at the offset plus its float vertex (ledger L382). Main's
     // nalgebra frame differed in the last bits on each of the first three,
-    // and turned the fourth's frames about its tangent (a quaternion
-    // component by up to 0.87; review RL-12c4 RW SF1), so that one fails
-    // without the port on every platform.
+    // and turned one of the fourth's bodies by 166.5° about its x axis
+    // (review RL-12c4 RW SF1), so that one fails without the port on every
+    // platform.
     let cases: [(&str, &[[f64; 7]]); 4] = [
         (
             r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" offset="0.1 0.2 0.3" quat="0.9 0.1 0.3 -0.2" initial="none"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,

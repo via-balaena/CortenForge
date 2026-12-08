@@ -1155,6 +1155,10 @@ pub struct ModelBuilder {
     /// Whether each geom is an SDF geom with a `<plugin>`, which this crate
     /// refuses where `discardvisual` keeps it (registry D-GEOM-SDF-PLUGIN).
     pub(crate) geom_sdf_plugin: Vec<bool>,
+    /// The mesh each geom names, of any type: a primitive fitted to a mesh
+    /// names one that `geom_mesh` does not hold, and `discardvisual` keeps it
+    /// with the geom a reference written "" binds.
+    pub(crate) geom_mesh_named: Vec<Option<String>>,
     pub(crate) geom_contype: Vec<u32>,
     pub(crate) geom_conaffinity: Vec<u32>,
     pub(crate) geom_name: Vec<Option<String>>,

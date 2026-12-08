@@ -205,8 +205,7 @@ pub fn meshes_needing_a_hull(mjcf: &MjcfModel) -> HashSet<String> {
     /// The last unnamed geom of the tree from `body`, in the model's order
     /// before fusion: each body's geoms, then its children's, from the world
     /// down, as MuJoCo's geom list holds them when it first compiles the
-    /// pairs. A flexcomp's geoms, which this crate makes after the tree, are
-    /// not among them.
+    /// pairs.
     fn last_unnamed_geom(body: &MjcfBody) -> Option<&MjcfGeom> {
         body.children
             .iter()
