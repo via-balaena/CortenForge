@@ -3,13 +3,15 @@
 //! object under its name, an unnamed one under "", the later over the
 //! earlier; ledger L518), and none where the kind has none: an equality's
 //! first body, site, joint or tendon, an exclude's bodies, a spatial
-//! tendon's sites and geoms, a fixed tendon's joints. An equality's second
-//! name "" is none, as an unwritten one is: a body's the world, a joint's or
-//! a tendon's left out. Every document was measured on MuJoCo 3.5.0
-//! (2026-12-07): its tree holds bodies `b1`, `b2` and an unnamed body (3),
-//! sites `s1`, an unnamed one, `s2` and an unnamed one (3), geoms `g1`, `g2`
-//! and an unnamed one (2), joints `j1`, `j2` and an unnamed one (2), tendons
-//! `t1` and an unnamed one (1).
+//! tendon's sites and geoms, a fixed tendon's joints, a contact pair's geoms
+//! (written "" or not written). An equality's second name "" is none, as an
+//! unwritten one is: a body's the world, a joint's or a tendon's left out.
+//! Every document was measured on MuJoCo 3.5.0 (2026-12-07). The first tests'
+//! trees hold bodies `b1`, `b2` and an unnamed body (3), sites `s1`, an
+//! unnamed one, `s2` and an unnamed one (3), geoms `g1`, `g2` and an unnamed
+//! one (2), joints `j1`, `j2` and an unnamed one (2), tendons `t1` and an
+//! unnamed one (1); the pair, `fusestatic` and `discardvisual` documents
+//! hold their own, each said at its test.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
@@ -119,7 +121,8 @@ fn a_tendons_empty_name_names_the_last_unnamed_object() {
 /// "" where MuJoCo 3.5.0 binds none is refused where MuJoCo refuses it: a
 /// connect's or a weld's second site (none, which its model check refuses)
 /// and a reference of a kind the model has no unnamed object of. The second column
-/// is MuJoCo's words, the third this crate's (ledger L516).
+/// is MuJoCo's words, the third this crate's (ledger L516). A guard: this
+/// crate refused each before RL-12c4 too, in the same words.
 #[test]
 fn an_empty_name_that_names_none_is_refused() {
     for (doc, _mujoco, words) in [
@@ -291,8 +294,8 @@ fn a_pairs_empty_or_unwritten_geom_is_the_last_unnamed_geom() {
 }
 
 /// Where every geom is named, a pair's geom "", written or not, names none:
-/// refused where MuJoCo 3.5.0 refuses it, in its words "geom '' not found in
-/// collision 0" (ledger L516).
+/// refused where MuJoCo 3.5.0 refuses it ("geom '' not found in collision
+/// 0"), in this crate's words for a geom that names nothing (ledger L516).
 #[test]
 fn a_pairs_empty_geom_with_every_geom_named_is_refused() {
     for doc in [
@@ -375,4 +378,105 @@ fn under_discardvisual_a_pairs_empty_geom_is_the_last_unnamed_one() {
         let pair = &model.contact_pairs[0];
         assert_eq!((pair.geom1, pair.geom2), (0, geom), "{doc}");
     }
+}
+
+/// Under `discardvisual`, a reference written "" keeps only the geom it
+/// binds: a visual geom written `name=""` is unnamed, and is deleted where ""
+/// binds another (measured on MuJoCo 3.5.0: two geoms kept, the second
+/// written `name=""`, of size 0.2, the one bound; review RL-12c4 RB-1). A
+/// pair's geom "", a pair's geom not written, a spatial tendon's geom "".
+#[test]
+fn under_discardvisual_a_geom_written_empty_is_kept_only_where_it_is_bound() {
+    for (doc, pair) in [
+        (
+            r#"<mujoco><compiler discardvisual="true"/><worldbody><body name="a"><joint/><geom name="" contype="0" conaffinity="0" size="0.1"/><geom name="" contype="0" conaffinity="0" size="0.2"/></body><body name="b" pos="1 0 1"><joint name="jb"/><geom name="gb" size="0.1"/><site name="sb"/></body></worldbody><contact><pair geom1="" geom2="gb"/></contact></mujoco>"#,
+            true,
+        ),
+        (
+            r#"<mujoco><compiler discardvisual="true"/><worldbody><body name="a"><joint/><geom name="" contype="0" conaffinity="0" size="0.1"/><geom name="" contype="0" conaffinity="0" size="0.2"/></body><body name="b" pos="1 0 1"><joint name="jb"/><geom name="gb" size="0.1"/><site name="sb"/></body></worldbody><contact><pair geom2="gb"/></contact></mujoco>"#,
+            true,
+        ),
+        (
+            r#"<mujoco><compiler discardvisual="true"/><worldbody><body name="a"><joint/><site name="sa"/><geom name="" contype="0" conaffinity="0" size="0.1"/><geom name="" contype="0" conaffinity="0" size="0.2"/></body><body name="b" pos="1 0 1"><joint name="jb"/><geom name="gb" size="0.1"/><site name="sb"/></body></worldbody><tendon><spatial><site site="sa"/><geom geom=""/><site site="sb"/></spatial></tendon></mujoco>"#,
+            false,
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!(model.ngeom, 2, "{doc}");
+        // The written size, parsed exactly on every platform.
+        assert_eq!(model.geom_size[0].x.to_bits(), 0.2_f64.to_bits(), "{doc}");
+        if pair {
+            let pair = &model.contact_pairs[0];
+            assert_eq!((pair.geom1, pair.geom2), (0, 1), "{doc}");
+        } else {
+            assert_eq!(model.wrap_objid, [0, 0, 1], "{doc}");
+        }
+    }
+}
+
+/// Under `fusestatic` and `discardvisual`, the geom a pair's "" binds once
+/// fusion has moved the geoms is kept with its own mesh: `m1`'s geom, in the
+/// moving body, where the last unnamed geom before fusion is `m2`'s, in a
+/// static body fused into the world (measured on MuJoCo 3.5.0: one mesh,
+/// `m1`, geom 0's, and a contact at the first step; review RL-12c4 RB-2).
+/// With `discardvisual` alone "" binds `m2`'s geom, kept with `m2`.
+#[test]
+fn under_fusestatic_and_discardvisual_the_bound_geom_keeps_its_own_mesh() {
+    for (doc, mesh) in [
+        (
+            r#"<mujoco><compiler fusestatic="true" discardvisual="true"/><option gravity="0 0 0"/><asset><mesh name="m1" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><mesh name="m2" vertex="0 0 0 2 0 0 0 2 0 0 0 2"/></asset><worldbody><body pos="0 1 1"><joint/><geom type="mesh" mesh="m1" contype="0" conaffinity="0"/></body><body pos="0 5 5"><geom type="mesh" mesh="m2" contype="0" conaffinity="0"/></body><body name="b" pos="0.1 1.1 1.1"><joint name="jb"/><geom name="gb" size="0.05" contype="0" conaffinity="0"/></body></worldbody><contact><pair geom1="" geom2="gb"/></contact></mujoco>"#,
+            "m1",
+        ),
+        (
+            r#"<mujoco><compiler discardvisual="true"/><option gravity="0 0 0"/><asset><mesh name="m1" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><mesh name="m2" vertex="0 0 0 2 0 0 0 2 0 0 0 2"/></asset><worldbody><body pos="0 1 1"><joint/><geom type="mesh" mesh="m1" contype="0" conaffinity="0"/></body><body pos="0 5 5"><geom type="mesh" mesh="m2" contype="0" conaffinity="0"/></body><body name="b" pos="0.1 1.1 1.1"><joint name="jb"/><geom name="gb" size="0.05" contype="0" conaffinity="0"/></body></worldbody><contact><pair geom1="" geom2="gb"/></contact></mujoco>"#,
+            "m2",
+        ),
+    ] {
+        let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!((model.ngeom, model.nmesh), (2, 1), "{doc}");
+        assert_eq!(model.mesh_name, [mesh], "{doc}");
+        assert_eq!(model.geom_mesh[0], Some(0), "{doc}");
+        let pair = &model.contact_pairs[0];
+        assert_eq!((pair.geom1, pair.geom2), (0, 1), "{doc}");
+    }
+}
+
+/// Under `discardvisual`, a geom of type `sdf` with a `<plugin>` that a
+/// pair's "" binds is kept, as MuJoCo 3.5.0 keeps it (measured: three
+/// geoms), and so refused, as every kept one is (registry
+/// D-GEOM-SDF-PLUGIN); where "" binds a later geom it is deleted, and the
+/// model loads (measured: two geoms).
+#[test]
+fn under_discardvisual_an_sdf_plugin_geom_an_empty_name_binds_is_refused() {
+    let doc = r#"<mujoco><compiler discardvisual="true"/><extension><plugin plugin="mujoco.sdf.torus"><instance name="torus"><config key="radius1" value="0.35"/><config key="radius2" value="0.15"/></instance></plugin></extension><asset><mesh name="cube" vertex="-0.1 -0.1 -0.1 0.1 -0.1 -0.1 0.1 0.1 -0.1 -0.1 0.1 -0.1 -0.1 -0.1 0.1 0.1 -0.1 0.1 0.1 0.1 0.1 -0.1 0.1 0.1"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom name="gs" type="sphere" size="0.1"/><geom type="sdf" mesh="cube" contype="0" conaffinity="0"><plugin instance="torus"/></geom></body><body name="o" pos="2 0 1"><joint/><geom name="go" size="0.1"/></body></worldbody><contact><pair geom1="" geom2="go"/></contact></mujoco>"#;
+    let Err(err) = load_model(doc) else {
+        panic!("{doc}: loaded");
+    };
+    assert_eq!(
+        err.to_string(),
+        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): a <plugin> on a geom of type sdf (registry D-GEOM-SDF-PLUGIN) (geom)",
+        "{doc}"
+    );
+    let doc = r#"<mujoco><compiler discardvisual="true"/><extension><plugin plugin="mujoco.sdf.torus"><instance name="torus"><config key="radius1" value="0.35"/><config key="radius2" value="0.15"/></instance></plugin></extension><asset><mesh name="cube" vertex="-0.1 -0.1 -0.1 0.1 -0.1 -0.1 0.1 0.1 -0.1 -0.1 0.1 -0.1 -0.1 -0.1 0.1 0.1 -0.1 0.1 0.1 0.1 0.1 -0.1 0.1 0.1"/></asset><worldbody><body name="b" pos="0 0 1"><freejoint/><geom type="sdf" mesh="cube" contype="0" conaffinity="0"><plugin instance="torus"/></geom><geom type="sphere" size="0.1" contype="0" conaffinity="0"/></body><body name="o" pos="2 0 1"><joint/><geom name="go" size="0.1"/></body></worldbody><contact><pair geom1="" geom2="go"/></contact></mujoco>"#;
+    let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
+    assert_eq!(model.ngeom, 2, "{doc}");
+}
+
+/// Under `fusestatic` and `discardvisual`, the geom a pair's "" binds is the
+/// last unnamed one fusion leaves: here the `sdf` geom with a `<plugin>`,
+/// moved past the fused body's `gx`, which is kept and so refused (registry
+/// D-GEOM-SDF-PLUGIN). MuJoCo 3.5.0 binds by its index from before the
+/// fusion, `gs`, and deletes the `sdf` geom (measured: three geoms, the pair
+/// 1 and 2; registry D-FUSESTATIC-PAIR-GEOM).
+#[test]
+fn under_fusestatic_an_sdf_plugin_geom_an_empty_name_binds_is_refused() {
+    let doc = r#"<mujoco><compiler fusestatic="true" discardvisual="true"/><extension><plugin plugin="mujoco.sdf.torus"><instance name="torus"><config key="radius1" value="0.35"/><config key="radius2" value="0.15"/></instance></plugin></extension><asset><mesh name="cube" vertex="-0.1 -0.1 -0.1 0.1 -0.1 -0.1 0.1 0.1 -0.1 -0.1 0.1 -0.1 -0.1 -0.1 0.1 0.1 -0.1 0.1 0.1 0.1 0.1 -0.1 0.1 0.1"/></asset><worldbody><body name="a" pos="0 0 1"><freejoint/><geom name="gs" type="sphere" size="0.1"/><geom type="sdf" mesh="cube" contype="0" conaffinity="0"><plugin instance="torus"/></geom></body><body pos="3 0 0"><geom name="gx" size="0.1"/></body><body name="o" pos="2 0 1"><joint/><geom name="go" size="0.1"/></body></worldbody><contact><pair geom1="" geom2="go"/></contact></mujoco>"#;
+    let Err(err) = load_model(doc) else {
+        panic!("{doc}: loaded");
+    };
+    assert_eq!(
+        err.to_string(),
+        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): a <plugin> on a geom of type sdf (registry D-GEOM-SDF-PLUGIN) (geom)",
+        "{doc}"
+    );
 }

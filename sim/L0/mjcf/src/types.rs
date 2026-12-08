@@ -1611,7 +1611,8 @@ impl Default for MjcfJointType {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MjcfJoint {
-    /// Joint name (auto-generated if not specified).
+    /// Joint name; empty where the document writes none, as MuJoCo 3.5.0
+    /// leaves an unnamed joint (ledger L377).
     pub name: String,
     /// Default class.
     pub class: Option<String>,
@@ -4764,9 +4765,10 @@ pub struct MjcfContactPair {
     pub name: Option<String>,
     /// Defaults class (inherits `<default><pair .../>`).
     pub class: Option<String>,
-    /// First geom (by name).
+    /// First geom, by name: "" where `geom1` is written "" or not written,
+    /// which binds the last unnamed geom, as MuJoCo 3.5.0's compiler binds it.
     pub geom1: String,
-    /// Second geom (by name).
+    /// Second geom, by name, as `geom1`.
     pub geom2: String,
     /// Contact dimensionality (1, 3, 4, 6).
     pub condim: Option<i32>,

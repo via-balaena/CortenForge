@@ -154,6 +154,8 @@ impl ModelBuilder {
         // (ledger L357); a mesh geom's is refused as its mesh is looked up.
         self.geom_sdf_names_no_mesh
             .push(geom_type == GeomType::Sdf && geom.mesh.as_deref().is_none_or(str::is_empty));
+        self.geom_sdf_plugin
+            .push(geom_type == GeomType::Sdf && geom.plugin.is_some());
         // `contype`/`conaffinity` are MuJoCo bitmask attributes accepted as
         // i32 from XML but always non-negative by spec.
         #[allow(clippy::cast_sign_loss)]
@@ -369,11 +371,14 @@ pub fn sdf_plugin_fault(
             })
             .or_else(|| body.children.iter().find_map(|c| first(c, referenced)))
     }
-    first(&mjcf.worldbody, referenced).map(|g| {
-        MjcfError::unsupported("a <plugin> on a geom of type sdf (registry D-GEOM-SDF-PLUGIN)").at(
-            Location::named(ElementKind::Geom, g.name.as_deref().unwrap_or("")),
-        )
-    })
+    first(&mjcf.worldbody, referenced).map(|g| sdf_plugin_error(g.name.as_deref().unwrap_or("")))
+}
+
+/// This crate's refusal of the geom `name`, of type `sdf` with a `<plugin>`
+/// (registry D-GEOM-SDF-PLUGIN).
+pub fn sdf_plugin_error(name: &str) -> MjcfError {
+    MjcfError::unsupported("a <plugin> on a geom of type sdf (registry D-GEOM-SDF-PLUGIN)")
+        .at(Location::named(ElementKind::Geom, name))
 }
 
 /// A site's type and size, checked as MuJoCo 3.5.0's `mjCSite::Compile`

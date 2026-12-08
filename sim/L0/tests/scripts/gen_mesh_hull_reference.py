@@ -137,6 +137,11 @@ CASES = {
         mesh(L_V, L_F) + mesh(L_V, L_F).replace('name="m"', 'name="m2"'),
         G.format(NOCOL + ' name=""') + '<geom type="mesh" mesh="m2"' + NOCOL + '/>' + SPHERE,
         extra='<contact><pair geom1="" geom2="s"/></contact>'),
+    "lprism_two_no_collision_in_two_bodies_the_last_unnamed_in_a_pair": doc(
+        mesh(L_V, L_F) + mesh(L_V, L_F).replace('name="m"', 'name="m2"'),
+        SPHERE + '<body name="c1" pos="0.5 0 0"><geom type="mesh" mesh="m"' + NOCOL + '/></body>'
+        '<body name="c2" pos="-0.5 0 0"><geom type="mesh" mesh="m2"' + NOCOL + '/></body>',
+        extra='<contact><pair geom1="" geom2="s"/></contact>'),
     "lprism_only_a_fitted_box": doc(mesh(L_V, L_F), '<geom type="box" mesh="m"/>'),
     "lprism_no_collision_convex": doc(mesh(L_V, L_F, ' inertia="convex"'), G.format(NOCOL)),
     "lprism_unused": doc(mesh(L_V, L_F), '<geom type="sphere" size="0.1"/>'),

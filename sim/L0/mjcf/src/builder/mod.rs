@@ -652,9 +652,9 @@ fn model_from_mjcf_unwrapped(
     builder.sync_flex_vertex_masses();
     // `discardvisual`'s deletions, after every element has been built and
     // checked, as MuJoCo's `IndexAssets` makes them (`user_model.cc:4976`).
-    if let Some(referenced) = &referenced {
-        builder.discard_visual(referenced);
-    }
+    let discard_sdf_plugin = referenced
+        .as_ref()
+        .and_then(|referenced| builder.discard_visual(referenced));
 
     // Build final model
     let body_sleep_policy = builder.body_sleep_policy.clone();
@@ -773,7 +773,9 @@ fn model_from_mjcf_unwrapped(
     if let Some(error) = mesh_plugin {
         return Err(error);
     }
-    if let Some(error) = sdf_plugin {
+    // The geom a reference written "" binds, which only the discard finds,
+    // after those the tree shows kept.
+    if let Some(error) = sdf_plugin.or(discard_sdf_plugin) {
         return Err(error);
     }
     if let Some(error) = flex_equality {
@@ -1150,6 +1152,9 @@ pub struct ModelBuilder {
     /// Whether each geom is an SDF geom that names no mesh, which
     /// `check_bodies` refuses in MuJoCo's order.
     pub(crate) geom_sdf_names_no_mesh: Vec<bool>,
+    /// Whether each geom is an SDF geom with a `<plugin>`, which this crate
+    /// refuses where `discardvisual` keeps it (registry D-GEOM-SDF-PLUGIN).
+    pub(crate) geom_sdf_plugin: Vec<bool>,
     pub(crate) geom_contype: Vec<u32>,
     pub(crate) geom_conaffinity: Vec<u32>,
     pub(crate) geom_name: Vec<Option<String>>,

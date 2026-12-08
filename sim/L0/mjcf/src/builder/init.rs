@@ -84,6 +84,7 @@ impl ModelBuilder {
             geom_condim: vec![],
             geom_shellinertia_on_mesh: vec![],
             geom_sdf_names_no_mesh: vec![],
+            geom_sdf_plugin: vec![],
             geom_contype: vec![],
             geom_conaffinity: vec![],
             geom_name: vec![],

@@ -1,9 +1,9 @@
 //! An unnamed joint has no name, in a named body as in an unnamed one, as
 //! MuJoCo 3.5.0 leaves it (`jnt_name` "", measured 2026-12-06 on each
 //! document below; ledger L377). This crate named it `{body}_joint{n}` before:
-//! a reference to that name is refused where MuJoCo refuses it, in MuJoCo's
-//! words, and a joint written with that name beside an unnamed one is no
-//! repeat.
+//! a reference to that name is refused where MuJoCo refuses it, in this
+//! crate's words for a name that names nothing (MuJoCo's differ, ledger L516),
+//! and a joint written with that name beside an unnamed one is no repeat.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 

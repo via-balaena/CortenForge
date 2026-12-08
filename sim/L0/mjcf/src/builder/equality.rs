@@ -148,8 +148,10 @@ fn second(name: Option<&str>) -> Option<&str> {
 }
 
 /// A site-form equality's second site: an empty one is none, which MuJoCo
-/// 3.5.0 refuses once the model is made ("Invalid model: eq_obj2id out of
-/// bounds.", measured), here as naming no site.
+/// 3.5.0 refuses once the whole model is compiled (`mj_validateReferences`,
+/// "Invalid model: eq_obj2id out of bounds.", measured), after any later
+/// element's fault; here as naming no site, at the equality's turn (ledger
+/// L516 (n)).
 fn second_site(name: &str, site_id: impl Fn(&str) -> Result<usize>) -> Result<usize> {
     if name.is_empty() {
         Err(MjcfError::undefined(ElementKind::Site, name))

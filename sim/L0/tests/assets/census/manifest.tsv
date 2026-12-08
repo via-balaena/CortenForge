@@ -5972,3 +5972,12 @@ db5c1ab477a7166b	sim/L0/mjcf/tests/empty_names.rs:263
 ed729c03f6d948bc	sim/L0/mjcf/tests/empty_names.rs:315
 ad4d98295a56f3f2	sim/L0/mjcf/tests/empty_names.rs:364
 da279d4b06665de6	sim/L0/mjcf/tests/empty_names.rs:368
+2244a043da86b05a	sim/L0/mjcf/tests/empty_names.rs:460
+385f231e5c95482d	sim/L0/mjcf/tests/empty_names.rs:431
+48809a9eaf69b8c0	sim/L0/mjcf/tests/empty_names.rs:473
+65a7ef0fbf922d3d	sim/L0/mjcf/tests/empty_names.rs:451
+68c20ac177affc4c	sim/L0/mjcf/tests/empty_names.rs:427
+72e670185024e80c	sim/L0/mjcf/tests/empty_names.rs:396
+b0f18fa879ab4336	sim/L0/mjcf/tests/empty_names.rs:400
+b28d1ef3535886fd	sim/L0/mjcf/tests/empty_names.rs:392
+c172fdace65ac37a	sim/L0/tests/integration/composite.rs:827

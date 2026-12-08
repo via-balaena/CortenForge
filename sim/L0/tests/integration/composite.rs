@@ -634,7 +634,9 @@ fn a_two_body_cable_is_refused_as_mujoco_refuses_it() {
 
 /// 0 on macOS arm64, where MuJoCo's values were printed, and 1e-12 of an
 /// array's largest entry elsewhere, where the platform's libm (`atan2`,
-/// `sin`, `cos`) gives other last bits.
+/// `sin`, `cos`) may give other last bits: a change of `sin` and `cos` in
+/// `axis_angle2quat` by about one ulp passes at 1e-12 and fails at 0
+/// (measured, review RL-12c4 RA-6); no run off macOS has been measured.
 const POSE_TOLERANCE: f64 = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     0.0
 } else {
@@ -665,8 +667,11 @@ fn a_cables_bodies_are_posed_as_mujocos() {
     // moving frame by `mjuu_updateFrame` (`user_util.cc:620-656`) and poses a
     // later body by `mjuu_mulquat` of the previous frame's conjugate; the
     // first sits at the offset plus its float vertex (ledger L382). Main's
-    // nalgebra frame differed in the last bits on each of the three.
-    let cases: [(&str, &[[f64; 7]]); 3] = [
+    // nalgebra frame differed in the last bits on each of the first three,
+    // and turned the fourth's frames about its tangent (a quaternion
+    // component by up to 0.87; review RL-12c4 RW SF1), so that one fails
+    // without the port on every platform.
+    let cases: [(&str, &[[f64; 7]]); 4] = [
         (
             r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1" offset="0.1 0.2 0.3" quat="0.9 0.1 0.3 -0.2" initial="none"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
             &[
@@ -815,6 +820,38 @@ fn a_cables_bodies_are_posed_as_mujocos() {
                     1.387_778_780_781_445_7e-16,
                     0.408_248_300_602_819_14,
                     0.577_350_262_020_301_6,
+                ],
+            ],
+        ),
+        (
+            r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="sin(s) 0 sin(s)" size="1.408 0.39 1.76" quat="-0.343 0.51 -0.473 0.607"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#,
+            &[
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.878_752_321_039_552_9,
+                    -1.656_899_340_558_859_9e-9,
+                    -0.133_411_118_957_179_5,
+                    -0.458_253_021_382_502_1,
+                ],
+                [
+                    0.523_876_306_014_951_3,
+                    0.0,
+                    0.0,
+                    -3.926_410_363_508_381e-9,
+                    -9.427_567_586_051_768e-10,
+                    -4.858_759_942_993_895_5e-9,
+                    1.0,
+                ],
+                [
+                    0.805_637_729_721_828_7,
+                    0.0,
+                    0.0,
+                    0.999_999_999_999_997_6,
+                    1.306_514_589_685_939e-8,
+                    -5.154_674_992_402_519e-9,
+                    -6.835_173_804_731_198e-8,
                 ],
             ],
         ),

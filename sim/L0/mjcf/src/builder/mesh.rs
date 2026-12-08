@@ -21,7 +21,7 @@ use super::mesh_file::{asset_content_type, load_mesh_file};
 use super::orientation::{mulvecmat, mulvecmat_t, normvec, quat2mat};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{
-    MeshInertia, MjcfBody, MjcfCompiler, MjcfGeomType, MjcfHfield, MjcfMesh, MjcfModel,
+    MeshInertia, MjcfBody, MjcfCompiler, MjcfGeom, MjcfGeomType, MjcfHfield, MjcfMesh, MjcfModel,
     MjcfTextureType,
 };
 
@@ -202,17 +202,35 @@ pub fn check_written_counts(meshes: &[MjcfMesh]) -> Result<()> {
 /// deletes anything, as MuJoCo marks the meshes (`user_model.cc:4906-4923`,
 /// before `:4976`).
 pub fn meshes_needing_a_hull(mjcf: &MjcfModel) -> HashSet<String> {
+    /// The last unnamed geom of the tree from `body`, in the model's order
+    /// before fusion: each body's geoms, then its children's, from the world
+    /// down, as MuJoCo's geom list holds them when it first compiles the
+    /// pairs. A flexcomp's geoms, which this crate makes after the tree, are
+    /// not among them.
+    fn last_unnamed_geom(body: &MjcfBody) -> Option<&MjcfGeom> {
+        body.children
+            .iter()
+            .rev()
+            .find_map(last_unnamed_geom)
+            .or_else(|| {
+                body.geoms
+                    .iter()
+                    .rev()
+                    .find(|g| g.name.as_deref().is_none_or(str::is_empty))
+            })
+    }
     let paired: HashSet<&str> = mjcf
         .contact
         .pairs
         .iter()
         .flat_map(|pair| [pair.geom1.as_str(), pair.geom2.as_str()])
         .collect();
-    // MuJoCo marks the geom a pair binds (`pair->geom1->id`): "" the last
-    // unnamed geom ([`super::find_object`]).
+    // MuJoCo marks the geom a pair binds (`pair->geom1->id`), the pairs
+    // compiled before fusion (`user_model.cc:4903`): "" the last unnamed geom
+    // of the document's tree ([`last_unnamed_geom`]).
     let empty = paired
         .contains("")
-        .then(|| super::discard::last_unnamed_geom(&mjcf.worldbody))
+        .then(|| last_unnamed_geom(&mjcf.worldbody))
         .flatten();
     let mut needed: HashSet<String> = mjcf
         .meshes

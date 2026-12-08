@@ -64,6 +64,9 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 
 /// Current MJB format version.
 ///
+/// 53 since Rigid-loading PR RL-12c4: an unnamed joint in a named body is
+/// read with no name, where a version-52 file holds the name the parser made
+/// up for it, `{body}_joint{n}`, which loads as written (review RA-2).
 /// 52 since Rigid-loading PR RL-12b: `MjcfSensor`'s `interval` a period and a
 /// phase (review RB-1).
 /// 51 since Rigid-loading PR RL-12a3d's fifteenth commit: `MjcfChildClass`
@@ -165,7 +168,7 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 /// one below mjMINVAL is refused (Rigid-loading PR RL-3b): a version-6 file
 /// holds 0.0 there for a flexcomp that did not write it. 6 since `MjcfFlex`
 /// took `vertex_bodies` (Rigid-loading L10).
-pub const MJB_VERSION: u32 = 52;
+pub const MJB_VERSION: u32 = 53;
 
 /// Header size in bytes (magic + version + flags).
 pub const MJB_HEADER_SIZE: usize = 12;
