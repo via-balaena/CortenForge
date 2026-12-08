@@ -6,8 +6,8 @@
 //! at its element (registry D-XML-NOT-UTF8), where MuJoCo loads it in many
 //! places — a name, a text value, a directory no asset uses — and refuses it
 //! in others in its own words. A refusal tinyxml2 makes is MuJoCo's, an end
-//! tag's name compared with its element's by their bytes, such a byte shown
-//! as U+FFFD. A model path naming nothing is refused in MuJoCo's words. Each
+//! tag's name compared with its element's by their bytes, such bytes shown
+//! as `String::from_utf8_lossy` shows them. A model path naming nothing is refused in MuJoCo's words. Each
 //! document was measured on MuJoCo 3.5.0 (Rigid-loading PR RL-12c5's start
 //! set and C5's twins, 2026-12-08). In each document written here `#` is the byte 0xE9 (é in
 //! Latin-1) and `~` the byte 0xE8 (è), put in place as the file is written.
@@ -319,8 +319,8 @@ fn an_end_tags_name_is_compared_with_its_elements_by_their_bytes() {
         err,
         format!("include error: '{}' (line 1: include)", mismatch(1))
     );
-    // The same bytes match: after the root, which MuJoCo does not read, the
-    // document loads (a guard, as before C5).
+    // The same bytes match: after the root the document loads (a guard, as
+    // before C5).
     let clean = load(&[("model.xml", doc("", BODY).into_bytes())]).unwrap();
     let model = load(&[("model.xml", latin1(&(doc("", BODY) + "<x#></x#>")))]).unwrap();
     assert_eq!(fields(&model), fields(&clean));

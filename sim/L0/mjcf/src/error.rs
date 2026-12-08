@@ -40,8 +40,8 @@ pub enum MjcfError {
     /// name, an attribute's name or value — holds a byte that is not UTF-8
     /// ([`crate::xml::read_bytes`]; registry D-XML-NOT-UTF8): the first such
     /// byte, at its line and the path of elements open there, each byte that
-    /// is not UTF-8 in a name shown as `?`, one that begins an element's name
-    /// as `_`. An included file's is refused as [`MjcfError::Include`], at
+    /// is not UTF-8 in it shown as `?`, or as `_` where it follows a `<`. An
+    /// included file's is refused as [`MjcfError::Include`], at
     /// its `<include>`, with these words.
     #[error("a tag holds byte 0x{byte:02X}, which is not UTF-8{at}")]
     #[non_exhaustive]

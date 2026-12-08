@@ -189,9 +189,9 @@ pub fn read(xml: &str) -> Result<XmlRead, XmlError> {
 ///
 /// # Errors
 ///
-/// [`ReadError::Xml`] where tinyxml2 refuses the bytes, in MuJoCo's words (a
-/// byte that is not UTF-8 in its detail shown as U+FFFD, where MuJoCo's holds
-/// the byte); [`ReadError::NotUtf8`] where it accepts them and a tag holds a
+/// [`ReadError::Xml`] where tinyxml2 refuses the bytes, in MuJoCo's words
+/// (bytes that are not UTF-8 in its detail shown as `String::from_utf8_lossy`
+/// shows them, where MuJoCo's holds the bytes); [`ReadError::NotUtf8`] where it accepts them and a tag holds a
 /// byte that is not UTF-8 — in an element's name, an attribute's name or
 /// value. MuJoCo 3.5.0 loads such a byte in many places — a name, a text
 /// value, a directory no asset uses, what its URDF reader does not read — and
@@ -215,8 +215,8 @@ pub fn read_bytes(bytes: Vec<u8>) -> Result<(String, XmlRead), ReadError> {
             let byte = e.as_bytes()[offset];
             Err(ReadError::NotUtf8(NotUtf8 {
                 byte,
-                // `_` where the byte begins an element's name: `<?` would
-                // begin a processing instruction.
+                // `_` where the byte follows a `<`: `<?` would begin a
+                // processing instruction.
                 at: locate_in_tag(&mark(e.as_bytes(), '_'), offset),
             }))
         }
@@ -292,8 +292,8 @@ impl std::error::Error for ReadError {}
 /// A tag's first byte that is not UTF-8 ([`read_bytes`]), and its place.
 ///
 /// The place is the byte's line and the path of elements open there, each
-/// byte that is not UTF-8 in a name shown as `?`, one that begins an
-/// element's name as `_`.
+/// byte that is not UTF-8 in it shown as `?`, or as `_` where it follows a
+/// `<`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotUtf8 {
     byte: u8,
@@ -678,8 +678,7 @@ impl Parser<'_> {
                         self.depth -= 1;
                         let Some(open) = open else { return };
                         // tinyxml2 compares the names' bytes (`StringEqual`,
-                        // `tinyxml2.cpp:1173`), where `name` shows a byte
-                        // that is not UTF-8 as U+FFFD.
+                        // `tinyxml2.cpp:1173`), which `name` holds lossily.
                         if self.s[open.name_at.clone()] != self.s[tag.name_at.clone()] {
                             self.set_error(
                                 MISMATCHED_ELEMENT,

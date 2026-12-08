@@ -57,8 +57,9 @@ use self::tendon::parse_tendons;
 
 /// Parse an MJCF string into a model.
 ///
-/// An `<include>` in it opens any file the process may read — by an absolute
-/// path, or through `..` — as MuJoCo 3.5.0's does ([`crate::load_model`]).
+/// An `<include>` in it may open a file anywhere the process may read — by an
+/// absolute path, or through `..` — as MuJoCo 3.5.0's does
+/// ([`crate::load_model`]).
 ///
 /// # Errors
 ///

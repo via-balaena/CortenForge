@@ -622,8 +622,8 @@ fn read_hfield_file(
     }
     let path = resolve_asset_path(file, base_path, compiler, AssetKind::Mesh)?;
     // Read as MuJoCo's file provider reads it ([`read_asset`]): to its size,
-    // none past `i32::MAX` or from a device whose size reads 0, each then
-    // refused by its format as empty.
+    // no byte from a file of more than `i32::MAX` bytes or a device whose
+    // size reads 0, each then refused by its format as empty.
     let bytes = read_asset(&path);
     let name = path.display().to_string();
     if kind == "image/png" {

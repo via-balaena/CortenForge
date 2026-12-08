@@ -22,11 +22,11 @@
 //!
 //! A model given as text MuJoCo holds in a virtual file system as
 //! `model_.xml` (`from_xml_string`, `MjSpec.from_string`), which answers an
-//! include of any path whose last part is that name, in any ASCII case, with
-//! the text itself, ahead of a file on disk (`VFS::FindMount`'s legacy match,
-//! `user_vfs.cc:302-308`; measured: an include of `sub/model_.xml`, where a
-//! file is, of `sub/MODEL_.XML`, or of a path naming nothing, is refused as
-//! already included where the text's copy repeats it).
+//! include with the text itself, ahead of a file on disk, where its path,
+//! reduced, begins `model_.xml/` (`VFS::FindMount`, `user_vfs.cc:272-283`)
+//! or its last part is that name in any ASCII case (the legacy match,
+//! `user_vfs.cc:302-308`): the text's copy then repeats the include, and it
+//! is refused as already included (measured on MuJoCo 3.5.0).
 //!
 //! A `<mesh>`, `<texture>`, `<hfield>` or `<skin>` of an `<asset>`, a `<skin>`
 //! of a `<deformable>` and a body's `<flexcomp>`, written in an included file, has
@@ -117,12 +117,17 @@ fn holds_include(xml: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case(b"<include"))
 }
 
-/// Whether MuJoCo's virtual file system answers `path` with a model given as
-/// text: its last part, past its last `/` or `\`, is [`TEXT_MODEL_FILE`] in
-/// any ASCII case (`StripPathAndLower`, `user_vfs.cc:94-102`).
+/// Whether MuJoCo's virtual file system answers `path`, reduced
+/// ([`path_reduce`]: past its absolute prefix, its separators are `/`), with a
+/// model given as text (`VFS::FindMount`, `user_vfs.cc:268-311`): `path`
+/// begins [`TEXT_MODEL_FILE`] and a `/`, the mount's own name in its own
+/// case (`:272-283`), or its last part, past its last `/` or `\`, is that name
+/// in any ASCII case (`StripPathAndLower`, `:94-102`).
 fn names_the_text(path: &str) -> bool {
     let last = path.rfind(['/', '\\']).map_or(path, |at| &path[at + 1..]);
-    last.eq_ignore_ascii_case(TEXT_MODEL_FILE)
+    path.strip_prefix(TEXT_MODEL_FILE)
+        .is_some_and(|rest| rest.starts_with('/'))
+        || last.eq_ignore_ascii_case(TEXT_MODEL_FILE)
 }
 
 /// The directory part of `path`, its last separator kept, as

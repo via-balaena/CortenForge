@@ -929,8 +929,9 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 /// (`from_xml_string`): as a model file named `model_.xml` in the process's
 /// working directory, from which a relative asset file and an `<include>`
 /// are found ([`crate::parse_mjcf_str`], and [`model_from_mjcf`] with no
-/// `base_path`). An `<include>`, and an asset's `file`, opens any file the
-/// process may read — by an absolute path, or through `..` — as MuJoCo's do.
+/// `base_path`). An `<include>`, and an asset's `file`, may open a file
+/// anywhere the process may read — by an absolute path, or through `..` — as
+/// MuJoCo's do.
 pub fn load_model(xml: &str) -> Result<Model> {
     crate::stack::on_large_stack(|| {
         let mjcf = parse_model_text(xml)?;

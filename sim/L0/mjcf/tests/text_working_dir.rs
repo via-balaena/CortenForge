@@ -94,8 +94,8 @@ fn write_tree(root: &Path) {
             &br#"<mujoco><option timestep="0.004"/></mujoco>"#[..],
         ),
         (
-            "model_.xml",
-            br#"<mujoco><option timestep="0.005"/></mujoco>"#,
+            "model_.xml/x.xml",
+            br#"<mujoco><option timestep="0.007"/></mujoco>"#,
         ),
         (
             "sub/nest.xml",
@@ -126,7 +126,9 @@ fn write_tree(root: &Path) {
         ("sub/t.bin", b""),
         ("sub/s.skn", b""),
     ] {
-        std::fs::write(cwd.join(file), text).unwrap();
+        let path = cwd.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
 }
 
@@ -286,9 +288,22 @@ fn include_cases() -> Vec<Case> {
                 "include error: File 'model_.xml' already included (line 1: include)".into(),
             ),
         ),
-        // MuJoCo holds the text as `model_.xml` and opens it for any include
-        // whose last part is that name in any case, ahead of the disk: the
-        // text's copy repeats an include.
+        (
+            "an include twice",
+            format!(r#"<mujoco><include file="inc.xml"/><include file="inc.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: File 'inc.xml' already included (line 1: include)".into(),
+            ),
+        ),
+    ]
+}
+
+/// The includes MuJoCo's virtual file system answers, or does not, with the
+/// text itself: ahead of the disk, an include whose path begins `model_.xml/`
+/// or whose last part is that name in any case, the text's copy then repeating
+/// an include.
+fn text_name_cases() -> Vec<Case> {
+    vec![
         (
             "an include named as the text, in a directory",
             format!(r#"<mujoco><include file="sub/model_.xml"/>{BODY}"#),
@@ -319,10 +334,40 @@ fn include_cases() -> Vec<Case> {
             ),
         ),
         (
-            "an include twice",
-            format!(r#"<mujoco><include file="inc.xml"/><include file="inc.xml"/>{BODY}"#),
+            "an include under the text's name, a file there on disk",
+            format!(r#"<mujoco><include file="model_.xml/x.xml"/>{BODY}"#),
             Made::Refused(
-                "include error: File 'inc.xml' already included (line 1: include)".into(),
+                "include error: File 'model_.xml/x.xml' already included (line 0: include)".into(),
+            ),
+        ),
+        (
+            "an include under the text's name, through a backslash",
+            format!(r#"<mujoco><include file="model_.xml\x.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: File 'model_.xml/x.xml' already included (line 0: include)".into(),
+            ),
+        ),
+        (
+            "an include named as the text, past a leading backslash",
+            format!(r#"<mujoco><include file="\model_.xml"/>{BODY}"#),
+            Made::Refused(
+                r"include error: File '\model_.xml' already included (line 0: include)".into(),
+            ),
+        ),
+        // The text's own name begins a path only in its own case, and only
+        // followed by a separator.
+        (
+            "an include under the text's name in another case",
+            format!(r#"<mujoco><include file="MODEL_.XML/y.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: Error opening file 'MODEL_.XML/y.xml' (line 1: include)".into(),
+            ),
+        ),
+        (
+            "an include named the text's name and more",
+            format!(r#"<mujoco><include file="model_.xmlx.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: Error opening file 'model_.xmlx.xml' (line 1: include)".into(),
             ),
         ),
     ]
@@ -332,7 +377,11 @@ fn include_cases() -> Vec<Case> {
 fn a_model_from_text_reads_its_files_from_the_working_directory() {
     let root = tempfile::tempdir().unwrap();
     write_tree(root.path());
-    let cases: Vec<Case> = asset_cases().into_iter().chain(include_cases()).collect();
+    let cases: Vec<Case> = asset_cases()
+        .into_iter()
+        .chain(include_cases())
+        .chain(text_name_cases())
+        .collect();
     let before = std::env::current_dir().unwrap();
     std::env::set_current_dir(root.path().join("cwd")).unwrap();
     let wrong: Vec<String> = cases
