@@ -1,0 +1,5 @@
+<mujoco>
+<compiler
+ meshdir="m"
+  inertiafromgeom="nope"/>
+</mujoco>

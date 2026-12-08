@@ -151,9 +151,11 @@ struct Element {
 /// ([`crate::xml::read`]), as MuJoCo's refuses a document before its schema is
 /// checked.
 ///
+/// The document's `<include>`s are expanded and its root's name checked
+/// before (`builder::parse_model`): the root is `mujoco`.
+///
 /// # Errors
-/// The root's subtree's first `<include>` ([`MjcfError::Include`]); otherwise the
-/// fault MuJoCo's check reports, at the element MuJoCo names: an element the
+/// The fault MuJoCo's check reports, at the element MuJoCo names: an element the
 /// schema does not take in its parent ([`MjcfError::UnknownElement`]), an
 /// attribute it does not take on the element ([`MjcfError::UnknownAttribute`]),
 /// or an element it takes at most once written again, at the parent
@@ -162,16 +164,6 @@ pub fn check(xml: &str, locate: &dyn Fn(usize) -> crate::error::Location) -> Res
     let Some((elements, root)) = read_tree(xml) else {
         return Ok(());
     };
-    if let Some(include) = first_include(&elements, root) {
-        return Err(MjcfError::unexpanded_include().at(locate(include.end_of_tag)));
-    }
-    // The root's name in another case (`MUJOCO`), which MuJoCo's loader reads
-    // as MJCF and its schema refuses ("Schema violation: unrecognized
-    // element"), its includes expanded first.
-    let name = &elements[root].name;
-    if name != "mujoco" {
-        return Err(super::other_case_root(xml, name));
-    }
     let checker = Checker {
         elements: &elements,
         locate,
@@ -224,20 +216,6 @@ fn read_tree(xml: &str) -> Option<(Vec<Element>, usize)> {
         }
     }
     root.map(|root| (elements, root))
-}
-
-/// The first `<include>` in `root`'s subtree, in document order: what follows
-/// the root, which MuJoCo does not read, is not looked at.
-fn first_include(elements: &[Element], root: usize) -> Option<&Element> {
-    let mut next = vec![root];
-    while let Some(i) = next.pop() {
-        let e = &elements[i];
-        if e.name == "include" {
-            return Some(e);
-        }
-        next.extend(e.children.iter().rev());
-    }
-    None
 }
 
 struct Checker<'a> {

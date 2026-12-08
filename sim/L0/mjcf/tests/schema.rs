@@ -150,13 +150,14 @@ fn a_repeated_child_is_named_at_its_parents_line() {
     assert!(err.ends_with("(line 2: option)"), "{err}");
 }
 
-/// An `<include>` that reaches the parser unexpanded (`parse_mjcf_str` on a
-/// string; a file's are expanded before, `include.rs`) is refused as
-/// `load_model` refuses one, wherever it is written, a frame's subtree
+/// An `<include>` in text is opened as MuJoCo 3.5.0's `MjSpec.from_string`
+/// opens it, from the process's working directory (the crate's, in a test,
+/// which holds no `nope.xml`), wherever it is written, a frame's subtree
 /// included, and before a schema fault written ahead of it, as MuJoCo expands
-/// every include before it checks the schema.
+/// every include before it checks the schema (measured: each refused "Error
+/// opening file 'nope.xml'" at its `<include>`).
 #[test]
-fn an_unexpanded_include_is_refused() {
+fn an_include_in_text_is_opened_before_the_schema_is_checked() {
     for xml in [
         r#"<mujoco><include file="nope.xml"/></mujoco>"#,
         r#"<mujoco><worldbody><include file="nope.xml"/></worldbody></mujoco>"#,
@@ -169,7 +170,7 @@ fn an_unexpanded_include_is_refused() {
             .expect_err("refused")
             .to_string();
         assert!(
-            err.starts_with("include error: <include> elements require file-based loading"),
+            err.starts_with("include error: Error opening file 'nope.xml' (line 1: "),
             "{xml}: {err}"
         );
     }

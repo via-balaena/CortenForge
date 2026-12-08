@@ -178,9 +178,167 @@ pub fn read(xml: &str) -> Result<XmlRead, XmlError> {
     read_parsed(xml).map(|(read, _)| read)
 }
 
+/// A document given as bytes, read as MuJoCo 3.5.0's XML reader reads it.
+///
+/// tinyxml2 reads bytes, so a document that is not UTF-8 is read as [`read`]
+/// reads a text, and accepted where each byte of it that is not UTF-8 lies in
+/// what tinyxml2 drops (the module's list: a comment, text, CDATA, a `<!…>`
+/// node, the bytes outside the root or from a NUL on, a closing tag's
+/// attributes). Returns the document as text, each such byte a `?` (so of the
+/// bytes' length, with their line ends), and the read.
+///
+/// # Errors
+///
+/// [`ReadError::Xml`] where tinyxml2 refuses the bytes, in MuJoCo's words
+/// (bytes that are not UTF-8 in its detail shown as `String::from_utf8_lossy`
+/// shows them, where MuJoCo's holds the bytes); [`ReadError::NotUtf8`] where it accepts them and a tag holds a
+/// byte that is not UTF-8 — in an element's name, an attribute's name or
+/// value. MuJoCo 3.5.0 loads such a byte in many places — a name, a text
+/// value, a directory no asset uses, what its URDF reader does not read — and
+/// refuses it in others in its own words (registry D-XML-NOT-UTF8, which
+/// lists those measured); this crate's names and texts are Rust strings,
+/// UTF-8.
+pub fn read_bytes(bytes: Vec<u8>) -> Result<(String, XmlRead), ReadError> {
+    let bytes = match String::from_utf8(bytes) {
+        Ok(xml) => {
+            let read = read(&xml)?;
+            return Ok((xml, read));
+        }
+        Err(e) => e.into_bytes(),
+    };
+    let (out, parser) = blanked(&bytes)?;
+    let root = parser.root.as_ref().map(|r| r.name.clone());
+    match String::from_utf8(out) {
+        Ok(text) => Ok((mark(&bytes, '?'), XmlRead { text, root })),
+        Err(e) => {
+            let offset = e.utf8_error().valid_up_to();
+            let byte = e.as_bytes()[offset];
+            Err(ReadError::NotUtf8(NotUtf8 {
+                byte,
+                // `_` where the byte follows a `<`: `<?` would begin a
+                // processing instruction.
+                at: locate_in_tag(&mark(e.as_bytes(), '_'), offset),
+            }))
+        }
+    }
+}
+
+/// Where byte `offset` of `text` falls in the start tag that holds it: that
+/// element's line and path ([`crate::parser::locate_element`] past the tag,
+/// which names the last element begun before its offset); where no start tag
+/// holds it, `offset`'s.
+fn locate_in_tag(text: &str, offset: usize) -> crate::Location {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(text);
+    let position = |reader: &quick_xml::Reader<&[u8]>| {
+        usize::try_from(reader.buffer_position()).unwrap_or(text.len())
+    };
+    loop {
+        let before = position(&reader);
+        match reader.read_event() {
+            Ok(Event::Start(_) | Event::Empty(_)) => {
+                let after = position(&reader);
+                if (before..after).contains(&offset) {
+                    return crate::parser::locate_element(text, after);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    crate::parser::locate_element(text, offset)
+}
+
+/// `bytes` as text, each byte that is not UTF-8 a `?`, or the ASCII
+/// `name_start` where it follows a `<`: of their length, so an offset into
+/// them is one into it.
+fn mark(bytes: &[u8], name_start: char) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        for _ in chunk.invalid() {
+            text.push(if text.ends_with('<') { name_start } else { '?' });
+        }
+    }
+    text
+}
+
+/// Why [`read_bytes`] refuses a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// tinyxml2 refuses it, in MuJoCo's words.
+    Xml(XmlError),
+    /// tinyxml2 accepts it, and a tag holds a byte that is not UTF-8.
+    NotUtf8(NotUtf8),
+}
+
+impl From<XmlError> for ReadError {
+    fn from(error: XmlError) -> Self {
+        Self::Xml(error)
+    }
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Xml(error) => error.fmt(f),
+            Self::NotUtf8(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// A tag's first byte that is not UTF-8 ([`read_bytes`]), and its place.
+///
+/// The place is the byte's line and the path of elements open there, each
+/// byte that is not UTF-8 in it shown as `?`, or as `_` where it follows a
+/// `<`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotUtf8 {
+    byte: u8,
+    at: crate::Location,
+}
+
+impl NotUtf8 {
+    /// The byte.
+    pub fn byte(&self) -> u8 {
+        self.byte
+    }
+
+    /// Where it is.
+    pub fn location(&self) -> &crate::Location {
+        &self.at
+    }
+}
+
+impl fmt::Display for NotUtf8 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a tag holds byte 0x{:02X}, which is not UTF-8{}",
+            self.byte, self.at
+        )
+    }
+}
+
+impl std::error::Error for NotUtf8 {}
+
 /// [`read`], with the parser that read the document.
 fn read_parsed(xml: &str) -> Result<(XmlRead, Parser<'_>), XmlError> {
-    let bytes = xml.as_bytes();
+    let (out, parser) = blanked(xml.as_bytes())?;
+    // Every edit writes ASCII over whole characters or moves whole ones, so
+    // the text is the document's UTF-8.
+    let read = XmlRead {
+        text: String::from_utf8_lossy(&out).into_owned(),
+        root: parser.root.as_ref().map(|r| r.name.clone()),
+    };
+    Ok((read, parser))
+}
+
+/// `bytes` read by tinyxml2's rules: what quick-xml is to read
+/// ([`XmlRead::text`], as bytes), and the parser that read them.
+fn blanked(bytes: &[u8]) -> Result<(Vec<u8>, Parser<'_>), XmlError> {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     let mut parser = Parser {
         s: &bytes[..end],
@@ -227,13 +385,7 @@ fn read_parsed(xml: &str) -> Result<(XmlRead, Parser<'_>), XmlError> {
             Edit::Rotate { from, mid, to } => out[from..to].rotate_left(mid - from),
         }
     }
-    // Every edit writes ASCII over whole characters or moves whole ones, so
-    // the text is the document's UTF-8.
-    let read = XmlRead {
-        text: String::from_utf8_lossy(&out).into_owned(),
-        root: parser.root.as_ref().map(|r| r.name.clone()),
-    };
-    Ok((read, parser))
+    Ok((out, parser))
 }
 
 /// Each byte of `range` a space, but a line end.
@@ -314,17 +466,20 @@ enum ClosingType {
     Closing,
 }
 
-/// A tag tinyxml2 read: its name, how it closed, and the position after it.
+/// A tag tinyxml2 read: its name, where the name's bytes are, how it closed,
+/// and the position after it.
 struct Tag {
     name: String,
+    name_at: std::ops::Range<usize>,
     closing: ClosingType,
     end: usize,
 }
 
-/// An element whose children are being read: its name, its line, and where it
-/// starts.
+/// An element whose children are being read: its name, where the name's bytes
+/// are, its line, and where it starts.
 struct Open {
     name: String,
+    name_at: std::ops::Range<usize>,
     line: usize,
     start: usize,
 }
@@ -522,7 +677,9 @@ impl Parser<'_> {
                         let open = levels.pop().and_then(|l| l.open);
                         self.depth -= 1;
                         let Some(open) = open else { return };
-                        if open.name != tag.name {
+                        // tinyxml2 compares the names' bytes (`StringEqual`,
+                        // `tinyxml2.cpp:1173`), which `name` holds lossily.
+                        if self.s[open.name_at.clone()] != self.s[tag.name_at.clone()] {
                             self.set_error(
                                 MISMATCHED_ELEMENT,
                                 open.line,
@@ -546,6 +703,7 @@ impl Parser<'_> {
                         levels.push(Level {
                             open: Some(Open {
                                 name: tag.name,
+                                name_at: tag.name_at,
                                 line,
                                 start,
                             }),
@@ -687,6 +845,7 @@ impl Parser<'_> {
         }
         Some(Tag {
             name,
+            name_at: p..name_end,
             closing,
             end: q,
         })

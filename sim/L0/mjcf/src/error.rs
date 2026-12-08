@@ -14,7 +14,9 @@ use thiserror::Error;
 #[non_exhaustive]
 pub enum MjcfError {
     // ── reading input ──
-    /// A file could not be read.
+    /// A file the MJB reader or writer could not open (a model's file and an
+    /// included file are opened as MuJoCo 3.5.0 opens them, refused in its
+    /// words: [`MjcfError::Document`], [`MjcfError::Include`]).
     #[error("cannot read '{}': {source}", path.display())]
     #[non_exhaustive]
     Io {
@@ -34,11 +36,28 @@ pub enum MjcfError {
         error: crate::xml::XmlError,
     },
 
+    /// A document MuJoCo 3.5.0's XML reader accepts whose tag — an element's
+    /// name, an attribute's name or value — holds a byte that is not UTF-8
+    /// ([`crate::xml::read_bytes`]; registry D-XML-NOT-UTF8): the first such
+    /// byte, at its line and the path of elements open there, each byte that
+    /// is not UTF-8 in it shown as `?`, or as `_` where it follows a `<`. An
+    /// included file's is refused as [`MjcfError::Include`], at
+    /// its `<include>`, with these words.
+    #[error("a tag holds byte 0x{byte:02X}, which is not UTF-8{at}")]
+    #[non_exhaustive]
+    NotUtf8 {
+        /// The byte.
+        byte: u8,
+        /// Where it is.
+        at: Location,
+    },
+
     /// A document MuJoCo 3.5.0's loader does not read as MJCF, in its words
     /// (`xml.cc`): no root element ("XML root element not found"), a root
     /// that is not `<mujoco>` ("Unrecognized XML model type: 'foo'", without
     /// the `XML Error: ` prefix MuJoCo's `mjXError` adds, cut at 499 bytes as
-    /// it cuts it), an empty file ("ParseXML: empty file '…'"); and a root
+    /// it cuts it), a model path naming nothing ("ParseXML: Error opening file
+    /// '…'"), an empty file ("ParseXML: empty file '…'"); and a root
     /// `mujoco` in another case, which MuJoCo's schema
     /// refuses, in this crate's words for the schema's fault (`unrecognized
     /// element <MUJOCO>`).
@@ -536,7 +555,7 @@ impl fmt::Display for ValueCount {
 /// index counts the world as #0. A body's and a geom's are their ids as each
 /// body is built, before `fusestatic` fuses any or `discardvisual` deletes
 /// any, as MuJoCo checks each body and its geoms before both.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Location(Option<Box<Place>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -636,6 +655,30 @@ impl Location {
         Self(Some(Box::new(Place::Position(position))))
     }
 
+    /// The element whose start tag ends just before byte `offset` of a
+    /// document MuJoCo 3.5.0's XML reader read ([`crate::xml::XmlRead::text`]),
+    /// shown as that byte until [`Location::in_text`] places it: for a reader
+    /// of such a document outside this crate, as sim-urdf's.
+    #[must_use]
+    pub fn at_byte(offset: usize) -> Self {
+        Self::position(u64::try_from(offset).unwrap_or(u64::MAX))
+    }
+
+    /// This location placed in `text`, the document it is a byte of
+    /// ([`Location::at_byte`]): the line of that element's start tag and the
+    /// path of elements to it, as this crate names a parsed element. Any other
+    /// location is kept.
+    #[must_use]
+    pub fn in_text(self, text: &str) -> Self {
+        match self.0.as_deref() {
+            Some(Place::Position(position)) => crate::parser::locate_element(
+                text,
+                usize::try_from(*position).unwrap_or(text.len()),
+            ),
+            _ => self,
+        }
+    }
+
     fn is_unknown(&self) -> bool {
         self.0.is_none()
     }
@@ -677,6 +720,7 @@ fn write_element(f: &mut fmt::Formatter<'_>, kind: ElementKind, ident: &Ident) -
 // Constructors, each with an unknown location; `at` sets one.
 impl MjcfError {
     /// An [`MjcfError::Io`].
+    #[cfg(feature = "mjb")]
     pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         Self::Io {
             path: path.into(),
@@ -711,14 +755,6 @@ impl MjcfError {
             message: message.into(),
             at: Location::unknown(),
         }
-    }
-
-    /// An `<include>` the parser meets unexpanded: a string's, as only a
-    /// file's are expanded (`include.rs`) before it is parsed.
-    pub(crate) fn unexpanded_include() -> Self {
-        Self::include(
-            "<include> elements require file-based loading; use load_model_from_file() instead",
-        )
     }
 
     /// An [`MjcfError::TooDeep`].
@@ -978,6 +1014,7 @@ impl MjcfError {
     fn location_mut(&mut self) -> Option<&mut Location> {
         match self {
             Self::Xml { at, .. }
+            | Self::NotUtf8 { at, .. }
             | Self::Document { at, .. }
             | Self::Include { at, .. }
             | Self::TooDeep { at, .. }
@@ -1015,6 +1052,18 @@ impl MjcfError {
 impl From<crate::xml::XmlError> for MjcfError {
     fn from(error: crate::xml::XmlError) -> Self {
         Self::XmlParse { error }
+    }
+}
+
+impl From<crate::xml::ReadError> for MjcfError {
+    fn from(error: crate::xml::ReadError) -> Self {
+        match error {
+            crate::xml::ReadError::Xml(error) => Self::XmlParse { error },
+            crate::xml::ReadError::NotUtf8(e) => Self::NotUtf8 {
+                byte: e.byte(),
+                at: e.location().clone(),
+            },
+        }
     }
 }
 

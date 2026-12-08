@@ -3403,44 +3403,14 @@ fn each_mesh_urdf_loads_from_its_file_as_mujocos_import() {
     );
 }
 
-/// A URDF file that cannot be read is refused naming the file.
+/// A URDF whose mesh's file is beside it loads from its file, the mesh found
+/// from the file's directory (from text, from the working directory:
+/// `tests/text_working_dir.rs`).
 #[test]
-fn an_unreadable_urdf_file_is_refused_naming_it() {
-    let dir = ScratchDir::new("unreadable");
-    let error = load_urdf_model_from_file(dir.0.join("nowhere.urdf")).unwrap_err();
-    assert!(matches!(error, UrdfError::Io { .. }), "{error}");
-    assert!(error.to_string().contains("nowhere.urdf"), "{error}");
-}
-
-/// Text has no directory: a URDF whose mesh's file is beside it loads from its
-/// file and is refused from its text.
-#[test]
-fn a_mesh_urdf_loads_from_its_file_not_from_its_text() {
+fn a_mesh_urdf_loads_from_its_file() {
     let dir = ScratchDir::new("text");
     std::fs::write(dir.0.join("tet.stl"), tetrahedron(1.0)).unwrap();
     let urdf = r#"<robot name="r"><link name="base"><inertial><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><geometry><mesh filename="tet.stl"/></geometry></collision></link></robot>"#;
     std::fs::write(dir.0.join("robot.urdf"), urdf).unwrap();
     load_urdf_model_from_file(dir.0.join("robot.urdf")).unwrap();
-    let error = load_urdf_model(urdf).unwrap_err();
-    assert!(
-        error.to_string().contains("no base path provided"),
-        "{error}"
-    );
-}
-
-/// A URDF file not in UTF-8 is refused (`D-URDF-FILE-UTF8`): MuJoCo 3.5.0
-/// reads its bytes as they are and loads this one, a Latin-1 byte in a
-/// comment (measured).
-#[test]
-fn a_urdf_file_not_in_utf8_is_refused() {
-    let dir = ScratchDir::new("latin1");
-    let urdf = dir.0.join("robot.urdf");
-    std::fs::write(
-        &urdf,
-        b"<robot name=\"r\"><!-- caf\xe9 --><link name=\"base\"/></robot>",
-    )
-    .unwrap();
-    let error = load_urdf_model_from_file(&urdf).unwrap_err();
-    assert!(matches!(error, UrdfError::Io { .. }), "{error}");
-    assert!(error.to_string().contains("valid UTF-8"), "{error}");
 }

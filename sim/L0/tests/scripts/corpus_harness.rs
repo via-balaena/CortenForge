@@ -5,9 +5,10 @@
 //! printf 'str\t<doc.xml>\nfile\t<model.xml>\n' | target/release/examples/corpus_harness
 //! ```
 //!
-//! Each stdin line is `str<TAB>path` (read the file, `load_model`) or
-//! `file<TAB>path` (`load_model_from_file`, which resolves includes and
-//! assets). Each stdout line is a JSON object:
+//! Each stdin line is `str<TAB>path` (read the file, `load_model`: the text
+//! read as a model file `model_.xml` in the working directory, its includes
+//! and assets found from there) or `file<TAB>path` (`load_model_from_file`:
+//! from the file's directory). Each stdout line is a JSON object:
 //!
 //! `{"path", "mode", "parse"?, "parse_err"?, "status": "ok"|"err"|"panic", "err"?,
 //!   "model_fp"?, "traj": "ok"|"err"|"panic", "traj_fp"?, "traj_err"?, "ms"}`

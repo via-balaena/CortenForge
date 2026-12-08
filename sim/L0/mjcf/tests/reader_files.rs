@@ -980,6 +980,23 @@ fn the_model_file_is_opened_by_its_path_as_text_and_read_to_its_size() {
     }
 }
 
+/// The model's file opened by its path reduced as text, so a directory the
+/// path names but that is not there is passed over (measured: MuJoCo 3.5.0
+/// loads `m/nowhere/../f.xml`, RL-12c5's start row r08). A guard: this crate
+/// read it so before RL-12c5 too.
+#[test]
+fn a_model_path_through_a_directory_not_there_is_reduced_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("m")).unwrap();
+    std::fs::write(
+        dir.path().join("m/f.xml"),
+        r#"<mujoco model="in_m"><worldbody><body name="b" pos="0 0 1"><freejoint/><geom size="0.1"/></body></worldbody></mujoco>"#,
+    )
+    .unwrap();
+    let model = load_model_from_file(dir.path().join("m/nowhere/../f.xml")).unwrap();
+    assert_eq!(model.name, "in_m");
+}
+
 /// Review round 1 RA's trees, each opened by its absolute path, each measured
 /// on MuJoCo 3.5.0 (RA's documents, rerun): an include in another case whose
 /// file includes one beside it, or none; a file this process may not read

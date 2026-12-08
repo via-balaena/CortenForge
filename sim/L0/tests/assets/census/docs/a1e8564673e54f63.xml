@@ -1,0 +1,4 @@
+<mujoco>
+    <compiler/>
+    <option timestep="x"/>
+  </mujoco>

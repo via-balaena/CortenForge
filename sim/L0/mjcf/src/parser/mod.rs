@@ -57,24 +57,28 @@ use self::tendon::parse_tendons;
 
 /// Parse an MJCF string into a model.
 ///
+/// An `<include>` in it may open a file anywhere the process may read — by an
+/// absolute path, or through `..` — as MuJoCo 3.5.0's does
+/// ([`crate::load_model`]).
+///
 /// # Errors
 ///
 /// Returns an error if MuJoCo 3.5.0's XML reader refuses the document
 /// ([`crate::xml`], in its words), its root is not `<mujoco>` (MuJoCo's
 /// loader's words; `mujoco` in another case the schema's fault, `<robot>` not
-/// supported), it breaks MuJoCo 3.5.0's schema (an element or attribute
-/// it does not take, this crate's extensions aside, or an element it takes
-/// once written twice; `parser/schema`), holds an `<include>` (only a file's
-/// are expanded), or is missing required elements.
+/// supported), an `<include>` MuJoCo refuses (the text read as a model file
+/// named `model_.xml` in the process's working directory, from which its
+/// includes are opened, as MuJoCo 3.5.0's `MjSpec.from_string` reads it), it
+/// breaks MuJoCo 3.5.0's schema (an element or attribute it does not take,
+/// this crate's extensions aside, or an element it takes once written twice;
+/// `parser/schema`), or is missing required elements.
 pub fn parse_mjcf_str(xml: &str) -> Result<MjcfModel> {
     crate::stack::on_large_stack(|| parse_mjcf_unwrapped(xml))
 }
 
 /// [`parse_mjcf_str`]'s work, on the caller's stack.
 pub fn parse_mjcf_unwrapped(xml: &str) -> Result<MjcfModel> {
-    let read = crate::xml::read(xml)?;
-    check_root(&read)?;
-    parse_read(read.text())
+    crate::builder::parse_model_text(xml)
 }
 
 /// A root named `mujoco` in another case (`MUJOCO`), which MuJoCo 3.5.0's
@@ -88,7 +92,7 @@ pub fn other_case_root(xml: &str, name: &str) -> MjcfError {
 
 /// MuJoCo 3.5.0's loader's root rule (`xml.cc`, `SpecFromXML`): a document's
 /// root is read as MJCF when its name is `mujoco` in any case — another case is
-/// refused after the includes are expanded, by the schema check, as MuJoCo's
+/// refused after the includes are expanded ([`other_case_root`]), as MuJoCo's
 /// schema refuses it — and as URDF when it is `robot`, which this crate
 /// refuses as not supported (registry D-MJCF-URDF-ROOT: sim-urdf reads it); any
 /// other root ("Unrecognized XML model type: '…'", MuJoCo's words without the

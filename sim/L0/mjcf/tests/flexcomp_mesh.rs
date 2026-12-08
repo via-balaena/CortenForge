@@ -355,18 +355,19 @@ fn a_dim_3_face_naming_no_vertex_is_refused_by_makes_element_check() {
     );
 }
 
-/// [`validate`] has no model directory, so a mesh flexcomp naming a relative
-/// file with no `meshdir` or `assetdir` is refused there, where the loader,
-/// given the directory, makes it.
+/// [`validate`] has no model directory: a mesh flexcomp's relative file is
+/// looked for from the process's working directory, as a model's from text
+/// is (the crate's, in a test, which holds no `assets/tet.obj`), where the
+/// loader, given the model's directory, makes it.
 #[test]
-fn validate_refuses_a_relative_mesh_file_it_has_no_directory_for() {
+fn validate_looks_for_a_relative_mesh_file_from_the_working_directory() {
     let dir = with_files();
     let parts = ("", r#"file="assets/tet.obj" dim="2""#, "");
     load_in(dir.path(), "rel", parts).unwrap();
     let err = validate(&parse_mjcf_str(&document(parts)).unwrap()).unwrap_err();
     assert!(
         err.to_string()
-            .contains("asset file 'assets/tet.obj' is relative but no base path provided"),
+            .contains("asset file not found: 'assets/tet.obj' (resolved to 'assets/tet.obj')"),
         "{err}"
     );
 }

@@ -153,9 +153,10 @@ pub(super) fn load_flexcomp_mesh(
 /// MSH or an OBJ as MuJoCo 3.5.0's `LoadSTL`, `LoadMSH` or `LoadOBJ` reads one
 /// ([`read_stl`], [`read_msh`], [`read_obj`]); PLY and, with the `threemf`
 /// feature, 3MF by mesh-io ([`mesh_io_file`]). Its bytes are read as MuJoCo's
-/// file provider reads them ([`read_asset`]: to its size, none past
-/// `i32::MAX` or from a device whose size reads 0), so such a file is empty to
-/// each reader; mesh-io is handed only a file it can read to its end.
+/// file provider reads them ([`read_asset`]: to its size, no byte from a file
+/// of more than `i32::MAX` bytes or a device whose size reads 0), so such a
+/// file is empty to each reader; mesh-io is handed only a file it can read to
+/// its end.
 ///
 /// # Errors
 ///

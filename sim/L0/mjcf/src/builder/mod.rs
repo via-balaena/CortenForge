@@ -56,7 +56,7 @@ use sim_core::{
     MjSensorType, Model, SleepPolicy, SolverType, TendonType, WrapType,
 };
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::actuator_spec::ActuatorSpec;
@@ -308,9 +308,9 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Re
 ///
 /// * `mjcf` - The parsed MJCF model
 /// * `base_path` - Base directory for resolving a relative asset file's
-///   path (`builder::asset`). If `None`, a relative file is read from its
-///   kind's directory where one is written, and refused where none is. For
-///   embedded vertex data, this parameter is ignored.
+///   path (`builder::asset`). If `None`, a relative file is found from the
+///   process's working directory, as MuJoCo 3.5.0 finds one for a model
+///   loaded from text. For embedded vertex data, this parameter is ignored.
 ///
 /// # Example
 ///
@@ -925,22 +925,68 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 
 /// Parse MJCF XML and convert directly to Model.
 ///
-/// Convenience function that combines parsing and conversion.
-/// Uses no base path: a relative asset file is read from its kind's
-/// directory where one is written, else refused (`model_from_mjcf`'s
-/// `base_path`).
-///
-/// Models containing `<include>` elements cannot be loaded from strings —
-/// use [`load_model_from_file`] instead. This function returns an error when
-/// an element of the root's tree is an `<include>` (the schema check's; one in
-/// a comment is not an element).
+/// The text is read as MuJoCo 3.5.0 reads a model loaded from text
+/// (`from_xml_string`): as a model file named `model_.xml` in the process's
+/// working directory, from which a relative asset file and an `<include>`
+/// are found ([`crate::parse_mjcf_str`], and [`model_from_mjcf`] with no
+/// `base_path`). An `<include>`, and an asset's `file`, may open a file
+/// anywhere the process may read — by an absolute path, or through `..` — as
+/// MuJoCo's do.
 pub fn load_model(xml: &str) -> Result<Model> {
     crate::stack::on_large_stack(|| {
-        let read = crate::xml::read(xml)?;
-        crate::parser::check_root(&read)?;
-        let mjcf = crate::parser::parse_read(read.text())?;
+        let mjcf = parse_model_text(xml)?;
         model_from_mjcf_unwrapped(&mjcf, None, true)
     })
+}
+
+/// A model's text parsed as MuJoCo 3.5.0 parses a model loaded from text
+/// (`from_xml_string`, `MjSpec.from_string`): as a model file named
+/// `model_.xml` in the process's working directory ([`parse_model`]).
+///
+/// # Errors
+///
+/// What MuJoCo's XML reader refuses ([`crate::xml::read`]); otherwise as
+/// [`parse_model`].
+pub fn parse_model_text(xml: &str) -> Result<MjcfModel> {
+    let read = crate::xml::read(xml)?;
+    parse_model(xml, &read, crate::include::Source::Text)
+}
+
+/// A model's text parsed as MuJoCo 3.5.0 parses it: `xml` the text, `read`
+/// what MuJoCo's XML reader made of it, `source` its file or the text given;
+/// its root checked, its
+/// `<include>`s expanded ([`crate::include`]), a root `mujoco` in another
+/// case refused, the spliced document held to the reader's depth limit
+/// (registry D-INCLUDE-DEPTH), then parsed.
+///
+/// # Errors
+///
+/// A root MuJoCo's loader refuses, an include it refuses (in its words), a
+/// spliced document nested too deep, or what the parser refuses.
+pub fn parse_model(
+    xml: &str,
+    read: &crate::xml::XmlRead,
+    source: crate::include::Source<'_>,
+) -> Result<MjcfModel> {
+    crate::parser::check_root(read)?;
+    let expanded_xml = crate::include::expand_includes(read.text(), xml, source)?;
+    // A root `mujoco` in another case, refused once the includes are in,
+    // as MuJoCo's schema refuses it, before this crate's depth rule for the
+    // spliced document (D-INCLUDE-DEPTH) is met.
+    if let Some(name) = read.root().filter(|name| *name != "mujoco") {
+        return Err(crate::parser::other_case_root(&expanded_xml, name));
+    }
+    // The spliced document is held to the reader's depth limit whole,
+    // where MuJoCo holds each file to it (registry D-INCLUDE-DEPTH).
+    let spliced = crate::xml::read(&expanded_xml).map_err(|e| {
+        if e.is_depth_exceeded() {
+            MjcfError::too_deep(SPLICED_DEPTH_LIMIT)
+                .at(crate::parser::locate_element(&expanded_xml, e.offset()))
+        } else {
+            e.into()
+        }
+    })?;
+    crate::parser::parse_read(spliced.text())
 }
 
 /// The deepest an element that is not self-closing nests in a document
@@ -952,6 +998,11 @@ const SPLICED_DEPTH_LIMIT: usize = 498;
 /// Load Model from an MJCF file path.
 ///
 /// Resolves a relative asset file's path from the model file's directory.
+/// The file and each included file are read as bytes, as MuJoCo 3.5.0 reads
+/// them ([`crate::xml::read_bytes`]): a byte that is not UTF-8 where MuJoCo's
+/// XML reader drops it (a comment, …) is read past; one in a tag is refused
+/// (registry D-XML-NOT-UTF8): [`MjcfError::NotUtf8`] in the model's file,
+/// [`MjcfError::Include`] at the `<include>` of an included one.
 ///
 /// # Arguments
 ///
@@ -968,76 +1019,73 @@ const SPLICED_DEPTH_LIMIT: usize = 498;
 /// ```
 pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
     let path = path.as_ref();
-    let xml = read_model_file(path)?;
-    if xml.is_empty() {
-        // MuJoCo 3.5.0's words for a file of no bytes (`xml.cc:353`).
+    let ModelFile { bytes, dir } = read_model_file(path)?;
+    crate::stack::on_large_stack(|| {
+        // The document is read as MuJoCo's XML reader reads it, then parsed
+        // with its <include>s expanded, on the loader's stack: the expansion
+        // recurses once per nested include.
+        let (xml, read) = crate::xml::read_bytes(bytes)?;
+        let mjcf = parse_model(&xml, &read, crate::include::Source::File(path))?;
+        model_from_mjcf_unwrapped(&mjcf, Some(dir.as_path()), true)
+    })
+}
+
+/// A model's file as MuJoCo 3.5.0's loader reads it ([`read_model_file`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelFile {
+    /// Its bytes, one at least.
+    pub bytes: Vec<u8>,
+    /// The directory a relative asset or included file is found from: the
+    /// path's, reduced as text (`""`, the working directory, for a file
+    /// named alone).
+    pub dir: PathBuf,
+}
+
+/// A model's file, MJCF or URDF, opened and read as MuJoCo 3.5.0's loader
+/// opens and reads it (`ParseXML`, `xml.cc:322-370`).
+///
+/// It is opened by its path reduced as text, so `lnk/../x.xml` is `x.xml`
+/// whatever `lnk` links to (`VFS::Open`, `user_vfs.cc:151-152`), and read to
+/// its size (`FileToMemory`, `user_util.cc:1118-1175`: no byte from a file
+/// of more than `i32::MAX` bytes, a directory or a device whose size reads
+/// 0). A path
+/// that is not UTF-8 is opened as given. [`load_model_from_file`] and
+/// sim-urdf's `load_urdf_model_from_file` read their file so.
+///
+/// # Errors
+///
+/// [`MjcfError::Document`] in MuJoCo's words, the path as given: "ParseXML:
+/// Error opening file '…'" where the reduced path names nothing (`stat`
+/// fails: `OpenFile`, `user_vfs.cc:50-62`; `mju_openResource`,
+/// `user_resource.cc:62`), "ParseXML: empty file '…'" where no byte is read
+/// (`xml.cc:353`).
+pub fn read_model_file(path: impl AsRef<Path>) -> Result<ModelFile> {
+    let path = path.as_ref();
+    let reduced = path.to_str().map(asset::path_reduce);
+    let opened = reduced.as_deref().map_or(path, Path::new);
+    if std::fs::metadata(opened).is_err() {
+        return Err(MjcfError::document(format!(
+            "ParseXML: Error opening file '{}'",
+            path.display()
+        )));
+    }
+    let bytes = asset::read_asset(opened);
+    if bytes.is_empty() {
         return Err(MjcfError::document(format!(
             "ParseXML: empty file '{}'",
             path.display()
         )));
     }
-
-    // Assets resolved from the directory the file is opened from: its
-    // path's, reduced as text ([`read_model_file`]; review FA-5: `a\x.xml`).
-    let reduced_dir = path.to_str().map(|name| {
-        let reduced = asset::path_reduce(name);
-        let cut = reduced.rfind(['/', '\\']).map_or(0, |at| at + 1);
-        reduced[..cut].to_owned()
-    });
-    let base_path = reduced_dir
-        .as_deref()
-        .map(Path::new)
-        .or_else(|| path.parent());
-    crate::stack::on_large_stack(|| {
-        // The document is read as MuJoCo's XML reader reads it and its root
-        // checked, then its <include>s are expanded, on the loader's stack:
-        // the expansion recurses once per nested include.
-        let read = crate::xml::read(&xml)?;
-        crate::parser::check_root(&read)?;
-        let expanded_xml = crate::include::expand_includes(read.text(), &xml, path)?;
-        // A root `mujoco` in another case, refused once the includes are in,
-        // as MuJoCo's schema refuses it, before this crate's depth rule for the
-        // spliced document (D-INCLUDE-DEPTH) is met.
-        if let Some(name) = read.root().filter(|name| *name != "mujoco") {
-            return Err(crate::parser::other_case_root(&expanded_xml, name));
+    // The directory the file is opened from (review FA-5: `a\x.xml`).
+    let dir = match reduced {
+        Some(reduced) => {
+            let cut = reduced.rfind(['/', '\\']).map_or(0, |at| at + 1);
+            PathBuf::from(&reduced[..cut])
         }
-        // The spliced document is held to the reader's depth limit whole,
-        // where MuJoCo holds each file to it (registry D-INCLUDE-DEPTH).
-        let spliced = crate::xml::read(&expanded_xml).map_err(|e| {
-            if e.is_depth_exceeded() {
-                MjcfError::too_deep(SPLICED_DEPTH_LIMIT)
-                    .at(crate::parser::locate_element(&expanded_xml, e.offset()))
-            } else {
-                e.into()
-            }
-        })?;
-        let mjcf = crate::parser::parse_read(spliced.text())?;
-        model_from_mjcf_unwrapped(&mjcf, base_path, true)
-    })
-}
-
-/// The model's file read as MuJoCo 3.5.0's loader reads it (`ParseXML`,
-/// `xml.cc:323-370`): opened by its path reduced as text, so `lnk/../x.xml` is
-/// `x.xml` whatever `lnk` links to (`VFS::Open`, `user_vfs.cc:151-152`), and
-/// read to its size ([`asset::read_asset`]: none past `i32::MAX` or from a
-/// device whose size reads 0, a file of no bytes to its caller). A path that is
-/// not UTF-8 is opened as given.
-///
-/// # Errors
-///
-/// [`MjcfError::Io`] where the path names nothing, or the file is not UTF-8.
-fn read_model_file(path: &Path) -> Result<String> {
-    let opened = path.to_str().map_or_else(
-        || path.to_path_buf(),
-        |name| asset::path_reduce(name).into(),
-    );
-    std::fs::metadata(&opened).map_err(|e| MjcfError::io(path, e))?;
-    String::from_utf8(asset::read_asset(&opened)).map_err(|e| {
-        MjcfError::io(
-            path,
-            std::io::Error::new(std::io::ErrorKind::InvalidData, e),
-        )
-    })
+        None => path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    };
+    Ok(ModelFile { bytes, dir })
 }
 
 /// Builder for constructing Model from MJCF.
@@ -1919,8 +1967,10 @@ mod tests {
         assert_eq!(model.nu, 1, "should have 1 actuator");
     }
 
+    /// An include from text is opened from the process's working directory
+    /// (the crate's, in a test, which holds no `bodies.xml`).
     #[test]
-    fn test_load_model_string_rejects_includes() {
+    fn test_load_model_string_opens_includes_from_the_working_directory() {
         let result = load_model(
             r#"<mujoco>
                 <worldbody>
@@ -1928,12 +1978,10 @@ mod tests {
                 </worldbody>
             </mujoco>"#,
         );
-        assert!(result.is_err(), "string API should reject includes");
         let err = result.unwrap_err();
-        assert!(
-            err.to_string()
-                .starts_with("include error: <include> elements require file-based loading"),
-            "{err}"
+        assert_eq!(
+            err.to_string(),
+            "include error: Error opening file 'bodies.xml' (line 3: worldbody > include)",
         );
     }
 

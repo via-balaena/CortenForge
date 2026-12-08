@@ -1,7 +1,5 @@
 //! Error types for URDF parsing and loading.
 
-use std::path::PathBuf;
-
 use thiserror::Error;
 
 /// Errors that can occur during URDF parsing and loading.
@@ -14,10 +12,20 @@ pub enum UrdfError {
     #[error("{0}")]
     Xml(sim_mjcf::xml::XmlError),
 
+    /// A byte that is not UTF-8 in one of a URDF file's tags, refused at its
+    /// element (sim-mjcf's [`sim_mjcf::xml::read_bytes`]; registry
+    /// D-XML-NOT-UTF8: this crate's names are Rust strings, where MuJoCo
+    /// 3.5.0 loads such a byte in a name and in what its URDF reader does not
+    /// read). One where MuJoCo's XML reader drops it, a comment's, text's, …,
+    /// is read past.
+    #[error("{0}")]
+    NotUtf8(sim_mjcf::xml::NotUtf8),
+
     /// A document MuJoCo 3.5.0's loader does not read as URDF, in its words
     /// (`xml.cc`): no root element ("XML root element not found"), a root that
     /// is neither `<robot>` nor `<mujoco>` ("Unrecognized XML model type:
-    /// 'foo'"), an empty file (`ParseXML: empty file '…'`); or an MJCF
+    /// 'foo'"), a path naming no file (`ParseXML: Error opening file '…'`),
+    /// an empty file (`ParseXML: empty file '…'`); or an MJCF
     /// document (root `<mujoco>`), which MuJoCo reads as MJCF and this crate
     /// does not (registry D-URDF-MJCF-ROOT: sim-mjcf reads it).
     #[error("{0}")]
@@ -38,13 +46,16 @@ pub enum UrdfError {
     },
 
     /// A sub-element MuJoCo 3.5.0's importer looks up by name, written twice
-    /// (`FindSubElem`: "repeated element").
-    #[error("repeated element: {element} in {context}")]
+    /// (`FindSubElem`: "repeated element"), located at the first, where
+    /// MuJoCo names it.
+    #[error("repeated element: {element} in {context}{at}")]
     RepeatedElement {
         /// The repeated element's tag.
         element: &'static str,
         /// The element holding it.
         context: String,
+        /// The first of them: its line and path in the document.
+        at: sim_mjcf::Location,
     },
 
     /// Missing required attribute.
@@ -57,7 +68,7 @@ pub enum UrdfError {
     },
 
     /// Invalid attribute value.
-    #[error("invalid value for {attribute} on {element}: {message}")]
+    #[error("invalid value for {attribute} on {element}: {message}{at}")]
     InvalidAttribute {
         /// The attribute with the invalid value.
         attribute: &'static str,
@@ -65,6 +76,9 @@ pub enum UrdfError {
         element: String,
         /// Description of why the value is invalid.
         message: String,
+        /// The element's line and path in the document, for `<compiler>`'s
+        /// `angle`, `eulerseq` and `discardvisual`; none elsewhere.
+        at: sim_mjcf::Location,
     },
 
     /// Unknown joint type.
@@ -136,16 +150,6 @@ pub enum UrdfError {
         message: String,
     },
 
-    /// A URDF file could not be read: the operating system's error, or that
-    /// the file is not UTF-8, which MuJoCo 3.5.0 reads (`D-URDF-FILE-UTF8`).
-    #[error("cannot read '{}': {source}", path.display())]
-    Io {
-        /// The file, as the caller named it.
-        path: PathBuf,
-        /// What reading it reported.
-        source: std::io::Error,
-    },
-
     /// The model the URDF converts to is refused by sim-mjcf, in its words: as
     /// MuJoCo 3.5.0's compiler refuses the model its importer builds (a moving
     /// body without mass, a tensor breaking the triangle, …), or where a
@@ -155,9 +159,9 @@ pub enum UrdfError {
     Model(#[source] sim_mjcf::MjcfError),
 
     /// A URDF's own `<mujoco>` section refused by sim-mjcf's reader, as
-    /// MuJoCo 3.5.0's reader refuses it, in sim-mjcf's words. The location
-    /// it names is within the section, checked alone as a one-section
-    /// document, not the URDF's line.
+    /// MuJoCo 3.5.0's reader refuses it, in sim-mjcf's words. The section is
+    /// checked alone as a one-section document, each start tag on its URDF
+    /// line, so the line it names is the URDF's; the path is the section's.
     #[error("a <mujoco> section is refused: {0}")]
     Section(#[source] sim_mjcf::MjcfError),
 }
@@ -189,6 +193,7 @@ impl UrdfError {
             attribute,
             element: element.into(),
             message: message.into(),
+            at: sim_mjcf::Location::default(),
         }
     }
 
