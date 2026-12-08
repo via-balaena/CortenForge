@@ -225,7 +225,7 @@ pub use types::{
 pub use validation::{ValidationResult, validate};
 
 // MuJoCo-aligned Model conversion (primary API)
-pub use builder::{load_model, load_model_from_file, model_from_mjcf};
+pub use builder::{ModelFile, load_model, load_model_from_file, model_from_mjcf, read_model_file};
 
 // MuJoCo 3.5.0's principal moments and axes of a full inertia, which
 // sim-urdf's converter takes for a link whose inertial origin turns.

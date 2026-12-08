@@ -1,7 +1,5 @@
 //! Error types for URDF parsing and loading.
 
-use std::path::PathBuf;
-
 use thiserror::Error;
 
 /// Errors that can occur during URDF parsing and loading.
@@ -14,10 +12,19 @@ pub enum UrdfError {
     #[error("{0}")]
     Xml(sim_mjcf::xml::XmlError),
 
+    /// A byte that is not UTF-8 in one of a URDF file's tags, refused where
+    /// MuJoCo 3.5.0 reads it (registry D-XML-NOT-UTF8: this crate's names
+    /// are Rust strings), named at its element (sim-mjcf's
+    /// [`sim_mjcf::xml::read_bytes`]). One where MuJoCo's XML reader drops
+    /// it, a comment's, text's, …, is read past.
+    #[error("{0}")]
+    NotUtf8(sim_mjcf::xml::NotUtf8),
+
     /// A document MuJoCo 3.5.0's loader does not read as URDF, in its words
     /// (`xml.cc`): no root element ("XML root element not found"), a root that
     /// is neither `<robot>` nor `<mujoco>` ("Unrecognized XML model type:
-    /// 'foo'"), an empty file (`ParseXML: empty file '…'`); or an MJCF
+    /// 'foo'"), a path naming no file (`ParseXML: Error opening file '…'`),
+    /// an empty file (`ParseXML: empty file '…'`); or an MJCF
     /// document (root `<mujoco>`), which MuJoCo reads as MJCF and this crate
     /// does not (registry D-URDF-MJCF-ROOT: sim-mjcf reads it).
     #[error("{0}")]
@@ -134,16 +141,6 @@ pub enum UrdfError {
         link_name: String,
         /// Description of why the geometry is invalid.
         message: String,
-    },
-
-    /// A URDF file could not be read: the operating system's error, or that
-    /// the file is not UTF-8, which MuJoCo 3.5.0 reads (`D-URDF-FILE-UTF8`).
-    #[error("cannot read '{}': {source}", path.display())]
-    Io {
-        /// The file, as the caller named it.
-        path: PathBuf,
-        /// What reading it reported.
-        source: std::io::Error,
     },
 
     /// The model the URDF converts to is refused by sim-mjcf, in its words: as

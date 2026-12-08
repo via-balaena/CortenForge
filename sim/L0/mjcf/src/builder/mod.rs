@@ -56,7 +56,7 @@ use sim_core::{
     MjSensorType, Model, SleepPolicy, SolverType, TendonType, WrapType,
 };
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::actuator_spec::ActuatorSpec;
@@ -972,26 +972,7 @@ const SPLICED_DEPTH_LIMIT: usize = 498;
 /// ```
 pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
     let path = path.as_ref();
-    let bytes = read_model_file(path)?;
-    if bytes.is_empty() {
-        // MuJoCo 3.5.0's words for a file of no bytes (`xml.cc:353`).
-        return Err(MjcfError::document(format!(
-            "ParseXML: empty file '{}'",
-            path.display()
-        )));
-    }
-
-    // Assets resolved from the directory the file is opened from: its
-    // path's, reduced as text ([`read_model_file`]; review FA-5: `a\x.xml`).
-    let reduced_dir = path.to_str().map(|name| {
-        let reduced = asset::path_reduce(name);
-        let cut = reduced.rfind(['/', '\\']).map_or(0, |at| at + 1);
-        reduced[..cut].to_owned()
-    });
-    let base_path = reduced_dir
-        .as_deref()
-        .map(Path::new)
-        .or_else(|| path.parent());
+    let ModelFile { bytes, dir } = read_model_file(path)?;
     crate::stack::on_large_stack(|| {
         // The document is read as MuJoCo's XML reader reads it and its root
         // checked, then its <include>s are expanded, on the loader's stack:
@@ -1016,35 +997,65 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
             }
         })?;
         let mjcf = crate::parser::parse_read(spliced.text())?;
-        model_from_mjcf_unwrapped(&mjcf, base_path, true)
+        model_from_mjcf_unwrapped(&mjcf, Some(dir.as_path()), true)
     })
 }
 
-/// The model's file's bytes, read as MuJoCo 3.5.0's loader reads them
-/// (`ParseXML`, `xml.cc:322-370`): opened by its path reduced as text, so
-/// `lnk/../x.xml` is `x.xml` whatever `lnk` links to (`VFS::Open`,
-/// `user_vfs.cc:151-152`), and read to its size ([`asset::read_asset`]: none
-/// past `i32::MAX` or from a device whose size reads 0, a file of no bytes to
-/// its caller). A path that is not UTF-8 is opened as given.
+/// A model's file as MuJoCo 3.5.0's loader reads it ([`read_model_file`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelFile {
+    /// Its bytes, one at least.
+    pub bytes: Vec<u8>,
+    /// The directory a relative asset or included file is found from: the
+    /// path's, reduced as text (`""`, the working directory, for a file
+    /// named alone).
+    pub dir: PathBuf,
+}
+
+/// A model's file, MJCF or URDF, opened and read as MuJoCo 3.5.0's loader
+/// opens and reads it (`ParseXML`, `xml.cc:322-370`).
+///
+/// It is opened by its path reduced as text, so `lnk/../x.xml` is `x.xml`
+/// whatever `lnk` links to (`VFS::Open`, `user_vfs.cc:151-152`), and read to
+/// its size (`FileToMemory`, `user_util.cc:1118-1175`: no byte past
+/// `i32::MAX`, from a directory or from a device whose size reads 0). A path
+/// that is not UTF-8 is opened as given. [`load_model_from_file`] and
+/// sim-urdf's `load_urdf_model_from_file` read their file so.
 ///
 /// # Errors
 ///
-/// [`MjcfError::Document`] where the reduced path names nothing, in MuJoCo's
-/// words: "ParseXML: Error opening file '…'", the path as given (`stat`
+/// [`MjcfError::Document`] in MuJoCo's words, the path as given: "ParseXML:
+/// Error opening file '…'" where the reduced path names nothing (`stat`
 /// fails: `OpenFile`, `user_vfs.cc:49-60`; `mju_openResource`,
-/// `user_resource.cc:62`).
-fn read_model_file(path: &Path) -> Result<Vec<u8>> {
-    let opened = path.to_str().map_or_else(
-        || path.to_path_buf(),
-        |name| asset::path_reduce(name).into(),
-    );
-    if std::fs::metadata(&opened).is_err() {
+/// `user_resource.cc:62`), "ParseXML: empty file '…'" where no byte is read
+/// (`xml.cc:353`).
+pub fn read_model_file(path: impl AsRef<Path>) -> Result<ModelFile> {
+    let path = path.as_ref();
+    let reduced = path.to_str().map(asset::path_reduce);
+    let opened = reduced.as_deref().map_or(path, Path::new);
+    if std::fs::metadata(opened).is_err() {
         return Err(MjcfError::document(format!(
             "ParseXML: Error opening file '{}'",
             path.display()
         )));
     }
-    Ok(asset::read_asset(&opened))
+    let bytes = asset::read_asset(opened);
+    if bytes.is_empty() {
+        return Err(MjcfError::document(format!(
+            "ParseXML: empty file '{}'",
+            path.display()
+        )));
+    }
+    // The directory the file is opened from (review FA-5: `a\x.xml`).
+    let dir = match reduced {
+        Some(reduced) => {
+            let cut = reduced.rfind(['/', '\\']).map_or(0, |at| at + 1);
+            PathBuf::from(&reduced[..cut])
+        }
+        None => path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    };
+    Ok(ModelFile { bytes, dir })
 }
 
 /// Builder for constructing Model from MJCF.

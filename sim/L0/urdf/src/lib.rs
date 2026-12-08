@@ -172,29 +172,24 @@ pub fn load_urdf_model(urdf_xml: &str) -> Result<sim_core::Model> {
 /// Load a URDF file and convert it to a MuJoCo-aligned Model, as
 /// [`load_urdf_model`] does.
 ///
-/// Each mesh's file is found against the URDF's directory as MuJoCo 3.5.0's
-/// `MjModel.from_xml_path` finds it (`tests/importer_reader.rs`:
-/// `package://`, `file://`, absolute, relative, `..`, `meshdir` and
-/// `assetdir` paths, under `strippath` true and false).
+/// The file is opened and read as MuJoCo 3.5.0's loader opens and reads it
+/// (sim-mjcf's [`sim_mjcf::read_model_file`]: its path reduced as text, to
+/// its size), and its bytes read as MuJoCo's XML reader reads them: a byte
+/// that is not UTF-8 where that reader drops it (a comment, text, …) is read
+/// past. Each mesh's file is found against the directory the file is opened
+/// from as MuJoCo 3.5.0's `MjModel.from_xml_path` finds it
+/// (`tests/importer_reader.rs`: `package://`, `file://`, absolute, relative,
+/// `..`, `meshdir` and `assetdir` paths, under `strippath` true and false).
 ///
 /// # Errors
 ///
-/// [`UrdfError::Io`] if the file cannot be read; otherwise as
-/// [`load_urdf_model`].
+/// [`UrdfError::Document`] where the path names nothing or the file is empty,
+/// in MuJoCo's words; [`UrdfError::NotUtf8`] where a tag holds a byte that is
+/// not UTF-8 (registry D-XML-NOT-UTF8); otherwise as [`load_urdf_model`].
 pub fn load_urdf_model_from_file(path: impl AsRef<Path>) -> Result<sim_core::Model> {
-    let path = path.as_ref();
-    let urdf = std::fs::read_to_string(path).map_err(|source| UrdfError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if urdf.is_empty() {
-        // MuJoCo 3.5.0's words for a file of no bytes (`xml.cc:353`).
-        return Err(UrdfError::Document(format!(
-            "ParseXML: empty file '{}'",
-            path.display()
-        )));
-    }
-    compile(&urdf_to_mjcf(&urdf)?, path.parent())
+    let file = sim_mjcf::read_model_file(path).map_err(|e| UrdfError::Document(e.to_string()))?;
+    let robot = parser::parse_urdf_bytes(file.bytes)?;
+    compile(&robot_to_mjcf(&robot)?, Some(file.dir.as_path()))
 }
 
 /// The converted MJCF compiled by sim-mjcf, a relative asset file found

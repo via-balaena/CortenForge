@@ -40,7 +40,27 @@ use crate::types::{
 /// Returns an error if the XML is malformed, or where MuJoCo 3.5.0's importer
 /// refuses the document.
 pub fn parse_urdf_str(xml: &str) -> Result<UrdfRobot> {
-    let root = read_tree(xml)?;
+    parse_read(&sim_mjcf::xml::read(xml).map_err(UrdfError::Xml)?)
+}
+
+/// A URDF file's bytes parsed as [`parse_urdf_str`] parses text, read as
+/// MuJoCo 3.5.0's XML reader reads them ([`sim_mjcf::xml::read_bytes`]).
+///
+/// # Errors
+///
+/// As [`parse_urdf_str`]; [`UrdfError::NotUtf8`] where a tag holds a byte
+/// that is not UTF-8 (registry D-XML-NOT-UTF8).
+pub fn parse_urdf_bytes(bytes: Vec<u8>) -> Result<UrdfRobot> {
+    let (_, read) = sim_mjcf::xml::read_bytes(bytes).map_err(|e| match e {
+        sim_mjcf::xml::ReadError::Xml(e) => UrdfError::Xml(e),
+        sim_mjcf::xml::ReadError::NotUtf8(e) => UrdfError::NotUtf8(e),
+    })?;
+    parse_read(&read)
+}
+
+/// A URDF document read by MuJoCo's XML reader's rules, parsed.
+fn parse_read(read: &sim_mjcf::xml::XmlRead) -> Result<UrdfRobot> {
+    let root = read_tree(read)?;
     let mujoco = parse_mujoco(&root)?;
     let mut robot = UrdfRobot::new("");
     robot.name = root.attr("name").map(str::to_owned);
@@ -181,15 +201,15 @@ impl Element {
 }
 
 /// The document's root element, read as MuJoCo 3.5.0's XML reader reads it
-/// (sim-mjcf's [`sim_mjcf::xml::read`]: tinyxml2's rules, refused in MuJoCo's
-/// words) and then by quick-xml from the text it gives, without recursing; its
+/// (sim-mjcf's [`sim_mjcf::xml::read`] or [`sim_mjcf::xml::read_bytes`]:
+/// tinyxml2's rules, refused in MuJoCo's words), read here by quick-xml from
+/// the text it gives, without recursing; its
 /// root as MuJoCo 3.5.0's loader takes it (`xml.cc`, `SpecFromXML`): a URDF's
 /// `robot` in any case (measured: `<ROBOT>`, `<rObOt>` load), an MJCF
 /// `<mujoco>` refused (registry D-URDF-MJCF-ROOT), any other root, and none, in
 /// MuJoCo's words. The reader's depth limit (an element that is not
 /// self-closing at 498 at most) bounds the tree, whose drop recurses.
-fn read_tree(xml: &str) -> Result<Element> {
-    let read = sim_mjcf::xml::read(xml).map_err(UrdfError::Xml)?;
+fn read_tree(read: &sim_mjcf::xml::XmlRead) -> Result<Element> {
     match read.root() {
         None => return Err(UrdfError::Document("XML root element not found".into())),
         Some(root) if root.eq_ignore_ascii_case("robot") => {}
