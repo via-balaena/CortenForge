@@ -3403,18 +3403,14 @@ fn each_mesh_urdf_loads_from_its_file_as_mujocos_import() {
     );
 }
 
-/// Text has no directory: a URDF whose mesh's file is beside it loads from its
-/// file and is refused from its text.
+/// A URDF whose mesh's file is beside it loads from its file, the mesh found
+/// from the file's directory (from text, from the working directory:
+/// `tests/text_working_dir.rs`).
 #[test]
-fn a_mesh_urdf_loads_from_its_file_not_from_its_text() {
+fn a_mesh_urdf_loads_from_its_file() {
     let dir = ScratchDir::new("text");
     std::fs::write(dir.0.join("tet.stl"), tetrahedron(1.0)).unwrap();
     let urdf = r#"<robot name="r"><link name="base"><inertial><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial><collision><geometry><mesh filename="tet.stl"/></geometry></collision></link></robot>"#;
     std::fs::write(dir.0.join("robot.urdf"), urdf).unwrap();
     load_urdf_model_from_file(dir.0.join("robot.urdf")).unwrap();
-    let error = load_urdf_model(urdf).unwrap_err();
-    assert!(
-        error.to_string().contains("no base path provided"),
-        "{error}"
-    );
 }

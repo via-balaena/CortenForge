@@ -730,14 +730,6 @@ impl MjcfError {
         }
     }
 
-    /// An `<include>` the parser meets unexpanded: a string's, as only a
-    /// file's are expanded (`include.rs`) before it is parsed.
-    pub(crate) fn unexpanded_include() -> Self {
-        Self::include(
-            "<include> elements require file-based loading; use load_model_from_file() instead",
-        )
-    }
-
     /// An [`MjcfError::TooDeep`].
     pub(crate) fn too_deep(limit: usize) -> Self {
         Self::TooDeep {

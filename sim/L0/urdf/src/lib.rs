@@ -140,11 +140,10 @@ pub use validation::{ValidationResult, validate};
 /// 2. Converts to MJCF XML (single compilation path)
 /// 3. Compiles it with sim-mjcf (`parse_mjcf_str`, `model_from_mjcf`)
 ///
-/// Text has no directory: a mesh's relative file name (under URDF's
-/// `strippath`, every one) is refused here unless a `meshdir` or `assetdir`
-/// places it, where MuJoCo 3.5.0's string load looks for it from the working
-/// directory (ledger L467). A URDF whose meshes sit beside it loads with
-/// [`load_urdf_model_from_file`].
+/// A mesh's relative file name (under URDF's `strippath`, every one) is
+/// found from the process's working directory, as MuJoCo 3.5.0's
+/// `from_xml_string` finds it. A URDF whose meshes sit beside it, elsewhere,
+/// loads with [`load_urdf_model_from_file`].
 ///
 /// # Example
 ///

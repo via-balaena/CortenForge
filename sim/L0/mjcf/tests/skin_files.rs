@@ -366,19 +366,3 @@ fn a_negative_vertex_count_is_refused() {
         "{error}"
     );
 }
-
-/// A document read from a string has no directory: a skin's relative file
-/// is refused, as a mesh's is, where MuJoCo 3.5.0 opens it from the
-/// process's working directory (registry `D-SKIN`; review FW-1).
-#[test]
-fn a_string_loaded_skin_names_no_relative_file() {
-    let error = sim_mjcf::load_model(
-        r#"<mujoco><asset><skin name="s" file="s.skn"/></asset><worldbody><body name="b"><geom size=".1"/></body></worldbody></mujoco>"#,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains("is relative but no base path provided"),
-        "{error}"
-    );
-}

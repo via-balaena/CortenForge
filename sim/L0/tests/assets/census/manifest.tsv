@@ -5989,3 +5989,7 @@ c172fdace65ac37a	sim/L0/tests/integration/composite.rs:827
 4a947aa71c07362c	sim/L0/mjcf/tests/file_bytes.rs:157
 b62a630709ce7e8d	sim/L0/mjcf/tests/file_bytes.rs:189
 908942c428c33008	sim/L0/mjcf/tests/reader_files.rs:992
+0c7eacc490089642	sim/L0/mjcf/tests/text_working_dir.rs:102
+94b9e3849322f9c9	sim/L0/mjcf/tests/text_working_dir.rs:106
+bdc1462111c0de2e	sim/L0/mjcf/tests/text_working_dir.rs:110
+cd6b5d1f7dabb828	sim/L0/mjcf/tests/text_working_dir.rs:114

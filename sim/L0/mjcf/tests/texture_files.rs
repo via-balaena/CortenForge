@@ -730,21 +730,6 @@ fn a_file_past_2_gib_reads_as_empty() {
     assert!(error.contains("texture file is empty: '"), "{error}");
 }
 
-/// A document read from a string has no directory: a texture's relative
-/// file is refused, as a mesh's is, even where it lies in the process's
-/// working directory, from which MuJoCo 3.5.0 opens and loads it
-/// (registry `D-TEXTURE`).
-#[test]
-fn a_string_loaded_texture_names_no_relative_file() {
-    let error = sim_mjcf::load_model(&assets(r#"<texture name="t" type="2d" file="t.png"/>"#))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("is relative but no base path provided"),
-        "{error}"
-    );
-}
-
 /// Each check of a cube's image and of MuJoCo's format the first round of
 /// review found no test reaching (review RA-5): a height of 0; a grid of no
 /// column; an image the grid's columns, or its rows, do not divide; a symbol

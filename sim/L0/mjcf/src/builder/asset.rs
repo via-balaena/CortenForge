@@ -32,13 +32,14 @@ pub enum AssetKind {
 /// relative is opened from the model's directory, the two reduced together
 /// again (`VFS::Open`, `user_vfs.cc:151-152`). So `..` is taken away by its text, not
 /// by the file system: `sub/nowhere/../m.obj` is `sub/m.obj` whether or not
-/// `sub/nowhere` exists.
+/// `sub/nowhere` exists. With no `base_path`, a model loaded from text, the
+/// model's directory is the process's working directory (`""`), as MuJoCo
+/// 3.5.0's `from_xml_string` takes it (measured: RL-12c5's start rows p and q).
 ///
 /// # Errors
 ///
-/// Returns why, for the caller to name its asset, if:
-/// - Path is relative but no base path or directory is available
-/// - Resolved path does not exist
+/// Returns why, for the caller to name its asset, if the resolved path does
+/// not exist.
 pub fn resolve_asset_path(
     file_path: &str,
     base_path: Option<&Path>,
@@ -46,21 +47,14 @@ pub fn resolve_asset_path(
     kind: AssetKind,
 ) -> Result<PathBuf, String> {
     let path = in_type_dir(&stripped_file(file_path, compiler), compiler, kind);
-    let resolved = if !abs_prefix(&path).is_empty() {
-        PathBuf::from(&path)
-    } else if let Some(base) = base_path {
+    let resolved = if abs_prefix(&path).is_empty() {
+        let base = base_path.unwrap_or_else(|| Path::new(""));
         match base.to_str() {
             Some(base) => PathBuf::from(path_reduce(&combine(base, &path))),
             None => base.join(&path),
         }
-    } else if type_dir(compiler, kind).is_some() {
-        // No model directory: the directory and file, relative to the
-        // process's working directory, as before.
-        PathBuf::from(&path)
     } else {
-        return Err(format!(
-            "asset file '{file_path}' is relative but no base path provided (use load_model_from_file or pass base_path to model_from_mjcf)"
-        ));
+        PathBuf::from(&path)
     };
 
     if !resolved.exists() {
@@ -265,15 +259,21 @@ mod tests {
         assert_eq!(result.unwrap(), mesh_path);
     }
 
-    /// Test resolve_asset_path fails for relative path without base_path.
+    /// A relative path without base_path is looked for from the process's
+    /// working directory (the crate's, in a test, which holds no such file).
     #[test]
-    fn test_resolve_asset_path_relative_no_base() {
+    fn test_resolve_asset_path_relative_no_base_is_the_working_directory() {
         let compiler = MjcfCompiler::default();
-        let result = resolve_asset_path("meshes/test.stl", None, &compiler, AssetKind::Mesh);
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(err.contains("relative"));
-        assert!(err.contains("no base path"));
+        let result = resolve_asset_path(
+            "meshes/../meshes/test.stl",
+            None,
+            &compiler,
+            AssetKind::Mesh,
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "asset file not found: 'meshes/../meshes/test.stl' (resolved to 'meshes/test.stl')"
+        );
     }
 
     /// Test resolve_asset_path fails for relative path when file doesn't exist.
