@@ -1,0 +1,1 @@
+<mujoco><compiler fusestatic="true"/><worldbody><body name="m" pos="0 0 1"><freejoint/><geom type="sphere" size=".05"/><site name="sa" pos="0 0 .1"/><site name="sb" pos="0 .1 0"/></body><body name="n" pos="1 0 1"><geom name="gn" type="sphere" size=".1"/></body></worldbody><tendon><spatial><site site="sa"/><geom geom=""/><site site="sb"/></spatial></tendon></mujoco>

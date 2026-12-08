@@ -34,6 +34,8 @@ impl ModelBuilder {
         select(&mut self.geom_condim, order);
         select(&mut self.geom_shellinertia_on_mesh, order);
         select(&mut self.geom_sdf_names_no_mesh, order);
+        select(&mut self.geom_sdf_plugin, order);
+        select(&mut self.geom_mesh_named, order);
         select(&mut self.geom_contype, order);
         select(&mut self.geom_conaffinity, order);
         select(&mut self.geom_name, order);

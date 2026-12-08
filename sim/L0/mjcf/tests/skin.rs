@@ -643,7 +643,7 @@ fn a_bones_empty_body_name_after_fusestatic_is_refused() {
     // MuJoCo rebuilds its body name map after `fusestatic` without clearing
     // it, so where every unnamed body was fused away, "" keeps the old index
     // and names the body now there; this crate refuses it (registry
-    // `D-SKIN-BONE-FUSED-NAME`; fix-diff review FA-6's documents, which
+    // `D-FUSED-EMPTY-BODY`; fix-diff review FA-6's documents, which
     // MuJoCo 3.5.0 loads, measured 2026-12-02).
     for (doc, words) in [
         (

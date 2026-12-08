@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="a" pos="0 0 1"><joint type="hinge" axis="0 1 0"/><joint type="hinge" axis="1 0 0"/><geom type="sphere" size=".05" pos=".1 0 0"/></body></worldbody></mujoco>

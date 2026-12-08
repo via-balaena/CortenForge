@@ -16,11 +16,12 @@
 //! (`:7113`, `:7142`), which this crate does not make (no sensor here takes a
 //! mesh).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sim_core::{EqualityType, MjObjectType, WrapType};
 
-use super::ModelBuilder;
+use super::{ModelBuilder, find_object};
+use crate::error::MjcfError;
 use crate::types::{MjcfGeom, MjcfModel, MjcfSensorType, SpatialPathElement};
 
 /// The names of the geoms MuJoCo marks not visual, so that `discardvisual`
@@ -30,7 +31,9 @@ use crate::types::{MjcfGeom, MjcfModel, MjcfSensorType, SpatialPathElement};
 /// whose `objtype` is not written, which MuJoCo refuses and this crate reads
 /// by its name, keeps a geom of that name. With them, the names of the
 /// meshes a geom that is not visual names (`meshes`) and of those any geom
-/// names (`named_meshes`).
+/// names (`named_meshes`). A reference written "" is held as "", which names
+/// no geom here: the geom it binds, and that geom's mesh, are kept by
+/// [`ModelBuilder::discard_visual`], which finds it as fusion left the geoms.
 pub struct Referenced {
     geoms: HashSet<String>,
     meshes: HashSet<String>,
@@ -126,9 +129,12 @@ impl Referenced {
     }
 
     /// Whether a geom of this resolved `contype` and `conaffinity` and this
-    /// name is visual.
+    /// name is visual. A geom written `name=""` is unnamed: a reference
+    /// written "" keeps only the geom it binds (review RL-12c4 RB-1).
     fn is_visual(&self, contype: u32, conaffinity: u32, name: Option<&str>) -> bool {
-        contype == 0 && conaffinity == 0 && !name.is_some_and(|n| self.geoms.contains(n))
+        contype == 0
+            && conaffinity == 0
+            && !name.is_some_and(|n| !n.is_empty() && self.geoms.contains(n))
     }
 
     /// Whether the tree's `geom` is visual, its `contype` and `conaffinity`
@@ -172,22 +178,44 @@ impl ModelBuilder {
     /// MuJoCo's `IndexAssets` does under `discardvisual`, once every element
     /// has been built and checked: each body keeps the mass, inertia and
     /// inertial frame its geoms gave it, the visual ones among them, and
-    /// every geom and mesh reference is renumbered.
-    pub(crate) fn discard_visual(&mut self, referenced: &Referenced) {
+    /// every geom and mesh reference is renumbered. The geom a reference
+    /// written "" binds, if it is of type `sdf` with a `<plugin>`, is this
+    /// crate's refusal (registry D-GEOM-SDF-PLUGIN), returned to be named
+    /// after the keyframes with the others [`super::geom::sdf_plugin_fault`]
+    /// finds.
+    pub(crate) fn discard_visual(&mut self, referenced: &Referenced) -> Option<MjcfError> {
+        // A reference written "" names the last unnamed geom as fusion left
+        // the geoms, before the discard ([`find_object`]), which MuJoCo marks
+        // not visual as it marks one a name finds (`IndexAssets`,
+        // `user_model.cc:4976`, after the pairs are compiled again past
+        // fusion, `:4953`), and keeps with its mesh (review RL-12c4 RB-2).
+        let empty = referenced
+            .geoms
+            .contains("")
+            .then(|| find_object(&HashMap::new(), &self.geom_name, ""))
+            .flatten();
         let keep: Vec<bool> = (0..self.geom_type.len())
             .map(|g| {
-                !referenced.is_visual(
-                    self.geom_contype[g],
-                    self.geom_conaffinity[g],
-                    self.geom_name[g].as_deref(),
-                )
+                empty == Some(g)
+                    || !referenced.is_visual(
+                        self.geom_contype[g],
+                        self.geom_conaffinity[g],
+                        self.geom_name[g].as_deref(),
+                    )
             })
             .collect();
+        // The mesh it names, whatever its type: MuJoCo marks the mesh of each
+        // geom that is not visual (`user_model.cc:1890-1895`), a primitive
+        // fitted to it among them (review RL-12c4 FA-1).
+        let empty_mesh = empty.and_then(|g| self.geom_mesh_named[g].as_deref());
         let mesh_keep: Vec<bool> = self
             .mesh_name
             .iter()
-            .map(|name| referenced.keeps_mesh(name))
+            .map(|name| referenced.keeps_mesh(name) || empty_mesh == Some(name.as_str()))
             .collect();
+        let sdf_plugin = empty
+            .filter(|&g| self.geom_sdf_plugin[g])
+            .map(|g| super::geom::sdf_plugin_error(self.geom_name[g].as_deref().unwrap_or("")));
         let geom_id = renumbered(&keep);
         let mesh_id = renumbered(&mesh_keep);
         // A reference to a geom MuJoCo marks not visual, which is kept.
@@ -251,6 +279,7 @@ impl ModelBuilder {
                 }
             }
         }
+        sdf_plugin
     }
 }
 

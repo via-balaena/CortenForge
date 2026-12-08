@@ -49,10 +49,8 @@ pub fn a_tuple_throws_for_any_body(mjcf: &MjcfModel) -> bool {
 /// empty), as MuJoCo's `FindObject` finds one (`user_model.cc:1577-1582`) in
 /// its kind's list (`:850-877`), before fusion and `discardvisual` change
 /// them: a body or `xbody` among the bodies, the world's among them; a joint,
-/// geom, site, camera or light among each body's (a joint by the name this
-/// crate gives an unnamed one in a named body too, which MuJoCo's has not,
-/// ledger L377); every other kind among its own names; a `dof` never, MuJoCo
-/// having no list of them.
+/// geom, site, camera or light among each body's; every other kind among its
+/// own names; a `dof` never, MuJoCo having no list of them.
 fn holds_object(mjcf: &MjcfModel, objtype: &str, name: &str) -> bool {
     let in_tree = |found: &dyn Fn(&MjcfBody) -> bool| {
         let mut stack = vec![&mjcf.worldbody];

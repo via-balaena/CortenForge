@@ -339,13 +339,9 @@ mod tests {
 
     #[test]
     fn test_anonymous_joint_in_anonymous_body_no_dup() {
-        // Pre-fix bug: parser auto-filled anonymous joint names as
-        // `{body.name}_joint{N}`. With multiple anonymous bodies (each
-        // resetting joint_counter to 0), all anonymous joints became
-        // `_joint0`, hitting validate()'s duplicate-joint guard and
-        // failing load. Fix mirrors the anonymous-body convention:
-        // when body.name is empty, leave joint.name empty too —
-        // validation.rs:211 already exempts empty joint names.
+        // Unnamed joints are no repeat of each other: an empty name is no
+        // name (`tests/unnamed_joints.rs`: an unnamed joint in a named body
+        // has none either, as MuJoCo 3.5.0 leaves it).
         let mjcf = r#"
             <mujoco model="anon-chain">
                 <worldbody>

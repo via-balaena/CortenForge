@@ -1,0 +1,1 @@
+<mujoco><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom size=".05" pos=".1 0 0"/></body><body name="c" pos="1 0 1"><freejoint/><geom size=".05"/><geom name="h" size=".1" pos=".1 0 0"/></body></worldbody><contact><pair geom1="" geom2="g"/></contact></mujoco>

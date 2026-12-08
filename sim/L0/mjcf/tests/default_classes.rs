@@ -833,7 +833,7 @@ fn an_unknown_class_is_located_at_its_element() {
         "(composite in body 'b')",
         "(flex in body 'b')",
         "(plugin in body 'b')",
-        "(joint 'b_joint0' in body 'b')",
+        "(joint in body 'b')",
         "(geom in body 'b')",
         "(site in body 'b')",
         "(camera in body 'b')",

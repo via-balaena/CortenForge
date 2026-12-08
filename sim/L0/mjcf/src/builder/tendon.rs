@@ -8,7 +8,7 @@ use sim_core::{GeomType, MjJointType, Model, TendonType, WrapType};
 use tracing::warn;
 
 use super::limits::{self, Pair};
-use super::{DEFAULT_SOLIMP, DEFAULT_SOLREF, ModelBuilder, written_over};
+use super::{DEFAULT_SOLIMP, DEFAULT_SOLREF, ModelBuilder, find_object, written_over};
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::types::{MjcfTendon, MjcfTendonType, SpatialPathElement};
 
@@ -94,7 +94,9 @@ impl ModelBuilder {
                     });
                     for (joint_name, coef) in &tendon.joints {
                         // Resolve joint name → index → DOF address
-                        let Some(&jnt_idx) = self.joint_name_to_id.get(joint_name.as_str()) else {
+                        let Some(jnt_idx) =
+                            find_object(&self.joint_name_to_id, &self.jnt_name, joint_name)
+                        else {
                             fault.get_or_insert_with(|| {
                                 MjcfError::undefined(ElementKind::Joint, joint_name)
                             });
@@ -159,7 +161,7 @@ impl ModelBuilder {
         for (i, elem) in tendon.path_elements.iter().enumerate() {
             let (kind, objid, prm, side) = match elem {
                 SpatialPathElement::Site { site } => {
-                    let id = self.site_name_to_id.get(site.as_str()).copied();
+                    let id = find_object(&self.site_name_to_id, &self.site_name, site);
                     if id.is_none() {
                         reference.get_or_insert_with(|| {
                             MjcfError::invalid_model(format!("site '{site}' not found in wrap {i}"))
@@ -168,7 +170,7 @@ impl ModelBuilder {
                     (WrapType::Site, id.unwrap_or(0), 0.0, usize::MAX)
                 }
                 SpatialPathElement::Geom { geom, sidesite } => {
-                    let id = self.geom_name_to_id.get(geom.as_str()).copied();
+                    let id = find_object(&self.geom_name_to_id, &self.geom_name, geom);
                     let fault = match id {
                         None => Some(format!("geom '{geom}' not found in tendon {t}, wrap {i}")),
                         Some(g)

@@ -113,7 +113,6 @@ pub(super) fn parse_body<R: BufRead>(
         return Ok(body);
     }
     let mut buf = Vec::new();
-    let mut joint_counter = 0;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -139,15 +138,6 @@ pub(super) fn parse_body<R: BufRead>(
                         } else {
                             parse_leaf(reader, e, child_empty, parse_freejoint_attrs)?
                         };
-                        // Auto-generate name only when the parent body has a
-                        // name. Anonymous joints in anonymous bodies stay
-                        // empty — mirrors the parser's anonymous-body fix
-                        // (commit `c7fa0c25`); validation.rs:211 exempts
-                        // empty joint names from the dedup check.
-                        if joint.name.is_empty() && !body.name.is_empty() {
-                            joint.name = format!("{}_joint{}", body.name, joint_counter);
-                            joint_counter += 1;
-                        }
                         joint.body = Some(body.name.clone());
                         body.joints.push(joint);
                         body.items.push(MjcfItem::Joint);

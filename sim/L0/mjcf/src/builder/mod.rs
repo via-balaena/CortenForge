@@ -103,6 +103,26 @@ fn named_first(tree: Option<MjcfError>, hfield: Option<MjcfError>, later: MjcfEr
     }
 }
 
+/// The object of a kind a reference names, as MuJoCo 3.5.0's compiler finds
+/// it (`FindObject`, `user_model.cc:1577-1582`, `findobject`, `:1531-1550`):
+/// its map files every object of the kind under its name, an unnamed one
+/// under "", a later one over an earlier (`ProcessList_`, `:4436`), so ""
+/// names the last unnamed object of `names`, and none where the kind has
+/// none; another name, the object `ids` files under it.
+pub fn find_object(
+    ids: &HashMap<String, usize>,
+    names: &[Option<String>],
+    name: &str,
+) -> Option<usize> {
+    if name.is_empty() {
+        names
+            .iter()
+            .rposition(|n| n.as_deref().is_none_or(str::is_empty))
+    } else {
+        ids.get(name).copied()
+    }
+}
+
 /// What MuJoCo 3.5.0 pads a keyframe's short fields with
 /// ([`ModelBuilder::key_qpos_writes`] folded, [`ModelBuilder::key_mocap_pad`]).
 struct KeyPads {
@@ -504,10 +524,7 @@ fn model_from_mjcf_unwrapped(
         base_path,
         // An empty name names an unnamed body, as MuJoCo's name map holds
         // one (`user_model.cc:4436`; review RA-3).
-        |name| {
-            builder.body_name_to_id.contains_key(name)
-                || (name.is_empty() && builder.body_name.iter().any(Option::is_none))
-        },
+        |name| find_object(&builder.body_name_to_id, &builder.body_name, name).is_some(),
         |name| materials.contains(name),
     )
     .err();
@@ -635,9 +652,9 @@ fn model_from_mjcf_unwrapped(
     builder.sync_flex_vertex_masses();
     // `discardvisual`'s deletions, after every element has been built and
     // checked, as MuJoCo's `IndexAssets` makes them (`user_model.cc:4976`).
-    if let Some(referenced) = &referenced {
-        builder.discard_visual(referenced);
-    }
+    let discard_sdf_plugin = referenced
+        .as_ref()
+        .and_then(|referenced| builder.discard_visual(referenced));
 
     // Build final model
     let body_sleep_policy = builder.body_sleep_policy.clone();
@@ -726,9 +743,7 @@ fn model_from_mjcf_unwrapped(
     // condim outside 1 to 6 (`D-FLEX-CONDIM-RANGE`, which MuJoCo loads), a
     // flex's stretching or a dim-3 flex's Young's modulus (`D-FLEX-MEMBRANE`,
     // `D-FLEX-TET-ELASTICITY`, which MuJoCo computes), an edge of three
-    // triangles in a flex that bends (`D-FLEX-BEND-NONMANIFOLD`), a
-    // pair naming a geom "" where the model has an unnamed geom
-    // (`D-PAIR-NO-GEOM`, which MuJoCo binds to it), a frame sensor of a
+    // triangles in a flex that bends (`D-FLEX-BEND-NONMANIFOLD`), a frame sensor of a
     // camera or in a camera's frame (`D-FRAME-SENSOR-CAMERA`, which MuJoCo
     // makes), a rangefinder on a camera (`D-RANGEFINDER-CAMERA`, which
     // MuJoCo makes); every check above has taken MuJoCo's value.
@@ -758,7 +773,9 @@ fn model_from_mjcf_unwrapped(
     if let Some(error) = mesh_plugin {
         return Err(error);
     }
-    if let Some(error) = sdf_plugin {
+    // The geom a reference written "" binds, which only the discard finds,
+    // after those the tree shows kept.
+    if let Some(error) = sdf_plugin.or(discard_sdf_plugin) {
         return Err(error);
     }
     if let Some(error) = flex_equality {
@@ -769,7 +786,6 @@ fn model_from_mjcf_unwrapped(
     }
     flex::check_flex_condims(&mjcf.flex)?;
     flex::check_flex_elasticity(&mjcf.flex)?;
-    contact::check_pair_geom_names(&mjcf.contact)?;
 
     // Each actuator's length range, as MuJoCo's compiler computes it after
     // `mj_setConst` (`user_model.cc:5132`), with every tendon's length at
@@ -1136,6 +1152,13 @@ pub struct ModelBuilder {
     /// Whether each geom is an SDF geom that names no mesh, which
     /// `check_bodies` refuses in MuJoCo's order.
     pub(crate) geom_sdf_names_no_mesh: Vec<bool>,
+    /// Whether each geom is an SDF geom with a `<plugin>`, which this crate
+    /// refuses where `discardvisual` keeps it (registry D-GEOM-SDF-PLUGIN).
+    pub(crate) geom_sdf_plugin: Vec<bool>,
+    /// The mesh each geom names, of any type: a primitive fitted to a mesh
+    /// names one that `geom_mesh` does not hold, and `discardvisual` keeps it
+    /// with the geom a reference written "" binds.
+    pub(crate) geom_mesh_named: Vec<Option<String>>,
     pub(crate) geom_contype: Vec<u32>,
     pub(crate) geom_conaffinity: Vec<u32>,
     pub(crate) geom_name: Vec<Option<String>>,

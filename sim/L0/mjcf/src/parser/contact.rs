@@ -53,12 +53,10 @@ pub(super) fn parse_contact<R: BufRead>(
 /// Parse attributes of a `<contact><pair .../>` element.
 pub(super) fn parse_contact_pair_attrs(e: &BytesStart) -> Result<MjcfContactPair> {
     Attrs::read(e, "mujoco/contact/pair", |a| {
-        let geom1 = a
-            .string("geom1")
-            .ok_or_else(|| MjcfError::missing_attribute("pair", "geom1"))?;
-        let geom2 = a
-            .string("geom2")
-            .ok_or_else(|| MjcfError::missing_attribute("pair", "geom2"))?;
+        // A geom not written is "", as MuJoCo 3.5.0's reader leaves it (its
+        // schema requires neither), which its compiler binds as any "".
+        let geom1 = a.string("geom1").unwrap_or_default();
+        let geom2 = a.string("geom2").unwrap_or_default();
 
         Ok(MjcfContactPair {
             name: a.string("name"),

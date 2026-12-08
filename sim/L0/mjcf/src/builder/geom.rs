@@ -154,6 +154,10 @@ impl ModelBuilder {
         // (ledger L357); a mesh geom's is refused as its mesh is looked up.
         self.geom_sdf_names_no_mesh
             .push(geom_type == GeomType::Sdf && geom.mesh.as_deref().is_none_or(str::is_empty));
+        self.geom_sdf_plugin
+            .push(geom_type == GeomType::Sdf && geom.plugin.is_some());
+        self.geom_mesh_named
+            .push(geom.mesh.clone().filter(|m| !m.is_empty()));
         // `contype`/`conaffinity` are MuJoCo bitmask attributes accepted as
         // i32 from XML but always non-negative by spec.
         #[allow(clippy::cast_sign_loss)]
@@ -349,9 +353,10 @@ fn site_geom_type(site: &MjcfSite) -> Result<GeomType> {
 /// This crate's refusal of a geom of type `sdf` with a `<plugin>` (registry
 /// D-GEOM-SDF-PLUGIN): MuJoCo reads such a geom's field from the plugin
 /// (`engine_collision_sdf.c:275-276`, `engine_ray.c:899-901`), and sim-core
-/// runs no MuJoCo plugin. The first such geom that `discardvisual` keeps
-/// (with `referenced`, one that is not visual), the world's geoms first,
-/// then each body's before its children's; `None` where there is none.
+/// runs no MuJoCo plugin. The first such geom that is not visual with
+/// `referenced`, the world's geoms first, then each body's before its
+/// children's; `None` where there is none. The geom a reference written ""
+/// binds is checked by `discard_visual`.
 pub fn sdf_plugin_fault(
     mjcf: &MjcfModel,
     referenced: Option<&super::discard::Referenced>,
@@ -369,11 +374,14 @@ pub fn sdf_plugin_fault(
             })
             .or_else(|| body.children.iter().find_map(|c| first(c, referenced)))
     }
-    first(&mjcf.worldbody, referenced).map(|g| {
-        MjcfError::unsupported("a <plugin> on a geom of type sdf (registry D-GEOM-SDF-PLUGIN)").at(
-            Location::named(ElementKind::Geom, g.name.as_deref().unwrap_or("")),
-        )
-    })
+    first(&mjcf.worldbody, referenced).map(|g| sdf_plugin_error(g.name.as_deref().unwrap_or("")))
+}
+
+/// This crate's refusal of the geom `name`, of type `sdf` with a `<plugin>`
+/// (registry D-GEOM-SDF-PLUGIN).
+pub fn sdf_plugin_error(name: &str) -> MjcfError {
+    MjcfError::unsupported("a <plugin> on a geom of type sdf (registry D-GEOM-SDF-PLUGIN)")
+        .at(Location::named(ElementKind::Geom, name))
 }
 
 /// A site's type and size, checked as MuJoCo 3.5.0's `mjCSite::Compile`

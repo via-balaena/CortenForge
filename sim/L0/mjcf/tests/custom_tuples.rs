@@ -256,11 +256,16 @@ fn with_discardvisual_a_tuple_names_what_the_document_defines() {
     assert_eq!(kept.map(|m| m.ngeom).ok(), Some(2));
 }
 
-/// A tuple naming an unnamed joint by the name this crate gives it
-/// (`b_joint0`) loads, where MuJoCo 3.5.0, whose unnamed joint has no name,
-/// refuses it ("unrecognized object '`b_joint0`' in tuple 0", measured
-/// 2026-12-02; registry `D-JOINT-MADE-UP-NAME`, ledger L377).
+/// A tuple naming an unnamed joint by the name this crate once gave it
+/// (`b_joint0`) is refused, as MuJoCo 3.5.0, whose unnamed joint has no
+/// name, refuses it ("unrecognized object '`b_joint0`' in tuple 0", measured
+/// 2026-12-02; ledger L377).
 #[test]
-fn an_unnamed_joint_is_found_by_the_name_this_crate_gives_it() {
-    assert!(load_model(r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="joint" objname="b_joint0"/></tuple></custom></mujoco>"#).is_ok());
+fn a_tuple_cannot_name_an_unnamed_joint() {
+    let error = load_model(r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint/><geom size=".1"/></body></worldbody><custom><tuple name="t"><element objtype="joint" objname="b_joint0"/></tuple></custom></mujoco>"#)
+        .map_or_else(|e| e.to_string(), |_| String::new());
+    assert!(
+        error.starts_with("unrecognized object 'b_joint0' in tuple 0"),
+        "{error}"
+    );
 }

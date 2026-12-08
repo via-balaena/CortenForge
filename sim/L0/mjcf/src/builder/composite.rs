@@ -6,7 +6,7 @@
 //! In MuJoCo 3.4.0, only `type="cable"` is non-deprecated. All other composite
 //! types return deprecation errors matching MuJoCo's exact messages.
 
-use nalgebra::{Rotation3, UnitQuaternion, Vector3};
+use nalgebra::Vector3;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::path::Path;
@@ -14,7 +14,9 @@ use std::path::Path;
 use super::flexcomp::{MadeFlexcomp, make_flexcomp};
 use super::geom::resolve_geom_fromto;
 use super::items::{Contents, Element};
-use super::orientation::rot_vec_quat;
+use super::orientation::{
+    axis_angle2quat, crossvec, dot3, frame2quat, mulquat, normvec, rot_vec_quat,
+};
 use crate::defaults::DefaultResolver;
 use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
@@ -393,75 +395,50 @@ fn generate_vertices(composite: &MjcfComposite) -> Vec<[f64; 3]> {
 /// (`uservert`), so their difference is a float subtraction, then widened.
 // The rounding to a float is the point: the vertices are floats.
 #[allow(clippy::cast_possible_truncation)]
-fn float_difference(to: [f64; 3], from: [f64; 3]) -> Vector3<f64> {
-    Vector3::new(
+fn float_difference(to: [f64; 3], from: [f64; 3]) -> [f64; 3] {
+    [
         f64::from(to[0] as f32 - from[0] as f32),
         f64::from(to[1] as f32 - from[1] as f32),
         f64::from(to[2] as f32 - from[2] as f32),
-    )
+    ]
 }
 
-/// Discrete Bishop frame: compute quaternion orientation for a cable segment.
-/// Matches `mjuu_updateFrame()` in `user_util.cc`.
-/// Returns `(quaternion, edge_length)`.
+/// `mjuu_updateFrame` (`user_util.cc:620-656`), op for op: the cable's
+/// moving frame carried onto `edge`, `normal` updated; returns the frame's
+/// quaternion (`mjuu_frame2quat` of tangent, normal and binormal) and the
+/// edge's length. The first edge takes its binormal from `tangent × tnext`
+/// and keeps it as the frame's third axis; a later edge turns the normal
+/// about `tprev × tangent` by the angle between them, then takes the
+/// binormal as `tangent × normal`. Each vector is made unit by `normvec`,
+/// which leaves one shorter than 1e-7 as it is.
 fn update_frame(
-    normal: &mut Vector3<f64>,
-    edge: &Vector3<f64>,
-    tprev: &Vector3<f64>,
-    tnext: &Vector3<f64>,
+    normal: &mut [f64; 3],
+    edge: &[f64; 3],
+    tprev: &[f64; 3],
+    tnext: &[f64; 3],
     first: bool,
-) -> (UnitQuaternion<f64>, f64) {
-    let length = edge.norm();
-    let tangent = if length > 1e-10 {
-        edge / length
-    } else {
-        Vector3::x()
-    };
-
+) -> ([f64; 4], f64) {
+    let mut tangent = *edge;
+    normvec(&mut tangent);
+    let mut binormal;
     if first {
-        // Initialize from tangent and next tangent
-        let mut binormal = tangent.cross(tnext);
-        let bn = binormal.norm();
-        if bn > 1e-10 {
-            binormal /= bn;
-        } else {
-            binormal = Vector3::zeros();
-        }
-        *normal = binormal.cross(&tangent);
-        let nn = normal.norm();
-        if nn > 1e-10 {
-            *normal /= nn;
-        } else {
-            *normal = Vector3::zeros();
-        }
+        binormal = crossvec(&tangent, tnext);
+        normvec(&mut binormal);
+        *normal = crossvec(&binormal, &tangent);
+        normvec(normal);
     } else {
-        // Darboux rotation: rotate normal about vertex binormal
-        let mut binormal_axis = tprev.cross(&tangent);
-        let ba_norm = binormal_axis.norm();
-        let angle = ba_norm.atan2(tprev.dot(&tangent));
-        if ba_norm > 1e-10 {
-            binormal_axis /= ba_norm;
-            let rot = UnitQuaternion::from_axis_angle(
-                &nalgebra::Unit::new_unchecked(binormal_axis),
-                angle,
-            );
-            *normal = rot * *normal;
-        }
-        let nn = normal.norm();
-        if nn > 1e-10 {
-            *normal /= nn;
-        }
+        binormal = crossvec(tprev, &tangent);
+        let angle = normvec(&mut binormal).atan2(dot3(tprev, &tangent));
+        let darboux = axis_angle2quat(&binormal, angle);
+        *normal = rot_vec_quat(*normal, darboux);
+        normvec(normal);
+        binormal = crossvec(&tangent, normal);
+        normvec(&mut binormal);
     }
-
-    let binormal = tangent.cross(normal);
-    let bn = binormal.norm();
-    let binormal_normalized = if bn > 1e-10 { binormal / bn } else { binormal };
-
-    // Construct rotation matrix from frame vectors [tangent, normal, binormal] and convert to quat
-    let rot_matrix = nalgebra::Matrix3::from_columns(&[tangent, *normal, binormal_normalized]);
-    let quat = UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(rot_matrix));
-
-    (quat, length)
+    (
+        frame2quat(&tangent, normal, &binormal),
+        dot3(edge, edge).sqrt(),
+    )
 }
 
 /// Generate cable body chain from a composite definition.
@@ -477,79 +454,86 @@ fn make_cable(composite: &MjcfComposite) -> Result<(Vec<MjcfBody>, Vec<MjcfConta
 
     let mut bodies: Vec<MjcfBody> = Vec::new();
     let mut excludes: Vec<MjcfContactExclude> = Vec::new();
-    let mut normal = Vector3::new(0.0, 1.0, 0.0);
-    let mut prev_quat = UnitQuaternion::identity();
+    // `MakeCable` (`user_composite.cc:291-293`).
+    let mut normal = [0.0, 1.0, 0.0];
+    let mut prev_quat = [1.0, 0.0, 0.0, 0.0];
 
+    let last_idx = num_bodies - 1;
     for ix in 0..num_bodies {
-        let last_idx = num_bodies - 1;
         let is_first = ix == 0;
         let is_last = ix == last_idx;
+        let is_secondlast = ix + 1 == last_idx;
 
-        // Compute edge vector (current vertex to next vertex)
+        // The edge and its neighbours (`AddCableBody`, `:330-344`): the
+        // previous one made unit, its length kept; the next one set only
+        // where this body is not the last. A cable of one body reads it
+        // unset in MuJoCo (D-CABLE-ONE-BODY); here it is zero.
         let edge = float_difference(verts[ix + 1], verts[ix]);
-
-        // Previous tangent (for Darboux frame rotation)
-        let mut tprev = Vector3::zeros();
-        let mut length_prev = 0.0;
-        if !is_first {
+        let mut tprev = [0.0; 3];
+        let length_prev = if is_first {
+            0.0
+        } else {
             tprev = float_difference(verts[ix], verts[ix - 1]);
-            length_prev = tprev.norm();
-            if length_prev > 1e-10 {
-                tprev /= length_prev;
-            }
-        }
-
-        // Next tangent (for initial frame computation)
-        let mut tnext = Vector3::zeros();
+            normvec(&mut tprev)
+        };
+        let mut tnext = [0.0; 3];
         if !is_last {
             tnext = float_difference(verts[ix + 2], verts[ix + 1]);
-            let tn = tnext.norm();
-            if tn > 1e-10 {
-                tnext /= tn;
-            }
+            normvec(&mut tnext);
         }
 
         // Update moving frame
         let (this_quat, length) = update_frame(&mut normal, &edge, &tprev, &tnext, is_first);
 
-        // Body, joint, geom names (matching MuJoCo naming convention)
-        let body_name = match (is_first, is_last) {
-            (true, _) => format!("{prefix}B_first"),
-            (_, true) => format!("{prefix}B_last"),
-            _ => format!("{prefix}B_{ix}"),
-        };
-        let next_body_name = if is_last {
-            // Last body has no next — but excludes skip last body anyway
-            String::new()
-        } else if ix + 1 == last_idx {
-            format!("{prefix}B_last")
+        // The names in `AddCableBody`'s branch order (`:350-368`): `first`
+        // before `secondlast`, so the first of two bodies names `B_1` as
+        // the next, a body the cable does not make (it names that one
+        // `B_last`), and its exclude is refused as MuJoCo refuses it.
+        let (body_name, next_body_name, joint_name) = if is_first {
+            (
+                format!("{prefix}B_first"),
+                format!("{prefix}B_{}", ix + 1),
+                format!("{prefix}J_first"),
+            )
+        } else if is_last {
+            (
+                format!("{prefix}B_last"),
+                format!("{prefix}B_first"),
+                format!("{prefix}J_last"),
+            )
+        } else if is_secondlast {
+            (
+                format!("{prefix}B_{ix}"),
+                format!("{prefix}B_last"),
+                format!("{prefix}J_{ix}"),
+            )
         } else {
-            format!("{prefix}B_{}", ix + 1)
-        };
-        let joint_name = match (is_first, is_last) {
-            (true, _) => format!("{prefix}J_first"),
-            (_, true) => format!("{prefix}J_last"),
-            _ => format!("{prefix}J_{ix}"),
+            (
+                format!("{prefix}B_{ix}"),
+                format!("{prefix}B_{}", ix + 1),
+                format!("{prefix}J_{ix}"),
+            )
         };
         let geom_name = format!("{prefix}G{ix}");
 
-        // Body position and orientation (matching AddCableBody:373-389)
+        // Body position and orientation (`:375-389`): the first body at the
+        // offset plus its float vertex, turned by the frame; each later one
+        // the previous edge's length along x, turned by the conjugate of the
+        // previous frame times this one (`mjuu_mulquat`, made unit).
         let (body_pos, body_quat) = if is_first {
-            let pos = Vector3::new(
-                composite.offset[0] + verts[ix][0],
-                composite.offset[1] + verts[ix][1],
-                composite.offset[2] + verts[ix][2],
-            );
             (
-                pos,
-                nalgebra::Vector4::new(this_quat.w, this_quat.i, this_quat.j, this_quat.k),
+                Vector3::new(
+                    composite.offset[0] + verts[ix][0],
+                    composite.offset[1] + verts[ix][1],
+                    composite.offset[2] + verts[ix][2],
+                ),
+                this_quat,
             )
         } else {
-            let pos = Vector3::new(length_prev, 0.0, 0.0);
-            let dquat = prev_quat.inverse() * this_quat;
+            let negquat = [prev_quat[0], -prev_quat[1], -prev_quat[2], -prev_quat[3]];
             (
-                pos,
-                nalgebra::Vector4::new(dquat.w, dquat.i, dquat.j, dquat.k),
+                Vector3::new(length_prev, 0.0, 0.0),
+                mulquat(&negquat, &this_quat),
             )
         };
 
@@ -592,7 +576,7 @@ fn make_cable(composite: &MjcfComposite) -> Result<(Vec<MjcfBody>, Vec<MjcfConta
         let cable_body = MjcfBody {
             name: body_name.clone(),
             pos: body_pos,
-            quat: body_quat,
+            quat: nalgebra::Vector4::from(body_quat),
             geoms: vec![geom],
             joints: joint.into_iter().collect(),
             sites,
