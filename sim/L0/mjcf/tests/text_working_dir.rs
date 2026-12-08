@@ -3,7 +3,7 @@
 //! and `MjSpec.from_string` find them: the text is read as a model file named
 //! `model_.xml` there (ledger L467). Each case was measured on MuJoCo 3.5.0,
 //! each in its own process, on a twin of this test's tree (RL-12c5's
-//! `twin_t.py`, `twin_t2.py`): which tetrahedron a mesh is read from (its
+//! `twin_t.py`, `twin_t2.py`, C5's twins): which tetrahedron a mesh is read from (its
 //! edge), an include's timestep, a texture or skin read from the working
 //! directory where one of its kind's directory is empty, a refusal. A refusal
 //! is pinned in this crate's words: MuJoCo's for an include and an empty file;
@@ -108,6 +108,14 @@ fn write_tree(root: &Path) {
         (
             "sub/inc_mesh.xml",
             br#"<mujoco><asset><mesh name="m" file="tet.stl"/></asset></mujoco>"#,
+        ),
+        (
+            "sub/model_.xml",
+            br#"<mujoco><option timestep="0.006"/></mujoco>"#,
+        ),
+        (
+            "sub/inc_case.xml",
+            br#"<mujoco><include file="Model_.Xml"/></mujoco>"#,
         ),
         (
             "inc_latin1_comment.xml",
@@ -278,6 +286,38 @@ fn include_cases() -> Vec<Case> {
                 "include error: File 'model_.xml' already included (line 1: include)".into(),
             ),
         ),
+        // MuJoCo holds the text as `model_.xml` and opens it for any include
+        // whose last part is that name in any case, ahead of the disk: the
+        // text's copy repeats an include.
+        (
+            "an include named as the text, in a directory",
+            format!(r#"<mujoco><include file="sub/model_.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: File 'sub/model_.xml' already included (line 0: include)".into(),
+            ),
+        ),
+        (
+            "an include named as the text, in another case",
+            format!(r#"<mujoco><include file="sub/MODEL_.XML"/>{BODY}"#),
+            Made::Refused(
+                "include error: File 'sub/MODEL_.XML' already included (line 0: include)".into(),
+            ),
+        ),
+        (
+            "an include named as the text, naming nothing on disk",
+            format!(r#"<mujoco><include file="nowhere/model_.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: File 'nowhere/model_.xml' already included (line 0: include)"
+                    .into(),
+            ),
+        ),
+        (
+            "an included file's include named as the text",
+            format!(r#"<mujoco><include file="sub/inc_case.xml"/>{BODY}"#),
+            Made::Refused(
+                "include error: File 'sub/inc_case.xml' already included (line 0: include)".into(),
+            ),
+        ),
         (
             "an include twice",
             format!(r#"<mujoco><include file="inc.xml"/><include file="inc.xml"/>{BODY}"#),
@@ -314,4 +354,15 @@ fn a_model_from_text_reads_its_files_from_the_working_directory() {
         .collect();
     std::env::set_current_dir(before).unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // By path no virtual file system holds the model: an include named
+    // `model_.xml` opens its file (measured on MuJoCo 3.5.0; a guard, as
+    // before RL-12c5's C5).
+    let by_path = root.path().join("cwd/by_path.xml");
+    std::fs::write(
+        &by_path,
+        format!(r#"<mujoco><include file="sub/model_.xml"/>{BODY}"#),
+    )
+    .unwrap();
+    let model = sim_mjcf::load_model_from_file(&by_path).unwrap();
+    assert_eq!(model.timestep.to_bits(), 0.006_f64.to_bits());
 }

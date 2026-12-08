@@ -929,18 +929,14 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
 /// (`from_xml_string`): as a model file named `model_.xml` in the process's
 /// working directory, from which a relative asset file and an `<include>`
 /// are found ([`crate::parse_mjcf_str`], and [`model_from_mjcf`] with no
-/// `base_path`).
+/// `base_path`). An `<include>`, and an asset's `file`, opens any file the
+/// process may read — by an absolute path, or through `..` — as MuJoCo's do.
 pub fn load_model(xml: &str) -> Result<Model> {
     crate::stack::on_large_stack(|| {
         let mjcf = parse_model_text(xml)?;
         model_from_mjcf_unwrapped(&mjcf, None, true)
     })
 }
-
-/// The name MuJoCo 3.5.0 gives a model loaded from text (`from_xml_string`,
-/// `MjSpec.from_string`): an `<include>` of it is of a file already included
-/// (measured: "File 'model_.xml' already included").
-const TEXT_MODEL_FILE: &str = "model_.xml";
 
 /// A model's text parsed as MuJoCo 3.5.0 parses a model loaded from text
 /// (`from_xml_string`, `MjSpec.from_string`): as a model file named
@@ -952,11 +948,12 @@ const TEXT_MODEL_FILE: &str = "model_.xml";
 /// [`parse_model`].
 pub fn parse_model_text(xml: &str) -> Result<MjcfModel> {
     let read = crate::xml::read(xml)?;
-    parse_model(xml, &read, Path::new(TEXT_MODEL_FILE))
+    parse_model(xml, &read, crate::include::Source::Text)
 }
 
-/// A model's file `model_file` parsed as MuJoCo 3.5.0 parses it: `xml` its
-/// text, `read` what MuJoCo's XML reader made of it; its root checked, its
+/// A model's text parsed as MuJoCo 3.5.0 parses it: `xml` the text, `read`
+/// what MuJoCo's XML reader made of it, `source` its file or the text given;
+/// its root checked, its
 /// `<include>`s expanded ([`crate::include`]), a root `mujoco` in another
 /// case refused, the spliced document held to the reader's depth limit
 /// (registry D-INCLUDE-DEPTH), then parsed.
@@ -965,9 +962,13 @@ pub fn parse_model_text(xml: &str) -> Result<MjcfModel> {
 ///
 /// A root MuJoCo's loader refuses, an include it refuses (in its words), a
 /// spliced document nested too deep, or what the parser refuses.
-pub fn parse_model(xml: &str, read: &crate::xml::XmlRead, model_file: &Path) -> Result<MjcfModel> {
+pub fn parse_model(
+    xml: &str,
+    read: &crate::xml::XmlRead,
+    source: crate::include::Source<'_>,
+) -> Result<MjcfModel> {
     crate::parser::check_root(read)?;
-    let expanded_xml = crate::include::expand_includes(read.text(), xml, model_file)?;
+    let expanded_xml = crate::include::expand_includes(read.text(), xml, source)?;
     // A root `mujoco` in another case, refused once the includes are in,
     // as MuJoCo's schema refuses it, before this crate's depth rule for the
     // spliced document (D-INCLUDE-DEPTH) is met.
@@ -999,7 +1000,8 @@ const SPLICED_DEPTH_LIMIT: usize = 498;
 /// The file and each included file are read as bytes, as MuJoCo 3.5.0 reads
 /// them ([`crate::xml::read_bytes`]): a byte that is not UTF-8 where MuJoCo's
 /// XML reader drops it (a comment, …) is read past; one in a tag is refused
-/// ([`MjcfError::NotUtf8`], registry D-XML-NOT-UTF8).
+/// (registry D-XML-NOT-UTF8): [`MjcfError::NotUtf8`] in the model's file,
+/// [`MjcfError::Include`] at the `<include>` of an included one.
 ///
 /// # Arguments
 ///
@@ -1022,7 +1024,7 @@ pub fn load_model_from_file<P: AsRef<Path>>(path: P) -> Result<Model> {
         // with its <include>s expanded, on the loader's stack: the expansion
         // recurses once per nested include.
         let (xml, read) = crate::xml::read_bytes(bytes)?;
-        let mjcf = parse_model(&xml, &read, path)?;
+        let mjcf = parse_model(&xml, &read, crate::include::Source::File(path))?;
         model_from_mjcf_unwrapped(&mjcf, Some(dir.as_path()), true)
     })
 }
@@ -1044,8 +1046,9 @@ pub struct ModelFile {
 ///
 /// It is opened by its path reduced as text, so `lnk/../x.xml` is `x.xml`
 /// whatever `lnk` links to (`VFS::Open`, `user_vfs.cc:151-152`), and read to
-/// its size (`FileToMemory`, `user_util.cc:1118-1175`: no byte past
-/// `i32::MAX`, from a directory or from a device whose size reads 0). A path
+/// its size (`FileToMemory`, `user_util.cc:1118-1175`: no byte from a file
+/// of more than `i32::MAX` bytes, a directory or a device whose size reads
+/// 0). A path
 /// that is not UTF-8 is opened as given. [`load_model_from_file`] and
 /// sim-urdf's `load_urdf_model_from_file` read their file so.
 ///
@@ -1053,7 +1056,7 @@ pub struct ModelFile {
 ///
 /// [`MjcfError::Document`] in MuJoCo's words, the path as given: "ParseXML:
 /// Error opening file '…'" where the reduced path names nothing (`stat`
-/// fails: `OpenFile`, `user_vfs.cc:49-60`; `mju_openResource`,
+/// fails: `OpenFile`, `user_vfs.cc:50-62`; `mju_openResource`,
 /// `user_resource.cc:62`), "ParseXML: empty file '…'" where no byte is read
 /// (`xml.cc:353`).
 pub fn read_model_file(path: impl AsRef<Path>) -> Result<ModelFile> {

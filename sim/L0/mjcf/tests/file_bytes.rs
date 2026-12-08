@@ -3,12 +3,13 @@
 //! where the reader drops it — a comment, text, CDATA, a `<!…>` node, the
 //! declaration, the bytes after the root or from a NUL on, a closing tag's
 //! attribute — is read past, as MuJoCo reads past it; one in a tag is refused
-//! at its element (registry D-XML-NOT-UTF8), where MuJoCo keeps a name's or a
-//! text's bytes and loads, and refuses the byte elsewhere in a tag in its own
-//! words. A refusal tinyxml2 makes is MuJoCo's, the byte shown as U+FFFD. A
-//! model path naming nothing is refused in MuJoCo's words. Each document was
-//! measured on MuJoCo 3.5.0 (Rigid-loading PR RL-12c5's start set,
-//! 2026-12-08). In each document written here `#` is the byte 0xE9 (é in
+//! at its element (registry D-XML-NOT-UTF8), where MuJoCo loads it in many
+//! places — a name, a text value, a directory no asset uses — and refuses it
+//! in others in its own words. A refusal tinyxml2 makes is MuJoCo's, an end
+//! tag's name compared with its element's by their bytes, such a byte shown
+//! as U+FFFD. A model path naming nothing is refused in MuJoCo's words. Each
+//! document was measured on MuJoCo 3.5.0 (Rigid-loading PR RL-12c5's start
+//! set and C5's twins, 2026-12-08). In each document written here `#` is the byte 0xE9 (é in
 //! Latin-1) and `~` the byte 0xE8 (è), put in place as the file is written.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
@@ -74,10 +75,7 @@ fn a_byte_not_utf8_where_mujocos_reader_drops_it_is_read_past() {
         ("after the root", latin1(&(doc("", BODY) + "<!-- caf# -->"))),
         (
             "the declaration",
-            latin1(
-                &(r#"<?xml version="1.0" encoding="ISO-8859-1"?><!-- # -->"#.to_owned()
-                    + &doc("", BODY)),
-            ),
+            latin1(&(r#"<?xml version="1.0" encoding="caf#"?>"#.to_owned() + &doc("", BODY))),
         ),
         ("after a NUL", latin1(&(doc("", BODY) + "\0caf#"))),
         (
@@ -281,4 +279,92 @@ fn a_model_path_naming_nothing_is_refused_in_mujocos_words() {
             format!("ParseXML: Error opening file '{path}'")
         );
     }
+}
+
+#[test]
+fn an_end_tags_name_is_compared_with_its_elements_by_their_bytes() {
+    // Each measured on MuJoCo 3.5.0 (RL-12c5 C5's twins): tinyxml2 compares
+    // the names' bytes, so two that differ only in a byte that is not UTF-8
+    // do not match — inside the root or after it, in the model's file or an
+    // included one.
+    let mismatch = |line: usize| {
+        format!(
+            "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) \
+             Line number={line}: XMLElement name=x\u{fffd}"
+        )
+    };
+    for (text, words) in [
+        (doc("", BODY) + "<x#></x~>", mismatch(1)),
+        (doc("<x#></x~>", BODY), mismatch(1)),
+        (
+            "<mujoco>\n<x#>\n</x~>\n".to_owned() + &doc("", BODY)[8..],
+            mismatch(2),
+        ),
+    ] {
+        assert_eq!(
+            load(&[("model.xml", latin1(&text))]).unwrap_err(),
+            words,
+            "{text}"
+        );
+    }
+    let err = load(&[
+        (
+            "model.xml",
+            doc(r#"<include file="inc.xml"/>"#, BODY).into_bytes(),
+        ),
+        ("inc.xml", latin1("<mujoco><x#></x~></mujoco>")),
+    ])
+    .unwrap_err();
+    assert_eq!(
+        err,
+        format!("include error: '{}' (line 1: include)", mismatch(1))
+    );
+    // The same bytes match: after the root, which MuJoCo does not read, the
+    // document loads (a guard, as before C5).
+    let clean = load(&[("model.xml", doc("", BODY).into_bytes())]).unwrap();
+    let model = load(&[("model.xml", latin1(&(doc("", BODY) + "<x#></x#>")))]).unwrap();
+    assert_eq!(fields(&model), fields(&clean));
+}
+
+#[test]
+fn a_byte_beginning_an_elements_name_is_refused_at_that_element() {
+    // MuJoCo 3.5.0 refuses each, "Schema violation: unrecognized element",
+    // naming the element at line 5, at line 6, and at line 0 in the included
+    // file (RL-12c5 C5's twins). The byte is shown here as `_`.
+    let at = |where_: &str| format!("a tag holds byte 0xE9, which is not UTF-8 ({where_})");
+    let cases = [
+        (
+            "<mujoco>\n<worldbody>\n".to_owned() + BODY + "\n\n<#a/>\n</worldbody>\n</mujoco>\n",
+            at("line 5: worldbody > _a"),
+        ),
+        (
+            "<mujoco>\n<worldbody>\n<body name=\"b\" pos=\"0 0 1\">\n<freejoint/>\n<geom size=\"0.1\"/>\n<#a/>\n</body>\n</worldbody>\n</mujoco>\n".to_owned(),
+            at("line 6: worldbody > body 'b' > _a"),
+        ),
+    ];
+    for (text, words) in cases {
+        assert_eq!(
+            load(&[("model.xml", latin1(&text))]).unwrap_err(),
+            words,
+            "{text}"
+        );
+    }
+    let err = load(&[
+        (
+            "model.xml",
+            doc(r#"<include file="inc.xml"/>"#, BODY).into_bytes(),
+        ),
+        (
+            "inc.xml",
+            latin1("<mujoco>\n<option timestep=\"0.004\"/>\n<#a/>\n</mujoco>"),
+        ),
+    ])
+    .unwrap_err();
+    assert_eq!(
+        err,
+        format!(
+            "include error: in file 'inc.xml', {} (line 1: include)",
+            at("line 3: _a")
+        )
+    );
 }

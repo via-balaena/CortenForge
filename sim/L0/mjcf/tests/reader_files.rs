@@ -982,7 +982,8 @@ fn the_model_file_is_opened_by_its_path_as_text_and_read_to_its_size() {
 
 /// The model's file opened by its path reduced as text, so a directory the
 /// path names but that is not there is passed over (measured: MuJoCo 3.5.0
-/// loads `m/nowhere/../f.xml`, RL-12c5's start row r08).
+/// loads `m/nowhere/../f.xml`, RL-12c5's start row r08). A guard: this crate
+/// read it so before RL-12c5 too.
 #[test]
 fn a_model_path_through_a_directory_not_there_is_reduced_as_text() {
     let dir = tempfile::tempdir().unwrap();

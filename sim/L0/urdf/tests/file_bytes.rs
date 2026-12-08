@@ -36,10 +36,15 @@ impl Drop for ScratchDir {
 /// A link of mass 1.
 const LINK: &str = r#"<link name="a"><inertial><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial></link>"#;
 
-/// `text` as bytes, each `#` the byte 0xE9 (é in Latin-1, not UTF-8).
+/// `text` as bytes, each `#` the byte 0xE9 (é in Latin-1, not UTF-8) and
+/// each `~` 0xE8 (è).
 fn latin1(text: &str) -> Vec<u8> {
     text.bytes()
-        .map(|b| if b == b'#' { 0xE9 } else { b })
+        .map(|b| match b {
+            b'#' => 0xE9,
+            b'~' => 0xE8,
+            _ => b,
+        })
         .collect()
 }
 
@@ -228,4 +233,41 @@ fn a_urdf_path_naming_nothing_is_refused_in_mujocos_words() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn an_end_tags_name_is_compared_with_its_elements_by_their_bytes() {
+    // MuJoCo 3.5.0 refuses both, in these words, the byte where U+FFFD is
+    // (RL-12c5 C5's twins).
+    let dir = ScratchDir::new("end-tags");
+    let path = dir.0.join("robot.urdf");
+    for text in [
+        format!(r#"<robot name="r">{LINK}<x#></x~></robot>"#),
+        format!(r#"<robot name="r">{LINK}</robot><x#></x~>"#),
+    ] {
+        std::fs::write(&path, latin1(&text)).unwrap();
+        assert_eq!(
+            refused(&path),
+            "XML parse error 14: Error=XML_ERROR_MISMATCHED_ELEMENT ErrorID=14 (0xe) \
+             Line number=1: XMLElement name=x\u{fffd}",
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_byte_beginning_an_elements_name_is_refused_at_that_element() {
+    // MuJoCo 3.5.0 loads it, its URDF reader not reading the element
+    // (registry D-XML-NOT-UTF8; RL-12c5 C5's twin).
+    let dir = ScratchDir::new("name-start");
+    let path = dir.0.join("robot.urdf");
+    std::fs::write(
+        &path,
+        latin1(&format!("<robot name=\"r\">\n{LINK}\n<#a/>\n</robot>")),
+    )
+    .unwrap();
+    assert_eq!(
+        refused(&path),
+        "a tag holds byte 0xE9, which is not UTF-8 (line 3: robot 'r' > _a)"
+    );
 }

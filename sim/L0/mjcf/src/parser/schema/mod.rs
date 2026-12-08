@@ -218,8 +218,6 @@ fn read_tree(xml: &str) -> Option<(Vec<Element>, usize)> {
     root.map(|root| (elements, root))
 }
 
-/// The first `<include>` in `root`'s subtree, in document order: what follows
-/// the root, which MuJoCo does not read, is not looked at.
 struct Checker<'a> {
     elements: &'a [Element],
     locate: &'a dyn Fn(usize) -> crate::error::Location,

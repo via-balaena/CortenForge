@@ -12,11 +12,12 @@ pub enum UrdfError {
     #[error("{0}")]
     Xml(sim_mjcf::xml::XmlError),
 
-    /// A byte that is not UTF-8 in one of a URDF file's tags, refused where
-    /// MuJoCo 3.5.0 reads it (registry D-XML-NOT-UTF8: this crate's names
-    /// are Rust strings), named at its element (sim-mjcf's
-    /// [`sim_mjcf::xml::read_bytes`]). One where MuJoCo's XML reader drops
-    /// it, a comment's, text's, …, is read past.
+    /// A byte that is not UTF-8 in one of a URDF file's tags, refused at its
+    /// element (sim-mjcf's [`sim_mjcf::xml::read_bytes`]; registry
+    /// D-XML-NOT-UTF8: this crate's names are Rust strings, where MuJoCo
+    /// 3.5.0 loads such a byte in a name and in what its URDF reader does not
+    /// read). One where MuJoCo's XML reader drops it, a comment's, text's, …,
+    /// is read past.
     #[error("{0}")]
     NotUtf8(sim_mjcf::xml::NotUtf8),
 

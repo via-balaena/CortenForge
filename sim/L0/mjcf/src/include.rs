@@ -6,8 +6,9 @@
 //! a comment or CDATA is one; text of whitespace alone is not, as tinyxml2
 //! keeps none), its `file` is required, and its file is read and its root's
 //! child elements put in its place, their own includes expanded in turn. Its
-//! file's path is MuJoCo's, built as text ([`resolve_file`]): taken from the
-//! model's directory, else from the directory of the include that wrote it;
+//! file's path is MuJoCo's, built as text ([`Expansion::resolve_file`]):
+//! taken from the model's directory, else from the directory of the include
+//! that wrote it;
 //! a file already included by that path, or not opened, or of no bytes, or one
 //! tinyxml2 refuses, or with no root, or a root with no child element, is
 //! refused in MuJoCo's words. An include written in another case is read the
@@ -18,6 +19,14 @@
 //! MuJoCo's set of included files, by path text, can miss a cycle, and it then
 //! recurses until it crashes; this crate refuses an include nested deeper than
 //! [`MAX_NESTING`] (registry D-INCLUDE-CYCLE).
+//!
+//! A model given as text MuJoCo holds in a virtual file system as
+//! `model_.xml` (`from_xml_string`, `MjSpec.from_string`), which answers an
+//! include of any path whose last part is that name, in any ASCII case, with
+//! the text itself, ahead of a file on disk (`VFS::FindMount`'s legacy match,
+//! `user_vfs.cc:302-308`; measured: an include of `sub/model_.xml`, where a
+//! file is, of `sub/MODEL_.XML`, or of a path naming nothing, is refused as
+//! already included where the text's copy repeats it).
 //!
 //! A `<mesh>`, `<texture>`, `<hfield>` or `<skin>` of an `<asset>`, a `<skin>`
 //! of a `<deformable>` and a body's `<flexcomp>`, written in an included file, has
@@ -44,20 +53,40 @@ use crate::error::{Location, MjcfError, Result};
 /// loads, is refused here (registry D-INCLUDE-CYCLE).
 const MAX_NESTING: usize = 1000;
 
-/// `xml`, the text of the model's file `model_file` as MuJoCo's XML reader
-/// gives it ([`crate::xml::XmlRead::text`]), with its includes expanded as
-/// MuJoCo 3.5.0 expands them (the module's doc); `original` the file's text,
-/// of `xml`'s length, where an include's children are looked for.
+/// The name MuJoCo 3.5.0 gives a model loaded from text (`from_xml_string`,
+/// `MjSpec.from_string`) in the virtual file system that holds it: an
+/// `<include>` of it is of a file already included (measured: "File
+/// 'model_.xml' already included").
+const TEXT_MODEL_FILE: &str = "model_.xml";
+
+/// Where a model's text came from: its file, or text given to the loader,
+/// which MuJoCo 3.5.0 reads as a model file [`TEXT_MODEL_FILE`] in the
+/// process's working directory, held in a virtual file system.
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    /// The model's file, by its path.
+    File(&'a Path),
+    /// Text given to the loader.
+    Text,
+}
+
+/// `xml`, the model's text from `source` as MuJoCo's XML reader gives it
+/// ([`crate::xml::XmlRead::text`]), with its includes expanded as MuJoCo
+/// 3.5.0 expands them (the module's doc); `original` the text as read, of
+/// `xml`'s length, where an include's children are looked for.
 ///
 /// # Errors
 ///
 /// An include MuJoCo refuses, in its words ([`MjcfError::Include`],
 /// [`MjcfError::MissingAttribute`]), located at the `<include>`.
-pub fn expand_includes(xml: &str, original: &str, model_file: &Path) -> Result<String> {
+pub fn expand_includes(xml: &str, original: &str, source: Source<'_>) -> Result<String> {
     if !holds_include(xml) {
         return Ok(xml.to_owned());
     }
-    let name = model_file.to_string_lossy().into_owned();
+    let name = match source {
+        Source::File(path) => path.to_string_lossy().into_owned(),
+        Source::Text => TEXT_MODEL_FILE.to_owned(),
+    };
     // The model's directory: the resource's, its name reduced
     // (`ParseXML`, `xml.cc:359-362`), then reduced again (`SetModelFileDir`).
     let model_dir = path_reduce(dir_of(&path_reduce(&name)));
@@ -66,6 +95,7 @@ pub fn expand_includes(xml: &str, original: &str, model_file: &Path) -> Result<S
         // MuJoCo's set starts with the model's file, as its name is given
         // (`xml.cc:283`).
         included: HashSet::from([name]),
+        text: matches!(source, Source::Text).then(|| original.to_owned()),
         dirs: CompilerDirs::default(),
         holes: Vec::new(),
         depth: 0,
@@ -85,6 +115,14 @@ fn holds_include(xml: &str) -> bool {
     xml.as_bytes()
         .windows(8)
         .any(|w| w.eq_ignore_ascii_case(b"<include"))
+}
+
+/// Whether MuJoCo's virtual file system answers `path` with a model given as
+/// text: its last part, past its last `/` or `\`, is [`TEXT_MODEL_FILE`] in
+/// any ASCII case (`StripPathAndLower`, `user_vfs.cc:94-102`).
+fn names_the_text(path: &str) -> bool {
+    let last = path.rfind(['/', '\\']).map_or(path, |at| &path[at + 1..]);
+    last.eq_ignore_ascii_case(TEXT_MODEL_FILE)
 }
 
 /// The directory part of `path`, its last separator kept, as
@@ -141,6 +179,9 @@ struct Hole {
 struct Expansion {
     model_dir: String,
     included: HashSet<String>,
+    /// The model's text, where it was given as text: what MuJoCo's virtual
+    /// file system answers an include naming it with ([`names_the_text`]).
+    text: Option<String>,
     dirs: CompilerDirs,
     holes: Vec<Hole>,
     /// How many includes are being expanded around the walk ([`MAX_NESTING`]).
@@ -247,13 +288,13 @@ impl Expansion {
             return Err(MjcfError::missing_attribute("include", "file").at(at.clone()));
         };
         // `ReadAttrFile` with the model's directory (`xml.cc:138-139`).
-        let filename = resolve_file(&path_reduce(&file), &self.model_dir, within.nearest);
+        let filename = self.resolve_file(&path_reduce(&file), within.nearest);
         if self.included.contains(&filename) {
             return Err(refuse(format!("File '{filename}' already included")));
         }
         let resource = self.open_include(&filename, within.dir).map_err(&refuse)?;
         let shown = path_reduce(&combine(within.dir, &filename));
-        let bytes = read_asset(Path::new(&resource));
+        let bytes = self.read_include(&resource);
         if bytes.is_empty() {
             return Err(refuse(format!("Empty file '{shown}'")));
         }
@@ -310,12 +351,42 @@ impl Expansion {
         Ok(())
     }
 
-    /// The resource an include's `filename` opens: from the model's
-    /// directory, else, a relative one, after the including file's `dir`
-    /// (`xml.cc:152-169`); or MuJoCo's words for neither.
+    /// `filename` as `ResolveFilePath` resolves it (`xml_util.cc:79-107`):
+    /// kept where it is absolute or opens from the model's directory
+    /// ([`Expansion::opens_include`]), else put after `nearest`, the
+    /// directory of the nearest include around it (`""` for none).
+    fn resolve_file(&self, filename: &str, nearest: Option<&str>) -> String {
+        if !abs_prefix(filename).is_empty()
+            || self.opens_include(&path_reduce(&combine(&self.model_dir, filename)))
+        {
+            return filename.to_owned();
+        }
+        path_reduce(&combine(nearest.unwrap_or(""), filename))
+    }
+
+    /// Whether MuJoCo opens `path` as an include: as the text, where the
+    /// model was given as text and `path` names it ([`names_the_text`]),
+    /// else as a file ([`opens`]).
+    fn opens_include(&self, path: &str) -> bool {
+        (self.text.is_some() && names_the_text(path)) || opens(path)
+    }
+
+    /// The bytes of the include `resource`, which
+    /// [`Expansion::opens_include`] opens.
+    fn read_include(&self, resource: &str) -> Vec<u8> {
+        match &self.text {
+            Some(text) if names_the_text(resource) => text.clone().into_bytes(),
+            _ => read_asset(Path::new(resource)),
+        }
+    }
+
+    /// The resource an include's `filename` opens
+    /// ([`Expansion::opens_include`]): from the model's directory, else, a
+    /// relative one, after the including file's `dir` (`xml.cc:152-169`); or
+    /// MuJoCo's words for neither.
     fn open_include(&self, filename: &str, dir: &str) -> std::result::Result<String, String> {
         let first = path_reduce(&combine(&self.model_dir, filename));
-        if opens(&first) {
+        if self.opens_include(&first) {
             return Ok(first);
         }
         if !abs_prefix(filename).is_empty() {
@@ -323,7 +394,7 @@ impl Expansion {
         }
         let fullname = path_reduce(&combine(dir, filename));
         let second = path_reduce(&combine(&self.model_dir, &fullname));
-        if opens(&second) {
+        if self.opens_include(&second) {
             Ok(second)
         } else {
             Err(format!("Error opening file '{fullname}'"))
@@ -460,16 +531,6 @@ fn file_attributes(name: &[u8], parent: Option<&str>) -> &'static [(&'static str
         (b"flexcomp", Some("worldbody" | "body" | "frame")) => &[("file", FirstLook::Model)],
         _ => &[],
     }
-}
-
-/// `filename` as `ResolveFilePath` resolves it (`xml_util.cc:79-107`): kept
-/// where it is absolute or opens from `dir`, else put after `nearest`, the
-/// directory of the nearest include around it (`""` for none).
-fn resolve_file(filename: &str, dir: &str, nearest: Option<&str>) -> String {
-    if !abs_prefix(filename).is_empty() || opens(&path_reduce(&combine(dir, filename))) {
-        return filename.to_owned();
-    }
-    path_reduce(&combine(nearest.unwrap_or(""), filename))
 }
 
 /// Whether MuJoCo's file provider opens `path`: where `stat` finds it
@@ -710,7 +771,7 @@ mod tests {
     #[test]
     fn test_no_includes_passthrough() {
         let xml = r"<mujoco><worldbody/></mujoco>";
-        let result = expand_includes(xml, xml, Path::new("/tmp/model.xml")).unwrap();
+        let result = expand_includes(xml, xml, Source::File(Path::new("/tmp/model.xml"))).unwrap();
         assert!(result.contains("mujoco"));
         assert!(result.contains("worldbody"));
     }
@@ -736,7 +797,8 @@ mod tests {
                 </worldbody>
             </mujoco>"#;
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml")).unwrap();
+        let result =
+            expand_includes(xml, xml, Source::File(&dir.path().join("model.xml"))).unwrap();
         assert!(
             result.contains("arm"),
             "included body should be present: {result}"
@@ -779,7 +841,8 @@ mod tests {
                 </worldbody>
             </mujoco>"#;
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml")).unwrap();
+        let result =
+            expand_includes(xml, xml, Source::File(&dir.path().join("model.xml"))).unwrap();
         assert!(
             result.contains("outer_body"),
             "outer body should be present"
@@ -816,7 +879,7 @@ mod tests {
                 </worldbody>
             </mujoco>"#;
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml"));
+        let result = expand_includes(xml, xml, Source::File(&dir.path().join("model.xml")));
         assert!(result.is_err());
         match result.unwrap_err() {
             MjcfError::Include { message, .. } => {
@@ -838,7 +901,7 @@ mod tests {
                 </worldbody>
             </mujoco>"#;
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml"));
+        let result = expand_includes(xml, xml, Source::File(&dir.path().join("model.xml")));
         assert!(result.is_err());
         match result.unwrap_err() {
             MjcfError::Include { message, .. } => {
@@ -857,7 +920,7 @@ mod tests {
                 </worldbody>
             </mujoco>";
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml"));
+        let result = expand_includes(xml, xml, Source::File(&dir.path().join("model.xml")));
         assert!(result.is_err());
         match result.unwrap_err() {
             MjcfError::MissingAttribute {
@@ -894,7 +957,8 @@ mod tests {
                 <include file="actuators.xml"/>
             </mujoco>"#;
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml")).unwrap();
+        let result =
+            expand_includes(xml, xml, Source::File(&dir.path().join("model.xml"))).unwrap();
         assert!(
             result.contains("actuator"),
             "actuator section should be present"
@@ -918,7 +982,8 @@ mod tests {
         setup_include_files(dir.path(), &roots);
         for (file, _) in roots {
             let xml = format!(r#"<mujoco><include file="{file}"/><worldbody/></mujoco>"#);
-            let err = expand_includes(&xml, &xml, &dir.path().join("model.xml")).unwrap_err();
+            let err = expand_includes(&xml, &xml, Source::File(&dir.path().join("model.xml")))
+                .unwrap_err();
             assert!(
                 err.to_string()
                     .contains(&format!("Empty include file '{file}'")),
@@ -937,7 +1002,7 @@ mod tests {
         for (file, _) in held {
             let xml =
                 format!(r#"<mujoco><worldbody><include file="{file}"/></worldbody></mujoco>"#);
-            expand_includes(&xml, &xml, &dir.path().join("model.xml"))
+            expand_includes(&xml, &xml, Source::File(&dir.path().join("model.xml")))
                 .unwrap_or_else(|e| panic!("{file}: {e}"));
         }
     }
@@ -963,7 +1028,8 @@ mod tests {
                 </worldbody>
             </mujoco>"#;
 
-        let result = expand_includes(xml, xml, &dir.path().join("model.xml")).unwrap();
+        let result =
+            expand_includes(xml, xml, Source::File(&dir.path().join("model.xml"))).unwrap();
         assert!(
             result.contains("part"),
             "body from subdirectory should be present"

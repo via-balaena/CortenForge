@@ -193,9 +193,11 @@ pub fn read(xml: &str) -> Result<XmlRead, XmlError> {
 /// byte that is not UTF-8 in its detail shown as U+FFFD, where MuJoCo's holds
 /// the byte); [`ReadError::NotUtf8`] where it accepts them and a tag holds a
 /// byte that is not UTF-8 — in an element's name, an attribute's name or
-/// value. MuJoCo 3.5.0 keeps a name's or a text's bytes as written and loads,
-/// and refuses the byte elsewhere in a tag in its own words; this crate's
-/// names and texts are Rust strings, UTF-8 (registry D-XML-NOT-UTF8).
+/// value. MuJoCo 3.5.0 loads such a byte in many places — a name, a text
+/// value, a directory no asset uses, what its URDF reader does not read — and
+/// refuses it in others in its own words (registry D-XML-NOT-UTF8, which
+/// lists those measured); this crate's names and texts are Rust strings,
+/// UTF-8.
 pub fn read_bytes(bytes: Vec<u8>) -> Result<(String, XmlRead), ReadError> {
     let bytes = match String::from_utf8(bytes) {
         Ok(xml) => {
@@ -207,13 +209,15 @@ pub fn read_bytes(bytes: Vec<u8>) -> Result<(String, XmlRead), ReadError> {
     let (out, parser) = blanked(&bytes)?;
     let root = parser.root.as_ref().map(|r| r.name.clone());
     match String::from_utf8(out) {
-        Ok(text) => Ok((marked(&bytes), XmlRead { text, root })),
+        Ok(text) => Ok((mark(&bytes, '?'), XmlRead { text, root })),
         Err(e) => {
             let offset = e.utf8_error().valid_up_to();
             let byte = e.as_bytes()[offset];
             Err(ReadError::NotUtf8(NotUtf8 {
                 byte,
-                at: locate_in_tag(&marked(e.as_bytes()), offset),
+                // `_` where the byte begins an element's name: `<?` would
+                // begin a processing instruction.
+                at: locate_in_tag(&mark(e.as_bytes(), '_'), offset),
             }))
         }
     }
@@ -245,13 +249,16 @@ fn locate_in_tag(text: &str, offset: usize) -> crate::Location {
     crate::parser::locate_element(text, offset)
 }
 
-/// `bytes` as text, each byte that is not UTF-8 a `?`: of their length, so an
-/// offset into them is one into it.
-fn marked(bytes: &[u8]) -> String {
+/// `bytes` as text, each byte that is not UTF-8 a `?`, or the ASCII
+/// `name_start` where it follows a `<`: of their length, so an offset into
+/// them is one into it.
+fn mark(bytes: &[u8], name_start: char) -> String {
     let mut text = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         text.push_str(chunk.valid());
-        text.extend(std::iter::repeat_n('?', chunk.invalid().len()));
+        for _ in chunk.invalid() {
+            text.push(if text.ends_with('<') { name_start } else { '?' });
+        }
     }
     text
 }
@@ -282,9 +289,11 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-/// A tag's byte that is not UTF-8 ([`read_bytes`]): the first, and where it
-/// is — its line, and the path of elements open there, each byte that is not
-/// UTF-8 in a name shown as `?`.
+/// A tag's first byte that is not UTF-8 ([`read_bytes`]), and its place.
+///
+/// The place is the byte's line and the path of elements open there, each
+/// byte that is not UTF-8 in a name shown as `?`, one that begins an
+/// element's name as `_`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotUtf8 {
     byte: u8,
@@ -457,17 +466,20 @@ enum ClosingType {
     Closing,
 }
 
-/// A tag tinyxml2 read: its name, how it closed, and the position after it.
+/// A tag tinyxml2 read: its name, where the name's bytes are, how it closed,
+/// and the position after it.
 struct Tag {
     name: String,
+    name_at: std::ops::Range<usize>,
     closing: ClosingType,
     end: usize,
 }
 
-/// An element whose children are being read: its name, its line, and where it
-/// starts.
+/// An element whose children are being read: its name, where the name's bytes
+/// are, its line, and where it starts.
 struct Open {
     name: String,
+    name_at: std::ops::Range<usize>,
     line: usize,
     start: usize,
 }
@@ -665,7 +677,10 @@ impl Parser<'_> {
                         let open = levels.pop().and_then(|l| l.open);
                         self.depth -= 1;
                         let Some(open) = open else { return };
-                        if open.name != tag.name {
+                        // tinyxml2 compares the names' bytes (`StringEqual`,
+                        // `tinyxml2.cpp:1173`), where `name` shows a byte
+                        // that is not UTF-8 as U+FFFD.
+                        if self.s[open.name_at.clone()] != self.s[tag.name_at.clone()] {
                             self.set_error(
                                 MISMATCHED_ELEMENT,
                                 open.line,
@@ -689,6 +704,7 @@ impl Parser<'_> {
                         levels.push(Level {
                             open: Some(Open {
                                 name: tag.name,
+                                name_at: tag.name_at,
                                 line,
                                 start,
                             }),
@@ -830,6 +846,7 @@ impl Parser<'_> {
         }
         Some(Tag {
             name,
+            name_at: p..name_end,
             closing,
             end: q,
         })

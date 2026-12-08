@@ -143,7 +143,9 @@ pub use validation::{ValidationResult, validate};
 /// A mesh's relative file name (under URDF's `strippath`, every one) is
 /// found from the process's working directory, as MuJoCo 3.5.0's
 /// `from_xml_string` finds it. A URDF whose meshes sit beside it, elsewhere,
-/// loads with [`load_urdf_model_from_file`].
+/// loads with [`load_urdf_model_from_file`]. A mesh is found after a
+/// `<mujoco>` section's `meshdir`, which may name any directory the process
+/// may read, as MuJoCo's is.
 ///
 /// # Example
 ///

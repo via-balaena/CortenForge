@@ -117,10 +117,11 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
 ///
 /// A mesh flexcomp's file is read here, as the flexcomp is made, and a
 /// texture's files, as it is compiled, with no model directory: a relative
-/// path is read from `meshdir` (a texture's `texturedir`) or `assetdir`
-/// (from the process's working directory where that directory is relative
-/// too), and refused where neither is written, which
-/// [`crate::model_from_mjcf`], given the model's directory, reads from it.
+/// path is put after `meshdir` (a texture's `texturedir`) or `assetdir`,
+/// where one is written, and one still relative is read from the process's
+/// working directory, as MuJoCo 3.5.0 reads a model loaded from text;
+/// [`crate::model_from_mjcf`], given the model's directory, reads it from
+/// there.
 ///
 /// # Errors
 ///

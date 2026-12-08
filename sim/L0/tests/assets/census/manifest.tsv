@@ -6012,3 +6012,8 @@ d77cd514703a5c0f	sim/L0/urdf/tests/section_lines.rs:55
 e0c5c26df984d6fc	sim/L0/urdf/tests/section_lines.rs:60
 ed2c18ce73ef1e3d	sim/L0/urdf/tests/section_lines.rs:130
 fe9284a917741593	sim/L0/urdf/tests/section_lines.rs:50
+2ac7100f70b3821c	sim/L0/mjcf/tests/file_bytes.rs:359
+38028cb1a87ba703	sim/L0/mjcf/tests/text_working_dir.rs:114
+b1cc75ef7077874a	sim/L0/mjcf/tests/file_bytes.rs:315
+b99cf70b5722e317	sim/L0/mjcf/tests/file_bytes.rs:341
+f2996ecae3cb5ce6	sim/L0/mjcf/tests/text_working_dir.rs:118
