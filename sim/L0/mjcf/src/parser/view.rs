@@ -289,22 +289,7 @@ pub(super) fn read_texture(e: &BytesStart) -> Result<MjcfTexture> {
         let [rows, columns] = a.int_array::<2>("gridsize")?.unwrap_or([1, 1]);
         texture.gridsize = [rows, columns];
         if let Some(layout) = a.text("gridlayout") {
-            if layout.len() > 12 {
-                return Err(MjcfError::invalid_value(
-                    "texture",
-                    "gridlayout",
-                    "gridlayout length cannot exceed 12 characters",
-                ));
-            }
-            // MuJoCo compares the length with the `int` product, which
-            // wraps where it overflows.
-            if i64::try_from(layout.len()) != Ok(i64::from(rows.wrapping_mul(columns))) {
-                return Err(MjcfError::invalid_value(
-                    "texture",
-                    "gridlayout",
-                    "gridlayout length must match gridsize",
-                ));
-            }
+            check_gridlayout(layout, [rows, columns])?;
             layout.clone_into(&mut texture.gridlayout);
         }
         for (k, side) in [
@@ -322,4 +307,27 @@ pub(super) fn read_texture(e: &BytesStart) -> Result<MjcfTexture> {
         }
         Ok(texture)
     })
+}
+
+/// A texture's `gridlayout` as MuJoCo 3.5.0's reader checks it
+/// (`xml_native_reader.cc`, Texture): at most 12 characters, then as many as
+/// `gridsize`'s product, which MuJoCo computes as an `int` that wraps where
+/// it overflows. The reader's, and the builder's for a model the reader did
+/// not read (`reader_checks`; ledger L505).
+pub fn check_gridlayout(layout: &str, [rows, columns]: [i32; 2]) -> Result<()> {
+    if layout.len() > 12 {
+        return Err(MjcfError::invalid_value(
+            "texture",
+            "gridlayout",
+            "gridlayout length cannot exceed 12 characters",
+        ));
+    }
+    if i64::try_from(layout.len()) != Ok(i64::from(rows.wrapping_mul(columns))) {
+        return Err(MjcfError::invalid_value(
+            "texture",
+            "gridlayout",
+            "gridlayout length must match gridsize",
+        ));
+    }
+    Ok(())
 }

@@ -207,6 +207,13 @@ fn check_transmission(actuator: &MjcfActuator, kind: Option<Transmission>) -> Re
     Ok(())
 }
 
+/// The checks MuJoCo 3.5.0's reader makes on an actuator element's targets
+/// ([`transmission_kind`], then [`check_transmission`]), for a model the
+/// reader did not read (`validation`; ledger L505).
+pub fn check_targets(actuator: &MjcfActuator) -> Result<()> {
+    check_transmission(actuator, transmission_kind(actuator)?)
+}
+
 /// The kind of transmission [`check_transmission`] tells apart.
 #[derive(Clone, Copy)]
 enum Transmission {

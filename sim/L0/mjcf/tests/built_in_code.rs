@@ -11,9 +11,9 @@
 
 use nalgebra::{Vector3, Vector4};
 use sim_mjcf::{
-    MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp, MjcfFrame, MjcfGeom, MjcfGeomDefaults,
-    MjcfInertial, MjcfJoint, MjcfModel, MjcfNumeric, MjcfSiteDefaults, MjcfText, MjcfTuple,
-    MjcfTupleElement, SpatialPathElement, model_from_mjcf, parse_mjcf_str,
+    FlexcompType, MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp, MjcfFrame, MjcfGeom,
+    MjcfGeomDefaults, MjcfInertial, MjcfJoint, MjcfModel, MjcfNumeric, MjcfSiteDefaults, MjcfText,
+    MjcfTuple, MjcfTupleElement, SpatialPathElement, model_from_mjcf, parse_mjcf_str,
 };
 
 /// A body `b` with a hinge `j`, a geom `g` and a site `s`, beside a body `b2`
@@ -387,6 +387,257 @@ fn the_world_body_takes_no_attribute_or_inertial() {
             });
         },
         "World body cannot have inertia",
+    );
+}
+
+/// A body `b` with hinges `j1` and `j2`, a geom and a camera `c`; a grid
+/// flexcomp `f` with an edge equality in the world body and one `g` with a
+/// stretch elasticity in a body `h`; a cable flex `cable` of three bodies;
+/// fixed tendons `t1` of `j1` and `t2` of `j2` and a joint and a tendon
+/// equality between each pair; a motor on `j1`; a frame sensor; a mesh `m`
+/// and a texture `t`; a cable plugin's instance `i` with one config key; and
+/// the main class's mesh, motor and camera.
+const MORE: &str = r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable"><instance name="i"><config key="twist" value="1"/></instance></plugin></extension><default><mesh scale="1 1 1"/><motor ctrlrange="-1 1"/><camera fovy="45"/></default><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/><texture name="t" type="2d" builtin="checker" width="8" height="8"/></asset><worldbody><body name="b" pos="0 0 1"><joint name="j1" type="hinge"/><joint name="j2" type="hinge" axis="1 0 0"/><geom size="0.1"/><camera name="c"/></body><flexcomp name="f" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2"><edge equality="true"/></flexcomp><body name="h" pos="0 0 4"><flexcomp name="g" type="grid" count="3 3 1" spacing="0.1 0.1 0.1" dim="2"><elasticity young="100" elastic2d="stretch"/></flexcomp></body><body name="v0" pos="0 0 3"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body><body name="v1" pos="0.5 0 3"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body><body name="v2" pos="1 0 3"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body></worldbody><deformable><flex name="cable" dim="1" body="v0 v1 v2" element="0 1 1 2"/></deformable><tendon><fixed name="t1"><joint joint="j1" coef="1"/></fixed><fixed name="t2"><joint joint="j2" coef="1"/></fixed></tendon><equality><joint joint1="j1" joint2="j2"/><tendon tendon1="t1" tendon2="t2"/></equality><actuator><motor joint="j1"/></actuator><sensor><framepos objtype="body" objname="b"/></sensor></mujoco>"#;
+
+/// [`MORE`]'s model with `set` applied, built: its refusal's words.
+fn more_refusal(set: impl FnOnce(&mut MjcfModel)) -> String {
+    let mut mjcf = parse_mjcf_str(MORE).expect("the second fixture parses");
+    model_from_mjcf(&mjcf, None).expect("the second fixture builds");
+    set(&mut mjcf);
+    model_from_mjcf(&mjcf, None)
+        .expect_err("the value set in code is refused")
+        .to_string()
+}
+
+/// `set`'s refusal of [`MORE`] is `words`.
+fn more_refused(set: fn(&mut MjcfModel), words: &str) {
+    assert_eq!(more_refusal(set), words);
+}
+
+/// `set` on `fixture` loads: a value the reader takes.
+fn taken(fixture: &str, set: fn(&mut MjcfModel)) {
+    let mut mjcf = parse_mjcf_str(fixture).expect("the fixture parses");
+    set(&mut mjcf);
+    if let Err(e) = model_from_mjcf(&mjcf, None) {
+        panic!("a value the reader takes is refused: {e}");
+    }
+}
+
+/// The compiler's, option's, size's and statistic's values the reader
+/// refuses, and a numeric's size; a bounded one beside the nearest value
+/// the reader takes.
+#[test]
+fn a_setting_the_reader_refuses_is_refused() {
+    refused(
+        |m| m.compiler.eulerseq = "xy".into(),
+        "invalid eulerseq on <compiler>: euler format must have length 3",
+    );
+    refused(
+        |m| m.option.actuatorgroupdisable = 1 << 31,
+        "invalid actuatorgroupdisable on <option>: group 31 is not in 0..=30",
+    );
+    taken(FIXTURE, |m| m.option.actuatorgroupdisable = 1 << 30);
+    refused(
+        |m| m.statistic.extent = Some(0.0),
+        "invalid extent on <statistic>: extent must be strictly positive",
+    );
+    taken(FIXTURE, |m| m.statistic.extent = Some(1e-3));
+    refused(
+        |m| m.nuser_cam = -2,
+        "invalid nuser_cam on <size>: must be >= -1, got -2",
+    );
+    refused(
+        |m| m.numerics = vec![numeric("n", vec![0.0; 501])],
+        "invalid size on <numeric>: custom field size must be between 1 and 500 (numeric 'n')",
+    );
+    taken(FIXTURE, |m| m.numerics = vec![numeric("n", vec![0.0; 500])]);
+}
+
+/// A class's values the reader refuses: its mesh's `maxhullvert`, its
+/// camera's `fovy` beside a `sensorsize`, an actuator element twice.
+#[test]
+fn a_classs_value_the_reader_refuses_is_refused() {
+    more_refused(
+        |m| m.defaults[0].mesh.as_mut().unwrap().maxhullvert = Some(3),
+        "invalid maxhullvert on <mesh>: maxhullvert must be larger than 3 (default)",
+    );
+    more_refused(
+        |m| m.defaults[0].camera.as_mut().unwrap().sensorsize = Some([0.01, 0.01]),
+        "invalid fovy on <camera>: either 'fovy' or 'sensorsize' attribute can be specified, not both (default)",
+    );
+    more_refused(
+        |m| {
+            let motor = m.defaults[0].actuators[0].clone();
+            m.defaults[0].actuators.push(motor);
+        },
+        "element <motor> written more than once in <default> (default)",
+    );
+}
+
+/// An asset's value the reader refuses: a mesh's `maxhullvert` 0 to 3 or
+/// below -1, a texture's `gridlayout` past 12 letters or not of `gridsize`'s
+/// count.
+#[test]
+fn an_assets_value_the_reader_refuses_is_refused() {
+    for maxhullvert in [3, 0, -2] {
+        assert_eq!(
+            more_refusal(|m| m.meshes[0].maxhullvert = Some(maxhullvert)),
+            "invalid maxhullvert on <mesh>: maxhullvert must be larger than 3 (mesh 'm')",
+        );
+    }
+    taken(MORE, |m| m.meshes[0].maxhullvert = Some(4));
+    taken(MORE, |m| m.meshes[0].maxhullvert = Some(-1));
+    more_refused(
+        |m| m.textures[0].gridlayout = "RLUDFBRLUDFB.".into(),
+        "invalid gridlayout on <texture>: gridlayout length cannot exceed 12 characters (texture 't')",
+    );
+    more_refused(
+        |m| m.textures[0].gridlayout = "RL".into(),
+        "invalid gridlayout on <texture>: gridlayout length must match gridsize (texture 't')",
+    );
+}
+
+/// A camera's `fovy` beside its `sensorsize`, a flexcomp's stretch beside
+/// an edge equality and a dim-3 mesh flexcomp with no `origin`, a body's
+/// plugin's config, a flex's bending model with no bending `elastic2d`.
+#[test]
+fn a_bodys_element_the_reader_refuses_is_refused() {
+    more_refused(
+        |m| {
+            let camera = &mut m.worldbody.children[0].cameras[0];
+            (camera.fovy, camera.sensorsize) = (Some(45.0), Some([0.01, 0.01]));
+        },
+        "invalid fovy on <camera>: either 'fovy' or 'sensorsize' attribute can be specified, not both (camera 'c' in body 'b')",
+    );
+    more_refused(
+        |m| {
+            let stretch = m.worldbody.children[1].flexcomps[0].flex.elastic2d;
+            m.worldbody.flexcomps[0].flex.elastic2d = stretch;
+        },
+        "invalid elastic2d on <flexcomp>: elasticity and edge constraints cannot both be present (flex 'f' in body 'world')",
+    );
+    more_refused(
+        |m| {
+            let f = &mut m.worldbody.flexcomps[0];
+            (f.kind, f.dim, f.origin) = (FlexcompType::Mesh, 3, None);
+        },
+        "invalid origin on <flexcomp>: origin must be specified for mesh flexcomps if dim=3 (flex 'f' in body 'world')",
+    );
+    more_refused(
+        |m| m.flex[0].bending_model = sim_core::FlexBendingType::Bridson,
+        "invalid bending_model on <elasticity>: a bending model needs elastic2d bend or both (flex 'cable')",
+    );
+}
+
+/// A plugin's config the reader refuses: a key written twice, in an
+/// extension's instance or a body's plugin, and a body's config beside the
+/// instance it names.
+#[test]
+#[expect(
+    clippy::default_trait_access,
+    reason = "sim-mjcf does not export MjcfPluginRef"
+)]
+fn a_plugins_config_the_reader_refuses_is_refused() {
+    more_refused(
+        |m| {
+            let config = &mut m.extensions[0].plugins[0].instances[0].config;
+            config.push(config[0].clone());
+        },
+        "invalid key on <config>: duplicate config key: twist (plugin 'i')",
+    );
+    for (instance, twice, words) in [
+        (
+            Some("i"),
+            false,
+            "plugin configuration attributes cannot be used in an element that references a predefined plugin instance (plugin in body 'b')",
+        ),
+        (
+            None,
+            true,
+            "invalid key on <config>: duplicate config key: twist (plugin in body 'b')",
+        ),
+    ] {
+        let refusal = more_refusal(|m| {
+            let mut config = m.extensions[0].plugins[0].instances[0].config.clone();
+            if twice {
+                config.push(config[0].clone());
+            }
+            let body = &mut m.worldbody.children[0];
+            body.plugin = Some(Default::default());
+            let plugin = body.plugin.as_mut().unwrap();
+            plugin.plugin = "mujoco.elasticity.cable".into();
+            plugin.instance = instance.map(Into::into);
+            plugin.config = config;
+        });
+        assert_eq!(refusal, words);
+    }
+}
+
+/// A joint equality's `polycoef` past 11 coefficients, a tendon equality's
+/// past 5, each beside the longest the reader takes.
+#[test]
+fn an_equalitys_polycoef_the_reader_refuses_is_refused() {
+    more_refused(
+        |m| m.equality.joints[0].polycoef = vec![0.0; 12],
+        "expected at most 11 values, found 12 in attribute 'polycoef' on <joint> (equality)",
+    );
+    taken(MORE, |m| m.equality.joints[0].polycoef = vec![0.0; 11]);
+    more_refused(
+        |m| m.equality.tendons[0].polycoef = vec![0.0; 6],
+        "expected at most 5 values, found 6 in attribute 'polycoef' on <tendon> (equality)",
+    );
+    taken(MORE, |m| m.equality.tendons[0].polycoef = vec![0.0; 5]);
+}
+
+/// An actuator's `cranklength` or `slidersite` without a slider-crank, its
+/// `refsite` without a site target, and two targets, as the reader checks
+/// each actuator's targets as it reads it: before a later check of an
+/// earlier actuator's (an empty target, refused as MuJoCo's compiler
+/// refuses it).
+#[test]
+fn an_actuators_targets_the_reader_refuses_are_refused() {
+    more_refused(
+        |m| m.actuators[0].cranklength = Some(1.0),
+        "cranklength and slidersite can only be used in slidercrank transmission (actuator #0)",
+    );
+    more_refused(
+        |m| m.actuators[0].slidersite = Some("s".into()),
+        "cranklength and slidersite can only be used in slidercrank transmission (actuator #0)",
+    );
+    more_refused(
+        |m| m.actuators[0].refsite = Some("s".into()),
+        "refsite can only be used with site transmission (actuator #0)",
+    );
+    more_refused(
+        |m| m.actuators[0].tendon = Some("t1".into()),
+        "actuator can have at most one of transmission target (actuator #0)",
+    );
+    more_refused(
+        |m| {
+            let mut second = m.actuators[0].clone();
+            second.cranklength = Some(1.0);
+            m.actuators[0].joint = Some(String::new());
+            m.actuators.push(second);
+        },
+        "cranklength and slidersite can only be used in slidercrank transmission (actuator #1)",
+    );
+}
+
+/// A sensor's `reftype` of a type MuJoCo does not know with no `refname`,
+/// refused as the reader refuses any `reftype` with none, in its words (the
+/// document written so, read, gives the same); one MuJoCo knows its compiler
+/// refuses in its words.
+#[test]
+fn a_sensors_unknown_reftype_with_no_refname_is_refused() {
+    let words = "required attribute missing: 'refname' on <sensor> (sensor #0)";
+    more_refused(|m| m.sensors[0].reftype = Some("nothing".into()), words);
+    let written = MORE.replace(r#"objname="b"/>"#, r#"objname="b" reftype="nothing"/>"#);
+    assert_ne!(written, MORE);
+    let read = sim_mjcf::load_model(&written).expect_err("the reader refuses it");
+    assert_eq!(read.to_string(), words);
+    more_refused(
+        |m| m.sensors[0].reftype = Some("body".into()),
+        "missing name of reference frame object in sensor (sensor #0)",
     );
 }
 

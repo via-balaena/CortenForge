@@ -6019,3 +6019,4 @@ b99cf70b5722e317	sim/L0/mjcf/tests/file_bytes.rs:341
 f2996ecae3cb5ce6	sim/L0/mjcf/tests/text_working_dir.rs:118
 1658b752669e1779	sim/L0/mjcf/tests/text_working_dir.rs:98
 9d5e92e9fc71ecfd	sim/L0/mjcf/tests/built_in_code.rs:18
+db3c0f1b2ed4c107	sim/L0/mjcf/tests/built_in_code.rs:400
