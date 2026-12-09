@@ -79,8 +79,8 @@ pub(super) fn refuse_actdim(a: &Attrs) -> Result<()> {
 
 /// An `<intvelocity>`'s `actlimited`, refused as MuJoCo 3.5.0's schema refuses
 /// it (`xml_native_reader.cc:189-196`, `:402-416`): its activation is always
-/// limited. The kind-specific attributes a kind does not read are refused
-/// when it is written (`ActuatorSpec::write`).
+/// limited. The schema refuses a document's other attributes a kind does not
+/// take, and `reader_checks` a model's.
 pub(super) fn refuse_intvelocity_actlimited(a: &Attrs) -> Result<()> {
     if a.element() == "intvelocity" && a.has("actlimited") {
         return Err(MjcfError::unknown_attribute("intvelocity", "actlimited"));
@@ -91,7 +91,7 @@ pub(super) fn refuse_intvelocity_actlimited(a: &Attrs) -> Result<()> {
 /// `gainprm` or `biasprm`: MuJoCo 3.5.0 reads up to ten (`mjNGAIN`,
 /// `mjNBIAS`); sim-core stores nine. A tenth equal to MuJoCo's default, 0, is
 /// read as unwritten; any other is refused on a `<general>` (D-GAINPRM-10),
-/// and on another kind left to the write, which refuses the attribute.
+/// and on another kind left to the schema, which refuses the attribute.
 pub(super) fn gain_or_bias(a: &Attrs, name: &str) -> Result<Option<Prefix<9>>> {
     let Some(given) = a.prefix::<10>(name)? else {
         return Ok(None);
@@ -225,8 +225,9 @@ enum Transmission {
 /// The values an actuator element writes, in a default class or not (MuJoCo
 /// 3.5.0's default schema gives a class's element each of them, but no name,
 /// class or target: `xml_native_reader.cc:184-207`), each `None` where not
-/// written, every kind's read whatever the kind: `ActuatorSpec::write`
-/// refuses one its kind does not read, and holds every value's rule. In
+/// written, every kind's read whatever the kind (the schema refuses one its
+/// kind does not take, and `reader_checks` a model's); `ActuatorSpec::write`
+/// holds every value's rule. In
 /// MuJoCo's reader's order: [`common_values`], `cranklength`, then
 /// [`kind_values`].
 pub(super) fn actuator_values(a: &Attrs, actuator_type: MjcfActuatorType) -> Result<MjcfActuator> {
@@ -278,8 +279,7 @@ fn kind_values(a: &Attrs, actuator: &mut MjcfActuator) -> Result<()> {
     actuator.inheritrange = a.real("inheritrange")?;
 
     // A <general>'s own: its types (their keywords checked on a <general>
-    // alone: another kind writing one is refused when it is written,
-    // `ActuatorSpec::write`), parameters and actearly
+    // alone: the schema refuses another kind's), parameters and actearly
     // (`xml_native_reader.cc:2373-2391`).
     if actuator.actuator_type == MjcfActuatorType::General {
         actuator.gaintype = a.keyword_text("gaintype", keywords::gain_type)?;

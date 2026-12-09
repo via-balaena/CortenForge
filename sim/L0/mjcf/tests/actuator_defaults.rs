@@ -900,18 +900,16 @@ fn an_attribute_its_kind_does_not_read_is_refused() {
         "dynprm"
     );
     // A muscle's two-value `timeconst` reaches only a <muscle> from a
-    // document; built in code onto another kind, it is refused as well.
+    // document; built in code onto another kind, it is refused in the words
+    // the reader gives that kind's `timeconst` written with two values.
     let mut mjcf = parse_mjcf_str(
         r#"<mujoco><worldbody><body><joint name="h" type="hinge" range="-30 60"/><geom size="0.1"/></body></worldbody><actuator><position joint="h" kp="3"/></actuator></mujoco>"#,
     )
     .unwrap();
     mjcf.actuators[0].muscle_timeconst = Some((0.01, 0.04));
     assert_eq!(
-        unknown(
-            model_from_mjcf(&mjcf, None),
-            "a code-built position's muscle timeconst"
-        ),
-        "timeconst"
+        model_from_mjcf(&mjcf, None).unwrap_err().to_string(),
+        "expected exactly 1 values, found 2 in attribute 'timeconst' on <position> (actuator #0)"
     );
 }
 

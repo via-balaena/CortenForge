@@ -84,16 +84,16 @@ impl ModelBuilder {
             let fault = match tendon.tendon_type {
                 MjcfTendonType::Fixed => {
                     // MuJoCo 3.5.0's tendon compile: an empty path, then each
-                    // joint looked up (`user_objects.cc:6305-6309`, `:6327`),
+                    // wrap looked up (`user_objects.cc:6305-6309`, `:6327`),
                     // held for `check_tendons` as a spatial path's fault is.
                     // A path element, which a model built in code or read from
                     // `.mjb` can hold (`parser::tendon` refuses one as it reads
-                    // a document), is a wrap after the joints, refused at its
-                    // place in the path (`:6330-6337`); MuJoCo's spec, which
-                    // takes a tendon's kind from its first wrap, holds a path
-                    // of sites alone as a spatial tendon (registry
-                    // D-CODE-BUILT). It is not looked up: one this model does
-                    // not hold is named out of place, not missing.
+                    // a document), is a wrap after the joints, looked up as a
+                    // spatial path's is (`Self::path_element`), then refused
+                    // at its place in the path (`:6330-6337`); MuJoCo's spec,
+                    // which takes a tendon's kind from its first wrap, holds a
+                    // path of sites alone as a spatial tendon (registry
+                    // D-CODE-BUILT).
                     let empty = tendon.joints.is_empty() && tendon.path_elements.is_empty();
                     let mut fault = empty.then(|| {
                         MjcfError::invalid_model(format!(
@@ -138,6 +138,13 @@ impl ModelBuilder {
                         self.wrap_prm.push(*coef);
                         self.wrap_sidesite.push(usize::MAX);
                     }
+                    for (k, elem) in tendon.path_elements.iter().enumerate() {
+                        let (_, reference) =
+                            self.path_element(t_idx, tendon.joints.len() + k, elem);
+                        if let Some(words) = reference {
+                            fault.get_or_insert_with(|| MjcfError::invalid_model(words));
+                        }
+                    }
                     if !tendon.path_elements.is_empty() {
                         fault.get_or_insert_with(|| {
                             MjcfError::invalid_model(format!(
@@ -157,15 +164,77 @@ impl ModelBuilder {
         }
     }
 
+    /// Path element `elem`, wrap `i` of tendon `t`, as MuJoCo 3.5.0's
+    /// `mjCWrap::ResolveReferences` resolves it (`user_objects.cc:6510-6570`):
+    /// its kind, object, parameter and side site (an unresolved name's object
+    /// as 0, its side site as none), and the fault it meets, in MuJoCo's words
+    /// — a site or a geom not found, a geom neither a sphere nor a cylinder, a
+    /// side site not found (a cylinder's in MuJoCo's words for it, "unknown
+    /// wrap type"), a negative pulley divisor.
+    fn path_element(
+        &self,
+        t: usize,
+        i: usize,
+        elem: &SpatialPathElement,
+    ) -> ((WrapType, usize, f64, usize), Option<String>) {
+        match elem {
+            SpatialPathElement::Site { site } => {
+                let id = find_object(&self.site_name_to_id, &self.site_name, site);
+                let fault = id
+                    .is_none()
+                    .then(|| format!("site '{site}' not found in wrap {i}"));
+                ((WrapType::Site, id.unwrap_or(0), 0.0, usize::MAX), fault)
+            }
+            SpatialPathElement::Geom { geom, sidesite } => {
+                let id = find_object(&self.geom_name_to_id, &self.geom_name, geom);
+                let fault = match id {
+                    None => Some(format!("geom '{geom}' not found in tendon {t}, wrap {i}")),
+                    Some(g)
+                        if !matches!(self.geom_type[g], GeomType::Sphere | GeomType::Cylinder) =>
+                    {
+                        Some(format!(
+                            "geom '{geom}' in tendon {t}, wrap {i} is not sphere or cylinder"
+                        ))
+                    }
+                    Some(_) => None,
+                };
+                // An empty side site is none: MuJoCo looks one up only
+                // when it is written non-empty (`user_objects.cc:6545`).
+                let side = sidesite
+                    .as_ref()
+                    .filter(|ss| !ss.is_empty())
+                    .map(|ss| (ss, self.site_name_to_id.get(ss.as_str()).copied()));
+                // A cylinder's missing side site: MuJoCo's first resolve has
+                // made the wrap a cylinder by then, and its second, without a
+                // namespace, meets that type in no case (`user_objects.cc:
+                // 6268-6277`, `:6576-6578`).
+                let cylinder = id.is_some_and(|g| self.geom_type[g] == GeomType::Cylinder);
+                let fault = fault.or_else(|| match side {
+                    Some((_, None)) if cylinder => {
+                        Some(format!("unknown wrap type in tendon {t}, wrap {i}"))
+                    }
+                    Some((ss, None)) => Some(format!(
+                        "side site '{ss}' not found in tendon {t}, wrap {i}"
+                    )),
+                    _ => None,
+                });
+                let side = side.and_then(|(_, id)| id).unwrap_or(usize::MAX);
+                ((WrapType::Geom, id.unwrap_or(0), 0.0, side), fault)
+            }
+            SpatialPathElement::Pulley { divisor } => {
+                let fault = (*divisor < 0.0)
+                    .then(|| format!("pulley has negative divisor in tendon {t}, wrap {i}"));
+                ((WrapType::Pulley, 0, *divisor, usize::MAX), fault)
+            }
+        }
+    }
+
     /// Spatial tendon `t`'s wraps, pushed as resolved (an unresolved name's
     /// object as 0, its side site as none), and the first fault MuJoCo 3.5.0's
     /// `mjCTendon::Compile` meets in it (`user_objects.cc:6290-6400`), in its
     /// order and words: an empty path, fewer than two objects, a width that is
-    /// not positive; then each wrap's references in path order, as
-    /// `mjCWrap::ResolveReferences` resolves them (`:6510-6570`: a site or a
-    /// geom not found, a geom neither a sphere nor a cylinder, a side site not
-    /// found — a cylinder's in MuJoCo's words for it, "unknown wrap type" — a
-    /// negative pulley divisor), no wrap but pulleys; then, element by element, a negative
+    /// not positive; then each wrap's references in path order
+    /// ([`Self::path_element`]), no wrap but pulleys; then, element by element, a negative
     /// armature, a pulley after a pulley or last, a site with no neighbour but
     /// pulleys or the path's ends, a site repeated next, a geom not between
     /// sites, a geom wrapped with armature, a joint. A joint, which a model
@@ -183,84 +252,28 @@ impl ModelBuilder {
         let mut reference: Option<MjcfError> = None;
         let mut path: Vec<(WrapType, usize)> = Vec::new();
         for (i, elem) in tendon.path_elements.iter().enumerate() {
-            let (kind, objid, prm, side) = match elem {
-                SpatialPathElement::Site { site } => {
-                    let id = find_object(&self.site_name_to_id, &self.site_name, site);
-                    if id.is_none() {
-                        reference.get_or_insert_with(|| {
-                            MjcfError::invalid_model(format!("site '{site}' not found in wrap {i}"))
-                        });
-                    }
-                    (WrapType::Site, id.unwrap_or(0), 0.0, usize::MAX)
-                }
-                SpatialPathElement::Geom { geom, sidesite } => {
-                    let id = find_object(&self.geom_name_to_id, &self.geom_name, geom);
-                    let fault = match id {
-                        None => Some(format!("geom '{geom}' not found in tendon {t}, wrap {i}")),
-                        Some(g)
-                            if !matches!(
-                                self.geom_type[g],
-                                GeomType::Sphere | GeomType::Cylinder
-                            ) =>
-                        {
-                            Some(format!(
-                                "geom '{geom}' in tendon {t}, wrap {i} is not sphere or cylinder"
-                            ))
-                        }
-                        Some(_) => None,
-                    };
-                    // An empty side site is none: MuJoCo looks one up only
-                    // when it is written non-empty (`user_objects.cc:6545`).
-                    let side = sidesite
-                        .as_ref()
-                        .filter(|ss| !ss.is_empty())
-                        .map(|ss| (ss, self.site_name_to_id.get(ss.as_str()).copied()));
-                    // A cylinder's missing side site: MuJoCo's first resolve has
-                    // made the wrap a cylinder by then, and its second, without a
-                    // namespace, meets that type in no case (`user_objects.cc:
-                    // 6268-6277`, `:6576-6578`).
-                    let cylinder = id.is_some_and(|g| self.geom_type[g] == GeomType::Cylinder);
-                    let fault = fault.or_else(|| match side {
-                        Some((_, None)) if cylinder => {
-                            Some(format!("unknown wrap type in tendon {t}, wrap {i}"))
-                        }
-                        Some((ss, None)) => Some(format!(
-                            "side site '{ss}' not found in tendon {t}, wrap {i}"
-                        )),
-                        _ => None,
-                    });
-                    if let Some(words) = fault {
-                        reference.get_or_insert_with(|| MjcfError::invalid_model(words));
-                    }
-                    let side = side.and_then(|(_, id)| id).unwrap_or(usize::MAX);
-                    (WrapType::Geom, id.unwrap_or(0), 0.0, side)
-                }
-                SpatialPathElement::Pulley { divisor } => {
-                    if *divisor < 0.0 {
-                        reference.get_or_insert_with(|| {
-                            MjcfError::invalid_model(format!(
-                                "pulley has negative divisor in tendon {t}, wrap {i}"
-                            ))
-                        });
-                    } else if *divisor == 0.0 {
-                        self.pulley_divisor_fault.get_or_insert_with(|| {
-                            MjcfError::invalid_value(
-                                "pulley",
-                                "divisor",
-                                "a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the \
-                                 tendon a length that is not finite (registry \
-                                 D-TENDON-PULLEY-DIVISOR-ZERO)",
-                            )
-                            .at(Location::nth(
-                                ElementKind::Tendon,
-                                Some(&tendon.name),
-                                t,
-                            ))
-                        });
-                    }
-                    (WrapType::Pulley, 0, *divisor, usize::MAX)
-                }
-            };
+            let ((kind, objid, prm, side), fault) = self.path_element(t, i, elem);
+            if let Some(words) = fault {
+                reference.get_or_insert_with(|| MjcfError::invalid_model(words));
+            }
+            if let SpatialPathElement::Pulley { divisor } = elem
+                && *divisor == 0.0
+            {
+                self.pulley_divisor_fault.get_or_insert_with(|| {
+                    MjcfError::invalid_value(
+                        "pulley",
+                        "divisor",
+                        "a pulley of divisor 0, which MuJoCo 3.5.0 loads and gives the \
+                         tendon a length that is not finite (registry \
+                         D-TENDON-PULLEY-DIVISOR-ZERO)",
+                    )
+                    .at(Location::nth(
+                        ElementKind::Tendon,
+                        Some(&tendon.name),
+                        t,
+                    ))
+                });
+            }
             self.wrap_type.push(kind);
             self.wrap_objid.push(objid);
             self.wrap_prm.push(prm);

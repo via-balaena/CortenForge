@@ -551,7 +551,8 @@ fn the_builder_refuses_a_sleep_or_selfcollide_word_built_in_code() {
     let mut mjcf = sim_mjcf::parse_mjcf_str(&flex("")).unwrap();
     mjcf.flex[0].selfcollide = Some("bogus".to_owned());
     let err = sim_mjcf::model_from_mjcf(&mjcf, None).unwrap_err();
-    assert_keyword(&err, "flex", "selfcollide", "bogus");
+    // The reader reads `selfcollide` on a flex's `<contact>`, and names it.
+    assert_keyword(&err, "contact", "selfcollide", "bogus");
 }
 
 // ── found untested by L07b's mutants ──

@@ -219,18 +219,22 @@ fn read_layer(layer: &BytesStart, path: &str) -> Result<(usize, String)> {
         let texture = a
             .string("texture")
             .ok_or_else(|| MjcfError::missing_attribute("layer", "texture"))?;
-        let role = found.ok_or_else(|| {
-            MjcfError::invalid_value(
-                "layer",
-                "role",
-                format!(
-                    "'{role}' is no texture role: Requested index in mjs_setInStringVec is out \
-                     of bounds"
-                ),
-            )
-        })?;
+        let role = found.ok_or_else(|| unknown_texture_role(&role))?;
         Ok((role, texture))
     })
+}
+
+/// The refusal of a `<layer>` whose `role` names no texture role, in MuJoCo
+/// 3.5.0's words for the index it then finds out of bounds
+/// (`mjs_setInStringVec`). Its first role, `user`, is none a layer can name.
+pub fn unknown_texture_role(role: &str) -> MjcfError {
+    MjcfError::invalid_value(
+        "layer",
+        "role",
+        format!(
+            "'{role}' is no texture role: Requested index in mjs_setInStringVec is out of bounds"
+        ),
+    )
 }
 
 /// A `<texture>` (it has no children). Refused as MuJoCo's reader refuses it:

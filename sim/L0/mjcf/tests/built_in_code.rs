@@ -12,10 +12,10 @@
 use nalgebra::{Vector3, Vector4};
 use sim_core::FlexBendingType;
 use sim_mjcf::{
-    FlexcompType, MjcfActuatorType, MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp, MjcfFrame,
-    MjcfGeom, MjcfGeomDefaults, MjcfInertial, MjcfJoint, MjcfLight, MjcfMaterial, MjcfModel,
-    MjcfNumeric, MjcfSiteDefaults, MjcfText, MjcfTuple, MjcfTupleElement, SpatialPathElement,
-    TfAuto, model_from_mjcf, parse_mjcf_str,
+    FlexcompType, MjcfActuator, MjcfActuatorType, MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp,
+    MjcfFrame, MjcfGeom, MjcfGeomDefaults, MjcfInertial, MjcfJoint, MjcfJointType, MjcfLight,
+    MjcfMaterial, MjcfModel, MjcfNumeric, MjcfSiteDefaults, MjcfText, MjcfTuple, MjcfTupleElement,
+    SpatialPathElement, TfAuto, model_from_mjcf, parse_mjcf_str,
 };
 
 /// A body `b` with a hinge `j`, a geom `g` and a site `s`, beside a body `b2`
@@ -100,14 +100,23 @@ fn a_numeric_or_text_with_no_data_is_refused() {
     assert_eq!(texts, "text 't' (id = 0): size cannot be zero (text 't')");
 }
 
-/// A joint in the world body ("Error: joint found in world body").
+/// A joint in the world body ("Error: joint found in world body"), before
+/// the names, as MuJoCo's compiler checks it first (measured on its spec,
+/// review round 1: beside a repeated mesh name, that joint's words; without
+/// the joint, "Error: repeated name 'm' in mesh").
 #[test]
 fn a_joint_in_the_world_body_is_refused() {
-    let words = refusal(|m| {
+    let world_joint = |m: &mut MjcfModel| {
         m.worldbody.joints.push(MjcfJoint {
             name: "wj".into(),
             ..MjcfJoint::default()
         });
+    };
+    assert_eq!(refusal(world_joint), "joint found in world body");
+    let words = refusal_in(MORE, |m| {
+        let mesh = m.meshes[0].clone();
+        m.meshes.push(mesh);
+        world_joint(m);
     });
     assert_eq!(words, "joint found in world body");
 }
@@ -118,7 +127,12 @@ fn a_joint_in_the_world_body_is_refused() {
 /// = 0)': joint wrap found in spatial path at pos 2", "Error: tendon 'tf' (id
 /// = 1): spatial object found in fixed path at pos 1"; after one site, "at
 /// pos 1"; a joint it does not hold, "Error: joint 'nope' not found in tendon
-/// 0, wrap 2").
+/// 0, wrap 2"). A fixed tendon's path element is looked up first, as
+/// MuJoCo's compiler looks up every wrap before it checks the kind (measured
+/// on its spec, review round 1: "Error: site 'nope' not found in wrap 1",
+/// "Error: geom 'nope' not found in tendon 1, wrap 1", "Error: pulley has
+/// negative divisor in tendon 1, wrap 1"; a pulley of divisor 1, "spatial
+/// object found in fixed path at pos 1").
 #[test]
 fn a_tendon_holding_the_other_kinds_path_is_refused() {
     let refused = |set: fn(&mut MjcfModel), words: &str| assert_eq!(refusal(set), words);
@@ -143,6 +157,29 @@ fn a_tendon_holding_the_other_kinds_path_is_refused() {
                 .path_elements
                 .push(SpatialPathElement::Site { site: "s".into() });
         },
+        "tendon 'tf' (id = 1): spatial object found in fixed path at pos 1 (tendon 'tf')",
+    );
+    let fixed =
+        |element: SpatialPathElement| refusal(move |m| m.tendons[1].path_elements.push(element));
+    assert_eq!(
+        fixed(SpatialPathElement::Site {
+            site: "nope".into()
+        }),
+        "site 'nope' not found in wrap 1 (tendon 'tf')",
+    );
+    assert_eq!(
+        fixed(SpatialPathElement::Geom {
+            geom: "nope".into(),
+            sidesite: None
+        }),
+        "geom 'nope' not found in tendon 1, wrap 1 (tendon 'tf')",
+    );
+    assert_eq!(
+        fixed(SpatialPathElement::Pulley { divisor: -1.0 }),
+        "pulley has negative divisor in tendon 1, wrap 1 (tendon 'tf')",
+    );
+    assert_eq!(
+        fixed(SpatialPathElement::Pulley { divisor: 1.0 }),
         "tendon 'tf' (id = 1): spatial object found in fixed path at pos 1 (tendon 'tf')",
     );
 }
@@ -354,8 +391,10 @@ fn one_orientation_is_taken() {
     }
 }
 
-/// The world body takes no attribute and no inertial, as the reader takes
-/// none (its joints: [`a_joint_in_the_world_body_is_refused`]).
+/// The world body takes no attribute and no inertial, as MuJoCo's reader
+/// takes none, and no `<plugin>`, which this crate's reader does not read
+/// (its words for one written); its joints:
+/// [`a_joint_in_the_world_body_is_refused`].
 #[test]
 #[expect(
     clippy::default_trait_access,
@@ -368,14 +407,14 @@ fn the_world_body_takes_no_attribute_or_inertial() {
         |m| m.worldbody.pos = Vector3::new(1.0, 0.0, 0.0),
         |m| m.worldbody.quat = TURN,
         |m| m.worldbody.axisangle = AXISANGLE,
+        |m| m.worldbody.xyaxes = Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+        |m| m.worldbody.zaxis = Some(Vector3::z()),
         |m| m.worldbody.euler = EULER,
         |m| m.worldbody.childclass = Some("main".into()),
         |m| m.worldbody.mocap = true,
         |m| m.worldbody.sleep = Some("never".into()),
         |m| m.worldbody.gravcomp = Some(1.0),
         |m| m.worldbody.user = vec![1.0],
-        |m| m.worldbody.plugin = Some(Default::default()),
-        |m| m.worldbody.zaxis = Some(Vector3::z()),
     ];
     for set in sets {
         refused(set, "World body cannot have attributes");
@@ -390,6 +429,18 @@ fn the_world_body_takes_no_attribute_or_inertial() {
         },
         "World body cannot have inertia",
     );
+    let words = refusal(|m| m.worldbody.plugin = Some(Default::default()));
+    assert_eq!(
+        words,
+        "not supported by sim-mjcf (valid in MuJoCo 3.5.0): <plugin> in <worldbody> \
+         (registry D-UNREAD-ELEMENT)"
+    );
+    let written = FIXTURE.replace(
+        "<worldbody>",
+        r#"<worldbody><plugin plugin="mujoco.elasticity.cable"/>"#,
+    );
+    let read = parse_mjcf_str(&written).expect_err("the reader refuses it");
+    assert!(read.to_string().starts_with(&words), "{read}");
 }
 
 /// A body `b` with hinges `j1` and `j2`, a geom and a camera `c`; a grid
@@ -467,18 +518,18 @@ fn a_setting_the_reader_refuses_is_refused() {
 fn a_classs_value_the_reader_refuses_is_refused() {
     more_refused(
         |m| m.defaults[0].mesh.as_mut().unwrap().maxhullvert = Some(3),
-        "invalid maxhullvert on <mesh>: maxhullvert must be larger than 3 (default)",
+        "invalid maxhullvert on <mesh>: maxhullvert must be larger than 3 (default 'main')",
     );
     more_refused(
         |m| m.defaults[0].camera.as_mut().unwrap().sensorsize = Some([0.01, 0.01]),
-        "invalid fovy on <camera>: either 'fovy' or 'sensorsize' attribute can be specified, not both (default)",
+        "invalid fovy on <camera>: either 'fovy' or 'sensorsize' attribute can be specified, not both (default 'main')",
     );
     more_refused(
         |m| {
             let motor = m.defaults[0].actuators[0].clone();
             m.defaults[0].actuators.push(motor);
         },
-        "element <motor> written more than once in <default> (default)",
+        "element <motor> written more than once in <default> (default 'main')",
     );
 }
 
@@ -683,15 +734,37 @@ fn an_actuators_attribute_its_kind_does_not_take_is_refused() {
             m.actuators[0].actuator_type = MjcfActuatorType::Muscle;
             m.actuators[0].timeconst = Some(0.1);
         },
-        "unrecognized attribute 'timeconst' on <muscle> (actuator #0)",
+        "expected exactly 2 values, found 1 in attribute 'timeconst' on <muscle> (actuator #0)",
     );
     more_refused(
+        |m| {
+            m.actuators[0].actuator_type = MjcfActuatorType::Position;
+            m.actuators[0].muscle_timeconst = Some((0.01, 0.04));
+        },
+        "expected exactly 1 values, found 2 in attribute 'timeconst' on <position> (actuator #0)",
+    );
+    // The reader's words for the same counts written (review round 1, RA-5).
+    for (written, words) in [
+        (
+            r#"<muscle joint="j1" timeconst="0.1"/>"#,
+            "expected exactly 2 values, found 1 in attribute 'timeconst' on <muscle>",
+        ),
+        (
+            r#"<position joint="j1" timeconst="0.01 0.04"/>"#,
+            "expected exactly 1 values, found 2 in attribute 'timeconst' on <position>",
+        ),
+    ] {
+        let read = parse_mjcf_str(&MORE.replace(r#"<motor joint="j1"/>"#, written))
+            .expect_err("the reader refuses it");
+        assert!(read.to_string().starts_with(words), "{read}");
+    }
+    more_refused(
         |m| m.defaults[0].actuators[0].joint = Some("j1".into()),
-        "unrecognized attribute 'joint' on <motor> (default)",
+        "unrecognized attribute 'joint' on <motor> (default 'main')",
     );
     more_refused(
         |m| m.defaults[0].actuators[0].name = "a".into(),
-        "unrecognized attribute 'name' on <motor> (default)",
+        "unrecognized attribute 'name' on <motor> (default 'main')",
     );
     taken(MORE, |m| m.actuators[0].ctrllimited = Some(TfAuto::True));
     taken(MORE, |m| {
@@ -700,6 +773,168 @@ fn an_actuators_attribute_its_kind_does_not_take_is_refused() {
         a.actrange = Some((-1.0, 1.0));
     });
     taken(MORE, |m| m.defaults[0].actuators[0].group = Some(1));
+}
+
+/// A joint's attribute its element does not take, set in code, refused as
+/// MuJoCo 3.5.0's schema refuses it written (review round 1, RA-1): a
+/// `<freejoint>` takes only `name`, `group` and `align`, its type free, and a
+/// `<joint>` no `align`. Its spec compiles each (measured: a free joint's
+/// damping kept, its `align` moving the body; registry D-CODE-BUILT). Beside
+/// them, what each takes loads.
+#[test]
+fn a_joints_attribute_its_element_does_not_take_is_refused() {
+    /// The fixture's hinge `j` made a `<freejoint>`'s.
+    fn free(m: &mut MjcfModel) -> &mut MjcfJoint {
+        let joint = &mut b(m).joints[0];
+        joint.freejoint = true;
+        joint.joint_type = Some(MjcfJointType::Free);
+        joint
+    }
+    let at = "(joint 'j' in body 'b')";
+    let words = |attribute: &str, element: &str| {
+        format!("unrecognized attribute '{attribute}' on <{element}> {at}")
+    };
+    assert_eq!(
+        refusal(|m| free(m).damping = Some(1.0)),
+        words("damping", "freejoint")
+    );
+    assert_eq!(
+        refusal(|m| free(m).armature = Some(0.5)),
+        words("armature", "freejoint")
+    );
+    assert_eq!(
+        refusal(|m| free(m).class = Some("nope".into())),
+        words("class", "freejoint")
+    );
+    assert_eq!(
+        refusal(|m| free(m).pos = Some(Vector3::x())),
+        words("pos", "freejoint")
+    );
+    assert_eq!(
+        refusal(|m| free(m).user = vec![1.0]),
+        words("user", "freejoint")
+    );
+    assert_eq!(
+        refusal(|m| free(m).joint_type = Some(MjcfJointType::Hinge)),
+        words("type", "freejoint")
+    );
+    assert_eq!(
+        refusal(|m| {
+            let joint = &mut b(m).joints[0];
+            joint.joint_type = Some(MjcfJointType::Free);
+            joint.align = Some(TfAuto::True);
+        }),
+        words("align", "joint")
+    );
+    taken(FIXTURE, |m| {
+        let joint = free(m);
+        joint.align = Some(TfAuto::True);
+        joint.group = Some(1);
+    });
+    taken(FIXTURE, |m| b(m).joints[0].damping = Some(1.0));
+}
+
+/// A keyword the reader reads as text and does not know, set in code on an
+/// element or a class's (review round 1, RV-1, RK-a), refused in the reader's
+/// words for it written: an actuator's `interp` and a `<general>`'s types, a
+/// sensor's `interp`, a site's `type`, a body's `sleep`, a flex's and a
+/// flexcomp's `selfcollide` (on its `<contact>`). A class no element uses
+/// is refused too. Beside them, a keyword the reader knows loads.
+#[test]
+fn a_keyword_the_reader_does_not_know_is_refused() {
+    /// A `<general>` of the main class, which no element uses.
+    fn unused_general(m: &mut MjcfModel) -> &mut MjcfActuator {
+        m.defaults[0].actuators.push(MjcfActuator {
+            actuator_type: MjcfActuatorType::General,
+            ..MjcfActuator::default()
+        });
+        m.defaults[0].actuators.last_mut().unwrap()
+    }
+    let bogus = |element: &str, attribute: &str, at: &str| {
+        format!("invalid keyword \"bogus\" in attribute '{attribute}' on <{element}> {at}")
+    };
+    let class = "(default 'main')";
+    assert_eq!(
+        more_refusal(|m| unused_general(m).interp = Some("bogus".into())),
+        bogus("general", "interp", class)
+    );
+    assert_eq!(
+        more_refusal(|m| unused_general(m).gaintype = Some("bogus".into())),
+        bogus("general", "gaintype", class)
+    );
+    assert_eq!(
+        more_refusal(|m| {
+            m.defaults[0].site = Some(MjcfSiteDefaults {
+                site_type: Some("bogus".into()),
+                ..MjcfSiteDefaults::default()
+            });
+        }),
+        bogus("site", "type", class)
+    );
+    assert_eq!(
+        more_refusal(|m| m.actuators[0].interp = Some("bogus".into())),
+        bogus("motor", "interp", "(actuator #0)")
+    );
+    assert_eq!(
+        more_refusal(|m| m.sensors[0].interp = Some("bogus".into())),
+        bogus("framepos", "interp", "(sensor #0)")
+    );
+    assert_eq!(
+        refusal(|m| b(m).sites[0].site_type = Some("bogus".into())),
+        bogus("site", "type", "(site 's' in body 'b')")
+    );
+    assert_eq!(
+        refusal(|m| b(m).sleep = Some("bogus".into())),
+        bogus("body", "sleep", "(body 'b')")
+    );
+    assert_eq!(
+        more_refusal(|m| m.flex[0].selfcollide = Some("bogus".into())),
+        bogus("contact", "selfcollide", "(flex 'cable')")
+    );
+    assert_eq!(
+        more_refusal(|m| g(m).flex.selfcollide = Some("bogus".into())),
+        bogus("contact", "selfcollide", "(flex 'g' in body 'h')")
+    );
+    taken(MORE, |m| m.actuators[0].interp = Some("linear".into()));
+    taken(MORE, |m| m.sensors[0].interp = Some("linear".into()));
+}
+
+/// A material's texture in role 0, `user`, which no document can give it
+/// (the reader refuses that `<layer>` role in MuJoCo's words, and `texture`
+/// gives role 1; review round 1, RA-2, RV-N4), refused in those words, on an
+/// asset's material and a class's; role 1 loads.
+#[test]
+fn a_materials_texture_in_the_user_role_is_refused() {
+    /// A material `mat` holding texture `t` in role `role`.
+    fn material(role: usize) -> MjcfMaterial {
+        let mut material = MjcfMaterial {
+            name: "mat".into(),
+            ..MjcfMaterial::default()
+        };
+        material.textures[role] = Some("t".into());
+        material
+    }
+    let words = "invalid role on <layer>: 'user' is no texture role: Requested index in \
+                 mjs_setInStringVec is out of bounds";
+    assert_eq!(
+        more_refusal(|m| m.materials.push(material(0))),
+        format!("{words} (material 'mat')")
+    );
+    assert_eq!(
+        more_refusal(|m| {
+            let mut class = material(0);
+            class.name = String::new();
+            m.defaults[0].material = Some(class);
+        }),
+        format!("{words} (default 'main')")
+    );
+    let written = MORE.replace(
+        "</asset>",
+        r#"<material name="mat"><layer role="user" texture="t"/></material></asset>"#,
+    );
+    let read = parse_mjcf_str(&written).expect_err("the reader refuses it");
+    assert!(read.to_string().starts_with(words), "{read}");
+    taken(MORE, |m| m.materials.push(material(1)));
 }
 
 /// An attribute a sensor's kind does not take, set in code, refused as the
@@ -766,11 +1001,11 @@ fn a_classs_camera_light_or_material_holds_only_what_a_class_takes() {
     let cases: [(fn(&mut MjcfModel), &str); 4] = [
         (
             |m| set_class_camera(m, |c| c.name = "x".into()),
-            "unrecognized attribute 'name' on <camera> (default)",
+            "unrecognized attribute 'name' on <camera> (default 'main')",
         ),
         (
             |m| set_class_camera(m, |c| c.target = Some("b".into())),
-            "unrecognized attribute 'target' on <camera> (default)",
+            "unrecognized attribute 'target' on <camera> (default 'main')",
         ),
         (
             |m| {
@@ -779,7 +1014,7 @@ fn a_classs_camera_light_or_material_holds_only_what_a_class_takes() {
                     ..MjcfLight::default()
                 });
             },
-            "unrecognized attribute 'texture' on <light> (default)",
+            "unrecognized attribute 'texture' on <light> (default 'main')",
         ),
         (
             |m| {
@@ -788,7 +1023,7 @@ fn a_classs_camera_light_or_material_holds_only_what_a_class_takes() {
                     ..MjcfMaterial::default()
                 });
             },
-            "unrecognized attribute 'class' on <material> (default)",
+            "unrecognized attribute 'class' on <material> (default 'main')",
         ),
     ];
     for (set, words) in cases {

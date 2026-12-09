@@ -7,33 +7,50 @@
 //! refuse, registry `D-CODE-BUILT` says so.
 //!
 //! Each fault is named in the reader's words and located by its element's
-//! kind and name and the body that holds it, never by an index: before the
-//! front end composes frames and makes composites, an index is not MuJoCo's.
+//! kind and name and the body that holds it; a tendon, an actuator and a
+//! sensor by its index among its kind too, as the builder locates one, and a
+//! class by its name, the unnamed top class as MuJoCo names it, "main". An
+//! element of the tree is located by no index: before the front end composes
+//! frames and makes composites, its index is not MuJoCo's.
 //! The model is checked in MuJoCo's schema's order of sections (a model
 //! keeps no document's order): the compiler, option and statistic, the
 //! classes, the extensions, the numerics, the assets, then the world body and
 //! its tree, a body before what it holds, which it holds kind by kind, then
-//! the flexes and the equalities. Before them, as MuJoCo's reader checks a
-//! document's attributes before it reads a value, the attributes of each
-//! struct several elements share, against the element at hand (an
-//! actuator's, a sensor's and a tendon's kind, a class's element, a
-//! flexcomp's flex). The reader's checks this pass does not make
+//! the flexes, the equalities, the actuators and the sensors. Before them, as
+//! MuJoCo's reader checks a document's attributes before it reads a value,
+//! the attributes of each struct several elements share, against the element
+//! at hand (a joint's element, `<joint>` or `<freejoint>`; an actuator's, a
+//! sensor's and a tendon's kind; a class's element; a flexcomp's flex). The
+//! reader's checks this pass does not make
 //! are made where the builder meets the value: a `<size>`'s `nuser_` sizes
 //! (`validation::check_user_sizes`), an actuator's targets
 //! ([`crate::parser::check_targets`], from `validation`), a sensor's
 //! reference (`builder::sensor`).
+//!
+//! A value the model holds where the reader leaves its default cannot be
+//! told from that default written, so it is taken as unwritten where a
+//! document writing it is refused: an identity `quat` beside an alternative,
+//! MuJoCo's default `gridlayout` on a grid of other cells, a flex's default
+//! bending model with no bending `elastic2d`. A body's second `<inertial>`
+//! is read onto its first, so an inertial's `quat` beside an alternative is
+//! taken ([`inertial_orientation`]). A numeric of more than 500 values is
+//! refused in the words of one whose `size` is written (the reader refuses
+//! more than 501 written with none as too many values).
 
 use std::collections::HashSet;
 
 use nalgebra::Vector4;
 use sim_core::FlexBendingType;
 
+use crate::defaults::MAIN;
 use crate::error::{ElementKind, Location, MjcfError, Result, ValueCount};
-use crate::parser::{check_attributes, takes_attribute_at};
+use crate::keywords;
+use crate::parser::{check_attributes, takes_attribute_at, unknown_texture_role};
 use crate::types::{
     FlexcompType, MjcfActuator, MjcfActuatorType, MjcfBody, MjcfCamera, MjcfDefault, MjcfExtension,
-    MjcfFlex, MjcfFlexcomp, MjcfFrame, MjcfInertial, MjcfLight, MjcfMaterial, MjcfModel,
-    MjcfPluginConfig, MjcfPluginRef, MjcfSensor, MjcfSensorType, MjcfTendon, MjcfTexture,
+    MjcfFlex, MjcfFlexcomp, MjcfFrame, MjcfGeomType, MjcfInertial, MjcfJoint, MjcfJointType,
+    MjcfLight, MjcfMaterial, MjcfModel, MjcfPluginConfig, MjcfPluginRef, MjcfSensor,
+    MjcfSensorType, MjcfTendon, MjcfTexture, TEXTURE_ROLES,
 };
 
 /// The first fault of `mjcf` this crate's reader refuses as it reads a
@@ -44,9 +61,9 @@ pub fn check(mjcf: &MjcfModel) -> Result<()> {
     mjcf.defaults.iter().try_for_each(class)?;
     mjcf.extensions.iter().try_for_each(extension)?;
     for numeric in &mjcf.numerics {
-        // `parser::custom`: a numeric's size, at most 500 values (one with
-        // none is refused where MuJoCo's compiler refuses it,
-        // `builder::tuple`).
+        // `parser::custom`: a numeric's size, at most 500 values, in the
+        // words of a `size` written (one with none is refused where MuJoCo's
+        // compiler refuses it, `builder::tuple`).
         if numeric.data.len() > 500 {
             return Err(MjcfError::invalid_value(
                 "numeric",
@@ -60,22 +77,22 @@ pub fn check(mjcf: &MjcfModel) -> Result<()> {
     world_body(&mjcf.worldbody)?;
     holdings(&mjcf.worldbody, "world")?;
     mjcf.flex.iter().try_for_each(flex)?;
-    equalities(mjcf)
+    equalities(mjcf)?;
+    actuators_and_sensors(mjcf)
 }
 
 /// The attributes MuJoCo 3.5.0's schema refuses an element ("unrecognized
 /// attribute"), which its reader checks of a whole document before it reads
 /// a value: of a struct several elements share, a field set that the element
 /// at hand does not take ([`check_attributes`]). In the schema's order of
-/// sections: the classes, the world body's flexcomps, then the flexes, the
-/// tendons, the actuators and the sensors, the last three located as the
+/// sections: the classes, the tree's joints and flexcomps, then the flexes,
+/// the tendons, the actuators and the sensors, the last three located as the
 /// builder locates them (`builder::resolve`).
 fn attributes(mjcf: &MjcfModel) -> Result<()> {
     for default in &mjcf.defaults {
-        class_attributes(default)
-            .map_err(|e| e.at(Location::named(ElementKind::DefaultClass, &default.class)))?;
+        class_attributes(default).map_err(|e| e.at(class_location(default)))?;
     }
-    tree_flexcomps(Contents::of_body(&mjcf.worldbody), "world")?;
+    body_attributes(&mjcf.worldbody)?;
     for flex in &mjcf.flex {
         flex_attributes(flex, FLEX)
             .map_err(|e| e.at(Location::named(ElementKind::Flex, &flex.name)))?;
@@ -188,18 +205,100 @@ fn class_attributes(default: &MjcfDefault) -> Result<()> {
 
 /// The flexcomps a body or a frame (of the body `holder`) holds, and those
 /// below it, in [`contents`]' order.
-fn tree_flexcomps(c: Contents<'_>, holder: &str) -> Result<()> {
+fn tree_attributes(c: Contents<'_>, holder: &str) -> Result<()> {
     for frame in c.frames {
-        tree_flexcomps(Contents::of_frame(frame), holder)?;
+        tree_attributes(Contents::of_frame(frame), holder)?;
     }
     for flexcomp in c.flexcomps {
         flex_attributes(&flexcomp.flex, FLEXCOMP).map_err(|e| {
             e.at(Location::named(ElementKind::Flex, &flexcomp.name).in_body(holder))
         })?;
     }
-    c.bodies
-        .iter()
-        .try_for_each(|b| tree_flexcomps(Contents::of_body(b), &b.name))
+    c.bodies.iter().try_for_each(body_attributes)
+}
+
+/// Body `b`'s joints ([`joint_attributes`]), then what it holds
+/// ([`tree_attributes`]).
+fn body_attributes(b: &MjcfBody) -> Result<()> {
+    for joint in &b.joints {
+        joint_attributes(joint)
+            .map_err(|e| e.at(Location::named(ElementKind::Joint, &joint.name).in_body(&b.name)))?;
+    }
+    tree_attributes(Contents::of_body(b), &b.name)
+}
+
+/// A joint's attributes its element does not take: a `<freejoint>`
+/// (`freejoint`) takes only `name`, `group` and `align`, its type free
+/// (`parser::body`); a `<joint>` takes no `align`. The body the reader read
+/// it in (`body`) is no attribute.
+fn joint_attributes(joint: &MjcfJoint) -> Result<()> {
+    let MjcfJoint {
+        name,
+        class,
+        joint_type,
+        freejoint,
+        align,
+        pos,
+        axis,
+        limited,
+        range,
+        ref_pos,
+        spring_ref,
+        damping,
+        stiffness,
+        springdamper,
+        armature,
+        frictionloss,
+        group,
+        solref_limit,
+        solimp_limit,
+        solreffriction,
+        solimpfriction,
+        actuatorgravcomp,
+        actuatorfrclimited,
+        actuatorfrcrange,
+        margin,
+        body: _,
+        user,
+    } = joint;
+    let (element, type_written) = if *freejoint {
+        (
+            "mujoco/body/freejoint",
+            *joint_type != Some(MjcfJointType::Free),
+        )
+    } else {
+        ("mujoco/body/joint", joint_type.is_some())
+    };
+    check_attributes(
+        element,
+        &[
+            ("name", !name.is_empty()),
+            ("class", class.is_some()),
+            ("type", type_written),
+            ("align", align.is_some()),
+            ("pos", pos.is_some()),
+            ("axis", axis.is_some()),
+            ("limited", limited.is_some()),
+            ("range", range.is_some()),
+            ("ref", ref_pos.is_some()),
+            ("springref", spring_ref.is_some()),
+            ("damping", damping.is_some()),
+            ("stiffness", stiffness.is_some()),
+            ("springdamper", springdamper.is_some()),
+            ("armature", armature.is_some()),
+            ("frictionloss", frictionloss.is_some()),
+            ("group", group.is_some()),
+            ("solreflimit", solref_limit.is_some()),
+            ("solimplimit", solimp_limit.is_some()),
+            ("solreffriction", solreffriction.is_some()),
+            ("solimpfriction", solimpfriction.is_some()),
+            ("actuatorgravcomp", actuatorgravcomp.is_some()),
+            ("actuatorfrclimited", actuatorfrclimited.is_some()),
+            ("actuatorfrcrange", actuatorfrcrange.is_some()),
+            ("margin", margin.is_some()),
+            ("user", !user.is_empty()),
+        ],
+    )
 }
 
 /// The schema path of a `<deformable>`'s `<flex>`.
@@ -359,7 +458,7 @@ fn tendon_attributes(tendon: &MjcfTendon) -> Result<()> {
 /// position's or muscle's `actlimited` and `actrange`,
 /// D-ACTUATOR-ACTLIMITED). A `timeconst` is held as one value but on a
 /// muscle, whose reader reads two, and one held in the other kind's form is
-/// refused as the attribute its kind does not take.
+/// refused as the reader refuses that count written.
 fn actuator_attributes(actuator: &MjcfActuator, parent: &str) -> Result<()> {
     let MjcfActuator {
         name,
@@ -417,7 +516,13 @@ fn actuator_attributes(actuator: &MjcfActuator, parent: &str) -> Result<()> {
     let element = actuator_type.as_str();
     let muscle = *actuator_type == MjcfActuatorType::Muscle;
     if (muscle && timeconst.is_some()) || (!muscle && muscle_timeconst.is_some()) {
-        return Err(MjcfError::unknown_attribute(element, "timeconst"));
+        let (expected, found) = if muscle { (2, 1) } else { (1, 2) };
+        return Err(MjcfError::wrong_count_in(
+            element,
+            "timeconst",
+            ValueCount::Exactly(expected),
+            found,
+        ));
     }
     check_attributes(
         &format!("mujoco/{parent}/{element}"),
@@ -573,11 +678,13 @@ fn settings(mjcf: &MjcfModel) -> Result<()> {
 }
 
 /// A class's elements as the reader reads them (`parser::defaults`): its
-/// geom's, site's and camera's orientation, its camera's `fovy` beside
-/// `sensorsize`, its mesh's `maxhullvert`, and an actuator element written
-/// twice (MuJoCo's schema takes each once in a class).
+/// geom's orientation, its site's type and orientation, its camera's
+/// orientation and `fovy` beside `sensorsize`, its mesh's `maxhullvert`, its
+/// material's texture role, an actuator element written twice (MuJoCo's
+/// schema takes each once in a class), then each actuator's keywords
+/// ([`actuator_keywords`]).
 fn class(class: &MjcfDefault) -> Result<()> {
-    let at = || Location::named(ElementKind::DefaultClass, &class.class);
+    let at = || class_location(class);
     if let Some(geom) = &class.geom {
         let alternatives = [
             geom.axisangle.is_some(),
@@ -588,6 +695,13 @@ fn class(class: &MjcfDefault) -> Result<()> {
         orientation("geom", geom.quat, true, alternatives).map_err(|e| e.at(at()))?;
     }
     if let Some(site) = &class.site {
+        keyword(
+            "site",
+            "type",
+            site.site_type.as_deref(),
+            MjcfGeomType::from_str,
+        )
+        .map_err(|e| e.at(at()))?;
         let alternatives = [
             site.axisangle.is_some(),
             site.xyaxes.is_some(),
@@ -605,6 +719,9 @@ fn class(class: &MjcfDefault) -> Result<()> {
             .transpose()
             .map_err(|e| e.at(at()))?;
     }
+    if let Some(material) = &class.material {
+        user_role(material).map_err(|e| e.at(at()))?;
+    }
     let mut tags = HashSet::new();
     for actuator in &class.actuators {
         let tag = actuator.actuator_type.as_str();
@@ -612,7 +729,21 @@ fn class(class: &MjcfDefault) -> Result<()> {
             return Err(MjcfError::repeated_element(tag, "default").at(at()));
         }
     }
+    for actuator in &class.actuators {
+        actuator_keywords(actuator).map_err(|e| e.at(at()))?;
+    }
     Ok(())
+}
+
+/// Where a class's fault is: at its name, the unnamed top class at MuJoCo's
+/// name for it, "main", as the builder names it (`defaults`).
+fn class_location(class: &MjcfDefault) -> Location {
+    let name = if class.class.is_empty() {
+        MAIN
+    } else {
+        class.class.as_str()
+    };
+    Location::named(ElementKind::DefaultClass, name)
 }
 
 /// An extension's plugin instances: a config key written twice
@@ -626,7 +757,7 @@ fn extension(extension: &MjcfExtension) -> Result<()> {
 }
 
 /// The assets as the reader reads them (`parser::asset`): a mesh's
-/// `maxhullvert`, then a texture's `gridlayout`.
+/// `maxhullvert`, a texture's `gridlayout`, then a material's texture role.
 fn assets(mjcf: &MjcfModel) -> Result<()> {
     for mesh in &mjcf.meshes {
         mesh.maxhullvert
@@ -643,12 +774,28 @@ fn assets(mjcf: &MjcfModel) -> Result<()> {
                 .map_err(|e| e.at(Location::named(ElementKind::Texture, &texture.name)))?;
         }
     }
+    for material in &mjcf.materials {
+        user_role(material)
+            .map_err(|e| e.at(Location::named(ElementKind::Material, &material.name)))?;
+    }
     Ok(())
 }
 
+/// A material's texture in role 0, `user`, which no document can give it:
+/// the reader refuses that `<layer>` role, and the material's `texture`
+/// gives role 1 (`parser::view`).
+fn user_role(material: &MjcfMaterial) -> Result<()> {
+    match material.textures[0] {
+        Some(_) => Err(unknown_texture_role(TEXTURE_ROLES[0])),
+        None => Ok(()),
+    }
+}
+
 /// The world body as MuJoCo's reader takes it: no attribute
-/// (`xml_native_reader.cc:3508`) and no inertial (`:3545`). Its joints are
-/// refused where MuJoCo's compiler refuses them, in its words (`builder::front_end`).
+/// (`xml_native_reader.cc:3508`) and no inertial (`:3527`); and as this
+/// crate's reader takes it, no `<plugin>`, which it does not read
+/// (`parser::body`, registry `D-UNREAD-ELEMENT`). Its joints are refused
+/// where MuJoCo's compiler refuses them, in its words (`builder::front_end`).
 fn world_body(world: &MjcfBody) -> Result<()> {
     let identity = Vector4::new(1.0, 0.0, 0.0, 0.0);
     let attribute = world.name != "world"
@@ -662,8 +809,7 @@ fn world_body(world: &MjcfBody) -> Result<()> {
         || world.mocap
         || world.sleep.is_some()
         || world.gravcomp.is_some()
-        || !world.user.is_empty()
-        || world.plugin.is_some();
+        || !world.user.is_empty();
     if attribute {
         return Err(MjcfError::invalid_model(
             "World body cannot have attributes",
@@ -672,10 +818,17 @@ fn world_body(world: &MjcfBody) -> Result<()> {
     if world.inertial.is_some() {
         return Err(MjcfError::invalid_model("World body cannot have inertia"));
     }
+    if world.plugin.is_some() {
+        // The words of `parser::attrs::unread_child_of` for the world body's
+        // `<plugin>`, which MuJoCo's schema gives a body.
+        return Err(MjcfError::unsupported(
+            "<plugin> in <worldbody> (registry D-UNREAD-ELEMENT)",
+        ));
+    }
     Ok(())
 }
 
-/// `body`'s orientation, inertial and plugin, then what it holds.
+/// `body`'s orientation, `sleep`, inertial and plugin, then what it holds.
 fn body(body: &MjcfBody) -> Result<()> {
     let at = || Location::named(ElementKind::Body, &body.name);
     let alternatives = [
@@ -685,6 +838,8 @@ fn body(body: &MjcfBody) -> Result<()> {
         body.euler.is_some(),
     ];
     orientation("body", held(body.quat), true, alternatives).map_err(|e| e.at(at()))?;
+    keyword("body", "sleep", body.sleep.as_deref(), keywords::body_sleep)
+        .map_err(|e| e.at(at()))?;
     if let Some(inertial) = &body.inertial {
         inertial_orientation(inertial)
             .map_err(|e| e.at(Location::named(ElementKind::Inertial, "").in_body(&body.name)))?;
@@ -697,7 +852,8 @@ fn body(body: &MjcfBody) -> Result<()> {
 }
 
 /// What a body (`holder`, the name of the body it is) holds, kind by kind:
-/// its geoms, sites, cameras, frames, flexcomps, then its bodies.
+/// its geoms, sites (their type and orientation), cameras, frames,
+/// flexcomps, then its bodies.
 fn holdings(b: &MjcfBody, holder: &str) -> Result<()> {
     contents(Contents::of_body(b), holder)
 }
@@ -754,14 +910,21 @@ fn contents(c: Contents<'_>, holder: &str) -> Result<()> {
         })?;
     }
     for site in c.sites {
+        let at = || Location::named(ElementKind::Site, &site.name).in_body(holder);
+        keyword(
+            "site",
+            "type",
+            site.site_type.as_deref(),
+            MjcfGeomType::from_str,
+        )
+        .map_err(|e| e.at(at()))?;
         let alternatives = [
             site.axisangle.is_some(),
             site.xyaxes.is_some(),
             site.zaxis.is_some(),
             site.euler.is_some(),
         ];
-        orientation("site", site.quat, true, alternatives)
-            .map_err(|e| e.at(Location::named(ElementKind::Site, &site.name).in_body(holder)))?;
+        orientation("site", site.quat, true, alternatives).map_err(|e| e.at(at()))?;
     }
     for camera in c.cameras {
         camera_checks(camera).map_err(|e| {
@@ -831,8 +994,9 @@ fn camera_checks(camera: &MjcfCamera) -> Result<()> {
 
 /// A flexcomp as the reader reads it (`parser::flexcomp`): a mesh flexcomp
 /// of dim 3 with no `origin`, then its orientation (MuJoCo reads its `quat`
-/// with `ReadAttr`, not `ReadQuat`: a zero one is not refused), then a
-/// stretch elasticity beside an edge equality.
+/// with `ReadAttr`, not `ReadQuat`: a zero one is not refused), its
+/// `<contact>`'s `selfcollide`, then a stretch elasticity beside an edge
+/// equality.
 fn flexcomp_checks(flexcomp: &MjcfFlexcomp) -> Result<()> {
     if flexcomp.origin.is_none() && flexcomp.kind == FlexcompType::Mesh && flexcomp.dim == 3 {
         return Err(MjcfError::invalid_value(
@@ -848,6 +1012,7 @@ fn flexcomp_checks(flexcomp: &MjcfFlexcomp) -> Result<()> {
         flexcomp.euler.is_some(),
     ];
     orientation("flexcomp", held(flexcomp.quat), false, alternatives)?;
+    selfcollide(&flexcomp.flex)?;
     if flexcomp.flex.elastic2d.stretches() && flexcomp.flex.edge_equality.is_some() {
         return Err(MjcfError::invalid_value(
             "flexcomp",
@@ -884,10 +1049,12 @@ fn repeated_key(config: &[MjcfPluginConfig]) -> Result<()> {
     }
 }
 
-/// A deformable flex's bending model other than the default without a
-/// bending `elastic2d` (`parser::deformable`): the reader refuses one
-/// written; a model holds the default where none is.
+/// A deformable flex as the reader reads it (`parser::deformable`): its
+/// `<contact>`'s `selfcollide`, then a bending model other than the default
+/// without a bending `elastic2d` (the reader refuses one written; a model
+/// holds the default where none is).
 fn flex(flex: &MjcfFlex) -> Result<()> {
+    selfcollide(flex).map_err(|e| e.at(Location::named(ElementKind::Flex, &flex.name)))?;
     if flex.bending_model != FlexBendingType::Cotangent && !flex.elastic2d.bends() {
         return Err(MjcfError::invalid_value(
             "elasticity",
@@ -929,6 +1096,93 @@ fn equalities(mjcf: &MjcfModel) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A flex's `selfcollide`, which the reader reads on its `<contact>`
+/// (`parser::deformable`).
+fn selfcollide(flex: &MjcfFlex) -> Result<()> {
+    keyword(
+        "contact",
+        "selfcollide",
+        flex.selfcollide.as_deref(),
+        keywords::flex_selfcollide,
+    )
+}
+
+/// The actuators' and sensors' keywords as the reader reads them
+/// (`parser::actuator`, `parser::sensor`): an actuator's ([`actuator_keywords`]),
+/// then a sensor's `interp`, each located as the builder locates it.
+fn actuators_and_sensors(mjcf: &MjcfModel) -> Result<()> {
+    for (i, actuator) in mjcf.actuators.iter().enumerate() {
+        actuator_keywords(actuator).map_err(|e| {
+            e.at(Location::nth(
+                ElementKind::Actuator,
+                Some(&actuator.name),
+                i,
+            ))
+        })?;
+    }
+    for (i, sensor) in mjcf.sensors.iter().enumerate() {
+        keyword(
+            sensor.sensor_type.as_str(),
+            "interp",
+            sensor.interp.as_deref(),
+            keywords::interp,
+        )
+        .map_err(|e| e.at(Location::nth(ElementKind::Sensor, Some(&sensor.name), i)))?;
+    }
+    Ok(())
+}
+
+/// An actuator's keywords the reader reads as text, in its order
+/// (`xml_native_reader.cc:2290-2307`, `:2373-2391`): its `interp`, then a
+/// `<general>`'s `gaintype`, `biastype` and `dyntype` (another kind holding
+/// one is refused as an attribute it does not take, [`actuator_attributes`]).
+fn actuator_keywords(actuator: &MjcfActuator) -> Result<()> {
+    let element = actuator.actuator_type.as_str();
+    keyword(
+        element,
+        "interp",
+        actuator.interp.as_deref(),
+        keywords::interp,
+    )?;
+    if actuator.actuator_type == MjcfActuatorType::General {
+        keyword(
+            element,
+            "gaintype",
+            actuator.gaintype.as_deref(),
+            keywords::gain_type,
+        )?;
+        keyword(
+            element,
+            "biastype",
+            actuator.biastype.as_deref(),
+            keywords::bias_type,
+        )?;
+        keyword(
+            element,
+            "dyntype",
+            actuator.dyntype.as_deref(),
+            keywords::dyn_type,
+        )?;
+    }
+    Ok(())
+}
+
+/// A keyword the reader reads as text (`Attrs::keyword_text`), refused where
+/// `parse` does not know it.
+fn keyword<T>(
+    element: &str,
+    attribute: &str,
+    word: Option<&str>,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<()> {
+    match word {
+        Some(word) if parse(word).is_none() => {
+            Err(MjcfError::invalid_keyword(element, attribute, word))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A `quat` the model holds as a value, not an option: written where it is
