@@ -10,10 +10,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use nalgebra::{Vector3, Vector4};
+use sim_core::FlexBendingType;
 use sim_mjcf::{
-    FlexcompType, MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp, MjcfFrame, MjcfGeom,
-    MjcfGeomDefaults, MjcfInertial, MjcfJoint, MjcfModel, MjcfNumeric, MjcfSiteDefaults, MjcfText,
-    MjcfTuple, MjcfTupleElement, SpatialPathElement, model_from_mjcf, parse_mjcf_str,
+    FlexcompType, MjcfActuatorType, MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp, MjcfFrame,
+    MjcfGeom, MjcfGeomDefaults, MjcfInertial, MjcfJoint, MjcfLight, MjcfMaterial, MjcfModel,
+    MjcfNumeric, MjcfSiteDefaults, MjcfText, MjcfTuple, MjcfTupleElement, SpatialPathElement,
+    TfAuto, model_from_mjcf, parse_mjcf_str,
 };
 
 /// A body `b` with a hinge `j`, a geom `g` and a site `s`, beside a body `b2`
@@ -401,8 +403,14 @@ const MORE: &str = r#"<mujoco><extension><plugin plugin="mujoco.elasticity.cable
 
 /// [`MORE`]'s model with `set` applied, built: its refusal's words.
 fn more_refusal(set: impl FnOnce(&mut MjcfModel)) -> String {
-    let mut mjcf = parse_mjcf_str(MORE).expect("the second fixture parses");
-    model_from_mjcf(&mjcf, None).expect("the second fixture builds");
+    refusal_in(MORE, set)
+}
+
+/// `fixture`'s model, which builds, with `set` applied, built: its refusal's
+/// words.
+fn refusal_in(fixture: &str, set: impl FnOnce(&mut MjcfModel)) -> String {
+    let mut mjcf = parse_mjcf_str(fixture).expect("the fixture parses");
+    model_from_mjcf(&mjcf, None).expect("the fixture builds");
     set(&mut mjcf);
     model_from_mjcf(&mjcf, None)
         .expect_err("the value set in code is refused")
@@ -639,6 +647,256 @@ fn a_sensors_unknown_reftype_with_no_refname_is_refused() {
         |m| m.sensors[0].reftype = Some("body".into()),
         "missing name of reference frame object in sensor (sensor #0)",
     );
+}
+
+/// An attribute an actuator's kind does not take, set in code on an element
+/// or a class's, refused as MuJoCo 3.5.0's schema refuses it written (with
+/// this crate's extensions); beside them, what the kind takes loads.
+#[test]
+fn an_actuators_attribute_its_kind_does_not_take_is_refused() {
+    more_refused(
+        |m| m.actuators[0].actlimited = Some(TfAuto::False),
+        "unrecognized attribute 'actlimited' on <motor> (actuator #0)",
+    );
+    more_refused(
+        |m| m.actuators[0].kp = Some(1.0),
+        "unrecognized attribute 'kp' on <motor> (actuator #0)",
+    );
+    more_refused(
+        |m| {
+            let a = &mut m.actuators[0];
+            a.actuator_type = MjcfActuatorType::IntVelocity;
+            a.actrange = Some((-1.0, 1.0));
+            a.actlimited = Some(TfAuto::True);
+        },
+        "unrecognized attribute 'actlimited' on <intvelocity> (actuator #0)",
+    );
+    more_refused(
+        |m| {
+            m.actuators[0].actuator_type = MjcfActuatorType::Damper;
+            m.actuators[0].ctrllimited = Some(TfAuto::True);
+        },
+        "unrecognized attribute 'ctrllimited' on <damper> (actuator #0)",
+    );
+    more_refused(
+        |m| {
+            m.actuators[0].actuator_type = MjcfActuatorType::Muscle;
+            m.actuators[0].timeconst = Some(0.1);
+        },
+        "unrecognized attribute 'timeconst' on <muscle> (actuator #0)",
+    );
+    more_refused(
+        |m| m.defaults[0].actuators[0].joint = Some("j1".into()),
+        "unrecognized attribute 'joint' on <motor> (default)",
+    );
+    more_refused(
+        |m| m.defaults[0].actuators[0].name = "a".into(),
+        "unrecognized attribute 'name' on <motor> (default)",
+    );
+    taken(MORE, |m| m.actuators[0].ctrllimited = Some(TfAuto::True));
+    taken(MORE, |m| {
+        let a = &mut m.actuators[0];
+        a.actuator_type = MjcfActuatorType::IntVelocity;
+        a.actrange = Some((-1.0, 1.0));
+    });
+    taken(MORE, |m| m.defaults[0].actuators[0].group = Some(1));
+}
+
+/// An attribute a sensor's kind does not take, set in code, refused as the
+/// schema refuses it written; its object's name counts only where the kind
+/// takes no object. Beside them, what the kind takes loads.
+#[test]
+fn a_sensors_attribute_its_kind_does_not_take_is_refused() {
+    let sensors = MORE.replace(
+        r#"<sensor><framepos objtype="body" objname="b"/></sensor>"#,
+        r#"<sensor><framepos objtype="body" objname="b"/><clock/><framelinacc objtype="body" objname="b"/><jointpos joint="j1"/></sensor>"#,
+    );
+    assert_ne!(sensors, MORE);
+    let cases: [(fn(&mut MjcfModel), &str); 4] = [
+        (
+            |m| m.sensors[0].geom1 = Some("g".into()),
+            "unrecognized attribute 'geom1' on <framepos> (sensor #0)",
+        ),
+        (
+            |m| m.sensors[1].objname = Some("b".into()),
+            "unrecognized attribute 'objname' on <clock> (sensor #1)",
+        ),
+        (
+            |m| {
+                m.sensors[2].reftype = Some("body".into());
+                m.sensors[2].refname = Some("b".into());
+            },
+            "unrecognized attribute 'reftype' on <framelinacc> (sensor #2)",
+        ),
+        (
+            |m| m.sensors[3].objtype = Some("joint".into()),
+            "unrecognized attribute 'objtype' on <jointpos> (sensor #3)",
+        ),
+    ];
+    for (set, words) in cases {
+        assert_eq!(refusal_in(&sensors, set), words);
+    }
+    taken(&sensors, |m| {
+        m.sensors[0].reftype = Some("body".into());
+        m.sensors[0].refname = Some("b".into());
+    });
+    taken(&sensors, |m| m.sensors[3].nsample = Some(2));
+}
+
+/// An attribute a tendon's kind does not take, set in code: a fixed tendon
+/// takes no `width` or `material`; it takes a `stiffness`.
+#[test]
+fn a_tendons_attribute_its_kind_does_not_take_is_refused() {
+    more_refused(
+        |m| m.tendons[0].width = Some(0.01),
+        "unrecognized attribute 'width' on <fixed> (tendon 't1')",
+    );
+    more_refused(
+        |m| m.tendons[0].material = Some("x".into()),
+        "unrecognized attribute 'material' on <fixed> (tendon 't1')",
+    );
+    taken(MORE, |m| m.tendons[0].stiffness = Some(1.0));
+}
+
+/// A class's camera, light and material, set in code with what MuJoCo's
+/// default schema does not take (a `name`, `class` or `target`; a light's
+/// `texture`); beside them, what a class's element takes loads.
+#[test]
+fn a_classs_camera_light_or_material_holds_only_what_a_class_takes() {
+    let cases: [(fn(&mut MjcfModel), &str); 4] = [
+        (
+            |m| set_class_camera(m, |c| c.name = "x".into()),
+            "unrecognized attribute 'name' on <camera> (default)",
+        ),
+        (
+            |m| set_class_camera(m, |c| c.target = Some("b".into())),
+            "unrecognized attribute 'target' on <camera> (default)",
+        ),
+        (
+            |m| {
+                m.defaults[0].light = Some(MjcfLight {
+                    texture: Some("t".into()),
+                    ..MjcfLight::default()
+                });
+            },
+            "unrecognized attribute 'texture' on <light> (default)",
+        ),
+        (
+            |m| {
+                m.defaults[0].material = Some(MjcfMaterial {
+                    class: Some("main".into()),
+                    ..MjcfMaterial::default()
+                });
+            },
+            "unrecognized attribute 'class' on <material> (default)",
+        ),
+    ];
+    for (set, words) in cases {
+        more_refused(set, words);
+    }
+    taken(MORE, |m| {
+        m.defaults[0].light = Some(MjcfLight {
+            dir: Some(Vector3::new(0.0, 0.0, -1.0)),
+            ..MjcfLight::default()
+        });
+        m.defaults[0].material = Some(MjcfMaterial {
+            rgba: Some([1.0, 0.0, 0.0, 1.0]),
+            ..MjcfMaterial::default()
+        });
+    });
+}
+
+/// [`MORE`]'s main class's camera, with `set` applied.
+fn set_class_camera(m: &mut MjcfModel, set: impl FnOnce(&mut MjcfCamera)) {
+    set(m.defaults[0]
+        .camera
+        .as_mut()
+        .expect("the main class has a camera"));
+}
+
+/// A flexcomp's flex holds what its elements write: set in code, a `body`,
+/// `node` or `vertex` (which a flexcomp does not take), a `bending_model` on
+/// its elasticity, or a `name`, `dim` or `element` (the builder makes them
+/// from the flexcomp's) is refused; a `<flex>`'s, an edge `equality`; and
+/// no flex holds a flexcomp holder. Beside them, a flexcomp's radius loads.
+#[test]
+fn a_flexcomps_flex_holds_only_what_its_elements_write() {
+    let at = "(flex 'g' in body 'h')";
+    let cases: [(fn(&mut MjcfModel), String); 8] = [
+        (
+            |m| g(m).flex.body = vec!["v0".into()],
+            format!("unrecognized attribute 'body' on <flexcomp> {at}"),
+        ),
+        (
+            |m| g(m).flex.node = vec!["b".into()],
+            format!("unrecognized attribute 'node' on <flexcomp> {at}"),
+        ),
+        (
+            |m| g(m).flex.vertices = vec![Vector3::zeros()],
+            format!("unrecognized attribute 'vertex' on <flexcomp> {at}"),
+        ),
+        (
+            |m| g(m).flex.bending_model = FlexBendingType::Bridson,
+            format!("unrecognized attribute 'bending_model' on <elasticity> {at}"),
+        ),
+        (
+            |m| g(m).flex.name = "other".into(),
+            format!(
+                "invalid name on <flexcomp>: a flexcomp's flex takes its name from the flexcomp {at}"
+            ),
+        ),
+        (
+            |m| g(m).flex.dim = 3,
+            format!(
+                "invalid dim on <flexcomp>: a flexcomp's flex takes its dim from the flexcomp {at}"
+            ),
+        ),
+        (
+            |m| g(m).flex.elements = vec![vec![0, 1, 2]],
+            format!(
+                "invalid element on <flexcomp>: a flexcomp's flex takes its element from the flexcomp {at}"
+            ),
+        ),
+        (
+            |m| g(m).flex.flexcomp_holder = Some("h".into()),
+            format!(
+                "a flex's flexcomp holder is set by the builder, on the flex it makes of a flexcomp {at}"
+            ),
+        ),
+    ];
+    for (set, words) in cases {
+        more_refused(set, &words);
+    }
+    more_refused(
+        #[expect(
+            clippy::default_trait_access,
+            reason = "the edge equality's type is not exported"
+        )]
+        |m| m.flex[0].edge_equality = Some(Default::default()),
+        "unrecognized attribute 'equality' on <edge> (flex 'cable')",
+    );
+    more_refused(
+        |m| m.flex[0].flexcomp_holder = Some("v0".into()),
+        "a flex's flexcomp holder is set by the builder, on the flex it makes of a flexcomp (flex 'cable')",
+    );
+    // A flexcomp a frame holds is checked where the frame is held.
+    more_refused(
+        |m| {
+            let mut flexcomp = g(m).clone();
+            flexcomp.flex.node = vec!["b".into()];
+            m.worldbody.frames.push(MjcfFrame {
+                flexcomps: vec![flexcomp],
+                ..MjcfFrame::default()
+            });
+        },
+        "unrecognized attribute 'node' on <flexcomp> (flex 'g' in body 'world')",
+    );
+    taken(MORE, |m| g(m).flex.radius = 0.01);
+}
+
+/// [`MORE`]'s flexcomp `g`, in body `h`.
+fn g(m: &mut MjcfModel) -> &mut MjcfFlexcomp {
+    &mut m.worldbody.children[1].flexcomps[0]
 }
 
 /// A model read from `.mjb` meets the same check as one built in code.

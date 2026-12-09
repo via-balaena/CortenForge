@@ -13,7 +13,11 @@
 //! keeps no document's order): the compiler, option and statistic, the
 //! classes, the extensions, the numerics, the assets, then the world body and
 //! its tree, a body before what it holds, which it holds kind by kind, then
-//! the flexes and the equalities. The reader's checks this pass does not make
+//! the flexes and the equalities. Before them, as MuJoCo's reader checks a
+//! document's attributes before it reads a value, the attributes of each
+//! struct several elements share, against the element at hand (an
+//! actuator's, a sensor's and a tendon's kind, a class's element, a
+//! flexcomp's flex). The reader's checks this pass does not make
 //! are made where the builder meets the value: a `<size>`'s `nuser_` sizes
 //! (`validation::check_user_sizes`), an actuator's targets
 //! ([`crate::parser::check_targets`], from `validation`), a sensor's
@@ -25,14 +29,17 @@ use nalgebra::Vector4;
 use sim_core::FlexBendingType;
 
 use crate::error::{ElementKind, Location, MjcfError, Result, ValueCount};
+use crate::parser::{check_attributes, takes_attribute_at};
 use crate::types::{
-    FlexcompType, MjcfBody, MjcfCamera, MjcfDefault, MjcfExtension, MjcfFlex, MjcfFlexcomp,
-    MjcfFrame, MjcfInertial, MjcfModel, MjcfPluginConfig, MjcfPluginRef, MjcfTexture,
+    FlexcompType, MjcfActuator, MjcfActuatorType, MjcfBody, MjcfCamera, MjcfDefault, MjcfExtension,
+    MjcfFlex, MjcfFlexcomp, MjcfFrame, MjcfInertial, MjcfLight, MjcfMaterial, MjcfModel,
+    MjcfPluginConfig, MjcfPluginRef, MjcfSensor, MjcfSensorType, MjcfTendon, MjcfTexture,
 };
 
 /// The first fault of `mjcf` this crate's reader refuses as it reads a
 /// document, in its words.
 pub fn check(mjcf: &MjcfModel) -> Result<()> {
+    attributes(mjcf)?;
     settings(mjcf)?;
     mjcf.defaults.iter().try_for_each(class)?;
     mjcf.extensions.iter().try_for_each(extension)?;
@@ -54,6 +61,486 @@ pub fn check(mjcf: &MjcfModel) -> Result<()> {
     holdings(&mjcf.worldbody, "world")?;
     mjcf.flex.iter().try_for_each(flex)?;
     equalities(mjcf)
+}
+
+/// The attributes MuJoCo 3.5.0's schema refuses an element ("unrecognized
+/// attribute"), which its reader checks of a whole document before it reads
+/// a value: of a struct several elements share, a field set that the element
+/// at hand does not take ([`check_attributes`]). In the schema's order of
+/// sections: the classes, the world body's flexcomps, then the flexes, the
+/// tendons, the actuators and the sensors, the last three located as the
+/// builder locates them (`builder::resolve`).
+fn attributes(mjcf: &MjcfModel) -> Result<()> {
+    for default in &mjcf.defaults {
+        class_attributes(default)
+            .map_err(|e| e.at(Location::named(ElementKind::DefaultClass, &default.class)))?;
+    }
+    tree_flexcomps(Contents::of_body(&mjcf.worldbody), "world")?;
+    for flex in &mjcf.flex {
+        flex_attributes(flex, FLEX)
+            .map_err(|e| e.at(Location::named(ElementKind::Flex, &flex.name)))?;
+    }
+    for (i, tendon) in mjcf.tendons.iter().enumerate() {
+        tendon_attributes(tendon)
+            .map_err(|e| e.at(Location::nth(ElementKind::Tendon, Some(&tendon.name), i)))?;
+    }
+    for (i, actuator) in mjcf.actuators.iter().enumerate() {
+        actuator_attributes(actuator, "actuator").map_err(|e| {
+            e.at(Location::nth(
+                ElementKind::Actuator,
+                Some(&actuator.name),
+                i,
+            ))
+        })?;
+    }
+    for (i, sensor) in mjcf.sensors.iter().enumerate() {
+        sensor_attributes(sensor)
+            .map_err(|e| e.at(Location::nth(ElementKind::Sensor, Some(&sensor.name), i)))?;
+    }
+    Ok(())
+}
+
+/// A class's material, camera, light and actuator elements, whose structs
+/// are an element's: MuJoCo's default schema takes no `name` or `class` of
+/// any, no `target` of a camera or light, and no `texture` of a light; an
+/// actuator element's as [`actuator_attributes`] checks one.
+fn class_attributes(default: &MjcfDefault) -> Result<()> {
+    if let Some(material) = &default.material {
+        let MjcfMaterial {
+            name,
+            class,
+            textures,
+            rgba,
+        } = material;
+        check_attributes(
+            "mujoco/default/material",
+            &[
+                ("name", !name.is_empty()),
+                ("class", class.is_some()),
+                ("texture", textures.iter().any(Option::is_some)),
+                ("rgba", rgba.is_some()),
+            ],
+        )?;
+    }
+    if let Some(camera) = &default.camera {
+        let MjcfCamera {
+            name,
+            class,
+            target,
+            euler,
+            axisangle,
+            xyaxes,
+            zaxis,
+            fovy,
+            sensorsize,
+            resolution,
+            focal,
+            focalpixel,
+            principal,
+            principalpixel,
+            user,
+        } = camera;
+        check_attributes(
+            "mujoco/default/camera",
+            &[
+                ("name", !name.is_empty()),
+                ("class", class.is_some()),
+                ("target", target.is_some()),
+                ("euler", euler.is_some()),
+                ("axisangle", axisangle.is_some()),
+                ("xyaxes", xyaxes.is_some()),
+                ("zaxis", zaxis.is_some()),
+                ("fovy", fovy.is_some()),
+                ("sensorsize", sensorsize.is_some()),
+                ("resolution", resolution.is_some()),
+                ("focal", focal.is_some()),
+                ("focalpixel", focalpixel.is_some()),
+                ("principal", principal.is_some()),
+                ("principalpixel", principalpixel.is_some()),
+                ("user", user.is_some()),
+            ],
+        )?;
+    }
+    if let Some(light) = &default.light {
+        let MjcfLight {
+            name,
+            class,
+            target,
+            texture,
+            dir,
+        } = light;
+        check_attributes(
+            "mujoco/default/light",
+            &[
+                ("name", !name.is_empty()),
+                ("class", class.is_some()),
+                ("target", target.is_some()),
+                ("texture", texture.is_some()),
+                ("dir", dir.is_some()),
+            ],
+        )?;
+    }
+    default
+        .actuators
+        .iter()
+        .try_for_each(|actuator| actuator_attributes(actuator, "default"))
+}
+
+/// The flexcomps a body or a frame (of the body `holder`) holds, and those
+/// below it, in [`contents`]' order.
+fn tree_flexcomps(c: Contents<'_>, holder: &str) -> Result<()> {
+    for frame in c.frames {
+        tree_flexcomps(Contents::of_frame(frame), holder)?;
+    }
+    for flexcomp in c.flexcomps {
+        flex_attributes(&flexcomp.flex, FLEXCOMP).map_err(|e| {
+            e.at(Location::named(ElementKind::Flex, &flexcomp.name).in_body(holder))
+        })?;
+    }
+    c.bodies
+        .iter()
+        .try_for_each(|b| tree_flexcomps(Contents::of_body(b), &b.name))
+}
+
+/// The schema path of a `<deformable>`'s `<flex>`.
+const FLEX: &str = "mujoco/deformable/flex";
+
+/// The schema path of a flexcomp, whose flex is a [`MjcfFlex`] too.
+const FLEXCOMP: &str = "mujoco/body/flexcomp";
+
+/// A flex's attributes its element (`element`, [`FLEX`] or [`FLEXCOMP`])
+/// does not take: a `<flex>`'s `<edge>` takes no `equality`; a flexcomp
+/// takes no `body`, `node` or `vertex`, and its `<elasticity>` no
+/// `bending_model` (this crate's extension is a `<flex>`'s). A flexcomp's
+/// flex holds no `name`, `dim` or `element` either: the builder makes its
+/// own from the flexcomp's (`builder::flexcomp`). No flex holds a flexcomp
+/// holder, which the builder sets on the flex it makes of a flexcomp. The
+/// other fields are values both elements take.
+fn flex_attributes(flex: &MjcfFlex, element: &str) -> Result<()> {
+    let MjcfFlex {
+        name,
+        material: _,
+        dim,
+        radius: _,
+        body,
+        node,
+        group: _,
+        priority: _,
+        solmix: _,
+        gap: _,
+        friction: _,
+        condim: _,
+        margin: _,
+        solref: _,
+        solimp: _,
+        contype: _,
+        conaffinity: _,
+        selfcollide: _,
+        internal: _,
+        activelayers: _,
+        vertcollide: _,
+        passive: _,
+        young: _,
+        poisson: _,
+        damping: _,
+        thickness: _,
+        elastic2d: _,
+        bending_model,
+        edge_stiffness: _,
+        edge_damping: _,
+        edge_equality,
+        vertices,
+        elements,
+        flexcomp_holder,
+    } = flex;
+    check_attributes(
+        element,
+        &[
+            ("body", !body.is_empty()),
+            ("node", !node.is_empty()),
+            ("vertex", !vertices.is_empty()),
+        ],
+    )?;
+    check_attributes(
+        &format!("{element}/edge"),
+        &[("equality", edge_equality.is_some())],
+    )?;
+    check_attributes(
+        &format!("{element}/elasticity"),
+        &[(
+            "bending_model",
+            *bending_model != FlexBendingType::Cotangent,
+        )],
+    )?;
+    if element == FLEXCOMP {
+        let unwritten = MjcfFlex::default();
+        let made = [
+            ("name", *name != unwritten.name),
+            ("dim", *dim != unwritten.dim),
+            ("element", !elements.is_empty()),
+        ];
+        if let Some(&(attribute, _)) = made.iter().find(|&&(_, held)| held) {
+            return Err(MjcfError::invalid_value(
+                "flexcomp",
+                attribute,
+                format!("a flexcomp's flex takes its {attribute} from the flexcomp"),
+            ));
+        }
+    }
+    if flexcomp_holder.is_some() {
+        return Err(MjcfError::invalid_model(
+            "a flex's flexcomp holder is set by the builder, on the flex it makes of a flexcomp",
+        ));
+    }
+    Ok(())
+}
+
+/// An attribute a tendon's kind does not take (`mujoco/tendon/<kind>`: a
+/// fixed tendon no `width`, `rgba` or `material`). Its path is checked with
+/// the compiler's checks (`builder::tendon`).
+fn tendon_attributes(tendon: &MjcfTendon) -> Result<()> {
+    let MjcfTendon {
+        name,
+        class,
+        tendon_type,
+        range,
+        limited,
+        actuatorfrclimited,
+        actuatorfrcrange,
+        stiffness,
+        damping,
+        armature,
+        frictionloss,
+        width,
+        rgba,
+        group,
+        solref_limit,
+        solimp_limit,
+        solreffriction,
+        solimpfriction,
+        margin,
+        material,
+        springlength,
+        path_elements: _,
+        joints: _,
+        user,
+    } = tendon;
+    check_attributes(
+        &format!("mujoco/tendon/{}", tendon_type.as_str()),
+        &[
+            ("name", !name.is_empty()),
+            ("class", class.is_some()),
+            ("range", range.is_some()),
+            ("limited", limited.is_some()),
+            ("actuatorfrclimited", actuatorfrclimited.is_some()),
+            ("actuatorfrcrange", actuatorfrcrange.is_some()),
+            ("stiffness", stiffness.is_some()),
+            ("damping", damping.is_some()),
+            ("armature", armature.is_some()),
+            ("frictionloss", frictionloss.is_some()),
+            ("width", width.is_some()),
+            ("rgba", rgba.is_some()),
+            ("group", group.is_some()),
+            ("solreflimit", solref_limit.is_some()),
+            ("solimplimit", solimp_limit.is_some()),
+            ("solreffriction", solreffriction.is_some()),
+            ("solimpfriction", solimpfriction.is_some()),
+            ("margin", margin.is_some()),
+            ("material", material.is_some()),
+            ("springlength", springlength.is_some()),
+            ("user", !user.is_empty()),
+        ],
+    )
+}
+
+/// An attribute an actuator's kind does not take, as an element
+/// (`parent` "actuator") or a class's ("default"): MuJoCo's schema with
+/// this crate's extensions (a `<muscle>`'s `actearly`, D-MUSCLE-ACTEARLY; a
+/// position's or muscle's `actlimited` and `actrange`,
+/// D-ACTUATOR-ACTLIMITED). A `timeconst` is held as one value but on a
+/// muscle, whose reader reads two, and one held in the other kind's form is
+/// refused as the attribute its kind does not take.
+fn actuator_attributes(actuator: &MjcfActuator, parent: &str) -> Result<()> {
+    let MjcfActuator {
+        name,
+        class,
+        actuator_type,
+        joint,
+        site,
+        tendon,
+        body,
+        refsite,
+        jointinparent,
+        cranksite,
+        slidersite,
+        cranklength,
+        gear,
+        ctrlrange,
+        forcerange,
+        ctrllimited,
+        forcelimited,
+        kp,
+        kv,
+        dampratio,
+        inheritrange,
+        group,
+        actlimited,
+        actrange,
+        actearly,
+        lengthrange,
+        nsample,
+        interp,
+        delay,
+        area,
+        diameter,
+        timeconst,
+        bias,
+        muscle_timeconst,
+        range,
+        force,
+        scale,
+        lmin,
+        lmax,
+        vmax,
+        fpmax,
+        fvmax,
+        tausmooth,
+        gain,
+        gaintype,
+        biastype,
+        dyntype,
+        gainprm,
+        biasprm,
+        dynprm,
+        user,
+    } = actuator;
+    let element = actuator_type.as_str();
+    let muscle = *actuator_type == MjcfActuatorType::Muscle;
+    if (muscle && timeconst.is_some()) || (!muscle && muscle_timeconst.is_some()) {
+        return Err(MjcfError::unknown_attribute(element, "timeconst"));
+    }
+    check_attributes(
+        &format!("mujoco/{parent}/{element}"),
+        &[
+            ("name", !name.is_empty()),
+            ("class", class.is_some()),
+            ("joint", joint.is_some()),
+            ("jointinparent", jointinparent.is_some()),
+            ("tendon", tendon.is_some()),
+            ("cranksite", cranksite.is_some()),
+            ("site", site.is_some()),
+            ("body", body.is_some()),
+            ("refsite", refsite.is_some()),
+            ("slidersite", slidersite.is_some()),
+            ("cranklength", cranklength.is_some()),
+            ("group", group.is_some()),
+            ("nsample", nsample.is_some()),
+            ("interp", interp.is_some()),
+            ("delay", delay.is_some()),
+            ("ctrllimited", ctrllimited.is_some()),
+            ("forcelimited", forcelimited.is_some()),
+            ("actlimited", actlimited.is_some()),
+            ("ctrlrange", ctrlrange.is_some()),
+            ("forcerange", forcerange.is_some()),
+            ("actrange", actrange.is_some()),
+            ("lengthrange", lengthrange.is_some()),
+            ("gear", gear.is_some()),
+            ("kp", kp.is_some()),
+            ("kv", kv.is_some()),
+            ("dampratio", dampratio.is_some()),
+            ("inheritrange", inheritrange.is_some()),
+            (
+                "timeconst",
+                timeconst.is_some() || muscle_timeconst.is_some(),
+            ),
+            ("area", area.is_some()),
+            ("diameter", diameter.is_some()),
+            ("bias", bias.is_some()),
+            ("range", range.is_some()),
+            ("force", force.is_some()),
+            ("scale", scale.is_some()),
+            ("lmin", lmin.is_some()),
+            ("lmax", lmax.is_some()),
+            ("vmax", vmax.is_some()),
+            ("fpmax", fpmax.is_some()),
+            ("fvmax", fvmax.is_some()),
+            ("tausmooth", tausmooth.is_some()),
+            ("gain", gain.is_some()),
+            ("gaintype", gaintype.is_some()),
+            ("biastype", biastype.is_some()),
+            ("dyntype", dyntype.is_some()),
+            ("gainprm", gainprm.is_some()),
+            ("biasprm", biasprm.is_some()),
+            ("dynprm", dynprm.is_some()),
+            ("actearly", actearly.is_some()),
+            ("user", !user.is_empty()),
+        ],
+    )
+}
+
+/// An attribute a sensor's kind does not take (`mujoco/sensor/<kind>`, with
+/// this crate's `class`, D-SENSOR-DEFAULTS). Its object is held as one name
+/// whatever attribute wrote it (`parser::sensor`), so it counts only on a
+/// kind that takes none of them; its `objtype` but on a rangefinder, whose
+/// reader holds "camera" there for its `camera`.
+fn sensor_attributes(sensor: &MjcfSensor) -> Result<()> {
+    let MjcfSensor {
+        name,
+        class,
+        sensor_type,
+        objname,
+        objtype,
+        reftype,
+        refname,
+        noise,
+        cutoff,
+        user,
+        geom1,
+        geom2,
+        body1,
+        body2,
+        nsample,
+        interp,
+        delay,
+        interval,
+        dim,
+        needstage,
+        datatype,
+    } = sensor;
+    let path = format!("mujoco/sensor/{}", sensor_type.as_str());
+    let objects = [
+        "joint", "site", "body", "geom", "tendon", "actuator", "objname", "camera",
+    ];
+    let names_an_object = objects
+        .iter()
+        .any(|attribute| takes_attribute_at(&path, attribute) == Some(true));
+    let camera =
+        *sensor_type == MjcfSensorType::Rangefinder && objtype.as_deref() == Some("camera");
+    check_attributes(
+        &path,
+        &[
+            ("name", !name.is_empty()),
+            ("class", class.is_some()),
+            ("objname", objname.is_some() && !names_an_object),
+            ("objtype", objtype.is_some() && !camera),
+            ("reftype", reftype.is_some()),
+            ("refname", refname.is_some()),
+            ("noise", noise.is_some()),
+            ("cutoff", cutoff.is_some()),
+            ("user", !user.is_empty()),
+            ("geom1", geom1.is_some()),
+            ("geom2", geom2.is_some()),
+            ("body1", body1.is_some()),
+            ("body2", body2.is_some()),
+            ("nsample", nsample.is_some()),
+            ("interp", interp.is_some()),
+            ("delay", delay.is_some()),
+            ("interval", interval.is_some()),
+            ("dim", dim.is_some()),
+            ("needstage", needstage.is_some()),
+            ("datatype", datatype.is_some()),
+        ],
+    )
 }
 
 /// The compiler's, the option's and the statistic's values as the reader
@@ -212,17 +699,7 @@ fn body(body: &MjcfBody) -> Result<()> {
 /// What a body (`holder`, the name of the body it is) holds, kind by kind:
 /// its geoms, sites, cameras, frames, flexcomps, then its bodies.
 fn holdings(b: &MjcfBody, holder: &str) -> Result<()> {
-    contents(
-        Contents {
-            geoms: &b.geoms,
-            sites: &b.sites,
-            cameras: &b.cameras,
-            frames: &b.frames,
-            flexcomps: &b.flexcomps,
-            bodies: &b.children,
-        },
-        holder,
-    )
+    contents(Contents::of_body(b), holder)
 }
 
 /// The elements a body or a frame holds.
@@ -233,6 +710,32 @@ struct Contents<'a> {
     frames: &'a [MjcfFrame],
     flexcomps: &'a [MjcfFlexcomp],
     bodies: &'a [MjcfBody],
+}
+
+impl<'a> Contents<'a> {
+    /// What body `b` holds.
+    fn of_body(b: &'a MjcfBody) -> Self {
+        Self {
+            geoms: &b.geoms,
+            sites: &b.sites,
+            cameras: &b.cameras,
+            frames: &b.frames,
+            flexcomps: &b.flexcomps,
+            bodies: &b.children,
+        }
+    }
+
+    /// What frame `frame` holds.
+    fn of_frame(frame: &'a MjcfFrame) -> Self {
+        Self {
+            geoms: &frame.geoms,
+            sites: &frame.sites,
+            cameras: &frame.cameras,
+            frames: &frame.frames,
+            flexcomps: &frame.flexcomps,
+            bodies: &frame.bodies,
+        }
+    }
 }
 
 fn contents(c: Contents<'_>, holder: &str) -> Result<()> {
@@ -278,17 +781,7 @@ fn contents(c: Contents<'_>, holder: &str) -> Result<()> {
                     .in_body(holder),
             )
         })?;
-        contents(
-            Contents {
-                geoms: &frame.geoms,
-                sites: &frame.sites,
-                cameras: &frame.cameras,
-                frames: &frame.frames,
-                flexcomps: &frame.flexcomps,
-                bodies: &frame.bodies,
-            },
-            holder,
-        )?;
+        contents(Contents::of_frame(frame), holder)?;
     }
     for flexcomp in c.flexcomps {
         flexcomp_checks(flexcomp).map_err(|e| {

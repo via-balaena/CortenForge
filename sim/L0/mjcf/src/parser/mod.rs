@@ -28,6 +28,7 @@ mod view;
 pub use actuator::check_targets;
 pub use attrs::is_c_space;
 pub use attrs::parse_maxhullvert;
+pub use schema::{check_attributes, takes_attribute_at};
 pub use view::check_gridlayout;
 
 #[cfg(test)]

@@ -366,6 +366,39 @@ pub fn at(path: &str) -> Option<Taken<'static>> {
     Some(Taken::Node { node, path: at })
 }
 
+/// The first attribute of `written` (each with whether a model holds a value
+/// for it) the element at schema path `path` does not take, with this
+/// crate's extensions, refused on the path's last element as [`check`]
+/// refuses a document's: a model's attributes checked as its document's would
+/// be (`reader_checks`). A path no element is at is an internal error, as a
+/// reader's is (`Attrs::read`).
+///
+/// # Errors
+///
+/// [`MjcfError::UnknownAttribute`] for the first held attribute the element
+/// does not take; [`MjcfError::Xml`] for a path no element is at.
+pub fn check_attributes(path: &str, written: &[(&str, bool)]) -> Result<()> {
+    let taken = at(path).ok_or_else(|| {
+        MjcfError::xml(format!(
+            "no element at schema path {path} (an internal error)"
+        ))
+    })?;
+    let element = path.rsplit('/').next().unwrap_or(path);
+    match written
+        .iter()
+        .find(|&&(attribute, held)| held && !taken.takes(attribute))
+    {
+        Some(&(attribute, _)) => Err(MjcfError::unknown_attribute(element, attribute)),
+        None => Ok(()),
+    }
+}
+
+/// Whether the element at schema path `path` takes `attribute`, with this
+/// crate's extensions, or `None` where no element is.
+pub fn takes_attribute_at(path: &str, attribute: &str) -> Option<bool> {
+    at(path).map(|taken| taken.takes(attribute))
+}
+
 /// Whether MuJoCo 3.5.0's schema, with this crate's extensions, takes an
 /// element `name` as a child of the element at schema path `parent` (as
 /// MuJoCo's `NameMatch` matches it: a body takes a body, a frame and a
