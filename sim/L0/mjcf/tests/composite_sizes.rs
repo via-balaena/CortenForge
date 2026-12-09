@@ -150,3 +150,16 @@ fn a_cable_geom_of_no_type_is_refused() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A cable whose `size` makes its geoms' `fromto` past a double's range is
+/// refused, its first such geom named. MuJoCo 3.5.0 refuses it too, in other
+/// words and on another geom: "nan size in geom", `G2` (measured
+/// 2026-12-09).
+#[test]
+fn a_cable_whose_size_makes_a_fromto_past_a_doubles_range_is_refused() {
+    let doc = r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="1e39"><geom type="capsule" size=".01"/></composite></worldbody></mujoco>"#;
+    assert_eq!(
+        load_model(doc).unwrap_err().to_string(),
+        "fromto on <geom> is not finite (inf) (geom 'G1' in body 'B_1')"
+    );
+}

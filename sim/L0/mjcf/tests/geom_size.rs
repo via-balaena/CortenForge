@@ -354,3 +354,22 @@ fn a_geom_built_in_code_is_checked_as_a_documents() {
     let model = model_from_mjcf(&sized, None).unwrap();
     assert_eq!(model.geom_size[0][0].to_bits(), 0.1_f64.to_bits());
 }
+
+/// A size a `fromto` gives a geom past a double's range is refused: the
+/// reader's checks refuse a size the model holds, and this is the one the
+/// geom's size check still meets (`validation`). MuJoCo 3.5.0 loads both
+/// geoms below, a size of `inf` in the place the `fromto` sets (measured
+/// 2026-12-09); sim-mjcf refuses them (`D-NONFINITE`, stricter).
+#[test]
+fn a_size_a_fromto_makes_past_a_doubles_range_is_refused() {
+    for (kind, size) in [("capsule", "0.1"), ("box", "0.1 0.1 0.1")] {
+        let doc = format!(
+            r#"<mujoco><worldbody><body name="b"><geom name="g" type="{kind}" fromto="-1e308 0 0 1e308 0 0" size="{size}"/></body></worldbody></mujoco>"#
+        );
+        assert_eq!(
+            load_model(&doc).unwrap_err().to_string(),
+            "size on <geom> is not finite (inf) (geom 'g' in body 'b')",
+            "{kind}"
+        );
+    }
+}

@@ -164,9 +164,10 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
 /// `ProcessVertices`, `user_mesh.cc:543-561`): the vertex count a multiple of
 /// 3, then the face count, then each vertex finite (a `NaN` or an infinity
 /// written in a document is refused as it is read, registry `D-NONFINITE`;
-/// one set in code is refused here). MuJoCo checks them before it names the
-/// meshes and checks their names; this crate checks them since Rigid-loading
-/// PR RL-9d, after every name (ledger L353).
+/// one set in code by the reader's checks, which call
+/// [`written_counts_fault`] so the counts are named first). MuJoCo checks
+/// them before it names the meshes and checks their names; this crate checks
+/// them since Rigid-loading PR RL-9d, after every name (ledger L353).
 pub fn check_written_counts(meshes: &[MjcfMesh]) -> Result<()> {
     meshes
         .iter()

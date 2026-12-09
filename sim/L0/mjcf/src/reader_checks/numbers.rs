@@ -30,6 +30,11 @@
 //! its own (`regularization`, `friction_smoothing`), and the poses frame
 //! expansion fills (a geom's `frame`, a body's `pose_as_written` and
 //! `quat_as_written`).
+//!
+//! A number the front end makes from finite ones can overflow — the size a
+//! `fromto` gives a geom or a site, a composite's `fromto`, a flexcomp point
+//! body's inertia — and is checked where it is made or taken
+//! (`builder::geom`, `validation`).
 
 use nalgebra::{Vector3, Vector4};
 

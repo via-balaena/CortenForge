@@ -512,8 +512,9 @@ pub fn resolve_site_fromto(site: &mut MjcfSite) -> Result<()> {
 ///
 /// # Errors
 ///
-/// [`MjcfError::NonFinite`] on `fromto` for a value that is not finite (a
-/// document's is refused when it is read; this one was built in code);
+/// [`MjcfError::NonFinite`] on `fromto` for a value that is not finite (one
+/// the model holds is refused before, by the reader's checks; what reaches
+/// this is one a composite makes, which can overflow);
 /// [`MjcfError::InvalidValue`] on `fromto` for each refusal above.
 pub fn resolve_geom_fromto(geom: &mut MjcfGeom) -> Result<()> {
     let Some(fromto) = geom.fromto.take() else {

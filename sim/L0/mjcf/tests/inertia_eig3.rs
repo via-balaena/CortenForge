@@ -623,9 +623,9 @@ fn assert_full_inertia_refused(xml: &str) {
 }
 
 /// `xml`, whose first body's inertial writes a finite fullinertia, built in
-/// code with `full` in its place: a not-a-number or an infinity written in a document
-/// is refused by the reader (D-NONFINITE), so a model built in code is how
-/// one reaches the builder.
+/// code with `full` in its place: a not-a-number or an infinity written in a
+/// document is refused by the reader (D-NONFINITE), and one built in code by
+/// the reader's checks of the numbers a model holds (ledger L531).
 fn built_with_full_inertia(xml: &str, full: [f64; 6]) -> sim_mjcf::Result<sim_core::Model> {
     let mut mjcf = sim_mjcf::parse_mjcf_str(xml).unwrap();
     mjcf.worldbody.children[0]

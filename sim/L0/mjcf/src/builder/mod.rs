@@ -147,9 +147,9 @@ fn padded(field: &[f64], len: usize, group: usize, pad: impl Fn(usize) -> f64) -
 
 // Resolve an `MjcfKeyframe` into a `Keyframe` with model-validated dimensions.
 //
-// Validates lengths, finiteness, and fills missing fields with model defaults;
-// a field written shorter than the model's is padded first, as MuJoCo pads it
-// (ledger L499).
+// Validates lengths, a padded value's finiteness, and fills missing fields
+// with model defaults; a field written shorter than the model's is padded
+// first, as MuJoCo pads it (ledger L499).
 fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Result<Keyframe> {
     let written = mjcf_kf;
     let mjcf_kf = &MjcfKeyframe {
@@ -179,12 +179,9 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Re
             .map(|v| padded(v, 4 * model.nmocap, 4, |i| pads.mocap[i / 4].1[i % 4])),
         ..written.clone()
     };
-    // Validate time finiteness
-    if !mjcf_kf.time.is_finite() {
-        return Err(MjcfError::non_finite("key", "time", mjcf_kf.time));
-    }
-
-    // Helper: validate length and finiteness for a float array field.
+    // Helper: validate length and finiteness for a float array field (a
+    // written value is refused before, by the reader's checks; a padded
+    // one is its pad's, `KeyPads`).
     let validate_field =
         |field: &Option<Vec<f64>>, field_name: &str, expected_len: usize| -> Result<()> {
             if let Some(ref v) = *field {
@@ -291,13 +288,11 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Re
 /// validates mocap body constraints.
 ///
 /// An [`MjcfModel`] built in code or read from `.mjb` has not passed the
-/// attribute reader, which refuses every non-finite number it reads: its
-/// numbers are checked only where validation and the builder check them
-/// (the census registry's D-NONFINITE lists where). The reader's other checks
-/// of a value the model holds are made in the reader's words
-/// (`reader_checks`), first but for those its module doc lists as made
-/// later; the census registry's D-CODE-BUILT lists what MuJoCo 3.5.0's spec
-/// compiles and this refuses.
+/// attribute reader: the reader's checks of a value the model holds, each
+/// number's among them, are made in the reader's words (`reader_checks`),
+/// first but for those its module doc lists as made later; the census
+/// registry's D-CODE-BUILT lists what MuJoCo 3.5.0's spec compiles and this
+/// refuses.
 ///
 /// Of two faults, a sensor's fault MuJoCo's reader meets (a
 /// sensor naming no object, a `refname` without a `reftype`, a distance

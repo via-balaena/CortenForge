@@ -155,6 +155,7 @@
 05879ff081030785	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 058dc5822ba73cab	agree
 05a1955beffbb002	both-refuse
+05a515e349e627e2	ours-refused	divergence=D-NONFINITE
 05a795942438ffdf	agree
 05b1f2d2e5c199e1	agree
 05e8ffad0231a246	both-refuse
@@ -957,6 +958,7 @@
 29a3263050370e4a	agree
 29a49ee0efa8996e	agree
 29b7e7abefdbfabe	agree
+29bda2ecffb414c0	both-refuse
 29dbab013109c51d	both-refuse
 29e16a3020ea81a7	agree
 29e214226c829089	agree

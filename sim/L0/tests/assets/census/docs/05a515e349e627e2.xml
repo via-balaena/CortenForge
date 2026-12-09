@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="b"><geom size="0.1"/><site name="s" type="capsule" fromto="-1e308 0 0 1e308 0 0" size="0.1"/></body></worldbody></mujoco>
