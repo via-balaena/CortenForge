@@ -67,10 +67,13 @@ impl Seen {
 /// body, then its joints, geoms, sites, cameras and lights, then its child
 /// bodies (MuJoCo reads a body's elements in document order); then the
 /// `frames` ([`frame_names`]); then, in MuJoCo's object order (`mjtObj`,
-/// `mjmodel.h:278`, `:292`), the skins the cables make, the texts (a cable's
-/// after the written ones, which `parser::custom` checked as it read them)
-/// and the extension's plugin instances: MuJoCo refuses a repeat of a cable's
-/// skin or text, or of a plugin instance, only as it compiles (`ProcessLists`).
+/// `mjmodel.h:278`, `:292`), the skins the cables make, the numerics, the
+/// texts (a cable's after the written ones), the tuples and the extension's
+/// plugin instances: MuJoCo refuses a repeat of a cable's skin or text, or of
+/// a plugin instance, only as it compiles (`ProcessLists`). `parser::custom`
+/// refuses a repeated numeric, text or tuple as it reads a document; a model
+/// built in code or read from `.mjb` meets them here, as MuJoCo's compiler
+/// meets a spec's.
 ///
 /// Within a section and within a body this crate keeps each kind apart, so
 /// of two repeats there, the one it names can be another than MuJoCo's
@@ -147,8 +150,14 @@ pub fn check_names(model: &MjcfModel, frames: &[FrameName]) -> Result<()> {
     // texts, after the skins and before the plugins (ledger L503). Of two
     // repeats there, this crate names the first it meets, and MuJoCo the
     // first of its names sorted (`CheckRepeat`, `:4468`; ledger L353).
+    for numeric in &model.numerics {
+        seen.add(ElementKind::Numeric, &numeric.name, Location::unknown)?;
+    }
     for text in &model.texts {
         seen.add(ElementKind::Text, &text.name, Location::unknown)?;
+    }
+    for tuple in &model.tuples {
+        seen.add(ElementKind::Tuple, &tuple.name, Location::unknown)?;
     }
     for plugin in model.extensions.iter().flat_map(|e| &e.plugins) {
         for instance in &plugin.instances {

@@ -6018,3 +6018,4 @@ b1cc75ef7077874a	sim/L0/mjcf/tests/file_bytes.rs:315
 b99cf70b5722e317	sim/L0/mjcf/tests/file_bytes.rs:341
 f2996ecae3cb5ce6	sim/L0/mjcf/tests/text_working_dir.rs:118
 1658b752669e1779	sim/L0/mjcf/tests/text_working_dir.rs:98
+9d5e92e9fc71ecfd	sim/L0/mjcf/tests/built_in_code.rs:18

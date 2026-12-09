@@ -86,7 +86,16 @@ impl ModelBuilder {
                     // MuJoCo 3.5.0's tendon compile: an empty path, then each
                     // joint looked up (`user_objects.cc:6305-6309`, `:6327`),
                     // held for `check_tendons` as a spatial path's fault is.
-                    let mut fault = tendon.joints.is_empty().then(|| {
+                    // A path element, which a model built in code or read from
+                    // `.mjb` can hold (`parser::tendon` refuses one as it reads
+                    // a document), is a wrap after the joints, refused at its
+                    // place in the path (`:6330-6337`); MuJoCo's spec, which
+                    // takes a tendon's kind from its first wrap, holds a path
+                    // of sites alone as a spatial tendon (registry
+                    // D-CODE-BUILT). It is not looked up: one this model does
+                    // not hold is named out of place, not missing.
+                    let empty = tendon.joints.is_empty() && tendon.path_elements.is_empty();
+                    let mut fault = empty.then(|| {
                         MjcfError::invalid_model(format!(
                             "tendon '{}' (id = {t_idx}): path cannot be empty",
                             tendon.name
@@ -129,6 +138,16 @@ impl ModelBuilder {
                         self.wrap_prm.push(*coef);
                         self.wrap_sidesite.push(usize::MAX);
                     }
+                    if !tendon.path_elements.is_empty() {
+                        fault.get_or_insert_with(|| {
+                            MjcfError::invalid_model(format!(
+                                "tendon '{}' (id = {t_idx}): spatial object found in fixed path \
+                                 at pos {}",
+                                tendon.name,
+                                tendon.joints.len()
+                            ))
+                        });
+                    }
                     fault
                 }
                 MjcfTendonType::Spatial => self.spatial_path(t_idx, tendon),
@@ -149,7 +168,12 @@ impl ModelBuilder {
     /// negative pulley divisor), no wrap but pulleys; then, element by element, a negative
     /// armature, a pulley after a pulley or last, a site with no neighbour but
     /// pulleys or the path's ends, a site repeated next, a geom not between
-    /// sites, a geom wrapped with armature. Kept for [`Self::check_tendons`],
+    /// sites, a geom wrapped with armature, a joint. A joint, which a model
+    /// built in code or read from `.mjb` can hold (`parser::tendon` refuses one
+    /// as it reads a document), is a wrap after the path's elements, looked up
+    /// with them and refused at its place (`:6399-6402`); MuJoCo's spec, which
+    /// takes a tendon's kind from its first wrap, holds a path of joints alone
+    /// as a fixed tendon (registry D-CODE-BUILT). Kept for [`Self::check_tendons`],
     /// which names it at MuJoCo's place. A pulley of divisor 0, which MuJoCo
     /// loads, is kept apart ([`Self::pulley_divisor_fault`]).
     fn spatial_path(&mut self, t: usize, tendon: &MjcfTendon) -> Option<MjcfError> {
@@ -243,6 +267,18 @@ impl ModelBuilder {
             self.wrap_sidesite.push(side);
             path.push((kind, objid));
         }
+        for (joint, _) in &tendon.joints {
+            let i = path.len();
+            let id = find_object(&self.joint_name_to_id, &self.jnt_name, joint);
+            if id.is_none() {
+                reference.get_or_insert_with(|| {
+                    MjcfError::invalid_model(format!(
+                        "joint '{joint}' not found in tendon {t}, wrap {i}"
+                    ))
+                });
+            }
+            path.push((WrapType::Joint, id.unwrap_or(0)));
+        }
         let size = path.len();
         if size == 0 {
             return Some(tendon_words("path cannot be empty".to_owned()));
@@ -294,7 +330,14 @@ impl ModelBuilder {
                         return Some(tendon_words(format!("site {i} is repeated")));
                     }
                 }
-                _ => {
+                // MuJoCo's words, their quote as it places it.
+                WrapType::Joint => {
+                    return Some(MjcfError::invalid_model(format!(
+                        "tendon '{} (id = {t})': joint wrap found in spatial path at pos {i}",
+                        tendon.name
+                    )));
+                }
+                WrapType::Geom => {
                     if i == 0 || i == size - 1 || !site(i - 1) || !site(i + 1) {
                         return Some(tendon_words(format!(
                             "geom at pos {i} not bracketed by sites"

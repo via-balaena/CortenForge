@@ -631,6 +631,7 @@ fn model_from_mjcf_unwrapped(
     builder.check_tendons()?;
     builder.check_actuators()?;
     builder.check_sensors()?;
+    tuple::check_numerics_and_texts(&mjcf)?;
     builder.check_tuples(&mjcf)?;
     crate::validation::check_late_asset_references(&mjcf)?;
     builder.check_moving_body_mass()?;
@@ -903,6 +904,13 @@ pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd>
     let first_flexcomp = mjcf.flex.len();
     mjcf.flex.extend(placed.flexes);
     crate::validation::check_tree_depth(&mjcf.worldbody)?;
+    // MuJoCo 3.5.0's compiler's first check (`TryCompile`,
+    // `user_model.cc:4834-4837`), before its names: a joint in the world body.
+    // `parser::body` refuses one as it reads a document; a model built in code
+    // or read from `.mjb` meets it here.
+    if !mjcf.worldbody.joints.is_empty() {
+        return Err(MjcfError::invalid_model("joint found in world body"));
+    }
     // Every other name, composites' and frames' included, where this crate
     // checked them before RL-9d; then the meshes' written counts, which it
     // checks since RL-9d (ledger L353).
