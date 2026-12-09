@@ -1174,12 +1174,26 @@ mod tests {
                 if element == "geom" && a == attribute),
             "{err}"
         );
-        // An unnamed geom is named by its id (`geom #0`) where its size is
-        // checked, by its body alone where the resolve pass refuses its
-        // `fromto`.
-        let text = err.to_string();
+        assert_unnamed_geom_in(&err, body);
+    }
+
+    /// Asserts that `model` is refused for a NaN size of an unnamed geom in
+    /// `body`, in MuJoCo's compiler's words.
+    fn assert_geom_nan_size(model: &MjcfModel, body: &str) {
+        let err = validate(model).unwrap_err();
         assert!(
-            text.contains("(geom") && text.ends_with(&format!(" in body '{body}')")),
+            matches!(&err, MjcfError::InvalidModel { reason, .. } if reason == "nan size in geom"),
+            "{err}"
+        );
+        assert_unnamed_geom_in(&err, body);
+    }
+
+    /// Asserts that `err` is located at an unnamed geom of `body`, which is
+    /// located by its body alone.
+    fn assert_unnamed_geom_in(err: &MjcfError, body: &str) {
+        assert!(
+            err.to_string()
+                .ends_with(&format!(" (geom in body '{body}')")),
             "{err}"
         );
     }
@@ -1188,7 +1202,7 @@ mod tests {
     fn test_invalid_geom_sphere_nan() {
         let model =
             MjcfModel::new("test").with_body(body_with_geom("base", MjcfGeom::sphere(f64::NAN)));
-        assert_geom_non_finite(&model, "size", "base");
+        assert_geom_nan_size(&model, "base");
     }
 
     #[test]
@@ -1197,7 +1211,7 @@ mod tests {
             "base",
             MjcfGeom::box_shape(Vector3::new(1.0, f64::NAN, 1.0)),
         ));
-        assert_geom_non_finite(&model, "size", "base");
+        assert_geom_nan_size(&model, "base");
     }
 
     #[test]
@@ -1239,7 +1253,7 @@ mod tests {
         let model = MjcfModel::new("test").with_body(MjcfBody::new("root").with_child(
             MjcfBody::new("link1").with_child(body_with_geom("link2", MjcfGeom::sphere(f64::NAN))),
         ));
-        assert_geom_non_finite(&model, "size", "link2");
+        assert_geom_nan_size(&model, "link2");
     }
 
     #[test]
@@ -1247,7 +1261,7 @@ mod tests {
         // Worldbody-anchored geoms (e.g., ground planes) are also validated.
         let mut model = MjcfModel::new("test");
         model.worldbody.geoms.push(MjcfGeom::sphere(f64::NAN));
-        assert_geom_non_finite(&model, "size", "world");
+        assert_geom_nan_size(&model, "world");
     }
 
     #[test]

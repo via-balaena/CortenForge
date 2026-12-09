@@ -37,6 +37,8 @@
 //! refused in the words of one whose `size` is written (the reader refuses
 //! more than 501 written with none as too many values).
 
+mod numbers;
+
 use std::collections::HashSet;
 
 use nalgebra::Vector4;
@@ -57,6 +59,7 @@ use crate::types::{
 /// document, in its words.
 pub fn check(mjcf: &MjcfModel) -> Result<()> {
     attributes(mjcf)?;
+    numbers::check(mjcf)?;
     settings(mjcf)?;
     mjcf.defaults
         .iter()

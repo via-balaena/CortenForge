@@ -647,10 +647,12 @@ fn assert_full_inertia_error(err: &MjcfError) {
 
 #[test]
 fn a_non_finite_full_inertia_is_refused_not_a_hang() {
-    // MuJoCo 3.5.0 refuses the NaN ones on a moving body (its mass and
-    // inertia minimum) and loads them on a jointless one, with a NaN inertia
-    // and frame, or for a NaN first value, which it reads as no fullinertia,
-    // a zero inertia. It loads the finite one with an infinite moment.
+    // MuJoCo 3.5.0 loads the finite one with an infinite moment. It refuses
+    // the NaN ones on a moving body (its mass and inertia minimum) and loads
+    // them on a jointless one, with a NaN inertia and frame, or for a NaN
+    // first value, which it reads as no fullinertia, a zero inertia; this
+    // crate refuses each in the words its reader refuses one written in
+    // (registry `D-NONFINITE`, ledger L531).
     assert_full_inertia_refused(&inertial_doc("1.5e308 1.5e308 1.5e308 1e308 0 0"));
     let nan = f64::NAN;
     for full in [
@@ -658,7 +660,7 @@ fn a_non_finite_full_inertia_is_refused_not_a_hang() {
         [nan, 1.0, 1.0, 0.0, 0.0, 0.0],
     ] {
         let err = built_with_full_inertia(&inertial_doc("1 1 1 0 0 0"), full).unwrap_err();
-        assert_full_inertia_error(&err);
+        assert_full_inertia_not_finite(&err);
     }
     let jointless = r#"<mujoco>
         <worldbody>
@@ -670,8 +672,19 @@ fn a_non_finite_full_inertia_is_refused_not_a_hang() {
         [1.0, 1.0, 1.0, f64::INFINITY, 0.0, 0.0],
         [nan, 1.0, 1.0, 0.0, 0.0, 0.0],
     ] {
-        assert_full_inertia_error(&built_with_full_inertia(jointless, full).unwrap_err());
+        assert_full_inertia_not_finite(&built_with_full_inertia(jointless, full).unwrap_err());
     }
+}
+
+/// Asserts that `err` refuses body 'b''s inertial for a fullinertia that is
+/// not finite, as the reader refuses one written.
+fn assert_full_inertia_not_finite(err: &MjcfError) {
+    assert!(
+        matches!(&err, MjcfError::NonFinite { element, attribute, .. }
+            if element == "inertial" && attribute == "fullinertia"),
+        "{err}"
+    );
+    assert!(err.to_string().ends_with("(inertial in body 'b')"), "{err}");
 }
 
 #[test]
@@ -693,7 +706,8 @@ fn a_full_inertia_replaced_by_the_geoms_is_still_refused_where_mujoco_refuses_it
     // MuJoCo makes every fullinertia principal before inertiafromgeom="true"
     // replaces it: its refusal stands, and a NaN one, which the decomposition
     // passes, is replaced (both measured on MuJoCo 3.5.0). sim-mjcf's reader
-    // refuses a written NaN (D-NONFINITE), so the NaN one is built in code.
+    // refuses a written NaN (D-NONFINITE), and one built in code in the same
+    // words (ledger L531).
     let doc = |inertial: &str| {
         format!(
             r#"<mujoco>
@@ -711,12 +725,8 @@ fn a_full_inertia_replaced_by_the_geoms_is_still_refused_where_mujoco_refuses_it
         &doc(r#"<inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/>"#),
         [1.0, 1.0, 1.0, f64::NAN, 0.0, 0.0],
     )
-    .unwrap();
-    let geoms_only = load_model(&doc("")).unwrap();
-    assert_eq!(
-        replaced.body_inertia[1].map(f64::to_bits),
-        geoms_only.body_inertia[1].map(f64::to_bits)
-    );
+    .unwrap_err();
+    assert_full_inertia_not_finite(&replaced);
 }
 
 #[test]

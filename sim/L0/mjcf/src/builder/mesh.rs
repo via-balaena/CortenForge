@@ -168,28 +168,31 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
 /// meshes and checks their names; this crate checks them since Rigid-loading
 /// PR RL-9d, after every name (ledger L353).
 pub fn check_written_counts(meshes: &[MjcfMesh]) -> Result<()> {
-    for (i, mesh) in meshes.iter().enumerate() {
-        let vertex = mesh.vertex.as_deref().unwrap_or_default();
-        let face = mesh.face.as_deref().unwrap_or_default();
-        let reason = if !vertex.len().is_multiple_of(3) {
-            "vertex data must be a multiple of 3".to_owned()
-        } else if !face.len().is_multiple_of(3) {
-            "face data must be a multiple of 3".to_owned()
-        } else if let Some(v) = vertex
-            .chunks_exact(3)
-            .position(|c| !c.iter().all(|x| x.is_finite()))
-        {
-            format!("vertex coordinate {v} is not finite")
-        } else {
-            continue;
-        };
-        return Err(MjcfError::invalid_model(reason).at(Location::nth(
-            ElementKind::Mesh,
-            Some(&mesh.name),
-            i,
-        )));
-    }
-    Ok(())
+    meshes
+        .iter()
+        .enumerate()
+        .try_for_each(|(i, mesh)| written_counts_fault(mesh, i))
+}
+
+/// Mesh `i`'s written vertices and faces as [`check_written_counts`] checks
+/// them; the reader's number checks call it on a mesh holding a vertex that
+/// is not finite, which MuJoCo's compiler checks itself.
+pub fn written_counts_fault(mesh: &MjcfMesh, i: usize) -> Result<()> {
+    let vertex = mesh.vertex.as_deref().unwrap_or_default();
+    let face = mesh.face.as_deref().unwrap_or_default();
+    let reason = if !vertex.len().is_multiple_of(3) {
+        "vertex data must be a multiple of 3".to_owned()
+    } else if !face.len().is_multiple_of(3) {
+        "face data must be a multiple of 3".to_owned()
+    } else if let Some(v) = vertex
+        .chunks_exact(3)
+        .position(|c| !c.iter().all(|x| x.is_finite()))
+    {
+        format!("vertex coordinate {v} is not finite")
+    } else {
+        return Ok(());
+    };
+    Err(MjcfError::invalid_model(reason).at(Location::nth(ElementKind::Mesh, Some(&mesh.name), i)))
 }
 
 /// The meshes MuJoCo 3.5.0 makes a convex hull of (`mjCModel::TryCompile`,
@@ -412,13 +415,18 @@ impl ModelBuilder {
         base_path: Option<&Path>,
     ) -> Result<()> {
         for (h, hfield) in hfields.iter().enumerate() {
-            let data = compile_hfield(hfield, base_path, &self.compiler).map_err(|reason| {
-                MjcfError::invalid_model(reason).at(Location::nth(
-                    ElementKind::Hfield,
-                    Some(&hfield.name),
-                    h,
-                ))
-            })?;
+            let at = || Location::nth(ElementKind::Hfield, Some(&hfield.name), h);
+            let data = compile_hfield(hfield, base_path, &self.compiler)
+                .map_err(|reason| MjcfError::invalid_model(reason).at(at()))?;
+            // A size that is not a number, which only a model built in code or
+            // read from `.mjb` holds, the reader's number checks leave to the
+            // geoms, as MuJoCo 3.5.0 checks a geom's size once it is set from
+            // the field (`user_objects.cc:3772-3776`): a field no geom takes,
+            // which MuJoCo compiles, is refused here, after it compiles, in
+            // the reader's words (registry `D-NONFINITE`).
+            if let Some(&nan) = hfield.size.iter().find(|x| x.is_nan()) {
+                return Err(MjcfError::non_finite("hfield", "size", nan).at(at()));
+            }
             self.hfield_data.push(Arc::new(data));
         }
         Ok(())

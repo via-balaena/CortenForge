@@ -1331,3 +1331,147 @@ fn a_model_read_from_mjb_is_checked_as_one_built_in_code() {
         .to_string();
     assert_eq!(words, "repeated name 'n' in numeric");
 }
+
+/// A number the reader refuses written, held by a model built in code, is
+/// refused in the reader's words (ledger L531): not a number or infinite
+/// (registry `D-NONFINITE`); other than zero below the smallest normal
+/// double; and on an attribute MuJoCo 3.5.0 reads as a `float`, past a
+/// float's range or, other than zero, below its smallest normal float.
+#[test]
+fn a_number_the_reader_refuses_is_refused_in_its_words() {
+    refused(
+        |m| b(m).joints[0].damping = Some(f64::NAN),
+        "damping on <joint> is not finite (NaN) (joint 'j' in body 'b')",
+    );
+    refused(
+        |m| b(m).pos = Vector3::new(0.0, f64::INFINITY, 1.0),
+        "pos on <body> is not finite (inf) (body 'b')",
+    );
+    refused(
+        |m| b(m).joints[0].armature = Some(-1e-310),
+        r#"number "-1e-310" is out of range in attribute 'armature' on <joint> (joint 'j' in body 'b')"#,
+    );
+    refused(
+        |m| b(m).geoms[0].rgba = Some(Vector4::new(1.0, 1e39, 0.0, 1.0)),
+        r#"number "1e39" is out of range in attribute 'rgba' on <geom> (geom 'g' in body 'b')"#,
+    );
+    refused(
+        |m| b(m).geoms[0].rgba = Some(Vector4::new(1.0, 1e-40, 0.0, 1.0)),
+        r#"number "1e-40" is out of range in attribute 'rgba' on <geom> (geom 'g' in body 'b')"#,
+    );
+    // A double takes what a float cannot hold; zero of either sign is taken.
+    taken(FIXTURE, |m| b(m).joints[0].damping = Some(1e39));
+    taken(FIXTURE, |m| b(m).joints[0].armature = Some(1e-40));
+    taken(FIXTURE, |m| {
+        b(m).geoms[0].rgba = Some(Vector4::new(1.0, -0.0, 0.0, 1.0));
+    });
+}
+
+/// Each number is located as the reader's checks of a model built in code
+/// locate their faults: a setting by its element alone, a class by its
+/// name, an asset, a body's element in its body, a tendon's joint in its
+/// tendon, an equality, a flex, an actuator and a sensor by their names or
+/// places; and the numbers this crate keeps that no attribute writes by
+/// their fields.
+#[test]
+fn a_number_the_reader_refuses_is_located_as_the_readers_checks_locate() {
+    refused(
+        |m| m.option.timestep = f64::NAN,
+        "timestep on <option> is not finite (NaN)",
+    );
+    refused(
+        |m| m.option.regularization = f64::INFINITY,
+        "regularization on <option> is not finite (inf)",
+    );
+    refused(
+        |m| b(m).geoms[0].frame = Some((Vector3::new(0.0, f64::NAN, 0.0), TURN)),
+        "frame on <geom> is not finite (NaN) (geom 'g' in body 'b')",
+    );
+    refused(
+        |m| m.tendons[1].joints[0].1 = f64::NAN,
+        "coef on <joint> is not finite (NaN) (joint 'j' in tendon 'tf')",
+    );
+    refused(
+        |m| {
+            let path = &mut m.tendons[0].path_elements;
+            path.insert(
+                1,
+                SpatialPathElement::Pulley {
+                    divisor: f64::INFINITY,
+                },
+            );
+        },
+        "divisor on <pulley> is not finite (inf) (tendon 'ts')",
+    );
+    more_refused(
+        |m| m.defaults[0].camera.as_mut().unwrap().fovy = Some(f64::NAN),
+        "fovy on <camera> is not finite (NaN) (default 'main')",
+    );
+    more_refused(
+        |m| m.meshes[0].scale = Some(Vector3::new(1.0, f64::NAN, 1.0)),
+        "scale on <mesh> is not finite (NaN) (mesh 'm')",
+    );
+    more_refused(
+        |m| m.equality.joints[0].solref = sim_mjcf::Prefix::new(&[f64::NAN, 1.0]),
+        "solref on <joint> is not finite (NaN) (equality)",
+    );
+    more_refused(
+        |m| m.flex[0].young = f64::INFINITY,
+        "young on <elasticity> is not finite (inf) (flex 'cable')",
+    );
+    more_refused(
+        |m| m.actuators[0].gear = sim_mjcf::Prefix::new(&[f64::NAN]),
+        "gear on <motor> is not finite (NaN) (actuator #0)",
+    );
+    more_refused(
+        |m| m.sensors[0].noise = Some(f64::NAN),
+        "noise on <framepos> is not finite (NaN) (sensor #0)",
+    );
+}
+
+/// MuJoCo 3.5.0's compiler checks a geom's size for a number itself
+/// (`user_objects.cc:3772-3776`): one that is not is refused in its words.
+/// An infinite one it takes is refused in the reader's.
+#[test]
+fn a_geoms_size_that_is_not_a_number_is_refused_in_mujocos_words() {
+    refused(
+        |m| b(m).geoms[0].size = sim_mjcf::Prefix::new(&[f64::NAN]),
+        "nan size in geom (geom 'g' in body 'b')",
+    );
+    refused(
+        |m| b(m).geoms[0].size = sim_mjcf::Prefix::new(&[f64::INFINITY]),
+        "size on <geom> is not finite (inf) (geom 'g' in body 'b')",
+    );
+}
+
+/// The numbers are checked before any other value the reader checks: a
+/// number the reader refuses is named before a setting it refuses, though
+/// the setting is written first (ledger L353).
+#[test]
+fn a_number_is_refused_before_a_setting() {
+    refused(
+        |m| {
+            m.option.actuatorgroupdisable = 1 << 31;
+            b(m).joints[0].damping = Some(f64::NAN);
+        },
+        "damping on <joint> is not finite (NaN) (joint 'j' in body 'b')",
+    );
+}
+
+/// A model read from `.mjb` holding a number the reader refuses is refused
+/// as one built in code.
+#[cfg(feature = "mjb")]
+#[test]
+fn a_number_read_from_mjb_is_checked_as_one_built_in_code() {
+    let mut mjcf = parse_mjcf_str(FIXTURE).expect("the fixture parses");
+    b(&mut mjcf).joints[0].damping = Some(f64::NAN);
+    let bytes = sim_mjcf::save_mjb_bytes(&mjcf).expect("saves");
+    let read = sim_mjcf::load_mjb_bytes(&bytes).expect("loads");
+    let words = model_from_mjcf(&read, None)
+        .expect_err("refused")
+        .to_string();
+    assert_eq!(
+        words,
+        "damping on <joint> is not finite (NaN) (joint 'j' in body 'b')"
+    );
+}

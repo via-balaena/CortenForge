@@ -871,9 +871,10 @@ fn the_new_refusals_come_in_mujocos_order() {
 
 /// A flexcomp vertex body whose mass or inertia is not finite is refused, as
 /// this crate refuses any other body's (registry `D-INERTIA-NONFINITE`): an
-/// inertiabox whose square overflows, and, built in code, a `NaN` or infinite
-/// mass or inertiabox, each named on the first point's body. MuJoCo loads the
-/// inertiabox 1e200 with an infinite inertia (measured).
+/// inertiabox whose square overflows, named on the first point's body. MuJoCo
+/// loads the inertiabox 1e200 with an infinite inertia (measured). Built in
+/// code, a `NaN` or infinite mass or inertiabox is refused on the flexcomp,
+/// in the words its reader refuses one written in (ledger L531).
 #[test]
 fn a_flexcomp_vertex_mass_or_inertia_that_is_not_finite_is_refused() {
     let grid = |attrs: &str| {
@@ -881,33 +882,41 @@ fn a_flexcomp_vertex_mass_or_inertia_that_is_not_finite_is_refused() {
             r#"<mujoco><worldbody><flexcomp name="g" type="grid" count="2 2 1" spacing="10 10 10"{attrs}/></worldbody></mujoco>"#
         )
     };
-    let refused = |case: &str, result: Result<sim_core::Model, MjcfError>, want: &str| match result
-    {
-        Err(e) => {
-            assert!(
-                matches!(&e, MjcfError::NonFinite { element, attribute, .. }
-                    if element == "inertial" && attribute == want),
-                "{case}: {e:?}"
-            );
-            assert!(e.to_string().contains("'g_0'"), "{case}: {e}");
-        }
-        Ok(_) => panic!("{case}: loads"),
-    };
+    let refused =
+        |case: &str, result: Result<sim_core::Model, MjcfError>, want: (&str, &str), at: &str| {
+            match result {
+                Err(e) => {
+                    assert!(
+                        matches!(&e, MjcfError::NonFinite { element, attribute, .. }
+                        if (element.as_str(), attribute.as_str()) == want),
+                        "{case}: {e:?}"
+                    );
+                    assert!(e.to_string().ends_with(at), "{case}: {e}");
+                }
+                Ok(_) => panic!("{case}: loads"),
+            }
+        };
     refused(
         "inertiabox",
         load_model(&grid(r#" mass="1" inertiabox="1e200""#)),
-        "diaginertia",
+        ("inertial", "diaginertia"),
+        "(body 'g_0')",
     );
     for (case, mass, inertiabox, want) in [
         ("NaN mass", f64::NAN, 0.005, "mass"),
         ("infinite mass", f64::INFINITY, 0.005, "mass"),
-        ("NaN inertiabox", 1.0, f64::NAN, "diaginertia"),
-        ("infinite inertiabox", 1.0, f64::INFINITY, "diaginertia"),
+        ("NaN inertiabox", 1.0, f64::NAN, "inertiabox"),
+        ("infinite inertiabox", 1.0, f64::INFINITY, "inertiabox"),
     ] {
         let mut mjcf = parse_mjcf_str(&grid(r#" mass="1""#)).unwrap();
         mjcf.worldbody.flexcomps[0].mass = mass;
         mjcf.worldbody.flexcomps[0].inertiabox = inertiabox;
-        refused(case, model_from_mjcf(&mjcf, None), want);
+        refused(
+            case,
+            model_from_mjcf(&mjcf, None),
+            ("flexcomp", want),
+            "(flex 'g' in body 'world')",
+        );
     }
 }
 
