@@ -345,6 +345,9 @@ fn model_from_mjcf_unwrapped(
 ) -> Result<Model> {
     // Before anything walks or clones the tree, whoever built it.
     crate::validation::check_tree_depth(&mjcf.worldbody)?;
+    // The reader's checks of the values the model holds, on a model built in
+    // code or read from `.mjb` as on one read (ledger L505).
+    crate::reader_checks::check(mjcf)?;
 
     let FrontEnd {
         mjcf,

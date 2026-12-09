@@ -3,13 +3,17 @@
 //! load, sets in code a value the reader refuses when it is written, and
 //! builds the model (ledger L505). Where MuJoCo's compiler refuses the value
 //! in a spec (`MjSpec` + `compile()`, measured 2026-12-08), the builder
-//! refuses it in its compiler's words.
+//! refuses it in its compiler's words; any other, in the reader's words,
+//! located by its element and its body (registry D-CODE-BUILT names what
+//! MuJoCo's spec loads).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use nalgebra::{Vector3, Vector4};
 use sim_mjcf::{
-    MjcfJoint, MjcfModel, MjcfNumeric, MjcfText, MjcfTuple, MjcfTupleElement, SpatialPathElement,
-    model_from_mjcf, parse_mjcf_str,
+    MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp, MjcfFrame, MjcfGeom, MjcfGeomDefaults,
+    MjcfInertial, MjcfJoint, MjcfModel, MjcfNumeric, MjcfSiteDefaults, MjcfText, MjcfTuple,
+    MjcfTupleElement, SpatialPathElement, model_from_mjcf, parse_mjcf_str,
 };
 
 /// A body `b` with a hinge `j`, a geom `g` and a site `s`, beside a body `b2`
@@ -26,6 +30,22 @@ fn refusal(set: impl FnOnce(&mut MjcfModel)) -> String {
         .expect_err("the value set in code is refused")
         .to_string()
 }
+
+/// `set`'s refusal is `words`.
+fn refused(set: fn(&mut MjcfModel), words: &str) {
+    assert_eq!(refusal(set), words);
+}
+
+/// The fixture's body `b`.
+fn b(m: &mut MjcfModel) -> &mut MjcfBody {
+    &mut m.worldbody.children[1]
+}
+
+const ZERO: Vector4<f64> = Vector4::new(0.0, 0.0, 0.0, 0.0);
+const TURN: Vector4<f64> = Vector4::new(0.0, 1.0, 0.0, 0.0);
+
+const EULER: Option<Vector3<f64>> = Some(Vector3::new(0.0, 0.0, 90.0));
+const AXISANGLE: Option<Vector4<f64>> = Some(Vector4::new(1.0, 0.0, 0.0, 90.0));
 
 fn numeric(name: &str, data: Vec<f64>) -> MjcfNumeric {
     MjcfNumeric {
@@ -157,6 +177,216 @@ fn a_tendon_holding_only_the_other_kinds_path_is_refused() {
             ];
         },
         "tendon 'tf' (id = 1): spatial object found in fixed path at pos 0 (tendon 'tf')",
+    );
+}
+
+/// A zero `quat`, or more than one orientation, on a body, geom, site,
+/// inertial, frame (and what it holds), camera or flexcomp, as the reader
+/// refuses it written: a zero `quat` first, then the orientations in its
+/// order (`quat`, `axisangle`, `xyaxes`, `zaxis`, `euler`). A `quat` a model
+/// holds as a value is written where it is not the identity, which the reader
+/// leaves unwritten; an inertial's is counted only where zero
+/// ([`one_orientation_is_taken`]).
+#[test]
+fn an_orientation_the_reader_refuses_is_refused() {
+    refused(
+        |m| b(m).quat = ZERO,
+        "invalid quat on <body>: zero quaternion is not allowed (body 'b')",
+    );
+    refused(
+        |m| (b(m).quat, b(m).euler) = (TURN, EULER),
+        "<body> may set only one of: quat, euler (body 'b')",
+    );
+    refused(
+        |m| b(m).geoms[0].quat = Some(ZERO),
+        "invalid quat on <geom>: zero quaternion is not allowed (geom 'g' in body 'b')",
+    );
+    refused(
+        |m| {
+            (b(m).geoms[0].quat, b(m).geoms[0].euler) =
+                (Some(Vector4::new(1.0, 0.0, 0.0, 0.0)), EULER);
+        },
+        "<geom> may set only one of: quat, euler (geom 'g' in body 'b')",
+    );
+    refused(
+        |m| (b(m).sites[0].axisangle, b(m).sites[0].euler) = (AXISANGLE, EULER),
+        "<site> may set only one of: axisangle, euler (site 's' in body 'b')",
+    );
+    refused(
+        |m| {
+            b(m).inertial = Some(MjcfInertial {
+                quat: ZERO,
+                mass: 1.0,
+                diaginertia: Some(Vector3::new(1.0, 1.0, 1.0)),
+                ..MjcfInertial::default()
+            });
+        },
+        "invalid quat on <inertial>: zero quaternion is not allowed (inertial in body 'b')",
+    );
+    refused(
+        |m| {
+            let frame = MjcfFrame {
+                name: Some("f".into()),
+                quat: ZERO,
+                ..MjcfFrame::default()
+            };
+            b(m).frames.push(frame);
+        },
+        "invalid quat on <frame>: zero quaternion is not allowed (frame 'f' in body 'b')",
+    );
+    refused(
+        |m| {
+            let geom = MjcfGeom {
+                name: Some("fg".into()),
+                quat: Some(ZERO),
+                ..MjcfGeom::default()
+            };
+            let frame = MjcfFrame {
+                geoms: vec![geom],
+                ..MjcfFrame::default()
+            };
+            b(m).frames.push(frame);
+        },
+        "invalid quat on <geom>: zero quaternion is not allowed (geom 'fg' in body 'b')",
+    );
+    refused(
+        |m| {
+            let camera = MjcfCamera {
+                name: "c".into(),
+                xyaxes: Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                euler: EULER,
+                ..MjcfCamera::default()
+            };
+            b(m).cameras.push(camera);
+        },
+        "<camera> may set only one of: xyaxes, euler (camera 'c' in body 'b')",
+    );
+    refused(
+        |m| {
+            let flexcomp = MjcfFlexcomp {
+                name: "fc".into(),
+                axisangle: AXISANGLE,
+                euler: EULER,
+                ..MjcfFlexcomp::default()
+            };
+            m.worldbody.flexcomps.push(flexcomp);
+        },
+        "<flexcomp> may set only one of: axisangle, euler (flex 'fc' in body 'world')",
+    );
+}
+
+/// The same on a class's geom, site and camera (the top-level class, `main`).
+#[test]
+fn a_classs_orientation_the_reader_refuses_is_refused() {
+    refused(
+        |m| {
+            let geom = MjcfGeomDefaults {
+                quat: Some(ZERO),
+                ..MjcfGeomDefaults::default()
+            };
+            m.defaults.push(MjcfDefault {
+                class: "main".into(),
+                geom: Some(geom),
+                ..MjcfDefault::default()
+            });
+        },
+        "invalid quat on <geom>: zero quaternion is not allowed (default 'main')",
+    );
+    refused(
+        |m| {
+            let site = MjcfSiteDefaults {
+                quat: Some(TURN),
+                zaxis: Some(Vector3::z()),
+                ..MjcfSiteDefaults::default()
+            };
+            m.defaults.push(MjcfDefault {
+                class: "main".into(),
+                site: Some(site),
+                ..MjcfDefault::default()
+            });
+        },
+        "<site> may set only one of: quat, zaxis (default 'main')",
+    );
+    refused(
+        |m| {
+            let camera = MjcfCamera {
+                axisangle: AXISANGLE,
+                zaxis: Some(Vector3::z()),
+                ..MjcfCamera::default()
+            };
+            m.defaults.push(MjcfDefault {
+                class: "main".into(),
+                camera: Some(camera),
+                ..MjcfDefault::default()
+            });
+        },
+        "<camera> may set only one of: axisangle, zaxis (default 'main')",
+    );
+}
+
+/// One orientation is taken: a body's `quat` left the identity beside an
+/// `euler`, as the reader leaves it beside a written `euler`; an inertial's
+/// `quat` beside an alternative or a `fullinertia`, which a body's second
+/// `<inertial>`, read onto its first, can leave in a read model
+/// (`repeated_sections.rs`).
+#[test]
+fn one_orientation_is_taken() {
+    let mut mjcf = parse_mjcf_str(FIXTURE).expect("the fixture parses");
+    b(&mut mjcf).euler = EULER;
+    model_from_mjcf(&mjcf, None).expect("a body's euler beside its identity quat loads");
+    for (euler, fullinertia, diaginertia) in [
+        (EULER, None, Some(Vector3::new(1.0, 1.0, 1.0))),
+        (None, Some([1.0, 1.0, 1.0, 0.0, 0.0, 0.0]), None),
+    ] {
+        let mut mjcf = parse_mjcf_str(FIXTURE).expect("the fixture parses");
+        b(&mut mjcf).inertial = Some(MjcfInertial {
+            quat: TURN,
+            euler,
+            mass: 1.0,
+            diaginertia,
+            fullinertia,
+            ..MjcfInertial::default()
+        });
+        model_from_mjcf(&mjcf, None)
+            .expect("an inertial's quat beside an alternative or a fullinertia loads");
+    }
+}
+
+/// The world body takes no attribute and no inertial, as the reader takes
+/// none (its joints: [`a_joint_in_the_world_body_is_refused`]).
+#[test]
+#[expect(
+    clippy::default_trait_access,
+    reason = "sim-mjcf does not export MjcfPluginRef"
+)]
+fn the_world_body_takes_no_attribute_or_inertial() {
+    let sets: [fn(&mut MjcfModel); 13] = [
+        |m| m.worldbody.name = "w".into(),
+        |m| m.worldbody.name = String::new(),
+        |m| m.worldbody.pos = Vector3::new(1.0, 0.0, 0.0),
+        |m| m.worldbody.quat = TURN,
+        |m| m.worldbody.axisangle = AXISANGLE,
+        |m| m.worldbody.euler = EULER,
+        |m| m.worldbody.childclass = Some("main".into()),
+        |m| m.worldbody.mocap = true,
+        |m| m.worldbody.sleep = Some("never".into()),
+        |m| m.worldbody.gravcomp = Some(1.0),
+        |m| m.worldbody.user = vec![1.0],
+        |m| m.worldbody.plugin = Some(Default::default()),
+        |m| m.worldbody.zaxis = Some(Vector3::z()),
+    ];
+    for set in sets {
+        refused(set, "World body cannot have attributes");
+    }
+    refused(
+        |m| {
+            m.worldbody.inertial = Some(MjcfInertial {
+                mass: 1.0,
+                diaginertia: Some(Vector3::new(1.0, 1.0, 1.0)),
+                ..MjcfInertial::default()
+            });
+        },
+        "World body cannot have inertia",
     );
 }
 

@@ -201,6 +201,7 @@ mod keywords;
 mod mjb;
 mod names;
 mod parser;
+mod reader_checks;
 mod stack;
 mod types;
 mod validation;
