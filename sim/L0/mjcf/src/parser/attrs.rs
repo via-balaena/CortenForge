@@ -655,7 +655,7 @@ impl Attrs {
 
 /// A `maxhullvert` as MuJoCo's reader takes it (`xml_native_reader.cc:1584-1587`):
 /// `-1` (no limit) or at least 4, kept as written; any other value an error.
-pub(super) fn parse_maxhullvert(n: i32) -> Result<i32> {
+pub fn parse_maxhullvert(n: i32) -> Result<i32> {
     if n == -1 || n >= 4 {
         Ok(n)
     } else {

@@ -120,6 +120,36 @@ fn equality_names(mjcf: &MjcfModel) -> impl Iterator<Item = &str> {
         .flatten()
 }
 
+/// The first numeric, then text, of `mjcf` with no data, in MuJoCo 3.5.0's
+/// compiler's words: it compiles a spec's numerics and texts before its
+/// tuples (`mjCNumeric::Compile`, `user_objects.cc:7718-7721`;
+/// `mjCText::Compile`, `:7795-7798`). `parser::custom` refuses either as it
+/// reads a document; a model built in code or read from `.mjb` meets it here.
+pub fn check_numerics_and_texts(mjcf: &MjcfModel) -> Result<()> {
+    let empty = |kind: ElementKind, name: &str, id: usize| {
+        let named = Some(name).filter(|n| !n.is_empty());
+        MjcfError::invalid_model(format!("{kind} '{name}' (id = {id}): size cannot be zero"))
+            .at(Location::nth(kind, named, id))
+    };
+    if let Some((id, numeric)) = mjcf
+        .numerics
+        .iter()
+        .enumerate()
+        .find(|(_, n)| n.data.is_empty())
+    {
+        return Err(empty(ElementKind::Numeric, &numeric.name, id));
+    }
+    if let Some((id, text)) = mjcf
+        .texts
+        .iter()
+        .enumerate()
+        .find(|(_, t)| t.data.is_empty())
+    {
+        return Err(empty(ElementKind::Text, &text.name, id));
+    }
+    Ok(())
+}
+
 impl ModelBuilder {
     /// The first tuple of `mjcf` MuJoCo's compiler refuses, in MuJoCo's
     /// words: one with no element, one whose names ([`tuple_names`]) are not

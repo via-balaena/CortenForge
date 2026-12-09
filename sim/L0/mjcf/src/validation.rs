@@ -89,8 +89,11 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
 /// composite makes among its bodies.
 ///
 /// This checks:
-/// - Each `nuser_` size at least -1, after the tree's depth and before the
-///   rest (a parsed `<size>`'s are refused while parsing)
+/// - The values the model holds that MuJoCo 3.5.0's reader refuses written
+///   (`reader_checks`; a document's are refused as it is read), after the
+///   tree's depth
+/// - Each `nuser_` size at least -1, before the rest (a parsed `<size>`'s are
+///   refused while parsing)
 /// - No name repeated within a kind (`names::check_names`; a mesh's and a
 ///   height field's written names first, `mesh::check_written_names`, then
 ///   the names the meshes and height fields take from their files,
@@ -130,6 +133,7 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
 pub fn validate(model: &MjcfModel) -> Result<ValidationResult> {
     crate::stack::on_large_stack(|| {
         check_tree_depth(&model.worldbody)?;
+        crate::reader_checks::check(model)?;
         let front = crate::builder::front_end(model, None)?;
         check_geom_meshes(&front.mjcf)?;
         Ok(front.checked)
@@ -260,6 +264,11 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
     let mut empty_target = false;
     for (i, actuator) in model.actuators.iter().enumerate() {
         let at = || Location::nth(ElementKind::Actuator, Some(&actuator.name), i);
+        // The checks MuJoCo 3.5.0's reader makes on each actuator element's
+        // targets as it reads it, before any name is looked up: a document's
+        // refused as it is read (`parser::actuator`), a model built in code's
+        // here (ledger L505).
+        crate::parser::check_targets(actuator).map_err(|e| e.at(at()))?;
         if !actuator.name.is_empty() {
             all_actuator_names.push(actuator.name.clone());
         }
@@ -307,28 +316,6 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             && !site_names_set.contains(site_name.as_str())
         {
             return Err(MjcfError::undefined(ElementKind::Site, site_name).at(at()));
-        }
-
-        // Mutual exclusivity of the transmission targets, in MuJoCo 3.5.0's
-        // reader's words (`xml_native_reader.cc:2342-2344`): a document's
-        // refused as it is read (`parser::actuator`), a model built in code's
-        // here.
-        let target_count = [
-            actuator.joint.is_some(),
-            actuator.jointinparent.is_some(),
-            actuator.tendon.is_some(),
-            actuator.cranksite.is_some(),
-            actuator.site.is_some(),
-            actuator.body.is_some(),
-        ]
-        .iter()
-        .filter(|&&v| v)
-        .count();
-        if target_count > 1 {
-            return Err(MjcfError::invalid_model(
-                "actuator can have at most one of transmission target",
-            )
-            .at(at()));
         }
     }
 
@@ -685,6 +672,7 @@ pub fn check_user_sizes(model: &MjcfModel) -> Result<()> {
         ("jnt", model.nuser_jnt),
         ("geom", model.nuser_geom),
         ("site", model.nuser_site),
+        ("cam", model.nuser_cam),
         ("tendon", model.nuser_tendon),
         ("actuator", model.nuser_actuator),
         ("sensor", model.nuser_sensor),

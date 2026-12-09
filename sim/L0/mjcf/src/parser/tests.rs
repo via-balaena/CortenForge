@@ -11,6 +11,28 @@ use crate::types::{
 };
 use approx::assert_relative_eq;
 
+/// `check_attributes`: the first held attribute the element at a schema path
+/// does not take, with this crate's extensions (a muscle's `actearly`); one
+/// not held counts for nothing; a path no element is at is an internal error.
+#[test]
+fn check_attributes_refuses_the_first_held_attribute_its_element_does_not_take() {
+    use super::check_attributes;
+    assert!(check_attributes("mujoco/default/light", &[("texture", false), ("dir", true)]).is_ok());
+    let words = |path, written| check_attributes(path, written).unwrap_err().to_string();
+    assert_eq!(
+        words(
+            "mujoco/default/light",
+            &[("dir", true), ("texture", true), ("name", true)]
+        ),
+        "unrecognized attribute 'texture' on <light>"
+    );
+    assert!(check_attributes("mujoco/actuator/muscle", &[("actearly", true)]).is_ok());
+    assert_eq!(
+        words("mujoco/sensor/nothing", &[]),
+        "XML syntax error: no element at schema path mujoco/sensor/nothing (an internal error)"
+    );
+}
+
 /// A model written without a name takes MuJoCo 3.5.0's default,
 /// "MuJoCo Model" (`user_model.cc:158`; measured: `<mujoco/>` loads with that
 /// name), and `model=""` the empty name (measured), in the parsed model and

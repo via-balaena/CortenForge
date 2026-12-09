@@ -1519,7 +1519,7 @@ fn what_mujoco_loads_loads() {
 /// six; `validation.rs`), and a frame sensor's `reftype` with no `refname`
 /// refused as its compiler refuses it where MuJoCo knows the type
 /// (`user_objects.cc:7126-7130`; a document's is refused as it is read) and
-/// loaded where it does not.
+/// as its reader refuses it where MuJoCo does not (ledger L505).
 #[test]
 fn a_model_built_in_code_has_its_targets_and_its_reference_checked() {
     let parsed = parse_mjcf_str(
@@ -1551,8 +1551,13 @@ fn a_model_built_in_code_has_its_targets_and_its_reference_checked() {
         "{error}"
     );
     // A type MuJoCo does not know, with no name: its spec loads it (measured
-    // by RL-12c2's fix-diff pass through `MjSpec`), and so does this crate.
+    // by RL-12c2's fix-diff pass through `MjSpec`); this crate refuses it as
+    // its reader refuses a document's (ledger L505, registry D-CODE-BUILT).
     let mut model = parsed;
     model.sensors[0].reftype = Some("nonsense".to_owned());
-    assert!(model_from_mjcf(&model, None).is_ok());
+    let error = model_from_mjcf(&model, None).unwrap_err().to_string();
+    assert!(
+        error.starts_with("required attribute missing: 'refname' on <sensor>"),
+        "{error}"
+    );
 }

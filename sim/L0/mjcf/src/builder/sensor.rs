@@ -599,9 +599,10 @@ impl ModelBuilder {
     ///
     /// Resolution rules: both absent → (None, 0), no transform; a `reftype`
     /// with no `refname` — a document's refused earlier, as MuJoCo 3.5.0's
-    /// reader refuses it ([`sensor_read_fault`]), a model built in code's of
-    /// a type MuJoCo knows refused here, as its compiler refuses it — or of a
-    /// type it does not know → (None, 0); a `refname` with no
+    /// reader refuses it ([`sensor_read_fault`]), a model built in code's
+    /// refused here: of a type MuJoCo knows as its compiler refuses it, of
+    /// one it does not, which its spec cannot hold, as its reader does
+    /// (ledger L505); a `refname` with no
     /// `reftype` refused, as MuJoCo's reader refuses it; both present →
     /// dispatch on the `reftype`, look up the `refname`. An unknown `reftype`
     /// MuJoCo loads and drops the reference with (`mju_str2Type`'s unknown
@@ -621,6 +622,9 @@ impl ModelBuilder {
                 return Err(MjcfError::invalid_model(
                     "missing name of reference frame object in sensor",
                 ));
+            }
+            if reftype_str.is_some() {
+                return Err(MjcfError::missing_attribute("sensor", "refname"));
             }
             return Ok((MjObjectType::None, 0));
         };
@@ -727,8 +731,8 @@ impl ModelBuilder {
 /// `reftype` (`:4213-4214`). In the words and at the place
 /// [`ModelBuilder::process_sensors`] gives each as it resolves the names, but
 /// the `reftype` without a `refname`, which it refuses in MuJoCo's compiler's
-/// words ("missing name of reference frame object in sensor") and only for a
-/// type MuJoCo knows. A read document's is named right after the front end
+/// words ("missing name of reference frame object in sensor") for a type
+/// MuJoCo knows. A read document's is named right after the front end
 /// (`model_from_mjcf_unwrapped`); a model built in code's as its sensors are
 /// built.
 pub fn sensor_read_fault(sensor: &MjcfSensor) -> Option<MjcfError> {

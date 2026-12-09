@@ -293,10 +293,13 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Re
 /// An [`MjcfModel`] built in code or read from `.mjb` has not passed the
 /// attribute reader, which refuses every non-finite number it reads: its
 /// numbers are checked only where validation and the builder check them
-/// (the census registry's D-NONFINITE lists where).
+/// (the census registry's D-NONFINITE lists where). The reader's other checks
+/// of a value the model holds are made in the reader's words
+/// (`reader_checks`), first but for those its module doc lists as made
+/// later; the census registry's D-CODE-BUILT lists what MuJoCo 3.5.0's spec
+/// compiles and this refuses.
 ///
-/// The model is taken as built in code, which MuJoCo 3.5.0's spec compiles
-/// with no reader: of two faults, a sensor's fault MuJoCo's reader meets (a
+/// Of two faults, a sensor's fault MuJoCo's reader meets (a
 /// sensor naming no object, a `refname` without a `reftype`, a distance
 /// sensor's side naming other than one of a geom and a body) is named as
 /// the sensors are built, after a height field's or the tree's. A document
@@ -345,6 +348,9 @@ fn model_from_mjcf_unwrapped(
 ) -> Result<Model> {
     // Before anything walks or clones the tree, whoever built it.
     crate::validation::check_tree_depth(&mjcf.worldbody)?;
+    // The reader's checks of the values the model holds, on a model built in
+    // code or read from `.mjb` as on one read (ledger L505).
+    crate::reader_checks::check(mjcf)?;
 
     let FrontEnd {
         mjcf,
@@ -631,6 +637,7 @@ fn model_from_mjcf_unwrapped(
     builder.check_tendons()?;
     builder.check_actuators()?;
     builder.check_sensors()?;
+    tuple::check_numerics_and_texts(&mjcf)?;
     builder.check_tuples(&mjcf)?;
     crate::validation::check_late_asset_references(&mjcf)?;
     builder.check_moving_body_mass()?;
@@ -860,6 +867,15 @@ pub struct FrontEnd {
 pub fn front_end(mjcf: &MjcfModel, base_path: Option<&Path>) -> Result<FrontEnd> {
     // A model built in code: a parsed `<size>`'s are refused while parsing.
     crate::validation::check_user_sizes(mjcf)?;
+    // MuJoCo 3.5.0's compiler's first check (`TryCompile`,
+    // `user_model.cc:4834-4837`), before its names: a joint in the world body.
+    // `parser::body` refuses one as it reads a document; a model built in code
+    // or read from `.mjb` meets it here. Nothing the front end makes adds one:
+    // a frame holds no joint (`items`), and a composite's and a flexcomp's
+    // joints are their own bodies'.
+    if !mjcf.worldbody.joints.is_empty() {
+        return Err(MjcfError::invalid_model("joint found in world body"));
+    }
     mesh::check_written_names(mjcf)?;
     let mut mjcf = mjcf.clone();
     // The meshes' and height fields' names from their files, where this crate
