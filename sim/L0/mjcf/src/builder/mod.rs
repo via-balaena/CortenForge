@@ -293,10 +293,10 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Re
 /// An [`MjcfModel`] built in code or read from `.mjb` has not passed the
 /// attribute reader, which refuses every non-finite number it reads: its
 /// numbers are checked only where validation and the builder check them
-/// (the census registry's D-NONFINITE lists where). Every other check the
-/// reader makes on a value the model holds is made first, in the reader's
-/// words (`reader_checks`), so such a model is refused as a document writing
-/// it is; the census registry's D-CODE-BUILT lists what MuJoCo 3.5.0's spec
+/// (the census registry's D-NONFINITE lists where). The reader's other checks
+/// of a value the model holds are made in the reader's words
+/// (`reader_checks`), first but for those its module doc lists as made
+/// later; the census registry's D-CODE-BUILT lists what MuJoCo 3.5.0's spec
 /// compiles and this refuses.
 ///
 /// Of two faults, a sensor's fault MuJoCo's reader meets (a

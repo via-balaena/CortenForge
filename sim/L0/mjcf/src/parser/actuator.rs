@@ -280,11 +280,12 @@ fn kind_values(a: &Attrs, actuator: &mut MjcfActuator) -> Result<()> {
 
     // A <general>'s own: its types (their keywords checked on a <general>
     // alone: the schema refuses another kind's), parameters and actearly
-    // (`xml_native_reader.cc:2373-2391`).
+    // (`xml_native_reader.cc:2373-2391`), its types in MuJoCo's order
+    // (`dyntype` `:2375`, `gaintype` `:2378`, `biastype` `:2381`).
     if actuator.actuator_type == MjcfActuatorType::General {
+        actuator.dyntype = a.keyword_text("dyntype", keywords::dyn_type)?;
         actuator.gaintype = a.keyword_text("gaintype", keywords::gain_type)?;
         actuator.biastype = a.keyword_text("biastype", keywords::bias_type)?;
-        actuator.dyntype = a.keyword_text("dyntype", keywords::dyn_type)?;
     } else {
         actuator.gaintype = a.string("gaintype");
         actuator.biastype = a.string("biastype");

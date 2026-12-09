@@ -14,8 +14,8 @@ use sim_core::FlexBendingType;
 use sim_mjcf::{
     FlexcompType, MjcfActuator, MjcfActuatorType, MjcfBody, MjcfCamera, MjcfDefault, MjcfFlexcomp,
     MjcfFrame, MjcfGeom, MjcfGeomDefaults, MjcfInertial, MjcfJoint, MjcfJointType, MjcfLight,
-    MjcfMaterial, MjcfModel, MjcfNumeric, MjcfSiteDefaults, MjcfText, MjcfTuple, MjcfTupleElement,
-    SpatialPathElement, TfAuto, model_from_mjcf, parse_mjcf_str,
+    MjcfMaterial, MjcfModel, MjcfNumeric, MjcfSite, MjcfSiteDefaults, MjcfText, MjcfTuple,
+    MjcfTupleElement, SpatialPathElement, TfAuto, model_from_mjcf, parse_mjcf_str,
 };
 
 /// A body `b` with a hinge `j`, a geom `g` and a site `s`, beside a body `b2`
@@ -743,7 +743,24 @@ fn an_actuators_attribute_its_kind_does_not_take_is_refused() {
         },
         "expected exactly 1 values, found 2 in attribute 'timeconst' on <position> (actuator #0)",
     );
-    // The reader's words for the same counts written (review round 1, RA-5).
+    more_refused(
+        |m| {
+            m.actuators[0].actuator_type = MjcfActuatorType::Cylinder;
+            m.actuators[0].muscle_timeconst = Some((0.01, 0.04));
+        },
+        "expected exactly 1 values, found 2 in attribute 'timeconst' on <cylinder> (actuator #0)",
+    );
+    // On a kind whose schema takes no `timeconst`, either form is an attribute
+    // it does not take (the fix-diff review).
+    more_refused(
+        |m| m.actuators[0].muscle_timeconst = Some((0.01, 0.04)),
+        "unrecognized attribute 'timeconst' on <motor> (actuator #0)",
+    );
+    more_refused(
+        |m| m.defaults[0].actuators[0].muscle_timeconst = Some((0.01, 0.04)),
+        "unrecognized attribute 'timeconst' on <motor> (default 'main')",
+    );
+    // The reader's words for the same written (review round 1, RA-5).
     for (written, words) in [
         (
             r#"<muscle joint="j1" timeconst="0.1"/>"#,
@@ -752,6 +769,14 @@ fn an_actuators_attribute_its_kind_does_not_take_is_refused() {
         (
             r#"<position joint="j1" timeconst="0.01 0.04"/>"#,
             "expected exactly 1 values, found 2 in attribute 'timeconst' on <position>",
+        ),
+        (
+            r#"<cylinder joint="j1" timeconst="0.01 0.04"/>"#,
+            "expected exactly 1 values, found 2 in attribute 'timeconst' on <cylinder>",
+        ),
+        (
+            r#"<motor joint="j1" timeconst="0.01 0.04"/>"#,
+            "unrecognized attribute 'timeconst' on <motor>",
         ),
     ] {
         let read = parse_mjcf_str(&MORE.replace(r#"<motor joint="j1"/>"#, written))
@@ -778,9 +803,9 @@ fn an_actuators_attribute_its_kind_does_not_take_is_refused() {
 /// A joint's attribute its element does not take, set in code, refused as
 /// MuJoCo 3.5.0's schema refuses it written (review round 1, RA-1): a
 /// `<freejoint>` takes only `name`, `group` and `align`, its type free, and a
-/// `<joint>` no `align`. Its spec compiles each (measured: a free joint's
-/// damping kept, its `align` moving the body; registry D-CODE-BUILT). Beside
-/// them, what each takes loads.
+/// `<joint>` no `align`. MuJoCo's spec compiles a free joint's damping, kept,
+/// and its `align`, which moves the body (registry D-CODE-BUILT). Beside
+/// them, what each takes loads, a `<freejoint>` holding no type among them.
 #[test]
 fn a_joints_attribute_its_element_does_not_take_is_refused() {
     /// The fixture's hinge `j` made a `<freejoint>`'s.
@@ -831,36 +856,46 @@ fn a_joints_attribute_its_element_does_not_take_is_refused() {
         joint.align = Some(TfAuto::True);
         joint.group = Some(1);
     });
+    taken(FIXTURE, |m| free(m).joint_type = None);
     taken(FIXTURE, |m| b(m).joints[0].damping = Some(1.0));
 }
 
-/// A keyword the reader reads as text and does not know, set in code on an
-/// element or a class's (review round 1, RV-1, RK-a), refused in the reader's
-/// words for it written: an actuator's `interp` and a `<general>`'s types, a
-/// sensor's `interp`, a site's `type`, a body's `sleep`, a flex's and a
-/// flexcomp's `selfcollide` (on its `<contact>`). A class no element uses
-/// is refused too. Beside them, a keyword the reader knows loads.
-#[test]
-fn a_keyword_the_reader_does_not_know_is_refused() {
-    /// A `<general>` of the main class, which no element uses.
-    fn unused_general(m: &mut MjcfModel) -> &mut MjcfActuator {
-        m.defaults[0].actuators.push(MjcfActuator {
+/// A `<general>` of a class `u` that no element takes: a class keeps one
+/// actuator default, which an element of any kind taking the class reads
+/// (`MjcfDefault::actuators`), so the main class's would be [`MORE`]'s
+/// `<motor>`'s.
+fn unused_general(m: &mut MjcfModel) -> &mut MjcfActuator {
+    m.defaults.push(MjcfDefault {
+        class: "u".into(),
+        parent_class: Some(String::new()),
+        actuators: vec![MjcfActuator {
             actuator_type: MjcfActuatorType::General,
             ..MjcfActuator::default()
-        });
-        m.defaults[0].actuators.last_mut().unwrap()
-    }
+        }],
+        ..MjcfDefault::default()
+    });
+    &mut m.defaults.last_mut().unwrap().actuators[0]
+}
+
+/// A keyword the reader reads as text and does not know, set in code on an
+/// element or a class's (review round 1, RV-S1, RK-a), refused in the
+/// reader's words for it written: an actuator's `interp` and a `<general>`'s
+/// types, a sensor's `interp`, a site's `type`, a body's `sleep`, a flex's and
+/// a flexcomp's `selfcollide` (on its `<contact>`); a class's where no element
+/// takes it too. Beside them, a keyword the reader knows loads.
+#[test]
+fn a_keyword_the_reader_does_not_know_is_refused() {
     let bogus = |element: &str, attribute: &str, at: &str| {
         format!("invalid keyword \"bogus\" in attribute '{attribute}' on <{element}> {at}")
     };
     let class = "(default 'main')";
     assert_eq!(
         more_refusal(|m| unused_general(m).interp = Some("bogus".into())),
-        bogus("general", "interp", class)
+        bogus("general", "interp", "(default 'u')")
     );
     assert_eq!(
         more_refusal(|m| unused_general(m).gaintype = Some("bogus".into())),
-        bogus("general", "gaintype", class)
+        bogus("general", "gaintype", "(default 'u')")
     );
     assert_eq!(
         more_refusal(|m| {
@@ -895,8 +930,157 @@ fn a_keyword_the_reader_does_not_know_is_refused() {
         more_refusal(|m| g(m).flex.selfcollide = Some("bogus".into())),
         bogus("contact", "selfcollide", "(flex 'g' in body 'h')")
     );
+    // Of a `<general>`'s types MuJoCo's reader reads `dyntype` first
+    // (`xml_native_reader.cc:2375-2381`; the fix-diff review), and so does
+    // this crate's, written.
+    assert_eq!(
+        more_refusal(|m| {
+            let a = &mut m.actuators[0];
+            a.actuator_type = MjcfActuatorType::General;
+            a.gaintype = Some("bogus".into());
+            a.dyntype = Some("bogus".into());
+        }),
+        bogus("general", "dyntype", "(actuator #0)")
+    );
+    let read = parse_mjcf_str(&MORE.replace(
+        r#"<motor joint="j1"/>"#,
+        r#"<general joint="j1" gaintype="bogus" dyntype="bogus"/>"#,
+    ))
+    .expect_err("the reader refuses it")
+    .to_string();
+    assert!(
+        read.starts_with(bogus("general", "dyntype", "").trim_end()),
+        "{read}"
+    );
+    // A nested class without a name, which only code makes (the builder
+    // refuses it later), is located by its place among the classes.
+    assert_eq!(
+        more_refusal(|m| {
+            m.defaults.push(MjcfDefault {
+                parent_class: Some(String::new()),
+                site: Some(MjcfSiteDefaults {
+                    site_type: Some("bogus".into()),
+                    ..MjcfSiteDefaults::default()
+                }),
+                ..MjcfDefault::default()
+            });
+        }),
+        bogus("site", "type", "(default #1)")
+    );
     taken(MORE, |m| m.actuators[0].interp = Some("linear".into()));
     taken(MORE, |m| m.sensors[0].interp = Some("linear".into()));
+}
+
+/// A keyword the builder refuses in the reader's words further on as well —
+/// a `<general>`'s types (a class's `gaintype`, an element's each), a body's
+/// `sleep`, a site's `type` — is refused before a repeated mesh name, which
+/// the builder checks before it, as this crate refuses the same written: its
+/// reader refuses a keyword as it reads the element (`Attrs::keyword_text`),
+/// and a repeated mesh name is the builder's (`mesh::check_written_names`).
+/// MuJoCo 3.5.0's reader checks a name as it sets it (`mjs_setName`,
+/// `user_api.cc:1734-1747`): measured on four of these written, it names the
+/// class's `gaintype` first, and the mesh's name beside the element's
+/// `gaintype`, the `sleep` and the site's `type` (ledger L353).
+#[test]
+fn a_keyword_is_refused_before_a_repeated_mesh_name() {
+    const MESH: &str = r#"<mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset>"#;
+    fn site(m: &mut MjcfModel) {
+        m.worldbody.children[0].sites.push(MjcfSite {
+            name: "s".into(),
+            site_type: Some("bogus".into()),
+            ..MjcfSite::default()
+        });
+    }
+    /// [`MORE`]'s `<motor>` made a `<general>`.
+    fn general(m: &mut MjcfModel) -> &mut MjcfActuator {
+        m.actuators[0].actuator_type = MjcfActuatorType::General;
+        &mut m.actuators[0]
+    }
+    type Set = fn(&mut MjcfModel);
+    let cases: [(Set, &str, &str, &str, (&str, &str)); 6] = [
+        (
+            |m| unused_general(m).gaintype = Some("bogus".into()),
+            "general",
+            "gaintype",
+            "(default 'u')",
+            (
+                r#"<camera fovy="45"/></default>"#,
+                r#"<camera fovy="45"/><default class="u"><general gaintype="bogus"/></default></default>"#,
+            ),
+        ),
+        (
+            |m| general(m).gaintype = Some("bogus".into()),
+            "general",
+            "gaintype",
+            "(actuator #0)",
+            (
+                r#"<motor joint="j1"/>"#,
+                r#"<general joint="j1" gaintype="bogus"/>"#,
+            ),
+        ),
+        (
+            |m| general(m).biastype = Some("bogus".into()),
+            "general",
+            "biastype",
+            "(actuator #0)",
+            (
+                r#"<motor joint="j1"/>"#,
+                r#"<general joint="j1" biastype="bogus"/>"#,
+            ),
+        ),
+        (
+            |m| general(m).dyntype = Some("bogus".into()),
+            "general",
+            "dyntype",
+            "(actuator #0)",
+            (
+                r#"<motor joint="j1"/>"#,
+                r#"<general joint="j1" dyntype="bogus"/>"#,
+            ),
+        ),
+        (
+            |m| m.worldbody.children[0].sleep = Some("bogus".into()),
+            "body",
+            "sleep",
+            "(body 'b')",
+            (
+                r#"<body name="b" pos="0 0 1">"#,
+                r#"<body name="b" pos="0 0 1" sleep="bogus">"#,
+            ),
+        ),
+        (
+            site,
+            "site",
+            "type",
+            "(site 's' in body 'b')",
+            (
+                r#"<camera name="c"/>"#,
+                r#"<camera name="c"/><site name="s" type="bogus"/>"#,
+            ),
+        ),
+    ];
+    let twice = MORE.replace("</asset>", MESH);
+    assert_eq!(
+        sim_mjcf::load_model(&twice)
+            .expect_err("a repeated mesh name")
+            .to_string(),
+        "repeated name 'm' in mesh"
+    );
+    for (set, element, attribute, at, (from, to)) in cases {
+        let words = format!("invalid keyword \"bogus\" in attribute '{attribute}' on <{element}>");
+        assert_eq!(
+            more_refusal(|m| {
+                let mesh = m.meshes[0].clone();
+                m.meshes.push(mesh);
+                set(m);
+            }),
+            format!("{words} {at}")
+        );
+        assert_eq!(twice.matches(from).count(), 1, "{from}");
+        let read =
+            sim_mjcf::load_model(&twice.replace(from, to)).expect_err("the reader refuses it");
+        assert!(read.to_string().starts_with(&words), "{read}");
+    }
 }
 
 /// A material's texture in role 0, `user`, which no document can give it

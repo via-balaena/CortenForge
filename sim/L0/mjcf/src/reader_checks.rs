@@ -58,7 +58,10 @@ use crate::types::{
 pub fn check(mjcf: &MjcfModel) -> Result<()> {
     attributes(mjcf)?;
     settings(mjcf)?;
-    mjcf.defaults.iter().try_for_each(class)?;
+    mjcf.defaults
+        .iter()
+        .enumerate()
+        .try_for_each(|(i, default)| class(default, i))?;
     mjcf.extensions.iter().try_for_each(extension)?;
     for numeric in &mjcf.numerics {
         // `parser::custom`: a numeric's size, at most 500 values, in the
@@ -89,8 +92,8 @@ pub fn check(mjcf: &MjcfModel) -> Result<()> {
 /// the tendons, the actuators and the sensors, the last three located as the
 /// builder locates them (`builder::resolve`).
 fn attributes(mjcf: &MjcfModel) -> Result<()> {
-    for default in &mjcf.defaults {
-        class_attributes(default).map_err(|e| e.at(class_location(default)))?;
+    for (i, default) in mjcf.defaults.iter().enumerate() {
+        class_attributes(default).map_err(|e| e.at(class_location(default, i)))?;
     }
     body_attributes(&mjcf.worldbody)?;
     for flex in &mjcf.flex {
@@ -203,8 +206,8 @@ fn class_attributes(default: &MjcfDefault) -> Result<()> {
         .try_for_each(|actuator| actuator_attributes(actuator, "default"))
 }
 
-/// The flexcomps a body or a frame (of the body `holder`) holds, and those
-/// below it, in [`contents`]' order.
+/// The flexcomps and the bodies' joints a body or a frame (of the body
+/// `holder`) holds, and those below it, in [`contents`]' order.
 fn tree_attributes(c: Contents<'_>, holder: &str) -> Result<()> {
     for frame in c.frames {
         tree_attributes(Contents::of_frame(frame), holder)?;
@@ -264,7 +267,8 @@ fn joint_attributes(joint: &MjcfJoint) -> Result<()> {
     let (element, type_written) = if *freejoint {
         (
             "mujoco/body/freejoint",
-            *joint_type != Some(MjcfJointType::Free),
+            // Free, written or not: the reader sets it (`parse_freejoint_attrs`).
+            matches!(joint_type, Some(t) if *t != MjcfJointType::Free),
         )
     } else {
         ("mujoco/body/joint", joint_type.is_some())
@@ -457,8 +461,10 @@ fn tendon_attributes(tendon: &MjcfTendon) -> Result<()> {
 /// this crate's extensions (a `<muscle>`'s `actearly`, D-MUSCLE-ACTEARLY; a
 /// position's or muscle's `actlimited` and `actrange`,
 /// D-ACTUATOR-ACTLIMITED). A `timeconst` is held as one value but on a
-/// muscle, whose reader reads two, and one held in the other kind's form is
-/// refused as the reader refuses that count written.
+/// muscle, whose reader reads two: one held in the other kind's form on a kind
+/// that takes a `timeconst` (a `<position>`, `<cylinder>` or `<muscle>`) is
+/// refused as the reader refuses that count written, and on another kind as
+/// the attribute it does not take.
 fn actuator_attributes(actuator: &MjcfActuator, parent: &str) -> Result<()> {
     let MjcfActuator {
         name,
@@ -514,8 +520,11 @@ fn actuator_attributes(actuator: &MjcfActuator, parent: &str) -> Result<()> {
         user,
     } = actuator;
     let element = actuator_type.as_str();
+    let path = format!("mujoco/{parent}/{element}");
     let muscle = *actuator_type == MjcfActuatorType::Muscle;
-    if (muscle && timeconst.is_some()) || (!muscle && muscle_timeconst.is_some()) {
+    if takes_attribute_at(&path, "timeconst") == Some(true)
+        && ((muscle && timeconst.is_some()) || (!muscle && muscle_timeconst.is_some()))
+    {
         let (expected, found) = if muscle { (2, 1) } else { (1, 2) };
         return Err(MjcfError::wrong_count_in(
             element,
@@ -525,7 +534,7 @@ fn actuator_attributes(actuator: &MjcfActuator, parent: &str) -> Result<()> {
         ));
     }
     check_attributes(
-        &format!("mujoco/{parent}/{element}"),
+        &path,
         &[
             ("name", !name.is_empty()),
             ("class", class.is_some()),
@@ -683,8 +692,8 @@ fn settings(mjcf: &MjcfModel) -> Result<()> {
 /// material's texture role, an actuator element written twice (MuJoCo's
 /// schema takes each once in a class), then each actuator's keywords
 /// ([`actuator_keywords`]).
-fn class(class: &MjcfDefault) -> Result<()> {
-    let at = || class_location(class);
+fn class(class: &MjcfDefault, i: usize) -> Result<()> {
+    let at = || class_location(class, i);
     if let Some(geom) = &class.geom {
         let alternatives = [
             geom.axisangle.is_some(),
@@ -735,15 +744,16 @@ fn class(class: &MjcfDefault) -> Result<()> {
     Ok(())
 }
 
-/// Where a class's fault is: at its name, the unnamed top class at MuJoCo's
-/// name for it, "main", as the builder names it (`defaults`).
-fn class_location(class: &MjcfDefault) -> Location {
-    let name = if class.class.is_empty() {
-        MAIN
-    } else {
-        class.class.as_str()
-    };
-    Location::named(ElementKind::DefaultClass, name)
+/// Where a class's fault is: at its name; the unnamed top class at MuJoCo's
+/// name for it, "main", as the builder names it (`defaults`); a nested class
+/// without a name, which only code makes and the builder refuses later
+/// (`DefaultResolver::new`), at its place `i` among the classes.
+fn class_location(class: &MjcfDefault, i: usize) -> Location {
+    match (class.class.is_empty(), &class.parent_class) {
+        (false, _) => Location::named(ElementKind::DefaultClass, &class.class),
+        (true, None) => Location::named(ElementKind::DefaultClass, MAIN),
+        (true, Some(_)) => Location::nth(ElementKind::DefaultClass, None, i),
+    }
 }
 
 /// An extension's plugin instances: a config key written twice
@@ -1134,10 +1144,11 @@ fn actuators_and_sensors(mjcf: &MjcfModel) -> Result<()> {
     Ok(())
 }
 
-/// An actuator's keywords the reader reads as text, in its order
-/// (`xml_native_reader.cc:2290-2307`, `:2373-2391`): its `interp`, then a
-/// `<general>`'s `gaintype`, `biastype` and `dyntype` (another kind holding
-/// one is refused as an attribute it does not take, [`actuator_attributes`]).
+/// An actuator's keywords the reader reads as text, in MuJoCo's reader's
+/// order: its `interp` (`xml_native_reader.cc:2290-2307`), then a
+/// `<general>`'s `dyntype`, `gaintype` and `biastype` (`:2375`, `:2378`,
+/// `:2381`; another kind holding one is refused as an attribute it does not
+/// take, [`actuator_attributes`]).
 fn actuator_keywords(actuator: &MjcfActuator) -> Result<()> {
     let element = actuator.actuator_type.as_str();
     keyword(
@@ -1149,6 +1160,12 @@ fn actuator_keywords(actuator: &MjcfActuator) -> Result<()> {
     if actuator.actuator_type == MjcfActuatorType::General {
         keyword(
             element,
+            "dyntype",
+            actuator.dyntype.as_deref(),
+            keywords::dyn_type,
+        )?;
+        keyword(
+            element,
             "gaintype",
             actuator.gaintype.as_deref(),
             keywords::gain_type,
@@ -1158,12 +1175,6 @@ fn actuator_keywords(actuator: &MjcfActuator) -> Result<()> {
             "biastype",
             actuator.biastype.as_deref(),
             keywords::bias_type,
-        )?;
-        keyword(
-            element,
-            "dyntype",
-            actuator.dyntype.as_deref(),
-            keywords::dyn_type,
         )?;
     }
     Ok(())
