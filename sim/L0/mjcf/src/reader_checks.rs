@@ -20,8 +20,11 @@
 //! MuJoCo's reader checks a document's attributes before it reads a value,
 //! the attributes of each struct several elements share, against the element
 //! at hand (a joint's element, `<joint>` or `<freejoint>`; an actuator's, a
-//! sensor's and a tendon's kind; a class's element; a flexcomp's flex). The
-//! reader's checks this pass does not make
+//! sensor's and a tendon's kind; a class's element; a flexcomp's flex). Then,
+//! before any other value, each number the model holds, as the reader refuses
+//! one written ([`numbers`], which names the numbers MuJoCo's compiler checks
+//! itself and where they are refused). The reader's checks this pass does not
+//! make
 //! are made where the builder meets the value: a `<size>`'s `nuser_` sizes
 //! (`validation::check_user_sizes`), an actuator's targets
 //! ([`crate::parser::check_targets`], from `validation`), a sensor's
@@ -36,6 +39,8 @@
 //! taken ([`inertial_orientation`]). A numeric of more than 500 values is
 //! refused in the words of one whose `size` is written (the reader refuses
 //! more than 501 written with none as too many values).
+
+mod numbers;
 
 use std::collections::HashSet;
 
@@ -54,9 +59,11 @@ use crate::types::{
 };
 
 /// The first fault of `mjcf` this crate's reader refuses as it reads a
-/// document, in its words.
+/// document, in its words; the numbers MuJoCo's compiler checks itself are
+/// left to where it checks them ([`numbers`]).
 pub fn check(mjcf: &MjcfModel) -> Result<()> {
     attributes(mjcf)?;
+    numbers::check(mjcf)?;
     settings(mjcf)?;
     mjcf.defaults
         .iter()
@@ -748,7 +755,7 @@ fn class(class: &MjcfDefault, i: usize) -> Result<()> {
 /// name for it, "main", as the builder names it (`defaults`); a nested class
 /// without a name, which only code makes and the builder refuses later
 /// (`DefaultResolver::new`), at its place `i` among the classes.
-fn class_location(class: &MjcfDefault, i: usize) -> Location {
+pub fn class_location(class: &MjcfDefault, i: usize) -> Location {
     match (class.class.is_empty(), &class.parent_class) {
         (false, _) => Location::named(ElementKind::DefaultClass, &class.class),
         (true, None) => Location::named(ElementKind::DefaultClass, MAIN),

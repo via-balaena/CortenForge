@@ -25,6 +25,64 @@ fn builtin(mesh: &str, geom: &str) -> String {
     )
 }
 
+/// A built-in mesh's vertices are MuJoCo's own `float`s, some of them, here,
+/// other than zero and below the smallest normal float: MuJoCo 3.5.0 loads
+/// each document (measured), and this crate takes the vertices as its reader
+/// makes them, read or built (`reader_checks::numbers`; the model holds no
+/// record of which vertices are written, ledger L532).
+#[test]
+fn a_built_in_meshs_vertex_below_the_smallest_normal_float_is_taken() {
+    for mesh in [
+        r#"builtin="supersphere" params="8 266 0" inertia="shell""#,
+        r#"builtin="supertorus" params="8 0.5 266 1" inertia="shell""#,
+        r#"builtin="cone" params="8 1e-39" inertia="shell""#,
+    ] {
+        let xml = builtin(mesh, "");
+        let read = parse_mjcf_str(&xml)
+            .map_err(|e| format!("{mesh}: {e}"))
+            .unwrap();
+        let vertex = read.meshes[0].vertex.as_deref().unwrap_or_default();
+        assert!(
+            vertex
+                .iter()
+                .any(|&v| v != 0.0 && v.abs() < f64::from(f32::MIN_POSITIVE)),
+            "{mesh}: no vertex below the smallest normal float"
+        );
+        load_model(&xml)
+            .map_err(|e| format!("{mesh}: {e}"))
+            .unwrap();
+        sim_mjcf::model_from_mjcf(&read, None)
+            .map_err(|e| format!("{mesh}: {e}"))
+            .unwrap();
+    }
+}
+
+/// A built-in mesh's vertex that is not finite is refused where this crate
+/// checks a mesh's counts, after the names and the classes, as MuJoCo 3.5.0
+/// refuses the vertex it makes after its reader's checks (each measured: a
+/// repeated body name, an unknown class, then "vertex coordinate 8 is not
+/// finite").
+#[test]
+fn a_built_in_meshs_vertex_that_is_not_finite_is_refused_after_the_names() {
+    let xml = builtin(r#"builtin="cone" params="8 1e39""#, "");
+    assert_eq!(
+        load_model(&xml).unwrap_err().to_string(),
+        "vertex coordinate 8 is not finite (mesh 'm')"
+    );
+    let repeated = xml.replace("</worldbody>", r#"<body name="b"/></worldbody>"#);
+    assert_eq!(
+        load_model(&repeated).unwrap_err().to_string(),
+        "repeated name 'b' in body"
+    );
+    let unknown = builtin(r#"builtin="cone" params="8 1e39""#, r#"class="nope""#);
+    assert!(
+        load_model(&unknown)
+            .unwrap_err()
+            .to_string()
+            .starts_with("unknown default class name 'nope'"),
+    );
+}
+
 /// Body 1's mass, centre of mass, inertial frame (w, x, y, z) and principal
 /// moments; its mesh's vertex and face counts.
 type Body = (f64, [f64; 3], [f64; 4], [f64; 3]);

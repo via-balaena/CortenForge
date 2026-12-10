@@ -249,8 +249,8 @@ fn a_keyframe_or_an_inertial_built_in_code_is_checked_for_finite_numbers() {
     fn inertial(mjcf: &mut sim_mjcf::MjcfModel) -> &mut sim_mjcf::MjcfInertial {
         mjcf.worldbody.children[0].inertial.as_mut().unwrap()
     }
-    // The reader refuses a written NaN first (D-NONFINITE); a model built in
-    // code is checked when it is built, at each number the row names.
+    // The reader refuses a written NaN (D-NONFINITE); a model built in code
+    // is checked as the reader checks one, in its words (ledger L531).
     let built = || {
         sim_mjcf::parse_mjcf_str(
             r#"<mujoco>
@@ -268,7 +268,7 @@ fn a_keyframe_or_an_inertial_built_in_code_is_checked_for_finite_numbers() {
     cases.push((mjcf, "key", "time"));
     let mut mjcf = built();
     mjcf.keyframes[0].qpos.as_mut().unwrap()[0] = f64::INFINITY;
-    cases.push((mjcf, "key", "qpos[0]"));
+    cases.push((mjcf, "key", "qpos"));
     let mut mjcf = built();
     inertial(&mut mjcf).mass = f64::NAN;
     cases.push((mjcf, "inertial", "mass"));
@@ -282,6 +282,24 @@ fn a_keyframe_or_an_inertial_built_in_code_is_checked_for_finite_numbers() {
             "{element} {attribute}: {err}"
         );
     }
+}
+
+/// A keyframe's `qpos` padded from a flexcomp point body's position past a
+/// double's range is refused, naming the padded value: a class makes the
+/// joints' type free, so a short key's pad for each point body's joint is
+/// the body's position (`key_qpos_write`), and the point times the scale
+/// overflows. MuJoCo 3.5.0 loads it, the body's position infinite, and both
+/// load it without the key (registry `D-NONFINITE`; measured 2026-12-09,
+/// review round 1).
+#[test]
+fn a_keyframe_padded_from_a_position_past_a_doubles_range_is_refused() {
+    let doc = r#"<mujoco><default><joint type="free"/></default><worldbody><body name="h"><flexcomp name="f" type="direct" dim="1" point="0 0 0 1e308 0 0" element="0 1" scale="10 1 1" mass="1"><edge equality="false"/></flexcomp></body></worldbody><keyframe><key qpos="0"/></keyframe></mujoco>"#;
+    assert_eq!(
+        load_model(doc).unwrap_err().to_string(),
+        "qpos[3] on <key> is not finite (inf) (key #0)"
+    );
+    let unpadded = doc.replace(r#"<keyframe><key qpos="0"/></keyframe>"#, "");
+    assert!(load_model(&unpadded).is_ok());
 }
 
 #[test]
@@ -330,13 +348,14 @@ fn a_height_field_built_in_code_without_its_rows_names_it() {
 }
 
 #[test]
-fn a_height_field_built_in_code_with_a_nan_size_is_compiled_as_mujocos() {
-    // MuJoCo 3.5.0's size check (`size <= 0`) passes a NaN, so a field no
-    // geom names compiles, its grid given a spacing cf-geometry takes; a geom
-    // on it is refused, as MuJoCo checks each geom's size once it is set
+fn a_height_field_built_in_code_with_a_nan_size_is_refused() {
+    // MuJoCo 3.5.0's size check (`size <= 0`) passes a NaN; a geom on the
+    // field is refused, as MuJoCo checks each geom's size once it is set
     // (`user_objects.cc:3772-3776`; each measured through MuJoCo's spec, a
-    // NaN in any of the field's four sizes). The parser refuses a NaN written
-    // (registry `D-NONFINITE`): only a model built in code holds one.
+    // NaN in any of the field's four sizes). A field no geom names MuJoCo
+    // compiles; this crate refuses it, once the fields compile, in the words
+    // its reader refuses a NaN written in (registry `D-NONFINITE`, ledger
+    // L531): only a model built in code holds one.
     let mut model = sim_mjcf::parse_mjcf_str(
         r#"<mujoco>
             <asset><hfield name="h" nrow="2" ncol="2" size="1 1 1 0.1" elevation="1 2 3 4"/></asset>
@@ -354,11 +373,31 @@ fn a_height_field_built_in_code_with_a_nan_size_is_compiled_as_mujocos() {
             "size {place}"
         );
     }
+    // A NaN before an infinity: MuJoCo meets the NaN, on the geom (measured
+    // through its spec, "NaN inf"); the infinity is not named.
+    let mut nan_inf = model.clone();
+    nan_inf.hfields[0].size[..2].copy_from_slice(&[f64::NAN, f64::INFINITY]);
+    let err = sim_mjcf::model_from_mjcf(&nan_inf, None).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "nan size in geom (geom #0 in body 'world')"
+    );
+    // The geom's own size, which the field sets, MuJoCo's compiler never
+    // meets (its spec compiles it, measured): refused in the reader's words.
+    let mut own = model.clone();
+    own.worldbody.geoms[0].size = sim_mjcf::Prefix::new(&[f64::NAN]);
+    let err = sim_mjcf::model_from_mjcf(&own, None).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "size on <geom> is not finite (NaN) (geom #0 in body 'world')"
+    );
     model.hfields[0].size[0] = f64::NAN;
     model.worldbody.geoms.clear();
-    let built = sim_mjcf::model_from_mjcf(&model, None).unwrap();
-    let [dx, dy] = built.hfield_data[0].spacing();
-    assert!(dx > 0.0 && dy > 0.0, "{dx} {dy}");
+    let err = sim_mjcf::model_from_mjcf(&model, None).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "size on <hfield> is not finite (NaN) (hfield 'h')"
+    );
 }
 
 #[test]

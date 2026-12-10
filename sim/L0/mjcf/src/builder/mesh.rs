@@ -403,7 +403,9 @@ impl ModelBuilder {
     }
 
     /// Each height field compiled as MuJoCo 3.5.0 compiles it, one after
-    /// another ([`compile_hfield`]), used by a geom or not; its caller,
+    /// another ([`compile_hfield`]), used by a geom or not, but one whose size
+    /// is not a number, which MuJoCo compiles where no geom takes it, refused
+    /// in the reader's words (registry `D-NONFINITE`); its caller,
     /// `model_from_mjcf_unwrapped`, holds the fault and says at the call
     /// where it is named.
     pub(crate) fn compile_hfields(
@@ -412,13 +414,18 @@ impl ModelBuilder {
         base_path: Option<&Path>,
     ) -> Result<()> {
         for (h, hfield) in hfields.iter().enumerate() {
-            let data = compile_hfield(hfield, base_path, &self.compiler).map_err(|reason| {
-                MjcfError::invalid_model(reason).at(Location::nth(
-                    ElementKind::Hfield,
-                    Some(&hfield.name),
-                    h,
-                ))
-            })?;
+            let at = || Location::nth(ElementKind::Hfield, Some(&hfield.name), h);
+            let data = compile_hfield(hfield, base_path, &self.compiler)
+                .map_err(|reason| MjcfError::invalid_model(reason).at(at()))?;
+            // A size that is not a number, which only a model built in code or
+            // read from `.mjb` holds, the reader's number checks leave to the
+            // geoms, as MuJoCo 3.5.0 checks a geom's size once it is set from
+            // the field (`user_objects.cc:3772-3776`): a field no geom takes,
+            // which MuJoCo compiles, is refused here, after it compiles, in
+            // the reader's words (registry `D-NONFINITE`).
+            if let Some(&nan) = hfield.size.iter().find(|x| x.is_nan()) {
+                return Err(MjcfError::non_finite("hfield", "size", nan).at(at()));
+            }
             self.hfield_data.push(Arc::new(data));
         }
         Ok(())

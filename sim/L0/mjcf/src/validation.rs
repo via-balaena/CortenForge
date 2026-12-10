@@ -9,7 +9,7 @@ use crate::error::{ElementKind, Location, MjcfError, Result};
 use crate::stack::MAX_BODY_TREE_DEPTH;
 use crate::types::{
     InertiaFromGeom, MjcfBody, MjcfFrame, MjcfGeom, MjcfGeomType, MjcfInertial, MjcfModel,
-    MjcfOption, MjcfTendonType,
+    MjcfOption,
 };
 
 /// Validation result containing the flattened body tree structure.
@@ -34,24 +34,17 @@ pub struct ValidationResult {
 /// MuJoCo 3.5.0's reader checks no `<option>` number but
 /// `actuatorgroupdisable`'s groups (`xml_native_reader.cc:1181-1229`), and its
 /// compiler none. This refuses a
-/// timestep that is not positive (`D-OPTION-TIMESTEP`), the numbers it reads
-/// below that are not finite (an option built in code: a document's are
-/// refused as they are read, `D-NONFINITE`), and a `regularization` or
-/// `friction_smoothing`, which are this crate's own, that is not positive.
+/// timestep that is not positive (`D-OPTION-TIMESTEP`), and a
+/// `regularization` or `friction_smoothing`, which are this crate's own, that
+/// is not positive. A number that is not finite is refused before, by the
+/// reader's checks (`reader_checks`; a document's as it is read,
+/// `D-NONFINITE`).
 ///
 /// # Errors
 ///
 /// Returns an error if any option value is invalid.
 pub fn validate_option(option: &MjcfOption) -> Result<()> {
-    let finite = |attribute: &str, value: f64| -> Result<()> {
-        if value.is_finite() {
-            Ok(())
-        } else {
-            Err(MjcfError::non_finite("option", attribute, value))
-        }
-    };
     let positive = |attribute: &str, value: f64| -> Result<()> {
-        finite(attribute, value)?;
         if value > 0.0 {
             Ok(())
         } else {
@@ -64,19 +57,8 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
     };
 
     positive("timestep", option.timestep)?;
-    finite("tolerance", option.tolerance)?;
-    finite("impratio", option.impratio)?;
     positive("regularization", option.regularization)?;
     positive("friction_smoothing", option.friction_smoothing)?;
-    for &v in option.gravity.iter() {
-        finite("gravity", v)?;
-    }
-    for &v in option.wind.iter() {
-        finite("wind", v)?;
-    }
-    finite("density", option.density)?;
-    finite("viscosity", option.viscosity)?;
-    finite("o_margin", option.o_margin)?;
     Ok(())
 }
 
@@ -107,10 +89,9 @@ pub fn validate_option(option: &MjcfOption) -> Result<()> {
 ///   fitted, as the model is built), and each site's type and size, after
 ///   the pairs
 /// - Actuators reference valid joints
-/// - An inertial's mass and diagonal inertia finite (if present)
+/// - An inertial's diagonal inertia finite (what reaches this is a flexcomp
+///   point body's, made from its `inertiabox` squared)
 /// - Valid simulation options
-/// - Each fixed tendon's coefficients finite (its references and MuJoCo's
-///   checks of a tendon are the builder's, `builder::tendon`)
 /// - A body and frame tree no deeper than the loader takes
 /// - Each mesh or SDF geom names a mesh, after the rest (the loader checks
 ///   it as it builds the model)
@@ -188,18 +169,17 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             }
         }
 
-        // An inertial's mass and diagonal moments are finite (a negative one
-        // is refused once the model is built: `negative_inertial_fault`).
-        if let Some(ref inertial) = body.inertial {
-            let at = || Location::named(ElementKind::Body, &body.name);
-            if !inertial.mass.is_finite() {
-                return Err(MjcfError::non_finite("inertial", "mass", inertial.mass).at(at()));
-            }
-            if let Some(diag) = inertial.diaginertia
-                && let Some(v) = diag.iter().find(|v| !v.is_finite())
-            {
-                return Err(MjcfError::non_finite("inertial", "diaginertia", *v).at(at()));
-            }
+        // An inertial's diagonal moments are finite (a negative one is
+        // refused once the model is built: `negative_inertial_fault`). The
+        // reader's checks refuse a number an inertial holds; what reaches
+        // this is a flexcomp point body's, its mass times
+        // `2·inertiabox²/3` (`builder::flexcomp`), which can overflow.
+        if let Some(ref inertial) = body.inertial
+            && let Some(diag) = inertial.diaginertia
+            && let Some(v) = diag.iter().find(|v| !v.is_finite())
+        {
+            let at = Location::named(ElementKind::Body, &body.name);
+            return Err(MjcfError::non_finite("inertial", "diaginertia", *v).at(at));
         }
 
         // Recurse to children
@@ -318,8 +298,6 @@ pub fn validate_resolved(model: &MjcfModel, base_path: Option<&Path>) -> Result<
             return Err(MjcfError::undefined(ElementKind::Site, site_name).at(at()));
         }
     }
-
-    check_tendons(model)?;
 
     Ok(ValidationResult {
         sorted_bodies,
@@ -722,7 +700,8 @@ fn check_pairs(model: &MjcfModel) -> Result<()> {
 
 /// Each geom's height field and size, then each site's type and size, body
 /// by body from the world down, as MuJoCo 3.5.0 compiles a body's geoms,
-/// then its sites, then its children.
+/// then its sites, then its children; then a class's geom size that is not a
+/// number.
 fn check_sizes(model: &MjcfModel) -> Result<()> {
     for (body_id, first_geom, body) in bodies_in_order(&model.worldbody) {
         for (k, geom) in body.geoms.iter().enumerate() {
@@ -740,6 +719,20 @@ fn check_sizes(model: &MjcfModel) -> Result<()> {
                     ),
                 )
             })?;
+        }
+    }
+    // A class's geom size that is not a number, which no geom keeps (each
+    // geom holding one is refused above, or as its `fromto` is resolved):
+    // MuJoCo loads it, and it is refused in the reader's words.
+    for (i, class) in model.defaults.iter().enumerate() {
+        if class
+            .geom
+            .as_ref()
+            .and_then(|geom| geom.size)
+            .is_some_and(|size| size.given().iter().any(|x| x.is_nan()))
+        {
+            return Err(MjcfError::non_finite("geom", "size", f64::NAN)
+                .at(crate::reader_checks::class_location(class, i)));
         }
     }
     Ok(())
@@ -792,20 +785,29 @@ fn check_geom_hfield(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
 }
 
 /// Check a geom's size: finite, then as MuJoCo 3.5.0's `checksize`
-/// ([`checksize`], on the size its `fromto` gave).
+/// ([`checksize`], on the size its `fromto` gave), then a NaN the geom keeps.
 ///
 /// Rejects NaN or ±Inf in the `size` at the validation boundary so
 /// that downstream mass/volume computation, mesh construction, and collision
 /// code can assume finite geometry (a non-finite `fromto` is refused where the
-/// resolve pass resolves it, `resolve_geom_fromto`). MuJoCo first fits a
-/// sphere, capsule, cylinder, ellipsoid or box that names a mesh to the
-/// mesh (`FitGeom`, `user_objects.cc:3739`), replacing its size, and checks
-/// the fitted size: the builder fits it and checks that
-/// (`builder::fit`, `process_geom`), so its written size is not checked
-/// here. MuJoCo refuses a plane or height field that names a mesh, in the
-/// words of its `fitaabb` mode (`user_mesh.cc:1008-1009`, `:1047`), and so
-/// does this; a plane in a moving body it refuses first, as not static,
-/// where this names the mesh (ledger L353).
+/// resolve pass resolves it, `resolve_geom_fromto`). A size the model holds is
+/// refused before, by the reader's checks, up to its first NaN; what reaches
+/// this otherwise is a size the front end makes, which can overflow: one a
+/// `fromto` gives, and a cable box's, half its segment's length
+/// (`builder::composite`). MuJoCo checks a NaN size once the geom's `fromto`,
+/// fit or asset has set the places its type sets (`user_objects.cc:3677-3776`):
+/// a NaN the geom keeps is refused in its words, and one in a place those
+/// set, which its compiler never meets, in the reader's. A fitted geom's NaN
+/// is named before its fitted size's `checksize`, which MuJoCo makes first
+/// (ledger L353).
+/// MuJoCo first fits a sphere, capsule, cylinder, ellipsoid or box that names
+/// a mesh to the mesh (`FitGeom`, `user_objects.cc:3739`), replacing its
+/// size, and checks the fitted size: the builder fits it and checks that
+/// (`builder::fit`, `process_geom`), so its written size is checked here for
+/// a NaN only. MuJoCo refuses a plane or height field that names a mesh, in
+/// the words of its `fitaabb` mode (`user_mesh.cc:1008-1009`, `:1047`),
+/// before its size, and so does this; a plane in a moving body it refuses
+/// first, as not static, where this names the mesh (ledger L353).
 /// Other numeric fields
 /// (orientation, friction, density, solver params) are out of scope here;
 /// mass/inertia have separate validation
@@ -813,26 +815,44 @@ fn check_geom_hfield(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
 /// audit candidate.
 fn check_geom_size(geom: &MjcfGeom, fitaabb: bool, at: impl Fn() -> Location) -> Result<()> {
     // A geom's `fromto` is its pose and size already (the resolve pass refuses
-    // a non-finite one).
+    // a non-finite one, and a size that is not a number only where the
+    // `fromto` sets it; the size it gives is checked here).
     let size = geom.size.map_or([0.0; 3], |s| s.over([0.0; 3]));
-    if let Some(v) = size.iter().find(|v| !v.is_finite()) {
+    let kind = geom.geom_type.unwrap_or(MjcfGeomType::Sphere);
+    let fitted = !matches!(kind, MjcfGeomType::Mesh | MjcfGeomType::Sdf)
+        && geom.mesh.as_deref().is_some_and(|m| !m.is_empty());
+    if fitted && matches!(kind, MjcfGeomType::Plane | MjcfGeomType::Hfield) {
+        let reason = if fitaabb {
+            "invalid fittype in mesh"
+        } else {
+            "invalid geom type in fitting mesh"
+        };
+        return Err(MjcfError::invalid_value("geom", "type", reason).at(at()));
+    }
+    // A size that is not a number: MuJoCo's compiler refuses one the geom
+    // keeps, in its words, once it has set the places its type sets
+    // (`user_objects.cc:3739-3776`: a mesh's, an SDF's or a height field's
+    // every place from its asset; a fitted geom's first one, two or three, by
+    // type, `FitGeom`, `user_mesh.cc:985-1043`), and never meets one in a
+    // place it sets, which is refused in the reader's words.
+    let set = match kind {
+        MjcfGeomType::Mesh | MjcfGeomType::Sdf | MjcfGeomType::Hfield => 3,
+        MjcfGeomType::Sphere if fitted => 1,
+        MjcfGeomType::Capsule | MjcfGeomType::Cylinder if fitted => 2,
+        _ if fitted => 3,
+        _ => 0,
+    };
+    let kept_nan = size[set..].iter().any(|v| v.is_nan());
+    if !kept_nan && let Some(v) = size.iter().find(|v| !v.is_finite()) {
         return Err(MjcfError::non_finite("geom", "size", *v).at(at()));
     }
-    let kind = geom.geom_type.unwrap_or(MjcfGeomType::Sphere);
-    if !matches!(kind, MjcfGeomType::Mesh | MjcfGeomType::Sdf)
-        && geom.mesh.as_deref().is_some_and(|m| !m.is_empty())
-    {
-        if matches!(kind, MjcfGeomType::Plane | MjcfGeomType::Hfield) {
-            let reason = if fitaabb {
-                "invalid fittype in mesh"
-            } else {
-                "invalid geom type in fitting mesh"
-            };
-            return Err(MjcfError::invalid_value("geom", "type", reason).at(at()));
-        }
-        return Ok(());
+    if !fitted {
+        checksize(kind, size).map_err(|e| e.at(at()))?;
     }
-    checksize(kind, size).map_err(|e| e.at(at()))
+    if kept_nan {
+        return Err(MjcfError::invalid_model("nan size in geom").at(at()));
+    }
+    Ok(())
 }
 
 /// MuJoCo 3.5.0's `checksize` (`user_objects.cc:152-167`): a plane's third
@@ -863,29 +883,6 @@ pub fn checksize(kind: MjcfGeomType, size: [f64; 3]) -> Result<()> {
             "size",
             format!("size {i} must be positive"),
         ));
-    }
-    Ok(())
-}
-
-/// Each fixed tendon's coefficients finite. A tendon's references and the
-/// checks MuJoCo 3.5.0's tendon compile makes are the builder's
-/// (`builder::tendon`), named at the tendon's place in MuJoCo's order; a
-/// negative frictionloss (`D-TENDON-FRICTIONLOSS`) after every refusal MuJoCo
-/// makes.
-fn check_tendons(model: &MjcfModel) -> Result<()> {
-    for (i, tendon) in model.tendons.iter().enumerate() {
-        if tendon.tendon_type != MjcfTendonType::Fixed {
-            continue;
-        }
-        if let Some((joint_name, coef)) = tendon.joints.iter().find(|(_, c)| !c.is_finite()) {
-            return Err(
-                MjcfError::non_finite("joint", "coef", *coef).at(Location::named(
-                    ElementKind::Joint,
-                    joint_name,
-                )
-                .within_nth(ElementKind::Tendon, Some(&tendon.name), i)),
-            );
-        }
     }
     Ok(())
 }
@@ -1065,10 +1062,11 @@ mod tests {
             Err(MjcfError::InvalidValue { attribute, .. }) if attribute == "timestep"
         ));
 
-        // NaN timestep
-        option.timestep = f64::NAN;
+        // NaN timestep, refused by the reader's checks `validate` makes first
+        let mut model = make_simple_model();
+        model.option.timestep = f64::NAN;
         assert!(matches!(
-            validate_option(&option),
+            validate(&model),
             Err(MjcfError::NonFinite { attribute, .. }) if attribute == "timestep"
         ));
     }
@@ -1100,22 +1098,28 @@ mod tests {
         }
     }
 
-    /// An option built in code is refused a number that is not finite.
+    /// An option built in code is refused a number that is not finite, by
+    /// the reader's checks, which [`validate`] makes before
+    /// [`validate_option`].
     #[test]
     fn a_number_that_is_not_finite_is_refused() {
-        let refused: [(&str, fn(&mut MjcfOption)); 6] = [
+        let refused: [(&str, fn(&mut MjcfOption)); 10] = [
             ("o_margin", |o| o.o_margin = f64::NAN),
             ("tolerance", |o| o.tolerance = f64::NAN),
             ("impratio", |o| o.impratio = f64::INFINITY),
             ("density", |o| o.density = f64::NEG_INFINITY),
             ("viscosity", |o| o.viscosity = f64::NAN),
             ("timestep", |o| o.timestep = f64::INFINITY),
+            ("gravity", |o| o.gravity.x = f64::NAN),
+            ("wind", |o| o.wind.z = f64::INFINITY),
+            ("regularization", |o| o.regularization = f64::INFINITY),
+            ("friction_smoothing", |o| o.friction_smoothing = f64::NAN),
         ];
         for (name, set) in refused {
-            let mut option = MjcfOption::default();
-            set(&mut option);
+            let mut model = make_simple_model();
+            set(&mut model.option);
             assert!(
-                matches!(validate_option(&option), Err(MjcfError::NonFinite { attribute, .. }) if attribute == name),
+                matches!(validate(&model), Err(MjcfError::NonFinite { attribute, .. }) if attribute == name),
                 "{name}"
             );
         }
@@ -1123,11 +1127,11 @@ mod tests {
 
     #[test]
     fn test_option_validation_invalid_gravity() {
-        let mut option = MjcfOption::default();
-        option.gravity = Vector3::new(f64::NAN, 0.0, -9.81);
+        let mut model = make_simple_model();
+        model.option.gravity = Vector3::new(f64::NAN, 0.0, -9.81);
 
         assert!(matches!(
-            validate_option(&option),
+            validate(&model),
             Err(MjcfError::NonFinite { attribute, .. }) if attribute == "gravity"
         ));
     }
@@ -1174,12 +1178,32 @@ mod tests {
                 if element == "geom" && a == attribute),
             "{err}"
         );
-        // An unnamed geom is named by its id (`geom #0`) where its size is
-        // checked, by its body alone where the resolve pass refuses its
-        // `fromto`.
-        let text = err.to_string();
+        assert_unnamed_geom_in(&err, body);
+    }
+
+    /// Asserts that `model` is refused for a NaN size of an unnamed geom in
+    /// `body`, in MuJoCo's compiler's words, the geom located by its index as
+    /// the geoms' sizes are checked.
+    fn assert_geom_nan_size(model: &MjcfModel, body: &str) {
+        let err = validate(model).unwrap_err();
         assert!(
-            text.contains("(geom") && text.ends_with(&format!(" in body '{body}')")),
+            matches!(&err, MjcfError::InvalidModel { reason, .. } if reason == "nan size in geom"),
+            "{err}"
+        );
+        let words = err.to_string();
+        assert!(
+            words.starts_with("nan size in geom (geom #")
+                && words.ends_with(&format!(" in body '{body}')")),
+            "{err}"
+        );
+    }
+
+    /// Asserts that `err` is located at an unnamed geom of `body`, which is
+    /// located by its body alone.
+    fn assert_unnamed_geom_in(err: &MjcfError, body: &str) {
+        assert!(
+            err.to_string()
+                .ends_with(&format!(" (geom in body '{body}')")),
             "{err}"
         );
     }
@@ -1188,7 +1212,7 @@ mod tests {
     fn test_invalid_geom_sphere_nan() {
         let model =
             MjcfModel::new("test").with_body(body_with_geom("base", MjcfGeom::sphere(f64::NAN)));
-        assert_geom_non_finite(&model, "size", "base");
+        assert_geom_nan_size(&model, "base");
     }
 
     #[test]
@@ -1197,7 +1221,7 @@ mod tests {
             "base",
             MjcfGeom::box_shape(Vector3::new(1.0, f64::NAN, 1.0)),
         ));
-        assert_geom_non_finite(&model, "size", "base");
+        assert_geom_nan_size(&model, "base");
     }
 
     #[test]
@@ -1239,7 +1263,7 @@ mod tests {
         let model = MjcfModel::new("test").with_body(MjcfBody::new("root").with_child(
             MjcfBody::new("link1").with_child(body_with_geom("link2", MjcfGeom::sphere(f64::NAN))),
         ));
-        assert_geom_non_finite(&model, "size", "link2");
+        assert_geom_nan_size(&model, "link2");
     }
 
     #[test]
@@ -1247,7 +1271,7 @@ mod tests {
         // Worldbody-anchored geoms (e.g., ground planes) are also validated.
         let mut model = MjcfModel::new("test");
         model.worldbody.geoms.push(MjcfGeom::sphere(f64::NAN));
-        assert_geom_non_finite(&model, "size", "world");
+        assert_geom_nan_size(&model, "world");
     }
 
     #[test]

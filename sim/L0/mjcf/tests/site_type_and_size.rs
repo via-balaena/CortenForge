@@ -185,9 +185,10 @@ fn a_sites_type_and_size_are_mujocos() {
     );
 }
 
-/// A site built in code with a size that is not finite is refused (a
-/// document's is refused when it is read; L18b's surviving mutant
-/// `site_nonfinite_skipped`).
+/// A site built in code with a size that is not finite is refused, by the
+/// reader's checks (a document's as it is read); the site's own check meets a
+/// size a `fromto` makes
+/// (`a_site_size_a_fromto_makes_past_a_doubles_range_is_refused`).
 #[test]
 fn a_site_built_in_code_with_a_nan_size_is_refused() {
     let site = MjcfSite {
@@ -219,4 +220,18 @@ fn a_touch_on_a_signed_distance_field_site_is_refused() {
         }) => assert_eq!((element.as_str(), attribute.as_str()), ("touch", "site")),
         other => panic!("{other:?}"),
     }
+}
+
+/// A size a `fromto` gives a site past a double's range is refused, by the
+/// site's own check (L18b's surviving mutant `site_nonfinite_skipped`; the
+/// reader's checks refuse a size the site holds). MuJoCo 3.5.0 loads it, a
+/// size of `inf` in the place the `fromto` sets (measured 2026-12-09);
+/// sim-mjcf refuses it (`D-NONFINITE`, stricter).
+#[test]
+fn a_site_size_a_fromto_makes_past_a_doubles_range_is_refused() {
+    let doc = r#"<mujoco><worldbody><body name="b"><geom size="0.1"/><site name="s" type="capsule" fromto="-1e308 0 0 1e308 0 0" size="0.1"/></body></worldbody></mujoco>"#;
+    assert_eq!(
+        load_model(doc).unwrap_err().to_string(),
+        "size on <site> is not finite (inf) (site 's' in body 'b')"
+    );
 }
