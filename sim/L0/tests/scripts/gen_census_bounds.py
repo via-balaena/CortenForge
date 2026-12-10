@@ -11,7 +11,8 @@ A golden's model holds geom_rbound and geom_aabb since Rigid-loading PR RL-9b3.
 The goldens written before it are append-only and never rewritten, so their two
 fields live in one file beside them, written once, by this script: for every
 golden that loads ("ok") and holds no geom_rbound, the doc loaded as
-gen_census_golden.py loads it, and the two fields as its model_json writes them.
+gen_census_golden.py loads it (from its text, in sim/L0/tests), and the two
+fields as its model_json writes them.
 It refuses an interpreter that is not the oracle golden/meta.json names, and an
 existing output file (the file is append-only like the golden: never rewritten).
 
@@ -24,15 +25,16 @@ import sys
 import mujoco
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_census_golden import finite_or_string, floats, oracle, rows  # noqa: E402
+from gen_census_golden import TESTS, finite_or_string, floats, oracle, rows  # noqa: E402
 
 
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    docs, golden, out = sys.argv[1:]
+    docs, golden, out = (os.path.abspath(p) for p in sys.argv[1:])
     if os.path.exists(out):
         sys.exit(f'{out} exists: it is written once and never rewritten')
+    os.chdir(TESTS)
     built = oracle()
     with open(os.path.join(golden, 'meta.json')) as f:
         blessed = json.load(f)['oracle']
