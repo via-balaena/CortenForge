@@ -290,8 +290,9 @@ fn resolve_keyframe(mjcf_kf: &MjcfKeyframe, model: &Model, pads: &KeyPads) -> Re
 /// An [`MjcfModel`] built in code or read from `.mjb` has not passed the
 /// attribute reader: the reader's checks of a value the model holds, each
 /// number's among them, are made in the reader's words (`reader_checks`),
-/// first but for those its module doc lists as made later; the census
-/// registry's D-CODE-BUILT lists what MuJoCo 3.5.0's spec compiles and this
+/// first but for those its module docs list as made later, a number MuJoCo
+/// 3.5.0's compiler checks itself among them, in its words; the census
+/// registry's D-CODE-BUILT lists what MuJoCo's spec compiles and this
 /// refuses.
 ///
 /// Of two faults, a sensor's fault MuJoCo's reader meets (a

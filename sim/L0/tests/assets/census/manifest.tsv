@@ -6022,3 +6022,4 @@ f2996ecae3cb5ce6	sim/L0/mjcf/tests/text_working_dir.rs:118
 db3c0f1b2ed4c107	sim/L0/mjcf/tests/built_in_code.rs:400
 05a515e349e627e2	sim/L0/mjcf/tests/site_type_and_size.rs:232
 29bda2ecffb414c0	sim/L0/mjcf/tests/composite_sizes.rs:160
+7da4968b475ce7a6	sim/L0/mjcf/tests/errors.rs:296

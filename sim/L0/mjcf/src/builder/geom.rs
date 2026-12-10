@@ -397,9 +397,11 @@ pub fn check_site(site: &MjcfSite) -> Result<()> {
     check_site_size(site, site_geom_type(site)?)
 }
 
-/// A site's size checked as MuJoCo 3.5.0's `checksize` checks it
-/// (`user_objects.cc:152-167`, called for a site at `:3991`, after its
-/// `fromto`): finite, and each of the first `mjGEOMINFO[type]` values above 0
+/// A site's size: finite (a size the model holds is refused before, by the
+/// reader's checks; what reaches this is one a `fromto` past a double's range
+/// gives, which MuJoCo loads, registry `D-NONFINITE`), then as MuJoCo 3.5.0's
+/// `checksize` checks it (`user_objects.cc:152-167`, called for a site at
+/// `:3991`, after its `fromto`): each of the first `mjGEOMINFO[type]` values above 0
 /// (`user_objects.h:77`: a sphere 1, a capsule or cylinder 2, an ellipsoid or
 /// box 3, a signed distance field none), a place neither the site nor its
 /// class writes being MuJoCo's 0.005 (`site_size`).
@@ -515,7 +517,9 @@ pub fn resolve_site_fromto(site: &mut MjcfSite) -> Result<()> {
 /// [`MjcfError::NonFinite`] on `fromto` for a value that is not finite (one
 /// the model holds is refused before, by the reader's checks; what reaches
 /// this is one a composite makes, which can overflow);
-/// [`MjcfError::InvalidValue`] on `fromto` for each refusal above.
+/// [`MjcfError::InvalidValue`] on `fromto` for each refusal above;
+/// [`MjcfError::NonFinite`] on `size` for a size that is not a number only
+/// where the `fromto` sets it.
 pub fn resolve_geom_fromto(geom: &mut MjcfGeom) -> Result<()> {
     let Some(fromto) = geom.fromto.take() else {
         return Ok(());
@@ -534,6 +538,15 @@ pub fn resolve_geom_fromto(geom: &mut MjcfGeom) -> Result<()> {
     // An empty name names no mesh (MuJoCo resolves a non-empty one only).
     if geom.mesh.as_deref().is_some_and(|m| !m.is_empty()) {
         return Err(refuse("fromto cannot be used with mesh geom"));
+    }
+    // A size that is not a number only where the `fromto` sets the size:
+    // MuJoCo's compiler never meets it (`user_objects.cc:3693-3700`, `:3773`),
+    // so it is refused in the reader's words; one the geom keeps is refused
+    // with its size (`validation`), in MuJoCo's.
+    if written_over(geom.size, [0.0; 3]).iter().any(|x| x.is_nan())
+        && !size.iter().any(|x| x.is_nan())
+    {
+        return Err(MjcfError::non_finite("geom", "size", f64::NAN));
     }
     geom.pos = Some(pos);
     geom.quat = Some(Vector4::new(quat[0], quat[1], quat[2], quat[3]));

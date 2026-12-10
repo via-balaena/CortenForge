@@ -1,11 +1,13 @@
 //! A model built in code, or read from `.mjb`, reaches the builder without the
 //! reader: each test here parses a document both MuJoCo 3.5.0 and this crate
 //! load, sets in code a value the reader refuses when it is written, and
-//! builds the model (ledger L505). Where MuJoCo's compiler refuses the value
-//! in a spec (`MjSpec` + `compile()`, measured 2026-12-08), the builder
-//! refuses it in its compiler's words; any other, in the reader's words,
-//! located by its element and its body (registry D-CODE-BUILT names what
-//! MuJoCo's spec loads).
+//! builds the model (ledger L505). Where MuJoCo's compiler checks the value
+//! itself and refuses it in a spec (`MjSpec` + `compile()`, measured
+//! 2026-12-08 and 2026-12-09), the builder refuses it in its compiler's words;
+//! any other, one its compile goes on to fail on another check included (a
+//! mass, its test step's "Nan, Inf or huge value in QACC"), in the reader's
+//! words, located by its element and its body (registry D-CODE-BUILT names
+//! what MuJoCo's spec loads).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -113,6 +115,13 @@ fn a_joint_in_the_world_body_is_refused() {
         });
     };
     assert_eq!(refusal(world_joint), "joint found in world body");
+    // Its numbers are not checked: the reader refuses the joint before
+    // reading one (`parser::body`).
+    let words = refusal(|m| {
+        world_joint(m);
+        m.worldbody.joints[0].damping = Some(f64::NAN);
+    });
+    assert_eq!(words, "joint found in world body");
     let words = refusal_in(MORE, |m| {
         let mesh = m.meshes[0].clone();
         m.meshes.push(mesh);
@@ -401,7 +410,11 @@ fn one_orientation_is_taken() {
     reason = "sim-mjcf does not export MjcfPluginRef"
 )]
 fn the_world_body_takes_no_attribute_or_inertial() {
-    let sets: [fn(&mut MjcfModel); 13] = [
+    let sets: [fn(&mut MjcfModel); 15] = [
+        // A number the reader refuses: the attribute is refused first, as
+        // the reader refuses it before reading a number.
+        |m| m.worldbody.pos = Vector3::new(f64::NAN, 0.0, 0.0),
+        |m| m.worldbody.gravcomp = Some(f64::INFINITY),
         |m| m.worldbody.name = "w".into(),
         |m| m.worldbody.name = String::new(),
         |m| m.worldbody.pos = Vector3::new(1.0, 0.0, 0.0),
@@ -419,16 +432,16 @@ fn the_world_body_takes_no_attribute_or_inertial() {
     for set in sets {
         refused(set, "World body cannot have attributes");
     }
-    refused(
-        |m| {
+    for mass in [1.0, f64::NAN] {
+        let words = refusal(|m| {
             m.worldbody.inertial = Some(MjcfInertial {
-                mass: 1.0,
+                mass,
                 diaginertia: Some(Vector3::new(1.0, 1.0, 1.0)),
                 ..MjcfInertial::default()
             });
-        },
-        "World body cannot have inertia",
-    );
+        });
+        assert_eq!(words, "World body cannot have inertia", "mass {mass}");
+    }
     let words = refusal(|m| m.worldbody.plugin = Some(Default::default()));
     assert_eq!(
         words,
@@ -1370,9 +1383,9 @@ fn a_number_the_reader_refuses_is_refused_in_its_words() {
 /// Each number is located as the reader's checks of a model built in code
 /// locate their faults: a setting by its element alone, a class by its
 /// name, an asset, a body's element in its body, a tendon's joint in its
-/// tendon, an equality, a flex, an actuator and a sensor by their names or
-/// places; and the numbers this crate keeps that no attribute writes by
-/// their fields.
+/// tendon, an equality, a flex, an actuator, a sensor and a numeric by their
+/// names or places; and the numbers this crate keeps that no attribute writes
+/// by their fields.
 #[test]
 fn a_number_the_reader_refuses_is_located_as_the_readers_checks_locate() {
     refused(
@@ -1427,21 +1440,259 @@ fn a_number_the_reader_refuses_is_located_as_the_readers_checks_locate() {
         |m| m.sensors[0].noise = Some(f64::NAN),
         "noise on <framepos> is not finite (NaN) (sensor #0)",
     );
+    refused(
+        |m| m.numerics.push(numeric("n", vec![f64::NAN])),
+        "data on <numeric> is not finite (NaN) (numeric 'n')",
+    );
 }
 
-/// MuJoCo 3.5.0's compiler checks a geom's size for a number itself
-/// (`user_objects.cc:3772-3776`): one that is not is refused in its words.
-/// An infinite one it takes is refused in the reader's.
+/// A keyframe's, a contact pair's, a material's, a light's, a frame's and a
+/// composite's number, each element added to the fixture's document, is
+/// located as the reader's checks and the builder locate another fault of
+/// its element.
 #[test]
-fn a_geoms_size_that_is_not_a_number_is_refused_in_mujocos_words() {
+fn a_number_of_an_element_the_fixture_lacks_is_located_as_its_other_faults() {
+    let in_b = |element: &str| {
+        FIXTURE.replace(
+            r#"<site name="s" pos="0 0 0.1"/>"#,
+            &format!(r#"<site name="s" pos="0 0 0.1"/>{element}"#),
+        )
+    };
+    let cases: [(String, fn(&mut MjcfModel), &str); 6] = [
+        (
+            FIXTURE.replace("</mujoco>", r#"<keyframe><key name="k"/></keyframe></mujoco>"#),
+            |m| m.keyframes[0].time = f64::NAN,
+            "time on <key> is not finite (NaN) (key 'k')",
+        ),
+        (
+            FIXTURE
+                .replace(r#"<geom size="0.1"/><site name="s2"/>"#, r#"<geom name="g2" size="0.1"/><site name="s2"/>"#)
+                .replace("</mujoco>", r#"<contact><pair name="p" geom1="g" geom2="g2"/></contact></mujoco>"#),
+            |m| m.contact.pairs[0].margin = Some(f64::NAN),
+            "margin on <pair> is not finite (NaN) (pair 'p')",
+        ),
+        (
+            FIXTURE.replace("<worldbody>", r#"<asset><material name="m"/></asset><worldbody>"#),
+            |m| m.materials[0].rgba = Some([f64::NAN, 1.0, 1.0, 1.0]),
+            "rgba on <material> is not finite (NaN) (material 'm')",
+        ),
+        (
+            in_b(r#"<light name="l"/>"#),
+            |m| b(m).lights[0].dir = Some(Vector3::new(f64::NAN, 0.0, -1.0)),
+            "dir on <light> is not finite (NaN) (light 'l' in body 'b')",
+        ),
+        (
+            in_b(r#"<frame name="f"/>"#),
+            |m| b(m).frames[0].pos = Vector3::new(f64::NAN, 0.0, 0.0),
+            "pos on <frame> is not finite (NaN) (frame 'f' in body 'b')",
+        ),
+        (
+            FIXTURE.replace(
+                "</worldbody>",
+                r#"<composite type="cable" count="4 1 1" curve="s" size="1"><geom type="capsule" size=".01"/></composite></worldbody>"#,
+            ),
+            |m| m.worldbody.composites[0].size[0] = f64::NAN,
+            "size on <composite> is not finite (NaN) (composite in body 'world')",
+        ),
+    ];
+    for (document, set, words) in cases {
+        assert_eq!(refusal_in(&document, set), words, "{document}");
+    }
+}
+
+/// MuJoCo 3.5.0's compiler checks a geom's size for a number itself, once
+/// the geom's `fromto`, fit or asset has set the places its type sets
+/// (`user_objects.cc:3677-3776`): one the geom keeps is refused in its words;
+/// one in a place set first, which its compiler never meets and its spec
+/// compiles, in the reader's (registry `D-NONFINITE`), as an infinite one.
+/// Each case's MuJoCo outcome measured on its spec, the size set in code.
+#[test]
+fn a_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it() {
+    use sim_mjcf::MjcfGeomType as T;
+    const NAN: f64 = f64::NAN;
+    let kept = "nan size in geom (geom 'g' in body 'b')";
+    let set = "size on <geom> is not finite (NaN) (geom 'g' in body 'b')";
+    let fromto = Some([0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    let cases: [(T, Option<[f64; 6]>, &[f64], &str); 7] = [
+        (T::Sphere, None, &[NAN], kept),
+        // A sphere's second size, which it does not use.
+        (T::Sphere, None, &[0.1, NAN], kept),
+        // A `fromto` sets a capsule's second size, and a box's second and
+        // third from its first and the length.
+        (T::Capsule, fromto, &[0.1, NAN], set),
+        (T::Capsule, fromto, &[NAN, 0.2], kept),
+        (T::Box, fromto, &[0.1, 0.1, NAN], set),
+        (T::Box, fromto, &[NAN, 0.1, 0.1], kept),
+        (
+            T::Sphere,
+            None,
+            &[f64::INFINITY],
+            "size on <geom> is not finite (inf) (geom 'g' in body 'b')",
+        ),
+    ];
+    for (kind, fromto, size, words) in cases {
+        let refusal = refusal(|m| {
+            let geom = &mut b(m).geoms[0];
+            geom.geom_type = Some(kind);
+            geom.fromto = fromto;
+            geom.size = sim_mjcf::Prefix::new(size);
+        });
+        assert_eq!(refusal, words, "{kind:?} {fromto:?} {size:?}");
+    }
+}
+
+/// A fitted geom's or a mesh geom's size that is not a number, as
+/// [`a_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it`]:
+/// a fit sets a sphere's first size, a capsule's first two and a box's three;
+/// a mesh sets a mesh geom's three.
+#[test]
+fn a_fitted_or_mesh_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it() {
+    use sim_mjcf::MjcfGeomType as T;
+    const NAN: f64 = f64::NAN;
+    let kept = "nan size in geom (geom 'g' in body 'b')";
+    let set = "size on <geom> is not finite (NaN) (geom 'g' in body 'b')";
+    let cases: [(T, &[f64], &str); 4] = [
+        (T::Box, &[NAN, 0.1, 0.1], set),
+        (T::Sphere, &[0.1, NAN], kept),
+        (T::Capsule, &[0.1, 0.1, NAN], kept),
+        (T::Mesh, &[NAN], set),
+    ];
+    for (kind, size, words) in cases {
+        let refusal = more_refusal(|m| {
+            let geom = &mut m.worldbody.children[0].geoms[0];
+            geom.name = Some("g".into());
+            geom.geom_type = Some(kind);
+            geom.mesh = Some("m".into());
+            geom.size = sim_mjcf::Prefix::new(size);
+        });
+        assert_eq!(refusal, words, "{kind:?} {size:?}");
+    }
+    // A plane naming a mesh is refused as the fit refuses it, before its size
+    // (as MuJoCo's spec refuses it, on a static body: "invalid geom type in
+    // fitting mesh m", measured).
+    let mut mjcf = parse_mjcf_str(MORE).expect("the fixture parses");
+    mjcf.worldbody.geoms.push(MjcfGeom {
+        name: Some("g".into()),
+        geom_type: Some(T::Plane),
+        mesh: Some("m".into()),
+        size: sim_mjcf::Prefix::new(&[NAN, 1.0, 1.0]),
+        ..MjcfGeom::default()
+    });
+    let err = model_from_mjcf(&mjcf, None).expect_err("refused");
+    assert!(
+        matches!(&err, sim_mjcf::MjcfError::InvalidValue { element, attribute, reason, .. }
+            if element == "geom" && attribute == "type" && reason == "invalid geom type in fitting mesh"),
+        "{err}"
+    );
+}
+
+/// A class's geom size that is not a number is a geom's that takes it,
+/// refused as [`a_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it`]
+/// (as MuJoCo 3.5.0's spec refuses a geom made from the class once it holds
+/// one, measured); one no geom takes, which MuJoCo compiles, in the reader's
+/// words, at the class (registry `D-NONFINITE`).
+#[test]
+fn a_classs_geom_size_that_is_not_a_number_is_refused() {
+    /// The fixture with a class `c` whose geom size is not a number.
+    fn class(m: &mut MjcfModel) {
+        m.defaults.push(MjcfDefault {
+            class: "c".into(),
+            parent_class: Some("main".into()),
+            geom: Some(MjcfGeomDefaults {
+                size: sim_mjcf::Prefix::new(&[f64::NAN]),
+                ..MjcfGeomDefaults::default()
+            }),
+            ..MjcfDefault::default()
+        });
+    }
+    refused(class, "size on <geom> is not finite (NaN) (default 'c')");
     refused(
-        |m| b(m).geoms[0].size = sim_mjcf::Prefix::new(&[f64::NAN]),
+        |m| {
+            class(m);
+            let geom = &mut b(m).geoms[0];
+            geom.class = Some("c".into());
+            geom.size = None;
+        },
         "nan size in geom (geom 'g' in body 'b')",
     );
-    refused(
-        |m| b(m).geoms[0].size = sim_mjcf::Prefix::new(&[f64::INFINITY]),
-        "size on <geom> is not finite (inf) (geom 'g' in body 'b')",
+}
+
+/// Of two numbers the reader refuses on one element, the one it reads first
+/// is named, as in a document holding both: a camera's, a general
+/// actuator's and a flexcomp's, which it reads in an order of their own; and
+/// of a flex's and a contact pair's, the flex's, whose section MuJoCo's
+/// schema puts first.
+#[test]
+fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
+    let attribute = |words: &str| words.split(" on <").next().unwrap_or_default().to_owned();
+    let read = |doc: &str| {
+        let err = parse_mjcf_str(doc).expect_err("the reader refuses it");
+        attribute(&err.to_string())
+    };
+    let camera = more_refusal(|m| {
+        let camera = &mut m.worldbody.children[0].cameras[0];
+        camera.fovy = Some(f64::NAN);
+        camera.principalpixel = Some([f64::NAN, 0.0]);
+    });
+    assert_eq!(attribute(&camera), "principalpixel", "{camera}");
+    let written = MORE.replace(
+        r#"<camera name="c"/>"#,
+        r#"<camera name="c" fovy="nan" principalpixel="nan 0"/>"#,
     );
+    assert_eq!(read(&written), "principalpixel");
+    let flexcomp = more_refusal(|m| {
+        let flexcomp = &mut m.worldbody.flexcomps[0];
+        flexcomp.flex.radius = f64::NAN;
+        flexcomp.origin = Some([f64::NAN, 0.0, 0.0]);
+    });
+    assert_eq!(attribute(&flexcomp), "radius", "{flexcomp}");
+    let written = MORE.replace(
+        r#"<flexcomp name="f""#,
+        r#"<flexcomp name="f" origin="nan 0 0" radius="nan""#,
+    );
+    assert_eq!(read(&written), "radius");
+    let general = refusal(|m| {
+        m.actuators.push(MjcfActuator {
+            actuator_type: MjcfActuatorType::General,
+            joint: Some("j".into()),
+            dynprm: sim_mjcf::Prefix::new(&[f64::NAN]),
+            gainprm: sim_mjcf::Prefix::new(&[f64::NAN]),
+            ..MjcfActuator::default()
+        });
+    });
+    assert_eq!(attribute(&general), "gainprm", "{general}");
+    let written = FIXTURE.replace(
+        "</mujoco>",
+        r#"<actuator><general joint="j" dynprm="nan" gainprm="nan"/></actuator></mujoco>"#,
+    );
+    assert_eq!(read(&written), "gainprm");
+    let element = |words: &str| words.split('>').next().unwrap_or_default().to_owned();
+    let paired = MORE
+        .replace(
+            r#"<geom size="0.1"/><camera name="c"/>"#,
+            r#"<geom name="g1" size="0.1"/><camera name="c"/>"#,
+        )
+        .replace(
+            "</worldbody>",
+            r#"<geom name="g2" size="0.1"/></worldbody>"#,
+        )
+        .replace(
+            "</deformable>",
+            r#"</deformable><contact><pair name="p" geom1="g1" geom2="g2"/></contact>"#,
+        );
+    let flex = refusal_in(&paired, |m| {
+        m.flex[0].margin = f64::NAN;
+        m.contact.pairs[0].margin = Some(f64::NAN);
+    });
+    assert_eq!(element(&flex), "margin on <contact", "{flex}");
+    let written = paired
+        .replace(
+            r#"element="0 1 1 2"/>"#,
+            r#"element="0 1 1 2"><contact margin="nan"/></flex>"#,
+        )
+        .replace(r#"geom2="g2"/>"#, r#"geom2="g2" margin="nan"/>"#);
+    let err = parse_mjcf_str(&written).expect_err("the reader refuses it");
+    assert_eq!(element(&err.to_string()), "margin on <contact", "{err}");
 }
 
 /// The numbers are checked before any other value the reader checks: a

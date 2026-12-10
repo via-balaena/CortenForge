@@ -164,36 +164,32 @@ pub fn name_assets(mjcf: &mut MjcfModel) -> Result<()> {
 /// `ProcessVertices`, `user_mesh.cc:543-561`): the vertex count a multiple of
 /// 3, then the face count, then each vertex finite (a `NaN` or an infinity
 /// written in a document is refused as it is read, registry `D-NONFINITE`;
-/// one set in code by the reader's checks, which call
-/// [`written_counts_fault`] so the counts are named first). MuJoCo checks
-/// them before it names the meshes and checks their names; this crate checks
-/// them since Rigid-loading PR RL-9d, after every name (ledger L353).
+/// one set in code is refused here). MuJoCo checks them before it names the
+/// meshes and checks their names; this crate checks them since Rigid-loading
+/// PR RL-9d, after every name (ledger L353).
 pub fn check_written_counts(meshes: &[MjcfMesh]) -> Result<()> {
-    meshes
-        .iter()
-        .enumerate()
-        .try_for_each(|(i, mesh)| written_counts_fault(mesh, i))
-}
-
-/// Mesh `i`'s written vertices and faces as [`check_written_counts`] checks
-/// them; the reader's number checks call it on a mesh holding a vertex that
-/// is not finite, which MuJoCo's compiler checks itself.
-pub fn written_counts_fault(mesh: &MjcfMesh, i: usize) -> Result<()> {
-    let vertex = mesh.vertex.as_deref().unwrap_or_default();
-    let face = mesh.face.as_deref().unwrap_or_default();
-    let reason = if !vertex.len().is_multiple_of(3) {
-        "vertex data must be a multiple of 3".to_owned()
-    } else if !face.len().is_multiple_of(3) {
-        "face data must be a multiple of 3".to_owned()
-    } else if let Some(v) = vertex
-        .chunks_exact(3)
-        .position(|c| !c.iter().all(|x| x.is_finite()))
-    {
-        format!("vertex coordinate {v} is not finite")
-    } else {
-        return Ok(());
-    };
-    Err(MjcfError::invalid_model(reason).at(Location::nth(ElementKind::Mesh, Some(&mesh.name), i)))
+    for (i, mesh) in meshes.iter().enumerate() {
+        let vertex = mesh.vertex.as_deref().unwrap_or_default();
+        let face = mesh.face.as_deref().unwrap_or_default();
+        let reason = if !vertex.len().is_multiple_of(3) {
+            "vertex data must be a multiple of 3".to_owned()
+        } else if !face.len().is_multiple_of(3) {
+            "face data must be a multiple of 3".to_owned()
+        } else if let Some(v) = vertex
+            .chunks_exact(3)
+            .position(|c| !c.iter().all(|x| x.is_finite()))
+        {
+            format!("vertex coordinate {v} is not finite")
+        } else {
+            continue;
+        };
+        return Err(MjcfError::invalid_model(reason).at(Location::nth(
+            ElementKind::Mesh,
+            Some(&mesh.name),
+            i,
+        )));
+    }
+    Ok(())
 }
 
 /// The meshes MuJoCo 3.5.0 makes a convex hull of (`mjCModel::TryCompile`,
@@ -407,7 +403,9 @@ impl ModelBuilder {
     }
 
     /// Each height field compiled as MuJoCo 3.5.0 compiles it, one after
-    /// another ([`compile_hfield`]), used by a geom or not; its caller,
+    /// another ([`compile_hfield`]), used by a geom or not, but one whose size
+    /// is not a number, which MuJoCo compiles where no geom takes it, refused
+    /// in the reader's words (registry `D-NONFINITE`); its caller,
     /// `model_from_mjcf_unwrapped`, holds the fault and says at the call
     /// where it is named.
     pub(crate) fn compile_hfields(

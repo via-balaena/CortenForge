@@ -151,6 +151,50 @@ fn a_cable_geom_of_no_type_is_refused() {
     }
 }
 
+/// A cable of boxes whose `size` makes a segment's length past a double's
+/// range, each box's size half its segment's length, is refused, its first
+/// such geom named; MuJoCo 3.5.0 loads it, the geom's size infinite (registry
+/// `D-NONFINITE`; measured 2026-12-09, review round 1). The document is made
+/// from a template, so the census does not hold it: a MuJoCo process that
+/// had stepped it as the census steps a document then failed to load the
+/// next document, in each of three runs (measured: refused twice, aborted
+/// once), and the census's goldens are made in one process.
+#[test]
+fn a_cable_of_boxes_whose_size_makes_a_box_past_a_doubles_range_is_refused() {
+    let doc = format!(
+        r#"<mujoco><worldbody><composite type="cable" count="4 1 1" curve="s" size="{size}"><geom type="box" size=".01 .01 .01"/></composite></worldbody></mujoco>"#,
+        size = "4e38"
+    );
+    assert_eq!(
+        load_model(&doc).unwrap_err().to_string(),
+        "size on <geom> is not finite (inf) (geom 'G2' in body 'B_last')"
+    );
+}
+
+/// A cable's geom size that is not a number, set in code (the reader refuses
+/// one written), is its geoms': refused in the reader's words where the
+/// cable's `fromto` sets the place, a capsule's second, and in MuJoCo
+/// 3.5.0's compiler's where the geoms keep it, as a geom's
+/// (`built_in_code.rs`). MuJoCo's spec holds no composite to compare.
+#[test]
+fn a_cables_geom_size_that_is_not_a_number_is_its_geoms() {
+    let doc = cable("", r#"<geom type="capsule" size=".01 .5 .3"/>"#);
+    for (place, words) in [
+        (
+            1,
+            "size on <geom> is not finite (NaN) (geom 'G0' in body 'B_first')",
+        ),
+        (0, "nan size in geom (geom 'G0' in body 'B_first')"),
+        (2, "nan size in geom (geom 'G0' in body 'B_first')"),
+    ] {
+        let mut mjcf = sim_mjcf::parse_mjcf_str(&doc).expect("parses");
+        let geom = mjcf.worldbody.composites[0].geom.as_mut().expect("a geom");
+        geom.size[place] = f64::NAN;
+        let err = sim_mjcf::model_from_mjcf(&mjcf, None).expect_err("refused");
+        assert_eq!(err.to_string(), words, "size {place}");
+    }
+}
+
 /// A cable whose `size` makes its geoms' `fromto` past a double's range is
 /// refused, its first such geom named. MuJoCo 3.5.0 refuses it too, in other
 /// words and on another geom: "nan size in geom", `G2` (measured

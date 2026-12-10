@@ -702,7 +702,7 @@ fn an_unnamed_bodys_inertia_error_names_it_by_its_index() {
 }
 
 #[test]
-fn a_full_inertia_replaced_by_the_geoms_is_still_refused_where_mujoco_refuses_it() {
+fn a_full_inertia_replaced_by_the_geoms_is_still_refused_as_the_reader_or_mujoco_refuses_it() {
     // MuJoCo makes every fullinertia principal before inertiafromgeom="true"
     // replaces it: its refusal stands, and a NaN one, which the decomposition
     // passes, is replaced (both measured on MuJoCo 3.5.0). sim-mjcf's reader

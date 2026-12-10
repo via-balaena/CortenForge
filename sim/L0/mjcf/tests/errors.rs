@@ -284,6 +284,24 @@ fn a_keyframe_or_an_inertial_built_in_code_is_checked_for_finite_numbers() {
     }
 }
 
+/// A keyframe's `qpos` padded from a flexcomp point body's position past a
+/// double's range is refused, naming the padded value: a class makes the
+/// joints' type free, so a short key's pad for each point body's joint is
+/// the body's position (`key_qpos_write`), and the point times the scale
+/// overflows. MuJoCo 3.5.0 loads it, the body's position infinite, and both
+/// load it without the key (registry `D-NONFINITE`; measured 2026-12-09,
+/// review round 1).
+#[test]
+fn a_keyframe_padded_from_a_position_past_a_doubles_range_is_refused() {
+    let doc = r#"<mujoco><default><joint type="free"/></default><worldbody><body name="h"><flexcomp name="f" type="direct" dim="1" point="0 0 0 1e308 0 0" element="0 1" scale="10 1 1" mass="1"><edge equality="false"/></flexcomp></body></worldbody><keyframe><key qpos="0"/></keyframe></mujoco>"#;
+    assert_eq!(
+        load_model(doc).unwrap_err().to_string(),
+        "qpos[3] on <key> is not finite (inf) (key #0)"
+    );
+    let unpadded = doc.replace(r#"<keyframe><key qpos="0"/></keyframe>"#, "");
+    assert!(load_model(&unpadded).is_ok());
+}
+
 #[test]
 fn a_mocap_body_or_composite_error_names_its_element() {
     assert_located(
@@ -355,6 +373,24 @@ fn a_height_field_built_in_code_with_a_nan_size_is_refused() {
             "size {place}"
         );
     }
+    // A NaN before an infinity: MuJoCo meets the NaN, on the geom (measured
+    // through its spec, "NaN inf"); the infinity is not named.
+    let mut nan_inf = model.clone();
+    nan_inf.hfields[0].size[..2].copy_from_slice(&[f64::NAN, f64::INFINITY]);
+    let err = sim_mjcf::model_from_mjcf(&nan_inf, None).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "nan size in geom (geom #0 in body 'world')"
+    );
+    // The geom's own size, which the field sets, MuJoCo's compiler never
+    // meets (its spec compiles it, measured): refused in the reader's words.
+    let mut own = model.clone();
+    own.worldbody.geoms[0].size = sim_mjcf::Prefix::new(&[f64::NAN]);
+    let err = sim_mjcf::model_from_mjcf(&own, None).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "size on <geom> is not finite (NaN) (geom #0 in body 'world')"
+    );
     model.hfields[0].size[0] = f64::NAN;
     model.worldbody.geoms.clear();
     let err = sim_mjcf::model_from_mjcf(&model, None).unwrap_err();

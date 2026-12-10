@@ -1,6 +1,7 @@
-//! The reader's checks of a number, made again on every number a model holds
+//! The reader's checks of a number, made on every number a model holds
 //! (ledger L531): a model built in code, or read from `.mjb`, reaches the
-//! builder holding numbers no reader checked.
+//! builder holding numbers no reader checked, and a read one holds the
+//! vertices the reader makes for a built-in mesh.
 //!
 //! Each number is refused as the reader refuses it written
 //! (`parser::attrs`): a NaN or an infinity (registry `D-NONFINITE`), a
@@ -8,15 +9,35 @@
 //! attribute MuJoCo 3.5.0 reads as a `float` ([`read_as_float`]), one past a
 //! float's range or, other than zero, below its smallest normal float — the
 //! last two in the reader's words for a number out of range, the value
-//! printed where the reader prints the text written. Three numbers MuJoCo's
-//! compiler checks itself are refused in its words: a geom's `size` that is
-//! not a number (`user_objects.cc:3773`), here; a mesh's `vertex` that is not
-//! finite (`user_mesh.cc:559`), here, after the mesh's counts, as MuJoCo
-//! checks them (`builder::mesh::written_counts_fault`); and a height field's
-//! `size` that is not a number, which MuJoCo checks on a geom that takes the
-//! field, passed here for the geoms to refuse (`builder::geom`), and refused
-//! in the reader's words where no geom takes it, once the fields compile
-//! (`compile_hfields`).
+//! printed where the reader prints the text written. A mesh's `vertex` below
+//! the smallest normal float is taken: the reader makes a built-in mesh's
+//! vertices, MuJoCo's own floats, some that small, and the model holds no
+//! record of which are written (ledger L532).
+//!
+//! Three numbers MuJoCo's compiler checks itself are refused in its words
+//! where it meets them:
+//! - a geom's `size` that is not a number, which MuJoCo checks once the
+//!   geom's `fromto`, fit or asset has set the places its type sets
+//!   (`user_objects.cc:3677-3776`): passed here and refused with the geom's
+//!   size (`validation`, `builder::geom::resolve_geom_fromto`), in MuJoCo's
+//!   words where the geom keeps it, in the reader's where one of those sets
+//!   its place or where it is a class's that no geom keeps;
+//! - a mesh's `vertex` that is not finite (`user_mesh.cc:559`): passed here
+//!   and refused where this crate checks a mesh's counts, after the names
+//!   (`builder::mesh::check_written_counts`, ledger L353), as MuJoCo's
+//!   compiler refuses a built-in mesh's made one after its reader's checks;
+//! - a height field's `size` that is not a number, which MuJoCo checks on a
+//!   geom that takes the field: passed here for the geoms to refuse
+//!   (`builder::geom`), and refused in the reader's words where no geom takes
+//!   it, once the fields compile (`compile_hfields`).
+//!
+//! A geom's `fromto` keeps the reader's words: MuJoCo's spec refuses a NaN
+//! past its first number in the size it sets ("nan size in geom") and reads
+//! a NaN first number as no `fromto` (registry `D-CODE-BUILT`).
+//!
+//! A geom's or a height field's size is checked here up to its first number
+//! that is not a number, a mesh's vertices up to the first that is not
+//! finite.
 //!
 //! Each struct the model holds is taken apart field by field, so a field
 //! added to the model is a compile error here until it is checked or passed
@@ -24,7 +45,7 @@
 //! them, and the elements in MuJoCo's schema's order of sections: the
 //! compiler, option and statistic, the classes, the numerics, the assets,
 //! the world body and its tree (a body, then what it holds kind by kind),
-//! the contact pairs, the flexes and skins, the equalities, the tendons, the
+//! the flexes and skins, the contact pairs, the equalities, the tendons, the
 //! actuators, the sensors and the keyframes. A number the reader does not
 //! read is checked too, named by its field: an option this crate keeps of
 //! its own (`regularization`, `friction_smoothing`), and the poses frame
@@ -32,9 +53,11 @@
 //! `quat_as_written`).
 //!
 //! A number the front end makes from finite ones can overflow — the size a
-//! `fromto` gives a geom or a site, a composite's `fromto`, a flexcomp point
-//! body's inertia — and is checked where it is made or taken
-//! (`builder::geom`, `validation`).
+//! `fromto` gives a geom or a site, a composite's `fromto`, a cable box's
+//! size, a flexcomp point body's inertia, and the `qpos` a keyframe is
+//! padded with from a flexcomp point body's position — and is checked where
+//! it is made or taken (`builder::geom`, `validation`,
+//! `builder::resolve_keyframe`).
 
 use nalgebra::{Vector3, Vector4};
 
@@ -99,12 +122,7 @@ pub(super) fn check(mjcf: &MjcfModel) -> Result<()> {
         numbers("numeric", "data", data)
             .map_err(|e| e.at(Location::named(ElementKind::Numeric, name)))?;
     }
-    for (i, mesh) in meshes.iter().enumerate() {
-        // MuJoCo's compiler checks a mesh's vertices itself, after its counts
-        // (`user_mesh.cc:543-561`), and so does this crate, in its words.
-        if !mesh.vertex.values().all(f64::is_finite) {
-            crate::builder::mesh::written_counts_fault(mesh, i)?;
-        }
+    for mesh in meshes {
         mesh_numbers(mesh).map_err(|e| e.at(Location::named(ElementKind::Mesh, &mesh.name)))?;
     }
     for hfield in hfields {
@@ -115,18 +133,23 @@ pub(super) fn check(mjcf: &MjcfModel) -> Result<()> {
         material_numbers(material)
             .map_err(|e| e.at(Location::named(ElementKind::Material, &material.name)))?;
     }
-    body_numbers(worldbody)?;
-    let MjcfContact { pairs, excludes: _ } = contact;
-    for (i, pair) in pairs.iter().enumerate() {
-        pair_numbers(pair)
-            .map_err(|e| e.at(Location::nth(ElementKind::Pair, pair.name.as_deref(), i)))?;
-    }
+    // The world body holds no number of its own, no inertial and no joint:
+    // the reader refuses each before reading a number of it (`parser`,
+    // `parser::body`), and a model's are refused so after the numbers
+    // (`reader_checks::world_body`, `builder::front_end`). What else it holds
+    // is checked here.
+    body_and(worldbody, false)?;
     for flex in flex {
         flex_numbers(flex, "flex", "vertex")
             .map_err(|e| e.at(Location::named(ElementKind::Flex, &flex.name)))?;
     }
     for skin in skins {
         skin_numbers(skin).map_err(|e| e.at(Location::named(ElementKind::Skin, &skin.name)))?;
+    }
+    let MjcfContact { pairs, excludes: _ } = contact;
+    for (i, pair) in pairs.iter().enumerate() {
+        pair_numbers(pair)
+            .map_err(|e| e.at(Location::nth(ElementKind::Pair, pair.name.as_deref(), i)))?;
     }
     equality_numbers(equality)?;
     for (i, tendon) in tendons.iter().enumerate() {
@@ -228,6 +251,32 @@ thread_local! {
 /// Each number of `attribute` on `element` as the reader checks it written
 /// (`parser::attrs`'s `real_token`).
 fn numbers(element: &str, attribute: &str, field: &impl Numbers) -> Result<()> {
+    checked(element, attribute, field, true)
+}
+
+/// `field`'s numbers before its first that is not a number, which is refused
+/// where MuJoCo's compiler meets it (a geom's or a height field's size; the
+/// module doc).
+fn up_to_nan(field: &impl Numbers) -> Vec<f64> {
+    field.values().take_while(|x| !x.is_nan()).collect()
+}
+
+/// A mesh's vertices before its first that is not finite, as [`numbers`]
+/// checks them but a number below the smallest normal float taken: the reader
+/// makes a built-in mesh's vertices (`parser::asset`), MuJoCo's own `float`s,
+/// some that small, which MuJoCo keeps, and the model holds no record of which
+/// vertices are written (ledger L532). One that is not finite is refused
+/// where this crate checks a mesh's counts, after the names
+/// (`builder::mesh::check_written_counts`), as MuJoCo's compiler refuses a
+/// made one after its reader's checks.
+fn vertices(field: &impl Numbers) -> Result<()> {
+    let finite: Vec<f64> = field.values().take_while(|x| x.is_finite()).collect();
+    checked("mesh", "vertex", &finite, false)
+}
+
+/// [`numbers`]'s rule; where `small_floats` is false, a float below the
+/// smallest normal float is taken.
+fn checked(element: &str, attribute: &str, field: &impl Numbers, small_floats: bool) -> Result<()> {
     #[cfg(test)]
     NAMED.with_borrow_mut(|named| {
         if let Some(named) = named {
@@ -243,8 +292,9 @@ fn numbers(element: &str, attribute: &str, field: &impl Numbers) -> Result<()> {
         // `as` rounds to the nearest float, past its range to an infinity.
         #[allow(clippy::cast_possible_truncation)]
         let single = x as f32;
-        let past_float =
-            float && x != 0.0 && (single.is_infinite() || single.abs() < f32::MIN_POSITIVE);
+        let past_float = float
+            && x != 0.0
+            && (single.is_infinite() || (small_floats && single.abs() < f32::MIN_POSITIVE));
         if subnormal || past_float {
             return Err(MjcfError::out_of_range_in(
                 element,
@@ -499,7 +549,7 @@ fn geom_class_numbers(geom: &MjcfGeomDefaults) -> Result<()> {
     numbers(g, "axisangle", axisangle)?;
     numbers(g, "xyaxes", xyaxes)?;
     numbers(g, "zaxis", zaxis)?;
-    numbers(g, "size", size)?;
+    numbers(g, "size", &up_to_nan(size))?;
     numbers(g, "fromto", fromto)?;
     numbers(g, "fitscale", fitscale)?;
     numbers(g, "fluidcoef", fluidcoef)?;
@@ -641,7 +691,7 @@ fn mesh_numbers(mesh: &MjcfMesh) -> Result<()> {
     numbers(m, "refpos", refpos)?;
     numbers(m, "refquat", refquat)?;
     numbers(m, "scale", scale)?;
-    numbers(m, "vertex", vertex)?;
+    vertices(vertex)?;
     numbers(m, "normal", normal)?;
     numbers(m, "texcoord", texcoord)
 }
@@ -656,10 +706,7 @@ fn hfield_numbers(hfield: &MjcfHfield) -> Result<()> {
         file: _,
         content_type: _,
     } = hfield;
-    // A size that is not a number is the geoms' to refuse, as MuJoCo's
-    // compiler refuses it on a geom that takes the field (`compile_hfields`).
-    let size: Vec<f64> = size.iter().copied().filter(|x| !x.is_nan()).collect();
-    numbers("hfield", "size", &size)?;
+    numbers("hfield", "size", &up_to_nan(size))?;
     numbers("hfield", "elevation", elevation)
 }
 
@@ -696,13 +743,13 @@ fn camera_numbers(camera: &MjcfCamera) -> Result<()> {
     numbers(c, "axisangle", axisangle)?;
     numbers(c, "xyaxes", xyaxes)?;
     numbers(c, "zaxis", zaxis)?;
-    numbers(c, "fovy", fovy)?;
-    numbers(c, "user", user)?;
-    numbers(c, "sensorsize", sensorsize)?;
-    numbers(c, "focal", focal)?;
-    numbers(c, "focalpixel", focalpixel)?;
+    numbers(c, "principalpixel", principalpixel)?;
     numbers(c, "principal", principal)?;
-    numbers(c, "principalpixel", principalpixel)
+    numbers(c, "focalpixel", focalpixel)?;
+    numbers(c, "focal", focal)?;
+    numbers(c, "sensorsize", sensorsize)?;
+    numbers(c, "fovy", fovy)?;
+    numbers(c, "user", user)
 }
 
 fn light_numbers(light: &MjcfLight) -> Result<()> {
@@ -716,10 +763,14 @@ fn light_numbers(light: &MjcfLight) -> Result<()> {
     numbers("light", "dir", dir)
 }
 
-/// A body's numbers, then what it holds, kind by kind; the world body's
-/// own, which it cannot hold (`World body cannot have attributes`), are
-/// checked as any body's.
+/// A body's numbers, then what it holds, kind by kind.
 fn body_numbers(body: &MjcfBody) -> Result<()> {
+    body_and(body, true)
+}
+
+/// What `body` holds, kind by kind, after its own numbers, its inertial's and
+/// its joints' where `own`.
+fn body_and(body: &MjcfBody, own: bool) -> Result<()> {
     let MjcfBody {
         name,
         pos,
@@ -750,7 +801,7 @@ fn body_numbers(body: &MjcfBody) -> Result<()> {
         plugin: _,
         child_classes: _,
     } = body;
-    let own = || -> Result<()> {
+    let own_numbers = || -> Result<()> {
         let b = "body";
         numbers(b, "pos", pos)?;
         numbers(b, "quat", quat)?;
@@ -763,12 +814,14 @@ fn body_numbers(body: &MjcfBody) -> Result<()> {
         numbers(b, "pose_as_written", pose_as_written)?;
         numbers(b, "quat_as_written", quat_as_written)
     };
-    own().map_err(|e| e.at(Location::named(ElementKind::Body, name)))?;
-    if let Some(inertial) = inertial {
+    if own {
+        own_numbers().map_err(|e| e.at(Location::named(ElementKind::Body, name)))?;
+    }
+    if let Some(inertial) = inertial.as_ref().filter(|_| own) {
         inertial_numbers(inertial)
             .map_err(|e| e.at(Location::named(ElementKind::Inertial, "").in_body(name)))?;
     }
-    for joint in joints {
+    for joint in joints.iter().filter(|_| own) {
         joint_numbers(joint)
             .map_err(|e| e.at(Location::named(ElementKind::Joint, &joint.name).in_body(name)))?;
     }
@@ -956,12 +1009,7 @@ fn geom_numbers(geom: &MjcfGeom) -> Result<()> {
     numbers(g, "axisangle", axisangle)?;
     numbers(g, "xyaxes", xyaxes)?;
     numbers(g, "zaxis", zaxis)?;
-    // MuJoCo's compiler refuses a NaN size in its own words, before any
-    // check this crate's reader makes of the size (`user_objects.cc:3773`).
-    if size.values().any(f64::is_nan) {
-        return Err(MjcfError::invalid_model("nan size in geom"));
-    }
-    numbers(g, "size", size)?;
+    numbers(g, "size", &up_to_nan(size))?;
     numbers(g, "fromto", fromto)?;
     numbers(g, "friction", friction)?;
     numbers(g, "density", density)?;
@@ -1134,7 +1182,7 @@ fn composite_geom_numbers(geom: &CompositeGeom) -> Result<()> {
         priority: _,
     } = geom;
     let g = "geom";
-    numbers(g, "size", size)?;
+    numbers(g, "size", &up_to_nan(size))?;
     numbers(g, "rgba", rgba)?;
     numbers(g, "friction", friction)?;
     numbers(g, "mass", mass)?;
@@ -1189,6 +1237,9 @@ fn flexcomp_numbers(flexcomp: &MjcfFlexcomp) -> Result<()> {
     numbers(f, "scale", scale)?;
     numbers(f, "mass", mass)?;
     numbers(f, "inertiabox", inertiabox)?;
+    // Its flex's radius, where the reader reads it (`flex_numbers` checks
+    // it again, and passes it).
+    numbers(f, "radius", &flex.radius)?;
     numbers(f, "origin", origin)?;
     numbers(f, "pos", pos)?;
     numbers(f, "quat", quat)?;
@@ -1599,9 +1650,9 @@ fn actuator_numbers(actuator: &MjcfActuator) -> Result<()> {
     numbers(a, "kv", kv)?;
     numbers(a, "dampratio", dampratio)?;
     numbers(a, "inheritrange", inheritrange)?;
-    numbers(a, "dynprm", dynprm)?;
     numbers(a, "gainprm", gainprm)?;
     numbers(a, "biasprm", biasprm)?;
+    numbers(a, "dynprm", dynprm)?;
     numbers(a, "tausmooth", tausmooth)?;
     numbers(a, "area", area)?;
     numbers(a, "diameter", diameter)?;

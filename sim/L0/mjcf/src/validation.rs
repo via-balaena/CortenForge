@@ -700,7 +700,8 @@ fn check_pairs(model: &MjcfModel) -> Result<()> {
 
 /// Each geom's height field and size, then each site's type and size, body
 /// by body from the world down, as MuJoCo 3.5.0 compiles a body's geoms,
-/// then its sites, then its children.
+/// then its sites, then its children; then a class's geom size that is not a
+/// number.
 fn check_sizes(model: &MjcfModel) -> Result<()> {
     for (body_id, first_geom, body) in bodies_in_order(&model.worldbody) {
         for (k, geom) in body.geoms.iter().enumerate() {
@@ -718,6 +719,20 @@ fn check_sizes(model: &MjcfModel) -> Result<()> {
                     ),
                 )
             })?;
+        }
+    }
+    // A class's geom size that is not a number, which no geom keeps (each
+    // geom holding one is refused above, or as its `fromto` is resolved):
+    // MuJoCo loads it, and it is refused in the reader's words.
+    for (i, class) in model.defaults.iter().enumerate() {
+        if class
+            .geom
+            .as_ref()
+            .and_then(|geom| geom.size)
+            .is_some_and(|size| size.given().iter().any(|x| x.is_nan()))
+        {
+            return Err(MjcfError::non_finite("geom", "size", f64::NAN)
+                .at(crate::reader_checks::class_location(class, i)));
         }
     }
     Ok(())
@@ -770,22 +785,27 @@ fn check_geom_hfield(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
 }
 
 /// Check a geom's size: finite, then as MuJoCo 3.5.0's `checksize`
-/// ([`checksize`], on the size its `fromto` gave).
+/// ([`checksize`], on the size its `fromto` gave), then a NaN the geom keeps.
 ///
 /// Rejects NaN or ±Inf in the `size` at the validation boundary so
 /// that downstream mass/volume computation, mesh construction, and collision
 /// code can assume finite geometry (a non-finite `fromto` is refused where the
 /// resolve pass resolves it, `resolve_geom_fromto`). A size the model holds is
-/// refused before, by the reader's checks; what reaches this is one a
-/// `fromto` gives, whose length can overflow. MuJoCo first fits a
-/// sphere, capsule, cylinder, ellipsoid or box that names a mesh to the
-/// mesh (`FitGeom`, `user_objects.cc:3739`), replacing its size, and checks
-/// the fitted size: the builder fits it and checks that
-/// (`builder::fit`, `process_geom`), so its written size is not checked
-/// here. MuJoCo refuses a plane or height field that names a mesh, in the
-/// words of its `fitaabb` mode (`user_mesh.cc:1008-1009`, `:1047`), and so
-/// does this; a plane in a moving body it refuses first, as not static,
-/// where this names the mesh (ledger L353).
+/// refused before, by the reader's checks, up to its first NaN; what reaches
+/// this otherwise is a size the front end makes, which can overflow: one a
+/// `fromto` gives, and a cable box's, half its segment's length
+/// (`builder::composite`). MuJoCo checks a NaN size once the geom's `fromto`,
+/// fit or asset has set the places its type sets (`user_objects.cc:3677-3776`):
+/// a NaN the geom keeps is refused in its words, after `checksize`, and one
+/// in a place those set, which its compiler never meets, in the reader's.
+/// MuJoCo first fits a sphere, capsule, cylinder, ellipsoid or box that names
+/// a mesh to the mesh (`FitGeom`, `user_objects.cc:3739`), replacing its
+/// size, and checks the fitted size: the builder fits it and checks that
+/// (`builder::fit`, `process_geom`), so its written size is checked here for
+/// a NaN only. MuJoCo refuses a plane or height field that names a mesh, in
+/// the words of its `fitaabb` mode (`user_mesh.cc:1008-1009`, `:1047`),
+/// before its size, and so does this; a plane in a moving body it refuses
+/// first, as not static, where this names the mesh (ledger L353).
 /// Other numeric fields
 /// (orientation, friction, density, solver params) are out of scope here;
 /// mass/inertia have separate validation
@@ -793,26 +813,44 @@ fn check_geom_hfield(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
 /// audit candidate.
 fn check_geom_size(geom: &MjcfGeom, fitaabb: bool, at: impl Fn() -> Location) -> Result<()> {
     // A geom's `fromto` is its pose and size already (the resolve pass refuses
-    // a non-finite one; the size it gives is checked here).
+    // a non-finite one, and a size that is not a number only where the
+    // `fromto` sets it; the size it gives is checked here).
     let size = geom.size.map_or([0.0; 3], |s| s.over([0.0; 3]));
-    if let Some(v) = size.iter().find(|v| !v.is_finite()) {
+    let kind = geom.geom_type.unwrap_or(MjcfGeomType::Sphere);
+    let fitted = !matches!(kind, MjcfGeomType::Mesh | MjcfGeomType::Sdf)
+        && geom.mesh.as_deref().is_some_and(|m| !m.is_empty());
+    if fitted && matches!(kind, MjcfGeomType::Plane | MjcfGeomType::Hfield) {
+        let reason = if fitaabb {
+            "invalid fittype in mesh"
+        } else {
+            "invalid geom type in fitting mesh"
+        };
+        return Err(MjcfError::invalid_value("geom", "type", reason).at(at()));
+    }
+    // A size that is not a number: MuJoCo's compiler refuses one the geom
+    // keeps, in its words, once it has set the places its type sets
+    // (`user_objects.cc:3739-3776`: a mesh's, an SDF's or a height field's
+    // every place from its asset; a fitted geom's first one, two or three, by
+    // type, `FitGeom`, `user_mesh.cc:985-1043`), and never meets one in a
+    // place it sets, which is refused in the reader's words.
+    let set = match kind {
+        MjcfGeomType::Mesh | MjcfGeomType::Sdf | MjcfGeomType::Hfield => 3,
+        MjcfGeomType::Sphere if fitted => 1,
+        MjcfGeomType::Capsule | MjcfGeomType::Cylinder if fitted => 2,
+        _ if fitted => 3,
+        _ => 0,
+    };
+    let kept_nan = size[set..].iter().any(|v| v.is_nan());
+    if !kept_nan && let Some(v) = size.iter().find(|v| !v.is_finite()) {
         return Err(MjcfError::non_finite("geom", "size", *v).at(at()));
     }
-    let kind = geom.geom_type.unwrap_or(MjcfGeomType::Sphere);
-    if !matches!(kind, MjcfGeomType::Mesh | MjcfGeomType::Sdf)
-        && geom.mesh.as_deref().is_some_and(|m| !m.is_empty())
-    {
-        if matches!(kind, MjcfGeomType::Plane | MjcfGeomType::Hfield) {
-            let reason = if fitaabb {
-                "invalid fittype in mesh"
-            } else {
-                "invalid geom type in fitting mesh"
-            };
-            return Err(MjcfError::invalid_value("geom", "type", reason).at(at()));
-        }
-        return Ok(());
+    if !fitted {
+        checksize(kind, size).map_err(|e| e.at(at()))?;
     }
-    checksize(kind, size).map_err(|e| e.at(at()))
+    if kept_nan {
+        return Err(MjcfError::invalid_model("nan size in geom").at(at()));
+    }
+    Ok(())
 }
 
 /// MuJoCo 3.5.0's `checksize` (`user_objects.cc:152-167`): a plane's third
@@ -1142,14 +1180,20 @@ mod tests {
     }
 
     /// Asserts that `model` is refused for a NaN size of an unnamed geom in
-    /// `body`, in MuJoCo's compiler's words.
+    /// `body`, in MuJoCo's compiler's words, the geom located by its index as
+    /// the geoms' sizes are checked.
     fn assert_geom_nan_size(model: &MjcfModel, body: &str) {
         let err = validate(model).unwrap_err();
         assert!(
             matches!(&err, MjcfError::InvalidModel { reason, .. } if reason == "nan size in geom"),
             "{err}"
         );
-        assert_unnamed_geom_in(&err, body);
+        let words = err.to_string();
+        assert!(
+            words.starts_with("nan size in geom (geom #")
+                && words.ends_with(&format!(" in body '{body}')")),
+            "{err}"
+        );
     }
 
     /// Asserts that `err` is located at an unnamed geom of `body`, which is
