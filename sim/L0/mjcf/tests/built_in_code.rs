@@ -1263,7 +1263,7 @@ fn set_class_camera(m: &mut MjcfModel, set: impl FnOnce(&mut MjcfCamera)) {
 #[test]
 fn a_flexcomps_flex_holds_only_what_its_elements_write() {
     let at = "(flex 'g' in body 'h')";
-    let cases: [(fn(&mut MjcfModel), String); 8] = [
+    let cases: [(fn(&mut MjcfModel), String); 10] = [
         (
             |m| g(m).flex.body = vec!["v0".into()],
             format!("unrecognized attribute 'body' on <flexcomp> {at}"),
@@ -1275,6 +1275,10 @@ fn a_flexcomps_flex_holds_only_what_its_elements_write() {
         (
             |m| g(m).flex.vertices = vec![Vector3::zeros()],
             format!("unrecognized attribute 'vertex' on <flexcomp> {at}"),
+        ),
+        (
+            |m| g(m).flex.elemtexcoord = Some(vec![0, 1, 2]),
+            format!("unrecognized attribute 'elemtexcoord' on <flexcomp> {at}"),
         ),
         (
             |m| g(m).flex.bending_model = FlexBendingType::Bridson,
@@ -1296,6 +1300,12 @@ fn a_flexcomps_flex_holds_only_what_its_elements_write() {
             |m| g(m).flex.elements = vec![vec![0, 1, 2]],
             format!(
                 "invalid element on <flexcomp>: a flexcomp's flex takes its element from the flexcomp {at}"
+            ),
+        ),
+        (
+            |m| g(m).flex.texcoord = Some(vec![0.0; 18]),
+            format!(
+                "invalid texcoord on <flexcomp>: a flexcomp's flex takes its texcoord from the flexcomp {at}"
             ),
         ),
         (
@@ -1333,6 +1343,48 @@ fn a_flexcomps_flex_holds_only_what_its_elements_write() {
         "unrecognized attribute 'node' on <flexcomp> (flex 'g' in body 'world')",
     );
     taken(MORE, |m| g(m).flex.radius = 0.01);
+}
+
+/// A flex's and a flexcomp's drawing (registry `D-FLEX-VISUAL`) set in code:
+/// a number refused as the reader refuses it written, the colours and
+/// coordinates as floats; the rest taken.
+#[test]
+fn a_flexs_drawing_number_the_reader_refuses_is_refused() {
+    let cases: [(fn(&mut MjcfModel), &str); 5] = [
+        (
+            |m| m.flex[0].texcoord = Some(vec![f64::NAN, 0.0, 1.0, 0.0, 0.0, 1.0]),
+            "texcoord on <flex> is not finite (NaN) (flex 'cable')",
+        ),
+        (
+            |m| m.flex[0].rgba = Vector4::new(1e39, 0.0, 0.0, 1.0),
+            r#"number "1e39" is out of range in attribute 'rgba' on <flex> (flex 'cable')"#,
+        ),
+        (
+            |m| g(m).texcoord = Some(vec![1e-40; 18]),
+            r#"number "1e-40" is out of range in attribute 'texcoord' on <flexcomp> (flex 'g' in body 'h')"#,
+        ),
+        (
+            |m| g(m).flex.rgba = Vector4::new(f64::NAN, 0.0, 0.0, 1.0),
+            "rgba on <flexcomp> is not finite (NaN) (flex 'g' in body 'h')",
+        ),
+        // A flexcomp's `rgba` before its `origin`, as the reader reads them.
+        (
+            |m| {
+                g(m).flex.rgba = Vector4::new(1e39, 0.0, 0.0, 1.0);
+                g(m).origin = Some([f64::NAN, 0.0, 0.0]);
+            },
+            r#"number "1e39" is out of range in attribute 'rgba' on <flexcomp> (flex 'g' in body 'h')"#,
+        ),
+    ];
+    for (set, words) in cases {
+        more_refused(set, words);
+    }
+    taken(MORE, |m| {
+        m.flex[0].texcoord = Some(vec![0.5; 6]);
+        m.flex[0].elemtexcoord = Some(vec![-1, 9]);
+        m.flex[0].flatskin = true;
+    });
+    taken(MORE, |m| g(m).texcoord = Some(vec![3.4e38; 18]));
 }
 
 /// [`MORE`]'s flexcomp `g`, in body `h`.

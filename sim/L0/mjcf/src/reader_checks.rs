@@ -320,10 +320,11 @@ const FLEXCOMP: &str = "mujoco/body/flexcomp";
 
 /// A flex's attributes its element (`element`, [`FLEX`] or [`FLEXCOMP`])
 /// does not take: a `<flex>`'s `<edge>` takes no `equality`; a flexcomp
-/// takes no `body`, `node` or `vertex`, and its `<elasticity>` no
-/// `bending_model` (this crate's extension is a `<flex>`'s). A flexcomp's
-/// flex holds no `name`, `dim` or `element` either: the builder makes its
-/// own from the flexcomp's (`builder::flexcomp`). No flex holds a flexcomp
+/// takes no `body`, `node`, `vertex` or `elemtexcoord`, and its
+/// `<elasticity>` no `bending_model` (this crate's extension is a
+/// `<flex>`'s). A flexcomp's flex holds no `name`, `dim`, `element` or
+/// `texcoord` either: the builder makes its own from the flexcomp's
+/// (`builder::flexcomp`). No flex holds a flexcomp
 /// holder, which the builder sets on the flex it makes of a flexcomp. The
 /// other fields are values both elements take.
 fn flex_attributes(flex: &MjcfFlex, element: &str) -> Result<()> {
@@ -335,6 +336,8 @@ fn flex_attributes(flex: &MjcfFlex, element: &str) -> Result<()> {
         body,
         node,
         group: _,
+        rgba: _,
+        flatskin: _,
         priority: _,
         solmix: _,
         gap: _,
@@ -361,6 +364,8 @@ fn flex_attributes(flex: &MjcfFlex, element: &str) -> Result<()> {
         edge_equality,
         vertices,
         elements,
+        texcoord,
+        elemtexcoord,
         flexcomp_holder,
     } = flex;
     check_attributes(
@@ -369,6 +374,7 @@ fn flex_attributes(flex: &MjcfFlex, element: &str) -> Result<()> {
             ("body", !body.is_empty()),
             ("node", !node.is_empty()),
             ("vertex", !vertices.is_empty()),
+            ("elemtexcoord", elemtexcoord.is_some()),
         ],
     )?;
     check_attributes(
@@ -388,6 +394,7 @@ fn flex_attributes(flex: &MjcfFlex, element: &str) -> Result<()> {
             ("name", *name != unwritten.name),
             ("dim", *dim != unwritten.dim),
             ("element", !elements.is_empty()),
+            ("texcoord", texcoord.is_some()),
         ];
         if let Some(&(attribute, _)) = made.iter().find(|&&(_, held)| held) {
             return Err(MjcfError::invalid_value(

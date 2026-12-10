@@ -1,0 +1,1 @@
+<mujoco><worldbody><body name="a" pos="0 0 1"/><body name="b" pos="0.1 0 1"/><body name="c" pos="0 0.1 1"/></worldbody><deformable><flex name="f" dim="2" body="a b c" element="0 1 2"/></deformable></mujoco>

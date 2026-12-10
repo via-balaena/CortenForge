@@ -3255,14 +3255,18 @@ pub struct MjcfFlexcomp {
     pub point: Vec<f64>,
     /// A direct type's elements, dim + 1 point ids each.
     pub element: Vec<i32>,
+    /// Its flex's texture coordinates (`texcoord`), read as floats: drawing
+    /// only, not kept in the model (registry `D-FLEX-VISUAL`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub texcoord: Option<Vec<f64>>,
     /// Its vertex dofs.
     pub dof: FlexcompDof,
     /// Its pins.
     pub pins: MjcfFlexcompPins,
     /// Its `dim` as written (default 2), checked when it is made.
     pub dim: i32,
-    /// Its flex's own values (its `radius` and `group`, and its `<contact>`,
-    /// `<elasticity>` and `<edge>`): MuJoCo's flex defaults where they are
+    /// Its flex's own values (its `radius`, `rgba`, `flatskin` and `group`,
+    /// and its `<contact>`, `<elasticity>` and `<edge>`): MuJoCo's flex defaults where they are
     /// not written, never a class's (MuJoCo makes the flex from a
     /// default-constructed class, `xml_native_reader.cc:2707`).
     pub flex: MjcfFlex,
@@ -3295,6 +3299,7 @@ impl Default for MjcfFlexcomp {
             rigid: false,
             point: Vec::new(),
             element: Vec::new(),
+            texcoord: None,
             dof: FlexcompDof::Full,
             pins: MjcfFlexcompPins::default(),
             dim: 2,
@@ -4897,9 +4902,13 @@ impl FlexElastic2d {
 ///
 /// Contact parameters come from `<flex><contact>`, elasticity from `<flex><elasticity>`,
 /// and edge spring-damper from `<flex><edge>`. Direct `<flex>` attributes are
-/// `name`, `dim`, `radius`, `group`, `body`, `vertex` and `element`.
+/// `name`, `material`, `radius`, `rgba`, `flatskin`, `dim`, `group`, `body`,
+/// `node`, `vertex`, `element`, `texcoord` and `elemtexcoord`.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+// Mirrors MuJoCo's `<flex>` element and its children: `flatskin`,
+// `internal`, `vertcollide` and `passive` are each a bool in its schema.
+#[allow(clippy::struct_excessive_bools)]
 pub struct MjcfFlex {
     // --- Direct <flex> attributes ---
     /// Flex name.
@@ -4925,6 +4934,14 @@ pub struct MjcfFlex {
     pub node: Vec<String>,
     /// Visualization group (0-5).
     pub group: i32,
+    /// Its colour (`rgba`, MuJoCo's default 0.5 0.5 0.5 1), read as floats:
+    /// MuJoCo's renderer draws it, and no computation reads it, so the model
+    /// does not keep it (registry `D-FLEX-VISUAL`).
+    pub rgba: Vector4<f64>,
+    /// Whether its skin is drawn flat (`flatskin`, default false): drawing
+    /// only, not kept in the model (registry `D-FLEX-VISUAL`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub flatskin: bool,
 
     // --- <flex><contact> child element attributes ---
     /// Contact priority (default 0). Higher priority geom's params win.
@@ -5008,6 +5025,14 @@ pub struct MjcfFlex {
     pub vertices: Vec<Vector3<f64>>,
     /// Element connectivity (each element is a list of vertex indices).
     pub elements: Vec<Vec<usize>>,
+    /// Its texture coordinates (`texcoord`), read as floats: drawing only,
+    /// not kept in the model (registry `D-FLEX-VISUAL`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub texcoord: Option<Vec<f64>>,
+    /// Its elements' texture coordinate ids (`elemtexcoord`), as written:
+    /// drawing only, not kept in the model (registry `D-FLEX-VISUAL`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub elemtexcoord: Option<Vec<i32>>,
     /// The body holding the body-level `<flexcomp>` that made this flex, or
     /// `None` for a `<flex>`: a vertex on it is a pinned point (every point of
     /// a rigid flexcomp), which the builder gives a jointless body of its own
@@ -5027,6 +5052,8 @@ impl Default for MjcfFlex {
             body: Vec::new(),
             node: Vec::new(),
             group: 0,
+            rgba: Vector4::new(0.5, 0.5, 0.5, 1.0),
+            flatskin: false,
             // <contact> child element (MuJoCo defaults)
             priority: 0,
             solmix: 1.0,
@@ -5058,6 +5085,8 @@ impl Default for MjcfFlex {
             // Structural data
             vertices: Vec::new(),
             elements: Vec::new(),
+            texcoord: None,
+            elemtexcoord: None,
             flexcomp_holder: None,
         }
     }

@@ -67,9 +67,11 @@ pub(super) fn parse_deformable<R: BufRead>(
 }
 
 /// Parse a `<flex>` element: MuJoCo 3.5.0's, whose vertices are the bodies
-/// `body` names, with `vertex` offsets and `element` ids, and its `<contact>`,
-/// `<elasticity>` and `<edge>` children, each read once (the read-tracking
-/// guard, [`Attrs::read`]), before a missing `body` or `element`, as here.
+/// `body` names, with `vertex` offsets and `element` ids, its attributes in
+/// the order its `OneFlex` reads them (`xml_native_reader.cc:1460-1499`), and
+/// its `<contact>`, `<elasticity>` and `<edge>` children, each read once (the
+/// read-tracking guard, [`Attrs::read`]), before a missing `body` or
+/// `element`, as here.
 /// MuJoCo's schema refuses the `<vertex>`, `<element>` and `<pin>` children
 /// and the attributes sim-mjcf once read for its own flexcomp (`mass`,
 /// `density`, `inertiabox`, `scale`, `quat`, `file`) before the parser runs.
@@ -84,18 +86,27 @@ pub(super) fn parse_flex<R: BufRead>(
         if let Some(s) = a.string("name") {
             flex.name = s;
         }
+        // Its material, whose name MuJoCo's compiler looks up.
+        flex.material = a.string("material");
+        if let Some(radius) = a.real("radius")? {
+            flex.radius = radius;
+        }
+        // How it is drawn, which this crate does not draw (registry
+        // `D-FLEX-VISUAL`).
+        if let Some(rgba) = a.vec4("rgba")? {
+            flex.rgba = rgba;
+        }
+        if let Some(flatskin) = a.boolean("flatskin")? {
+            flex.flatskin = flatskin;
+        }
         if let Some(dim) = a.int("dim")? {
             flex.dim = usize::try_from(dim)
                 .map_err(|_| MjcfError::invalid_value(a.element(), "dim", "dim is negative"))?;
-        }
-        if let Some(radius) = a.real("radius")? {
-            flex.radius = radius;
         }
         // Visualization group (0-5).
         if let Some(group) = a.int("group")? {
             flex.group = group;
         }
-        read_flex_data(a, &mut flex)?;
         // The vertex bodies; MuJoCo 3.5.0 requires `body` (checked below).
         if let Some(s) = a.text("body") {
             flex.body = s.split_whitespace().map(str::to_string).collect();
@@ -104,12 +115,10 @@ pub(super) fn parse_flex<R: BufRead>(
         if let Some(s) = a.text("node") {
             flex.node = s.split_whitespace().map(str::to_string).collect();
         }
-        // Its material, whose name MuJoCo's compiler looks up; how it is
-        // drawn, which this crate does not draw: no effect (book L47).
-        // MuJoCo's compiler checks the count of the texture coordinates
-        // (ledger L315).
-        flex.material = a.string("material");
-        a.pass_over(&["rgba", "flatskin", "texcoord", "elemtexcoord"]);
+        read_flex_data(a, &mut flex)?;
+        // Its texture coordinates, drawing only (registry `D-FLEX-VISUAL`).
+        flex.texcoord = a.vector("texcoord")?;
+        flex.elemtexcoord = a.int_vector("elemtexcoord")?;
         Ok((flex, a.has("body")))
     })?;
     if !empty {
