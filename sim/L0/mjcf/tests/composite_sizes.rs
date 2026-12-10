@@ -173,11 +173,23 @@ fn a_cable_of_boxes_whose_size_makes_a_box_past_a_doubles_range_is_refused() {
 
 /// A cable's geom size that is not a number, set in code (the reader refuses
 /// one written), is its geoms': refused in the reader's words where the
-/// cable's `fromto` sets the place, a capsule's second, and in MuJoCo
-/// 3.5.0's compiler's where the geoms keep it, as a geom's
-/// (`built_in_code.rs`). MuJoCo's spec holds no composite to compare.
+/// cable sets the place — a capsule's second, by its `fromto`, a box's
+/// first, by its segment's length — and in MuJoCo 3.5.0's compiler's where
+/// the geoms keep it, as a geom's (`built_in_code.rs`). MuJoCo's spec holds
+/// no composite to compare; its reader, which takes `nan` written, loads a
+/// box's first and refuses its second ("nan size in geom", measured).
 #[test]
 fn a_cables_geom_size_that_is_not_a_number_is_its_geoms() {
+    let set = "size on <geom> is not finite (NaN) (geom 'G0' in body 'B_first')";
+    let kept = "nan size in geom (geom 'G0' in body 'B_first')";
+    for (place, words) in [(0, set), (1, kept), (2, kept)] {
+        let doc = cable("", r#"<geom type="box" size=".01 .02 .03"/>"#);
+        let mut mjcf = sim_mjcf::parse_mjcf_str(&doc).expect("parses");
+        let geom = mjcf.worldbody.composites[0].geom.as_mut().expect("a geom");
+        geom.size[place] = f64::NAN;
+        let err = sim_mjcf::model_from_mjcf(&mjcf, None).expect_err("refused");
+        assert_eq!(err.to_string(), words, "box size {place}");
+    }
     let doc = cable("", r#"<geom type="capsule" size=".01 .5 .3"/>"#);
     for (place, words) in [
         (

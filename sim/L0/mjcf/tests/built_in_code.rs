@@ -403,7 +403,8 @@ fn one_orientation_is_taken() {
 /// The world body takes no attribute and no inertial, as MuJoCo's reader
 /// takes none, and no `<plugin>`, which this crate's reader does not read
 /// (its words for one written); its joints:
-/// [`a_joint_in_the_world_body_is_refused`].
+/// [`a_joint_in_the_world_body_is_refused`]. A number no attribute writes is
+/// checked on it as on every body.
 #[test]
 #[expect(
     clippy::default_trait_access,
@@ -454,6 +455,14 @@ fn the_world_body_takes_no_attribute_or_inertial() {
     );
     let read = parse_mjcf_str(&written).expect_err("the reader refuses it");
     assert!(read.to_string().starts_with(&words), "{read}");
+    refused(
+        |m| m.worldbody.pose_as_written = Some((Vector3::new(f64::NAN, 0.0, 0.0), TURN)),
+        "pose_as_written on <body> is not finite (NaN) (body 'world')",
+    );
+    refused(
+        |m| m.worldbody.quat_as_written = Some(Vector4::new(f64::NAN, 0.0, 0.0, 0.0)),
+        "quat_as_written on <body> is not finite (NaN) (body 'world')",
+    );
 }
 
 /// A body `b` with hinges `j1` and `j2`, a geom and a camera `c`; a grid
@@ -1543,19 +1552,27 @@ fn a_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it(
 
 /// A fitted geom's or a mesh geom's size that is not a number, as
 /// [`a_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it`]:
-/// a fit sets a sphere's first size, a capsule's first two and a box's three;
-/// a mesh sets a mesh geom's three.
+/// a fit sets a sphere's first size, a capsule's or a cylinder's first two
+/// and a box's or an ellipsoid's three; a mesh sets a mesh geom's three. Each
+/// on both sides of where the set places end (MuJoCo 3.5.0's spec, measured:
+/// it compiles each set place and refuses each kept one).
 #[test]
 fn a_fitted_or_mesh_geoms_size_that_is_not_a_number_is_refused_where_mujocos_compiler_meets_it() {
     use sim_mjcf::MjcfGeomType as T;
     const NAN: f64 = f64::NAN;
     let kept = "nan size in geom (geom 'g' in body 'b')";
     let set = "size on <geom> is not finite (NaN) (geom 'g' in body 'b')";
-    let cases: [(T, &[f64], &str); 4] = [
-        (T::Box, &[NAN, 0.1, 0.1], set),
+    let cases: [(T, &[f64], &str); 10] = [
+        (T::Sphere, &[NAN], set),
         (T::Sphere, &[0.1, NAN], kept),
+        (T::Capsule, &[0.1, NAN], set),
         (T::Capsule, &[0.1, 0.1, NAN], kept),
+        (T::Cylinder, &[0.1, NAN], set),
+        (T::Cylinder, &[0.1, 0.1, NAN], kept),
+        (T::Box, &[NAN, 0.1, 0.1], set),
+        (T::Ellipsoid, &[0.1, 0.1, NAN], set),
         (T::Mesh, &[NAN], set),
+        (T::Mesh, &[0.1, 0.1, NAN], set),
     ];
     for (kind, size, words) in cases {
         let refusal = more_refusal(|m| {
@@ -1620,8 +1637,9 @@ fn a_classs_geom_size_that_is_not_a_number_is_refused() {
 /// Of two numbers the reader refuses on one element, the one it reads first
 /// is named, as in a document holding both: a camera's, a general
 /// actuator's and a flexcomp's, which it reads in an order of their own; and
-/// of a flex's and a contact pair's, the flex's, whose section MuJoCo's
-/// schema puts first.
+/// of a flex's and a contact pair's, the flex's, as in a document holding
+/// both in MuJoCo's schema's order (this crate's reader reads the sections in
+/// the order they are written).
 #[test]
 fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
     let attribute = |words: &str| words.split(" on <").next().unwrap_or_default().to_owned();
@@ -1693,6 +1711,32 @@ fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
         .replace(r#"geom2="g2"/>"#, r#"geom2="g2" margin="nan"/>"#);
     let err = parse_mjcf_str(&written).expect_err("the reader refuses it");
     assert_eq!(element(&err.to_string()), "margin on <contact", "{err}");
+}
+
+/// Of an actuator's `gear` and `cranklength`, the `gear` is named, as the
+/// reader reads the values every actuator holds before its transmission's
+/// (`parser::actuator`), in a model built in code as in a document.
+#[test]
+fn of_an_actuators_gear_and_cranklength_the_gear_is_named() {
+    let built = refusal(|m| {
+        m.actuators.push(MjcfActuator {
+            actuator_type: MjcfActuatorType::General,
+            joint: Some("j".into()),
+            cranklength: Some(f64::NAN),
+            gear: sim_mjcf::Prefix::new(&[f64::NAN]),
+            ..MjcfActuator::default()
+        });
+    });
+    assert_eq!(
+        built, "gear on <general> is not finite (NaN) (actuator #0)",
+        "{built}"
+    );
+    let written = FIXTURE.replace(
+        "</mujoco>",
+        r#"<actuator><general joint="j" cranklength="nan" gear="nan"/></actuator></mujoco>"#,
+    );
+    let read = parse_mjcf_str(&written).expect_err("the reader refuses it");
+    assert!(read.to_string().starts_with("gear on <general>"), "{read}");
 }
 
 /// The numbers are checked before any other value the reader checks: a

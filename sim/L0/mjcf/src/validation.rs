@@ -796,8 +796,10 @@ fn check_geom_hfield(geom: &MjcfGeom, at: impl Fn() -> Location) -> Result<()> {
 /// `fromto` gives, and a cable box's, half its segment's length
 /// (`builder::composite`). MuJoCo checks a NaN size once the geom's `fromto`,
 /// fit or asset has set the places its type sets (`user_objects.cc:3677-3776`):
-/// a NaN the geom keeps is refused in its words, after `checksize`, and one
-/// in a place those set, which its compiler never meets, in the reader's.
+/// a NaN the geom keeps is refused in its words, and one in a place those
+/// set, which its compiler never meets, in the reader's. A fitted geom's NaN
+/// is named before its fitted size's `checksize`, which MuJoCo makes first
+/// (ledger L353).
 /// MuJoCo first fits a sphere, capsule, cylinder, ellipsoid or box that names
 /// a mesh to the mesh (`FitGeom`, `user_objects.cc:3739`), replacing its
 /// size, and checks the fitted size: the builder fits it and checks that

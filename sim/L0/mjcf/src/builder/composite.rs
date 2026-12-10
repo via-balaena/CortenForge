@@ -539,7 +539,11 @@ fn make_cable(composite: &MjcfComposite) -> Result<(Vec<MjcfBody>, Vec<MjcfConta
 
         // Build geom from template; its `fromto` is made into its pose with
         // its body's turn in `expand_frames` (`resolve_made_fromtos`).
-        let geom = build_cable_geom(composite, &geom_name, length);
+        let geom = build_cable_geom(composite, &geom_name, length).map_err(|e| {
+            e.with_location_if_unknown(
+                Location::named(ElementKind::Geom, &geom_name).in_body(&body_name),
+            )
+        })?;
 
         // Build joint
         let joint = build_cable_joint(composite, &joint_name, is_first);
@@ -610,8 +614,13 @@ fn make_cable(composite: &MjcfComposite) -> Result<(Vec<MjcfBody>, Vec<MjcfConta
 /// Build an `MjcfGeom` from the composite's geom template.
 /// Matches `AddCableBody:392-403` in `user_composite.cc`. Its `fromto` stays
 /// written until [`resolve_made_fromtos`].
+///
+/// # Errors
+///
+/// A box template's first size that is not a number, which the segment's
+/// length replaces, in the reader's words.
 #[allow(clippy::unreachable)] // unwrap_or_else fallback: geom presence validated by validate_cable() upstream
-fn build_cable_geom(composite: &MjcfComposite, name: &str, length: f64) -> MjcfGeom {
+fn build_cable_geom(composite: &MjcfComposite, name: &str, length: f64) -> Result<MjcfGeom> {
     // geom presence validated by validate_cable() before this point
     let template = composite
         .geom
@@ -658,6 +667,13 @@ fn build_cable_geom(composite: &MjcfComposite, name: &str, length: f64) -> MjcfG
             geom.mesh = Some(String::new());
         }
         MjcfGeomType::Box => {
+            // Half the segment's length replaces the first size, as MuJoCo's
+            // (`user_composite.cc:399-402`), whose compiler then never meets
+            // it: one that is not a number is refused in the reader's words,
+            // as where a `fromto` sets the place (`resolve_geom_fromto`).
+            if template.size[0].is_nan() {
+                return Err(MjcfError::non_finite("geom", "size", f64::NAN));
+            }
             // Centered at midpoint, half-length along x
             geom.pos = Some(Vector3::new(length / 2.0, 0.0, 0.0));
             geom.size = Some(Prefix::full([
@@ -669,7 +685,7 @@ fn build_cable_geom(composite: &MjcfComposite, name: &str, length: f64) -> MjcfG
         _ => {} // Validated earlier — unreachable
     }
 
-    geom
+    Ok(geom)
 }
 
 /// Build an `MjcfJoint` for a cable body.

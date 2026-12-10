@@ -540,7 +540,7 @@ pub fn resolve_geom_fromto(geom: &mut MjcfGeom) -> Result<()> {
         return Err(refuse("fromto cannot be used with mesh geom"));
     }
     // A size that is not a number only where the `fromto` sets the size:
-    // MuJoCo's compiler never meets it (`user_objects.cc:3693-3700`, `:3773`),
+    // MuJoCo's compiler never meets it (`user_objects.cc:3693-3707`, `:3773`),
     // so it is refused in the reader's words; one the geom keeps is refused
     // with its size (`validation`), in MuJoCo's.
     if written_over(geom.size, [0.0; 3]).iter().any(|x| x.is_nan())

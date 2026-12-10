@@ -20,8 +20,9 @@
 //!   geom's `fromto`, fit or asset has set the places its type sets
 //!   (`user_objects.cc:3677-3776`): passed here and refused with the geom's
 //!   size (`validation`, `builder::geom::resolve_geom_fromto`), in MuJoCo's
-//!   words where the geom keeps it, in the reader's where one of those sets
-//!   its place or where it is a class's that no geom keeps;
+//!   words where the geom keeps it, in the reader's where one of those, or a
+//!   cable's segment (a box's first, `builder::composite`), sets its place or
+//!   where it is a class's that no geom keeps;
 //! - a mesh's `vertex` that is not finite (`user_mesh.cc:559`): passed here
 //!   and refused where this crate checks a mesh's counts, after the names
 //!   (`builder::mesh::check_written_counts`, ledger L353), as MuJoCo's
@@ -133,11 +134,11 @@ pub(super) fn check(mjcf: &MjcfModel) -> Result<()> {
         material_numbers(material)
             .map_err(|e| e.at(Location::named(ElementKind::Material, &material.name)))?;
     }
-    // The world body holds no number of its own, no inertial and no joint:
+    // The world body's attributes, inertial and joints are not checked here:
     // the reader refuses each before reading a number of it (`parser`,
     // `parser::body`), and a model's are refused so after the numbers
-    // (`reader_checks::world_body`, `builder::front_end`). What else it holds
-    // is checked here.
+    // (`reader_checks::world_body`, `builder::front_end`). Its numbers no
+    // attribute writes, and what else it holds, are checked here.
     body_and(worldbody, false)?;
     for flex in flex {
         flex_numbers(flex, "flex", "vertex")
@@ -801,8 +802,8 @@ fn body_and(body: &MjcfBody, own: bool) -> Result<()> {
         plugin: _,
         child_classes: _,
     } = body;
-    let own_numbers = || -> Result<()> {
-        let b = "body";
+    let b = "body";
+    let written = || -> Result<()> {
         numbers(b, "pos", pos)?;
         numbers(b, "quat", quat)?;
         numbers(b, "euler", euler)?;
@@ -810,13 +811,16 @@ fn body_and(body: &MjcfBody, own: bool) -> Result<()> {
         numbers(b, "xyaxes", xyaxes)?;
         numbers(b, "zaxis", zaxis)?;
         numbers(b, "gravcomp", gravcomp)?;
-        numbers(b, "user", user)?;
-        numbers(b, "pose_as_written", pose_as_written)?;
-        numbers(b, "quat_as_written", quat_as_written)
+        numbers(b, "user", user)
     };
+    let at = |e: MjcfError| e.at(Location::named(ElementKind::Body, name));
     if own {
-        own_numbers().map_err(|e| e.at(Location::named(ElementKind::Body, name)))?;
+        written().map_err(at)?;
     }
+    // No attribute writes these, so no reader refuses them at the world
+    // body's tag: they are checked on every body.
+    numbers(b, "pose_as_written", pose_as_written).map_err(at)?;
+    numbers(b, "quat_as_written", quat_as_written).map_err(at)?;
     if let Some(inertial) = inertial.as_ref().filter(|_| own) {
         inertial_numbers(inertial)
             .map_err(|e| e.at(Location::named(ElementKind::Inertial, "").in_body(name)))?;
@@ -1639,13 +1643,13 @@ fn actuator_numbers(actuator: &MjcfActuator) -> Result<()> {
         user,
     } = actuator;
     let a = actuator_type.as_str();
-    numbers(a, "cranklength", cranklength)?;
     numbers(a, "delay", delay)?;
     numbers(a, "ctrlrange", ctrlrange)?;
     numbers(a, "forcerange", forcerange)?;
     numbers(a, "actrange", actrange)?;
     numbers(a, "lengthrange", lengthrange)?;
     numbers(a, "gear", gear)?;
+    numbers(a, "cranklength", cranklength)?;
     numbers(a, "kp", kp)?;
     numbers(a, "kv", kv)?;
     numbers(a, "dampratio", dampratio)?;
