@@ -68,7 +68,8 @@ fn what_the_schema_does_not_take_in_a_frames_subtree_is_passed_over() {
 /// joint's type, axis and fixed equality's; a mesh's, a flex's and a
 /// flexcomp's material, which name a material the document defines; a
 /// flex's colour, flat skin, texture coordinates and their ids; a skin's
-/// group and texture coordinates).
+/// group and texture coordinates), or passed over (a mesh's `params` without
+/// `builtin`).
 #[test]
 fn what_has_no_effect_here_loads() {
     for xml in [

@@ -248,7 +248,8 @@ fn of_two_faults_on_a_flex_mujocos_is_named() {
 /// MuJoCo's reader requires a `<flex>`'s `body` and `element` where it reads
 /// them (`OneFlex`: `body` after `group`, `element` after `vertex`), so a
 /// missing one is named before what it reads after it, the children among
-/// them; an empty `element` is missing, an empty `body` given.
+/// them, and located at the `<flex>`; an empty `element` is missing, an empty
+/// `body` given.
 #[test]
 fn a_missing_body_or_element_is_named_where_mujocos_reader_reads_it() {
     let flex_with = |attrs: &str, child: &str| {
@@ -288,6 +289,14 @@ fn a_missing_body_or_element_is_named_where_mujocos_reader_reads_it() {
         let got = flex_with(attrs, child).unwrap_or_else(|| panic!("{attrs}: loads"));
         assert!(got.contains(named), "{attrs} {child}: {got}");
     }
+    let got = load_model(&format!(
+        "<mujoco>\n{}\n<deformable>\n<flex name=\"f\" dim=\"2\" body=\"a b c\">\n<contact/>\n</flex>\n</deformable>\n</mujoco>",
+        r#"<worldbody><body name="a" pos="0 0 1"/><body name="b" pos="0.1 0 1"/><body name="c" pos="0 0.1 1"/></worldbody>"#
+    ))
+    .err()
+    .map(|e| e.to_string())
+    .expect("loads, MuJoCo refuses it");
+    assert!(got.contains("line 4: deformable > flex 'f')"), "{got}");
 }
 
 /// MuJoCo's reader takes a `NaN` or an infinity in a flex's colour and
@@ -547,6 +556,7 @@ fn a_flexcomps_written_texture_coordinates_are_counted_on_its_flex() {
         format!(r#"{FIRST_UNUSED} texcoord="9 9 0 0 1 0""#),
         format!(r#"{FIRST_UNUSED} texcoord="9 9""#),
         format!(r#"{LAST_UNUSED} texcoord="0 0""#),
+        format!(r#"{FIRST_UNUSED} rigid="true" texcoord="9 9 0 0""#),
     ] {
         assert_eq!(made(false, &attrs), None, "{attrs}");
     }
@@ -658,9 +668,7 @@ fn the_count_comes_before_a_flexcomp_form_this_crate_does_not_make() {
             r#"texcoord="0 0""#,
         ),
     ] {
-        // As the measured documents write them: an interpolated flexcomp's
-        // self-collision off, which MuJoCo refuses on a trilinear one before
-        // the count (measured).
+        // As the measured documents (review round 1, RB's) write them.
         let contact = if flexcomp.contains("radial") {
             ""
         } else {
@@ -798,6 +806,11 @@ fn a_mesh_files_texture_coordinates_take_the_written_ones_place() {
             2,
             r#"texcoord="9 9 0 0 1 0 1 1""#.to_string(),
         ),
+        // The file's face ids, three a face, past its elements' four a
+        // tetrahedron kept: 2 of its 4 faces make one, and 1 (the same
+        // registry row).
+        ("tet_vt4.obj", 3, r#"origin="-0.5 -0.5 0.5""#.to_string()),
+        ("tet_vt4.obj", 3, r#"origin="-1 -1 -1""#.to_string()),
     ] {
         assert_eq!(made_from(file, dim, false, &attrs), None, "{file} {attrs}");
     }
