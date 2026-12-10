@@ -200,6 +200,7 @@ fn what_mujoco_loads_loads() {
         r#"texcoord="0 0 1 0 0 1" elemtexcoord="9 0 0""#,
         r#"texcoord="0 0 1 0 0 1" elemtexcoord="+1 0 0""#,
         r#"texcoord="0 0 1 0 0 1" elemtexcoord="2147483647 0 0""#,
+        r#"texcoord="0 0 1 0 0 1" elemtexcoord="0 1 2 0 1 2""#,
         r#"texcoord="0 0 1 0 0 1" elemtexcoord="""#,
     ] {
         assert_eq!(flex(attrs), None, "{attrs}");
@@ -301,5 +302,118 @@ fn a_flexcomps_drawing_numbers_are_floats() {
         r#"flatskin="true" rgba="1 0 0 1" texcoord="0 0 1 0 0 1 1 1""#,
     ] {
         assert_eq!(flexcomp(attrs), None, "{attrs}");
+    }
+}
+
+/// A `<flex>` of `dim` on `body` among four bodies `a` to `d`, its `element`
+/// ids, with `attrs`.
+fn flex_on(dim: &str, body: &str, element: &str, attrs: &str) -> Option<String> {
+    load_model(&format!(
+        r#"<mujoco><worldbody><body name="a" pos="0 0 1"/><body name="b" pos="0.1 0 1"/><body name="c" pos="0 0.1 1"/><body name="d" pos="0 0 1.1"/></worldbody><deformable><flex name="f" dim="{dim}" body="{body}" element="{element}" {attrs}/></deformable></mujoco>"#
+    ))
+    .err()
+    .map(|e| e.to_string())
+}
+
+/// MuJoCo's compiler's words for a count of texture coordinates other than
+/// two a vertex (`user_mesh.cc:4167-4170`).
+const COUNT: &str = "invalid texcoord on <flex>: two texture coordinates per vertex expected";
+
+/// MuJoCo's compiler counts a flex's texture coordinates, two a vertex,
+/// where it writes some and its elements' texture coordinate ids none.
+#[test]
+fn a_flexs_texture_coordinates_are_counted_as_mujocos_compiler_counts_them() {
+    for (dim, body, element, texcoord) in [
+        ("1", "a b", "0 1", "0.5 0.5"),
+        ("1", "a b", "0 1", "0.5 0.5 0.5 0.5 0.5 0.5"),
+        ("1", "a b", "0 1", "0.5 0.5 0.5"),
+        ("2", "a b c", "0 1 2", "0.5 0.5 0.5 0.5"),
+        ("2", "a b c", "0 1 2", "0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5"),
+        ("2", "a b c", "0 1 2", "0.5 0.5 0.5 0.5 0.5"),
+        ("3", "a b c d", "0 1 2 3", "0.5 0.5 0.5 0.5 0.5 0.5"),
+        (
+            "3",
+            "a b c d",
+            "0 1 2 3",
+            "0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5",
+        ),
+        ("3", "a b c d", "0 1 2 3", "0.5 0.5 0.5 0.5 0.5 0.5 0.5"),
+    ] {
+        let attrs = format!(r#"texcoord="{texcoord}""#);
+        let got = flex_on(dim, body, element, &attrs).unwrap_or_else(|| panic!("{attrs}: loads"));
+        assert!(got.contains(COUNT), "dim {dim} {attrs}: {got}");
+    }
+    // An `elemtexcoord` written empty names no ids: the count is made.
+    let got = flex(r#"texcoord="0.5 0.5" elemtexcoord="""#).unwrap();
+    assert!(got.contains(COUNT), "{got}");
+    // A rigid flex (one body for every vertex), which this crate does not
+    // simulate (registry `D-FLEX-VERTEX-BODY`), counted first, as MuJoCo
+    // counts it.
+    let got = flex_on(
+        "2",
+        "a",
+        "0 1 2",
+        r#"vertex="0 0 0 0.1 0 0 0 0.1 0" texcoord="0 0 1 0""#,
+    )
+    .unwrap();
+    assert!(got.contains(COUNT), "{got}");
+    // Counted against its vertices, not its one body: two a vertex pass, and
+    // it is refused only as this crate's limitation.
+    let got = flex_on(
+        "2",
+        "a",
+        "0 1 2",
+        r#"vertex="0 0 0 0.1 0 0 0 0.1 0" texcoord="0 0 1 0 0 1""#,
+    )
+    .unwrap();
+    assert!(got.contains("one body for every vertex"), "{got}");
+    for (dim, body, element, attrs) in [
+        ("1", "a b", "0 1", r#"texcoord="0 0 1 0""#),
+        ("2", "a b c", "0 1 2", r#"texcoord="0 0 1 0 0 1""#),
+        ("3", "a b c d", "0 1 2 3", r#"texcoord="0 0 1 0 0 1 1 1""#),
+        ("2", "a b c", "0 1 2", r#"texcoord="""#),
+        // Ids name the coordinates: MuJoCo counts none of either.
+        (
+            "2",
+            "a b c",
+            "0 1 2",
+            r#"texcoord="0.5 0.5 0.5 0.5" elemtexcoord="0 1 2""#,
+        ),
+        (
+            "2",
+            "a b c",
+            "0 1 2",
+            r#"texcoord="0.5 0.5 0.5" elemtexcoord="0 1 2""#,
+        ),
+        (
+            "3",
+            "a b c d",
+            "0 1 2 3",
+            r#"texcoord="0.5 0.5" elemtexcoord="0 0 0""#,
+        ),
+    ] {
+        assert_eq!(
+            flex_on(dim, body, element, attrs),
+            None,
+            "dim {dim} {attrs}"
+        );
+    }
+}
+
+/// The count is made after the elements' ids are checked and before the
+/// material is looked up, the bodies named and a repeated vertex found, as
+/// MuJoCo's compiler makes it.
+#[test]
+fn of_a_count_fault_and_another_mujocos_is_named() {
+    let short = r#"texcoord="0.5 0.5 0.5 0.5""#;
+    let got = flex_on("2", "a b c", "0 0 9", short).unwrap();
+    assert!(got.contains("elem vertex id out of range"), "{got}");
+    for (body, element, attrs) in [
+        ("a b c", "0 1 2", format!(r#"{short} material="nope""#)),
+        ("a b zz", "0 1 2", short.to_string()),
+        ("a b c", "0 0 0", short.to_string()),
+    ] {
+        let got = flex_on("2", body, element, &attrs).unwrap_or_else(|| panic!("{attrs}: loads"));
+        assert!(got.contains(COUNT), "{body} {element} {attrs}: {got}");
     }
 }

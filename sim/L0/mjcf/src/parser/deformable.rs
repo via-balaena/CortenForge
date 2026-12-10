@@ -116,7 +116,8 @@ pub(super) fn parse_flex<R: BufRead>(
             flex.node = s.split_whitespace().map(str::to_string).collect();
         }
         read_flex_data(a, &mut flex)?;
-        // Its texture coordinates, drawing only (registry `D-FLEX-VISUAL`).
+        // Its texture coordinates, counted by the builder and not kept
+        // (registry `D-FLEX-VISUAL`).
         flex.texcoord = a.vector("texcoord")?;
         flex.elemtexcoord = a.int_vector("elemtexcoord")?;
         Ok((flex, a.has("body")))

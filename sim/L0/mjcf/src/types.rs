@@ -5025,12 +5025,16 @@ pub struct MjcfFlex {
     pub vertices: Vec<Vector3<f64>>,
     /// Element connectivity (each element is a list of vertex indices).
     pub elements: Vec<Vec<usize>>,
-    /// Its texture coordinates (`texcoord`), read as floats: drawing only,
-    /// not kept in the model (registry `D-FLEX-VISUAL`).
+    /// Its texture coordinates (`texcoord`), read as floats: counted as
+    /// MuJoCo's compiler counts them, two a vertex where `elemtexcoord` names
+    /// none (`builder::flex`), and not kept in the model, which draws nothing
+    /// (registry `D-FLEX-VISUAL`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub texcoord: Option<Vec<f64>>,
     /// Its elements' texture coordinate ids (`elemtexcoord`), as written:
-    /// drawing only, not kept in the model (registry `D-FLEX-VISUAL`).
+    /// where it names any, the texture coordinates are not counted, as
+    /// MuJoCo's compiler counts them; not kept in the model (registry
+    /// `D-FLEX-VISUAL`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub elemtexcoord: Option<Vec<i32>>,
     /// The body holding the body-level `<flexcomp>` that made this flex, or

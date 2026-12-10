@@ -1387,6 +1387,21 @@ fn a_flexs_drawing_number_the_reader_refuses_is_refused() {
     taken(MORE, |m| g(m).texcoord = Some(vec![3.4e38; 18]));
 }
 
+/// A flex's texture coordinates set in code are counted as a document's are:
+/// two a vertex, where its elements' texture coordinate ids are none.
+#[test]
+fn a_flexs_texture_coordinates_set_in_code_are_counted() {
+    more_refused(
+        |m| m.flex[0].texcoord = Some(vec![0.0; 2]),
+        "invalid texcoord on <flex>: two texture coordinates per vertex expected (flex 'cable')",
+    );
+    taken(MORE, |m| m.flex[0].texcoord = Some(vec![0.0; 6]));
+    taken(MORE, |m| {
+        m.flex[0].texcoord = Some(vec![0.0; 2]);
+        m.flex[0].elemtexcoord = Some(vec![0, 0]);
+    });
+}
+
 /// [`MORE`]'s flexcomp `g`, in body `h`.
 fn g(m: &mut MjcfModel) -> &mut MjcfFlexcomp {
     &mut m.worldbody.children[1].flexcomps[0]

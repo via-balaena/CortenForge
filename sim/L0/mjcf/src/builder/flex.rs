@@ -255,8 +255,8 @@ impl ModelBuilder {
     /// checks of its elements, edge stiffness, vertices, bodies, nodes,
     /// Poisson ratio and a node flex's element count in its order
     /// (`mjCFlex::Compile` and `ResolveReferences`, `user_mesh.cc:4076-4202`,
-    /// `:4331-4343`; its `material` looked up after its elements; not its
-    /// `texcoord`, which this crate does not read, ledger L315), then held to
+    /// `:4331-4343`; its texture coordinates counted and its `material`
+    /// looked up after its elements), then held to
     /// the subset sim-core's flex code takes: each vertex on a body of its own
     /// (a flex on one body is MuJoCo's rigid flex), at its body's origin, and
     /// each body either jointless with no joint above it, or with exactly
@@ -320,6 +320,7 @@ impl ModelBuilder {
             }
         }
         check_flex_element_ids(flex, nvert)?;
+        check_flex_texcoord(flex, nvert)?;
         // Its material, looked up after its elements and before its bodies
         // (`user_mesh.cc:4178-4184`); one the document defines is taken
         // where `discardvisual` deleted it (registry
@@ -942,6 +943,21 @@ fn check_flex_vertex_count(flex: &MjcfFlex, nvert: usize) -> Result<()> {
 fn check_flex_element_ids(flex: &MjcfFlex, nvert: usize) -> Result<()> {
     if flex.elements.iter().flatten().any(|&v| v >= nvert) {
         return Err(refuse_flex("element", "elem vertex id out of range"));
+    }
+    Ok(())
+}
+
+/// Its texture coordinates, two a vertex, where it writes some and its
+/// elements' texture coordinate ids none (`user_mesh.cc:4167-4170`). MuJoCo
+/// draws with them; this crate keeps none (registry `D-FLEX-VISUAL`).
+fn check_flex_texcoord(flex: &MjcfFlex, nvert: usize) -> Result<()> {
+    let texcoord = flex.texcoord.as_deref().unwrap_or_default();
+    let elemtexcoord = flex.elemtexcoord.as_deref().unwrap_or_default();
+    if !texcoord.is_empty() && texcoord.len() != 2 * nvert && elemtexcoord.is_empty() {
+        return Err(refuse_flex(
+            "texcoord",
+            "two texture coordinates per vertex expected",
+        ));
     }
     Ok(())
 }
