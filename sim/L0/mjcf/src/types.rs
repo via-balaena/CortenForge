@@ -3255,8 +3255,10 @@ pub struct MjcfFlexcomp {
     pub point: Vec<f64>,
     /// A direct type's elements, dim + 1 point ids each.
     pub element: Vec<i32>,
-    /// Its flex's texture coordinates (`texcoord`), read as floats: drawing
-    /// only, not kept in the model (registry `D-FLEX-VISUAL`).
+    /// Its flex's texture coordinates (`texcoord`), read as floats: the made
+    /// flex's where its mesh file gives none, counted as MuJoCo's compiler
+    /// counts them (`builder::flexcomp`), and not kept in the model (registry
+    /// `D-FLEX-VISUAL`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub texcoord: Option<Vec<f64>>,
     /// Its vertex dofs.

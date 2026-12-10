@@ -180,6 +180,7 @@ fn make(
     let mut dim = fc.dim;
     let mut flat: Vec<f64> = fc.point.clone();
     let mut element: Vec<i32> = fc.element.clone();
+    let mut file_texcoord = false;
     match fc.kind {
         FlexcompType::Grid | FlexcompType::Circle => {
             make_grid(fc, dim, &mut flat, &mut element)?;
@@ -201,7 +202,7 @@ fn make(
             make_square(fc, &mut flat, &mut element)?;
         }
         FlexcompType::Mesh => {
-            make_mesh(fc, dim, compiler, base_path, &mut flat, &mut element)?;
+            file_texcoord = make_mesh(fc, dim, compiler, base_path, &mut flat, &mut element)?;
         }
         FlexcompType::Gmsh => {
             return Err(MjcfError::unsupported(
@@ -210,6 +211,8 @@ fn make(
         }
         FlexcompType::Direct => {}
     }
+
+    let mut texcoord = made_texcoord(fc, dim, file_texcoord, flat.len());
 
     // `:195-247`: the pins' sizes, the points and elements.
     let pins = &fc.pins;
@@ -343,6 +346,17 @@ fn make(
             }
             points.truncate(new_npnt);
             pinned.truncate(new_npnt.max(nnode));
+            // The texture coordinates by the kept points' ids, two a kept
+            // point; MuJoCo reads and writes past the end of ones shorter
+            // than its points, taken as 0 here (registry
+            // `D-FLEX-TEXCOORD-UNDEFINED`).
+            if !texcoord.is_empty() {
+                let at = |k: usize| texcoord.get(k).copied().unwrap_or(0.0);
+                texcoord = (0..npnt)
+                    .filter(|&i| used[i])
+                    .flat_map(|i| [at(2 * i), at(2 * i + 1)])
+                    .collect();
+            }
         }
     }
     let npnt = points.len();
@@ -359,6 +373,8 @@ fn make(
                     .collect()
             })
             .collect(),
+        texcoord: (!texcoord.is_empty()).then_some(texcoord),
+        elemtexcoord: None,
         flexcomp_holder: Some(holder.to_string()),
         ..fc.flex.clone()
     };
@@ -480,6 +496,40 @@ fn make(
     Ok(made)
 }
 
+/// The texture coordinates MuJoCo 3.5.0's Make leaves its flex, before it
+/// drops unused points (`user_flexcomp.cc:149-187`): none where the mesh
+/// file gives its own (`file_texcoord`, [`make_mesh`]); else the written
+/// ones, or, where none are written and the flexcomp names a material, a pair
+/// for each point its maker makes (`needtex`, `:670`, `:919`): a grid's or
+/// circle's of dim 2 or 3 (`MakeGrid`, `:719-722`, `:764-767`; of dim 1
+/// none), a square's or disc's (`MakeSquare`), and a box's, cylinder's or
+/// ellipsoid's with one more, pushed for a centre point only dim 3 makes
+/// (`MakeBox`, `:925-935`); a direct or mesh type's none. The maker
+/// appended its points to the written ones (`flat`, now `made_len`
+/// numbers). Only their count is checked (`builder::flex`), so a pair made
+/// here is 0: this crate keeps none in the model (registry
+/// `D-FLEX-VISUAL`).
+fn made_texcoord(fc: &MjcfFlexcomp, dim: i32, file_texcoord: bool, made_len: usize) -> Vec<f64> {
+    if file_texcoord {
+        return Vec::new();
+    }
+    let written = fc.texcoord.clone().unwrap_or_default();
+    let material = fc.flex.material.as_deref().is_some_and(|m| !m.is_empty());
+    if !written.is_empty() || !material {
+        return written;
+    }
+    let made = made_len.saturating_sub(fc.point.len()) / 3;
+    let pairs = match fc.kind {
+        FlexcompType::Grid | FlexcompType::Circle if dim > 1 => made,
+        FlexcompType::Square | FlexcompType::Disc => made,
+        FlexcompType::Box | FlexcompType::Cylinder | FlexcompType::Ellipsoid => {
+            made + usize::from(dim != 3)
+        }
+        _ => 0,
+    };
+    vec![0.0; 2 * pairs]
+}
+
 /// `MakeMesh` (`user_flexcomp.cc:1132-1219`): the mesh file's vertices as the
 /// points, in place of the written ones. In dim 2 the file's faces are the
 /// elements, in place of the written ones; in dim 3 `origin` is the first
@@ -495,13 +545,10 @@ fn make(
 /// crate keeps the tetrahedron untested (registry
 /// `D-FLEXCOMP-MESH-UNDEFINED`).
 ///
-/// The file's texture coordinates are not taken, as a flex here holds none
-/// (book L47). MuJoCo takes an OBJ's (`user_flexcomp.cc:1183-1186`), and
-/// where Make drops a point it compacts them by each kept point's index
-/// (`:392-420`), past their end for a kept point beyond them (measured on one
-/// such file: in dim 2, MuJoCo was killed by a segmentation fault in 4 of 5
-/// runs and loaded it in the fifth; in dim 3, the model it made differed from
-/// run to run).
+/// Returns whether the file gives texture coordinates (an OBJ's `vt`,
+/// `HasTexcoord`), which MuJoCo takes in place of the written ones, with its
+/// faces' texture coordinate ids (`user_flexcomp.cc:1183-1186`): its compiler
+/// does not count them, and the flex made here holds none ([`made_texcoord`]).
 fn make_mesh(
     fc: &MjcfFlexcomp,
     dim: i32,
@@ -509,7 +556,7 @@ fn make_mesh(
     base_path: Option<&Path>,
     points: &mut Vec<f64>,
     element: &mut Vec<i32>,
-) -> Result<()> {
+) -> Result<bool> {
     let file = fc.file.as_deref().unwrap_or_default();
     if stripped_file(file, compiler).is_empty() {
         return Err(refuse("file", "File is required"));
@@ -517,7 +564,7 @@ fn make_mesh(
     if dim < 2 {
         return Err(refuse("dim", "Flex dim must be at least 2 for mesh"));
     }
-    let (vertices, faces) =
+    let (vertices, faces, texcoords) =
         load_flexcomp_mesh(file, base_path, compiler).map_err(|reason| refuse("file", reason))?;
     if vertices.is_empty() || faces.is_empty() {
         return Err(refuse("file", "Vertex and face data required"));
@@ -530,7 +577,7 @@ fn make_mesh(
     if dim == 2 {
         *points = coordinates.collect();
         *element = faces.into_iter().map(id).collect();
-        return Ok(());
+        return Ok(texcoords > 0);
     }
     // Required as a dim-3 mesh is read (`xml_native_reader.cc:2736-2739`); one
     // built in code without it is taken at 0 (MuJoCo makes a flexcomp only as
@@ -551,7 +598,7 @@ fn make_mesh(
         }
         element.extend([0, tet[0], tet[1], tet[2]]);
     }
-    Ok(())
+    Ok(texcoords > 0)
 }
 
 /// `dot(cross(e1, e2), e3)` for the edges `e1`, `e2`, `e3` from `origin` to

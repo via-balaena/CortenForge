@@ -3,7 +3,11 @@
 //! 3.5.0's reader reads them (`OneFlex`, `xml_native_reader.cc:1460-1499`;
 //! `OneFlexcomp`, `:2702-2766`), the colours and coordinates as floats
 //! (ledgers L315, L430). This crate draws nothing and keeps none of them in
-//! the model (registry `D-FLEX-VISUAL`). Each document below was measured on
+//! the model (registry `D-FLEX-VISUAL`). MuJoCo's compiler counts the texture
+//! coordinates, two a vertex where the elements name no texture coordinate
+//! ids (`user_mesh.cc:4167-4170`): a `<flex>`'s, and those a `<flexcomp>`'s
+//! Make leaves its flex — the written ones, a material's made pairs, or a
+//! mesh file's in their place. Each document below was measured on
 //! MuJoCo 3.5.0 (2026-12-10, Rigid-loading PR RL-12c6's start set): it loads
 //! there, but where a test says MuJoCo refuses it.
 
@@ -11,7 +15,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use nalgebra::Vector4;
-use sim_mjcf::{load_model, parse_mjcf_str};
+use sim_mjcf::{load_model, load_model_from_file, parse_mjcf_str};
 
 /// A dim-2 `<flex>` on three bodies with `attrs`; `None` where it loads, else
 /// the refusal's words.
@@ -368,6 +372,9 @@ fn a_flexs_texture_coordinates_are_counted_as_mujocos_compiler_counts_them() {
     .unwrap();
     assert!(got.contains("one body for every vertex"), "{got}");
     for (dim, body, element, attrs) in [
+        // MuJoCo copies three element ids an element as their texture
+        // coordinate ids, past a dim-1 flex's two (registry
+        // `D-FLEX-TEXCOORD-UNDEFINED`).
         ("1", "a b", "0 1", r#"texcoord="0 0 1 0""#),
         ("2", "a b c", "0 1 2", r#"texcoord="0 0 1 0 0 1""#),
         ("3", "a b c d", "0 1 2 3", r#"texcoord="0 0 1 0 0 1 1 1""#),
@@ -415,5 +422,285 @@ fn of_a_count_fault_and_another_mujocos_is_named() {
     ] {
         let got = flex_on("2", body, element, &attrs).unwrap_or_else(|| panic!("{attrs}: loads"));
         assert!(got.contains(COUNT), "{body} {element} {attrs}: {got}");
+    }
+}
+
+/// A `<flexcomp>` named `fc` in body `h` with `attrs`, a material `m` defined
+/// where `material`, as RL-12c6's start set wrote it; `None` where it loads,
+/// else the refusal's words.
+fn made(material: bool, attrs: &str) -> Option<String> {
+    let asset = if material {
+        r#"<asset><material name="m"/></asset>"#
+    } else {
+        ""
+    };
+    load_model(&format!(
+        r#"<mujoco>{asset}<worldbody><body name="h" pos="0 0 1"><flexcomp name="fc" {attrs}><edge equality="false"/></flexcomp></body></worldbody></mujoco>"#
+    ))
+    .err()
+    .map(|e| e.to_string())
+}
+
+/// A `<flexcomp>` of `kind` making its points by `count` in `dim`.
+fn shape(kind: &str, count: &str, dim: u8) -> String {
+    format!(r#"type="{kind}" count="{count}" spacing="0.1 0.1 0.1" dim="{dim}""#)
+}
+
+/// A direct `<flexcomp>`'s three points and its one triangle of them.
+const DIRECT: &str = r#"type="direct" dim="2" point="0 0 0  0.1 0 0  0 0.1 0" element="0 1 2""#;
+
+/// [`DIRECT`] with a point no element uses written first.
+const FIRST_UNUSED: &str =
+    r#"type="direct" dim="2" point="5 5 5  0 0 0  0.1 0 0  0 0.1 0" element="1 2 3""#;
+
+/// [`DIRECT`] with a point no element uses written last.
+const LAST_UNUSED: &str =
+    r#"type="direct" dim="2" point="0 0 0  0.1 0 0  0 0.1 0  5 5 5" element="0 1 2""#;
+
+/// The texture coordinates a `<flexcomp>` writes are its flex's, counted
+/// by MuJoCo's compiler two a point after Make drops the points no element
+/// uses, cutting them to the points it keeps (`user_flexcomp.cc:383-438`).
+#[test]
+fn a_flexcomps_written_texture_coordinates_are_counted_on_its_flex() {
+    let grid = shape("grid", "2 2 1", 2);
+    for attrs in [
+        format!(r#"{grid} texcoord="0 0 1 0 0 1""#),
+        format!(r#"{grid} texcoord="0 0 1 0 0 1 1 1 0 0""#),
+        format!(r#"{grid} texcoord="0 0 1 0 0 1 1""#),
+        format!(r#"{} texcoord="0 0""#, shape("box", "2 2 2", 3)),
+        format!(r#"{} texcoord="0 0""#, shape("cylinder", "3 3 3", 2)),
+        format!(r#"{} texcoord="0 0""#, shape("ellipsoid", "3 3 3", 2)),
+        format!(r#"{} texcoord="0 0""#, shape("square", "3 3 1", 2)),
+        format!(r#"{} texcoord="0 0""#, shape("disc", "3 3 1", 2)),
+        format!(r#"{} texcoord="0 0""#, shape("circle", "6 1 1", 1)),
+        format!(r#"{} texcoord="0 0""#, shape("grid", "3 1 1", 1)),
+        format!(r#"{} texcoord="0 0""#, shape("grid", "2 2 2", 3)),
+        format!(r#"{DIRECT} texcoord="0 0 1 0""#),
+        format!(r#"{DIRECT} texcoord="0 0 1 0 0 1 1 1""#),
+        format!(r#"{DIRECT} texcoord="0 0 1 0 0""#),
+    ] {
+        let got =
+            made(false, &attrs).unwrap_or_else(|| panic!("{attrs}: loads, MuJoCo refuses it"));
+        assert!(got.contains(COUNT), "{attrs}: {got}");
+    }
+    for attrs in [
+        format!(r#"{grid} texcoord="0 0 1 0 0 1 1 1""#),
+        format!(r#"{grid} texcoord="""#),
+        format!(r#"{DIRECT} texcoord="0 0 1 0 0 1""#),
+        format!(r#"{FIRST_UNUSED} texcoord="9 9 0 0 1 0 0 1""#),
+        format!(r#"{FIRST_UNUSED} texcoord="9 9 0 0 1 0 0 1 7 7""#),
+        format!(r#"{LAST_UNUSED} texcoord="0 0 1 0 0 1""#),
+    ] {
+        assert_eq!(made(false, &attrs), None, "{attrs}");
+    }
+    // Short of the points Make keeps: it reads and writes past their end,
+    // which C++ leaves undefined (registry `D-FLEX-TEXCOORD-UNDEFINED`).
+    for attrs in [
+        format!(r#"{FIRST_UNUSED} texcoord="9 9 0 0 1 0""#),
+        format!(r#"{FIRST_UNUSED} texcoord="9 9""#),
+        format!(r#"{LAST_UNUSED} texcoord="0 0""#),
+    ] {
+        assert_eq!(made(false, &attrs), None, "{attrs}");
+    }
+}
+
+/// Where a `<flexcomp>` writes no texture coordinates and names a material,
+/// MuJoCo's Make gives its flex a pair for each point its type's maker makes
+/// (`needtex`): a grid's or circle's above dim 1, a square's or disc's, and
+/// a box's, cylinder's or ellipsoid's with one more pair, for a centre point
+/// only dim 3 makes. A direct or mesh type makes none.
+#[test]
+fn a_flexcomps_material_gives_its_flex_the_texture_coordinates_mujocos_make_does() {
+    for attrs in [
+        shape("box", "3 3 3", 2),
+        shape("cylinder", "3 3 3", 2),
+        shape("ellipsoid", "3 3 3", 2),
+        format!(r#"{} texcoord="0 0 1 0 0 1""#, shape("grid", "2 2 1", 2)),
+        // A box's pair for a centre point, which only dim 3 makes.
+        shape("box", "3 3 3", 1),
+        // A pair for each point the maker makes, none for the one written.
+        format!(r#"{} point="1 1 1""#, shape("grid", "2 2 1", 2)),
+        format!(r#"{} point="1 1 1""#, shape("square", "3 3 1", 2)),
+        format!(r#"{} point="1 1 1""#, shape("disc", "3 3 1", 2)),
+    ] {
+        let attrs = format!(r#"{attrs} material="m""#);
+        let got = made(true, &attrs).unwrap_or_else(|| panic!("{attrs}: loads, MuJoCo refuses it"));
+        assert!(got.contains(COUNT), "{attrs}: {got}");
+    }
+    for attrs in [
+        shape("grid", "2 2 1", 2),
+        shape("grid", "3 1 1", 1),
+        shape("grid", "2 2 2", 3),
+        shape("circle", "6 1 1", 1),
+        shape("square", "3 3 1", 2),
+        shape("disc", "3 3 1", 2),
+        shape("box", "2 2 2", 3),
+        shape("box", "3 3 3", 3),
+        shape("cylinder", "3 3 3", 3),
+        shape("ellipsoid", "3 3 3", 3),
+        shape("circle", "3 3 1", 2),
+        shape("circle", "2 2 2", 3),
+        // A dim-1 grid makes no pair, for its points or the one it writes.
+        format!(r#"{} point="1 1 1""#, shape("grid", "3 1 1", 1)),
+        format!(r#"{} texcoord="""#, shape("grid", "2 2 1", 2)),
+        DIRECT.to_string(),
+        FIRST_UNUSED.to_string(),
+    ] {
+        let attrs = format!(r#"{attrs} material="m""#);
+        assert_eq!(made(true, &attrs), None, "{attrs}");
+    }
+    // A material named empty names none: no pair is made.
+    for attrs in [shape("grid", "2 2 1", 2), shape("box", "3 3 3", 2)] {
+        let attrs = format!(r#"{attrs} material="""#);
+        assert_eq!(made(false, &attrs), None, "{attrs}");
+    }
+}
+
+/// The count is made before the material is looked up, as MuJoCo's
+/// compiler makes it: a box's pairs, one too many in dim 2, are named
+/// before its material, which no `<asset>` defines; a grid's, which fit,
+/// leave the material named.
+#[test]
+fn of_a_flexcomps_count_and_its_material_mujocos_fault_is_named() {
+    let got = made(
+        false,
+        &format!(r#"{} material="nope""#, shape("box", "3 3 3", 2)),
+    )
+    .unwrap();
+    assert!(got.contains(COUNT), "{got}");
+    let got = made(
+        false,
+        &format!(r#"{} material="nope""#, shape("grid", "2 2 1", 2)),
+    )
+    .unwrap();
+    assert!(got.contains("unknown material 'nope'"), "{got}");
+}
+
+/// A square of four vertices, as an OBJ file writes them.
+const SQUARE: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n";
+
+/// A tetrahedron of four vertices, as an OBJ file writes them.
+const TETRAHEDRON: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
+
+/// A mesh `<flexcomp>` reading `file`, one of the start set's OBJ files
+/// written to a directory of its own, in `dim` with `attrs`, a material `m`
+/// defined where `material`.
+fn made_from(file: &str, dim: u8, material: bool, attrs: &str) -> Option<String> {
+    let asset = if material {
+        r#"<asset><material name="m"/></asset>"#
+    } else {
+        ""
+    };
+    let objs = [
+        ("sq_novt.obj", format!("{SQUARE}f 1 2 3\nf 1 3 4\n")),
+        (
+            "sq_vt4.obj",
+            format!("{SQUARE}vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n"),
+        ),
+        (
+            "sq_vt_noidx.obj",
+            format!("{SQUARE}vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1 2 3\nf 1 3 4\n"),
+        ),
+        (
+            "sq_unused_novt.obj",
+            format!("v 9 9 9\n{SQUARE}f 2 3 4\nf 2 4 5\n"),
+        ),
+        (
+            "sq_unused_vt5.obj",
+            format!(
+                "v 9 9 9\n{SQUARE}vt 0 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 2/2 3/3 4/4\nf 2/2 4/4 5/5\n"
+            ),
+        ),
+        (
+            "tet_novt.obj",
+            format!("{TETRAHEDRON}f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"),
+        ),
+        (
+            "tet_vt4.obj",
+            format!(
+                "{TETRAHEDRON}vt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\nf 1/1 3/3 2/2\nf 1/1 2/2 4/4\nf 1/1 4/4 3/3\nf 2/2 3/3 4/4\n"
+            ),
+        ),
+    ];
+    let (_, obj) = objs.iter().find(|(name, _)| *name == file).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(file), obj).unwrap();
+    let path = dir.path().join("model.xml");
+    std::fs::write(
+        &path,
+        format!(
+            r#"<mujoco>{asset}<worldbody><body name="h" pos="0 0 1"><flexcomp name="fc" type="mesh" file="{file}" dim="{dim}" {attrs}><edge equality="false"/></flexcomp></body></worldbody></mujoco>"#
+        ),
+    )
+    .unwrap();
+    load_model_from_file(&path).err().map(|e| e.to_string())
+}
+
+/// A mesh file's texture coordinates (an OBJ's `vt`) take the place of the
+/// ones its `<flexcomp>` writes, with its faces' texture coordinate ids, so
+/// MuJoCo's compiler does not count them (`user_flexcomp.cc:1183-1186`); a
+/// file without them leaves the written ones, counted on the points Make
+/// keeps (ledger L430).
+#[test]
+fn a_mesh_files_texture_coordinates_take_the_written_ones_place() {
+    const ORIGIN: &str = r#"origin="0.2 0.2 0.2""#;
+    for (file, dim, attrs) in [
+        ("sq_novt.obj", 2, r#"texcoord="0 0""#.to_string()),
+        (
+            "tet_novt.obj",
+            3,
+            format!(r#"{ORIGIN} texcoord="0 0 1 0 0 1 1 1""#),
+        ),
+    ] {
+        let got = made_from(file, dim, false, &attrs)
+            .unwrap_or_else(|| panic!("{file} {attrs}: loads, MuJoCo refuses it"));
+        assert!(got.contains(COUNT), "{file} {attrs}: {got}");
+    }
+    for (file, dim, attrs) in [
+        ("sq_vt4.obj", 2, String::new()),
+        ("sq_vt4.obj", 2, r#"texcoord="0 0""#.to_string()),
+        ("sq_vt_noidx.obj", 2, r#"texcoord="0 0""#.to_string()),
+        ("sq_unused_vt5.obj", 2, String::new()),
+        ("tet_vt4.obj", 3, ORIGIN.to_string()),
+        ("tet_vt4.obj", 3, format!(r#"{ORIGIN} texcoord="0 0""#)),
+        (
+            "sq_novt.obj",
+            2,
+            r#"texcoord="0 0 1 0 1 1 0 1""#.to_string(),
+        ),
+        (
+            "tet_novt.obj",
+            3,
+            format!(r#"{ORIGIN} texcoord="0 0 1 0 0 1 1 1 5 5""#),
+        ),
+        (
+            "sq_unused_novt.obj",
+            2,
+            r#"texcoord="9 9 0 0 1 0 1 1 0 1""#.to_string(),
+        ),
+        (
+            "sq_unused_novt.obj",
+            2,
+            r#"texcoord="9 9 0 0 1 0 1 1 0 1 7 7""#.to_string(),
+        ),
+        // Short of the points Make keeps (registry
+        // `D-FLEX-TEXCOORD-UNDEFINED`).
+        (
+            "sq_unused_novt.obj",
+            2,
+            r#"texcoord="9 9 0 0 1 0 1 1""#.to_string(),
+        ),
+    ] {
+        assert_eq!(made_from(file, dim, false, &attrs), None, "{file} {attrs}");
+    }
+    // A mesh type makes no pair for a material, and a file's own take the
+    // place of any made.
+    for (file, dim, attrs) in [
+        ("sq_novt.obj", 2, ""),
+        ("sq_vt4.obj", 2, ""),
+        ("tet_novt.obj", 3, ORIGIN),
+    ] {
+        let attrs = format!(r#"{attrs} material="m""#);
+        assert_eq!(made_from(file, dim, true, &attrs), None, "{file} {attrs}");
     }
 }
