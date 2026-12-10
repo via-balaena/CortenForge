@@ -212,8 +212,9 @@ fn what_mujoco_loads_loads() {
 }
 
 /// MuJoCo's reader reads a `<flex>`'s attributes in its order (`OneFlex`:
-/// `radius`, `rgba`, `flatskin`, `dim`, `group`, `vertex`, `element`,
-/// `texcoord`, `elemtexcoord`), whatever order the document writes them in.
+/// `radius`, `rgba`, `flatskin`, `dim`, `group`, `body`, `node`, `vertex`,
+/// `element`, `texcoord`, `elemtexcoord`), whatever order the document writes
+/// them in.
 #[test]
 fn of_two_faults_on_a_flex_mujocos_is_named() {
     let cases = [
@@ -242,6 +243,51 @@ fn of_two_faults_on_a_flex_mujocos_is_named() {
     // its reader has refused `texcoord`.
     let got = flex(r#"vertex="0 0 0 1" texcoord="x""#).unwrap();
     assert!(got.contains("vert size must be a multiple of 3"), "{got}");
+}
+
+/// MuJoCo's reader requires a `<flex>`'s `body` and `element` where it reads
+/// them (`OneFlex`: `body` after `group`, `element` after `vertex`), so a
+/// missing one is named before what it reads after it, the children among
+/// them; an empty `element` is missing, an empty `body` given.
+#[test]
+fn a_missing_body_or_element_is_named_where_mujocos_reader_reads_it() {
+    let flex_with = |attrs: &str, child: &str| {
+        load_model(&format!(
+            r#"<mujoco><worldbody><body name="a" pos="0 0 1"/><body name="b" pos="0.1 0 1"/><body name="c" pos="0 0.1 1"/></worldbody><deformable><flex name="f" dim="2" {attrs}>{child}</flex></deformable></mujoco>"#
+        ))
+        .err()
+        .map(|e| e.to_string())
+    };
+    for (attrs, child, named) in [
+        (r#"element="0 1 2" texcoord="x""#, "", "missing: 'body'"),
+        (r#"element="0 1 2" elemtexcoord="x""#, "", "missing: 'body'"),
+        (r#"element="0 1 2" vertex="x""#, "", "missing: 'body'"),
+        (r#"texcoord="x""#, "", "missing: 'body'"),
+        (
+            r#"element="0 1 2""#,
+            r#"<contact contype="x"/>"#,
+            "missing: 'body'",
+        ),
+        (r#"element="0 1 2" rgba="x""#, "", "'rgba'"),
+        (r#"element="0 1 2" group="x""#, "", "'group'"),
+        (r#"body="a b c" texcoord="x""#, "", "missing: 'element'"),
+        (
+            r#"body="a b c" element="" texcoord="x""#,
+            "",
+            "missing: 'element'",
+        ),
+        (r#"body="a b c" elemtexcoord="x""#, "", "missing: 'element'"),
+        (r#"body="" texcoord="x""#, "", "missing: 'element'"),
+        (
+            r#"body="a b c""#,
+            r#"<contact contype="x"/>"#,
+            "missing: 'element'",
+        ),
+        (r#"body="a b c" vertex="x""#, "", "'vertex'"),
+    ] {
+        let got = flex_with(attrs, child).unwrap_or_else(|| panic!("{attrs}: loads"));
+        assert!(got.contains(named), "{attrs} {child}: {got}");
+    }
 }
 
 /// MuJoCo's reader takes a `NaN` or an infinity in a flex's colour and
