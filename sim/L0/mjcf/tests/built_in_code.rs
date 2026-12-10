@@ -1703,10 +1703,12 @@ fn a_classs_geom_size_that_is_not_a_number_is_refused() {
 
 /// Of two numbers the reader refuses on one element, the one it reads first
 /// is named, as in a document holding both: a camera's, a general
-/// actuator's and a flexcomp's, which it reads in an order of their own; and
-/// of a flex's and a contact pair's, the flex's, as in a document holding
-/// both in MuJoCo's schema's order (this crate's reader reads the sections in
-/// the order they are written).
+/// actuator's and a flexcomp's, which it reads in an order of their own; a
+/// flex's vertices before its texture coordinates, and a flexcomp's points
+/// before its, as MuJoCo's reader reads them; and of a flex's and a contact
+/// pair's, the flex's, as in a document holding both in MuJoCo's schema's
+/// order (this crate's reader reads the sections in the order they are
+/// written).
 #[test]
 fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
     let attribute = |words: &str| words.split(" on <").next().unwrap_or_default().to_owned();
@@ -1736,6 +1738,27 @@ fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
         r#"<flexcomp name="f" origin="nan 0 0" radius="nan""#,
     );
     assert_eq!(read(&written), "radius");
+    let flex = more_refusal(|m| {
+        m.flex[0].vertices = vec![Vector3::new(f64::NAN, 0.0, 0.0); 3];
+        m.flex[0].texcoord = Some(vec![f64::NAN; 6]);
+    });
+    assert_eq!(attribute(&flex), "vertex", "{flex}");
+    let written = MORE.replace(
+        r#"element="0 1 1 2"/>"#,
+        r#"element="0 1 1 2" texcoord="nan 0 0 0 0 0" vertex="nan 0 0 0 0 0 0 0 0"/>"#,
+    );
+    assert_eq!(read(&written), "vertex");
+    let points = more_refusal(|m| {
+        let flexcomp = &mut m.worldbody.flexcomps[0];
+        flexcomp.point = vec![f64::NAN, 0.0, 0.0];
+        flexcomp.texcoord = Some(vec![f64::NAN, 0.0]);
+    });
+    assert_eq!(attribute(&points), "point", "{points}");
+    let written = MORE.replace(
+        r#"<flexcomp name="f""#,
+        r#"<flexcomp name="f" texcoord="nan 0" point="nan 0 0""#,
+    );
+    assert_eq!(read(&written), "point");
     let general = refusal(|m| {
         m.actuators.push(MjcfActuator {
             actuator_type: MjcfActuatorType::General,

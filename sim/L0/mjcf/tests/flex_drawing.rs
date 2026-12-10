@@ -425,7 +425,9 @@ fn a_flexs_texture_coordinates_are_counted_as_mujocos_compiler_counts_them() {
         ("2", "a b c", "0 1 2", r#"texcoord="0 0 1 0 0 1""#),
         ("3", "a b c d", "0 1 2 3", r#"texcoord="0 0 1 0 0 1 1 1""#),
         ("2", "a b c", "0 1 2", r#"texcoord="""#),
-        // Ids name the coordinates: MuJoCo counts none of either.
+        // Ids name the coordinates: MuJoCo counts none of either. Of an odd
+        // count it copies one float past their place (registry
+        // `D-FLEX-TEXCOORD-UNDEFINED`).
         (
             "2",
             "a b c",
@@ -620,6 +622,66 @@ fn of_a_flexcomps_count_and_its_material_mujocos_fault_is_named() {
     )
     .unwrap();
     assert!(got.contains("unknown material 'nope'"), "{got}");
+}
+
+/// The count is made before this crate refuses a flexcomp form it does not
+/// make (trilinear or quadratic nodes, a radial flexcomp's vertex bodies), so
+/// such a flexcomp whose coordinates MuJoCo's compiler refuses is refused in
+/// its words; written without the fault, it is refused as not supported.
+#[test]
+fn the_count_comes_before_a_flexcomp_form_this_crate_does_not_make() {
+    let material = r#"<asset><material name="m"/></asset>"#;
+    for (asset, flexcomp, fault) in [
+        (
+            "",
+            r#"type="grid" count="3 3 3" spacing="0.1 0.1 0.1" dim="3" dof="trilinear""#,
+            r#"texcoord="0 0""#,
+        ),
+        (
+            material,
+            r#"type="box" count="3 3 3" spacing="0.1 0.1 0.1" dim="2" dof="trilinear""#,
+            r#"material="m""#,
+        ),
+        (
+            material,
+            r#"type="box" count="3 3 3" spacing="0.1 0.1 0.1" dim="2" dof="quadratic""#,
+            r#"material="m""#,
+        ),
+        (
+            material,
+            r#"type="box" count="3 3 3" spacing="0.1 0.1 0.1" dim="2" dof="radial""#,
+            r#"material="m""#,
+        ),
+        (
+            "",
+            r#"type="box" count="3 3 3" spacing="0.1 0.1 0.1" dim="3" dof="radial""#,
+            r#"texcoord="0 0""#,
+        ),
+    ] {
+        // As the measured documents write them: an interpolated flexcomp's
+        // self-collision off, which MuJoCo refuses on a trilinear one before
+        // the count (measured).
+        let contact = if flexcomp.contains("radial") {
+            ""
+        } else {
+            r#"<contact selfcollide="none" internal="false"/>"#
+        };
+        let load = |asset: &str, fault: &str| {
+            load_model(&format!(
+                r#"<mujoco>{asset}<worldbody><body name="h" pos="0 0 1"><flexcomp name="fc" {flexcomp} {fault}>{contact}<edge equality="false"/></flexcomp></body></worldbody></mujoco>"#
+            ))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+        };
+        let got = load(asset, fault);
+        assert!(
+            got.contains("two texture coordinates per vertex expected"),
+            "{flexcomp} {fault}: {got}"
+        );
+        let got = load("", "");
+        assert!(got.contains("not supported"), "{flexcomp}: {got}");
+    }
 }
 
 /// A square of four vertices, as an OBJ file writes them.

@@ -9,7 +9,8 @@ Run it with the oracle's own interpreter (build_mujoco_oracle.sh builds it):
 Each document is loaded from its text in sim/L0/tests, wherever the script is
 run from: the directory layer_e_census's tests run in (cargo runs a package's
 tests in its root), so a file a document names is found where this crate's
-loader finds it (ledger L526).
+loader finds it (ledger L526). MuJoCo's warnings go to MUJOCO_LOG.TXT there,
+which git ignores.
 
 It refuses an interpreter whose mujoco package libraries do not hash to the
 marker build_mujoco_oracle.sh writes beside the venv: the PyPI wheel fuses
