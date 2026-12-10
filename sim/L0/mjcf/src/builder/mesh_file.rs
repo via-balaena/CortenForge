@@ -121,7 +121,8 @@ pub(super) fn load_mesh_file(
 /// repeated vertices merged, whatever its format, as a default mesh's
 /// `LoadFromResource` with `remove_repeated` merges them
 /// (`user_flexcomp.cc:1168`). A default mesh's scale turns no face. Its
-/// vertices and its faces' vertex ids.
+/// vertices, its faces' vertex ids, and how many texture coordinate numbers
+/// it gives (an OBJ's `vt`, two each).
 ///
 /// # Errors
 ///
@@ -131,7 +132,7 @@ pub(super) fn load_flexcomp_mesh(
     file_path: &str,
     base_path: Option<&Path>,
     compiler: &MjcfCompiler,
-) -> std::result::Result<(Vec<Point3<f64>>, Vec<i64>), String> {
+) -> std::result::Result<(Vec<Point3<f64>>, Vec<i64>, usize), String> {
     let written = in_type_dir(
         &stripped_file(file_path, compiler),
         compiler,
@@ -146,7 +147,8 @@ pub(super) fn load_flexcomp_mesh(
     let resolved_path = resolve_asset_path(file_path, base_path, compiler, AssetKind::Mesh)?;
     let format = file_format(&resolved_path, None, file_path)?;
     let file = read_file(&resolved_path, format, file_path)?;
-    process_vertices(&file.vert, file.faces, true)
+    let (vertices, faces) = process_vertices(&file.vert, file.faces, true)?;
+    Ok((vertices, faces, file.texcoords))
 }
 
 /// The file at `path`, of `format`, read by that format's reader: an STL, an

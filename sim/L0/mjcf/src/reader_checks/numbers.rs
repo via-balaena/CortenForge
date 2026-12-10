@@ -1229,6 +1229,7 @@ fn flexcomp_numbers(flexcomp: &MjcfFlexcomp) -> Result<()> {
         rigid: _,
         point,
         element: _,
+        texcoord,
         dof: _,
         pins: _,
         dim: _,
@@ -1241,8 +1242,9 @@ fn flexcomp_numbers(flexcomp: &MjcfFlexcomp) -> Result<()> {
     numbers(f, "scale", scale)?;
     numbers(f, "mass", mass)?;
     numbers(f, "inertiabox", inertiabox)?;
-    // Its flex's radius, where the reader reads it (`flex_numbers` checks
-    // it again, and passes it).
+    // Its flex's rgba and radius, where the reader reads them
+    // (`flex_numbers` checks them again, and passes them).
+    numbers(f, "rgba", &flex.rgba)?;
     numbers(f, "radius", &flex.radius)?;
     numbers(f, "origin", origin)?;
     numbers(f, "pos", pos)?;
@@ -1252,14 +1254,15 @@ fn flexcomp_numbers(flexcomp: &MjcfFlexcomp) -> Result<()> {
     numbers(f, "zaxis", zaxis)?;
     numbers(f, "euler", euler)?;
     numbers(f, "point", point)?;
+    numbers(f, "texcoord", texcoord)?;
     // A flexcomp's vertices the builder makes from its points; any it holds
     // are named by their field.
     flex_numbers(flex, f, "vertices")
 }
 
-/// A flex's numbers, its `radius` and its vertices, named `vertex`, on
-/// `element` (`<flex>`, or the `<flexcomp>` that makes it), the others on
-/// the child that holds them.
+/// A flex's numbers, its `radius`, `rgba`, vertices, named `vertex`, and
+/// `texcoord`, on `element` (`<flex>`, or the `<flexcomp>` that makes it),
+/// the others on the child that holds them.
 fn flex_numbers(flex: &MjcfFlex, element: &str, vertex: &str) -> Result<()> {
     let MjcfFlex {
         name: _,
@@ -1269,6 +1272,8 @@ fn flex_numbers(flex: &MjcfFlex, element: &str, vertex: &str) -> Result<()> {
         body: _,
         node: _,
         group: _,
+        rgba,
+        flatskin: _,
         priority: _,
         solmix,
         gap,
@@ -1295,10 +1300,14 @@ fn flex_numbers(flex: &MjcfFlex, element: &str, vertex: &str) -> Result<()> {
         edge_equality,
         vertices,
         elements: _,
+        texcoord,
+        elemtexcoord: _,
         flexcomp_holder: _,
     } = flex;
     numbers(element, "radius", radius)?;
+    numbers(element, "rgba", rgba)?;
     numbers(element, vertex, vertices)?;
+    numbers(element, "texcoord", texcoord)?;
     let c = "contact";
     numbers(c, "friction", friction)?;
     numbers(c, "solmix", solmix)?;

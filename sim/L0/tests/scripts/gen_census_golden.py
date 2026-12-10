@@ -6,6 +6,12 @@ Run it with the oracle's own interpreter (build_mujoco_oracle.sh builds it):
     <workdir>/venv/bin/python -I sim/L0/tests/scripts/gen_census_golden.py \\
         sim/L0/tests/assets/census/docs sim/L0/tests/assets/census/golden [ids-file]
 
+Each document is loaded from its text in sim/L0/tests, wherever the script is
+run from: the directory layer_e_census's tests run in (cargo runs a package's
+tests in its root), so a file a document names is found where this crate's
+loader finds it (ledger L526). MuJoCo's warnings go to MUJOCO_LOG.TXT there,
+which git ignores.
+
 It refuses an interpreter whose mujoco package libraries do not hash to the
 marker build_mujoco_oracle.sh writes beside the venv: the PyPI wheel fuses
 multiply-adds, so its numbers are not the numbers sim-core's plain arithmetic
@@ -46,6 +52,9 @@ import mujoco
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from oracle_libraries import libraries_sha256  # noqa: E402
+
+# sim/L0/tests, the directory a document is loaded in (the docstring).
+TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 NSTEP = 100
 DUMPS = (0, 1, 100)
@@ -300,7 +309,9 @@ def oracle():
 def main():
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    docs, out = sys.argv[1], sys.argv[2]
+    docs, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    ids_file = os.path.abspath(sys.argv[3]) if len(sys.argv) == 4 else None
+    os.chdir(TESTS)
     built = oracle()
     meta_path = os.path.join(out, 'meta.json')
     if os.path.exists(meta_path):
@@ -309,8 +320,8 @@ def main():
         if blessed != built:
             sys.exit(f'{out} was blessed by the oracle {blessed}; this one is {built}')
     os.makedirs(out, exist_ok=True)
-    if len(sys.argv) == 4:
-        with open(sys.argv[3]) as f:
+    if ids_file:
+        with open(ids_file) as f:
             ids = [line.strip() for line in f if line.strip()]
     else:
         ids = sorted(f[:-len('.xml')] for f in os.listdir(docs) if f.endswith('.xml'))

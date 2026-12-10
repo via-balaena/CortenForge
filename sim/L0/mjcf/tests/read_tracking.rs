@@ -67,8 +67,9 @@ fn what_the_schema_does_not_take_in_a_frames_subtree_is_passed_over() {
 /// checked and found good (`saveinertial`, a mesh's `smoothnormal`, a cable
 /// joint's type, axis and fixed equality's; a mesh's, a flex's and a
 /// flexcomp's material, which name a material the document defines; a
-/// skin's group and texture coordinates), or passed over (how a flex is
-/// drawn).
+/// flex's colour, flat skin, texture coordinates and their ids; a skin's
+/// group and texture coordinates), or passed over (a mesh's `params` without
+/// `builtin`).
 #[test]
 fn what_has_no_effect_here_loads() {
     for xml in [
@@ -79,7 +80,8 @@ fn what_has_no_effect_here_loads() {
         // MuJoCo does not read either.
         r#"<mujoco><asset><material name="m"/><mesh name="me" material="m" smoothnormal="true" params="1 2" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset><worldbody><body><geom type="mesh" mesh="me"/></body></worldbody></mujoco>"#,
         // How a flex, a flexcomp's flex and a skin are drawn (review RA-5;
-        // their materials, a skin's group and texture coordinates are read).
+        // their materials, a flex's colour, flat skin, texture coordinates
+        // and their ids, a skin's group and texture coordinates are read).
         r#"<mujoco><asset><material name="m"/></asset><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" material="m" rgba="1 0 0 1" flatskin="true"/></deformable></mujoco>"#,
         r#"<mujoco><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" texcoord="0 0 1 0 1 1 0 1"/></deformable></mujoco>"#,
         r#"<mujoco><worldbody><body name="v0" pos="-0.5 -0.5 3"/><body name="v1" pos="0.5 -0.5 3"/><body name="v2" pos="0.5 0.5 3"/><body name="v3" pos="-0.5 0.5 3"/></worldbody><deformable><flex name="fx" dim="2" body="v0 v1 v2 v3" element="0 1 2 0 2 3" radius="0.01" elemtexcoord="1"/></deformable></mujoco>"#,

@@ -67,9 +67,11 @@ pub(super) fn parse_deformable<R: BufRead>(
 }
 
 /// Parse a `<flex>` element: MuJoCo 3.5.0's, whose vertices are the bodies
-/// `body` names, with `vertex` offsets and `element` ids, and its `<contact>`,
-/// `<elasticity>` and `<edge>` children, each read once (the read-tracking
-/// guard, [`Attrs::read`]), before a missing `body` or `element`, as here.
+/// `body` names, with `vertex` offsets and `element` ids, its attributes in
+/// the order its `OneFlex` reads them (`xml_native_reader.cc:1460-1499`), a
+/// missing `body` or `element` among them where it reads each, and then its
+/// `<contact>`, `<elasticity>` and `<edge>` children, each read once (the
+/// read-tracking guard, [`Attrs::read`]).
 /// MuJoCo's schema refuses the `<vertex>`, `<element>` and `<pin>` children
 /// and the attributes sim-mjcf once read for its own flexcomp (`mass`,
 /// `density`, `inertiabox`, `scale`, `quat`, `file`) before the parser runs.
@@ -79,24 +81,37 @@ pub(super) fn parse_flex<R: BufRead>(
     start: &BytesStart,
     empty: bool,
 ) -> Result<MjcfFlex> {
-    let (mut flex, has_body) = Attrs::read(start, "mujoco/deformable/flex", |a| {
+    let mut flex = Attrs::read(start, "mujoco/deformable/flex", |a| {
         let mut flex = MjcfFlex::default();
         if let Some(s) = a.string("name") {
             flex.name = s;
+        }
+        // Its material, whose name MuJoCo's compiler looks up.
+        flex.material = a.string("material");
+        if let Some(radius) = a.real("radius")? {
+            flex.radius = radius;
+        }
+        // How it is drawn, which this crate does not draw (registry
+        // `D-FLEX-VISUAL`).
+        if let Some(rgba) = a.vec4("rgba")? {
+            flex.rgba = rgba;
+        }
+        if let Some(flatskin) = a.boolean("flatskin")? {
+            flex.flatskin = flatskin;
         }
         if let Some(dim) = a.int("dim")? {
             flex.dim = usize::try_from(dim)
                 .map_err(|_| MjcfError::invalid_value(a.element(), "dim", "dim is negative"))?;
         }
-        if let Some(radius) = a.real("radius")? {
-            flex.radius = radius;
-        }
         // Visualization group (0-5).
         if let Some(group) = a.int("group")? {
             flex.group = group;
         }
-        read_flex_data(a, &mut flex)?;
-        // The vertex bodies; MuJoCo 3.5.0 requires `body` (checked below).
+        // The vertex bodies, which MuJoCo 3.5.0 requires here, before what
+        // it reads after them; it reads an empty `body` as given (measured).
+        if !a.has("body") {
+            return Err(MjcfError::missing_attribute("flex", "body"));
+        }
         if let Some(s) = a.text("body") {
             flex.body = s.split_whitespace().map(str::to_string).collect();
         }
@@ -104,25 +119,20 @@ pub(super) fn parse_flex<R: BufRead>(
         if let Some(s) = a.text("node") {
             flex.node = s.split_whitespace().map(str::to_string).collect();
         }
-        // Its material, whose name MuJoCo's compiler looks up; how it is
-        // drawn, which this crate does not draw: no effect (book L47).
-        // MuJoCo's compiler checks the count of the texture coordinates
-        // (ledger L315).
-        flex.material = a.string("material");
-        a.pass_over(&["rgba", "flatskin", "texcoord", "elemtexcoord"]);
-        Ok((flex, a.has("body")))
+        read_flex_data(a, &mut flex)?;
+        // MuJoCo 3.5.0 requires `element` too, after `vertex`; it reads an
+        // empty one as missing (measured).
+        if flex.elements.is_empty() {
+            return Err(MjcfError::missing_attribute("flex", "element"));
+        }
+        // Its texture coordinates, counted by the builder and not kept
+        // (registry `D-FLEX-VISUAL`).
+        flex.texcoord = a.vector("texcoord")?;
+        flex.elemtexcoord = a.int_vector("elemtexcoord")?;
+        Ok(flex)
     })?;
     if !empty {
         read_flex_children(reader, &mut flex)?;
-    }
-
-    // MuJoCo 3.5.0 requires both (`xml_native_reader.cc`, `OneFlex`); it
-    // reads an empty `element` as missing, an empty `body` as given (measured).
-    if !has_body {
-        return Err(MjcfError::missing_attribute("flex", "body"));
-    }
-    if flex.elements.is_empty() {
-        return Err(MjcfError::missing_attribute("flex", "element"));
     }
     Ok(flex)
 }

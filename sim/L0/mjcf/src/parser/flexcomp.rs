@@ -3,10 +3,9 @@
 //! its attributes in that order, then its first `<edge>`, its first
 //! `<elasticity>`, the two checked together, its first `<contact>`, every
 //! `<pin>` and its `<plugin>`, in that order whatever order the document
-//! writes them in. Its `rgba`, `flatskin` and `texcoord` are read for their
-//! form and not kept, its `material` kept for the compiler to look up (a
-//! `<flex>`'s others are passed over). The builder makes it
-//! (`builder::flexcomp`).
+//! writes them in. Its `material` is kept for the compiler to look up, its
+//! `rgba`, `flatskin` and `texcoord` as its flex's drawing (registry
+//! `D-FLEX-VISUAL`). The builder makes it (`builder::flexcomp`).
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -116,9 +115,13 @@ fn read_attributes(e: &BytesStart) -> Result<MjcfFlexcomp> {
             fc.inertiabox = inertiabox;
         }
         fc.file = a.string("file");
-        // `rgba` and `flatskin`: read for their form, not kept.
-        a.array::<4>("rgba")?;
-        a.boolean("flatskin")?;
+        // How its flex is drawn (registry `D-FLEX-VISUAL`).
+        if let Some(rgba) = a.vec4("rgba")? {
+            fc.flex.rgba = rgba;
+        }
+        if let Some(flatskin) = a.boolean("flatskin")? {
+            fc.flex.flatskin = flatskin;
+        }
         if let Some(dim) = a.int("dim")? {
             fc.dim = dim;
         }
@@ -158,8 +161,7 @@ fn read_attributes(e: &BytesStart) -> Result<MjcfFlexcomp> {
         if let Some(element) = a.int_vector("element")? {
             fc.element = element;
         }
-        // `texcoord`: read, not kept.
-        a.vector("texcoord")?;
+        fc.texcoord = a.vector("texcoord")?;
         if let Some(dof) = a.keyword("dof", keywords::flexcomp_dof)? {
             fc.dof = dof;
         }

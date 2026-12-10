@@ -177,7 +177,7 @@ fn character_reference(after_amp: &str) -> Reference {
 /// (element, attribute): each number is read as `strtof` reads it
 /// (`user_util.cc` `StringToVector<float>`), rounded to a float, and one
 /// past a float's range is "number is too large" (measured on each).
-const SINGLE_PRECISION: [(&str, &str); 16] = [
+const SINGLE_PRECISION: [(&str, &str); 20] = [
     ("geom", "rgba"),
     ("site", "rgba"),
     ("tendon", "rgba"),
@@ -194,6 +194,10 @@ const SINGLE_PRECISION: [(&str, &str); 16] = [
     ("bone", "bindpos"),
     ("bone", "bindquat"),
     ("bone", "vertweight"),
+    ("flex", "rgba"),
+    ("flex", "texcoord"),
+    ("flexcomp", "rgba"),
+    ("flexcomp", "texcoord"),
 ];
 
 /// The elements whose real numbers MuJoCo 3.5.0 reads as `float`s: the

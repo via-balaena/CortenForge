@@ -6023,3 +6023,5 @@ db3c0f1b2ed4c107	sim/L0/mjcf/tests/built_in_code.rs:400
 05a515e349e627e2	sim/L0/mjcf/tests/site_type_and_size.rs:232
 29bda2ecffb414c0	sim/L0/mjcf/tests/composite_sizes.rs:160
 7da4968b475ce7a6	sim/L0/mjcf/tests/errors.rs:296
+fe9f84215c7abfc4	sim/L0/mjcf/src/mjb.rs:715
+2928d8c8864a162f	sim/L0/mjcf/tests/flex_drawing.rs:78

@@ -1263,7 +1263,7 @@ fn set_class_camera(m: &mut MjcfModel, set: impl FnOnce(&mut MjcfCamera)) {
 #[test]
 fn a_flexcomps_flex_holds_only_what_its_elements_write() {
     let at = "(flex 'g' in body 'h')";
-    let cases: [(fn(&mut MjcfModel), String); 8] = [
+    let cases: [(fn(&mut MjcfModel), String); 10] = [
         (
             |m| g(m).flex.body = vec!["v0".into()],
             format!("unrecognized attribute 'body' on <flexcomp> {at}"),
@@ -1275,6 +1275,10 @@ fn a_flexcomps_flex_holds_only_what_its_elements_write() {
         (
             |m| g(m).flex.vertices = vec![Vector3::zeros()],
             format!("unrecognized attribute 'vertex' on <flexcomp> {at}"),
+        ),
+        (
+            |m| g(m).flex.elemtexcoord = Some(vec![0, 1, 2]),
+            format!("unrecognized attribute 'elemtexcoord' on <flexcomp> {at}"),
         ),
         (
             |m| g(m).flex.bending_model = FlexBendingType::Bridson,
@@ -1296,6 +1300,12 @@ fn a_flexcomps_flex_holds_only_what_its_elements_write() {
             |m| g(m).flex.elements = vec![vec![0, 1, 2]],
             format!(
                 "invalid element on <flexcomp>: a flexcomp's flex takes its element from the flexcomp {at}"
+            ),
+        ),
+        (
+            |m| g(m).flex.texcoord = Some(vec![0.0; 18]),
+            format!(
+                "invalid texcoord on <flexcomp>: a flexcomp's flex takes its texcoord from the flexcomp {at}"
             ),
         ),
         (
@@ -1333,6 +1343,63 @@ fn a_flexcomps_flex_holds_only_what_its_elements_write() {
         "unrecognized attribute 'node' on <flexcomp> (flex 'g' in body 'world')",
     );
     taken(MORE, |m| g(m).flex.radius = 0.01);
+}
+
+/// A flex's and a flexcomp's drawing (registry `D-FLEX-VISUAL`) set in code:
+/// a number refused as the reader refuses it written, the colours and
+/// coordinates as floats; the rest taken.
+#[test]
+fn a_flexs_drawing_number_the_reader_refuses_is_refused() {
+    let cases: [(fn(&mut MjcfModel), &str); 5] = [
+        (
+            |m| m.flex[0].texcoord = Some(vec![f64::NAN, 0.0, 1.0, 0.0, 0.0, 1.0]),
+            "texcoord on <flex> is not finite (NaN) (flex 'cable')",
+        ),
+        (
+            |m| m.flex[0].rgba = Vector4::new(1e39, 0.0, 0.0, 1.0),
+            r#"number "1e39" is out of range in attribute 'rgba' on <flex> (flex 'cable')"#,
+        ),
+        (
+            |m| g(m).texcoord = Some(vec![1e-40; 18]),
+            r#"number "1e-40" is out of range in attribute 'texcoord' on <flexcomp> (flex 'g' in body 'h')"#,
+        ),
+        (
+            |m| g(m).flex.rgba = Vector4::new(f64::NAN, 0.0, 0.0, 1.0),
+            "rgba on <flexcomp> is not finite (NaN) (flex 'g' in body 'h')",
+        ),
+        // A flexcomp's `rgba` before its `origin`, as the reader reads them.
+        (
+            |m| {
+                g(m).flex.rgba = Vector4::new(1e39, 0.0, 0.0, 1.0);
+                g(m).origin = Some([f64::NAN, 0.0, 0.0]);
+            },
+            r#"number "1e39" is out of range in attribute 'rgba' on <flexcomp> (flex 'g' in body 'h')"#,
+        ),
+    ];
+    for (set, words) in cases {
+        more_refused(set, words);
+    }
+    taken(MORE, |m| {
+        m.flex[0].texcoord = Some(vec![0.5; 6]);
+        m.flex[0].elemtexcoord = Some(vec![-1, 9]);
+        m.flex[0].flatskin = true;
+    });
+    taken(MORE, |m| g(m).texcoord = Some(vec![3.4e38; 18]));
+}
+
+/// A flex's texture coordinates set in code are counted as a document's are:
+/// two a vertex, where its elements' texture coordinate ids are none.
+#[test]
+fn a_flexs_texture_coordinates_set_in_code_are_counted() {
+    more_refused(
+        |m| m.flex[0].texcoord = Some(vec![0.0; 2]),
+        "invalid texcoord on <flex>: two texture coordinates per vertex expected (flex 'cable')",
+    );
+    taken(MORE, |m| m.flex[0].texcoord = Some(vec![0.0; 6]));
+    taken(MORE, |m| {
+        m.flex[0].texcoord = Some(vec![0.0; 2]);
+        m.flex[0].elemtexcoord = Some(vec![0, 0]);
+    });
 }
 
 /// [`MORE`]'s flexcomp `g`, in body `h`.
@@ -1636,10 +1703,12 @@ fn a_classs_geom_size_that_is_not_a_number_is_refused() {
 
 /// Of two numbers the reader refuses on one element, the one it reads first
 /// is named, as in a document holding both: a camera's, a general
-/// actuator's and a flexcomp's, which it reads in an order of their own; and
-/// of a flex's and a contact pair's, the flex's, as in a document holding
-/// both in MuJoCo's schema's order (this crate's reader reads the sections in
-/// the order they are written).
+/// actuator's and a flexcomp's, which it reads in an order of their own; a
+/// flex's vertices before its texture coordinates, and a flexcomp's points
+/// before its, as MuJoCo's reader reads them; and of a flex's and a contact
+/// pair's, the flex's, as in a document holding both in MuJoCo's schema's
+/// order (this crate's reader reads the sections in the order they are
+/// written).
 #[test]
 fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
     let attribute = |words: &str| words.split(" on <").next().unwrap_or_default().to_owned();
@@ -1669,6 +1738,27 @@ fn of_two_numbers_the_one_the_reader_reads_first_is_named() {
         r#"<flexcomp name="f" origin="nan 0 0" radius="nan""#,
     );
     assert_eq!(read(&written), "radius");
+    let flex = more_refusal(|m| {
+        m.flex[0].vertices = vec![Vector3::new(f64::NAN, 0.0, 0.0); 3];
+        m.flex[0].texcoord = Some(vec![f64::NAN; 6]);
+    });
+    assert_eq!(attribute(&flex), "vertex", "{flex}");
+    let written = MORE.replace(
+        r#"element="0 1 1 2"/>"#,
+        r#"element="0 1 1 2" texcoord="nan 0 0 0 0 0" vertex="nan 0 0 0 0 0 0 0 0"/>"#,
+    );
+    assert_eq!(read(&written), "vertex");
+    let points = more_refusal(|m| {
+        let flexcomp = &mut m.worldbody.flexcomps[0];
+        flexcomp.point = vec![f64::NAN, 0.0, 0.0];
+        flexcomp.texcoord = Some(vec![f64::NAN, 0.0]);
+    });
+    assert_eq!(attribute(&points), "point", "{points}");
+    let written = MORE.replace(
+        r#"<flexcomp name="f""#,
+        r#"<flexcomp name="f" texcoord="nan 0" point="nan 0 0""#,
+    );
+    assert_eq!(read(&written), "point");
     let general = refusal(|m| {
         m.actuators.push(MjcfActuator {
             actuator_type: MjcfActuatorType::General,

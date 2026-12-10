@@ -64,6 +64,8 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 
 /// Current MJB format version.
 ///
+/// 54 since Rigid-loading PR RL-12c6: `MjcfFlex` took `rgba`, `flatskin`,
+/// `texcoord` and `elemtexcoord`, and `MjcfFlexcomp` `texcoord`.
 /// 53 since Rigid-loading PR RL-12c4: an unnamed joint in a named body is
 /// read with no name, where a version-52 file holds the name the parser made
 /// up for it, `{body}_joint{n}`, which loads as written (review RA-2).
@@ -168,7 +170,7 @@ pub const MJB_MAGIC: [u8; 4] = *b"MJB1";
 /// one below mjMINVAL is refused (Rigid-loading PR RL-3b): a version-6 file
 /// holds 0.0 there for a flexcomp that did not write it. 6 since `MjcfFlex`
 /// took `vertex_bodies` (Rigid-loading L10).
-pub const MJB_VERSION: u32 = 53;
+pub const MJB_VERSION: u32 = 54;
 
 /// Header size in bytes (magic + version + flags).
 pub const MJB_HEADER_SIZE: usize = 12;
@@ -703,6 +705,28 @@ mod tests {
             (a.nbody, a.nflex, a.nflexvert, a.neq, &a.body_pos),
             (b.nbody, b.nflex, b.nflexvert, b.neq, &b.body_pos)
         );
+    }
+
+    #[test]
+    fn a_flexs_drawing_reads_back() {
+        // A `<flex>`'s rgba, flatskin, texcoord and elemtexcoord and a
+        // `<flexcomp>`'s rgba, flatskin and texcoord, kept since version 54.
+        let original = parse_mjcf_str(
+            r#"<mujoco><worldbody><body name="a" pos="0 0 1"/><body name="b" pos="0.1 0 1"/><body name="c" pos="0 0.1 1"/><body name="h" pos="0 0 2"><flexcomp name="fc" type="grid" count="2 2 1" spacing="0.1 0.1 0.1" dim="2" rgba="1 0 0 1" flatskin="true" texcoord="0 0 1 0 0 1 1 1"/></body></worldbody><deformable><flex name="f" dim="2" body="a b c" element="0 1 2" rgba="0 1 0 1" flatskin="true" texcoord="0 0 1 0 0 1" elemtexcoord="0 1 2"/></deformable></mujoco>"#,
+        )
+        .expect("should parse");
+        let flexcomp = &original.worldbody.children[3].flexcomps[0];
+        assert_eq!(
+            (
+                flexcomp.flex.flatskin,
+                flexcomp.texcoord.as_ref().map(Vec::len)
+            ),
+            (true, Some(8))
+        );
+        assert_eq!(original.flex[0].elemtexcoord, Some(vec![0, 1, 2]));
+        let bytes = save_mjb_bytes(&original).expect("should serialize");
+        let loaded = load_mjb_bytes(&bytes).expect("should deserialize");
+        assert_eq!(loaded, original);
     }
 
     #[test]

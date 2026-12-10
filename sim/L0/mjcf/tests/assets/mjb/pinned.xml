@@ -67,7 +67,7 @@
       <bone body="hand" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 0.5 0.25"/>
       <bone body="arm" bindpos="0 0 0.1" bindquat="0 0 0 1" vertid="1" vertweight="0.5"/>
     </skin>
-    <flex name="cord" dim="1" body="hand arm" vertex="0 0 0  0 0 0" element="0 1" material="plain"/>
+    <flex name="cord" dim="1" body="hand arm" vertex="0 0 0  0 0 0" element="0 1" material="plain" rgba="0.2 0.4 0.6 1" flatskin="true"/>
   </deformable>
   <custom>
     <numeric name="gains" size="3" data="1 2"/>
