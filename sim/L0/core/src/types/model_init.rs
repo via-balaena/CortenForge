@@ -1499,10 +1499,15 @@ impl Model {
     /// `flex` against each flex's (`user_model.cc:3433-3442`). A name is one
     /// flex's (`CheckRepeat`, `user_model.cc:4449`, refuses a repeated one),
     /// so an equality flags the flex it binds (`eq_obj1id`) and, binding an
-    /// unnamed flex, every unnamed flex. A flex past `flex_name`'s end (a
+    /// unnamed flex (`None`, or `Some("")` in a model built in code), every
+    /// unnamed flex. A flex past `flex_name`'s end (a
     /// model built in code may leave it empty) is flagged only when bound.
     fn flex_edge_equalities(&self) -> Vec<bool> {
-        let unnamed = |f: usize| matches!(self.flex_name.get(f), Some(None));
+        let unnamed = |f: usize| {
+            self.flex_name
+                .get(f)
+                .is_some_and(|name| name.as_deref().is_none_or(str::is_empty))
+        };
         (0..self.nflex)
             .map(|f| {
                 (0..self.neq).any(|eq| {
@@ -2619,13 +2624,14 @@ mod flex_equality_tests {
     use crate::types::{EqualityType, Model};
 
     /// `flex_edgeequality` by name: an equality on a named flex flags that
-    /// flex, one on an unnamed flex every unnamed flex (MuJoCo 3.5.0's,
+    /// flex, one on an unnamed flex every unnamed flex (`None`, or `Some("")`
+    /// as a model built in code may hold; MuJoCo 3.5.0's,
     /// measured in sim-mjcf's `flex_equality.rs`), one of another type none,
     /// and with no names, as a model built in code may hold, the bound flex
     /// alone.
     #[test]
     fn a_flex_equality_flags_by_name() {
-        let cases: [(EqualityType, &[Option<&str>], usize, [bool; 3]); 5] = [
+        let cases: [(EqualityType, &[Option<&str>], usize, [bool; 3]); 6] = [
             (
                 EqualityType::Flex,
                 &[Some("a"), None, None],
@@ -2643,6 +2649,12 @@ mod flex_equality_tests {
                 &[None, Some("b"), None],
                 1,
                 [false, true, false],
+            ),
+            (
+                EqualityType::Flex,
+                &[Some(""), None, Some("c")],
+                0,
+                [true, true, false],
             ),
             (EqualityType::Flex, &[], 1, [false, true, false]),
             (

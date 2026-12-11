@@ -6028,3 +6028,4 @@ fe9f84215c7abfc4	sim/L0/mjcf/src/mjb.rs:715
 b23bed10b04798e5	sim/L0/tests/integration/fixed_tendon_multi_dof.rs:273
 4853823829486963	sim/L0/tests/integration/sensor_phase6.rs:1588
 cc0e88ea31f01324	sim/L0/mjcf/tests/flex_equality.rs:313
+29ea19ba3b331000	sim/L0/mjcf/tests/refusal_order.rs:1812

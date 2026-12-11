@@ -322,6 +322,38 @@ fn a_flexcomp_named_empty_flags_every_unnamed_flex() {
     assert_eq!(data.efc_type.len(), 5);
 }
 
+/// Two unnamed 2×2 cloth flexcomps in the world body: the first at height
+/// 0, pinned at vertices 2 and 3, with `first` before its `<pin>`; the
+/// second at height 3 with `second`.
+fn two_unnamed_cloths(first: &str, second: &str) -> String {
+    format!(
+        r#"<mujoco><worldbody><flexcomp name="" type="grid" count="2 2 1" spacing="1 1 1" dim="2" pos="0 0 0"><contact contype="0" conaffinity="0"/>{first}<pin id="2 3"/></flexcomp><flexcomp name="" type="grid" count="2 2 1" spacing="1 1 1" dim="2" pos="0 0 3"><contact contype="0" conaffinity="0"/>{second}</flexcomp></worldbody></mujoco>"#
+    )
+}
+
+#[test]
+fn an_unnamed_flexcomps_equality_binds_the_last_unnamed_flex() {
+    // MuJoCo 3.5.0, measured (RL-12d review round 1): a flexcomp's `Make`
+    // names its equality's flex by the flexcomp's name
+    // (`user_flexcomp.cc:649`), which the compiler binds as a document's
+    // `flex` (`user_objects.cc:6005`): the first unnamed flexcomp's
+    // equality binds the second, the last unnamed flex, and is refused
+    // when that one is rigid.
+    let eq = r#"<edge equality="true"/>"#;
+    let model = load_model(&two_unnamed_cloths(eq, r#"<pin id="0 1"/>"#)).unwrap();
+    assert_eq!(model.flex_edgeequality, [true, true]);
+    assert_eq!(model.eq_obj1id, [1]);
+    // The second asking for it.
+    let second = format!(r#"{eq}<pin id="0 1"/>"#);
+    let model = load_model(&two_unnamed_cloths("", &second)).unwrap();
+    assert_eq!(model.eq_obj1id, [1]);
+    let err = load_model(&two_unnamed_cloths(eq, r#"<pin id="0 1 2 3"/>"#)).unwrap_err();
+    assert!(
+        matches!(&err, MjcfError::InvalidModel { reason, .. } if reason.contains("rigid flex '' in equality constraint 0")),
+        "{err}"
+    );
+}
+
 #[test]
 fn of_two_equalities_refused_after_the_keyframes_the_first_is_named() {
     // MuJoCo loads both documents (registry `D-FLEX-VERT-EQUALITY`); in
@@ -331,10 +363,13 @@ fn of_two_equalities_refused_after_the_keyframes_the_first_is_named() {
         matches!(&err, MjcfError::Unsupported { .. }) && err.to_string().ends_with("(equality #0)"),
         "{err}"
     );
-    let unnamed =
-        square("", r#"<flexvert flex=""/><flex flex=""/>"#).replace(r#"<flex name="f" "#, "<flex ");
+    let unnamed = square("", r#"<flexvert flex=""/><flexvert flex=""/>"#)
+        .replace(r#"<flex name="f" "#, "<flex ");
     let err = load_model(&unnamed).unwrap_err();
-    assert!(matches!(&err, MjcfError::Unsupported { .. }), "{err}");
+    assert!(
+        matches!(&err, MjcfError::Unsupported { .. }) && err.to_string().ends_with("(equality #0)"),
+        "{err}"
+    );
 }
 
 #[test]

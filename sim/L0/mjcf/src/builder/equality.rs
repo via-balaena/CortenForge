@@ -571,8 +571,9 @@ impl ModelBuilder {
     /// (`user_flexcomp.cc:463-466`, `:643-649`): Make has dropped it. One
     /// whose compiled flex alone is rigid (an unused free point dropped) keeps
     /// it, and `check_equalities` refuses it, as MuJoCo's compiler does.
-    /// Unnamed and active, with MuJoCo's default `solref` and `solimp` unless
-    /// the `<edge>` writes them.
+    /// Unnamed and active, bound by the flexcomp's name as a document's
+    /// `flex` is (an unnamed flexcomp's to the last unnamed flex), with
+    /// MuJoCo's default `solref` and `solimp` unless the `<edge>` writes them.
     /// One `equality="vert"` asks for is made so, and refused after the
     /// keyframes ([`ModelBuilder::flex_equality_fault`]).
     pub(crate) fn process_flexcomp_equalities(&mut self, flexes: &[MjcfFlex]) {
@@ -588,6 +589,13 @@ impl ModelBuilder {
                         .at(Location::nth(ElementKind::Flex, Some(&flex.name), flex_id)),
                     );
                 }
+                // Bound by name: MuJoCo's `Make` names the equality's flex by
+                // the flexcomp's (`user_flexcomp.cc:649`), which its compiler
+                // binds as a document's (`user_objects.cc:6005`).
+                let bound = flexes
+                    .iter()
+                    .rposition(|f| f.name == flex.name)
+                    .unwrap_or(flex_id);
                 // Checked with the document's (`check_equalities`): one on
                 // a flex its compiled form makes rigid is MuJoCo's refusal too
                 // (`user_objects.cc:6056`).
@@ -598,7 +606,7 @@ impl ModelBuilder {
                     flex: flex.name.clone(),
                 });
                 self.push_flex_equality(
-                    flex_id,
+                    bound,
                     true,
                     written_over(edge.solref, DEFAULT_SOLREF),
                     written_over(edge.solimp, DEFAULT_SOLIMP),

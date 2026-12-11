@@ -1106,8 +1106,8 @@ fn a_history_past_2_31_values_is_refused() {
         assert_eq!(
             err.to_string(),
             format!(
-                "history buffers of {size} values, more than MuJoCo 3.5.0's int addresses reach \
-                 (2147483647) (registry D-HISTORY-SIZE)"
+                "history buffers of {size} values, more than 2147483647, past which MuJoCo \
+                 3.5.0's int running address overflows (registry D-HISTORY-SIZE)"
             ),
             "{} actuators, a sensor of {sensor}",
             actuators.len()

@@ -7,7 +7,8 @@
 //! tendon's sites and geoms, a fixed tendon's joints, a contact pair's geoms
 //! (written "" or not written). An equality's second name "" is none, as an
 //! unwritten one is: a body's the world, a joint's or a tendon's left out.
-//! Every document was measured on MuJoCo 3.5.0 (2026-12-07). The first tests'
+//! Every document was measured on MuJoCo 3.5.0 (2026-12-07; the mesh
+//! flexcomp's, 2026-12-10). The first tests'
 //! trees hold bodies `b1`, `b2` and an unnamed body (3), sites `s1`, an
 //! unnamed one, `s2` and an unnamed one (3), geoms `g1`, `g2` and an unnamed
 //! one (2), joints `j1`, `j2` and an unnamed one (2), tendons `t1` and an

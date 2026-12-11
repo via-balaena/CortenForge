@@ -4,10 +4,10 @@
 //! Length uses `coef * qpos[jnt_qposadr]` (position space).
 //! Jacobian uses `coef` at `jnt_dofadr` (velocity space).
 //!
-//! For hinge/slide joints, `jnt_qposadr == jnt_dofadr` so both are equivalent.
-//! For ball/free joints, `jnt_qposadr != jnt_dofadr` — the length couples to
-//! the first qpos component (quaternion w or position x), while the Jacobian
-//! couples to the first DOF (angular velocity or linear velocity).
+//! The two addresses differ after any ball or free joint. For a ball or
+//! free joint itself the length couples to the first qpos component
+//! (quaternion w or position x), while the Jacobian couples to the first
+//! DOF (angular velocity or linear velocity).
 
 use crate::types::{Data, Model, WrapType};
 
@@ -42,8 +42,6 @@ pub fn mj_fwd_tendon_fixed(model: &Model, data: &mut Data, t: usize) {
         }
 
         // Length: use qpos address (position space), not dof address.
-        // For hinge/slide: qpos_adr == dof_adr.
-        // For ball/free: qpos_adr != dof_adr (quaternion/position vs angular/linear velocity).
         let qpos_adr = model.jnt_qpos_adr[jnt_id];
         if qpos_adr < data.qpos.len() {
             length += coef * data.qpos[qpos_adr];

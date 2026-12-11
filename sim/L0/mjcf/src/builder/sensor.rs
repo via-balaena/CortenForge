@@ -598,17 +598,16 @@ impl ModelBuilder {
     /// Resolve reftype/refname to (MjObjectType, refid).
     ///
     /// Resolution rules: both absent → (None, `usize::MAX`), MuJoCo's -1, no
-    /// transform; a `reftype`
-    /// with no `refname` — a document's refused earlier, as MuJoCo 3.5.0's
-    /// reader refuses it ([`sensor_read_fault`]), a model built in code's
-    /// refused here: of a type MuJoCo knows as its compiler refuses it, of
-    /// one it does not, which its spec cannot hold, as its reader does
-    /// (ledger L505); a `refname` with no
-    /// `reftype` refused, as MuJoCo's reader refuses it; both present →
-    /// dispatch on the `reftype`, look up the `refname`. An unknown `reftype`
-    /// MuJoCo loads and drops the reference with (`mju_str2Type`'s unknown
-    /// type: `sensor_reftype` 0, `sensor_refid` −1, measured RL-12c2): kept as
-    /// [`Self::reftype_fault`] and refused after every refusal MuJoCo makes
+    /// transform; a `reftype` with no `refname` — a document's refused earlier,
+    /// as MuJoCo 3.5.0's reader refuses it ([`sensor_read_fault`]), a model
+    /// built in code's refused here: of a type MuJoCo knows as its compiler
+    /// refuses it, of one it does not, which its spec cannot hold, as its
+    /// reader does (ledger L505); a `refname` with no `reftype` refused, as
+    /// MuJoCo's reader refuses it; both present → dispatch on the `reftype`,
+    /// look up the `refname`. An unknown `reftype` MuJoCo loads and drops the
+    /// reference with (`mju_str2Type`'s unknown type: `sensor_reftype` 0,
+    /// `sensor_refid` −1, measured RL-12c2): kept as [`Self::reftype_fault`]
+    /// and refused after every refusal MuJoCo makes
     /// (`D-SENSOR-UNKNOWN-REFTYPE`, stricter), the sensor built meanwhile with
     /// no reference.
     fn resolve_reference_object(

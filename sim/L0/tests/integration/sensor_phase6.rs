@@ -874,7 +874,7 @@ fn t21_builder_resolves_reftype_site() {
 }
 
 // ============================================================================
-// T22: Builder default — no reftype/refname → None/0 → AC2
+// T22: Builder default — no reftype/refname → None/usize::MAX → AC2
 // ============================================================================
 
 #[test]

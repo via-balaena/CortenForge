@@ -1808,10 +1808,10 @@ const TWO_FAULTS: &[(&str, &str, &str, &str)] = &[
         "invalid qpos on <key>: length 13 does not match 12 (key #0)",
     ),
     (
-        "an empty flex name, which binds the unnamed flex, then a keyframe",
-        r#"<mujoco><worldbody><body name="v0" pos="0 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v1" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v2" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v3" pos="1 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex dim="2" body="v0 v1 v2 v3" element="0 1 2  1 3 2"><contact contype="0" conaffinity="0"/></flex></deformable><equality><flex flex=""/></equality><keyframe><key qpos="0 0 0 0 0 0 0 0 0 0 0 0 0"/></keyframe></mujoco>"#,
-        "keyframe '': invalid qpos size, expected 12, got 13",
-        "invalid qpos on <key>: length 13 does not match 12 (key #0)",
+        "an empty flex name with no unnamed flex, then a keyframe",
+        r#"<mujoco><worldbody><body name="v0" pos="0 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v1" pos="1 0 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v2" pos="0 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body><body name="v3" pos="1 1 0"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="1e-6 1e-6 1e-6"/></body></worldbody><deformable><flex name="f" dim="2" body="v0 v1 v2 v3" element="0 1 2  1 3 2"><contact contype="0" conaffinity="0"/></flex></deformable><equality><flex flex=""/></equality><keyframe><key qpos="0 0 0 0 0 0 0 0 0 0 0 0 0"/></keyframe></mujoco>"#,
+        "unknown element '' in equality constraint",
+        "unknown flex '' (equality #0)",
     ),
     (
         "a flex's membrane then a keyframe",

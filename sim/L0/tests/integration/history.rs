@@ -860,7 +860,7 @@ fn an_init_with_the_buffers_own_times_refuses_them_out_of_order() {
 
 /// The history buffers laid out in 64 bits (ledger L513): a total past
 /// [`sim_core::MAX_HISTORY`] values, 2^31 - 1, past which MuJoCo 3.5.0's
-/// `int` addresses do not reach, is refused (registry `D-HISTORY-SIZE`) and
+/// `int` running address overflows, is refused (registry `D-HISTORY-SIZE`) and
 /// the model left unchanged; a total of 2^31 - 1 is laid out. The sizes are
 /// summed only: no buffer is made.
 #[test]
@@ -874,12 +874,21 @@ fn history_addresses_are_summed_in_64_bits() {
         Err(ModelError::HistoryTooLarge { size: 1 << 31 })
     );
     assert_eq!((model.nhistory, model.actuator_historyadr.len()), (0, 0));
-    // A model built in code, its derived fields recomputed.
+    // A model built in code, its derived fields recomputed: refused before
+    // any is written, a gravity-compensated body's count among them.
+    model.body_gravcomp = vec![1.0];
     assert_eq!(
         model.recompute_derived(),
         Err(ModelError::HistoryTooLarge { size: 1 << 31 })
     );
-    assert_eq!((model.nhistory, model.actuator_historyadr.len()), (0, 0));
+    assert_eq!(
+        (
+            model.nhistory,
+            model.actuator_historyadr.len(),
+            model.ngravcomp
+        ),
+        (0, 0, 0)
+    );
 
     // 2^31 - 1: the last actuator's 2 + 2 n, then a sensor's 2 + n + 2 n.
     model.actuator_nsample[63] = 16_777_149;
@@ -890,7 +899,18 @@ fn history_addresses_are_summed_in_64_bits() {
     assert_eq!(model.actuator_historyadr[..2], [0, 33_554_434]);
     assert_eq!(model.actuator_historyadr[63], 2_113_929_342);
     assert_eq!(model.sensor_historyadr, [2_147_483_642]);
-    // One sample more: past it.
+    // One sample more, on the last actuator, then on the sensor: past it,
+    // the addresses left as they were.
+    model.actuator_nsample[63] += 1;
+    assert_eq!(
+        model.compute_history_addresses(),
+        Err(ModelError::HistoryTooLarge {
+            size: 2_147_483_649
+        })
+    );
+    assert_eq!(model.nhistory, 2_147_483_647);
+    assert_eq!(model.sensor_historyadr, [2_147_483_642]);
+    model.actuator_nsample[63] -= 1;
     model.sensor_nsample = vec![2];
     assert_eq!(
         model.compute_history_addresses(),
