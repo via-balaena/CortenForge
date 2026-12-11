@@ -21,8 +21,8 @@ use crate::types::{Data, Model, WrapType};
 /// (a joint named twice: its last `coef` at the dense size, their sum at the
 /// sparse one, as MuJoCo's).
 ///
-/// `wrap_objid[w]` stores the DOF address (`jnt_dof_adr`) for the joint.
-/// For length, we look up the joint's qpos address via `dof_jnt` → `jnt_qpos_adr`.
+/// `wrap_objid[w]` holds the joint's id, as MuJoCo's; the length reads its
+/// `jnt_qpos_adr`, the Jacobian its `jnt_dof_adr`.
 #[inline]
 pub fn mj_fwd_tendon_fixed(model: &Model, data: &mut Data, t: usize) {
     let adr = model.tendon_adr[t];
@@ -35,19 +35,20 @@ pub fn mj_fwd_tendon_fixed(model: &Model, data: &mut Data, t: usize) {
     let mut chain = Vec::with_capacity(num);
     for w in adr..(adr + num) {
         debug_assert_eq!(model.wrap_type[w], WrapType::Joint);
-        let dof_adr = model.wrap_objid[w];
+        let jnt_id = model.wrap_objid[w];
         let coef = model.wrap_prm[w];
+        if jnt_id >= model.njnt {
+            continue;
+        }
 
         // Length: use qpos address (position space), not dof address.
         // For hinge/slide: qpos_adr == dof_adr.
         // For ball/free: qpos_adr != dof_adr (quaternion/position vs angular/linear velocity).
-        if dof_adr < model.nv {
-            let jnt_id = model.dof_jnt[dof_adr];
-            let qpos_adr = model.jnt_qpos_adr[jnt_id];
-            if qpos_adr < data.qpos.len() {
-                length += coef * data.qpos[qpos_adr];
-            }
+        let qpos_adr = model.jnt_qpos_adr[jnt_id];
+        if qpos_adr < data.qpos.len() {
+            length += coef * data.qpos[qpos_adr];
         }
+        let dof_adr = model.jnt_dof_adr[jnt_id];
 
         // Jacobian: dL/dqvel at dof_adr = coef (velocity space). MuJoCo's
         // dense row assigns each joint's coefficient, so a joint named twice

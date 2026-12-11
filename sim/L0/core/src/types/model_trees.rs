@@ -86,7 +86,7 @@ impl Model {
     fn wrap_body(&self, w: usize) -> Option<usize> {
         let id = self.wrap_objid[w];
         match self.wrap_type[w] {
-            WrapType::Joint => (id < self.nv).then(|| self.dof_body[id]),
+            WrapType::Joint => (id < self.njnt).then(|| self.jnt_body[id]),
             WrapType::Site => (id < self.nsite).then(|| self.site_body[id]),
             WrapType::Geom => (id < self.ngeom).then(|| self.geom_body[id]),
             WrapType::Pulley => None,

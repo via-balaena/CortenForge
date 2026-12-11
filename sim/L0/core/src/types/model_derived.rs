@@ -201,10 +201,9 @@ impl Model {
                 // Compute tendon_length0 at qpos0 configuration
                 let mut length0 = 0.0;
                 for w in adr..(adr + num) {
-                    let dof_adr = self.wrap_objid[w];
+                    let jnt_id = self.wrap_objid[w];
                     let coef = self.wrap_prm[w];
-                    if dof_adr < self.nv {
-                        let jnt_id = self.dof_jnt[dof_adr];
+                    if jnt_id < self.njnt {
                         let qpos_adr = self.jnt_qpos_adr[jnt_id];
                         if qpos_adr < self.qpos0.len() {
                             length0 += coef * self.qpos0[qpos_adr];
@@ -218,10 +217,9 @@ impl Model {
                 if self.tendon_lengthspring[t] == [-1.0, -1.0] {
                     let mut spring_length = 0.0;
                     for w in adr..(adr + num) {
-                        let dof_adr = self.wrap_objid[w];
+                        let jnt_id = self.wrap_objid[w];
                         let coef = self.wrap_prm[w];
-                        if dof_adr < self.nv {
-                            let jnt_id = self.dof_jnt[dof_adr];
+                        if jnt_id < self.njnt {
                             let qpos_adr = self.jnt_qpos_adr[jnt_id];
                             if qpos_adr < self.qpos_spring.len() {
                                 spring_length += coef * self.qpos_spring[qpos_adr];

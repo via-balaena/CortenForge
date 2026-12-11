@@ -360,7 +360,7 @@ fn analytic_transition_matches_fd_implicit_coriolis_under_damping() {
 fn fixed_tendon_chain(damping: f64, integ: Integrator) -> Model {
     use crate::types::{TendonType, WrapType};
     let mut m = Model::n_link_pendulum(2, 1.0, 1.0);
-    // One fixed tendon, two joint wraps (dofs 0 and 1) with opposite coefficients.
+    // One fixed tendon, two joint wraps (joints 0 and 1) with opposite coefficients.
     m.tendon_adr.push(0);
     m.tendon_num.push(2);
     m.tendon_type.push(TendonType::Fixed);

@@ -259,3 +259,73 @@ fn fixed_tendon_ball_velocity_consistency() {
     let ten_vel: f64 = (0..model.nv).map(|d| data.ten_J[0][d] * data.qvel[d]).sum();
     assert_relative_eq!(ten_vel, 2.0, epsilon = 1e-12);
 }
+
+// ============================================================================
+// Test 6: a joint wrap holds the joint's id (ledger L522)
+// ============================================================================
+
+/// A joint wrap's object is the joint's id, as MuJoCo 3.5.0 stores a wrap's
+/// object (`user_model.cc:3729`), not the joint's first DOF: after a free
+/// joint (6 DOFs) and a ball (3) the two differ. Every value below was
+/// measured on MuJoCo 3.5.0 for this document (RL-12d C1).
+#[test]
+fn a_joint_wrap_holds_the_joints_id() {
+    let mjcf = r#"
+    <mujoco>
+        <option gravity="0 0 0"/>
+        <worldbody>
+            <body name="torso" pos="0 0 1">
+                <freejoint/>
+                <geom type="sphere" size="0.1" mass="1"/>
+                <body name="arm" pos="0.2 0 0">
+                    <joint name="ball" type="ball"/>
+                    <geom type="capsule" size="0.05 0.2" mass="0.5"/>
+                    <body name="hand" pos="0.4 0 0">
+                        <joint name="h1" type="hinge" axis="0 1 0"/>
+                        <joint name="s1" type="slide" axis="1 0 0"/>
+                        <geom type="sphere" size="0.05" mass="0.2"/>
+                    </body>
+                </body>
+            </body>
+            <body name="other" pos="2 0 1">
+                <joint name="h2" type="hinge" axis="0 0 1"/>
+                <geom type="box" size="0.1 0.1 0.1" mass="1"/>
+            </body>
+        </worldbody>
+        <tendon>
+            <fixed name="t"><joint joint="h1" coef="2"/><joint joint="s1" coef="-1"/><joint joint="h2" coef="0.5"/></fixed>
+            <fixed name="b"><joint joint="ball" coef="1"/><joint joint="h1" coef="3"/></fixed>
+        </tendon>
+    </mujoco>
+    "#;
+    let model = load_model(mjcf).expect("should load");
+    assert_eq!(model.jnt_dof_adr, [0, 6, 9, 10, 11]);
+    assert_eq!(model.wrap_objid, [2, 3, 4, 1, 2]);
+    // Each tendon's trees, from its joints' bodies.
+    assert_eq!(model.tendon_treenum, [2, 1]);
+    assert_eq!(model.tendon_tree, [0, 1, 0, usize::MAX]);
+    // At qpos0, and at qpos_spring (here qpos0), the ball's quaternion w is 1.
+    assert_relative_eq!(model.tendon_length0[0], 0.0, epsilon = 1e-12);
+    assert_relative_eq!(model.tendon_length0[1], 1.0, epsilon = 1e-12);
+    assert_eq!(model.tendon_lengthspring, [[0.0, 0.0], [1.0, 1.0]]);
+
+    let mut data = model.make_data();
+    data.qpos.fill(0.0);
+    data.qpos[3] = 1.0;
+    data.qpos[7] = 0.8;
+    data.qpos[8] = 0.6;
+    data.qpos[11] = 0.3;
+    data.qpos[12] = 0.2;
+    data.qpos[13] = -0.4;
+    data.forward(&model).expect("forward failed");
+    assert_relative_eq!(data.ten_length[0], 0.2, epsilon = 1e-12);
+    assert_relative_eq!(data.ten_length[1], 1.7, epsilon = 1e-12);
+    let nonzero = |t: usize| -> Vec<(usize, f64)> {
+        (0..model.nv)
+            .filter(|&d| data.ten_J[t][d] != 0.0)
+            .map(|d| (d, data.ten_J[t][d]))
+            .collect()
+    };
+    assert_eq!(nonzero(0), [(9, 2.0), (10, -1.0), (11, 0.5)]);
+    assert_eq!(nonzero(1), [(6, 1.0), (9, 3.0)]);
+}
