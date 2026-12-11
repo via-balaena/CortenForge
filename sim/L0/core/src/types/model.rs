@@ -437,6 +437,10 @@ pub struct Model {
 
     // ==================== Flex Bodies ====================
     // --- Per-flex arrays (length nflex) ---
+    /// Name, `None` when unnamed (MuJoCo 3.5.0 names no unnamed flex). An
+    /// edge equality flags a flex by it ([`Self::flex_edgeequality`]); a
+    /// model built in code may leave it empty.
+    pub flex_name: Vec<Option<String>>,
     /// Dimensionality: 1 (cable), 2 (shell), 3 (solid).
     pub flex_dim: Vec<usize>,
     /// First vertex index in flexvert_* arrays.
@@ -512,9 +516,11 @@ pub struct Model {
     /// Per-flex: passive edge damping coefficient (from `<edge damping="..."/>`).
     /// Used in passive force path (spring-damper), not constraint solver.
     pub flex_edgedamping: Vec<f64>,
-    /// Per-flex: whether a flex equality names the flex, so its edges get
-    /// constraint rows and Jacobians (MuJoCo's `flex_edgeequality`, set at
-    /// compile, `user_model.cc:3432-3446`). Derived by
+    /// Per-flex: whether a flex equality names the flex, by its name, as
+    /// MuJoCo 3.5.0's compiler compares them (`flex_edgeequality`,
+    /// `user_model.cc:3432-3446`): one on an unnamed flex flags every
+    /// unnamed flex. A flagged flex's edge Jacobians are made; the rows are
+    /// the bound flex's (`eq_obj1id`) alone. Derived by
     /// [`Self::compute_invweight0`].
     pub flex_edgeequality: Vec<bool>,
     /// Per-flex: bending stiffness (passive spring, N·m/rad), read by the

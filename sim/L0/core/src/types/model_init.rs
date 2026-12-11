@@ -271,6 +271,7 @@ impl Model {
             geom_fluid: vec![],
 
             // Flex bodies (empty)
+            flex_name: vec![],
             flex_dim: vec![],
             flex_vertadr: vec![],
             flex_vertnum: vec![],
@@ -1493,6 +1494,26 @@ impl Model {
         self.compute_implicit_params();
     }
 
+    /// Per flex, whether a flex equality names it: MuJoCo 3.5.0's
+    /// `flex_edgeequality`, which its compiler sets by name, an equality's
+    /// `flex` against each flex's (`user_model.cc:3433-3442`). A name is one
+    /// flex's (`CheckRepeat`, `user_model.cc:4449`, refuses a repeated one),
+    /// so an equality flags the flex it binds (`eq_obj1id`) and, binding an
+    /// unnamed flex, every unnamed flex. A flex past `flex_name`'s end (a
+    /// model built in code may leave it empty) is flagged only when bound.
+    fn flex_edge_equalities(&self) -> Vec<bool> {
+        let unnamed = |f: usize| matches!(self.flex_name.get(f), Some(None));
+        (0..self.nflex)
+            .map(|f| {
+                (0..self.neq).any(|eq| {
+                    let bound = self.eq_obj1id[eq];
+                    self.eq_type[eq] == EqualityType::Flex
+                        && (bound == f || (unnamed(bound) && unnamed(f)))
+                })
+            })
+            .collect()
+    }
+
     /// Compute `body_invweight0`, `dof_invweight0`, and `tendon_invweight0`.
     ///
     /// MuJoCo ref: `setInertia()` in `engine_setconst.c`.
@@ -1506,8 +1527,9 @@ impl Model {
     ///   `1/mass` on such a body, its armature left out, as MuJoCo's (`:663-673`)
     /// - `tendon_invweight0[t]` = `J_tendon · M⁻¹ · J_tendonᵀ` by `mju_dot`, 0 for
     ///   a tendon whose Jacobian is 0 at qpos0, as MuJoCo's (`:752-767`)
-    /// - `flex_edgeequality[f]`: whether a flex equality names flex `f`, set
-    ///   first, since an edge's Jacobian is made only then
+    /// - `flex_edgeequality[f]`: whether a flex equality names flex `f`'s
+    ///   name (an unnamed flex's: every unnamed flex), set first, since an
+    ///   edge's Jacobian is made only then
     /// - `flexedge_invweight0[e]` as MuJoCo's (`engine_setconst.c:716-750`): 0
     ///   for a rigid edge, `(1/m₁ + 1/m₂)/2` when both vertex bodies are simple
     ///   with slides only (`body_simple` 2), else `J_edge · M⁻¹ · J_edgeᵀ`;
@@ -1535,12 +1557,7 @@ impl Model {
         self.body_invweight0 = vec![[0.0; 2]; self.nbody];
         self.dof_invweight0 = vec![0.0; self.nv];
         self.flexedge_invweight0 = vec![0.0; self.nflexedge];
-        self.flex_edgeequality = (0..self.nflex)
-            .map(|f| {
-                (0..self.neq)
-                    .any(|eq| self.eq_type[eq] == EqualityType::Flex && self.eq_obj1id[eq] == f)
-            })
-            .collect();
+        self.flex_edgeequality = self.flex_edge_equalities();
 
         if self.nv == 0 {
             // No DOFs: all bodies are static, invweight stays zero.
@@ -2594,5 +2611,59 @@ mod joint_layout_tests {
     fn add_tendon_range(m: &mut Model, limited: bool, range: (f64, f64)) {
         m.tendon_limited.push(limited);
         m.tendon_range.push(range);
+    }
+}
+
+#[cfg(test)]
+mod flex_equality_tests {
+    use crate::types::{EqualityType, Model};
+
+    /// `flex_edgeequality` by name: an equality on a named flex flags that
+    /// flex, one on an unnamed flex every unnamed flex (MuJoCo 3.5.0's,
+    /// measured in sim-mjcf's `flex_equality.rs`), one of another type none,
+    /// and with no names, as a model built in code may hold, the bound flex
+    /// alone.
+    #[test]
+    fn a_flex_equality_flags_by_name() {
+        let cases: [(EqualityType, &[Option<&str>], usize, [bool; 3]); 5] = [
+            (
+                EqualityType::Flex,
+                &[Some("a"), None, None],
+                0,
+                [true, false, false],
+            ),
+            (
+                EqualityType::Flex,
+                &[Some("a"), None, None],
+                2,
+                [false, true, true],
+            ),
+            (
+                EqualityType::Flex,
+                &[None, Some("b"), None],
+                1,
+                [false, true, false],
+            ),
+            (EqualityType::Flex, &[], 1, [false, true, false]),
+            (
+                EqualityType::Connect,
+                &[None, None, None],
+                1,
+                [false, false, false],
+            ),
+        ];
+        for (eq_type, names, bound, flagged) in cases {
+            let mut model = Model::empty();
+            model.nflex = 3;
+            model.neq = 1;
+            model.eq_type = vec![eq_type];
+            model.eq_obj1id = vec![bound];
+            model.flex_name = names.iter().map(|n| n.map(String::from)).collect();
+            assert_eq!(
+                model.flex_edge_equalities(),
+                flagged,
+                "{eq_type:?} {names:?} bound {bound}"
+            );
+        }
     }
 }

@@ -27,7 +27,7 @@ impl Model {
     /// | body, inertial, joint, geom and site frames, joint types, `tendon_armature` | `body_sameframe`, `geom_sameframe`, `site_sameframe`, `body_simple`, `dof_simplenum` | [`Self::compute_simple_bodies`] |
     /// | `dof_parent`, `dof_simplenum` | the mass matrix's pattern and the implicit integrator's (`M_*`, `D_*`), so the lengths of `Data::qLD_data`, `Data::qH` and `Data::qLU`: make a new `Data` | [`Self::compute_dof_patterns`] |
     /// | masses, inertias, `dof_armature`, body poses, `qpos0`, joint axes | `dof_M0`, a simple dof's row of the mass matrix (at every state): first, as what follows builds the mass matrix at `qpos0` | [`Self::compute_dof_m0`] |
-    /// | masses, inertias, body poses, `qpos0`, joint axes, flex equalities, `tendon_armature` | `body_subtreemass`, `body_invweight0`, `dof_invweight0`, `tendon_invweight0`, `flex_edgeequality`, `flexedge_invweight0`, `stat_meaninertia` | [`Self::compute_invweight0`], [`Self::compute_stat_meaninertia`] |
+    /// | masses, inertias, body poses, `qpos0`, joint axes, flex equalities and names, `tendon_armature` | `body_subtreemass`, `body_invweight0`, `dof_invweight0`, `tendon_invweight0`, `flex_edgeequality`, `flexedge_invweight0`, `stat_meaninertia` | [`Self::compute_invweight0`], [`Self::compute_stat_meaninertia`] |
     /// | gears, transmissions, joint and tendon ranges, masses, `tendon_armature` | `actuator_acc0` | [`Self::compute_actuator_params`] |
     /// | spatial tendon geometry, `qpos0`, `qpos_spring` | spatial `tendon_length0`, `tendon_lengthspring` | [`Self::compute_spatial_tendon_length0`] |
     /// | fixed tendon wraps, `qpos0`, `qpos_spring` | fixed `tendon_length0`, `tendon_lengthspring` | [`Self::compute_fixed_tendon_lengths`] |

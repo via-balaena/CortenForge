@@ -741,8 +741,7 @@ fn model_from_mjcf_unwrapped(
     // mesh, then the first geom of type `sdf`, with a `<plugin>`
     // (`D-MESH-PLUGIN`, `D-GEOM-SDF-PLUGIN`), which MuJoCo makes from the
     // plugin, a flex
-    // vertex equality (`D-FLEX-VERT-EQUALITY`) or an empty `flex` beside
-    // an unnamed flex (`D-FLEX-EQ-NO-NAME`), which MuJoCo makes, a flex's
+    // vertex equality (`D-FLEX-VERT-EQUALITY`), which MuJoCo makes, a flex's
     // condim outside 1 to 6 (`D-FLEX-CONDIM-RANGE`, which MuJoCo loads), a
     // flex's stretching or a dim-3 flex's Young's modulus (`D-FLEX-MEMBRANE`,
     // `D-FLEX-TET-ELASTICITY`, which MuJoCo computes), an edge of three
@@ -1403,8 +1402,7 @@ pub struct ModelBuilder {
     pub(crate) flex_equalities: Vec<equality::FlexEqualityRef>,
     /// The first flex equality, in index order, that MuJoCo makes and this
     /// crate refuses after the keyframes: a vertex equality (registry
-    /// `D-FLEX-VERT-EQUALITY`), or an empty `flex` beside an unnamed flex
-    /// (`D-FLEX-EQ-NO-NAME`).
+    /// `D-FLEX-VERT-EQUALITY`).
     pub(crate) flex_equality_fault: Option<MjcfError>,
     /// The first flexcomp flex sim-core does not take (rule (c)), built with
     /// every vertex fixed and refused after the keyframes, with its flex id.
@@ -1517,6 +1515,7 @@ pub struct ModelBuilder {
     pub(crate) nflexedge: usize,
     pub(crate) nflexelem: usize,
     pub(crate) nflexhinge: usize,
+    pub(crate) flex_name: Vec<Option<String>>,
     pub(crate) flex_dim: Vec<usize>,
     pub(crate) flex_vertadr: Vec<usize>,
     pub(crate) flex_vertnum: Vec<usize>,

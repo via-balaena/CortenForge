@@ -263,6 +263,7 @@ impl ModelBuilder {
             nflexedge: self.nflexedge,
             nflexelem: self.nflexelem,
             nflexhinge: self.nflexhinge,
+            flex_name: self.flex_name,
             flex_dim: self.flex_dim,
             flex_vertadr: self.flex_vertadr,
             flex_vertnum: self.flex_vertnum,

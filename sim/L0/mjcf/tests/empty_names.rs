@@ -2,7 +2,8 @@
 //! MuJoCo 3.5.0's compiler finds it (`FindObject`: its map files every
 //! object under its name, an unnamed one under "", the later over the
 //! earlier; ledger L518), and none where the kind has none: an equality's
-//! first body, site, joint or tendon, an exclude's bodies, a spatial
+//! first body, site, joint, tendon or flex (its tests in `flex_equality.rs`),
+//! an exclude's bodies, a spatial
 //! tendon's sites and geoms, a fixed tendon's joints, a contact pair's geoms
 //! (written "" or not written). An equality's second name "" is none, as an
 //! unwritten one is: a body's the world, a joint's or a tendon's left out.

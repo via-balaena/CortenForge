@@ -22,15 +22,13 @@ use sim_core::{EqualityType, MjJointType, MjObjectType};
 
 /// A document's flex equality, kept for
 /// [`ModelBuilder::check_equalities`]: its equality id, its position in
-/// `<equality>`, its name and its flex's, and whether its empty `flex` stands
-/// beside an unnamed flex, which MuJoCo binds it to (`user_objects.cc:6005`).
+/// `<equality>`, and its name and its flex's.
 #[derive(Debug, Clone)]
 pub struct FlexEqualityRef {
     eq_id: usize,
     index: usize,
     name: Option<String>,
     flex: String,
-    unnamed: bool,
 }
 
 /// The form a `<connect>` is written in.
@@ -526,8 +524,7 @@ impl ModelBuilder {
     /// for each edge of the flex it names that is not rigid, with the
     /// equality's `solref` and `solimp`. A name no flex in `flexes` has, and
     /// a rigid flex, are refused by [`Self::check_equalities`] once the
-    /// flexes are built. A `<flexvert>`, and an empty `flex` beside an
-    /// unnamed flex, are refused after the keyframes
+    /// flexes are built. A `<flexvert>` is refused after the keyframes
     /// ([`ModelBuilder::flex_equality_fault`]).
     fn process_flex_equality(
         &mut self,
@@ -535,11 +532,14 @@ impl ModelBuilder {
         flexes: &[MjcfFlex],
         index: usize,
     ) {
+        // MuJoCo's `FindObject` (`user_objects.cc:6005`) reads a map in which
+        // each flex in turn sets its name's id (`user_model.cc:4436`): a name
+        // binds its flex (one a name, as `CheckRepeat` refuses another), and
+        // an empty one the last unnamed flex.
         let flex_id = flexes
             .iter()
-            .position(|f| !f.name.is_empty() && f.name == flex_eq.flex)
+            .rposition(|f| f.name == flex_eq.flex)
             .unwrap_or(usize::MAX);
-        let unnamed = flex_eq.flex.is_empty() && flexes.iter().any(|f| f.name.is_empty());
         let at = || Location::nth(ElementKind::Equality, flex_eq.name.as_deref(), index);
         if flex_eq.vertices {
             self.defer_flex_equality_fault(
@@ -549,15 +549,11 @@ impl ModelBuilder {
                 .at(at()),
             );
         }
-        if unnamed {
-            self.defer_flex_equality_fault(MjcfError::undefined(ElementKind::Flex, "").at(at()));
-        }
         self.flex_equalities.push(FlexEqualityRef {
             eq_id: self.eq_type.len(),
             index,
             name: flex_eq.name.clone(),
             flex: flex_eq.flex.clone(),
-            unnamed,
         });
         self.push_flex_equality(
             flex_id,
@@ -600,7 +596,6 @@ impl ModelBuilder {
                     index: self.eq_type.len(),
                     name: None,
                     flex: flex.name.clone(),
-                    unnamed: false,
                 });
                 self.push_flex_equality(
                     flex_id,
@@ -687,10 +682,6 @@ impl ModelBuilder {
     fn check_flex_equality(&self, r: &FlexEqualityRef) -> Result<()> {
         let at = || Location::nth(ElementKind::Equality, r.name.as_deref(), r.index);
         let flex_id = self.eq_obj1id[r.eq_id];
-        if flex_id == usize::MAX && r.unnamed {
-            // Refused after the keyframes (registry `D-FLEX-EQ-NO-NAME`).
-            return Ok(());
-        }
         if flex_id == usize::MAX {
             return Err(MjcfError::undefined(ElementKind::Flex, &r.flex).at(at()));
         }

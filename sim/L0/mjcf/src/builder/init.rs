@@ -295,6 +295,7 @@ impl ModelBuilder {
             nflexedge: 0,
             nflexelem: 0,
             nflexhinge: 0,
+            flex_name: vec![],
             flex_dim: vec![],
             flex_vertadr: vec![],
             flex_vertnum: vec![],
