@@ -4,7 +4,8 @@
 //! qpos[jnt_qpos_adr] (position space) for length and
 //! ten_J[jnt_dof_adr] (velocity space) for the Jacobian.
 //!
-//! For hinge/slide joints, jnt_qpos_adr == jnt_dof_adr (no distinction).
+//! A hinge or slide joint takes one qpos and one DOF, but its two addresses
+//! differ after any ball or free joint (Test 6's `h1`: qpos 11, DOF 9).
 //! For ball joints, qpos is quaternion (nq=4) but DOFs are angular velocity (nv=3).
 //! For free joints, qpos is pos+quat (nq=7) but DOFs are lin+ang velocity (nv=6).
 //!

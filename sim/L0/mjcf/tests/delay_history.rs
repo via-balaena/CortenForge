@@ -1076,7 +1076,9 @@ fn a_history_mujoco_loads_is_compiled_as_mujoco_compiles_it() {
 /// `D-HISTORY-SIZE`). MuJoCo 3.5.0 lays them out with an `int` running
 /// address (`user_model.cc:3742`, `:3767`, `:3816`), past which its
 /// arithmetic is undefined; not run on MuJoCo, whose buffers here would hold
-/// 2^31 doubles or more.
+/// 2^31 doubles or more. Beside a static body's `sleep` policy, which
+/// MuJoCo refuses first, in `CopyTree` (measured: it refuses the 64
+/// buffers' document below for the policy), this crate names the history.
 #[test]
 fn a_history_past_2_31_values_is_refused() {
     let full = 16_777_216;
@@ -1112,5 +1114,19 @@ fn a_history_past_2_31_values_is_refused() {
             "{} actuators, a sensor of {sensor}",
             actuators.len()
         );
+    }
+    for (n, words) in [
+        (full, "history buffers of 2147483776 values"),
+        (1, "sleep policy only allowed for movable root bodies"),
+    ] {
+        let mut xml = String::from(
+            r#"<mujoco><worldbody><body name="a"><joint name="h" type="hinge"/><geom size=".1"/></body><body name="s" sleep="never"><geom size=".1"/></body></worldbody><actuator>"#,
+        );
+        for _ in 0..64 {
+            write!(xml, r#"<motor joint="h" nsample="{n}"/>"#).unwrap();
+        }
+        xml.push_str("</actuator></mujoco>");
+        let err = load_model(&xml).unwrap_err().to_string();
+        assert!(err.starts_with(words), "{n}: {err}");
     }
 }

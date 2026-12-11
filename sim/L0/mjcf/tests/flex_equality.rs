@@ -338,7 +338,7 @@ fn an_unnamed_flexcomps_equality_binds_the_last_unnamed_flex() {
     // (`user_flexcomp.cc:649`), which the compiler binds as a document's
     // `flex` (`user_objects.cc:6005`): the first unnamed flexcomp's
     // equality binds the second, the last unnamed flex, and is refused
-    // when that one is rigid.
+    // when that one is rigid, not for its own.
     let eq = r#"<edge equality="true"/>"#;
     let model = load_model(&two_unnamed_cloths(eq, r#"<pin id="0 1"/>"#)).unwrap();
     assert_eq!(model.flex_edgeequality, [true, true]);
@@ -348,6 +348,23 @@ fn an_unnamed_flexcomps_equality_binds_the_last_unnamed_flex() {
     let model = load_model(&two_unnamed_cloths("", &second)).unwrap();
     assert_eq!(model.eq_obj1id, [1]);
     let err = load_model(&two_unnamed_cloths(eq, r#"<pin id="0 1 2 3"/>"#)).unwrap_err();
+    assert!(
+        matches!(&err, MjcfError::InvalidModel { reason, .. } if reason.contains("rigid flex '' in equality constraint 0")),
+        "{err}"
+    );
+    // A direct flexcomp whose unused free point leaves its compiled flex
+    // rigid: beside an unnamed cloth, its equality binds the cloth and
+    // loads; alone, it binds its own and is refused (review round 2).
+    let own = |cloth: &str| {
+        format!(
+            r#"<mujoco><worldbody><flexcomp name="" type="direct" dim="1" point="0 0 0 1 0 0 2 0 0" element="0 1"><pin id="0 1"/>{eq}</flexcomp>{cloth}</worldbody></mujoco>"#
+        )
+    };
+    let cloth = r#"<flexcomp name="" type="grid" count="2 2 1" spacing="1 1 1" dim="2" pos="0 0 3"><contact contype="0" conaffinity="0"/><pin id="2 3"/></flexcomp>"#;
+    let model = load_model(&own(cloth)).unwrap();
+    assert_eq!(model.flex_edgeequality, [true, true]);
+    assert_eq!(model.eq_obj1id, [1]);
+    let err = load_model(&own("")).unwrap_err();
     assert!(
         matches!(&err, MjcfError::InvalidModel { reason, .. } if reason.contains("rigid flex '' in equality constraint 0")),
         "{err}"
