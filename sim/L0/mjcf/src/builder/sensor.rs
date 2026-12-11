@@ -257,7 +257,7 @@ impl ModelBuilder {
         objname: Option<&str>,
     ) -> Result<(MjObjectType, usize)> {
         let (Some(objtype), Some(name)) = (objtype, objname) else {
-            return Ok((MjObjectType::None, 0));
+            return Ok((MjObjectType::None, usize::MAX));
         };
         let refuse = |reason: String| MjcfError::invalid_value("user", "objname", reason);
         let (kind, names, object) = match objtype {
@@ -325,7 +325,7 @@ impl ModelBuilder {
         }
         // A clock has no object reference
         if sensor_type == MjSensorType::Clock {
-            return Ok((MjObjectType::None, 0));
+            return Ok((MjObjectType::None, usize::MAX));
         }
 
         let name = objname.ok_or_else(|| MjcfError::missing_attribute("sensor", "objname"))?;
@@ -597,7 +597,8 @@ impl ModelBuilder {
 
     /// Resolve reftype/refname to (MjObjectType, refid).
     ///
-    /// Resolution rules: both absent → (None, 0), no transform; a `reftype`
+    /// Resolution rules: both absent → (None, `usize::MAX`), MuJoCo's -1, no
+    /// transform; a `reftype`
     /// with no `refname` — a document's refused earlier, as MuJoCo 3.5.0's
     /// reader refuses it ([`sensor_read_fault`]), a model built in code's
     /// refused here: of a type MuJoCo knows as its compiler refuses it, of
@@ -626,7 +627,7 @@ impl ModelBuilder {
             if reftype_str.is_some() {
                 return Err(MjcfError::missing_attribute("sensor", "refname"));
             }
-            return Ok((MjObjectType::None, 0));
+            return Ok((MjObjectType::None, usize::MAX));
         };
         // As an object's (`user_objects.cc:7126-7130`).
         if name.is_empty() && reftype_str.is_some_and(|t| OBJECT_TYPES.contains(&t)) {
@@ -678,7 +679,7 @@ impl ModelBuilder {
                         "a frame sensor in a camera's frame (registry D-FRAME-SENSOR-CAMERA)",
                     )
                 });
-                Ok((MjObjectType::None, 0))
+                Ok((MjObjectType::None, usize::MAX))
             }
             // A type MuJoCo knows that is not a frame's: its compiler looks the
             // name up among that type's objects, then refuses the type
@@ -711,7 +712,7 @@ impl ModelBuilder {
                         ),
                     )
                 });
-                Ok((MjObjectType::None, 0))
+                Ok((MjObjectType::None, usize::MAX))
             }
             // As MuJoCo's reader refuses it (`xml_native_reader.cc:4213-4214`).
             None => Err(MjcfError::invalid_value(

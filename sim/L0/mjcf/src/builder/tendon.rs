@@ -223,7 +223,9 @@ impl ModelBuilder {
             SpatialPathElement::Pulley { divisor } => {
                 let fault = (*divisor < 0.0)
                     .then(|| format!("pulley has negative divisor in tendon {t}, wrap {i}"));
-                ((WrapType::Pulley, 0, *divisor, usize::MAX), fault)
+                // A pulley names no object: MuJoCo 3.5.0's -1
+                // (`user_model.cc:3729`), this crate's `usize::MAX`.
+                ((WrapType::Pulley, usize::MAX, *divisor, usize::MAX), fault)
             }
         }
     }

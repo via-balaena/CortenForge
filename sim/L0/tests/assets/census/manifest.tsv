@@ -6026,3 +6026,4 @@ db3c0f1b2ed4c107	sim/L0/mjcf/tests/built_in_code.rs:400
 fe9f84215c7abfc4	sim/L0/mjcf/src/mjb.rs:715
 2928d8c8864a162f	sim/L0/mjcf/tests/flex_drawing.rs:78
 b23bed10b04798e5	sim/L0/tests/integration/fixed_tendon_multi_dof.rs:273
+4853823829486963	sim/L0/tests/integration/sensor_phase6.rs:1588

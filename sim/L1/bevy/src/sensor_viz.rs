@@ -719,7 +719,7 @@ mod tests {
         model.sensor_objtype = vec![MjObjectType::Site; nsensor];
         model.sensor_objid = vec![0; nsensor];
         model.sensor_reftype = vec![MjObjectType::None; nsensor];
-        model.sensor_refid = vec![0; nsensor];
+        model.sensor_refid = vec![usize::MAX; nsensor];
         model.sensor_noise = vec![0.0; nsensor];
         model.sensor_cutoff = vec![0.0; nsensor];
         model.sensor_nsample = vec![0; nsensor];

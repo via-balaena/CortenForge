@@ -709,11 +709,14 @@ pub struct Model {
     pub sensor_datatype: Vec<MjSensorDataType>,
     /// Object type the sensor is attached to.
     pub sensor_objtype: Vec<MjObjectType>,
-    /// Object ID the sensor is attached to (body/joint/site/geom id).
+    /// Object ID the sensor is attached to (body/joint/site/geom id), or
+    /// `usize::MAX` for none (a clock; a user sensor naming no object), where
+    /// MuJoCo 3.5.0 holds -1.
     pub sensor_objid: Vec<usize>,
     /// Reference object type (for relative sensors).
     pub sensor_reftype: Vec<MjObjectType>,
-    /// Reference object ID.
+    /// Reference object ID, or `usize::MAX` for none, where MuJoCo 3.5.0
+    /// holds -1.
     pub sensor_refid: Vec<usize>,
     /// Start address in sensordata array.
     pub sensor_adr: Vec<usize>,
@@ -958,7 +961,8 @@ pub struct Model {
     // Tendon wrapping path elements (indexed by wrap_id, grouped by tendon; total length = nwrap)
     /// Wrap object type (Site, Geom, Joint, Pulley).
     pub wrap_type: Vec<WrapType>,
-    /// Object ID for the wrap point (site/geom/joint id).
+    /// Object ID for the wrap point (site/geom/joint id), or `usize::MAX`
+    /// for a pulley, which names none (MuJoCo 3.5.0's -1).
     pub wrap_objid: Vec<usize>,
     /// Wrap parameter (coefficient for Joint, divisor for Pulley, 0.0 for Site/Geom).
     pub wrap_prm: Vec<f64>,

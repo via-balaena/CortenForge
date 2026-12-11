@@ -896,7 +896,8 @@ fn t22_builder_default_no_reftype() {
 
     let model = load_model(mjcf).expect("load");
     assert_eq!(model.sensor_reftype[0], MjObjectType::None);
-    assert_eq!(model.sensor_refid[0], 0);
+    // MuJoCo 3.5.0 holds -1.
+    assert_eq!(model.sensor_refid[0], usize::MAX);
 }
 
 // ============================================================================
@@ -1575,4 +1576,35 @@ fn t39_framequat_body_vs_xbody() {
         diff.norm() > 0.01,
         "body vs xbody quat should differ, diff = {diff:?}"
     );
+}
+
+/// A sensor naming no object or no reference holds `usize::MAX` there, where
+/// MuJoCo 3.5.0 holds -1 (ledger L521). Measured on MuJoCo 3.5.0 for this
+/// document (RL-12d C2): `sensor_objtype` [0, 0, 6, 6], `sensor_objid`
+/// [-1, -1, 0, 0], `sensor_reftype` [0, 0, 0, 1], `sensor_refid` [-1, -1, -1, 1].
+#[test]
+fn a_sensor_naming_no_object_or_reference_holds_none() {
+    use MjObjectType as T;
+    let mjcf = r#"
+    <mujoco>
+        <worldbody>
+            <body name="b" pos="0 0 1">
+                <freejoint/>
+                <geom type="sphere" size="0.1" mass="1"/>
+                <site name="s"/>
+            </body>
+        </worldbody>
+        <sensor>
+            <clock/>
+            <user dim="2" needstage="pos" datatype="real"/>
+            <framepos objtype="site" objname="s"/>
+            <framepos objtype="site" objname="s" reftype="body" refname="b"/>
+        </sensor>
+    </mujoco>
+    "#;
+    let model = load_model(mjcf).expect("load");
+    assert_eq!(model.sensor_objtype, [T::None, T::None, T::Site, T::Site]);
+    assert_eq!(model.sensor_objid, [usize::MAX, usize::MAX, 0, 0]);
+    assert_eq!(model.sensor_reftype, [T::None, T::None, T::None, T::Body]);
+    assert_eq!(model.sensor_refid, [usize::MAX, usize::MAX, usize::MAX, 1]);
 }
