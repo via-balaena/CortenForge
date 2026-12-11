@@ -12,7 +12,7 @@
 use serde_json::Value;
 use sim_core::{
     Data, HistoryError, Integrator, InterpolationType, MakeDataError, MjSensorType, Model,
-    ResetError,
+    ModelError, ResetError,
 };
 use sim_mjcf::{load_model, model_from_mjcf, parse_mjcf_str};
 
@@ -855,5 +855,56 @@ fn an_init_with_the_buffers_own_times_refuses_them_out_of_order() {
     assert_eq!(
         data.init_ctrl_history(&model, 7, None, Some(&[0.5, -0.5, 0.25, 4.0, 1.0])),
         Err(HistoryError::TimesNotIncreasing { index: 1 })
+    );
+}
+
+/// The history buffers laid out in 64 bits (ledger L513): a total past
+/// [`sim_core::MAX_HISTORY`] values, 2^31 - 1, past which MuJoCo 3.5.0's
+/// `int` addresses do not reach, is refused (registry `D-HISTORY-SIZE`) and
+/// the model left unchanged; a total of 2^31 - 1 is laid out. The sizes are
+/// summed only: no buffer is made.
+#[test]
+fn history_addresses_are_summed_in_64_bits() {
+    let full = 1 << 24;
+    let mut model = Model::empty();
+    // 63 actuators' buffers of 2 + 2^25 values, then one of 2 + 2 n: 2^31.
+    model.actuator_nsample = [vec![full; 63], vec![16_777_152]].concat();
+    assert_eq!(
+        model.compute_history_addresses(),
+        Err(ModelError::HistoryTooLarge { size: 1 << 31 })
+    );
+    assert_eq!((model.nhistory, model.actuator_historyadr.len()), (0, 0));
+    // A model built in code, its derived fields recomputed.
+    assert_eq!(
+        model.recompute_derived(),
+        Err(ModelError::HistoryTooLarge { size: 1 << 31 })
+    );
+    assert_eq!((model.nhistory, model.actuator_historyadr.len()), (0, 0));
+
+    // 2^31 - 1: the last actuator's 2 + 2 n, then a sensor's 2 + n + 2 n.
+    model.actuator_nsample[63] = 16_777_149;
+    model.sensor_nsample = vec![1];
+    model.sensor_dim = vec![2];
+    assert_eq!(model.compute_history_addresses(), Ok(()));
+    assert_eq!(model.nhistory, 2_147_483_647);
+    assert_eq!(model.actuator_historyadr[..2], [0, 33_554_434]);
+    assert_eq!(model.actuator_historyadr[63], 2_113_929_342);
+    assert_eq!(model.sensor_historyadr, [2_147_483_642]);
+    // One sample more: past it.
+    model.sensor_nsample = vec![2];
+    assert_eq!(
+        model.compute_history_addresses(),
+        Err(ModelError::HistoryTooLarge {
+            size: 2_147_483_650
+        })
+    );
+    assert_eq!(model.nhistory, 2_147_483_647);
+
+    // The most samples and values a buffer is written with: saturated.
+    model.sensor_nsample = vec![i32::MAX];
+    model.sensor_dim = vec![usize::MAX];
+    assert_eq!(
+        model.compute_history_addresses(),
+        Err(ModelError::HistoryTooLarge { size: i64::MAX })
     );
 }

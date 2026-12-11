@@ -11,6 +11,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::fmt::Write as _;
+
 use sim_core::InterpolationType;
 use sim_mjcf::load_model;
 
@@ -1066,5 +1068,49 @@ fn a_history_mujoco_loads_is_compiled_as_mujoco_compiles_it() {
         assert_eq!(sensors, compiled.sensors, "{what}");
         assert_eq!(model.sensor_interval, compiled.intervals, "{what}");
         assert_eq!(model.nhistory, compiled.nhistory, "{what}");
+    }
+}
+
+/// History buffers of more than 2^31 - 1 values together, refused where this
+/// crate lays them out, before any is made (ledger L513, registry
+/// `D-HISTORY-SIZE`). MuJoCo 3.5.0 lays them out with an `int` running
+/// address (`user_model.cc:3742`, `:3767`, `:3816`), past which its
+/// arithmetic is undefined; not run on MuJoCo, whose buffers here would hold
+/// 2^31 doubles or more.
+#[test]
+fn a_history_past_2_31_values_is_refused() {
+    let full = 16_777_216;
+    // An actuator's buffer holds 2 + 2 n values; a frame position's 2 + 4 n.
+    for (actuators, sensor, size) in [
+        (vec![full; 128], 0, 4_294_967_552_i64),
+        (vec![full; 64], 0, 2_147_483_776),
+        (
+            [vec![full; 63], vec![16_777_152]].concat(),
+            0,
+            2_147_483_648,
+        ),
+        (vec![full; 63], 8_388_576, 2_147_483_648),
+    ] {
+        let mut xml = String::from(
+            r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom size=".1"/><site name="st"/></body></worldbody><actuator>"#,
+        );
+        for n in &actuators {
+            write!(xml, r#"<motor joint="h" nsample="{n}"/>"#).unwrap();
+        }
+        write!(
+            xml,
+            r#"</actuator><sensor><framepos objtype="site" objname="st" nsample="{sensor}"/></sensor></mujoco>"#
+        )
+        .unwrap();
+        let err = load_model(&xml).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "history buffers of {size} values, more than MuJoCo 3.5.0's int addresses reach \
+                 (2147483647) (registry D-HISTORY-SIZE)"
+            ),
+            "{} actuators, a sensor of {sensor}",
+            actuators.len()
+        );
     }
 }

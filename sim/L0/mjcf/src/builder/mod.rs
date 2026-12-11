@@ -671,7 +671,7 @@ fn model_from_mjcf_unwrapped(
         qpos: qpos_pad,
         mocap: std::mem::take(&mut builder.key_mocap_pad),
     };
-    let mut model = builder.build();
+    let mut model = builder.build()?;
     // Each body's `sleep` policy, refused on a body that is not a moving
     // tree's first, as MuJoCo's `CopyTree` numbers the trees after the checks
     // above and before the keyframes.

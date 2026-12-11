@@ -879,7 +879,8 @@ pub struct Model {
     /// MuJoCo: `nhistory`.
     /// Layout: actuators first (offset 0 → actuator_total), then sensors
     /// (actuator_total → nhistory). Formula per entity: nsample * (dim + 1) + 2.
-    /// [`Model::compute_history_addresses`] sets it.
+    /// [`Model::compute_history_addresses`] sets it, at most
+    /// [`MAX_HISTORY`](crate::MAX_HISTORY).
     pub nhistory: usize,
 
     // ==================== Tendons (indexed by tendon_id) ====================

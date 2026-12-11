@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use nalgebra::DVector;
 use sim_core::{Model, compute_dof_lengths};
 
+use crate::error::{MjcfError, Result};
+
 use super::ModelBuilder;
 use super::flex::{
     compute_flex_address_table, compute_flex_count_table, compute_flexedge_crosssection,
@@ -20,7 +22,13 @@ impl ModelBuilder {
     /// Build a physics-ready [`Model`] from the fully-populated builder.
     ///
     /// Orchestrates model assembly and all post-construction computations.
-    pub(crate) fn build(mut self) -> Model {
+    ///
+    /// # Errors
+    /// History buffers of more than [`sim_core::MAX_HISTORY`] values
+    /// together, which this crate refuses where it lays them out, before
+    /// the derivations below make a `Data` holding them (registry
+    /// `D-HISTORY-SIZE`).
+    pub(crate) fn build(mut self) -> Result<Model> {
         let springdamper = std::mem::take(&mut self.jnt_springdamper);
         let mut model = self.assemble_model();
 
@@ -29,7 +37,9 @@ impl ModelBuilder {
         model.compute_simple_bodies();
         model.compute_dof_patterns();
         model.compute_implicit_params();
-        model.compute_history_addresses();
+        model
+            .compute_history_addresses()
+            .map_err(|e| MjcfError::invalid_model(format!("{e} (registry D-HISTORY-SIZE)")))?;
 
         // Tendon and actuator derived parameters, and the joints' springs and
         // dampers from `springdamper`. These build a `Data` and run
@@ -74,7 +84,7 @@ impl ModelBuilder {
         model.compute_kinematic_trees();
         compute_dof_lengths(&mut model);
 
-        model
+        Ok(model)
     }
 
     /// Assemble the Model struct from builder fields.
