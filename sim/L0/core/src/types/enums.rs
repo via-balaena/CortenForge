@@ -1414,11 +1414,21 @@ impl std::fmt::Display for HistoryError {
 
 impl std::error::Error for HistoryError {}
 
+/// The most values a model's history buffers hold together, `i32::MAX`.
+///
+/// MuJoCo 3.5.0's compiler lays them out with an `int` running address
+/// (`user_model.cc:3742`, `:3767`, `:3816`), which overflows past it, its
+/// arithmetic undefined; it stores each buffer's start as an `int`
+/// (`:3766`, `:3814`; `mjmodel.h:1185`, `:1219`). This crate refuses a
+/// model past it ([`ModelError::HistoryTooLarge`]).
+pub const MAX_HISTORY: i64 = 2_147_483_647;
+
 /// Why [`Model::recompute_derived`](crate::Model::recompute_derived) refuses a model.
 ///
-/// Its joint layout, one of its limited ranges or an actuator's plugin,
-/// activation count or activation addresses, which
-/// [`Model::try_make_data`](crate::Model::try_make_data) refuses too.
+/// Its joint layout, one of its limited ranges, an actuator's plugin,
+/// activation count or activation addresses, or a tendon, which
+/// [`Model::try_make_data`](crate::Model::try_make_data) refuses too; or
+/// its history buffers' size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ModelError {
@@ -1430,6 +1440,12 @@ pub enum ModelError {
     Actuator(ActuatorError),
     /// [`Model::check_tendons`](crate::Model::check_tendons)'s error.
     Tendon(TendonError),
+    /// The history buffers hold more than [`MAX_HISTORY`] values
+    /// together ([`Model::compute_history_addresses`](crate::Model::compute_history_addresses)).
+    HistoryTooLarge {
+        /// Their size, summed in 64 bits, saturating.
+        size: i64,
+    },
 }
 
 impl std::fmt::Display for ModelError {
@@ -1439,6 +1455,11 @@ impl std::fmt::Display for ModelError {
             Self::Range(e) => write!(f, "{e}"),
             Self::Actuator(e) => write!(f, "{e}"),
             Self::Tendon(e) => write!(f, "{e}"),
+            Self::HistoryTooLarge { size } => write!(
+                f,
+                "history buffers of {size} values, more than {MAX_HISTORY}, past \
+                 which MuJoCo 3.5.0's int running address overflows"
+            ),
         }
     }
 }
@@ -1450,6 +1471,7 @@ impl std::error::Error for ModelError {
             Self::Range(e) => Some(e),
             Self::Actuator(e) => Some(e),
             Self::Tendon(e) => Some(e),
+            Self::HistoryTooLarge { .. } => None,
         }
     }
 }

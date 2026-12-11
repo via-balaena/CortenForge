@@ -245,6 +245,8 @@ pub use types::{
     LengthRangeError,
     LengthRangeMode,
     LengthRangeOpt,
+    // The history buffers' bound (types/enums.rs)
+    MAX_HISTORY,
     // Numeric validation (§41 S8a)
     MAX_VAL,
     MIN_AWAKE,

@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2871
+# agree_floor 2874
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -964,6 +964,7 @@
 29e16a3020ea81a7	agree
 29e214226c829089	agree
 29e698f5f83322f5	both-refuse
+29ea19ba3b331000	both-refuse
 2a061f26de4c348a	agree
 2a1e4aa2b21b46ca	agree
 2a241a26c8676919	both-refuse
@@ -1676,6 +1677,7 @@
 48298119f0c2da7d	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
 4838e12430e8f41f	both-refuse
 483f0713227a7031	agree
+4853823829486963	agree
 487a60aae8deb61a	agree
 48809a9eaf69b8c0	ours-refused	divergence=D-FUSESTATIC-PAIR-GEOM
 4884f4a6d7b0cfdb	both-refuse
@@ -4050,6 +4052,7 @@ b1f5686ad9a48845	both-refuse
 b200949e39efc513	both-refuse
 b20bb365655b0bde	agree
 b21889fe1f7476d6	ours-refused	divergence=D-FLEX-CONDIM-RANGE
+b23bed10b04798e5	agree
 b24afa817bb97c81	both-refuse
 b24ecea649b6d31c	agree
 b25bb57e15046bae	mj-refuses	divergence=D-IMPLICITSPRINGDAMPER
@@ -4637,6 +4640,7 @@ cbef3aeaf21e926f	both-refuse
 cc008402b7517ae1	agree
 cc0476fa66b8e878	agree
 cc0802ce6edb2b18	both-refuse
+cc0e88ea31f01324	agree
 cc0ea94d49c808ea	both-refuse
 cc24287a964cb513	both-refuse
 cc36b90df4de5e8a	both-refuse

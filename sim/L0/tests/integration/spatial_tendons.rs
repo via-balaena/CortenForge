@@ -762,6 +762,8 @@ fn test_pulley_divisor_length() {
     data.forward(&model).expect("forward failed");
 
     assert_eq!(model.ntendon, 1);
+    // A pulley names no object (MuJoCo 3.5.0: [0, 1, -1, 2, 3]).
+    assert_eq!(model.wrap_objid, [0, 1, usize::MAX, 2, 3]);
     assert_relative_eq!(data.ten_length[0], 0.75, epsilon = 1e-10);
 }
 

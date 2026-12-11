@@ -1,0 +1,26 @@
+<mujoco>
+        <option gravity="0 0 0"/>
+        <worldbody>
+            <body name="torso" pos="0 0 1">
+                <freejoint/>
+                <geom type="sphere" size="0.1" mass="1"/>
+                <body name="arm" pos="0.2 0 0">
+                    <joint name="ball" type="ball"/>
+                    <geom type="capsule" size="0.05 0.2" mass="0.5"/>
+                    <body name="hand" pos="0.4 0 0">
+                        <joint name="h1" type="hinge" axis="0 1 0"/>
+                        <joint name="s1" type="slide" axis="1 0 0"/>
+                        <geom type="sphere" size="0.05" mass="0.2"/>
+                    </body>
+                </body>
+            </body>
+            <body name="other" pos="2 0 1">
+                <joint name="h2" type="hinge" axis="0 0 1"/>
+                <geom type="box" size="0.1 0.1 0.1" mass="1"/>
+            </body>
+        </worldbody>
+        <tendon>
+            <fixed name="t"><joint joint="h1" coef="2"/><joint joint="s1" coef="-1"/><joint joint="h2" coef="0.5"/></fixed>
+            <fixed name="b"><joint joint="ball" coef="1"/><joint joint="h1" coef="3"/></fixed>
+        </tendon>
+    </mujoco>

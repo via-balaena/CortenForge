@@ -509,7 +509,8 @@ fn model_from_mjcf_unwrapped(
     {
         return Err(tree_user.err().or(tree_fault).unwrap_or(fault));
     }
-    // The bodies made after the tree (a flexcomp's vertex bodies) from here.
+    // The bodies made after the tree from here: the stand-ins of a
+    // flexcomp's pinned points (`create_flex_stand_in`).
     let tree_end = builder.body_parent.len();
 
     // Each skin checked and each height field compiled now, the first fault
@@ -671,7 +672,7 @@ fn model_from_mjcf_unwrapped(
         qpos: qpos_pad,
         mocap: std::mem::take(&mut builder.key_mocap_pad),
     };
-    let mut model = builder.build();
+    let mut model = builder.build()?;
     // Each body's `sleep` policy, refused on a body that is not a moving
     // tree's first, as MuJoCo's `CopyTree` numbers the trees after the checks
     // above and before the keyframes.
@@ -741,8 +742,7 @@ fn model_from_mjcf_unwrapped(
     // mesh, then the first geom of type `sdf`, with a `<plugin>`
     // (`D-MESH-PLUGIN`, `D-GEOM-SDF-PLUGIN`), which MuJoCo makes from the
     // plugin, a flex
-    // vertex equality (`D-FLEX-VERT-EQUALITY`) or an empty `flex` beside
-    // an unnamed flex (`D-FLEX-EQ-NO-NAME`), which MuJoCo makes, a flex's
+    // vertex equality (`D-FLEX-VERT-EQUALITY`), which MuJoCo makes, a flex's
     // condim outside 1 to 6 (`D-FLEX-CONDIM-RANGE`, which MuJoCo loads), a
     // flex's stretching or a dim-3 flex's Young's modulus (`D-FLEX-MEMBRANE`,
     // `D-FLEX-TET-ELASTICITY`, which MuJoCo computes), an edge of three
@@ -1106,9 +1106,9 @@ pub struct ModelBuilder {
     // Model name
     pub(crate) name: String,
 
-    // The model's classes, for the elements the builder makes itself (a
-    // flexcomp's vertex spheres); every parsed element has its class already
-    // (`resolve::apply_defaults`).
+    // The model's classes, for the joint type a joint's class gives, which a
+    // keyframe's padding reads (`key_qpos_write`); every parsed element has
+    // its class already (`resolve::apply_defaults`).
     pub(crate) resolver: DefaultResolver,
 
     // Compiler settings (controls angle conversion, euler sequence, etc.)
@@ -1403,8 +1403,7 @@ pub struct ModelBuilder {
     pub(crate) flex_equalities: Vec<equality::FlexEqualityRef>,
     /// The first flex equality, in index order, that MuJoCo makes and this
     /// crate refuses after the keyframes: a vertex equality (registry
-    /// `D-FLEX-VERT-EQUALITY`), or an empty `flex` beside an unnamed flex
-    /// (`D-FLEX-EQ-NO-NAME`).
+    /// `D-FLEX-VERT-EQUALITY`).
     pub(crate) flex_equality_fault: Option<MjcfError>,
     /// The first flexcomp flex sim-core does not take (rule (c)), built with
     /// every vertex fixed and refused after the keyframes, with its flex id.
@@ -1517,6 +1516,7 @@ pub struct ModelBuilder {
     pub(crate) nflexedge: usize,
     pub(crate) nflexelem: usize,
     pub(crate) nflexhinge: usize,
+    pub(crate) flex_name: Vec<Option<String>>,
     pub(crate) flex_dim: Vec<usize>,
     pub(crate) flex_vertadr: Vec<usize>,
     pub(crate) flex_vertnum: Vec<usize>,

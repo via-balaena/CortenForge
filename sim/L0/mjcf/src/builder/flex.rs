@@ -145,6 +145,8 @@ impl ModelBuilder {
             let b_bend = compute_bend_damping_from_material(flex, k_bend);
 
             // Per-flex arrays
+            self.flex_name
+                .push((!flex.name.is_empty()).then(|| flex.name.clone()));
             self.flex_dim.push(flex.dim);
             self.flex_vertadr.push(vert_start);
             self.flex_vertnum.push(flex.vertices.len());

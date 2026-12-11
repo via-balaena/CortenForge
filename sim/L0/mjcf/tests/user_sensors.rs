@@ -45,7 +45,9 @@ fn a_user_sensors_needstage_is_its_stage() {
 }
 
 /// A user sensor's object, as MuJoCo resolves `objtype` and `objname`:
-/// body 1, xbody 1, joint 0, geom 0, site 0, tendon 0, actuator 0.
+/// body 1, xbody 1, joint 0, geom 0, site 0, tendon 0, actuator 0, and none
+/// for the one naming no object, MuJoCo's -1, this crate's `usize::MAX`; no
+/// sensor holds a reference (MuJoCo: -1 each).
 #[test]
 fn a_user_sensors_object_is_resolved() {
     let model = load_model(
@@ -69,7 +71,8 @@ fn a_user_sensors_object_is_resolved() {
             MjObjectType::None
         ]
     );
-    assert_eq!(model.sensor_objid, [1, 1, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(model.sensor_objid, [1, 1, 0, 0, 0, 0, 0, usize::MAX]);
+    assert_eq!(model.sensor_refid, [usize::MAX; 8]);
 }
 
 fn refusal(sensors: &str) -> MjcfError {

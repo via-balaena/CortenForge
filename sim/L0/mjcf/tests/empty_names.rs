@@ -2,11 +2,13 @@
 //! MuJoCo 3.5.0's compiler finds it (`FindObject`: its map files every
 //! object under its name, an unnamed one under "", the later over the
 //! earlier; ledger L518), and none where the kind has none: an equality's
-//! first body, site, joint or tendon, an exclude's bodies, a spatial
+//! first body, site, joint, tendon or flex (its tests in `flex_equality.rs`),
+//! an exclude's bodies, a spatial
 //! tendon's sites and geoms, a fixed tendon's joints, a contact pair's geoms
 //! (written "" or not written). An equality's second name "" is none, as an
 //! unwritten one is: a body's the world, a joint's or a tendon's left out.
-//! Every document was measured on MuJoCo 3.5.0 (2026-12-07). The first tests'
+//! Every document was measured on MuJoCo 3.5.0 (2026-12-07; the mesh
+//! flexcomp's, 2026-12-10). The first tests'
 //! trees hold bodies `b1`, `b2` and an unnamed body (3), sites `s1`, an
 //! unnamed one, `s2` and an unnamed one (3), geoms `g1`, `g2` and an unnamed
 //! one (2), joints `j1`, `j2` and an unnamed one (2), tendons `t1` and an
@@ -15,7 +17,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use sim_mjcf::load_model;
+use sim_mjcf::{load_model, load_model_from_file};
 
 /// Each equality's two objects as MuJoCo 3.5.0 binds them (`eq_obj1id`,
 /// `eq_obj2id`; `usize::MAX` where MuJoCo's is -1, none).
@@ -523,4 +525,39 @@ fn a_pairs_empty_geom_can_bind_a_flexcomps_vertex_sphere() {
         panic!("{doc}: loaded");
     };
     assert_eq!(err.to_string(), "mesh 'm': qhull error", "{doc}");
+}
+
+/// As [`a_pairs_empty_geom_can_bind_a_flexcomps_vertex_sphere`], the
+/// flexcomp made from a mesh file, a square of two triangles (ledger L524;
+/// measured on MuJoCo 3.5.0, 2026-12-10: six geoms, the pair 0 and 5; the
+/// flexcomp first, "qhull error").
+#[test]
+fn a_pairs_empty_geom_can_bind_a_mesh_flexcomps_vertex_sphere() {
+    let body = r#"<body name="b" pos="0 0 1"><freejoint/><geom name="s" type="sphere" size="0.1" pos="0 0 2" contype="0" conaffinity="0"/><geom type="mesh" mesh="m" contype="0" conaffinity="0"/></body>"#;
+    let flexcomp = r#"<flexcomp name="f" type="mesh" file="sq.obj" pos="0 0 3" radius="0.01" dim="2"><contact vertcollide="true"/><edge equality="false"/></flexcomp>"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sq.obj"),
+        "v 0 0 0\nv 0.1 0 0\nv 0 0.1 0\nv 0.1 0.1 0\nf 1 2 4\nf 1 4 3\n",
+    )
+    .unwrap();
+    let load = |world: &str| {
+        let path = dir.path().join("model.xml");
+        std::fs::write(
+            &path,
+            format!(
+                r#"<mujoco><asset><mesh name="m" vertex="0 0 0  2 0 0  0 1 0  2 1 0" face="0 1 3  0 3 2" inertia="shell"/></asset><worldbody>{world}</worldbody><contact><pair geom1="" geom2="s"/></contact></mujoco>"#
+            ),
+        )
+        .unwrap();
+        load_model_from_file(&path)
+    };
+    let model = load(&format!("{body}{flexcomp}")).unwrap();
+    assert_eq!(model.ngeom, 6);
+    let pair = &model.contact_pairs[0];
+    assert_eq!((pair.geom1, pair.geom2), (0, 5));
+    let Err(err) = load(&format!("{flexcomp}{body}")) else {
+        panic!("loaded with the flexcomp first");
+    };
+    assert_eq!(err.to_string(), "mesh 'm': qhull error");
 }

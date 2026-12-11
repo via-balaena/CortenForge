@@ -6,7 +6,7 @@
 use cf_geometry::Bounded;
 use nalgebra::Vector3;
 
-use super::enums::{GeomType, ModelError, TendonType};
+use super::enums::{GeomType, MAX_HISTORY, ModelError, TendonType};
 use super::model::Model;
 use super::model_init::compute_dof_lengths;
 use super::validation::MAX_VAL;
@@ -27,7 +27,7 @@ impl Model {
     /// | body, inertial, joint, geom and site frames, joint types, `tendon_armature` | `body_sameframe`, `geom_sameframe`, `site_sameframe`, `body_simple`, `dof_simplenum` | [`Self::compute_simple_bodies`] |
     /// | `dof_parent`, `dof_simplenum` | the mass matrix's pattern and the implicit integrator's (`M_*`, `D_*`), so the lengths of `Data::qLD_data`, `Data::qH` and `Data::qLU`: make a new `Data` | [`Self::compute_dof_patterns`] |
     /// | masses, inertias, `dof_armature`, body poses, `qpos0`, joint axes | `dof_M0`, a simple dof's row of the mass matrix (at every state): first, as what follows builds the mass matrix at `qpos0` | [`Self::compute_dof_m0`] |
-    /// | masses, inertias, body poses, `qpos0`, joint axes, flex equalities, `tendon_armature` | `body_subtreemass`, `body_invweight0`, `dof_invweight0`, `tendon_invweight0`, `flex_edgeequality`, `flexedge_invweight0`, `stat_meaninertia` | [`Self::compute_invweight0`], [`Self::compute_stat_meaninertia`] |
+    /// | masses, inertias, body poses, `qpos0`, joint axes, flex equalities and names, `tendon_armature` | `body_subtreemass`, `body_invweight0`, `dof_invweight0`, `tendon_invweight0`, `flex_edgeequality`, `flexedge_invweight0`, `stat_meaninertia` | [`Self::compute_invweight0`], [`Self::compute_stat_meaninertia`] |
     /// | gears, transmissions, joint and tendon ranges, masses, `tendon_armature` | `actuator_acc0` | [`Self::compute_actuator_params`] |
     /// | spatial tendon geometry, `qpos0`, `qpos_spring` | spatial `tendon_length0`, `tendon_lengthspring` | [`Self::compute_spatial_tendon_length0`] |
     /// | fixed tendon wraps, `qpos0`, `qpos_spring` | fixed `tendon_length0`, `tendon_lengthspring` | [`Self::compute_fixed_tendon_lengths`] |
@@ -59,16 +59,19 @@ impl Model {
     ///
     /// # Errors
     /// The [`ModelError`] `check_joint_layout`, `check_ranges`,
-    /// `check_actuators` or `check_tendons` finds; the model is then unchanged.
+    /// `check_actuators`, `check_tendons` or
+    /// [`Self::compute_history_addresses`] finds; the model is then
+    /// unchanged.
     pub fn recompute_derived(&mut self) -> Result<(), ModelError> {
         self.check_joint_layout()?;
         self.check_ranges()?;
         self.check_actuators()?;
         self.check_tendons()?;
+        // Before the derivations below, which make a `Data` sized by
+        // `nhistory`; the last check, as it leaves the model unchanged.
+        self.compute_history_addresses()?;
         // MuJoCo setFixed (engine_setconst.c:98-103).
         self.ngravcomp = self.body_gravcomp.iter().filter(|&&gc| gc > 0.0).count();
-        // Before the derivations below, which make a `Data` sized by `nhistory`.
-        self.compute_history_addresses();
         self.compute_ancestors();
         self.compute_simple_bodies();
         self.compute_dof_patterns();
@@ -93,42 +96,51 @@ impl Model {
     /// `2 + n + n dim` for a sensor with `n = nsample > 0`; the address is -1
     /// without a buffer. Sets `actuator_historyadr`, `sensor_historyadr` and
     /// `nhistory`, as MuJoCo's compiler does (`user_model.cc:3760-3770`,
-    /// `:3806-3819`, sizes `:2252-2264`).
-    pub fn compute_history_addresses(&mut self) {
-        let mut offset = 0;
-        self.actuator_historyadr = self
+    /// `:3806-3819`, sizes `:2252-2264`), summed in 64 bits, saturating.
+    ///
+    /// # Errors
+    /// [`ModelError::HistoryTooLarge`] for a total past [`MAX_HISTORY`],
+    /// which this crate refuses (registry `D-HISTORY-SIZE`); the model is
+    /// then unchanged.
+    pub fn compute_history_addresses(&mut self) -> Result<(), ModelError> {
+        let mut size: i64 = 0;
+        let mut place = |n: i32, values: i64| {
+            if n <= 0 {
+                return -1;
+            }
+            let adr = size;
+            // `[user, cursor, times(n), values]`
+            size = size.saturating_add(2 + i64::from(n)).saturating_add(values);
+            adr
+        };
+        let actuators: Vec<i64> = self
             .actuator_nsample
             .iter()
-            .map(|&n| {
-                if n <= 0 {
-                    return -1;
-                }
-                let adr = offset;
-                offset += 2 + 2 * n;
-                adr
-            })
+            .map(|&n| place(n, i64::from(n)))
             .collect();
-        self.sensor_historyadr = self
+        let sensors: Vec<i64> = self
             .sensor_nsample
             .iter()
             .zip(&self.sensor_dim)
             .map(|(&n, &dim)| {
-                if n <= 0 {
-                    return -1;
-                }
-                let adr = offset;
-                // MuJoCo stores sensor_dim and nhistory as ints
-                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                let dim = dim as i32;
-                offset += 2 + n + n * dim;
-                adr
+                let dim = i64::try_from(dim).unwrap_or(i64::MAX);
+                place(n, i64::from(n).saturating_mul(dim))
             })
             .collect();
-        // a running sum of positive sizes
-        #[allow(clippy::cast_sign_loss)]
-        {
-            self.nhistory = offset as usize;
+        if size > MAX_HISTORY {
+            return Err(ModelError::HistoryTooLarge { size });
         }
+        // Each address is at most the size, within an `i32`.
+        #[allow(clippy::cast_possible_truncation)]
+        let int = |adr: i64| adr as i32;
+        self.actuator_historyadr = actuators.into_iter().map(int).collect();
+        self.sensor_historyadr = sensors.into_iter().map(int).collect();
+        // The size is within an `i32` and not negative.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        {
+            self.nhistory = size as usize;
+        }
+        Ok(())
     }
 
     /// Pre-compute bounding volumes for all geoms (collision broad-phase).
@@ -201,10 +213,9 @@ impl Model {
                 // Compute tendon_length0 at qpos0 configuration
                 let mut length0 = 0.0;
                 for w in adr..(adr + num) {
-                    let dof_adr = self.wrap_objid[w];
+                    let jnt_id = self.wrap_objid[w];
                     let coef = self.wrap_prm[w];
-                    if dof_adr < self.nv {
-                        let jnt_id = self.dof_jnt[dof_adr];
+                    if jnt_id < self.njnt {
                         let qpos_adr = self.jnt_qpos_adr[jnt_id];
                         if qpos_adr < self.qpos0.len() {
                             length0 += coef * self.qpos0[qpos_adr];
@@ -218,10 +229,9 @@ impl Model {
                 if self.tendon_lengthspring[t] == [-1.0, -1.0] {
                     let mut spring_length = 0.0;
                     for w in adr..(adr + num) {
-                        let dof_adr = self.wrap_objid[w];
+                        let jnt_id = self.wrap_objid[w];
                         let coef = self.wrap_prm[w];
-                        if dof_adr < self.nv {
-                            let jnt_id = self.dof_jnt[dof_adr];
+                        if jnt_id < self.njnt {
                             let qpos_adr = self.jnt_qpos_adr[jnt_id];
                             if qpos_adr < self.qpos_spring.len() {
                                 spring_length += coef * self.qpos_spring[qpos_adr];

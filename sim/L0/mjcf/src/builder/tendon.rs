@@ -102,7 +102,8 @@ impl ModelBuilder {
                         ))
                     });
                     for (joint_name, coef) in &tendon.joints {
-                        // Resolve joint name → index → DOF address
+                        // The joint's id, as MuJoCo 3.5.0 stores a wrap's object
+                        // (`user_model.cc:3729`).
                         let Some(jnt_idx) =
                             find_object(&self.joint_name_to_id, &self.jnt_name, joint_name)
                         else {
@@ -111,12 +112,11 @@ impl ModelBuilder {
                             });
                             continue;
                         };
-                        // Fixed tendons couple to the first qpos component of the joint
-                        // (MuJoCo ref: mj_tendon() in engine_core_smooth.c).
-                        // For hinge/slide: qposadr == dofadr (scalar joint).
-                        // For ball: couples to quaternion w component (unusual).
-                        // For free: couples to x position component (unusual).
-                        // All cases are handled correctly at runtime via dof_jnt → jnt_qpos_adr lookup.
+                        // A fixed tendon couples to its joint's first qpos
+                        // component and first DOF (MuJoCo's `mj_tendon`,
+                        // `engine_core_smooth.c:962-980`, read by sim-core's
+                        // `mj_fwd_tendon_fixed`): for a ball joint the
+                        // quaternion's w, for a free joint the position's x.
                         let jnt_type = self.jnt_type[jnt_idx];
                         if jnt_type != MjJointType::Hinge && jnt_type != MjJointType::Slide {
                             warn!(
@@ -132,9 +132,8 @@ impl ModelBuilder {
                                 joint_name
                             );
                         }
-                        let dof_adr = self.jnt_dof_adr[jnt_idx];
                         self.wrap_type.push(WrapType::Joint);
-                        self.wrap_objid.push(dof_adr);
+                        self.wrap_objid.push(jnt_idx);
                         self.wrap_prm.push(*coef);
                         self.wrap_sidesite.push(usize::MAX);
                     }
@@ -224,7 +223,9 @@ impl ModelBuilder {
             SpatialPathElement::Pulley { divisor } => {
                 let fault = (*divisor < 0.0)
                     .then(|| format!("pulley has negative divisor in tendon {t}, wrap {i}"));
-                ((WrapType::Pulley, 0, *divisor, usize::MAX), fault)
+                // A pulley names no object: MuJoCo 3.5.0's -1
+                // (`user_model.cc:3729`), this crate's `usize::MAX`.
+                ((WrapType::Pulley, usize::MAX, *divisor, usize::MAX), fault)
             }
         }
     }

@@ -437,6 +437,10 @@ pub struct Model {
 
     // ==================== Flex Bodies ====================
     // --- Per-flex arrays (length nflex) ---
+    /// Name, `None` when unnamed (MuJoCo 3.5.0 names no unnamed flex). An
+    /// edge equality flags a flex by it ([`Self::flex_edgeequality`]); a
+    /// model built in code may leave it empty.
+    pub flex_name: Vec<Option<String>>,
     /// Dimensionality: 1 (cable), 2 (shell), 3 (solid).
     pub flex_dim: Vec<usize>,
     /// First vertex index in flexvert_* arrays.
@@ -512,9 +516,11 @@ pub struct Model {
     /// Per-flex: passive edge damping coefficient (from `<edge damping="..."/>`).
     /// Used in passive force path (spring-damper), not constraint solver.
     pub flex_edgedamping: Vec<f64>,
-    /// Per-flex: whether a flex equality names the flex, so its edges get
-    /// constraint rows and Jacobians (MuJoCo's `flex_edgeequality`, set at
-    /// compile, `user_model.cc:3432-3446`). Derived by
+    /// Per-flex: whether a flex equality names the flex, by its name, as
+    /// MuJoCo 3.5.0's compiler compares them (`flex_edgeequality`,
+    /// `user_model.cc:3432-3446`): one on an unnamed flex flags every
+    /// unnamed flex. A flagged flex's edge Jacobians are made; the rows are
+    /// the bound flex's (`eq_obj1id`) alone. Derived by
     /// [`Self::compute_invweight0`].
     pub flex_edgeequality: Vec<bool>,
     /// Per-flex: bending stiffness (passive spring, N·m/rad), read by the
@@ -709,11 +715,14 @@ pub struct Model {
     pub sensor_datatype: Vec<MjSensorDataType>,
     /// Object type the sensor is attached to.
     pub sensor_objtype: Vec<MjObjectType>,
-    /// Object ID the sensor is attached to (body/joint/site/geom id).
+    /// Object ID the sensor is attached to (body/joint/site/geom id), or
+    /// `usize::MAX` for none (a clock; a user sensor naming no object), where
+    /// MuJoCo 3.5.0 holds -1.
     pub sensor_objid: Vec<usize>,
     /// Reference object type (for relative sensors).
     pub sensor_reftype: Vec<MjObjectType>,
-    /// Reference object ID.
+    /// Reference object ID, or `usize::MAX` for none, where MuJoCo 3.5.0
+    /// holds -1.
     pub sensor_refid: Vec<usize>,
     /// Start address in sensordata array.
     pub sensor_adr: Vec<usize>,
@@ -870,7 +879,8 @@ pub struct Model {
     /// MuJoCo: `nhistory`.
     /// Layout: actuators first (offset 0 → actuator_total), then sensors
     /// (actuator_total → nhistory). Formula per entity: nsample * (dim + 1) + 2.
-    /// [`Model::compute_history_addresses`] sets it.
+    /// [`Model::compute_history_addresses`] sets it, at most
+    /// [`MAX_HISTORY`](crate::MAX_HISTORY).
     pub nhistory: usize,
 
     // ==================== Tendons (indexed by tendon_id) ====================
@@ -958,7 +968,8 @@ pub struct Model {
     // Tendon wrapping path elements (indexed by wrap_id, grouped by tendon; total length = nwrap)
     /// Wrap object type (Site, Geom, Joint, Pulley).
     pub wrap_type: Vec<WrapType>,
-    /// Object ID for the wrap point (site/geom/joint id).
+    /// Object ID for the wrap point (site/geom/joint id), or `usize::MAX`
+    /// for a pulley, which names none (MuJoCo 3.5.0's -1).
     pub wrap_objid: Vec<usize>,
     /// Wrap parameter (coefficient for Joint, divisor for Pulley, 0.0 for Site/Geom).
     pub wrap_prm: Vec<f64>,

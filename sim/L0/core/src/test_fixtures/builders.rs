@@ -737,7 +737,7 @@ fn add_scalar_joint_sensor(
     model.sensor_objtype.push(MjObjectType::Joint);
     model.sensor_objid.push(joint_id);
     model.sensor_reftype.push(MjObjectType::None);
-    model.sensor_refid.push(0);
+    model.sensor_refid.push(usize::MAX);
     model.sensor_adr.push(adr);
     model.sensor_dim.push(1);
     model.sensor_noise.push(0.0);

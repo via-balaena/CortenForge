@@ -305,7 +305,7 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
             .unwrap_or(0)
     };
     let (nbody, njnt, ngeom, nu) = (count("nbody"), count("njnt"), count("ngeom"), count("nu"));
-    let (ntendon, neq, nsensor) = (count("ntendon"), count("neq"), count("nsensor"));
+    let (ntendon, neq) = (count("ntendon"), count("neq"));
 
     d.close("qpos0");
     d.close("qpos_spring");
@@ -489,8 +489,9 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     }
     d.exact("sensor_dim");
     d.exact("sensor_adr");
-    let attached = d.where_mj(nsensor, |m, i| int_at(&m["sensor_objid"], i) >= 0);
-    d.exact_at("sensor_objid", &attached);
+    // Every sensor's, the none of a clock and of a user sensor naming no
+    // object too (ledger L521).
+    d.exact("sensor_objid");
     d.exact("sensor_nsample");
     for f in ["sensor_cutoff", "sensor_delay", "sensor_noise"] {
         d.close(f);
