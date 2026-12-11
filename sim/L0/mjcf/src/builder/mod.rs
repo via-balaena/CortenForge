@@ -509,7 +509,8 @@ fn model_from_mjcf_unwrapped(
     {
         return Err(tree_user.err().or(tree_fault).unwrap_or(fault));
     }
-    // The bodies made after the tree (a flexcomp's vertex bodies) from here.
+    // The bodies made after the tree from here: the stand-ins of a
+    // flexcomp's pinned points (`create_flex_stand_in`).
     let tree_end = builder.body_parent.len();
 
     // Each skin checked and each height field compiled now, the first fault
@@ -1105,9 +1106,9 @@ pub struct ModelBuilder {
     // Model name
     pub(crate) name: String,
 
-    // The model's classes, for the elements the builder makes itself (a
-    // flexcomp's vertex spheres); every parsed element has its class already
-    // (`resolve::apply_defaults`).
+    // The model's classes, for the joint type a joint's class gives, which a
+    // keyframe's padding reads (`key_qpos_write`); every parsed element has
+    // its class already (`resolve::apply_defaults`).
     pub(crate) resolver: DefaultResolver,
 
     // Compiler settings (controls angle conversion, euler sequence, etc.)
