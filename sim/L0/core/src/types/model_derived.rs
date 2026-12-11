@@ -130,12 +130,12 @@ impl Model {
         if size > MAX_HISTORY {
             return Err(ModelError::HistoryTooLarge { size });
         }
-        // Each address is at most the size, within an `i32`, and the size
-        // is not negative.
+        // Each address is at most the size, within an `i32`.
         #[allow(clippy::cast_possible_truncation)]
         let int = |adr: i64| adr as i32;
         self.actuator_historyadr = actuators.into_iter().map(int).collect();
         self.sensor_historyadr = sensors.into_iter().map(int).collect();
+        // The size is within an `i32` and not negative.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         {
             self.nhistory = size as usize;

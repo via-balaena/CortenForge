@@ -907,4 +907,12 @@ fn history_addresses_are_summed_in_64_bits() {
         model.compute_history_addresses(),
         Err(ModelError::HistoryTooLarge { size: i64::MAX })
     );
+    // Two samples of `usize::MAX` values each: the product saturated, not
+    // wrapped.
+    model.sensor_nsample = vec![2];
+    assert_eq!(
+        model.compute_history_addresses(),
+        Err(ModelError::HistoryTooLarge { size: i64::MAX })
+    );
+    assert_eq!(model.nhistory, 2_147_483_647);
 }
