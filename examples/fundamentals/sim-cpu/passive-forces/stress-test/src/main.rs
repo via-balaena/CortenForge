@@ -289,7 +289,7 @@ fn check_01_terminal_velocity() -> (u32, u32) {
 
     // Free joint: DOF 0-2 = translational, DOF 3-5 = rotational
     // Z velocity is DOF index 2 (but for free joint, dof_adr + 2 is the z vel)
-    let dof_adr = model.body_dof_adr[body_id];
+    let dof_adr = model.body_dof_adr[body_id].expect("the body has dofs");
     let vz = -data.qvel[dof_adr + 2]; // negate: falling is negative z
     let err_pct = ((vz - v_t_analytical) / v_t_analytical * 100.0).abs();
 
@@ -309,7 +309,7 @@ fn check_02_drag_v_squared() -> (u32, u32) {
     let model = sim_mjcf::load_model(MODEL_A).expect("parse");
 
     let body_id = model.body_id("sphere").expect("sphere body");
-    let dof_adr = model.body_dof_adr[body_id];
+    let dof_adr = model.body_dof_adr[body_id].expect("the body has dofs");
 
     // Measure drag at v1 and v2 = 2*v1. Expect F(2v)/F(v) = 4 (quadratic).
     let v1 = 5.0;
@@ -372,7 +372,8 @@ fn check_04_viscous_linearity() -> (u32, u32) {
     let model = sim_mjcf::load_model(MODEL_C).expect("parse");
 
     // Test at two velocities: v and 2v
-    let dof_adr = model.body_dof_adr[model.body_id("sphere").expect("sphere")];
+    let dof_adr =
+        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
     let v1 = 1.0;
     let v2 = 2.0;
 
@@ -412,7 +413,8 @@ fn check_05_ellipsoid_activates() -> (u32, u32) {
     }
     data.forward(&model).expect("forward");
 
-    let dof_adr = model.body_dof_adr[model.body_id("sphere").expect("sphere")];
+    let dof_adr =
+        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
     let fluid_z = data.qfrc_fluid[dof_adr + 2];
 
     // Also verify geom_fluid[0] was set to 1.0 (ellipsoid activated)
@@ -435,8 +437,8 @@ fn check_06_shape_dependence() -> (u32, u32) {
 
     let sphere_body = model.body_id("sphere").expect("sphere");
     let cyl_body = model.body_id("cylinder").expect("cylinder");
-    let sphere_dof = model.body_dof_adr[sphere_body];
-    let cyl_dof = model.body_dof_adr[cyl_body];
+    let sphere_dof = model.body_dof_adr[sphere_body].expect("the body has dofs");
+    let cyl_dof = model.body_dof_adr[cyl_body].expect("the body has dofs");
 
     // Give both the same downward velocity
     data.qvel[sphere_dof + 2] = -5.0;
@@ -462,7 +464,7 @@ fn check_07_interaction_scaling() -> (u32, u32) {
     let mut model = sim_mjcf::load_model(MODEL_D).expect("parse");
     let geom_id = model.geom_id("sphere_geom").expect("sphere_geom");
     let body_id = model.body_id("sphere").expect("sphere");
-    let dof_adr = model.body_dof_adr[body_id];
+    let dof_adr = model.body_dof_adr[body_id].expect("the body has dofs");
 
     // Measure force with interaction_coef = 1.0
     model.geom_fluid[geom_id][0] = 1.0;
@@ -498,7 +500,8 @@ fn check_08_wind_stationary() -> (u32, u32) {
     // Body at rest, wind = [10, 0, 0]. Forward computes fluid forces.
     data.forward(&model).expect("forward");
 
-    let dof_adr = model.body_dof_adr[model.body_id("sphere").expect("sphere")];
+    let dof_adr =
+        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
     let fx = data.qfrc_fluid[dof_adr]; // x-component
 
     let p = check(
@@ -517,7 +520,8 @@ fn check_09_wind_cancellation() -> (u32, u32) {
 
     // Wind = [10, 0, 0]. Set body velocity to match wind.
     // Free joint DOF order: [vx, vy, vz, wx, wy, wz]
-    let dof_adr = model.body_dof_adr[model.body_id("sphere").expect("sphere")];
+    let dof_adr =
+        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
     data.qvel[dof_adr] = 10.0; // vx = wind_x
 
     data.forward(&model).expect("forward");
@@ -543,7 +547,8 @@ fn check_10_wind_direction() -> (u32, u32) {
 
     data.forward(&model).expect("forward");
 
-    let dof_adr = model.body_dof_adr[model.body_id("sphere").expect("sphere")];
+    let dof_adr =
+        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
     let fx = data.qfrc_fluid[dof_adr]; // x-component
     let fy = data.qfrc_fluid[dof_adr + 1]; // y-component
 

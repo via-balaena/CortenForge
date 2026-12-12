@@ -162,11 +162,11 @@ impl Model {
             // Body tree (initialize world body)
             body_parent: vec![0], // World is its own parent
             body_rootid: vec![0],
-            body_jnt_adr: vec![0],
+            body_jnt_adr: vec![None],
             body_jnt_num: vec![0],
-            body_dof_adr: vec![0],
+            body_dof_adr: vec![None],
             body_dof_num: vec![0],
-            body_geom_adr: vec![0],
+            body_geom_adr: vec![None],
             body_geom_num: vec![0],
 
             // Body properties
@@ -785,10 +785,10 @@ impl Model {
     /// - Its activations must lie within the model's: `act_adr + act_num <=
     ///   na`, as `mj_validateReferences` requires (`engine_io.c:1795`). Two
     ///   actuators may share activations, as in MuJoCo. An actuator with no
-    ///   activation is told by its count, where MuJoCo tells it by its address,
-    ///   −1 (`engine_forward.c:328`, `:443`), which a `usize` cannot hold:
-    ///   sim-mjcf gives it the running sum, cf-design `usize::MAX`. Its
-    ///   address is not checked, and the actuation does not read it.
+    ///   activation holds no address (`None`, MuJoCo's −1), and one with
+    ///   activations and no address is refused, where MuJoCo's check takes −1
+    ///   with a count: it refuses only an address below −1 or one whose
+    ///   activations run past `na` (`engine_io.c:1843`).
     ///
     /// # Errors
     /// The first [`ActuatorError`] found.
@@ -818,7 +818,11 @@ impl Model {
                 return Err(ActuatorError::ActivationCount { actuator, act_num });
             }
             let act_adr = self.actuator_act_adr[actuator];
-            if act_num > 0 && act_adr.checked_add(act_num).is_none_or(|end| end > self.na) {
+            if act_num > 0
+                && act_adr
+                    .and_then(|adr| adr.checked_add(act_num))
+                    .is_none_or(|end| end > self.na)
+            {
                 return Err(ActuatorError::ActivationAddress {
                     actuator,
                     act_adr,
@@ -1857,7 +1861,8 @@ mod dof_length_tests {
         model.add_ground_plane();
         model.geom_body[0] = 1;
         model.body_geom_num[0] = 0;
-        model.body_geom_adr[1] = 0;
+        model.body_geom_adr[0] = None;
+        model.body_geom_adr[1] = Some(0);
         model.body_geom_num[1] = 1;
         model.compute_geom_bounding_radii();
         assert_eq!(model.geom_rbound[0].to_bits(), 0.0_f64.to_bits());
@@ -1876,7 +1881,8 @@ mod dof_length_tests {
         model.geom_size[0] = Vector3::new(0.1, 0.0, 0.0);
         model.geom_body[0] = 1;
         model.body_geom_num[0] = 0;
-        model.body_geom_adr[1] = 0;
+        model.body_geom_adr[0] = None;
+        model.body_geom_adr[1] = Some(0);
         model.body_geom_num[1] = 1;
         model.compute_simple_bodies();
         model.compute_geom_bounding_radii();
@@ -1898,7 +1904,8 @@ mod dof_length_tests {
         model.geom_pos[0] = Vector3::new(0.3, 0.0, 0.0);
         model.geom_body[0] = 1;
         model.body_geom_num[0] = 0;
-        model.body_geom_adr[1] = 0;
+        model.body_geom_adr[0] = None;
+        model.body_geom_adr[1] = Some(0);
         model.body_geom_num[1] = 1;
         model.compute_simple_bodies();
         model.compute_geom_bounding_radii();
@@ -2223,6 +2230,7 @@ mod joint_layout_tests {
             let mut m = crate::test_fixtures::hinge_chain(1);
             m.actuator_dyntype[0] = dynamics;
             m.actuator_act_num[0] = act_num;
+            m.actuator_act_adr[0] = (act_num > 0).then_some(0);
             m.na = act_num;
             if let Some((index, capability)) = plugin {
                 m.nplugin = 1;
@@ -2274,11 +2282,12 @@ mod joint_layout_tests {
     /// `mj_validateReferences` (`engine_io.c:1795`): a filter's activation at
     /// 3 of 1, at 1 of 1, and at `usize::MAX`, whose end overflows; a user's
     /// dynamics' two activations from 0 of 1; the second of two filters at 1
-    /// of 1. At 0 of 1 a filter makes a `Data`, and so do two filters sharing
-    /// it, which MuJoCo admits (`actuator_pass_parity` holds what MuJoCo's
-    /// forward pass does with them), and a motor with no activation at
-    /// `usize::MAX`, as cf-design gives it. `recompute_derived` refuses it
-    /// too, leaving the model as it was.
+    /// of 1; and, stricter than MuJoCo, a filter's activation with no
+    /// address. At 0 of 1 a filter makes a `Data`, and so do two filters
+    /// sharing it, which MuJoCo admits (`actuator_pass_parity` holds what
+    /// MuJoCo's forward pass does with them), and a motor with no activation
+    /// and no address. `recompute_derived` refuses it too, leaving the model
+    /// as it was.
     #[test]
     fn try_make_data_refuses_an_activation_address_past_the_activations() {
         let filters = |n, act_adr: &[usize]| {
@@ -2287,7 +2296,7 @@ mod joint_layout_tests {
                 m.actuator_dyntype[i] = ActuatorDynamics::Filter;
                 m.actuator_dynprm[i][0] = 0.5;
                 m.actuator_act_num[i] = 1;
-                m.actuator_act_adr[i] = adr;
+                m.actuator_act_adr[i] = Some(adr);
             }
             m.na = 1;
             m
@@ -2300,7 +2309,7 @@ mod joint_layout_tests {
                 na: 1,
             }))
         };
-        let refused = |act_adr| address(0, act_adr, 1);
+        let refused = |act_adr| address(0, Some(act_adr), 1);
         assert_eq!(filters(1, &[3]).try_make_data().err(), refused(3));
         assert_eq!(filters(1, &[1]).try_make_data().err(), refused(1));
         assert_eq!(
@@ -2310,14 +2319,20 @@ mod joint_layout_tests {
         let mut user = crate::test_fixtures::hinge_chain(1);
         user.actuator_dyntype[0] = ActuatorDynamics::User;
         user.actuator_act_num[0] = 2;
-        user.actuator_act_adr[0] = 0;
+        user.actuator_act_adr[0] = Some(0);
         user.na = 1;
-        assert_eq!(user.try_make_data().err(), address(0, 0, 2));
-        assert_eq!(filters(2, &[0, 1]).try_make_data().err(), address(1, 1, 1));
+        assert_eq!(user.try_make_data().err(), address(0, Some(0), 2));
+        assert_eq!(
+            filters(2, &[0, 1]).try_make_data().err(),
+            address(1, Some(1), 1)
+        );
+        let mut unaddressed = filters(1, &[0]);
+        unaddressed.actuator_act_adr[0] = None;
+        assert_eq!(unaddressed.try_make_data().err(), address(0, None, 1));
         assert_eq!(filters(1, &[0]).try_make_data().err(), None);
         assert_eq!(filters(2, &[0, 0]).try_make_data().err(), None);
-        let mut motor = crate::test_fixtures::hinge_chain(1);
-        motor.actuator_act_adr[0] = usize::MAX;
+        let motor = crate::test_fixtures::hinge_chain(1);
+        assert_eq!(motor.actuator_act_adr[0], None);
         assert_eq!(motor.try_make_data().err(), None);
         let mut m = filters(1, &[3]);
         m.jnt_damping[0] = 5.0;
@@ -2326,7 +2341,7 @@ mod joint_layout_tests {
             m.recompute_derived(),
             Err(ModelError::Actuator(ActuatorError::ActivationAddress {
                 actuator: 0,
-                act_adr: 3,
+                act_adr: Some(3),
                 act_num: 1,
                 na: 1,
             }))
@@ -2357,7 +2372,7 @@ mod joint_layout_tests {
             m.plugin_attrnum.push(0);
             m.actuator_plugin[1] = Some(plugin);
             m.actuator_act_num[1] = 1;
-            m.actuator_act_adr[1] = act_adr;
+            m.actuator_act_adr[1] = Some(act_adr);
             m.na = 1;
             m
         };
@@ -2376,7 +2391,7 @@ mod joint_layout_tests {
             made(PluginCapabilityBit::Actuator, 0, 1),
             Some(MakeDataError::Actuator(ActuatorError::ActivationAddress {
                 actuator: 1,
-                act_adr: 1,
+                act_adr: Some(1),
                 act_num: 1,
                 na: 1,
             }))

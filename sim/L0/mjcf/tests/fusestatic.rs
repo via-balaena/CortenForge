@@ -2862,8 +2862,9 @@ fn each_document_fuses_as_mujoco() {
                     .map(|n| n.as_deref().unwrap_or(""))
                     .collect();
                 let body_geoms: Vec<(usize, usize, usize)> = (0..m.nbody)
-                    .filter(|&b| m.body_geom_num[b] > 0)
-                    .map(|b| (b, m.body_geom_adr[b], m.body_geom_num[b]))
+                    .map(|b| (b, m.body_geom_range(b)))
+                    .filter(|(_, geoms)| !geoms.is_empty())
+                    .map(|(b, geoms)| (b, geoms.start, geoms.len()))
                     .collect();
                 let differ: Vec<&str> = [
                     ("body_name", names == want.body_name),

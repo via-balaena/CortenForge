@@ -1586,12 +1586,12 @@ pub enum ActuatorError {
         act_num: usize,
     },
     /// Actuator `actuator`'s `act_num` activations from `act_adr` run past
-    /// the model's `na`.
+    /// the model's `na`, or it has activations and no address.
     ActivationAddress {
         /// The actuator.
         actuator: usize,
-        /// Its first activation's address.
-        act_adr: usize,
+        /// Its first activation's address, `None` for none.
+        act_adr: Option<usize>,
         /// Its activations.
         act_num: usize,
         /// The model's activations.
@@ -1617,13 +1617,22 @@ impl std::fmt::Display for ActuatorError {
             },
             Self::ActivationAddress {
                 actuator,
-                act_adr,
+                act_adr: Some(act_adr),
                 act_num,
                 na,
             } => write!(
                 f,
                 "actuator {actuator}'s activations ({act_num} from address {act_adr}) run past \
                  the model's {na}"
+            ),
+            Self::ActivationAddress {
+                actuator,
+                act_adr: None,
+                act_num,
+                ..
+            } => write!(
+                f,
+                "actuator {actuator} has {act_num} activations and no activation address"
             ),
         }
     }

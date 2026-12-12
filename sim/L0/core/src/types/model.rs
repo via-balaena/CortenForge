@@ -118,12 +118,14 @@ pub struct Model {
     pub body_parent: Vec<usize>,
     /// Root body of kinematic tree (for multi-tree systems).
     pub body_rootid: Vec<usize>,
-    /// First joint index for this body in jnt_* arrays.
-    pub body_jnt_adr: Vec<usize>,
+    /// First joint index for this body in jnt_* arrays; `None` for a body
+    /// with no joints, where MuJoCo 3.5.0 stores −1 (`user_model.cc:2684`).
+    pub body_jnt_adr: Vec<Option<usize>>,
     /// Number of joints attached to this body.
     pub body_jnt_num: Vec<usize>,
-    /// First DOF index for this body in dof_* and qvel arrays.
-    pub body_dof_adr: Vec<usize>,
+    /// First DOF index for this body in dof_* and qvel arrays; `None` for a
+    /// body with no DOFs, where MuJoCo 3.5.0 stores −1 (`user_model.cc:2686`).
+    pub body_dof_adr: Vec<Option<usize>>,
     /// Number of DOFs for this body.
     pub body_dof_num: Vec<usize>,
     /// First geom index for this body: its geoms are `body_geom_adr` to
@@ -131,8 +133,9 @@ pub struct Model {
     /// MJCF-loaded model's are). Collision and the geom-distance sensors take
     /// each body's geoms from `geom_body`, so a model built in code that
     /// numbers them otherwise (`add_ground_plane` on a world that holds geoms)
-    /// collides them all and its sensors read them.
-    pub body_geom_adr: Vec<usize>,
+    /// collides them all and its sensors read them. `None` for a body with no
+    /// geoms, where MuJoCo 3.5.0 stores −1 (`user_model.cc:2688`).
+    pub body_geom_adr: Vec<Option<usize>>,
     /// Number of geoms attached to this body.
     pub body_geom_num: Vec<usize>,
 
@@ -797,8 +800,10 @@ pub struct Model {
     pub actuator_forcerange: Vec<(f64, f64)>,
     /// Optional actuator names.
     pub actuator_name: Vec<Option<String>>,
-    /// Start index in act array for each actuator's activation states.
-    pub actuator_act_adr: Vec<usize>,
+    /// Start index in act array for each actuator's activation states; `None`
+    /// for an actuator with none, where MuJoCo 3.5.0 stores −1
+    /// (`user_model.cc:3755`).
+    pub actuator_act_adr: Vec<Option<usize>>,
     /// Number of activation states per actuator (0 for None dynamics, 1 for Filter/Integrator/Muscle).
     pub actuator_act_num: Vec<usize>,
     /// Gain type per actuator — dispatches force gain computation.
@@ -1614,40 +1619,37 @@ impl Model {
     // ==================== Address Ranges ====================
 
     /// Body `body`'s joints: `body_jnt_adr[body]` up to that plus
-    /// `body_jnt_num[body]`, empty for a body with none.
+    /// `body_jnt_num[body]`, empty for a body with none, whose address is `None`.
     #[inline]
     #[must_use]
     pub fn body_jnt_range(&self, body: usize) -> std::ops::Range<usize> {
-        let adr = self.body_jnt_adr[body];
-        adr..adr + self.body_jnt_num[body]
+        self.body_jnt_adr[body].map_or(0..0, |adr| adr..adr + self.body_jnt_num[body])
     }
 
     /// Body `body`'s dofs: `body_dof_adr[body]` up to that plus
-    /// `body_dof_num[body]`, empty for a body with none.
+    /// `body_dof_num[body]`, empty for a body with none, whose address is `None`.
     #[inline]
     #[must_use]
     pub fn body_dof_range(&self, body: usize) -> std::ops::Range<usize> {
-        let adr = self.body_dof_adr[body];
-        adr..adr + self.body_dof_num[body]
+        self.body_dof_adr[body].map_or(0..0, |adr| adr..adr + self.body_dof_num[body])
     }
 
     /// Body `body`'s geoms: `body_geom_adr[body]` up to that plus
-    /// `body_geom_num[body]`, empty for a body with none.
+    /// `body_geom_num[body]`, empty for a body with none, whose address is `None`.
     #[inline]
     #[must_use]
     pub fn body_geom_range(&self, body: usize) -> std::ops::Range<usize> {
-        let adr = self.body_geom_adr[body];
-        adr..adr + self.body_geom_num[body]
+        self.body_geom_adr[body].map_or(0..0, |adr| adr..adr + self.body_geom_num[body])
     }
 
     /// Actuator `actuator`'s activations: `actuator_act_adr[actuator]` up to
     /// that plus `actuator_act_num[actuator]`, empty for an actuator with
-    /// none.
+    /// none, whose address is `None`.
     #[inline]
     #[must_use]
     pub fn actuator_act_range(&self, actuator: usize) -> std::ops::Range<usize> {
-        let adr = self.actuator_act_adr[actuator];
-        adr..adr + self.actuator_act_num[actuator]
+        self.actuator_act_adr[actuator]
+            .map_or(0..0, |adr| adr..adr + self.actuator_act_num[actuator])
     }
 
     // ==================== Convenience Name Lookups ====================

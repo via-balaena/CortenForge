@@ -722,7 +722,7 @@ fn check_e1_hill_isometric_zero_penn() -> (u32, u32) {
     // Use forward() only (no step) to compute force at this exact position.
     data.qpos[0] = 1.0;
     data.ctrl[0] = 1.0;
-    let act_adr = model.actuator_act_adr[0];
+    let act_adr = model.actuator_act_adr[0].expect("the actuator has an activation");
     data.act[act_adr] = 1.0; // bypass dynamics — set activation directly
     data.forward(&model).expect("forward");
 
@@ -755,8 +755,8 @@ fn check_e2_hill_pennation() -> (u32, u32) {
     data_20.qpos[0] = 1.0;
     data_0.ctrl[0] = 1.0;
     data_20.ctrl[0] = 1.0;
-    data_0.act[model_0.actuator_act_adr[0]] = 1.0;
-    data_20.act[model_20.actuator_act_adr[0]] = 1.0;
+    data_0.act[model_0.actuator_act_adr[0].expect("the actuator has an activation")] = 1.0;
+    data_20.act[model_20.actuator_act_adr[0].expect("the actuator has an activation")] = 1.0;
     data_0.forward(&model_0).expect("forward");
     data_20.forward(&model_20).expect("forward");
 
@@ -848,8 +848,10 @@ fn check_e5_hill_dynamics_matches_muscle() -> (u32, u32) {
     // Step once to get act_dot populated
     data.step(&model).expect("step");
 
-    let act_dot_mj = data.act_dot[model.actuator_act_adr[0]];
-    let act_dot_hill = data.act_dot[model.actuator_act_adr[1]];
+    let act_dot_mj =
+        data.act_dot[model.actuator_act_adr[0].expect("the actuator has an activation")];
+    let act_dot_hill =
+        data.act_dot[model.actuator_act_adr[1].expect("the actuator has an activation")];
     let err = (act_dot_mj - act_dot_hill).abs();
 
     let p = check(
@@ -871,7 +873,7 @@ fn check_f1_activation_rise_time() -> (u32, u32) {
     let mut data = model.make_data();
 
     data.ctrl[0] = 1.0;
-    let act_adr = model.actuator_act_adr[0];
+    let act_adr = model.actuator_act_adr[0].expect("the actuator has an activation");
 
     // Track time to reach 63.2% activation (1 - 1/e)
     let target = 1.0 - (-1.0_f64).exp(); // 0.6321...

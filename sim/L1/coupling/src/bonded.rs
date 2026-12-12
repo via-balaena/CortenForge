@@ -466,15 +466,12 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
     // expect_used: a bad body index / FK divergence is a scene-wiring bug surfaced loudly.
     #[allow(clippy::expect_used)]
     pub fn set_body_pose(&mut self, body: usize, pos: Vec3, quat: UnitQuaternion<f64>) {
+        let joints = self.model.body_jnt_range(body);
         assert!(
-            self.model.body_jnt_num[body] == 1
-                && matches!(
-                    self.model.jnt_type[self.model.body_jnt_adr[body]],
-                    MjJointType::Free
-                ),
+            joints.len() == 1 && matches!(self.model.jnt_type[joints.start], MjJointType::Free),
             "set_body_pose requires body {body} to have a single free joint"
         );
-        let adr = self.model.jnt_qpos_adr[self.model.body_jnt_adr[body]];
+        let adr = self.model.jnt_qpos_adr[joints.start];
         self.data.qpos[adr] = pos.x;
         self.data.qpos[adr + 1] = pos.y;
         self.data.qpos[adr + 2] = pos.z;

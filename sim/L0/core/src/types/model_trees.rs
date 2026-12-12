@@ -36,8 +36,8 @@ impl Model {
         self.body_treeid = vec![usize::MAX; self.nbody];
         for body_id in 1..self.nbody {
             let weld = self.body_weldid[body_id];
-            if self.body_dof_num[weld] > 0 {
-                self.body_treeid[body_id] = self.dof_treeid[self.body_dof_adr[weld]];
+            if let Some(dof) = self.body_dof_range(weld).next() {
+                self.body_treeid[body_id] = self.dof_treeid[dof];
             }
         }
         let explicit: Vec<Option<SleepPolicy>> = if self.tree_sleep_policy.len() == ntree {

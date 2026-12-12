@@ -1329,9 +1329,7 @@ fn add_sdf_sphere_geom(model: &mut Model, body_id: usize, radius: f64, grid_res:
     model.geom_plugin.push(None);
 
     // Update body geom tracking
-    if model.body_geom_num[body_id] == 0 {
-        model.body_geom_adr[body_id] = geom_id;
-    }
+    model.body_geom_adr[body_id].get_or_insert(geom_id);
     model.body_geom_num[body_id] += 1;
 }
 

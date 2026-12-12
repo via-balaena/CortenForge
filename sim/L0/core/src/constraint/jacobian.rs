@@ -218,9 +218,9 @@ mod contact_jac_free_joint_tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 6];
         model.body_pos = vec![Vector3::zeros(); 2];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -271,7 +271,7 @@ mod contact_jac_free_joint_tests {
         model.geom_body = vec![0, 1]; // geom 0 → world, geom 1 → free body
         model.geom_pos = vec![Vector3::zeros(); 2];
         model.geom_quat = vec![UnitQuaternion::identity(); 2];
-        model.body_geom_adr = vec![0, 1];
+        model.body_geom_adr = vec![Some(0), Some(1)];
         model.body_geom_num = vec![1, 1];
 
         // Identity quaternion for the free joint
@@ -301,9 +301,9 @@ mod contact_jac_free_joint_tests {
         model.nbody = 3;
         model.body_parent = vec![0, 0, 0];
         model.body_rootid = vec![0, 1, 2];
-        model.body_jnt_adr = vec![0, 0, 1];
+        model.body_jnt_adr = vec![None, Some(0), Some(1)];
         model.body_jnt_num = vec![0, 1, 1];
-        model.body_dof_adr = vec![0, 0, 6];
+        model.body_dof_adr = vec![None, Some(0), Some(6)];
         model.body_dof_num = vec![0, 6, 6];
         model.body_pos = vec![Vector3::zeros(); 3];
         model.body_quat = vec![UnitQuaternion::identity(); 3];
@@ -378,7 +378,7 @@ mod contact_jac_free_joint_tests {
         model.geom_body = vec![0, 1, 2];
         model.geom_pos = vec![Vector3::zeros(); 3];
         model.geom_quat = vec![UnitQuaternion::identity(); 3];
-        model.body_geom_adr = vec![0, 1, 2];
+        model.body_geom_adr = vec![Some(0), Some(1), Some(2)];
         model.body_geom_num = vec![1, 1, 1];
 
         // --- qpos0: identity quaternions for both free joints ---

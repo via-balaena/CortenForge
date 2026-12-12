@@ -75,6 +75,12 @@ pub const MOCAP_NONE: u32 = 0xFFFF_FFFF;
 /// Sentinel value for `DofModelGpu::parent` indicating no parent DOF.
 pub const DOF_PARENT_NONE: u32 = 0xFFFF_FFFF;
 
+/// Sentinel value for `BodyModelGpu::jnt_adr` or `dof_adr`: no address.
+///
+/// The body has no joints or dofs (the model's `None`, MuJoCo's −1). The
+/// shaders read an address only below its count, or only for a body with dofs.
+pub const ADR_NONE: u32 = 0xFFFF_FFFF;
+
 /// Sentinel value for `GeomModelGpu::sdf_meta_idx` indicating "not an SDF geom".
 pub const SDF_META_NONE: u32 = 0xFFFF_FFFF;
 

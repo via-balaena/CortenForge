@@ -156,11 +156,11 @@ impl ModelBuilder {
 
             body_parent: self.body_parent,
             body_rootid: self.body_rootid,
-            body_jnt_adr: self.body_jnt_adr,
+            body_jnt_adr: addressed(self.body_jnt_adr, &self.body_jnt_num),
             body_jnt_num: self.body_jnt_num,
-            body_dof_adr: self.body_dof_adr,
+            body_dof_adr: addressed(self.body_dof_adr, &self.body_dof_num),
             body_dof_num: self.body_dof_num,
-            body_geom_adr: self.body_geom_adr,
+            body_geom_adr: addressed(self.body_geom_adr, &self.body_geom_num),
             body_geom_num: self.body_geom_num,
             body_pos: self.body_pos,
             body_quat: self.body_quat,
@@ -396,7 +396,7 @@ impl ModelBuilder {
             actuator_forcelimited: self.actuator_forcelimited,
             actuator_forcerange: self.actuator_forcerange,
             actuator_name: self.actuator_name,
-            actuator_act_adr: self.actuator_act_adr,
+            actuator_act_adr: addressed(self.actuator_act_adr, &self.actuator_act_num),
             actuator_act_num: self.actuator_act_num,
             actuator_gaintype: self.actuator_gaintype,
             actuator_biastype: self.actuator_biastype,
@@ -570,6 +570,17 @@ impl ModelBuilder {
             plugin_name: Vec::new(),
         }
     }
+}
+
+/// Each running address whose count is above 0, else `None`: MuJoCo 3.5.0
+/// stores −1 for a body with no joints, dofs or geoms and an actuator with no
+/// activation (`user_model.cc:2684-2688`, `:3755`), where the builder keeps the
+/// next address.
+fn addressed(adr: Vec<usize>, num: &[usize]) -> Vec<Option<usize>> {
+    adr.into_iter()
+        .zip(num)
+        .map(|(adr, &num)| (num > 0).then_some(adr))
+        .collect()
 }
 
 #[cfg(test)]

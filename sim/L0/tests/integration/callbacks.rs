@@ -337,7 +337,7 @@ fn actuator_user_callbacks_invoked() {
             model.actuator_act_num[0],
             model.na
         ),
-        (0, 1, 1)
+        (Some(0), 1, 1)
     );
 
     let dyn_called = Arc::new(AtomicBool::new(false));

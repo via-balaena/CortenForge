@@ -288,11 +288,11 @@ mod tests {
         model.nbody = 2; // world + body
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 1];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), Vector3::zeros()];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -344,7 +344,7 @@ mod tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("muscle".to_string())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![Some(0)];
         model.actuator_act_num = vec![1];
         model.actuator_gaintype = vec![GainType::Muscle];
         model.actuator_biastype = vec![BiasType::Muscle];
@@ -464,11 +464,11 @@ mod tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 1];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(); 2];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -517,7 +517,7 @@ mod tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("motor".to_string())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![None];
         model.actuator_act_num = vec![0];
         model.actuator_gaintype = vec![GainType::Fixed];
         model.actuator_biastype = vec![BiasType::None];
@@ -767,11 +767,11 @@ mod tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 1];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), Vector3::zeros()];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -819,7 +819,7 @@ mod tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("act".to_string())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![None];
         model.actuator_act_num = vec![0];
         model.actuator_gaintype = vec![gaintype];
         model.actuator_biastype = vec![biastype];
@@ -1018,11 +1018,11 @@ mod tests {
         model.nbody = 1;
         model.body_parent = vec![0];
         model.body_rootid = vec![0];
-        model.body_jnt_adr = vec![0];
+        model.body_jnt_adr = vec![None];
         model.body_jnt_num = vec![0];
-        model.body_dof_adr = vec![0];
+        model.body_dof_adr = vec![None];
         model.body_dof_num = vec![0];
-        model.body_geom_adr = vec![0];
+        model.body_geom_adr = vec![None];
         model.body_geom_num = vec![0];
         model.body_pos = vec![Vector3::zeros()];
         model.body_quat = vec![UnitQuaternion::identity()];
@@ -1048,7 +1048,7 @@ mod tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("act".to_string())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![None];
         model.actuator_act_num = vec![0];
         model.actuator_gaintype = vec![GainType::Fixed];
         model.actuator_biastype = vec![BiasType::None];
@@ -1102,11 +1102,11 @@ mod tests {
         model.nbody = 3;
         model.body_parent = vec![0, 0, 1]; // link1 → world, link2 → link1
         model.body_rootid = vec![0, 1, 1];
-        model.body_jnt_adr = vec![0, 0, 1];
+        model.body_jnt_adr = vec![None, Some(0), Some(1)];
         model.body_jnt_num = vec![0, 1, 1];
-        model.body_dof_adr = vec![0, 0, 1];
+        model.body_dof_adr = vec![None, Some(0), Some(1)];
         model.body_dof_num = vec![0, 1, 1];
-        model.body_geom_adr = vec![0, 0, 0];
+        model.body_geom_adr = vec![None, None, None];
         model.body_geom_num = vec![0, 0, 0];
         model.body_pos = vec![Vector3::zeros(); 3];
         model.body_quat = vec![UnitQuaternion::identity(); 3];
@@ -1170,7 +1170,7 @@ mod tests {
         model.actuator_forcelimited = vec![false; 2];
         model.actuator_forcerange = vec![(0.0, 0.0); 2];
         model.actuator_name = vec![Some("pos_act".to_string()), Some("motor_act".to_string())];
-        model.actuator_act_adr = vec![0, 0];
+        model.actuator_act_adr = vec![None, None];
         model.actuator_act_num = vec![0, 0];
         model.actuator_gaintype = vec![GainType::Fixed, GainType::Fixed];
         model.actuator_biastype = vec![BiasType::Affine, BiasType::None];
@@ -1271,11 +1271,11 @@ mod tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 1];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), Vector3::zeros()];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -1324,7 +1324,7 @@ mod tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("motor".to_string())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![None];
         model.actuator_act_num = vec![0];
         model.actuator_gaintype = vec![GainType::Fixed];
         model.actuator_biastype = vec![BiasType::None];
@@ -1392,11 +1392,11 @@ mod tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 1];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), Vector3::zeros()];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -1446,7 +1446,7 @@ mod tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("hill".to_string())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![Some(0)];
         model.actuator_act_num = vec![1];
         model.actuator_gaintype = vec![GainType::HillMuscle];
         model.actuator_biastype = vec![BiasType::HillMuscle];
@@ -1650,7 +1650,7 @@ mod tests {
         model.actuator_forcelimited.push(false);
         model.actuator_forcerange.push((0.0, 0.0));
         model.actuator_name.push(Some("muscle_ref".to_string()));
-        model.actuator_act_adr.push(1);
+        model.actuator_act_adr.push(Some(1));
         model.actuator_act_num.push(1);
         model.actuator_gaintype.push(GainType::Muscle);
         model.actuator_biastype.push(BiasType::Muscle);

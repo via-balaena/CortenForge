@@ -372,8 +372,8 @@ fn a_code_built_flex_vertex_contact_row_moves_with_its_parent() {
     model.body_rootid[vertex] = arm;
     let arm_pos = model.body_pos[arm];
     model.body_pos[vertex] -= arm_pos;
-    model.dof_parent[model.body_dof_adr[vertex]] =
-        Some(model.body_dof_adr[arm] + model.body_dof_num[arm] - 1);
+    let vertex_dof = model.body_dof_adr[vertex].expect("the vertex body has dofs");
+    model.dof_parent[vertex_dof] = model.body_dof_range(arm).last();
     model.recompute_derived().expect("derived");
     let mut data = model.make_data();
     data.forward(&model).expect("forward");

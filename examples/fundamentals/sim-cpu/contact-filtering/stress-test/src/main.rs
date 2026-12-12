@@ -328,8 +328,8 @@ fn check_6_disjoint_no_contact() -> (u32, u32) {
     let c_body = model.body_id("sphere_c").expect("sphere_c");
 
     // Set both at same position via qpos (freejoint: 3 pos + 4 quat)
-    let b_qadr = model.jnt_qpos_adr[model.body_jnt_adr[b_body]];
-    let c_qadr = model.jnt_qpos_adr[model.body_jnt_adr[c_body]];
+    let b_qadr = model.jnt_qpos_adr[model.body_jnt_adr[b_body].expect("the body has a joint")];
+    let c_qadr = model.jnt_qpos_adr[model.body_jnt_adr[c_body].expect("the body has a joint")];
     data.qpos[b_qadr] = 0.25; // x
     data.qpos[b_qadr + 1] = 0.0;
     data.qpos[b_qadr + 2] = 0.15;
@@ -392,7 +392,7 @@ fn check_8_world_body_exempt() -> (u32, u32) {
     let ground_geom = model.geom_id("ground").expect("ground");
 
     // Drop the parent body so it reaches the ground plane
-    let jnt_idx = model.body_jnt_adr[parent_body];
+    let jnt_idx = model.body_jnt_adr[parent_body].expect("the body has a joint");
     let qadr = model.jnt_qpos_adr[jnt_idx];
     data.qpos[qadr + 2] = 0.25; // low enough to hit ground
 

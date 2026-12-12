@@ -1,7 +1,8 @@
-//! A body's joints, dofs and geoms and an actuator's activations as ranges
+//! A body's joints, dofs and geoms and an actuator's activations, against
+//! MuJoCo 3.5.0's address and count for each (ledger L536): each address
+//! held, `None` where MuJoCo's is −1, and each as a range
 //! ([`Model::body_jnt_range`], [`Model::body_dof_range`],
-//! [`Model::body_geom_range`], [`Model::actuator_act_range`]), against
-//! MuJoCo 3.5.0's address and count for each (ledger L536): the address's
+//! [`Model::body_geom_range`], [`Model::actuator_act_range`]), the address's
 //! elements, none where MuJoCo's address is −1.
 //!
 //! Every expected value was printed by MuJoCo 3.5.0 (`from_xml_path`) on
@@ -35,6 +36,11 @@ const DOC: &str = r#"<mujoco>
   </actuator>
 </mujoco>"#;
 
+/// MuJoCo's address as the model holds it: `None` for −1.
+fn address(adr: i64) -> Option<usize> {
+    usize::try_from(adr).ok()
+}
+
 /// MuJoCo's elements from an address and a count: none where the address is
 /// −1.
 fn elements(adr: i64, num: usize) -> Vec<usize> {
@@ -50,6 +56,21 @@ fn each_range_is_mujocos_address_and_count() {
     let geoms = [(0, 1), (1, 1), (-1, 0), (-1, 0), (-1, 0), (2, 2)];
     assert_eq!(model.nbody, joints.len());
     for b in 0..model.nbody {
+        assert_eq!(
+            (model.body_jnt_adr[b], model.body_jnt_num[b]),
+            (address(joints[b].0), joints[b].1),
+            "body {b}'s joint address and count"
+        );
+        assert_eq!(
+            (model.body_dof_adr[b], model.body_dof_num[b]),
+            (address(dofs[b].0), dofs[b].1),
+            "body {b}'s dof address and count"
+        );
+        assert_eq!(
+            (model.body_geom_adr[b], model.body_geom_num[b]),
+            (address(geoms[b].0), geoms[b].1),
+            "body {b}'s geom address and count"
+        );
         let got = |r: std::ops::Range<usize>| r.collect::<Vec<_>>();
         assert_eq!(
             got(model.body_jnt_range(b)),
@@ -71,6 +92,11 @@ fn each_range_is_mujocos_address_and_count() {
     let acts = [(-1, 0), (0, 1), (1, 1), (-1, 0)];
     assert_eq!(model.nu, acts.len());
     for (a, &(adr, num)) in acts.iter().enumerate() {
+        assert_eq!(
+            (model.actuator_act_adr[a], model.actuator_act_num[a]),
+            (address(adr), num),
+            "actuator {a}'s activation address and count"
+        );
         assert_eq!(
             model.actuator_act_range(a).collect::<Vec<_>>(),
             elements(adr, num),

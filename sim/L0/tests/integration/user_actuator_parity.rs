@@ -86,7 +86,7 @@ fn patched(case: &Value) -> Model {
         Some("callback") => {
             model.actuator_dyntype[0] = ActuatorDynamics::User;
             model.set_act_dyn_callback(|m, d, i| {
-                let a = m.actuator_act_adr[i] + m.actuator_act_num[i] - 1;
+                let a = m.actuator_act_range(i).end - 1;
                 let act_dot = (d.ctrl[i] - d.act[a]) / 0.07 + d.act_dot[a];
                 if m.actuator_act_num[i] == 1 {
                     return act_dot;
@@ -98,8 +98,8 @@ fn patched(case: &Value) -> Model {
         Some("callback_both") => {
             model.actuator_dyntype[0] = ActuatorDynamics::User;
             model.set_act_dyn_callback(|m, d, i| {
-                let first = m.actuator_act_adr[i];
-                let a = first + m.actuator_act_num[i] - 1;
+                let acts = m.actuator_act_range(i);
+                let (first, a) = (acts.start, acts.end - 1);
                 d.act_dot[first] = 0.5 * d.ctrl[i] - d.act[first];
                 d.act_dot[a] = (d.ctrl[i] - d.act[a]) / 0.07;
                 9.0
@@ -110,6 +110,8 @@ fn patched(case: &Value) -> Model {
     }
     if let Some(actnum) = patch["actnum"].as_u64() {
         model.actuator_act_num[0] = usize::try_from(actnum).expect("fits");
+        // The first actuator's activations, if any, start the model's.
+        model.actuator_act_adr[0] = (actnum > 0).then_some(0);
         model.na = model.actuator_act_num.iter().sum();
     }
     let gaintype = match model.actuator_gaintype[0] {

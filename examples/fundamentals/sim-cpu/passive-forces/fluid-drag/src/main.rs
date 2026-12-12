@@ -103,9 +103,12 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let t = d.time;
-                    let dof_l = m.body_dof_adr[m.body_id("light").unwrap()];
-                    let dof_m = m.body_dof_adr[m.body_id("medium").unwrap()];
-                    let dof_h = m.body_dof_adr[m.body_id("heavy").unwrap()];
+                    let dof_l =
+                        m.body_dof_adr[m.body_id("light").unwrap()].expect("the body has dofs");
+                    let dof_m =
+                        m.body_dof_adr[m.body_id("medium").unwrap()].expect("the body has dofs");
+                    let dof_h =
+                        m.body_dof_adr[m.body_id("heavy").unwrap()].expect("the body has dofs");
                     let vz_l = -d.qvel[dof_l + 2];
                     let vz_m = -d.qvel[dof_m + 2];
                     let vz_h = -d.qvel[dof_h + 2];
@@ -197,7 +200,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
     for (name, mass_label, body_name) in &bodies {
         let bid = m.body_id(body_name).expect(body_name);
-        let dof = m.body_dof_adr[bid];
+        let dof = m.body_dof_adr[bid].expect("the body has dofs");
         let vz = -d.qvel[dof + 2];
         let fz = d.qfrc_fluid[dof + 2];
         let weight = m.body_mass[bid] * 9.81;
@@ -239,7 +242,7 @@ fn drag_diagnostics(
 
     // Light sphere z-velocity (downward speed, positive)
     let bid_l = m.body_id("light").expect("light");
-    let dof_light = m.body_dof_adr[bid_l];
+    let dof_light = m.body_dof_adr[bid_l].expect("the body has dofs");
     let vz_light = -d.qvel[dof_light + 2];
 
     // Check if acceleration is small (velocity plateau)
@@ -262,8 +265,8 @@ fn drag_diagnostics(
 
         let bid_m = m.body_id("medium").expect("medium");
         let bid_h = m.body_id("heavy").expect("heavy");
-        let dof_medium = m.body_dof_adr[bid_m];
-        let dof_heavy = m.body_dof_adr[bid_h];
+        let dof_medium = m.body_dof_adr[bid_m].expect("the body has dofs");
+        let dof_heavy = m.body_dof_adr[bid_h].expect("the body has dofs");
         let vz_medium = -d.qvel[dof_medium + 2];
         let vz_heavy = -d.qvel[dof_heavy + 2];
 

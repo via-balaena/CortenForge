@@ -57,11 +57,11 @@ impl Model {
             // Body tree
             model.body_parent.push(parent_id);
             model.body_rootid.push(1); // All belong to tree rooted at body 1
-            model.body_jnt_adr.push(i);
+            model.body_jnt_adr.push(Some(i));
             model.body_jnt_num.push(1);
-            model.body_dof_adr.push(i);
+            model.body_dof_adr.push(Some(i));
             model.body_dof_num.push(1);
-            model.body_geom_adr.push(0);
+            model.body_geom_adr.push(None);
             model.body_geom_num.push(0);
 
             // Body properties — MuJoCo convention:
@@ -180,11 +180,11 @@ impl Model {
         // Body 1
         model.body_parent.push(0);
         model.body_rootid.push(1);
-        model.body_jnt_adr.push(0);
+        model.body_jnt_adr.push(Some(0));
         model.body_jnt_num.push(3);
-        model.body_dof_adr.push(0);
+        model.body_dof_adr.push(Some(0));
         model.body_dof_num.push(3);
-        model.body_geom_adr.push(0);
+        model.body_geom_adr.push(None);
         model.body_geom_num.push(0);
         model.body_pos.push(Vector3::new(0.1, -0.05, 0.2));
         model.body_quat.push(UnitQuaternion::identity());
@@ -282,11 +282,11 @@ impl Model {
         // Body 1: pendulum bob
         model.body_parent.push(0);
         model.body_rootid.push(1);
-        model.body_jnt_adr.push(0);
+        model.body_jnt_adr.push(Some(0));
         model.body_jnt_num.push(1);
-        model.body_dof_adr.push(0);
+        model.body_dof_adr.push(Some(0));
         model.body_dof_num.push(3);
-        model.body_geom_adr.push(0);
+        model.body_geom_adr.push(None);
         model.body_geom_num.push(0);
 
         // MuJoCo convention: body frame at joint (parent origin), COM offset below.
@@ -368,11 +368,11 @@ impl Model {
         // Body 1: free body
         model.body_parent.push(0);
         model.body_rootid.push(1);
-        model.body_jnt_adr.push(0);
+        model.body_jnt_adr.push(Some(0));
         model.body_jnt_num.push(1);
-        model.body_dof_adr.push(0);
+        model.body_dof_adr.push(Some(0));
         model.body_dof_num.push(6);
-        model.body_geom_adr.push(0);
+        model.body_geom_adr.push(None);
         model.body_geom_num.push(0);
 
         model.body_pos.push(Vector3::zeros());
@@ -473,10 +473,8 @@ impl Model {
         self.geom_plugin.push(None);
 
         // Update world body's geom tracking
+        self.body_geom_adr[0].get_or_insert(geom_id);
         self.body_geom_num[0] += 1;
-        if self.body_geom_num[0] == 1 {
-            self.body_geom_adr[0] = geom_id;
-        }
         // The world's hierarchy, and margin, now hold the plane; the flexes'
         // hierarchies follow the bodies' and the meshes' nodes again.
         self.compute_body_bvhs();

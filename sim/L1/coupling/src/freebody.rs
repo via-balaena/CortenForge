@@ -206,13 +206,15 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// (`dof_adr + 3 + axis`) and quaternion (`qpos_adr + 3..7`) at the right offsets even when the
     /// free body is not the model's first joint.
     pub(super) fn free_joint_adrs(&self) -> (usize, usize) {
-        let jnt = self.model.body_jnt_adr[self.body];
+        let joints = self.model.body_jnt_range(self.body);
         assert!(
-            self.model.body_jnt_num[self.body] == 1
-                && self.model.jnt_type[jnt] == MjJointType::Free,
+            joints.len() == 1 && self.model.jnt_type[joints.start] == MjJointType::Free,
             "free-body wrench gradient needs the contacting body to be a single free joint"
         );
-        (self.model.jnt_qpos_adr[jnt], self.model.jnt_dof_adr[jnt])
+        (
+            self.model.jnt_qpos_adr[joints.start],
+            self.model.jnt_dof_adr[joints.start],
+        )
     }
 
     /// Build the **free-body wrench-carry** time-adjoint tape for one coupled impact rollout, and

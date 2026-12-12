@@ -112,7 +112,7 @@ impl Pid {
             let (lo, hi) = model.actuator_ctrl_bounds(i);
             return data.ctrl[i].clamp(lo, hi);
         }
-        let adr = model.actuator_act_adr[i] + model.actuator_act_num[i] - 1;
+        let adr = model.actuator_act_range(i).end - 1;
         if !actearly {
             return data.act[adr];
         }
@@ -139,8 +139,8 @@ impl Plugin for Pid {
     fn actuator_act_dot(&self, model: &Model, data: &mut Data, instance: usize) {
         for i in Self::actuators(model, instance) {
             let error = Self::ctrl(model, data, i, false) - data.actuator_length[i];
-            let state = model.actuator_act_adr[i];
             if self.ki != 0.0 {
+                let state = model.actuator_act_range(i).start;
                 let integral = data.act[state] + error * model.timestep;
                 data.act_dot[state] = (integral - data.act[state]) / model.timestep;
             }
@@ -154,11 +154,11 @@ impl Plugin for Pid {
             let ctrl_dot = if model.actuator_dyntype[i] == ActuatorDynamics::None {
                 0.0
             } else {
-                data.act_dot[model.actuator_act_adr[i] + model.actuator_act_num[i] - 1]
+                data.act_dot[model.actuator_act_range(i).end - 1]
             };
             let error_dot = ctrl_dot - data.actuator_velocity[i];
             let integral = if self.ki != 0.0 {
-                data.act[model.actuator_act_adr[i]] + error * model.timestep
+                data.act[model.actuator_act_range(i).start] + error * model.timestep
             } else {
                 0.0
             };
@@ -194,21 +194,21 @@ fn set_callbacks(model: &mut Model, callbacks: &Value) {
     }
     match callbacks["dyn"].as_str() {
         Some("earlier_force") => model.set_act_dyn_callback(|m, d, i| {
-            let a = m.actuator_act_adr[i] + m.actuator_act_num[i] - 1;
+            let a = m.actuator_act_range(i).end - 1;
             d.actuator_force[0] + (d.ctrl[i] - d.act[a]) / 0.07
         }),
         Some("write_earlier") => model.set_act_dyn_callback(|m, d, i| {
-            let a = m.actuator_act_adr[i] + m.actuator_act_num[i] - 1;
+            let a = m.actuator_act_range(i).end - 1;
             d.act_dot[0] += 0.5 * d.ctrl[i];
             (d.ctrl[i] - d.act[a]) / 0.07
         }),
         Some("add_qfrc0") => model.set_act_dyn_callback(|m, d, i| {
-            let a = m.actuator_act_adr[i] + m.actuator_act_num[i] - 1;
+            let a = m.actuator_act_range(i).end - 1;
             d.qfrc_actuator[0] += 7.0;
             (d.ctrl[i] - d.act[a]) / 0.07
         }),
         Some("write_later_ctrl") => model.set_act_dyn_callback(|m, d, i| {
-            let a = m.actuator_act_adr[i] + m.actuator_act_num[i] - 1;
+            let a = m.actuator_act_range(i).end - 1;
             d.ctrl[1] += 0.25;
             (d.ctrl[i] - d.act[a]) / 0.07
         }),
@@ -242,14 +242,14 @@ fn patched(case: &Value) -> Model {
     for (a, &n) in actnum.iter().enumerate() {
         model.actuator_act_num[a] = n;
         if n > 0 {
-            model.actuator_act_adr[a] = adr;
+            model.actuator_act_adr[a] = Some(adr);
             adr += n;
         }
     }
     model.na = adr;
     let after = &case["after_compile"];
     for pair in after["actadr"].as_array().into_iter().flatten() {
-        model.actuator_act_adr[index(&pair[0])] = index(&pair[1]);
+        model.actuator_act_adr[index(&pair[0])] = Some(index(&pair[1]));
     }
     for pair in after["gear"].as_array().into_iter().flatten() {
         model.actuator_gear[index(&pair[0])][0] = float(&pair[1]);
@@ -302,16 +302,11 @@ fn patched(case: &Value) -> Model {
     assert_eq!(dyntype, strings(&compiled["dyntype"]), "{name}: dyntype");
     assert_eq!(gaintype, strings(&compiled["gaintype"]), "{name}: gaintype");
     assert_eq!(biastype, strings(&compiled["biastype"]), "{name}: biastype");
-    let actadr = ints(&compiled["actadr"]);
-    for a in 0..model.nu {
-        if actnum[a] > 0 {
-            assert_eq!(
-                Some(model.actuator_act_adr[a]),
-                usize::try_from(actadr[a]).ok(),
-                "{name}: actadr {a}"
-            );
-        }
-    }
+    let actadr: Vec<Option<usize>> = ints(&compiled["actadr"])
+        .into_iter()
+        .map(|adr| usize::try_from(adr).ok())
+        .collect();
+    assert_eq!(model.actuator_act_adr, actadr, "{name}: actadr");
     assert_eq!(model.na, index(&compiled["na"]), "{name}: na");
     let actearly: Vec<i64> = model
         .actuator_actearly

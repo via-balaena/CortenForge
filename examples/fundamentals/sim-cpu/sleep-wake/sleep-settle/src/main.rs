@@ -196,7 +196,7 @@ fn track_validation(
         let mut qacc_ok = true;
         for body_id in 1..model.0.nbody {
             if data.0.body_sleep_state[body_id] == SleepState::Asleep {
-                let dof_adr = model.0.body_dof_adr[body_id];
+                let dof_adr = model.0.body_dof_adr[body_id].expect("the body has dofs");
                 let nv = model.0.body_dof_num[body_id];
                 for i in 0..nv {
                     if data.0.qvel[dof_adr + i] != 0.0 {

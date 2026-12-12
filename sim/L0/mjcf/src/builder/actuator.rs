@@ -617,18 +617,18 @@ mod tests {
 
         // Motor has no dynamics -> 0 activation states
         assert_eq!(model.actuator_dyntype[0], ActuatorDynamics::None);
-        assert_eq!(model.actuator_act_adr[0], 0);
+        assert_eq!(model.actuator_act_adr[0], None);
         assert_eq!(model.actuator_act_num[0], 0);
 
         // Position servo (no timeconst) has no dynamics -> 0 activation states
         // MuJoCo: Position defaults to dyntype=None when timeconst=0.
         assert_eq!(model.actuator_dyntype[1], ActuatorDynamics::None);
-        assert_eq!(model.actuator_act_adr[1], 0);
+        assert_eq!(model.actuator_act_adr[1], None);
         assert_eq!(model.actuator_act_num[1], 0);
 
         // Velocity servo always has no dynamics -> 0 activation states
         assert_eq!(model.actuator_dyntype[2], ActuatorDynamics::None);
-        assert_eq!(model.actuator_act_adr[2], 0);
+        assert_eq!(model.actuator_act_adr[2], None);
         assert_eq!(model.actuator_act_num[2], 0);
 
         // Total activation states

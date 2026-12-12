@@ -57,7 +57,9 @@ fn contact_debug_multi_body_diagnostic() {
                 );
             }
             for b in 1..model.nbody {
-                let dof = model.body_dof_adr[b];
+                let Some(dof) = model.body_dof_adr[b] else {
+                    continue;
+                };
                 let z = data.xpos[b].z;
                 let vz = data.qvel[dof + 2];
                 let az = data.qacc[dof + 2];

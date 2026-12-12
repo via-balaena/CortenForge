@@ -500,11 +500,11 @@ fn generate(
         }
 
         // Placeholders for geom/jnt address tracking (set below)
-        model.body_jnt_adr.push(0);
+        model.body_jnt_adr.push(None);
         model.body_jnt_num.push(0);
-        model.body_dof_adr.push(0);
+        model.body_dof_adr.push(None);
         model.body_dof_num.push(0);
-        model.body_geom_adr.push(0);
+        model.body_geom_adr.push(None);
         model.body_geom_num.push(0);
         model.body_subtreemass.push(0.0);
         model.body_mocapid.push(None);
@@ -531,8 +531,8 @@ fn generate(
             .and_then(|jl| jl.first())
             .map_or_else(Point3::origin, |j| *j.anchor());
 
-        model.body_jnt_adr[body_id] = model.jnt_type.len();
-        model.body_dof_adr[body_id] = nv;
+        // The body's first joint and dof, its addresses if it gets any.
+        let (jnt_adr, dof_adr) = (model.jnt_type.len(), nv);
 
         let jlist = joints_on.get(part_name);
         // ⚠ Welds emit no joint, so this counts the joints actually pushed —
@@ -611,7 +611,7 @@ fn generate(
                     // exactly none.
                     let dof_parent = if d > 0 {
                         Some(nv + d - 1)
-                    } else if nv > model.body_dof_adr[body_id] {
+                    } else if nv > dof_adr {
                         // ⚠ Not the first joint on THIS body — a body may carry
                         // several (a slide plus a hinge is a cylindrical joint).
                         // Its dofs chain to the previous joint's last dof, not
@@ -631,9 +631,8 @@ fn generate(
                             if ancestor == 0 {
                                 break None;
                             }
-                            let pnum = model.body_dof_num[ancestor];
-                            if pnum > 0 {
-                                break Some(model.body_dof_adr[ancestor] + pnum - 1);
+                            if let Some(last) = model.body_dof_range(ancestor).last() {
+                                break Some(last);
                             }
                             ancestor = model.body_parent[ancestor];
                         }
@@ -655,6 +654,9 @@ fn generate(
 
         model.body_jnt_num[body_id] = jnt_count;
         model.body_dof_num[body_id] = jlist.map_or(0, |v| v.iter().map(|j| j.kind().dof()).sum());
+        // None for a body with none, as MuJoCo 3.5.0 stores −1.
+        model.body_jnt_adr[body_id] = (jnt_count > 0).then_some(jnt_adr);
+        model.body_dof_adr[body_id] = (model.body_dof_num[body_id] > 0).then_some(dof_adr);
     }
 
     model.njnt = model.jnt_type.len();
@@ -696,7 +698,7 @@ fn generate(
         // RGBA from material color (or default bone color)
         let rgba = part.material().color.unwrap_or([0.9, 0.85, 0.75, 1.0]);
 
-        model.body_geom_adr[body_id] = model.geom_type.len();
+        model.body_geom_adr[body_id] = Some(model.geom_type.len());
 
         // --- SDF geom (collision only, group 2) ---
         let sdf_grid = shape_data[sdf_id].sdf_grid();
@@ -919,7 +921,7 @@ fn generate(
         model
             .actuator_dynprm
             .push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        model.actuator_act_adr.push(-1i32 as usize);
+        model.actuator_act_adr.push(None);
         model.actuator_act_num.push(0);
         model.actuator_lengthrange.push((0.0, 0.0));
         model.actuator_acc0.push(0.0);
@@ -2057,6 +2059,17 @@ mod tests {
         assert_eq!(model.body_dof_num[body("b")], 1);
         assert_eq!(model.body_jnt_num[body("c")], 0, "c is welded to b");
         assert_eq!(model.body_dof_num[body("c")], 0);
+        // A body with no joint holds no address, where MuJoCo 3.5.0 stores −1.
+        assert_eq!(
+            (model.body_jnt_adr[body("b")], model.body_dof_adr[body("b")]),
+            (Some(0), Some(0)),
+            "b's hinge is the first joint and dof"
+        );
+        assert_eq!(
+            (model.body_jnt_adr[body("c")], model.body_dof_adr[body("c")]),
+            (None, None),
+            "c, welded, has no joint and no dof"
+        );
     }
 
     // ── 9. Free joint to world ──────────────────────────────────────

@@ -31,7 +31,7 @@ fn add_torque_actuators(model: &mut Model, n: usize) {
         model.actuator_forcelimited.push(true);
         model.actuator_forcerange.push((-100.0, 100.0));
         model.actuator_name.push(None);
-        model.actuator_act_adr.push(0);
+        model.actuator_act_adr.push(None);
         model.actuator_act_num.push(0);
         model.actuator_gaintype.push(GainType::Fixed);
         model.actuator_biastype.push(BiasType::None);
@@ -63,7 +63,7 @@ fn add_affine_actuator(model: &mut Model, jnt_id: usize, gear: f64, gain_v: f64,
     model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
-    model.actuator_act_adr.push(0);
+    model.actuator_act_adr.push(None);
     model.actuator_act_num.push(0);
     model.actuator_gaintype.push(GainType::Affine);
     model.actuator_biastype.push(BiasType::Affine);
@@ -99,7 +99,7 @@ fn add_filter_actuator(model: &mut Model, jnt_id: usize, tau: f64) {
     model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
-    model.actuator_act_adr.push(act_adr);
+    model.actuator_act_adr.push(Some(act_adr));
     model.actuator_act_num.push(1);
     model.actuator_gaintype.push(GainType::Fixed);
     model.actuator_biastype.push(BiasType::None);
@@ -1560,7 +1560,7 @@ fn test_pos_deriv_affine_actuator() {
     model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
-    model.actuator_act_adr.push(0);
+    model.actuator_act_adr.push(None);
     model.actuator_act_num.push(0);
     model.actuator_gaintype.push(GainType::Affine);
     model.actuator_biastype.push(BiasType::None);

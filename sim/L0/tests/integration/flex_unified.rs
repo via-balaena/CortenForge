@@ -985,7 +985,7 @@ fn flexcomp_vertex_qposadr_is_its_first_slides() {
     )
     .expect("load");
     for v in 0..model.nflexvert {
-        let jnt = model.body_jnt_adr[model.flexvert_bodyid[v]];
+        let jnt = model.body_jnt_adr[model.flexvert_bodyid[v]].expect("a vertex body's joint");
         assert_eq!(
             model.flexvert_qposadr[v], model.jnt_qpos_adr[jnt],
             "vertex {v}"
