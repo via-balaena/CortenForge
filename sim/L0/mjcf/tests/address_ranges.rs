@@ -16,7 +16,8 @@
 //! [`WRAPS`]' compiled model edited, saved as `.mjb` and loaded
 //! (`mj_loadModel` runs the check), MuJoCo's outcome printed (2026-12-12).
 
-// The expected values are MuJoCo's, compared exactly.
+// The expected values are MuJoCo's, compared exactly; a refusal's words are
+// this crate's.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use sim_core::{MakeDataError, Model, ModelError, ReferenceError, WrapType};
@@ -171,8 +172,8 @@ const fn past(
 /// Each address MuJoCo 3.5.0 loads and refuses on [`DOC`] (njnt 4, nv 11,
 /// ngeom 4, na 2), checked alike: an address equal to its total with a count
 /// of 0 loads, one past it is refused, and a range ending at the total loads
-/// and one past it is refused. Where MuJoCo's address is −1 with a count, it
-/// loads; this crate refuses `None` with a count (`D-ADR-NONE-WITH-COUNT`).
+/// and one past it is refused. MuJoCo loads each case's −1 with its count;
+/// this crate refuses `None` with a count (`D-ADR-NONE-WITH-COUNT`).
 /// MuJoCo's −2, which it refuses, has no `Option` to hold it.
 #[test]
 fn each_address_is_checked_as_mujoco_checks_it() {
@@ -365,15 +366,16 @@ fn each_check_is_made_in_mujocos_order() {
     }
 }
 
-/// Each refusal's words begin with MuJoCo's name for the field it refuses,
-/// as MuJoCo's own do ("Invalid model: `field` out of bounds.",
-/// `engine_io.c:1843`, `:1982-2002`), a wrap's −1 written as MuJoCo holds it.
+/// Each refusal's words, this crate's, begin with MuJoCo's name for the
+/// field it refuses, which MuJoCo's own name ("Invalid model: `field` out of
+/// bounds.", `engine_io.c:1843`, `:1982-2002`); a wrap's −1 is written as
+/// MuJoCo holds it.
 #[test]
 fn each_refusal_names_mujocos_field() {
     let words = |doc: &str, edit: fn(&mut Model)| checked(doc, edit).expect("refused").to_string();
     assert_eq!(
         words(DOC, |m| m.body_jnt_adr[1] = Some(5)),
-        "body_jntadr 1: 0 from address 5 run past the 4 it addresses"
+        "body_jntadr 1: address 5 + count 0 is past the model's 4"
     );
     assert_eq!(
         words(DOC, |m| m.body_jnt_adr[2] = None),

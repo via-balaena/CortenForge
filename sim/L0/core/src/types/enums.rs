@@ -1203,7 +1203,7 @@ impl std::error::Error for ResetError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MakeDataError {
-    /// An address or id past what it indexes, or a count with no address
+    /// An address or id out of bounds, or a count with no address
     /// ([`Model::check_references`](crate::Model::check_references)).
     References(ReferenceError),
     /// The model's joints break a layout rule
@@ -1436,7 +1436,7 @@ pub const MAX_HISTORY: i64 = 2_147_483_647;
 
 /// Why [`Model::recompute_derived`](crate::Model::recompute_derived) refuses a model.
 ///
-/// An address or id past what it indexes or a count with no address, its
+/// An address or id out of bounds or a count with no address, its
 /// joint layout, one of its limited ranges, an actuator's plugin or
 /// activation count, or a tendon, which
 /// [`Model::try_make_data`](crate::Model::try_make_data) refuses too; or
@@ -1525,7 +1525,7 @@ impl From<TendonError> for ModelError {
 /// An address or id [`Model::check_references`](crate::Model::check_references)
 /// refuses.
 ///
-/// Past what it indexes, as MuJoCo 3.5.0's `mj_validateReferences` refuses one
+/// Out of bounds, as MuJoCo 3.5.0's `mj_validateReferences` refuses one
 /// ("Invalid model: `field` out of bounds.", `engine_io.c:1843`,
 /// `:1982-2002`), or none where there is something to address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1563,13 +1563,14 @@ pub enum ReferenceError {
     /// Element `index` of `field` names object `id`, past the model's `total`
     /// of them: an actuator's plugin past the model's plugins.
     Object {
-        /// MuJoCo's name for the field: `actuator_plugin`.
+        /// MuJoCo's name for the field, such as `actuator_plugin`.
         field: &'static str,
-        /// The actuator.
+        /// The element: for `actuator_plugin`, the actuator.
         index: usize,
         /// The object it names.
         id: usize,
-        /// The model's plugins.
+        /// The model's objects of that kind: for `actuator_plugin`, its
+        /// plugins.
         total: usize,
     },
     /// Wrap `wrap` names object `objid` of its kind, not one of the model's
@@ -1598,7 +1599,7 @@ impl std::fmt::Display for ReferenceError {
                 total,
             } => write!(
                 f,
-                "{field} {index}: {num} from address {adr} run past the {total} it addresses"
+                "{field} {index}: address {adr} + count {num} is past the model's {total}"
             ),
             Self::NoAddress { field, index, num } => {
                 write!(f, "{field} {index}: {num} with no address")

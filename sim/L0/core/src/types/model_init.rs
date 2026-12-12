@@ -576,8 +576,8 @@ impl Model {
     /// - each body's joint, dof and geom address, with its count, lies within
     ///   the model's joints, dofs or geoms: `adr + num <= total`. An address
     ///   with a count of 0 may equal the total, as in MuJoCo. One with a count
-    ///   and no address (`None`) is refused, where MuJoCo takes −1 with a
-    ///   count: the ranges read no address as no entries;
+    ///   and no address (`None`) is refused ([`ReferenceError::NoAddress`],
+    ///   stricter than MuJoCo);
     /// - each actuator's plugin is one of the model's;
     /// - each actuator's activation address, as a body's addresses;
     /// - each joint wrap names one of the model's joints, each site wrap a
@@ -820,7 +820,8 @@ impl Model {
     ///
     /// # Panics
     /// Panics with the [`MakeDataError`]'s message where `try_make_data`
-    /// returns it, and as [`Self::check_joint_layout`] says.
+    /// returns it, and as [`Self::check_references`],
+    /// [`Self::check_joint_layout`] and [`Self::check_actuators`] say.
     #[must_use]
     // The documented panic: `try_make_data` is the non-panicking form.
     #[allow(clippy::panic)]
@@ -854,7 +855,8 @@ impl Model {
     /// is not checked).
     ///
     /// # Panics
-    /// As [`Self::check_references`] and [`Self::check_joint_layout`] say.
+    /// As [`Self::check_references`], [`Self::check_joint_layout`] and
+    /// [`Self::check_actuators`] say.
     pub fn try_make_data(&self) -> Result<Data, MakeDataError> {
         self.check_references()?;
         self.check_joint_layout()?;
@@ -884,10 +886,8 @@ impl Model {
     }
 
     /// Check each actuator's plugin and activation count, in that order, the
-    /// actuators in order. Its activation address is
-    /// [`Self::check_references`]', and so is its plugin's range, which
-    /// `try_make_data` and `recompute_derived` check first, as MuJoCo's
-    /// `mj_validateReferences` does (`engine_io.c:1794`).
+    /// actuators in order. Its activation address and its plugin's range are
+    /// [`Self::check_references`]' (`engine_io.c:1794`).
     ///
     /// - A plugin it names must be one of the model's with the actuator
     ///   capability, as MuJoCo's compiler requires (`user_objects.cc:6959-6961`).
