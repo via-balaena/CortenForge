@@ -172,7 +172,14 @@ impl ModelBuilder {
         {
             self.geom_name_to_id.insert(name.clone(), geom_id);
         }
-        self.geom_mesh.push(geom_mesh_ref);
+        // A primitive fitted to a mesh keeps the mesh, as MuJoCo 3.5.0's
+        // `geom_dataid` does: `IndexAssets` binds the mesh of every geom that
+        // names one, but a visual one `discardvisual` deletes
+        // (`user_model.cc:1889-1897`), the closing one again after
+        // `mjCGeom::Compile` cleared a fitted geom's (`:4976`,
+        // `user_objects.cc:3743`).
+        self.geom_mesh
+            .push(geom_mesh_ref.or_else(|| fit.as_ref().map(|fit| fit.mesh)));
         self.geom_hfield.push(geom_hfield_ref);
         // A shape of its own is given in code, never by MJCF: a loaded SDF
         // geom's field is its mesh's octree.

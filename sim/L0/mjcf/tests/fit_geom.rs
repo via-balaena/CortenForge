@@ -11,8 +11,7 @@
 //! `<inertial>` and the negative mass 2026-11-14). Each geom is turned by a
 //! written `quat`, made unit by a square root alone, so its bits are the same
 //! on every platform.
-//! MuJoCo keeps a fitted geom's mesh in its `geom_dataid`; sim-mjcf's
-//! `geom_mesh` holds none for it (its doc says so).
+//! A fitted geom keeps its mesh, as MuJoCo's `geom_dataid` does.
 
 // The values are MuJoCo's, printed to the last digit, and compared to it.
 #![allow(
@@ -26,8 +25,8 @@
 use sim_core::{GeomType, Model};
 use sim_mjcf::{MjcfError, load_model};
 
-/// A geom as MuJoCo stores it: its type, its mesh (MuJoCo's `geom_dataid`
-/// for a mesh geom), `geom_pos`, `geom_quat` (w, x, y, z), `geom_size`,
+/// A geom as MuJoCo stores it: its type, its mesh (MuJoCo's `geom_dataid`,
+/// a fitted geom's too), `geom_pos`, `geom_quat` (w, x, y, z), `geom_size`,
 /// `geom_aabb` and `geom_rbound`.
 struct Geom {
     kind: GeomType,
@@ -64,7 +63,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Sphere,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -101,7 +100,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Sphere,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.5177395922582934, 0.19340068407591032, 1.5599973389676782],
             quat: [
                 0.8195037416774446,
@@ -138,7 +137,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Capsule,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -175,7 +174,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Capsule,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.5177395922582934, 0.19340068407591032, 1.5599973389676782],
             quat: [
                 0.8195037416774446,
@@ -212,7 +211,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Cylinder,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -249,7 +248,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Cylinder,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.5177395922582934, 0.19340068407591032, 1.5599973389676782],
             quat: [
                 0.8195037416774446,
@@ -286,7 +285,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Ellipsoid,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -323,7 +322,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Ellipsoid,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.5177395922582934, 0.19340068407591032, 1.5599973389676782],
             quat: [
                 0.8195037416774446,
@@ -360,7 +359,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -397,7 +396,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.5177395922582934, 0.19340068407591032, 1.5599973389676782],
             quat: [
                 0.8195037416774446,
@@ -434,7 +433,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -471,7 +470,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Cylinder,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -508,7 +507,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Sphere,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -545,7 +544,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.35847953216374273, 0.4748538011695907, 1.2286549707602337],
             quat: [
                 0.8136391122033646,
@@ -582,7 +581,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Sphere,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -619,7 +618,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Ellipsoid,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -657,7 +656,7 @@ const LOADS: &[Loads] = &[
         geoms: &[
             Geom {
                 kind: GeomType::Box,
-                mesh: None,
+                mesh: Some(0),
                 pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
                 quat: [
                     0.8195037416774446,
@@ -703,7 +702,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -740,7 +739,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Capsule,
-            mesh: None,
+            mesh: Some(0),
             pos: [0.0, 0.0, 0.0],
             quat: [
                 0.5000000000000007,
@@ -777,7 +776,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Cylinder,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -814,7 +813,7 @@ const LOADS: &[Loads] = &[
         nmesh: 1,
         geoms: &[Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [-0.2605263157894736, 0.4894736842105262, 1.1131578947368421],
             quat: [
                 0.8195037416774446,
@@ -857,7 +856,7 @@ const CONVEX: Loads = Loads {
     geoms: &[
         Geom {
             kind: GeomType::Box,
-            mesh: None,
+            mesh: Some(0),
             pos: [0.046867167919799585, 1.232581453634085, 1.2045112781954885],
             quat: [
                 -0.07376164447585432,
@@ -1148,20 +1147,28 @@ const PLANE_ELLIPSOID: [(&str, &str); 2] = [
     ),
 ];
 
-/// MuJoCo's one contact for the written ellipsoid: its distance and position.
-const PLANE_ELLIPSOID_CONTACT: (f64, [f64; 3]) =
-    (-0.010000000000000009, [0.0, 0.0, -0.0050000000000000044]);
+/// MuJoCo 3.5.0's contacts for each of [`PLANE_ELLIPSOID`]: the distance and
+/// position of each, printed by MuJoCo (2026-12-12). Both take the
+/// ellipsoid's own first; the fitted one takes two of its cube's corners
+/// below the plane too.
+const PLANE_ELLIPSOID_CONTACTS: [&[(f64, [f64; 3])]; 2] = [
+    &[
+        (-0.010000000000000009, [0.0, 0.0, -0.0050000000000000044]),
+        (-0.010000000000000009, [-0.5, -0.5, -0.0050000000000000044]),
+        (-0.010000000000000009, [0.5, -0.5, -0.0050000000000000044]),
+    ],
+    &[(-0.010000000000000009, [0.0, 0.0, -0.0050000000000000044])],
+];
 
-/// A fitted ellipsoid meets a plane as the ellipsoid it was fitted to: one
-/// contact, MuJoCo's for the written one bit for bit (registry
-/// `D-FIT-ELLIPSOID-PLANE`, wrong-value). MuJoCo 3.5.0 lists two more for the
-/// fitted one, at the cube's corners below the plane: its plane–convex
-/// collision takes a geom that holds a mesh's index for a mesh
-/// (`engine_collision_convex.c:1074-1104`), and a fitted geom keeps its mesh's.
+/// An ellipsoid fitted to a mesh with no hull meets a plane as MuJoCo 3.5.0's
+/// `mjc_PlaneConvex` meets it, bit for bit: the ellipsoid's own contact, then
+/// up to two of the mesh's vertices closer to the plane than the margin
+/// (`engine_collision_convex.c:1074-1104`), which walks the mesh of any geom
+/// holding one, and a fitted geom holds its mesh. The same ellipsoid written
+/// out holds none and has the first contact only.
 #[test]
-fn a_fitted_ellipsoid_meets_a_plane_as_the_ellipsoid_it_was_fitted_to() {
-    let (dist, pos) = PLANE_ELLIPSOID_CONTACT;
-    for (what, xml) in PLANE_ELLIPSOID {
+fn a_fitted_ellipsoid_meets_a_plane_with_its_meshs_vertices_too() {
+    for ((what, xml), want) in PLANE_ELLIPSOID.into_iter().zip(PLANE_ELLIPSOID_CONTACTS) {
         let model = load_model(xml).unwrap();
         let mut data = model.make_data();
         data.forward(&model).unwrap();
@@ -1169,7 +1176,11 @@ fn a_fitted_ellipsoid_meets_a_plane_as_the_ellipsoid_it_was_fitted_to() {
             .iter()
             .map(|c| ((-c.depth).to_bits(), bits([c.pos.x, c.pos.y, c.pos.z])))
             .collect();
-        assert_eq!(got, [(dist.to_bits(), bits(pos))], "{what}");
+        let want: Vec<_> = want
+            .iter()
+            .map(|&(dist, pos)| (dist.to_bits(), bits(pos)))
+            .collect();
+        assert_eq!(got, want, "{what}");
     }
 }
 

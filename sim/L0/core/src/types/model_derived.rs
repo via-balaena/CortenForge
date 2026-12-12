@@ -149,7 +149,10 @@ impl Model {
     /// Populates both `geom_rbound` (bounding sphere radius) and `geom_aabb`
     /// (local-frame AABB as `[cx, cy, cz, hx, hy, hz]` — center offset +
     /// half-extents). For meshes and SDFs, bounds come from their data; for
-    /// height fields and primitives, from their size.
+    /// height fields and primitives, from their size. A primitive fitted to a
+    /// mesh holds the mesh ([`Model::geom_mesh`]) and is bounded by its type,
+    /// as MuJoCo's two read the mesh only for a mesh or SDF geom
+    /// (`user_objects.cc:3443-3444`, `:3602-3603`).
     ///
     /// `geom_rbound` is the radius of a sphere about the geom's origin that
     /// holds the geom, as MuJoCo's `mjCGeom::GetRBound`
@@ -163,7 +166,9 @@ impl Model {
     /// tests.
     pub fn compute_geom_bounding_radii(&mut self) {
         for geom_id in 0..self.ngeom {
-            let (rbound, aabb) = if let Some(mesh_id) = self.geom_mesh[geom_id] {
+            let mesh = self.geom_mesh[geom_id]
+                .filter(|_| matches!(self.geom_type[geom_id], GeomType::Mesh | GeomType::Sdf));
+            let (rbound, aabb) = if let Some(mesh_id) = mesh {
                 // A mesh geom, or an SDF geom with a mesh: bounds from the
                 // mesh's box.
                 let (aabb_min, aabb_max) = self.mesh_data[mesh_id].aabb();

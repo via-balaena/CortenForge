@@ -313,12 +313,15 @@ fn a_pairs_empty_geom_with_every_geom_named_is_refused() {
 
 /// Under `discardvisual`, the visual mesh geom a pair's "" names is kept,
 /// with its mesh, as MuJoCo 3.5.0 keeps it (measured: three geoms, one
-/// mesh, the geom's).
+/// mesh, the geom's); and so is a visual sphere fitted to the mesh, which
+/// holds the mesh, as MuJoCo's `geom_dataid` 0 does (measured 2026-12-12).
 #[test]
 fn under_discardvisual_a_pairs_empty_geom_keeps_the_geom_and_its_mesh() {
     for doc in [
         r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
         r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom2="floor"/></contact></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="sphere" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="sphere" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom2="floor"/></contact></mujoco>"#,
     ] {
         let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert_eq!((model.ngeom, model.nmesh), (3, 1), "{doc}");

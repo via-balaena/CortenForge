@@ -12,12 +12,12 @@ use serde_json::Value;
 
 use super::{
     CcdConfig, CcdMesh, CcdObj, CcdStatus, HullGraph, POLYTOPE, Polytope, RawContact, STALE_S3D,
-    mjc_ccd, mjc_convex_hfield, mjc_plane_convex,
+    max_contacts, mjc_ccd, mjc_convex_hfield, mjc_plane_convex,
 };
 use crate::heightfield::HeightFieldData;
 use crate::mesh::TriangleMeshData;
 use crate::mesh_polygons::{MeshPolygons, make_polygons};
-use crate::types::GeomType;
+use crate::types::{ENABLE_MULTICCD, GeomType, Model};
 
 /// The golden's groups that hold no `mjc_ccd` case.
 const NOT_CCD_CASES: [&str; 8] = [
@@ -741,4 +741,37 @@ fn hfield_convex_matches_mujoco_bitwise() {
         }
     }
     assert_eq!(total, 352, "height-field cases");
+}
+
+/// A box fitted to a mesh with no polygons is a box: under MULTICCD its pair
+/// with a mesh geom takes 4 contacts a pass, as MuJoCo's `maxContacts` gives
+/// two boxes or meshes by their types (`engine_collision_convex.c:889-913`),
+/// where a mesh geom on that mesh takes 1, its multi-contact having no faces
+/// to clip.
+#[test]
+fn a_box_holding_a_mesh_with_no_polygons_takes_multiccds_contacts() {
+    let verts = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(0.0, 0.0, 1.0),
+    ];
+    let merged = make_polygons(&verts, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]);
+    assert!(!merged.paths.is_empty(), "the tetrahedron's faces merge");
+    let none = MeshPolygons::default();
+    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let obj = |geom_type, polygons| {
+        let mesh = CcdMesh {
+            verts: &verts,
+            hull: None,
+            polygons,
+        };
+        CcdObj::new(geom_type, [0.0; 3], identity, [0.5; 3], 0.0, Some(mesh))
+            .expect("a box or a mesh")
+    };
+    let mut model = Model::empty();
+    model.enableflags |= ENABLE_MULTICCD;
+    let mesh = obj(GeomType::Mesh, &merged);
+    assert_eq!(max_contacts(&model, &obj(GeomType::Box, &none), &mesh), 4);
+    assert_eq!(max_contacts(&model, &obj(GeomType::Mesh, &none), &mesh), 1);
 }

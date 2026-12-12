@@ -410,12 +410,14 @@ pub struct Model {
     pub nbvhstatic: usize,
     /// The flexes' nodes, which follow the meshes' (MuJoCo's `nbvhdynamic`).
     pub nbvhdynamic: usize,
-    /// Mesh index for each geom: a mesh geom's mesh, and an SDF geom's where
-    /// it names one (MuJoCo's `geom_dataid`), whose box bounds it
-    /// ([`Model::compute_geom_bounding_radii`]); `None` for any other geom,
-    /// a primitive fitted to the mesh it names too, where MuJoCo 3.5.0's
-    /// `geom_dataid` keeps the mesh's index (its plane–ellipsoid collision
-    /// reads it: registry `D-FIT-ELLIPSOID-PLANE`). Length: ngeom.
+    /// Mesh index for each geom (MuJoCo's `geom_dataid`): a mesh geom's
+    /// mesh, and an SDF geom's where it names one, whose box bounds it
+    /// ([`Model::compute_geom_bounding_radii`]); a primitive fitted to the
+    /// mesh it names, which is bounded and collides as its type, except
+    /// that an ellipsoid on a plane, fitted to a mesh with no hull, also
+    /// takes up to two of the mesh's vertices as contacts, as MuJoCo 3.5.0's
+    /// `mjc_PlaneConvex` takes them (`engine_collision_convex.c:1074-1104`);
+    /// `None` for any other geom. Length: ngeom.
     pub geom_mesh: Vec<Option<usize>>,
     /// Hfield index for each geom (`None` if not an hfield geom).
     /// Length: ngeom. Only geoms with `geom_type == GeomType::Hfield` have `Some(hfield_id)`.
