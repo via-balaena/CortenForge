@@ -3057,3 +3057,149 @@ fn t41_a_substep_past_the_pass_cap_runs() {
     }
     assert!(one_call.qpos[2] < init.qpos[2], "the sphere did not fall");
 }
+
+// ── T42: A contact on a body with no dofs moves its weld body ───────────
+//
+// A body with no dofs moves with its weld body, the nearest body at or above
+// it with joints (MuJoCo's `body_weldid`), and a contact on it pushes that
+// body, about that body's origin and its axes. Each case drops the same
+// spheres twice: held by jointless bodies, then by their weld bodies at the
+// same place and turn; the two must move alike. A contact's regularization
+// reads its geoms' bodies' `body_invweight0` (`compute_D_aref`), which for a
+// jointless body off its weld body's origin is not its weld body's (MuJoCo
+// 3.5.0 gives a massless body 1 below a ball of unit mass and inertia 3.67,
+// the ball 1), so every sphere sits at its weld body's origin. Before the
+// contact Jacobian took the weld body, it wrote a jointless body's entries at
+// that body's own dof address, the next body's.
+
+/// A jointless body under the world, then a free ball.
+const STATIC_UNDER_WORLD: &str = r#"<mujoco><worldbody>
+  <body name="base"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
+  <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
+</worldbody></mujoco>"#;
+
+/// A free ball holding a jointless body at its origin, turned a quarter
+/// about z, which holds another: the other two's weld body is the ball, two
+/// levels up for the last.
+const STATIC_UNDER_FREE: &str = r#"<mujoco><worldbody>
+  <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 2 3"/>
+    <body name="mid" axisangle="0 0 1 90"><body name="cap"/></body>
+  </body>
+</worldbody></mujoco>"#;
+
+/// One T42 drop: the spheres on jointless bodies, and the same spheres on
+/// their weld bodies.
+struct WeldDrop {
+    label: &'static str,
+    doc: &'static str,
+    /// Whether the world holds a plane.
+    plane: bool,
+    /// Each radius-5 sphere's body and its turn about z in that body's frame,
+    /// in degrees, at the body's origin.
+    on_jointless: &'static [(usize, f64)],
+    /// The same spheres, each on its body's weld body.
+    on_weld: &'static [(usize, f64)],
+    /// The free body's height at the start, at rest but for `push`.
+    z0: f64,
+    /// Below this height the free body's sphere has gone through what it fell
+    /// onto.
+    floor: f64,
+    /// The free body's sideways speed at the start, which makes its contact
+    /// slide, so that friction turns it about the axes its Jacobian takes.
+    push: f64,
+}
+
+/// `drop`'s model: its document, the plane if it has one, and `spheres`.
+fn weld_drop_model(drop: &WeldDrop, spheres: &[(usize, f64)]) -> Model {
+    let mut model = sim_mjcf::load_model(drop.doc).expect("the document loads");
+    if drop.plane {
+        model.add_ground_plane();
+    }
+    for &(body, turn) in spheres {
+        add_sdf_sphere_geom(&mut model, body, 5.0, 12);
+        model.geom_quat[model.ngeom - 1] =
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn.to_radians());
+    }
+    model
+}
+
+/// The free joint's state after 600 GPU steps of `drop` on `model`, or `None`
+/// without a GPU.
+fn dropped(drop: &WeldDrop, model: &Model) -> Option<Data> {
+    let mut data = model.make_data();
+    data.qpos[2] = drop.z0;
+    data.qpos[3] = 1.0;
+    data.qvel[0] = drop.push;
+    let pipeline = pipeline_or_skip(drop.label, GpuPhysicsPipeline::new(model, &data))?;
+    for _ in 0..600 {
+        pipeline.step(model, std::slice::from_mut(&mut data), 1);
+    }
+    Some(data)
+}
+
+#[test]
+fn t42_a_contact_on_a_body_with_no_dofs_moves_its_weld_body() {
+    // Measured over three runs: the first drop's two models agree bit for
+    // bit, the second's within 7e-7 (the GPU's runs of one model differ by as
+    // much); a Jacobian in another body's columns or frame moved a coordinate
+    // by 0.1 or more.
+    const TOL: f64 = 1e-5;
+    let drops = [
+        // The ball (body 2) onto the base's sphere, or the world's.
+        WeldDrop {
+            label: "T42 under the world",
+            doc: STATIC_UNDER_WORLD,
+            plane: false,
+            on_jointless: &[(1, 0.0), (2, 0.0)],
+            on_weld: &[(0, 0.0), (2, 0.0)],
+            z0: 12.0,
+            floor: 10.0,
+            push: 0.0,
+        },
+        // The cap's sphere (body 3, two levels under the ball) onto the plane,
+        // or the same sphere on the ball, turned as the cap is.
+        WeldDrop {
+            label: "T42 under the ball",
+            doc: STATIC_UNDER_FREE,
+            plane: true,
+            on_jointless: &[(3, 0.0)],
+            on_weld: &[(1, 90.0)],
+            z0: 8.0,
+            floor: 5.0,
+            push: 2.0,
+        },
+    ];
+    for drop in &drops {
+        let label = drop.label;
+        let jointless = weld_drop_model(drop, drop.on_jointless);
+        let weld = weld_drop_model(drop, drop.on_weld);
+        let Some(moved) = dropped(drop, &jointless) else {
+            return;
+        };
+        let Some(reference) = dropped(drop, &weld) else {
+            return;
+        };
+        // Vacuity: the reference fell, and was stopped by what it fell onto.
+        assert!(
+            reference.qpos[2] > drop.floor && reference.qpos[2] < drop.z0,
+            "{label}: the reference was not stopped: z {}",
+            reference.qpos[2]
+        );
+        for i in 0..jointless.nq {
+            assert!(
+                (moved.qpos[i] - reference.qpos[i]).abs() < TOL,
+                "{label}: qpos[{i}] {} where its weld body's is {}",
+                moved.qpos[i],
+                reference.qpos[i]
+            );
+        }
+        for i in 0..jointless.nv {
+            assert!(
+                (moved.qvel[i] - reference.qvel[i]).abs() < TOL,
+                "{label}: qvel[{i}] {} where its weld body's is {}",
+                moved.qvel[i],
+                reference.qvel[i]
+            );
+        }
+    }
+}
