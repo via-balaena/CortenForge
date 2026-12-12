@@ -42,8 +42,8 @@ const DOC: &str = r#"<mujoco>
 </mujoco>"#;
 
 /// Two hinges with a geom and a site each, a site in the world, a fixed
-/// tendon over the two hinges, and a spatial tendon through the sites, around
-/// the sphere and over a pulley.
+/// tendon over the two hinges, a spatial tendon through the sites, around the
+/// sphere and over a pulley, and a motor on the first hinge.
 const WRAPS: &str = r#"<mujoco>
   <worldbody>
     <site name="s0" pos="0 0 2"/>
@@ -55,6 +55,7 @@ const WRAPS: &str = r#"<mujoco>
     <fixed name="f"><joint joint="h" coef="1"/><joint joint="j2" coef="-1"/></fixed>
     <spatial name="sp"><site site="s0"/><geom geom="g"/><site site="s1"/><pulley divisor="2"/><site site="s1"/><site site="s2"/></spatial>
   </tendon>
+  <actuator><motor joint="h"/></actuator>
 </mujoco>"#;
 
 /// MuJoCo's address as the model holds it: `None` for −1.
@@ -268,6 +269,128 @@ fn each_address_is_checked_as_mujoco_checks_it() {
     for (name, edit, want) in cases {
         assert_eq!(checked(DOC, edit), want, "{name}");
     }
+}
+
+/// Each check made in MuJoCo 3.5.0's order, which names the first field of
+/// `mj_validateReferences`' list a fault is in, whichever element holds it
+/// (`engine_io.c:1740-1742`, `:1794-1795`, then the wraps at `:1982-2002`;
+/// measured, each model saved as `.mjb` and loaded by MuJoCo): the bodies'
+/// joint, dof and geom addresses, each actuator's plugin (one past the
+/// model's: [`DOC`] and [`WRAPS`] hold none), the actuators' activation
+/// addresses, then the wraps.
+#[test]
+fn each_check_is_made_in_mujocos_order() {
+    type Edit = fn(&mut Model);
+    let plugin = |index| {
+        Some(ReferenceError::Object {
+            field: "actuator_plugin",
+            index,
+            id: 0,
+            total: 0,
+        })
+    };
+    let cases: [(&str, &str, Edit, Option<ReferenceError>); 8] = [
+        (
+            "actuator 0's plugin 0",
+            DOC,
+            |m| m.actuator_plugin[0] = Some(0),
+            plugin(0),
+        ),
+        (
+            "body_dofadr[2] and body_jntadr[3] past",
+            DOC,
+            |m| {
+                m.body_dof_adr[2] = Some(99);
+                m.body_jnt_adr[3] = Some(99);
+            },
+            Some(past("body_jntadr", 3, 99, 1, 4)),
+        ),
+        (
+            "body_geomadr[0] and body_dofadr[2] past",
+            DOC,
+            |m| {
+                m.body_geom_adr[0] = Some(99);
+                m.body_dof_adr[2] = Some(99);
+            },
+            Some(past("body_dofadr", 2, 99, 2, 11)),
+        ),
+        (
+            "actuator 0's plugin 0 and body_geomadr[5] past",
+            DOC,
+            |m| {
+                m.actuator_plugin[0] = Some(0);
+                m.body_geom_adr[5] = Some(99);
+            },
+            Some(past("body_geomadr", 5, 99, 2, 4)),
+        ),
+        (
+            "actuator 1's plugin 0 and actuator 0's actadr past",
+            DOC,
+            |m| {
+                m.actuator_plugin[1] = Some(0);
+                m.actuator_act_adr[0] = Some(3);
+            },
+            plugin(1),
+        ),
+        (
+            "actuator 0's plugin 0 and actuator 1's actadr 2 + 1 past",
+            DOC,
+            |m| {
+                m.actuator_plugin[0] = Some(0);
+                m.actuator_act_adr[1] = Some(2);
+            },
+            plugin(0),
+        ),
+        (
+            "actuator 0's actadr and wrap 0's joint past",
+            WRAPS,
+            |m| {
+                m.actuator_act_adr[0] = Some(1);
+                m.wrap_objid[0] = 2;
+            },
+            Some(past("actuator_actadr", 0, 1, 0, 0)),
+        ),
+        (
+            "actuator 0's plugin 0 and wrap 0's joint past",
+            WRAPS,
+            |m| {
+                m.actuator_plugin[0] = Some(0);
+                m.wrap_objid[0] = 2;
+            },
+            plugin(0),
+        ),
+    ];
+    for (name, doc, edit, want) in cases {
+        assert_eq!(checked(doc, edit), want, "{name}");
+    }
+}
+
+/// Each refusal's words begin with MuJoCo's name for the field it refuses,
+/// as MuJoCo's own do ("Invalid model: `field` out of bounds.",
+/// `engine_io.c:1843`, `:1982-2002`), a wrap's −1 written as MuJoCo holds it.
+#[test]
+fn each_refusal_names_mujocos_field() {
+    let words = |doc: &str, edit: fn(&mut Model)| checked(doc, edit).expect("refused").to_string();
+    assert_eq!(
+        words(DOC, |m| m.body_jnt_adr[1] = Some(5)),
+        "body_jntadr 1: 0 from address 5 run past the 4 it addresses"
+    );
+    assert_eq!(
+        words(DOC, |m| m.body_jnt_adr[2] = None),
+        "body_jntadr 2: 2 with no address"
+    );
+    assert_eq!(
+        words(DOC, |m| m.actuator_plugin[0] = Some(0)),
+        "actuator_plugin 0: 0, past the model's 0"
+    );
+    assert_eq!(
+        words(WRAPS, |m| m.wrap_objid[0] = 2),
+        "wrap_objid 0: Joint 2, not one of the model's 2"
+    );
+    assert_eq!(
+        words(WRAPS, |m| m.wrap_objid[3] = usize::MAX),
+        "wrap_objid 3: Geom -1, not one of the model's 2"
+    );
 }
 
 /// Each wrap id MuJoCo 3.5.0 loads and refuses on [`WRAPS`] (njnt 2, nsite

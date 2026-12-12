@@ -13,9 +13,9 @@ use super::validation::MAX_VAL;
 
 impl Model {
     /// Recompute every field derived from the model's primary fields, in the
-    /// order building a model computes them, after [`Self::check_joint_layout`],
-    /// [`Self::check_ranges`], [`Self::check_actuators`] and
-    /// [`Self::check_tendons`]: the
+    /// order building a model computes them, after [`Self::check_references`],
+    /// [`Self::check_joint_layout`], [`Self::check_ranges`],
+    /// [`Self::check_actuators`] and [`Self::check_tendons`]: the
     /// equivalent of MuJoCo's `mj_setConst` (3.5.0 `engine_setconst.c:1089-1101`).
     /// The factories and the test fixtures' `finalize` run it; call it after
     /// editing a primary field.

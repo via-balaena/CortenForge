@@ -1121,10 +1121,15 @@ pub struct ModelBuilder {
     // Body arrays
     pub(crate) body_parent: Vec<usize>,
     pub(crate) body_rootid: Vec<usize>,
+    /// Each body's first joint, as a running address: a body with none holds
+    /// the index the next joint takes, where the model holds `None`
+    /// (`addressed`).
     pub(crate) body_jnt_adr: Vec<usize>,
     pub(crate) body_jnt_num: Vec<usize>,
+    /// Each body's first dof, as `body_jnt_adr` holds its first joint.
     pub(crate) body_dof_adr: Vec<usize>,
     pub(crate) body_dof_num: Vec<usize>,
+    /// Each body's first geom, as `body_jnt_adr` holds its first joint.
     pub(crate) body_geom_adr: Vec<usize>,
     pub(crate) body_geom_num: Vec<usize>,
     pub(crate) body_pos: Vec<Vector3<f64>>,
@@ -1307,6 +1312,8 @@ pub struct ModelBuilder {
     pub(crate) actuator_forcelimited: Vec<bool>,
     pub(crate) actuator_forcerange: Vec<(f64, f64)>,
     pub(crate) actuator_name: Vec<Option<String>>,
+    /// Each actuator's first activation, as `body_jnt_adr` holds a body's
+    /// first joint.
     pub(crate) actuator_act_adr: Vec<usize>,
     pub(crate) actuator_act_num: Vec<usize>,
     pub(crate) actuator_gaintype: Vec<GainType>,

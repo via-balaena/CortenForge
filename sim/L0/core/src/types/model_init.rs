@@ -569,19 +569,22 @@ impl Model {
         }
     }
 
-    /// Check what the model's addresses and wrap ids reach, as MuJoCo 3.5.0's
+    /// Check what the model's addresses and ids reach, as MuJoCo 3.5.0's
     /// `mj_validateReferences` checks them, in its order (`engine_io.c:1740`,
-    /// `:1741`, `:1742`, `:1795`, then the wraps at `:1982-2002`):
+    /// `:1741`, `:1742`, `:1794`, `:1795`, then the wraps at `:1982-2002`):
     ///
-    /// - each body's joint, dof and geom address and each actuator's
-    ///   activation address, with its count, lies within the model's joints,
-    ///   dofs, geoms or activations: `adr + num <= total`. An address with a
-    ///   count of 0 may equal the total, as in MuJoCo. One with a count and no
-    ///   address (`None`) is refused, where MuJoCo takes −1 with a count;
+    /// - each body's joint, dof and geom address, with its count, lies within
+    ///   the model's joints, dofs or geoms: `adr + num <= total`. An address
+    ///   with a count of 0 may equal the total, as in MuJoCo. One with a count
+    ///   and no address (`None`) is refused, where MuJoCo takes −1 with a
+    ///   count: the ranges read no address as no entries;
+    /// - each actuator's plugin is one of the model's;
+    /// - each actuator's activation address, as a body's addresses;
     /// - each joint wrap names one of the model's joints, each site wrap a
     ///   site, each sphere or cylinder wrap a geom; a pulley's is not read.
     ///
-    /// The other references MuJoCo checks there are not checked here.
+    /// Each refusal names MuJoCo's field. The other references MuJoCo checks
+    /// there are not checked here.
     ///
     /// # Errors
     /// The first [`ReferenceError`] found.
@@ -589,7 +592,7 @@ impl Model {
     /// # Panics
     /// Panics if a count array is shorter than its address array.
     pub fn check_references(&self) -> Result<(), ReferenceError> {
-        let addresses: [(&'static str, &[Option<usize>], &[usize], usize); 4] = [
+        let bodies: [(&'static str, &[Option<usize>], &[usize], usize); 3] = [
             (
                 "body_jntadr",
                 &self.body_jnt_adr,
@@ -608,33 +611,28 @@ impl Model {
                 &self.body_geom_num,
                 self.ngeom,
             ),
-            (
-                "actuator_actadr",
-                &self.actuator_act_adr,
-                &self.actuator_act_num,
-                self.na,
-            ),
         ];
-        for (field, adrs, nums, total) in addresses {
-            for (index, &adr) in adrs.iter().enumerate() {
-                let num = nums[index];
-                match adr {
-                    None if num > 0 => {
-                        return Err(ReferenceError::NoAddress { field, index, num });
-                    }
-                    Some(adr) if adr.checked_add(num).is_none_or(|end| end > total) => {
-                        return Err(ReferenceError::PastEnd {
-                            field,
-                            index,
-                            adr,
-                            num,
-                            total,
-                        });
-                    }
-                    _ => {}
-                }
+        for (field, adrs, nums, total) in bodies {
+            Self::check_addresses(field, adrs, nums, total)?;
+        }
+        for (index, &plugin) in self.actuator_plugin.iter().enumerate() {
+            if let Some(id) = plugin
+                && id >= self.nplugin
+            {
+                return Err(ReferenceError::Object {
+                    field: "actuator_plugin",
+                    index,
+                    id,
+                    total: self.nplugin,
+                });
             }
         }
+        Self::check_addresses(
+            "actuator_actadr",
+            &self.actuator_act_adr,
+            &self.actuator_act_num,
+            self.na,
+        )?;
         for (wrap, (&kind, &objid)) in self.wrap_type.iter().zip(&self.wrap_objid).enumerate() {
             let total = match kind {
                 WrapType::Joint => self.njnt,
@@ -649,6 +647,35 @@ impl Model {
                     objid,
                     total,
                 });
+            }
+        }
+        Ok(())
+    }
+
+    /// Each of `field`'s addresses, with its count, within `total`, as
+    /// [`Self::check_references`] checks them.
+    fn check_addresses(
+        field: &'static str,
+        adrs: &[Option<usize>],
+        nums: &[usize],
+        total: usize,
+    ) -> Result<(), ReferenceError> {
+        for (index, &adr) in adrs.iter().enumerate() {
+            let num = nums[index];
+            match adr {
+                None if num > 0 => {
+                    return Err(ReferenceError::NoAddress { field, index, num });
+                }
+                Some(adr) if adr.checked_add(num).is_none_or(|end| end > total) => {
+                    return Err(ReferenceError::PastEnd {
+                        field,
+                        index,
+                        adr,
+                        num,
+                        total,
+                    });
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -827,7 +854,7 @@ impl Model {
     /// is not checked).
     ///
     /// # Panics
-    /// As [`Self::check_joint_layout`] says.
+    /// As [`Self::check_references`] and [`Self::check_joint_layout`] say.
     pub fn try_make_data(&self) -> Result<Data, MakeDataError> {
         self.check_references()?;
         self.check_joint_layout()?;
@@ -858,11 +885,12 @@ impl Model {
 
     /// Check each actuator's plugin and activation count, in that order, the
     /// actuators in order. Its activation address is
-    /// [`Self::check_references`]'.
+    /// [`Self::check_references`]', and so is its plugin's range, which
+    /// `try_make_data` and `recompute_derived` check first, as MuJoCo's
+    /// `mj_validateReferences` does (`engine_io.c:1794`).
     ///
     /// - A plugin it names must be one of the model's with the actuator
-    ///   capability, as MuJoCo's compiler (`user_objects.cc:6959-6961`) and
-    ///   `mj_validateReferences` (`engine_io.c:1794`) require.
+    ///   capability, as MuJoCo's compiler requires (`user_objects.cc:6959-6961`).
     /// - Its activation count against its dynamics, as MuJoCo's compiler
     ///   checks it (`user_objects.cc:6896-6906`): none with dynamics, one
     ///   without, or more than one with dynamics other than a user's is
@@ -2424,13 +2452,14 @@ mod joint_layout_tests {
         assert_eq!(format!("{m:#?}"), before);
     }
 
-    /// The plugins `check_actuators` refuses, as MuJoCo's compiler
-    /// (`user_objects.cc:6959-6961`) and `mj_validateReferences`
-    /// (`engine_io.c:1794`) do, on a two-hinge chain's second motor, given one
-    /// activation: naming a plugin with no actuator capability, or a plugin
-    /// the model lacks. Naming the model's actuator plugin it makes a `Data`
+    /// The plugins refused on a two-hinge chain's second motor, given one
+    /// activation: one with no actuator capability by `check_actuators`, as
+    /// MuJoCo's compiler (`user_objects.cc:6959-6961`); one the model lacks by
+    /// `check_references`, as `mj_validateReferences` (`engine_io.c:1794`),
+    /// and before an activation address past the model's, which MuJoCo names
+    /// second (measured). Naming the model's actuator plugin it makes a `Data`
     /// with its activation within the model's, and is refused for one past
-    /// them (by `check_references`).
+    /// them.
     #[test]
     fn try_make_data_refuses_a_plugin_an_actuator_cannot_belong_to() {
         let model = |capability: PluginCapabilityBit, plugin, act_adr| {
@@ -2460,7 +2489,14 @@ mod joint_layout_tests {
         let made =
             |capability, plugin, act_adr| model(capability, plugin, act_adr).try_make_data().err();
         assert_eq!(made(PluginCapabilityBit::Passive, 0, 0), refused(0));
-        assert_eq!(made(PluginCapabilityBit::Actuator, 1, 0), refused(1));
+        let lacked = Some(MakeDataError::References(ReferenceError::Object {
+            field: "actuator_plugin",
+            index: 1,
+            id: 1,
+            total: 1,
+        }));
+        assert_eq!(made(PluginCapabilityBit::Actuator, 1, 0), lacked);
+        assert_eq!(made(PluginCapabilityBit::Actuator, 1, 1), lacked);
         assert_eq!(made(PluginCapabilityBit::Actuator, 0, 0), None);
         assert_eq!(
             made(PluginCapabilityBit::Actuator, 0, 1),

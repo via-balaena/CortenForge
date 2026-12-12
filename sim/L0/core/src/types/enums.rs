@@ -1203,7 +1203,7 @@ impl std::error::Error for ResetError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MakeDataError {
-    /// An address or id past what it indexes
+    /// An address or id past what it indexes, or a count with no address
     /// ([`Model::check_references`](crate::Model::check_references)).
     References(ReferenceError),
     /// The model's joints break a layout rule
@@ -1436,8 +1436,9 @@ pub const MAX_HISTORY: i64 = 2_147_483_647;
 
 /// Why [`Model::recompute_derived`](crate::Model::recompute_derived) refuses a model.
 ///
-/// An address or id past what it indexes, its joint layout, one of its
-/// limited ranges, an actuator's plugin or activation count, or a tendon, which
+/// An address or id past what it indexes or a count with no address, its
+/// joint layout, one of its limited ranges, an actuator's plugin or
+/// activation count, or a tendon, which
 /// [`Model::try_make_data`](crate::Model::try_make_data) refuses too; or
 /// its history buffers' size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1547,7 +1548,10 @@ pub enum ReferenceError {
     },
     /// Element `index` of `field` has `num` entries and no address. MuJoCo
     /// 3.5.0 takes −1 with a count (measured; `engine_io.c:1843` checks only
-    /// `adr >= -1` and `adr + num <= total`); this crate refuses it.
+    /// `adr >= -1` and `adr + num <= total`); this crate refuses it, as its
+    /// ranges read no address as no entries
+    /// ([`Model::body_jnt_range`](crate::Model::body_jnt_range) and its
+    /// siblings), which would skip all `num`.
     NoAddress {
         /// MuJoCo's name for the field, as in [`Self::PastEnd`].
         field: &'static str,
@@ -1556,7 +1560,19 @@ pub enum ReferenceError {
         /// Its count.
         num: usize,
     },
-    /// Wrap `wrap` names object `objid` of its kind, past the model's
+    /// Element `index` of `field` names object `id`, past the model's `total`
+    /// of them: an actuator's plugin past the model's plugins.
+    Object {
+        /// MuJoCo's name for the field: `actuator_plugin`.
+        field: &'static str,
+        /// The actuator.
+        index: usize,
+        /// The object it names.
+        id: usize,
+        /// The model's plugins.
+        total: usize,
+    },
+    /// Wrap `wrap` names object `objid` of its kind, not one of the model's
     /// `total` of that kind (MuJoCo's `wrap_objid`; a pulley names none and
     /// is not checked, as in MuJoCo).
     WrapObject {
@@ -1587,15 +1603,27 @@ impl std::fmt::Display for ReferenceError {
             Self::NoAddress { field, index, num } => {
                 write!(f, "{field} {index}: {num} with no address")
             }
+            Self::Object {
+                field,
+                index,
+                id,
+                total,
+            } => write!(f, "{field} {index}: {id}, past the model's {total}"),
             Self::WrapObject {
                 wrap,
                 kind,
                 objid,
                 total,
-            } => write!(
-                f,
-                "wrap {wrap} names {kind:?} {objid}, past the model's {total}"
-            ),
+            } => {
+                write!(f, "wrap_objid {wrap}: {kind:?} ")?;
+                if objid == usize::MAX {
+                    // MuJoCo's −1, which the model holds as `usize::MAX`.
+                    f.write_str("-1")?;
+                } else {
+                    write!(f, "{objid}")?;
+                }
+                write!(f, ", not one of the model's {total}")
+            }
         }
     }
 }

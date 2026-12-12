@@ -817,8 +817,8 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
     // force of its own (pass 5 clamps its 0 into its range); the advance
     // leaves its activation.
     for (i, &ctrl) in controls.iter().enumerate() {
-        // An actuator with no activation has no act_dot (MuJoCo's address is
-        // −1; cf-design gives it `usize::MAX`).
+        // An actuator with no activation has no act_dot (its address is
+        // `None`, MuJoCo's −1).
         let act_num = model.actuator_act_num[i];
         if act_num == 0 || asleep(data, i) {
             continue;

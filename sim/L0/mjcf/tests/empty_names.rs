@@ -490,7 +490,8 @@ fn under_fusestatic_an_sdf_plugin_geom_an_empty_name_binds_is_refused() {
 /// binds is kept with that mesh, as MuJoCo 3.5.0 keeps the mesh of each geom
 /// it marks not visual, of any type (`IndexAssets`,
 /// `user_model.cc:1890-1895`; measured: one mesh, `t1`, and under
-/// `fusestatic` `m1`, the pair 0 and 1; review RL-12c4 FA-1).
+/// `fusestatic` `m1`, which the box holds (`geom_dataid` 0), the pair 0 and
+/// 1; review RL-12c4 FA-1).
 #[test]
 fn under_discardvisual_a_fitted_primitive_an_empty_name_binds_keeps_its_mesh() {
     for (doc, mesh) in [
@@ -506,6 +507,7 @@ fn under_discardvisual_a_fitted_primitive_an_empty_name_binds_keeps_its_mesh() {
         let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert_eq!((model.ngeom, model.nmesh), (2, 1), "{doc}");
         assert_eq!(model.mesh_name, [mesh], "{doc}");
+        assert_eq!(model.geom_mesh, [Some(0), None], "{doc}");
         let pair = &model.contact_pairs[0];
         assert_eq!((pair.geom1, pair.geom2), (0, 1), "{doc}");
     }

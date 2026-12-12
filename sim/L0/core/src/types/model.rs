@@ -128,8 +128,8 @@ pub struct Model {
     pub body_dof_adr: Vec<Option<usize>>,
     /// Number of DOFs for this body.
     pub body_dof_num: Vec<usize>,
-    /// First geom index for this body: its geoms are `body_geom_adr` to
-    /// `body_geom_adr + body_geom_num` where they are numbered together (an
+    /// First geom index for this body: its geoms are
+    /// [`Self::body_geom_range`] where they are numbered together (an
     /// MJCF-loaded model's are). Collision and the geom-distance sensors take
     /// each body's geoms from `geom_body`, so a model built in code that
     /// numbers them otherwise (`add_ground_plane` on a world that holds geoms)
