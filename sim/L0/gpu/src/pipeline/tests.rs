@@ -3137,11 +3137,14 @@ fn dropped(drop: &WeldDrop, model: &Model) -> Option<Data> {
 
 #[test]
 fn t42_a_contact_on_a_body_with_no_dofs_moves_its_weld_body() {
-    // Measured over three runs: the first drop's two models agree bit for
-    // bit, the second's within 7e-7 (the GPU's runs of one model differ by as
-    // much); a Jacobian in another body's columns or frame moved a coordinate
-    // by 0.1 or more.
-    const TOL: f64 = 1e-5;
+    // Measured on this Mac's Metal: the first drop's two models agree bit for
+    // bit; the second's within 7e-7 over three runs (one model's runs differ
+    // by up to 2e-7), and its reference sphere turned 1e-5 degrees more, or
+    // pushed 1e-5 faster, moves a coordinate by up to 2.8e-5. On CI's ubuntu
+    // (lavapipe) the second drop's two models differed by 2.6e-5 in qpos[0].
+    // A Jacobian in another body's columns or frame moved a coordinate by 0.1
+    // or more.
+    const TOL: f64 = 1e-3;
     let drops = [
         // The ball (body 2) onto the base's sphere, or the world's.
         WeldDrop {
@@ -3183,21 +3186,20 @@ fn t42_a_contact_on_a_body_with_no_dofs_moves_its_weld_body() {
             "{label}: the reference was not stopped: z {}",
             reference.qpos[2]
         );
+        // Every coordinate past TOL, so that a failure reads them all.
+        let mut past = Vec::new();
         for i in 0..jointless.nq {
-            assert!(
-                (moved.qpos[i] - reference.qpos[i]).abs() < TOL,
-                "{label}: qpos[{i}] {} where its weld body's is {}",
-                moved.qpos[i],
-                reference.qpos[i]
-            );
+            let (m, r) = (moved.qpos[i], reference.qpos[i]);
+            if !((m - r).abs() < TOL) {
+                past.push(format!("qpos[{i}] {m} where its weld body's is {r}"));
+            }
         }
         for i in 0..jointless.nv {
-            assert!(
-                (moved.qvel[i] - reference.qvel[i]).abs() < TOL,
-                "{label}: qvel[{i}] {} where its weld body's is {}",
-                moved.qvel[i],
-                reference.qvel[i]
-            );
+            let (m, r) = (moved.qvel[i], reference.qvel[i]);
+            if !((m - r).abs() < TOL) {
+                past.push(format!("qvel[{i}] {m} where its weld body's is {r}"));
+            }
         }
+        assert!(past.is_empty(), "{label}: {}", past.join("; "));
     }
 }
