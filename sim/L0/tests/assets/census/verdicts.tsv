@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2882
+# agree_floor 2878
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -32,7 +32,7 @@
 0162faa50cc5b2a4	both-refuse
 016796374b85aebd	both-refuse
 01754d97eae6606c	agree
-017e481ff1593837	agree	divergence=D-FUSESTATIC-PAIR-GEOM
+017e481ff1593837	model:wrap_objid;dyn:agree	divergence=D-FUSESTATIC-PAIR-GEOM
 017f528f43873033	both-refuse
 01818060441b981a	agree
 0184724e473fb444	agree
@@ -302,7 +302,7 @@
 0c737a49dd2c0c10	both-refuse
 0c7eacc490089642	both-refuse
 0cb2d726dfbd44f6	agree
-0cb46028e672ab4d	agree	divergence=D-FUSESTATIC-PAIR-GEOM
+0cb46028e672ab4d	model:pair_geom1;dyn:agree	divergence=D-FUSESTATIC-PAIR-GEOM
 0cba70b570d00e98	both-refuse
 0cd113388f2b9838	both-refuse
 0cd74fb70f8525c2	agree
@@ -899,7 +899,7 @@
 273219322a79c575	both-refuse
 27534ddcacd29692	agree
 27549c193b6bc9f5	agree
-275994c5778909d8	agree	divergence=D-FUSESTATIC-PAIR-GEOM
+275994c5778909d8	model:wrap_objid;dyn:agree	divergence=D-FUSESTATIC-PAIR-GEOM
 275a3857426a8abd	both-refuse
 275e57e4d83cfa28	both-refuse
 277b48d6c649e768	agree
@@ -1374,7 +1374,7 @@
 3a7d7b13b966c1ff	agree
 3aad7c3ff2927f1e	agree
 3ab10b8314a2cccf	agree
-3ad71b34f9a9f880	agree	divergence=D-FUSESTATIC-PAIR-GEOM
+3ad71b34f9a9f880	model:wrap_objid;dyn:agree	divergence=D-FUSESTATIC-PAIR-GEOM
 3adcb11e77b87834	both-refuse
 3ae1a3ce12d28990	both-refuse
 3ae5eb83834aea38	both-refuse

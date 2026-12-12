@@ -8,7 +8,8 @@
 //! joint's range only when it is limited, a geom's solver parameters only when
 //! it collides, and so on). A geom's bounds are compared geom by geom, each on
 //! its own scale, so a plane's 1e10 box does not hide another geom's
-//! difference.
+//! difference. A count that sizes other fields (`npair`, `nhfield`, `nwrap`)
+//! is compared first, and the fields it sizes only where it agrees.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -311,6 +312,13 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     d.close("qpos_spring");
     d.exact("body_parent");
     d.exact("body_mocapid");
+    // A body's first joint, dof and geom, -1 for none: `gen_census_golden.py`
+    // writes them since Rigid-loading RL-12e, as it writes every field below
+    // that names RL-12e, and the census fills them in from `fields.json` for
+    // the goldens written before.
+    for f in ["body_jntadr", "body_dofadr", "body_geomadr"] {
+        d.exact(f);
+    }
     d.close("body_pos");
     d.quat("body_quat");
     d.close("body_mass");
@@ -352,6 +360,8 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
 
     d.exact("geom_type");
     d.exact("geom_body");
+    // A geom's mesh or height field, -1 for none (RL-12e).
+    d.exact("geom_dataid");
     d.close("geom_pos");
     d.quat("geom_quat");
     // A height field's three since Rigid-loading PR RL-11b: its asset's
@@ -385,6 +395,34 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         d.close_at(f, &colliding);
     }
 
+    // The contact pairs, every value of each (RL-12e).
+    d.exact("npair");
+    if ours["npair"] == mj["npair"] {
+        for f in ["pair_dim", "pair_geom1", "pair_geom2"] {
+            d.exact(f);
+        }
+        for f in [
+            "pair_friction",
+            "pair_solref",
+            "pair_solreffriction",
+            "pair_solimp",
+            "pair_margin",
+            "pair_gap",
+        ] {
+            d.close(f);
+        }
+    }
+    // Each height field's sizes and heights, each field on its own scale
+    // (RL-12e).
+    d.exact("nhfield");
+    if ours["nhfield"] == mj["nhfield"] {
+        let nhfield = count("nhfield");
+        d.exact("hfield_nrow");
+        d.exact("hfield_ncol");
+        d.close_rows("hfield_size", nhfield, |_| 4);
+        d.close_each("hfield_heights", nhfield);
+    }
+
     for f in [
         "actuator_trntype",
         "actuator_dyntype",
@@ -406,6 +444,19 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     ] {
         d.close(f);
     }
+    // An actuator's first activation, -1 for none, and its control and force
+    // ranges as stored, limited or not, with whether each is limited
+    // (RL-12e): the golden's `actuator_ctrlrange` and `actuator_forcerange`
+    // above are the bounds the forward pass clamps to.
+    for f in [
+        "actuator_actadr",
+        "actuator_ctrllimited",
+        "actuator_forcelimited",
+    ] {
+        d.exact(f);
+    }
+    d.close("actuator_ctrlrange_stored");
+    d.close("actuator_forcerange_stored");
     let stateful = d.where_mj(nu, |m, i| str_at(&m["actuator_dyntype"], i) != "None");
     d.close_at("actuator_dynprm", &stateful);
     let params_used = |kind: &str| match kind {
@@ -429,11 +480,9 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     // since Rigid-loading PR RL-11a (before it, every actuator took its
     // joint's or tendon's range, so only the muscles' were compared).
     d.close("actuator_lengthrange");
-    let muscles = d.where_mj(nu, |m, i| {
-        str_at(&m["actuator_gaintype"], i) == "Muscle"
-            || str_at(&m["actuator_biastype"], i) == "Muscle"
-    });
-    d.close_at("actuator_acc0", &muscles);
+    // Every actuator's: MuJoCo's compiler computes it for each, as sim-core
+    // does (before RL-12e, only the muscles' were compared).
+    d.close("actuator_acc0");
 
     d.exact("tendon_limited");
     d.exact("tendon_num");
@@ -454,6 +503,14 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         "tendon_length0",
     ] {
         d.close(f);
+    }
+    // Each tendon's wraps, each wrap's parameter on its own scale: a geom
+    // wrap's is its side site (RL-12e).
+    d.exact("nwrap");
+    if ours["nwrap"] == mj["nwrap"] {
+        d.exact("wrap_type");
+        d.exact("wrap_objid");
+        d.close_each("wrap_prm", count("nwrap"));
     }
 
     for f in ["eq_type", "eq_obj1id", "eq_obj2id", "eq_active"] {
