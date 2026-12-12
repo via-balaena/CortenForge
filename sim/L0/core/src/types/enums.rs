@@ -1203,6 +1203,9 @@ impl std::error::Error for ResetError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MakeDataError {
+    /// An address or id out of bounds, or a count with no address
+    /// ([`Model::check_references`](crate::Model::check_references)).
+    References(ReferenceError),
     /// The model's joints break a layout rule
     /// ([`Model::check_joint_layout`](crate::Model::check_joint_layout)).
     JointLayout(JointLayoutError),
@@ -1242,7 +1245,7 @@ pub enum MakeDataError {
     /// The forward pass before the `Init` trees sleep failed; see
     /// [`ResetError::InitForward`].
     InitForward(StepError),
-    /// An actuator's plugin, activation count or activation addresses
+    /// An actuator's plugin or activation count
     /// ([`Model::check_actuators`](crate::Model::check_actuators)).
     Actuator(ActuatorError),
     /// A tendon ([`Model::check_tendons`](crate::Model::check_tendons)).
@@ -1259,6 +1262,7 @@ pub enum MakeDataError {
 impl std::fmt::Display for MakeDataError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::References(e) => write!(f, "{e}"),
             Self::JointLayout(e) => write!(f, "{e}"),
             Self::Range(e) => write!(f, "{e}"),
             Self::PluginInit { instance, message } => {
@@ -1284,6 +1288,7 @@ impl std::fmt::Display for MakeDataError {
 impl std::error::Error for MakeDataError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::References(e) => Some(e),
             Self::JointLayout(e) => Some(e),
             Self::Range(e) => Some(e),
             Self::InitForward(e) => Some(e),
@@ -1296,6 +1301,12 @@ impl std::error::Error for MakeDataError {
             | Self::InitSleep { .. }
             | Self::Unsupported { .. } => None,
         }
+    }
+}
+
+impl From<ReferenceError> for MakeDataError {
+    fn from(e: ReferenceError) -> Self {
+        Self::References(e)
     }
 }
 
@@ -1425,13 +1436,16 @@ pub const MAX_HISTORY: i64 = 2_147_483_647;
 
 /// Why [`Model::recompute_derived`](crate::Model::recompute_derived) refuses a model.
 ///
-/// Its joint layout, one of its limited ranges, an actuator's plugin,
-/// activation count or activation addresses, or a tendon, which
+/// An address or id out of bounds or a count with no address, its
+/// joint layout, one of its limited ranges, an actuator's plugin or
+/// activation count, or a tendon, which
 /// [`Model::try_make_data`](crate::Model::try_make_data) refuses too; or
 /// its history buffers' size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ModelError {
+    /// [`Model::check_references`](crate::Model::check_references)'s error.
+    References(ReferenceError),
     /// [`Model::check_joint_layout`](crate::Model::check_joint_layout)'s error.
     JointLayout(JointLayoutError),
     /// [`Model::check_ranges`](crate::Model::check_ranges)'s error.
@@ -1451,6 +1465,7 @@ pub enum ModelError {
 impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::References(e) => write!(f, "{e}"),
             Self::JointLayout(e) => write!(f, "{e}"),
             Self::Range(e) => write!(f, "{e}"),
             Self::Actuator(e) => write!(f, "{e}"),
@@ -1467,12 +1482,19 @@ impl std::fmt::Display for ModelError {
 impl std::error::Error for ModelError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::References(e) => Some(e),
             Self::JointLayout(e) => Some(e),
             Self::Range(e) => Some(e),
             Self::Actuator(e) => Some(e),
             Self::Tendon(e) => Some(e),
             Self::HistoryTooLarge { .. } => None,
         }
+    }
+}
+
+impl From<ReferenceError> for ModelError {
+    fn from(e: ReferenceError) -> Self {
+        Self::References(e)
     }
 }
 
@@ -1499,6 +1521,115 @@ impl From<TendonError> for ModelError {
         Self::Tendon(e)
     }
 }
+
+/// An address or id [`Model::check_references`](crate::Model::check_references)
+/// refuses.
+///
+/// Out of bounds, as MuJoCo 3.5.0's `mj_validateReferences` refuses one
+/// ("Invalid model: `field` out of bounds.", `engine_io.c:1843`,
+/// `:1982-2002`), or none where there is something to address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReferenceError {
+    /// Element `index` of `field` addresses `num` entries from `adr`, past
+    /// the `total` it indexes.
+    PastEnd {
+        /// MuJoCo's name for the field: `body_jntadr`, `body_dofadr`,
+        /// `body_geomadr` or `actuator_actadr`.
+        field: &'static str,
+        /// The body or actuator.
+        index: usize,
+        /// Its address.
+        adr: usize,
+        /// Its count.
+        num: usize,
+        /// The model's joints, dofs, geoms or activations.
+        total: usize,
+    },
+    /// Element `index` of `field` has `num` entries and no address. MuJoCo
+    /// 3.5.0 takes −1 with a count (measured; `engine_io.c:1843` checks only
+    /// `adr >= -1` and `adr + num <= total`); this crate refuses it, as its
+    /// ranges read no address as no entries
+    /// ([`Model::body_jnt_range`](crate::Model::body_jnt_range) and its
+    /// siblings), which would skip all `num`.
+    NoAddress {
+        /// MuJoCo's name for the field, as in [`Self::PastEnd`].
+        field: &'static str,
+        /// The body or actuator.
+        index: usize,
+        /// Its count.
+        num: usize,
+    },
+    /// Element `index` of `field` names object `id`, past the model's `total`
+    /// of them: an actuator's plugin past the model's plugins.
+    Object {
+        /// MuJoCo's name for the field, such as `actuator_plugin`.
+        field: &'static str,
+        /// The element: for `actuator_plugin`, the actuator.
+        index: usize,
+        /// The object it names.
+        id: usize,
+        /// The model's objects of that kind: for `actuator_plugin`, its
+        /// plugins.
+        total: usize,
+    },
+    /// Wrap `wrap` names object `objid` of its kind, not one of the model's
+    /// `total` of that kind (MuJoCo's `wrap_objid`; a pulley names none and
+    /// is not checked, as in MuJoCo).
+    WrapObject {
+        /// The wrap.
+        wrap: usize,
+        /// Its kind: a joint, a site or a geom.
+        kind: WrapType,
+        /// The object it names, `usize::MAX` for MuJoCo's −1.
+        objid: usize,
+        /// The model's joints, sites or geoms.
+        total: usize,
+    },
+}
+
+impl std::fmt::Display for ReferenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::PastEnd {
+                field,
+                index,
+                adr,
+                num,
+                total,
+            } => write!(
+                f,
+                "{field} {index}: address {adr} + count {num} is past the model's {total}"
+            ),
+            Self::NoAddress { field, index, num } => {
+                write!(f, "{field} {index}: {num} with no address")
+            }
+            Self::Object {
+                field,
+                index,
+                id,
+                total,
+            } => write!(f, "{field} {index}: {id}, past the model's {total}"),
+            Self::WrapObject {
+                wrap,
+                kind,
+                objid,
+                total,
+            } => {
+                write!(f, "wrap_objid {wrap}: {kind:?} ")?;
+                if objid == usize::MAX {
+                    // MuJoCo's −1, which the model holds as `usize::MAX`.
+                    f.write_str("-1")?;
+                } else {
+                    write!(f, "{objid}")?;
+                }
+                write!(f, ", not one of the model's {total}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReferenceError {}
 
 /// A joint layout [`Model::check_joint_layout`](crate::Model::check_joint_layout)
 /// refuses.
@@ -1585,18 +1716,6 @@ pub enum ActuatorError {
         /// Its activations.
         act_num: usize,
     },
-    /// Actuator `actuator`'s `act_num` activations from `act_adr` run past
-    /// the model's `na`.
-    ActivationAddress {
-        /// The actuator.
-        actuator: usize,
-        /// Its first activation's address.
-        act_adr: usize,
-        /// Its activations.
-        act_num: usize,
-        /// The model's activations.
-        na: usize,
-    },
 }
 
 impl std::fmt::Display for ActuatorError {
@@ -1615,16 +1734,6 @@ impl std::fmt::Display for ActuatorError {
                     "actuator {actuator} has {n} activations and dynamics other than a user's"
                 ),
             },
-            Self::ActivationAddress {
-                actuator,
-                act_adr,
-                act_num,
-                na,
-            } => write!(
-                f,
-                "actuator {actuator}'s activations ({act_num} from address {act_adr}) run past \
-                 the model's {na}"
-            ),
         }
     }
 }

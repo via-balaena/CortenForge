@@ -3,6 +3,8 @@
 //! Computes body velocities and tendon velocities from joint velocities.
 //! Corresponds to MuJoCo's velocity-stage of `engine_core_smooth.c`.
 
+use std::ops::Range;
+
 use crate::constraint::impedance::MJ_MINVAL;
 use crate::dynamics::spatial::spatial_cross_motion;
 use crate::dynamics::{SpatialVector, mju_mul_dof_vec, object_velocity};
@@ -45,9 +47,10 @@ pub fn mj_fwd_velocity(model: &Model, data: &mut Data) {
         };
 
         let mut cvel = data.cvel[model.body_parent[body_id]];
-        let bda = model.body_dof_adr[body_id];
-        let end = bda + model.body_dof_num[body_id];
-        let mut dof = bda;
+        let Range {
+            start: mut dof,
+            end,
+        } = model.body_dof_range(body_id);
         while dof < end {
             // A ball's three axes share the velocity before the ball; a free
             // joint's rotation, the velocity after its translation.

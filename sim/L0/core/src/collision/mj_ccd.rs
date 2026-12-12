@@ -449,9 +449,15 @@ impl<'a> CcdObj<'a> {
     /// weighing that vertex first, else every vertex in turn. Either is pushed
     /// out by half the margin along the direction. Where the graph's search
     /// ends is `meshindex`: a hull vertex, or without a graph a mesh vertex.
+    /// An ellipsoid fitted to a mesh holds the mesh and takes the ellipsoid's
+    /// support: `mjccd_support` reads the mesh for a mesh or SDF geom only
+    /// (`:597-600`).
     fn ccd_support(&mut self, dir: &[f64; 3]) -> [f64; 3] {
         let local_dir = mat_t_vec(&self.mat, dir);
-        let mut res = if let Some(mesh) = self.mesh {
+        let mesh = self
+            .mesh
+            .filter(|_| matches!(self.geom_type, Some(GeomType::Mesh | GeomType::Sdf)));
+        let mut res = if let Some(mesh) = mesh {
             self.ccd_mesh_vertex(&mesh, &local_dir)
         } else {
             let mut res: [f64; 3] = std::array::from_fn(|i| local_dir[i] * self.size[i]);
@@ -2314,9 +2320,10 @@ fn multicontact(pt: &Polytope, f: usize, status: &mut CcdStatus, o1: &CcdObj<'_>
 impl<'a> CcdObj<'a> {
     /// `mjc_initCCDObj` for geom `g` of `model` at `pos`, turned by `mat`:
     /// a mesh, or a signed distance field loaded over one, with its vertices,
-    /// its hull's graph where it has a hull, and its polygons. `None` for a
-    /// signed distance field with a shape of its own (`geom_shape`), which
-    /// has no mesh support.
+    /// its hull's graph where it has a hull, and its polygons. A primitive
+    /// fitted to a mesh holds the mesh too, which only `mjc_plane_convex`
+    /// walks. `None` for a signed distance field with a shape of its own
+    /// (`geom_shape`), which has no mesh support.
     pub(super) fn of_geom(
         model: &'a Model,
         g: usize,
@@ -2388,15 +2395,19 @@ fn ccd_iteration(
 
 /// `maxContacts`: the contacts one pass of `mjc_ccd` recovers: 1 with a
 /// margin; 8 for two boxes; 4 for two boxes or meshes under MULTICCD; else 1.
-/// A mesh without polygons gives the multi-contact no faces to clip, so its
-/// pair takes 1 (MuJoCo's compiler merges polygons for every mesh; here a
-/// `TriangleMeshData` given neither `compute_hull` nor `make_polygons` has
-/// none).
+/// A mesh geom whose mesh has no polygons gives the multi-contact no faces to
+/// clip, so its pair takes 1 (MuJoCo's compiler merges polygons for every
+/// mesh; here a `TriangleMeshData` given neither `compute_hull` nor
+/// `make_polygons` has none). A box fitted to such a mesh is a box: the
+/// multi-contact reads a mesh's faces for a mesh geom only
+/// (`engine_collision_gjk.c:2092-2100`).
 fn max_contacts(model: &Model, o1: &CcdObj<'_>, o2: &CcdObj<'_>) -> usize {
     if o1.margin > 0.0 || o2.margin > 0.0 {
         return 1;
     }
-    let unmerged = |o: &CcdObj<'_>| o.mesh.is_some_and(|m| m.polygons.paths.is_empty());
+    let unmerged = |o: &CcdObj<'_>| {
+        o.geom_type == Some(GeomType::Mesh) && o.mesh.is_some_and(|m| m.polygons.paths.is_empty())
+    };
     match (o1.geom_type, o2.geom_type) {
         (Some(GeomType::Box), Some(GeomType::Box)) => 8,
         (Some(GeomType::Box | GeomType::Mesh), Some(GeomType::Box | GeomType::Mesh))

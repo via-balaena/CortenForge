@@ -313,8 +313,7 @@ impl ModelBuilder {
 /// resolved.
 pub fn check_ball_then_slide(model: &Model) -> Result<()> {
     for body in 1..model.nbody {
-        let start = model.body_jnt_adr[body];
-        let joints = &model.jnt_type[start..start + model.body_jnt_num[body]];
+        let joints = &model.jnt_type[model.body_jnt_range(body)];
         if after_ball(joints, &[MjJointType::Slide]) {
             return Err(
                 MjcfError::unsupported("a slide joint after a ball joint on one body").at(

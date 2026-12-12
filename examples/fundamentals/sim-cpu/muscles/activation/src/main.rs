@@ -175,17 +175,17 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let a0 = if m.na > 0 {
-                        d.act[m.actuator_act_adr[0]]
+                        d.act[m.actuator_act_adr[0].expect("the actuator has an activation")]
                     } else {
                         0.0
                     };
                     let a1 = if m.na > 1 {
-                        d.act[m.actuator_act_adr[1]]
+                        d.act[m.actuator_act_adr[1].expect("the actuator has an activation")]
                     } else {
                         0.0
                     };
                     let a2 = if m.na > 2 {
-                        d.act[m.actuator_act_adr[2]]
+                        d.act[m.actuator_act_adr[2].expect("the actuator has an activation")]
                     } else {
                         0.0
                     };
@@ -301,7 +301,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
     let labels = ["fast", "medium", "slow"];
     for (i, label) in labels.iter().enumerate().take(model.nu.min(NUM_MUSCLES)) {
-        let act = data.act[model.actuator_act_adr[i]];
+        let act = data.act[model.actuator_act_adr[i].expect("the actuator has an activation")];
         let force = data.actuator_force[i];
         let angle = data
             .sensor_scalar(&model, &format!("jpos_{label}"))
@@ -333,7 +333,7 @@ fn activation_diagnostics(
 
     // Track time to reach 90% activation
     for i in 0..model.nu.min(NUM_MUSCLES) {
-        let act = data.act[model.actuator_act_adr[i]];
+        let act = data.act[model.actuator_act_adr[i].expect("the actuator has an activation")];
         if act > 0.9 && !val.rise_found[i] {
             val.rise_time[i] = time - CTRL_ONSET;
             val.rise_found[i] = true;

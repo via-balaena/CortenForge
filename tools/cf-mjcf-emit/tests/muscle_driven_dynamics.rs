@@ -90,7 +90,7 @@ fn muscle_driven_twin_force_and_torque_vs_opensim() {
             .iter()
             .position(|nm| nm.as_deref() == Some(m))
             .expect("muscle actuator must be emitted");
-        let act_adr = model.actuator_act_adr[aid];
+        let act_adr = model.actuator_act_adr[aid].expect("a muscle has an activation");
         // The Millard params the emit wired into this actuator's gainprm.
         let gp = &model.actuator_gainprm[aid];
         let params = MillardMuscleParams {

@@ -68,11 +68,11 @@ pub fn add_body(
         model.body_rootid[parent_id]
     };
     model.body_rootid.push(rootid);
-    model.body_jnt_adr.push(model.njnt);
+    model.body_jnt_adr.push(None);
     model.body_jnt_num.push(0);
-    model.body_dof_adr.push(model.nv);
+    model.body_dof_adr.push(None);
     model.body_dof_num.push(0);
-    model.body_geom_adr.push(model.ngeom);
+    model.body_geom_adr.push(None);
     model.body_geom_num.push(0);
 
     model.body_pos.push(pos);
@@ -100,11 +100,11 @@ pub(super) fn add_mocap_body(model: &mut Model, name: &str, pos: Vector3<f64>) -
 
     model.body_parent.push(0);
     model.body_rootid.push(body_id);
-    model.body_jnt_adr.push(model.njnt);
+    model.body_jnt_adr.push(None);
     model.body_jnt_num.push(0);
-    model.body_dof_adr.push(model.nv);
+    model.body_dof_adr.push(None);
     model.body_dof_num.push(0);
-    model.body_geom_adr.push(model.ngeom);
+    model.body_geom_adr.push(None);
     model.body_geom_num.push(0);
 
     model.body_pos.push(pos);
@@ -186,7 +186,7 @@ fn add_scalar_joint(
     let dof_parent = {
         let n_existing = model.body_dof_num[body_id];
         if n_existing > 0 {
-            Some(model.body_dof_adr[body_id] + n_existing - 1)
+            model.body_dof_range(body_id).last()
         } else {
             let mut ancestor = model.body_parent[body_id];
             loop {
@@ -195,7 +195,7 @@ fn add_scalar_joint(
                 }
                 let n = model.body_dof_num[ancestor];
                 if n > 0 {
-                    break Some(model.body_dof_adr[ancestor] + n - 1);
+                    break model.body_dof_range(ancestor).last();
                 }
                 ancestor = model.body_parent[ancestor];
             }
@@ -209,6 +209,9 @@ fn add_scalar_joint(
     model.dof_solimp.push(DEFAULT_SOLIMP);
     model.dof_invweight0.push(0.0);
 
+    // A body's first joint and dof give its addresses, None until then.
+    model.body_jnt_adr[body_id].get_or_insert(jnt_id);
+    model.body_dof_adr[body_id].get_or_insert(dof_id);
     model.body_jnt_num[body_id] += 1;
     model.body_dof_num[body_id] += 1;
 
@@ -310,7 +313,7 @@ pub fn add_ball_joint(model: &mut Model, body_id: usize, name: &str) -> usize {
     let first_dof_parent = {
         let n_existing = model.body_dof_num[body_id];
         if n_existing > 0 {
-            Some(model.body_dof_adr[body_id] + n_existing - 1)
+            model.body_dof_range(body_id).last()
         } else {
             let mut ancestor = model.body_parent[body_id];
             loop {
@@ -319,7 +322,7 @@ pub fn add_ball_joint(model: &mut Model, body_id: usize, name: &str) -> usize {
                 }
                 let n = model.body_dof_num[ancestor];
                 if n > 0 {
-                    break Some(model.body_dof_adr[ancestor] + n - 1);
+                    break model.body_dof_range(ancestor).last();
                 }
                 ancestor = model.body_parent[ancestor];
             }
@@ -341,6 +344,8 @@ pub fn add_ball_joint(model: &mut Model, body_id: usize, name: &str) -> usize {
         model.dof_invweight0.push(0.0);
     }
 
+    model.body_jnt_adr[body_id].get_or_insert(jnt_id);
+    model.body_dof_adr[body_id].get_or_insert(dof_adr);
     model.body_jnt_num[body_id] += 1;
     model.body_dof_num[body_id] += 3;
 
@@ -386,7 +391,7 @@ pub fn add_freejoint(model: &mut Model, body_id: usize, name: &str) -> usize {
     let first_dof_parent = {
         let n_existing = model.body_dof_num[body_id];
         if n_existing > 0 {
-            Some(model.body_dof_adr[body_id] + n_existing - 1)
+            model.body_dof_range(body_id).last()
         } else {
             let mut ancestor = model.body_parent[body_id];
             loop {
@@ -395,7 +400,7 @@ pub fn add_freejoint(model: &mut Model, body_id: usize, name: &str) -> usize {
                 }
                 let n = model.body_dof_num[ancestor];
                 if n > 0 {
-                    break Some(model.body_dof_adr[ancestor] + n - 1);
+                    break model.body_dof_range(ancestor).last();
                 }
                 ancestor = model.body_parent[ancestor];
             }
@@ -417,6 +422,8 @@ pub fn add_freejoint(model: &mut Model, body_id: usize, name: &str) -> usize {
         model.dof_invweight0.push(0.0);
     }
 
+    model.body_jnt_adr[body_id].get_or_insert(jnt_id);
+    model.body_dof_adr[body_id].get_or_insert(dof_adr);
     model.body_jnt_num[body_id] += 1;
     model.body_dof_num[body_id] += 6;
 
@@ -470,6 +477,8 @@ fn push_geom(
     model.geom_user.push(vec![]);
     model.geom_plugin.push(None);
 
+    // A body's first geom gives its address, None until then.
+    model.body_geom_adr[body_id].get_or_insert(geom_id);
     model.body_geom_num[body_id] += 1;
     geom_id
 }
@@ -642,7 +651,7 @@ fn push_actuator(
     model.actuator_forcelimited.push(false);
     model.actuator_forcerange.push((0.0, 0.0));
     model.actuator_name.push(name.map(str::to_string));
-    model.actuator_act_adr.push(model.na);
+    model.actuator_act_adr.push(None);
     model.actuator_act_num.push(0);
     model.actuator_gaintype.push(gaintype);
     model.actuator_biastype.push(biastype);

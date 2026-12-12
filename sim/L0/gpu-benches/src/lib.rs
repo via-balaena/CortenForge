@@ -92,9 +92,7 @@ pub fn add_sdf_sphere_geom(model: &mut Model, body_id: usize, radius: f64, grid_
     model.geom_user.push(vec![]);
     model.geom_plugin.push(None);
 
-    if model.body_geom_num[body_id] == 0 {
-        model.body_geom_adr[body_id] = geom_id;
-    }
+    model.body_geom_adr[body_id].get_or_insert(geom_id);
     model.body_geom_num[body_id] += 1;
 }
 

@@ -14,10 +14,7 @@ use crate::types::{Data, Model};
 /// lists each dof twice and stops at the sparse size, where this lists each
 /// once (ledger L222).
 pub fn body_pair_chain(model: &Model, b1: usize, b2: usize) -> Vec<usize> {
-    let last = |body: usize| {
-        let weld = model.body_weldid[body];
-        (weld != 0).then(|| model.body_dof_adr[weld] + model.body_dof_num[weld] - 1)
-    };
+    let last = |body: usize| model.body_dof_range(model.body_weldid[body]).last();
     // Each body's chain from its last dof down to the root, the higher dof
     // first; a dof both share is listed once.
     let (mut d1, mut d2) = (last(b1), last(b2));

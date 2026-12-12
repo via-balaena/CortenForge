@@ -614,7 +614,7 @@ pub fn mj_body_accumulators(model: &Model, data: &mut Data) {
     // Accelerations and internal forces, root to leaf (`:2653-2674`).
     data.cfrc_int[0] = SpatialVector::zeros();
     for b in 1..model.nbody {
-        let dofs = model.body_dof_adr[b]..model.body_dof_adr[b] + model.body_dof_num[b];
+        let dofs = model.body_dof_range(b);
         let qvel = &data.qvel.as_slice()[dofs.clone()];
         let qacc = &data.qacc.as_slice()[dofs.clone()];
         data.cacc[b] =

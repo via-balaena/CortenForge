@@ -22,11 +22,11 @@ fn make_sensor_test_model() -> Model {
     model.nbody = 2; // world + pendulum
     model.body_parent.push(0); // parent = world
     model.body_rootid.push(1);
-    model.body_jnt_adr.push(0); // first joint at index 0
+    model.body_jnt_adr.push(Some(0)); // first joint at index 0
     model.body_jnt_num.push(1); // 1 joint
-    model.body_dof_adr.push(0);
+    model.body_dof_adr.push(Some(0));
     model.body_dof_num.push(1);
-    model.body_geom_adr.push(0);
+    model.body_geom_adr.push(Some(0));
     model.body_geom_num.push(1);
     model.body_pos.push(Vector3::zeros());
     model.body_quat.push(UnitQuaternion::identity());
@@ -272,7 +272,7 @@ fn test_actuator_pos_sensor() {
     model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
-    model.actuator_act_adr.push(0);
+    model.actuator_act_adr.push(None);
     model.actuator_act_num.push(0);
     model.actuator_gaintype.push(GainType::Fixed);
     model.actuator_biastype.push(BiasType::None);
@@ -321,7 +321,7 @@ fn test_actuator_vel_sensor() {
     model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
-    model.actuator_act_adr.push(0);
+    model.actuator_act_adr.push(None);
     model.actuator_act_num.push(0);
     model.actuator_gaintype.push(GainType::Fixed);
     model.actuator_biastype.push(BiasType::None);
@@ -477,11 +477,11 @@ fn rangefinder_on_a_sphere() -> Model {
     model.nbody += 1;
     model.body_parent.push(0); // parent = world
     model.body_rootid.push(2);
-    model.body_jnt_adr.push(model.njnt);
+    model.body_jnt_adr.push(None);
     model.body_jnt_num.push(0); // no joints
-    model.body_dof_adr.push(model.nv);
+    model.body_dof_adr.push(None);
     model.body_dof_num.push(0);
-    model.body_geom_adr.push(model.ngeom);
+    model.body_geom_adr.push(Some(model.ngeom));
     model.body_geom_num.push(1);
     model.body_pos.push(Vector3::new(0.0, 0.0, 1.0)); // Above (along +Z)
     model.body_quat.push(UnitQuaternion::identity());
@@ -580,11 +580,11 @@ fn test_rangefinder_ignores_objects_behind_sensor() {
     model.nbody += 1;
     model.body_parent.push(0);
     model.body_rootid.push(2);
-    model.body_jnt_adr.push(model.njnt);
+    model.body_jnt_adr.push(None);
     model.body_jnt_num.push(0);
-    model.body_dof_adr.push(model.nv);
+    model.body_dof_adr.push(None);
     model.body_dof_num.push(0);
-    model.body_geom_adr.push(model.ngeom);
+    model.body_geom_adr.push(Some(model.ngeom));
     model.body_geom_num.push(1);
     model.body_pos.push(Vector3::new(0.0, 0.0, -3.0)); // Behind (along -Z)
     model.body_quat.push(UnitQuaternion::identity());
@@ -878,7 +878,7 @@ fn test_multiple_sensors_coexist() {
     model.actuator_forcelimited.push(true);
     model.actuator_forcerange.push((-100.0, 100.0));
     model.actuator_name.push(None);
-    model.actuator_act_adr.push(0);
+    model.actuator_act_adr.push(None);
     model.actuator_act_num.push(0);
     model.actuator_gaintype.push(GainType::Fixed);
     model.actuator_biastype.push(BiasType::None);
@@ -1061,11 +1061,11 @@ fn test_accelerometer_in_free_fall_reads_zero() {
     model.nbody = 2;
     model.body_parent.push(0);
     model.body_rootid.push(1);
-    model.body_jnt_adr.push(0);
+    model.body_jnt_adr.push(Some(0));
     model.body_jnt_num.push(1);
-    model.body_dof_adr.push(0);
+    model.body_dof_adr.push(Some(0));
     model.body_dof_num.push(6);
-    model.body_geom_adr.push(0);
+    model.body_geom_adr.push(None);
     model.body_geom_num.push(0); // no geoms → no contacts
     model.body_pos.push(Vector3::zeros());
     model.body_quat.push(UnitQuaternion::identity());
@@ -1181,11 +1181,11 @@ fn make_ball_joint_model() -> Model {
     model.nbody = 2; // world + body
     model.body_parent.push(0);
     model.body_rootid.push(1);
-    model.body_jnt_adr.push(0);
+    model.body_jnt_adr.push(Some(0));
     model.body_jnt_num.push(1);
-    model.body_dof_adr.push(0);
+    model.body_dof_adr.push(Some(0));
     model.body_dof_num.push(3); // Ball has 3 DOFs
-    model.body_geom_adr.push(0);
+    model.body_geom_adr.push(Some(0));
     model.body_geom_num.push(1);
     model.body_pos.push(Vector3::zeros());
     model.body_quat.push(UnitQuaternion::identity());

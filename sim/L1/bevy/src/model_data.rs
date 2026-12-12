@@ -842,12 +842,10 @@ impl MuscleAttachment {
     }
 
     fn first_geom_radius(model: &Model, body: usize) -> f64 {
-        let geom_start = model.body_geom_adr[body];
-        if geom_start < model.ngeom {
-            model.geom_size[geom_start][0]
-        } else {
-            0.02
-        }
+        model
+            .body_geom_range(body)
+            .next()
+            .map_or(0.02, |geom| model.geom_size[geom][0])
     }
 }
 
@@ -978,6 +976,26 @@ mod tests {
         // Should be able to mutate Data through deref
         physics_data.time = 1.0;
         assert!((physics_data.time - 1.0).abs() < f64::EPSILON);
+    }
+
+    /// A muscle's attachment sits off a body by its first geom's radius, and
+    /// off one with no geom by 0.02: the world here, with no geom, does not
+    /// take the 0.3 of the geom that follows it, the next body's; nor does a
+    /// third body with no geom whose address is the model's geom count, which
+    /// MuJoCo 3.5.0 admits with a count of 0.
+    #[test]
+    fn a_body_with_no_geom_takes_the_default_radius() {
+        let mut model = Model::empty();
+        model.nbody = 3;
+        model.body_geom_adr.extend([Some(0), Some(1)]);
+        model.body_geom_num.extend([1, 0]);
+        model.ngeom = 1;
+        model.geom_size = vec![nalgebra::Vector3::new(0.3, 0.0, 0.0)];
+        assert_eq!(model.body_geom_adr[0], None);
+        let radius = |body| MuscleAttachment::first_geom_radius(&model, body);
+        assert_eq!(radius(0).to_bits(), 0.02_f64.to_bits());
+        assert_eq!(radius(1).to_bits(), 0.3_f64.to_bits());
+        assert_eq!(radius(2).to_bits(), 0.02_f64.to_bits());
     }
 
     #[test]

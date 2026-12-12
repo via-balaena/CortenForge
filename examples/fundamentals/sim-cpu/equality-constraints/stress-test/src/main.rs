@@ -281,9 +281,8 @@ fn test_diagnostics() {
     println!("    eq_obj2id: {:?}", model.eq_obj2id);
     // Print which DOFs each body owns
     for b in 0..model.nbody {
-        let jnt_start = model.body_jnt_adr.get(b).copied().unwrap_or(0);
         let jnt_count = model.body_jnt_num.get(b).copied().unwrap_or(0);
-        if jnt_count > 0 {
+        if let Some(Some(jnt_start)) = model.body_jnt_adr.get(b).copied() {
             let dof_start = model.jnt_dof_adr[jnt_start];
             println!(
                 "    body {b}: jnt_start={jnt_start}, jnt_count={jnt_count}, dof_start={dof_start}"

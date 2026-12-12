@@ -159,7 +159,7 @@ fn forward_dynamics_matches_opensim() {
             .iter()
             .position(|n| n.as_deref() == Some(m))
             .unwrap();
-        model.actuator_act_adr[aid]
+        model.actuator_act_adr[aid].expect("a muscle has an activation")
     };
     let muscles: Vec<String> = d["muscles"]
         .as_array()

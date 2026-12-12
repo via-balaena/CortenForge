@@ -741,6 +741,7 @@ mod tests {
         model.site_rgba = vec![[1.0, 1.0, 1.0, 1.0]];
 
         model.ngeom = 1;
+        model.body_geom_adr = vec![Some(0)];
         model.body_geom_num = vec![1];
         model.geom_body = vec![0];
         model.geom_pos = vec![Vector3::zeros()];

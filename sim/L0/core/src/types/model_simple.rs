@@ -99,7 +99,7 @@ impl Model {
             if parent > 0 {
                 self.body_simple[parent] = 0;
             }
-            let joints = self.body_jnt_adr[b]..self.body_jnt_adr[b] + self.body_jnt_num[b];
+            let joints = self.body_jnt_range(b);
             let mut turned = false;
             for j in joints.clone() {
                 let kind = self.jnt_type[j];

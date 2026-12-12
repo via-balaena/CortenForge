@@ -187,7 +187,7 @@ pub(crate) fn joint_motion_subspace(
             // its body. Every real/tested model satisfies this; a ball followed
             // by another same-body joint would need a stored partial frame.
             debug_assert!(
-                jnt_id + 1 == model.body_jnt_adr[body_id] + model.body_jnt_num[body_id],
+                jnt_id + 1 == model.body_jnt_range(body_id).end,
                 "ball joint {jnt_id} is not the last joint on its body — angular \
                  subspace would over-rotate (see joint_motion_subspace)"
             );
@@ -209,8 +209,7 @@ pub(crate) fn joint_motion_subspace(
             // A free joint is always the only joint on its body (MuJoCo
             // invariant), so `xquat[body]` is the correct angular frame.
             debug_assert!(
-                jnt_id + 1 == model.body_jnt_adr[body_id] + model.body_jnt_num[body_id]
-                    && model.body_jnt_num[body_id] == 1,
+                jnt_id + 1 == model.body_jnt_range(body_id).end && model.body_jnt_num[body_id] == 1,
                 "free joint {jnt_id} must be the sole joint on its body"
             );
             // Linear DOFs (0-2): world-frame velocity → world-frame spatial linear

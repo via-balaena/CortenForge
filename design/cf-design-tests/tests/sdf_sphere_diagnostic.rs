@@ -494,7 +494,10 @@ fn diagnose_sdf_sphere_gap() {
         let a2 = cfd_full.body_geom_adr[b];
         let n2 = cfd_full.body_geom_num[b];
         if a1 != a2 || n1 != n2 {
-            eprintln!("  body[{}] geom_adr/num: {}/{} vs {}/{}", b, a1, n1, a2, n2);
+            eprintln!(
+                "  body[{}] geom_adr/num: {:?}/{} vs {:?}/{}",
+                b, a1, n1, a2, n2
+            );
         }
     }
 
@@ -581,9 +584,9 @@ fn diagnose_sdf_sphere_gap() {
     swap_geom_fields(&mut mjcf_reordered, 0, 1);
     // Now: [Sdf(body1), Sdf(body2), Plane(body0)]
     // Update body_geom_adr/num
-    mjcf_reordered.body_geom_adr[0] = 2; // world body has plane at g2
-    mjcf_reordered.body_geom_adr[1] = 0; // lower body has sdf at g0
-    mjcf_reordered.body_geom_adr[2] = 1; // upper body has sdf at g1
+    mjcf_reordered.body_geom_adr[0] = Some(2); // world body has plane at g2
+    mjcf_reordered.body_geom_adr[1] = Some(0); // lower body has sdf at g0
+    mjcf_reordered.body_geom_adr[2] = Some(1); // upper body has sdf at g1
 
     eprintln!("\n  === MJCF reordered geom layout ===");
     for g in 0..mjcf_reordered.ngeom {
@@ -1011,8 +1014,8 @@ fn diagnose_sdf_sphere_gap() {
             );
             ins!(
                 format!("{p}.jnt_adr"),
-                vec![pa.body_jnt_adr[b] as f64],
-                vec![pb.body_jnt_adr[b] as f64]
+                vec![pa.body_jnt_adr[b].map_or(-1.0, |a| a as f64)],
+                vec![pb.body_jnt_adr[b].map_or(-1.0, |a| a as f64)]
             );
             ins!(
                 format!("{p}.jnt_num"),
@@ -1021,8 +1024,8 @@ fn diagnose_sdf_sphere_gap() {
             );
             ins!(
                 format!("{p}.dof_adr"),
-                vec![pa.body_dof_adr[b] as f64],
-                vec![pb.body_dof_adr[b] as f64]
+                vec![pa.body_dof_adr[b].map_or(-1.0, |a| a as f64)],
+                vec![pb.body_dof_adr[b].map_or(-1.0, |a| a as f64)]
             );
             ins!(
                 format!("{p}.dof_num"),
@@ -1031,8 +1034,8 @@ fn diagnose_sdf_sphere_gap() {
             );
             ins!(
                 format!("{p}.geom_adr"),
-                vec![pa.body_geom_adr[b] as f64],
-                vec![pb.body_geom_adr[b] as f64]
+                vec![pa.body_geom_adr[b].map_or(-1.0, |a| a as f64)],
+                vec![pb.body_geom_adr[b].map_or(-1.0, |a| a as f64)]
             );
             ins!(
                 format!("{p}.geom_num"),

@@ -45,7 +45,7 @@ pub fn mj_rne(model: &Model, data: &mut Data) {
         } else {
             b
         };
-        let dofs = model.body_dof_adr[i]..model.body_dof_adr[i] + model.body_dof_num[i];
+        let dofs = model.body_dof_range(i);
         let tmp = mju_mul_dof_vec(&data.cdof_dot[dofs.clone()], &data.qvel.as_slice()[dofs]);
         data.cacc_bias[i] = data.cacc_bias[model.body_parent[i]] + tmp;
 

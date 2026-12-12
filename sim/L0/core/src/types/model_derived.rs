@@ -13,9 +13,9 @@ use super::validation::MAX_VAL;
 
 impl Model {
     /// Recompute every field derived from the model's primary fields, in the
-    /// order building a model computes them, after [`Self::check_joint_layout`],
-    /// [`Self::check_ranges`], [`Self::check_actuators`] and
-    /// [`Self::check_tendons`]: the
+    /// order building a model computes them, after [`Self::check_references`],
+    /// [`Self::check_joint_layout`], [`Self::check_ranges`],
+    /// [`Self::check_actuators`] and [`Self::check_tendons`]: the
     /// equivalent of MuJoCo's `mj_setConst` (3.5.0 `engine_setconst.c:1089-1101`).
     /// The factories and the test fixtures' `finalize` run it; call it after
     /// editing a primary field.
@@ -58,11 +58,12 @@ impl Model {
     /// above it.
     ///
     /// # Errors
-    /// The [`ModelError`] `check_joint_layout`, `check_ranges`,
-    /// `check_actuators`, `check_tendons` or
+    /// The [`ModelError`] `check_references`, `check_joint_layout`,
+    /// `check_ranges`, `check_actuators`, `check_tendons` or
     /// [`Self::compute_history_addresses`] finds; the model is then
     /// unchanged.
     pub fn recompute_derived(&mut self) -> Result<(), ModelError> {
+        self.check_references()?;
         self.check_joint_layout()?;
         self.check_ranges()?;
         self.check_actuators()?;
@@ -148,7 +149,10 @@ impl Model {
     /// Populates both `geom_rbound` (bounding sphere radius) and `geom_aabb`
     /// (local-frame AABB as `[cx, cy, cz, hx, hy, hz]` — center offset +
     /// half-extents). For meshes and SDFs, bounds come from their data; for
-    /// height fields and primitives, from their size.
+    /// height fields and primitives, from their size. A primitive fitted to a
+    /// mesh holds the mesh ([`Model::geom_mesh`]) and is bounded by its type,
+    /// as MuJoCo's two read the mesh only for a mesh or SDF geom
+    /// (`user_objects.cc:3443-3444`, `:3602-3603`).
     ///
     /// `geom_rbound` is the radius of a sphere about the geom's origin that
     /// holds the geom, as MuJoCo's `mjCGeom::GetRBound`
@@ -162,7 +166,9 @@ impl Model {
     /// tests.
     pub fn compute_geom_bounding_radii(&mut self) {
         for geom_id in 0..self.ngeom {
-            let (rbound, aabb) = if let Some(mesh_id) = self.geom_mesh[geom_id] {
+            let mesh = self.geom_mesh[geom_id]
+                .filter(|_| matches!(self.geom_type[geom_id], GeomType::Mesh | GeomType::Sdf));
+            let (rbound, aabb) = if let Some(mesh_id) = mesh {
                 // A mesh geom, or an SDF geom with a mesh: bounds from the
                 // mesh's box.
                 let (aabb_min, aabb_max) = self.mesh_data[mesh_id].aabb();

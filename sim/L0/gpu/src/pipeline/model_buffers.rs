@@ -16,7 +16,7 @@ use sim_core::types::{MjJointType, Model};
 use wgpu::util::DeviceExt;
 
 use super::types::{
-    BodyModelGpu, DOF_PARENT_NONE, DofModelGpu, GeomModelGpu, JointModelGpu, MOCAP_NONE,
+    ADR_NONE, BodyModelGpu, DOF_PARENT_NONE, DofModelGpu, GeomModelGpu, JointModelGpu, MOCAP_NONE,
     SDF_META_NONE, SdfMetaGpu, geom_type_to_gpu, jnt_type_to_gpu,
 };
 use crate::context::GpuContext;
@@ -116,9 +116,9 @@ impl GpuModelBuffers {
                 BodyModelGpu {
                     parent: model.body_parent[b] as u32,
                     depth: body_depth[b],
-                    jnt_adr: model.body_jnt_adr[b] as u32,
+                    jnt_adr: model.body_jnt_adr[b].map_or(ADR_NONE, |adr| adr as u32),
                     jnt_num: model.body_jnt_num[b] as u32,
-                    dof_adr: model.body_dof_adr[b] as u32,
+                    dof_adr: model.body_dof_adr[b].map_or(ADR_NONE, |adr| adr as u32),
                     dof_num: model.body_dof_num[b] as u32,
                     mocap_id,
                     rootid: model.body_rootid[b] as u32,

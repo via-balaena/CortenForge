@@ -170,7 +170,9 @@ fn main() {
             data.qpos[adr[&joint]] = val;
         }
         for &m in &MUSCLES {
-            data.act[model.actuator_act_adr[aid[m]]] = 1.0;
+            for act in model.actuator_act_range(aid[m]) {
+                data.act[act] = 1.0;
+            }
         }
         data.forward(&model).expect("forward failed");
         MUSCLES

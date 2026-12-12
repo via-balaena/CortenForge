@@ -186,10 +186,7 @@ pub(super) fn compute_integration_derivatives(
 
     // Activation dispatch
     for i in 0..model.nu {
-        let act_adr = model.actuator_act_adr[i];
-        let act_num = model.actuator_act_num[i];
-        for k in 0..act_num {
-            let j = act_adr + k;
+        for j in model.actuator_act_range(i) {
             match model.actuator_dyntype[i] {
                 ActuatorDynamics::Filter => {
                     let tau = model.actuator_dynprm[i][0].max(MJ_MINVAL);

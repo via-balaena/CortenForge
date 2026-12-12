@@ -261,6 +261,7 @@ pub use types::{
     // Warning system (§41 S8b)
     NUM_WARNINGS,
     RangeError,
+    ReferenceError,
     ResetError,
     SameFrame,
     // Model struct (extracted to types/model.rs)

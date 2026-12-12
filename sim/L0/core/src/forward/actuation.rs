@@ -180,9 +180,7 @@ pub fn mj_transmission_site(model: &Model, data: &mut Data) {
             {
                 let mut b = bca;
                 loop {
-                    let jnt_start = model.body_jnt_adr[b];
-                    let jnt_end = jnt_start + model.body_jnt_num[b];
-                    for jnt_id in jnt_start..jnt_end {
+                    for jnt_id in model.body_jnt_range(b) {
                         let dof_start = model.jnt_dof_adr[jnt_id];
                         let ndof = model.jnt_type[jnt_id].nv();
                         for d in dof_start..(dof_start + ndof) {
@@ -680,7 +678,7 @@ impl Iterator for MomentEntries<'_> {
 /// `:446-447`). An actuator with dynamics has at least one activation:
 /// [`Model::try_make_data`] refuses a model where one has none.
 pub fn last_activation(model: &Model, i: usize) -> usize {
-    model.actuator_act_adr[i] + model.actuator_act_num[i] - 1
+    model.actuator_act_range(i).end - 1
 }
 
 /// Compute next activation state: integrate act_dot and clamp to actrange.
@@ -819,17 +817,17 @@ pub fn mj_fwd_actuation(model: &Model, data: &mut Data) {
     // force of its own (pass 5 clamps its 0 into its range); the advance
     // leaves its activation.
     for (i, &ctrl) in controls.iter().enumerate() {
-        // An actuator with no activation has no act_dot (MuJoCo's address is
-        // −1; cf-design gives it `usize::MAX`).
+        // An actuator with no activation has no act_dot (its address is
+        // `None`, MuJoCo's −1).
         let act_num = model.actuator_act_num[i];
         if act_num == 0 || asleep(data, i) {
             continue;
         }
         // The actuator's activations' act_dot are zeroed before its dynamics
         // write the last of them (`engine_forward.c:332-335`).
-        let act_first = model.actuator_act_adr[i];
-        data.act_dot.as_mut_slice()[act_first..act_first + act_num].fill(0.0);
-        let act_last = act_first + act_num - 1;
+        let acts = model.actuator_act_range(i);
+        let act_last = acts.end - 1;
+        data.act_dot.as_mut_slice()[acts].fill(0.0);
         match model.actuator_dyntype[i] {
             ActuatorDynamics::Integrator => data.act_dot[act_last] = ctrl,
             ActuatorDynamics::Filter | ActuatorDynamics::FilterExact => {
@@ -1231,11 +1229,11 @@ mod millard_engine_tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 1];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), Vector3::zeros()];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -1286,7 +1284,7 @@ mod millard_engine_tests {
         model.actuator_forcelimited = vec![false];
         model.actuator_forcerange = vec![(0.0, 0.0)];
         model.actuator_name = vec![Some("millard".into())];
-        model.actuator_act_adr = vec![0];
+        model.actuator_act_adr = vec![Some(0)];
         model.actuator_act_num = vec![1];
         model.actuator_gaintype = vec![GainType::MillardMuscle];
         model.actuator_biastype = vec![BiasType::MillardMuscle];

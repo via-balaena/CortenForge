@@ -118,21 +118,24 @@ pub struct Model {
     pub body_parent: Vec<usize>,
     /// Root body of kinematic tree (for multi-tree systems).
     pub body_rootid: Vec<usize>,
-    /// First joint index for this body in jnt_* arrays.
-    pub body_jnt_adr: Vec<usize>,
+    /// First joint index for this body in jnt_* arrays; `None` for a body
+    /// with no joints, where MuJoCo 3.5.0 stores −1 (`user_model.cc:2684`).
+    pub body_jnt_adr: Vec<Option<usize>>,
     /// Number of joints attached to this body.
     pub body_jnt_num: Vec<usize>,
-    /// First DOF index for this body in dof_* and qvel arrays.
-    pub body_dof_adr: Vec<usize>,
+    /// First DOF index for this body in dof_* and qvel arrays; `None` for a
+    /// body with no DOFs, where MuJoCo 3.5.0 stores −1 (`user_model.cc:2686`).
+    pub body_dof_adr: Vec<Option<usize>>,
     /// Number of DOFs for this body.
     pub body_dof_num: Vec<usize>,
-    /// First geom index for this body: its geoms are `body_geom_adr` to
-    /// `body_geom_adr + body_geom_num` where they are numbered together (an
+    /// First geom index for this body: its geoms are
+    /// [`Self::body_geom_range`] where they are numbered together (an
     /// MJCF-loaded model's are). Collision and the geom-distance sensors take
     /// each body's geoms from `geom_body`, so a model built in code that
     /// numbers them otherwise (`add_ground_plane` on a world that holds geoms)
-    /// collides them all and its sensors read them.
-    pub body_geom_adr: Vec<usize>,
+    /// collides them all and its sensors read them. `None` for a body with no
+    /// geoms, where MuJoCo 3.5.0 stores −1 (`user_model.cc:2688`).
+    pub body_geom_adr: Vec<Option<usize>>,
     /// Number of geoms attached to this body.
     pub body_geom_num: Vec<usize>,
 
@@ -407,12 +410,14 @@ pub struct Model {
     pub nbvhstatic: usize,
     /// The flexes' nodes, which follow the meshes' (MuJoCo's `nbvhdynamic`).
     pub nbvhdynamic: usize,
-    /// Mesh index for each geom: a mesh geom's mesh, and an SDF geom's where
-    /// it names one (MuJoCo's `geom_dataid`), whose box bounds it
-    /// ([`Model::compute_geom_bounding_radii`]); `None` for any other geom,
-    /// a primitive fitted to the mesh it names too, where MuJoCo 3.5.0's
-    /// `geom_dataid` keeps the mesh's index (its plane–ellipsoid collision
-    /// reads it: registry `D-FIT-ELLIPSOID-PLANE`). Length: ngeom.
+    /// Mesh index for each geom (MuJoCo's `geom_dataid`): a mesh geom's
+    /// mesh, and an SDF geom's where it names one, whose box bounds it
+    /// ([`Model::compute_geom_bounding_radii`]); a primitive fitted to the
+    /// mesh it names, which is bounded and collides as its type, except
+    /// that an ellipsoid on a plane, fitted to a mesh with no hull, also
+    /// takes up to two of the mesh's vertices as contacts, as MuJoCo 3.5.0's
+    /// `mjc_PlaneConvex` takes them (`engine_collision_convex.c:1074-1104`);
+    /// `None` for any other geom. Length: ngeom.
     pub geom_mesh: Vec<Option<usize>>,
     /// Hfield index for each geom (`None` if not an hfield geom).
     /// Length: ngeom. Only geoms with `geom_type == GeomType::Hfield` have `Some(hfield_id)`.
@@ -797,8 +802,10 @@ pub struct Model {
     pub actuator_forcerange: Vec<(f64, f64)>,
     /// Optional actuator names.
     pub actuator_name: Vec<Option<String>>,
-    /// Start index in act array for each actuator's activation states.
-    pub actuator_act_adr: Vec<usize>,
+    /// Start index in act array for each actuator's activation states; `None`
+    /// for an actuator with none, where MuJoCo 3.5.0 stores −1
+    /// (`user_model.cc:3755`).
+    pub actuator_act_adr: Vec<Option<usize>>,
     /// Number of activation states per actuator (0 for None dynamics, 1 for Filter/Integrator/Muscle).
     pub actuator_act_num: Vec<usize>,
     /// Gain type per actuator — dispatches force gain computation.
@@ -1609,6 +1616,42 @@ impl Model {
         } else {
             false // Joint ID out of range
         }
+    }
+
+    // ==================== Address Ranges ====================
+
+    /// Body `body`'s joints: `body_jnt_adr[body]` up to that plus
+    /// `body_jnt_num[body]`, empty for a body with none, whose address is `None`.
+    #[inline]
+    #[must_use]
+    pub fn body_jnt_range(&self, body: usize) -> std::ops::Range<usize> {
+        self.body_jnt_adr[body].map_or(0..0, |adr| adr..adr + self.body_jnt_num[body])
+    }
+
+    /// Body `body`'s dofs: `body_dof_adr[body]` up to that plus
+    /// `body_dof_num[body]`, empty for a body with none, whose address is `None`.
+    #[inline]
+    #[must_use]
+    pub fn body_dof_range(&self, body: usize) -> std::ops::Range<usize> {
+        self.body_dof_adr[body].map_or(0..0, |adr| adr..adr + self.body_dof_num[body])
+    }
+
+    /// Body `body`'s geoms: `body_geom_adr[body]` up to that plus
+    /// `body_geom_num[body]`, empty for a body with none, whose address is `None`.
+    #[inline]
+    #[must_use]
+    pub fn body_geom_range(&self, body: usize) -> std::ops::Range<usize> {
+        self.body_geom_adr[body].map_or(0..0, |adr| adr..adr + self.body_geom_num[body])
+    }
+
+    /// Actuator `actuator`'s activations: `actuator_act_adr[actuator]` up to
+    /// that plus `actuator_act_num[actuator]`, empty for an actuator with
+    /// none, whose address is `None`.
+    #[inline]
+    #[must_use]
+    pub fn actuator_act_range(&self, actuator: usize) -> std::ops::Range<usize> {
+        self.actuator_act_adr[actuator]
+            .map_or(0..0, |adr| adr..adr + self.actuator_act_num[actuator])
     }
 
     // ==================== Convenience Name Lookups ====================

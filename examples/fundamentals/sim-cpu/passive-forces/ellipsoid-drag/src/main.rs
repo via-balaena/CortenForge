@@ -109,9 +109,12 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let t = d.time;
-                    let dof_c = m.body_dof_adr[m.body_id("capsule").unwrap()];
-                    let dof_s = m.body_dof_adr[m.body_id("sphere").unwrap()];
-                    let dof_y = m.body_dof_adr[m.body_id("cylinder").unwrap()];
+                    let dof_c =
+                        m.body_dof_adr[m.body_id("capsule").unwrap()].expect("the body has dofs");
+                    let dof_s =
+                        m.body_dof_adr[m.body_id("sphere").unwrap()].expect("the body has dofs");
+                    let dof_y =
+                        m.body_dof_adr[m.body_id("cylinder").unwrap()].expect("the body has dofs");
                     let vc = -d.qvel[dof_c + 2];
                     let vs = -d.qvel[dof_s + 2];
                     let vy = -d.qvel[dof_y + 2];
@@ -198,7 +201,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
     for (name, body_name) in &shapes {
         let bid = m.body_id(body_name).expect(body_name);
-        let dof = m.body_dof_adr[bid];
+        let dof = m.body_dof_adr[bid].expect("the body has dofs");
         let vz = -d.qvel[dof + 2];
         let fz = d.qfrc_fluid[dof + 2];
         let weight = m.body_mass[bid] * 9.81;
@@ -239,9 +242,9 @@ fn ellipsoid_diagnostics(
     let bid_sph = m.body_id("sphere").expect("sphere");
     let bid_cyl = m.body_id("cylinder").expect("cylinder");
 
-    let dof_cap = m.body_dof_adr[bid_cap];
-    let dof_sph = m.body_dof_adr[bid_sph];
-    let dof_cyl = m.body_dof_adr[bid_cyl];
+    let dof_cap = m.body_dof_adr[bid_cap].expect("the body has dofs");
+    let dof_sph = m.body_dof_adr[bid_sph].expect("the body has dofs");
+    let dof_cyl = m.body_dof_adr[bid_cyl].expect("the body has dofs");
 
     let v_cap = -d.qvel[dof_cap + 2];
     let v_sph = -d.qvel[dof_sph + 2];

@@ -140,11 +140,8 @@ impl Data {
         // (`mj_advance`, `engine_forward.c:886-895`).
         if !disabled(model, DISABLE_ACTUATION) {
             for i in 0..model.nu {
-                let act_adr = model.actuator_act_adr[i];
-                let act_num = model.actuator_act_num[i];
                 let is_disabled = actuator_disabled(model, i);
-                for k in 0..act_num {
-                    let j = act_adr + k;
+                for j in model.actuator_act_range(i) {
                     let act_dot_val = if is_disabled { 0.0 } else { self.act_dot[j] };
                     self.act[j] = mj_next_activation(model, i, self.act[j], act_dot_val);
                 }

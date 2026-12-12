@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2874
+# agree_floor 2882
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -58,6 +58,7 @@
 02417b001702f8a2	both-refuse
 024d94738d315696	both-refuse
 024fe54350b39cb2	agree
+0256e632102b5ece	agree
 0283333c63d83e03	both-refuse
 0289228fc53453cc	agree
 028a5aba35da44bb	both-refuse
@@ -214,6 +215,7 @@
 08d8952840bdfbbf	agree
 08e69b3c1ff737b0	both-refuse
 08e7ff35d486e765	both-refuse
+08e8891a971c217c	agree
 08efe56133152147	both-refuse
 08f235d9d9ea15b3	agree
 08fb0d047154f448	agree
@@ -711,6 +713,7 @@
 1e6d0a86185fbeca	both-refuse
 1e78b5bd98f89f81	agree
 1e7aa253ab67c7af	both-refuse
+1e9c4a0c897af309	agree
 1eabdd12a740509a	both-refuse
 1eb993f02da6c959	agree
 1ebbafb811117aff	both-refuse
@@ -3354,6 +3357,7 @@
 9390044fdc5c9373	both-refuse
 9390549ca8c533dd	both-refuse
 93917443cf80c652	both-refuse
+9393bc2bab5aa01e	agree
 9395e073e269d15c	agree
 93993331bfeeef71	both-refuse
 93a93b865f87aeb6	agree
@@ -3762,7 +3766,7 @@ a580d05fa8f53dd9	agree
 a590506500e14e9e	both-refuse
 a59f325870301db5	agree
 a5a750df283a035d	both-refuse
-a5ad3977670cfd06	e1:t0:ncon	divergence=D-FIT-ELLIPSOID-PLANE
+a5ad3977670cfd06	agree
 a5addcac3e6fcaa6	agree
 a5b83a0cb0d5a4da	agree
 a5c537655549ad9b	agree
@@ -4862,6 +4866,7 @@ d522f490e8154b72	agree
 d5508eb4b387b674	agree
 d55240eae7907408	agree
 d5586eea17d387e2	both-refuse
+d55b7e0dd3adacad	agree
 d578c479c4b7932a	agree
 d58bb68a2ae92f44	agree
 d5906176ec1f60b7	agree
@@ -5083,6 +5088,7 @@ de325b5763fcf0d2	agree
 de3accfe5a124db7	both-refuse
 de4398fa9c5a5553	both-refuse
 de5f67634ef470a6	both-refuse
+de621c1353b43915	agree
 de6ca1167044aa56	agree
 de8d740cd965df25	both-refuse
 deba3c3eea96d83d	agree
@@ -5681,6 +5687,7 @@ f8ce638fc99a7c66	agree
 f8d06ca0b27a6381	both-refuse
 f8d264db87f2e485	agree
 f8e019b5144ff49c	agree
+f8ef9a2e984bdb3a	agree
 f8f2d677755d30cd	agree
 f8f976349a07401c	both-refuse
 f908e2d97e5f48ee	agree

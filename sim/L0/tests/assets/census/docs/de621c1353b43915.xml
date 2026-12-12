@@ -1,0 +1,4 @@
+<mujoco><worldbody>
+  <body name="base"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
+  <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
+</worldbody></mujoco>

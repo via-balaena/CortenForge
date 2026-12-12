@@ -7,6 +7,8 @@
 //! - Fluid derivative functions
 //! - Muscle derivative helpers
 
+use std::ops::Range;
+
 use super::fd::{
     NextState, NominalFactor, clamped_state_diff, in_ctrl_range, mjd_transition_fd, perturb_ctrl,
     perturb_state, state_diff,
@@ -639,7 +641,7 @@ pub fn mjd_rne_vel(model: &Model, data: &mut Data) {
     // Each body's dofs: its ancestors' (`ancestors`), and with its subtree's
     // (`columns`, MuJoCo's sparse row `B`, `mj_makeBSparse`,
     // `engine_io.c:783-866`), ascending.
-    let own = |b: usize| model.body_dof_adr[b]..model.body_dof_adr[b] + model.body_dof_num[b];
+    let own = |b: usize| model.body_dof_range(b);
     let ancestors: Vec<Vec<usize>> = (0..model.nbody)
         .map(|b| {
             let mut dofs = Vec::new();
@@ -703,8 +705,10 @@ pub fn mjd_rne_vel(model: &Model, data: &mut Data) {
                 *v += a;
             }
         };
-        let dof_end = model.body_dof_adr[i] + model.body_dof_num[i];
-        let mut j = model.body_dof_adr[i];
+        let Range {
+            start: mut j,
+            end: dof_end,
+        } = model.body_dof_range(i);
         while j < dof_end {
             let joint = model.jnt_type[model.dof_jnt[j]];
             if joint == MjJointType::Free {
@@ -741,7 +745,7 @@ pub fn mjd_rne_vel(model: &Model, data: &mut Data) {
             column6_mut(to, c).copy_from_slice(&column6(from, c));
         }
         let dcacc = &mut data.deriv_Dcacc[i];
-        for j in model.body_dof_adr[i]..model.body_dof_adr[i] + model.body_dof_num[i] {
+        for j in model.body_dof_range(i) {
             for (v, a) in column6_mut(dcacc, j)
                 .iter_mut()
                 .zip(data.cdof_dot[j].iter())
@@ -1493,9 +1497,9 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
     // (vs `axis_k×r` for a relative child). Same-body (own free-DOF) terms are
     // untouched — they are already machine-exact.
     let is_free_body = |b: usize| -> bool {
-        let js = model.body_jnt_adr[b];
-        let je = js + model.body_jnt_num[b];
-        (js..je).any(|j| model.jnt_type[j] == MjJointType::Free)
+        model
+            .body_jnt_range(b)
+            .any(|j| model.jnt_type[j] == MjJointType::Free)
     };
 
     // ========== Split RNEA: two separate operating points ==========
@@ -1542,9 +1546,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         acc[4] += cross.y;
         acc[5] += cross.z;
         // Add S·qacc (no Coriolis — zero velocity)
-        let js = model.body_jnt_adr[b];
-        let je = js + model.body_jnt_num[b];
-        for jid in js..je {
+        for jid in model.body_jnt_range(b) {
             let da = model.jnt_dof_adr[jid];
             let s = &joint_subspaces[jid];
             let nd = model.jnt_type[jid].nv();
@@ -1602,10 +1604,8 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         acc[4] += cross.y;
         acc[5] += cross.z;
         cacc_b[b] = acc;
-        let js = model.body_jnt_adr[b];
-        let je = js + model.body_jnt_num[b];
         let mut v_partial = transport_motion_spatial(body_origin_velocity(model, data, pid), &r);
-        for jid in js..je {
+        for jid in model.body_jnt_range(b) {
             let da = model.jnt_dof_adr[jid];
             let s = &joint_subspaces[jid];
             let nd = model.jnt_type[jid].nv();
@@ -1700,9 +1700,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if omega_p.norm_squared() > 0.0 {
             let mut anc = parent_id;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -1722,8 +1720,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
                 }
                 anc = model.body_parent[anc];
             }
-            let bd0 = model.body_dof_adr[body_id];
-            for k in bd0..bd0 + model.body_dof_num[body_id] {
+            for k in model.body_dof_range(body_id) {
                 if moves_origin(k) {
                     let contrib = omega_p.cross(&dof_lin[k]);
                     data.deriv_Dcvel_pos[body_id][(3, k)] += contrib.x;
@@ -1748,8 +1745,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         // same body) and also single-joint cases correctly. All joint types have
         // orientation-dependent axes (a ball's and a free joint's angular
         // columns are the body frame's, `R`).
-        let js = model.body_jnt_adr[body_id];
-        let je = js + model.body_jnt_num[body_id];
+        let Range { start: js, end: je } = model.body_jnt_range(body_id);
 
         // Pre-compute per-joint velocity S·qvel from orientation-dependent DOFs
         // only. Free joint linear DOFs (0-2) have constant S = [0; I] in world
@@ -1814,9 +1810,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if vj_rotating.norm_squared() > 0.0 && !bfree {
             let mut anc = parent_id;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -1867,9 +1861,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if omega_acc_p.norm_squared() > 0.0 {
             let mut anc = pid;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -1888,8 +1880,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
                 }
                 anc = model.body_parent[anc];
             }
-            let bd0 = model.body_dof_adr[b];
-            for k in bd0..bd0 + model.body_dof_num[b] {
+            for k in model.body_dof_range(b) {
                 if moves_origin(k) {
                     let contrib = omega_acc_p.cross(&dof_lin[k]);
                     data.deriv_Dcacc_pos[b][(3, k)] += contrib.x;
@@ -1903,8 +1894,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         // When an angular DOF on this body is perturbed, it rotates all joint axes,
         // changing the total S·qacc contribution. Uses angular-only perturbing axis
         // with total joint acceleration (handles multi-joint bodies correctly).
-        let js = model.body_jnt_adr[b];
-        let je = js + model.body_jnt_num[b];
+        let Range { start: js, end: je } = model.body_jnt_range(b);
 
         // Pre-compute per-joint S·qacc from orientation-dependent DOFs only.
         // Same filter as vj_contrib: exclude Free linear DOFs (constant S).
@@ -1959,9 +1949,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if sj_qacc_rotating.norm_squared() > 0.0 && !bfree {
             let mut anc = pid;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -2005,9 +1993,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
 
         let mut anc = b;
         while anc != 0 {
-            let anc_js = model.body_jnt_adr[anc];
-            let anc_je = anc_js + model.body_jnt_num[anc];
-            for jid in anc_js..anc_je {
+            for jid in model.body_jnt_range(anc) {
                 let da = model.jnt_dof_adr[jid];
                 let s = &joint_subspaces[jid];
                 let nd = model.jnt_type[jid].nv();
@@ -2061,9 +2047,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if f_lin.norm_squared() > 0.0 {
             let mut anc = pid;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -2082,8 +2066,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
                 }
                 anc = model.body_parent[anc];
             }
-            let bd0 = model.body_dof_adr[b];
-            for k in bd0..bd0 + model.body_dof_num[b] {
+            for k in model.body_dof_range(b) {
                 if moves_origin(k) {
                     let torque = dof_lin[k].cross(&f_lin);
                     data.deriv_Dcfrc_pos[pid][(0, k)] += torque.x;
@@ -2131,9 +2114,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         // lever.
         let mut anc = bid;
         while anc != 0 {
-            let anc_js = model.body_jnt_adr[anc];
-            let anc_je = anc_js + model.body_jnt_num[anc];
-            for kid in anc_js..anc_je {
+            for kid in model.body_jnt_range(anc) {
                 if anc == bid && kid > jid {
                     // A later same-body joint does not turn S_jid; one that moves
                     // the origin moves the point S_jid is referenced at.
@@ -2233,9 +2214,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if omega_acc_p.norm_squared() > 0.0 {
             let mut anc = pid;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -2254,8 +2233,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
                 }
                 anc = model.body_parent[anc];
             }
-            let bd0 = model.body_dof_adr[b];
-            for k in bd0..bd0 + model.body_dof_num[b] {
+            for k in model.body_dof_range(b) {
                 if moves_origin(k) {
                     let contrib = omega_acc_p.cross(&dof_lin[k]);
                     data.deriv_Dcacc_pos[b][(3, k)] += contrib.x;
@@ -2265,8 +2243,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
             }
         }
 
-        let js = model.body_jnt_adr[b];
-        let je = js + model.body_jnt_num[b];
+        let Range { start: js, end: je } = model.body_jnt_range(b);
         for jid in js..je {
             let da = model.jnt_dof_adr[jid];
             let s = &joint_subspaces[jid];
@@ -2352,8 +2329,10 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
                 // ball/free or multi-joint body.
                 let mut anc = b;
                 while anc != 0 {
-                    let anc_js = model.body_jnt_adr[anc];
-                    let anc_je = anc_js + model.body_jnt_num[anc];
+                    let Range {
+                        start: anc_js,
+                        end: anc_je,
+                    } = model.body_jnt_range(anc);
                     for kid in anc_js..anc_je {
                         let da_k = model.jnt_dof_adr[kid];
                         let nd_k = model.jnt_type[kid].nv();
@@ -2413,9 +2392,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
             let v: Vec<SpatialVector> = (js..je).map(joint_velocity).collect();
             let mut anc = b;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for kid in anc_js..anc_je {
+                for kid in model.body_jnt_range(anc) {
                     // The first of this body's joints that dof `m` turns.
                     let first = if anc == b { kid - js } else { 0 };
                     let da_k = model.jnt_dof_adr[kid];
@@ -2532,9 +2509,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
 
         let mut anc = b;
         while anc != 0 {
-            let anc_js = model.body_jnt_adr[anc];
-            let anc_je = anc_js + model.body_jnt_num[anc];
-            for jid in anc_js..anc_je {
+            for jid in model.body_jnt_range(anc) {
                 let da = model.jnt_dof_adr[jid];
                 let s = &joint_subspaces[jid];
                 let nd = model.jnt_type[jid].nv();
@@ -2598,9 +2573,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
         if f_lin.norm_squared() > 0.0 {
             let mut anc = pid;
             while anc != 0 {
-                let anc_js = model.body_jnt_adr[anc];
-                let anc_je = anc_js + model.body_jnt_num[anc];
-                for jid in anc_js..anc_je {
+                for jid in model.body_jnt_range(anc) {
                     let da = model.jnt_dof_adr[jid];
                     let nd = model.jnt_type[jid].nv();
                     for d in 0..nd {
@@ -2618,8 +2591,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
                 }
                 anc = model.body_parent[anc];
             }
-            let bd0 = model.body_dof_adr[b];
-            for k in bd0..bd0 + model.body_dof_num[b] {
+            for k in model.body_dof_range(b) {
                 if moves_origin(k) {
                     let torque = dof_lin[k].cross(&f_lin);
                     data.deriv_Dcfrc_pos[pid][(0, k)] += torque.x;
@@ -2660,9 +2632,7 @@ pub fn mjd_rne_pos(model: &Model, data: &mut Data) {
 
         let mut anc = bid;
         while anc != 0 {
-            let anc_js = model.body_jnt_adr[anc];
-            let anc_je = anc_js + model.body_jnt_num[anc];
-            for kid in anc_js..anc_je {
+            for kid in model.body_jnt_range(anc) {
                 if anc == bid && kid > jid {
                     // A later same-body joint does not turn S_jid; one that moves
                     // the origin moves the point S_jid is referenced at.
@@ -3118,9 +3088,8 @@ pub fn mjd_transition_hybrid(
     let mut act_fd_indices: Vec<usize> = Vec::new();
 
     for actuator_idx in 0..model.nu {
-        let act_adr = model.actuator_act_adr[actuator_idx];
-        let act_num = model.actuator_act_num[actuator_idx];
-        if act_num == 0 {
+        let acts = model.actuator_act_range(actuator_idx);
+        if acts.is_empty() {
             continue;
         }
 
@@ -3138,8 +3107,7 @@ pub fn mjd_transition_hybrid(
             || actuator_left_out(model, data, actuator_idx)
             || input_scales_implicit_damping(model, actuator_idx);
 
-        for k in 0..act_num {
-            let j = act_adr + k;
+        for j in acts {
             let state_col = 2 * nv + j;
 
             if fd_column {
@@ -3493,13 +3461,11 @@ pub fn mjd_transition_hybrid(
         // (i.e., NOT in act_fd_indices) and run sensor-only FD for those.
         let act_fd_set: std::collections::HashSet<usize> = act_fd_indices.iter().copied().collect();
         for actuator_idx in 0..model.nu {
-            let act_adr = model.actuator_act_adr[actuator_idx];
-            let act_num = model.actuator_act_num[actuator_idx];
-            if act_num == 0 {
+            let acts = model.actuator_act_range(actuator_idx);
+            if acts.is_empty() {
                 continue;
             }
-            for k in 0..act_num {
-                let j = act_adr + k;
+            for j in acts {
                 let state_col = 2 * nv + j;
                 if act_fd_set.contains(&state_col) {
                     continue; // FD column — sensor recording handled in piggybacked FD below
@@ -4283,10 +4249,7 @@ fn mjd_ellipsoid_fluid(model: &Model, data: &mut Data, body_id: usize) {
     let pi = std::f64::consts::PI;
     let is_implicitfast = model.integrator == Integrator::ImplicitFast;
 
-    let geom_adr = model.body_geom_adr[body_id];
-    let geom_num = model.body_geom_num[body_id];
-
-    for gid in geom_adr..geom_adr + geom_num {
+    for gid in model.body_geom_range(body_id) {
         let fluid = &model.geom_fluid[gid];
         let interaction_coef = fluid[0];
         if interaction_coef == 0.0 {
@@ -4406,10 +4369,9 @@ pub fn mjd_fluid_vel(model: &Model, data: &mut Data) {
             continue;
         }
 
-        let geom_adr = model.body_geom_adr[body_id];
-        let geom_num = model.body_geom_num[body_id];
-        let use_ellipsoid =
-            (geom_adr..geom_adr + geom_num).any(|gid| model.geom_fluid[gid][0] > 0.0);
+        let use_ellipsoid = model
+            .body_geom_range(body_id)
+            .any(|gid| model.geom_fluid[gid][0] > 0.0);
 
         if use_ellipsoid {
             mjd_ellipsoid_fluid(model, data, body_id);

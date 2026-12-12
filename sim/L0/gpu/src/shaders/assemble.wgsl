@@ -203,7 +203,7 @@ fn zero_row(row: u32) {
 /// `direction` is the force direction (normal, facet, or torsional).
 /// `sign` is -1 for body1 (reaction), +1 for body2 (action).
 /// `row` is the constraint row index.
-/// `body_id` is the body index.
+/// `body_id` is the contact's body; the entries go to its weld body's dofs.
 /// `contact_pt` is the world-space contact point.
 /// `normal` is the contact normal (used for torsional angular term).
 /// `mu_torsional` is the torsional friction coefficient (0 if not torsional).
@@ -222,14 +222,22 @@ fn write_jacobian_body(
     torsional_sign: f32,
     is_torsional: bool,
 ) {
-    // World body (id=0) has no DOFs — skip.
-    if body_id == 0u { return; }
+    // The body's weld body: the nearest body at or above it with joints
+    // (MuJoCo's `body_weldid`, `user_objects.cc:2393`), whose dofs move it and
+    // in whose frame they turn, as MuJoCo's `mj_jac` takes it
+    // (`engine_core_util.c:186-187`). Welded to the world, it has no columns.
+    var weld = body_id;
+    loop {
+        if weld == 0u || bodies[weld].dof_num > 0u { break; }
+        weld = bodies[weld].parent;
+    }
+    if weld == 0u { return; }
 
     // `row` is ABSOLUTE (env_id·max_constraints + local row), so efc_J indexing
     // below is automatically env-strided. body_xpos/body_xquat are per-env state,
     // so index them at env_id·nbody; `bodies` is shared model data (bare index).
-    let dof_adr = bodies[body_id].dof_adr;
-    let body_off = env_id * params.nbody + body_id;
+    let dof_adr = bodies[weld].dof_adr;
+    let body_off = env_id * params.nbody + weld;
     // The arm as it is, as the CPU's Jacobian (`mj_jac`) takes it.
     let r = contact_pt - body_xpos[body_off].xyz;
     let rot = quat_to_mat3(body_xquat[body_off]);

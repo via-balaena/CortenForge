@@ -1121,10 +1121,15 @@ pub struct ModelBuilder {
     // Body arrays
     pub(crate) body_parent: Vec<usize>,
     pub(crate) body_rootid: Vec<usize>,
+    /// Each body's first joint, as a running address: a body with none holds
+    /// the index the next joint takes, where the model holds `None`
+    /// (`addressed`).
     pub(crate) body_jnt_adr: Vec<usize>,
     pub(crate) body_jnt_num: Vec<usize>,
+    /// Each body's first dof, as `body_jnt_adr` holds its first joint.
     pub(crate) body_dof_adr: Vec<usize>,
     pub(crate) body_dof_num: Vec<usize>,
+    /// Each body's first geom, as `body_jnt_adr` holds its first joint.
     pub(crate) body_geom_adr: Vec<usize>,
     pub(crate) body_geom_num: Vec<usize>,
     pub(crate) body_pos: Vec<Vector3<f64>>,
@@ -1215,15 +1220,14 @@ pub struct ModelBuilder {
     /// Whether each geom is an SDF geom with a `<plugin>`, which this crate
     /// refuses where `discardvisual` keeps it (registry D-GEOM-SDF-PLUGIN).
     pub(crate) geom_sdf_plugin: Vec<bool>,
-    /// The mesh each geom names, of any type: a primitive fitted to a mesh
-    /// names one that `geom_mesh` does not hold, and `discardvisual` keeps it
+    /// The mesh each geom names, of any type, which `discardvisual` keeps
     /// with the geom a reference written "" binds.
     pub(crate) geom_mesh_named: Vec<Option<String>>,
     pub(crate) geom_contype: Vec<u32>,
     pub(crate) geom_conaffinity: Vec<u32>,
     pub(crate) geom_name: Vec<Option<String>>,
-    /// Mesh index for each geom: a mesh geom's mesh, and an SDF geom's where
-    /// it names one; `None` for any other geom.
+    /// Mesh index for each geom: a mesh geom's mesh, an SDF geom's where it
+    /// names one, and a fitted primitive's; `None` for any other geom.
     pub(crate) geom_mesh: Vec<Option<usize>>,
     /// Solver reference parameters for each geom [timeconst, dampratio].
     pub(crate) geom_solref: Vec<[f64; 2]>,
@@ -1308,6 +1312,8 @@ pub struct ModelBuilder {
     pub(crate) actuator_forcelimited: Vec<bool>,
     pub(crate) actuator_forcerange: Vec<(f64, f64)>,
     pub(crate) actuator_name: Vec<Option<String>>,
+    /// Each actuator's first activation, as `body_jnt_adr` holds a body's
+    /// first joint.
     pub(crate) actuator_act_adr: Vec<usize>,
     pub(crate) actuator_act_num: Vec<usize>,
     pub(crate) actuator_gaintype: Vec<GainType>,

@@ -210,7 +210,7 @@ fn mj_com_pos(model: &Model, data: &mut Data) {
         } else {
             b
         };
-        let joints = model.body_jnt_adr[body]..model.body_jnt_adr[body] + model.body_jnt_num[body];
+        let joints = model.body_jnt_range(body);
         for jnt in joints {
             let dof = model.jnt_dof_adr[jnt];
             let offset = data.subtree_com[model.body_rootid[body]] - data.xanchor[jnt];
@@ -247,9 +247,10 @@ fn mj_com_pos(model: &Model, data: &mut Data) {
 /// its anchor, so a `jnt_pos` off the body origin moves the origin. A free
 /// joint, alone on its body, sets the pose from `qpos`.
 fn body_pose(model: &Model, data: &mut Data, body_id: usize) -> ([f64; 3], [f64; 4]) {
-    let jnt_adr = model.body_jnt_adr[body_id];
-    let jnt_num = model.body_jnt_num[body_id];
-    let (xpos, mut xquat) = if jnt_num == 1 && model.jnt_type[jnt_adr] == MjJointType::Free {
+    let joints = model.body_jnt_range(body_id);
+    let lone_free = (joints.len() == 1 && model.jnt_type[joints.start] == MjJointType::Free)
+        .then_some(joints.start);
+    let (xpos, mut xquat) = if let Some(jnt_adr) = lone_free {
         let pose = free_pose(&data.qpos, model.jnt_qpos_adr[jnt_adr]);
         data.xanchor[jnt_adr] = Vector3::from(pose.0);
         data.xaxis[jnt_adr] = model.jnt_axis[jnt_adr];
@@ -278,7 +279,7 @@ fn body_pose(model: &Model, data: &mut Data, body_id: usize) -> ([f64; 3], [f64;
                 quat::mul_quat(&quat_array(&data.xquat[parent]), &body_quat),
             )
         };
-        for jnt_id in jnt_adr..jnt_adr + jnt_num {
+        for jnt_id in joints {
             let qadr = model.jnt_qpos_adr[jnt_id];
             let jnt_axis: [f64; 3] = model.jnt_axis[jnt_id].into();
             let jnt_pos: [f64; 3] = model.jnt_pos[jnt_id].into();

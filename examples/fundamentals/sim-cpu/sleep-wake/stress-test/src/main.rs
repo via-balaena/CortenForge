@@ -254,7 +254,7 @@ fn check_sleeping_qvel_zero() -> Check {
     let mut data = model.make_data();
     settle_until_asleep(&model, &mut data, 5000);
 
-    let dof_adr = model.body_dof_adr[1];
+    let dof_adr = model.body_dof_adr[1].expect("the body has dofs");
     let nv = model.body_dof_num[1];
     let all_zero = (0..nv).all(|i| data.qvel[dof_adr + i] == 0.0);
 
@@ -281,7 +281,7 @@ fn check_sleeping_qacc_smooth() -> Check {
     settle_until_asleep(&model, &mut data, 5000);
     data.step(&model).expect("step");
 
-    let dof_adr = model.body_dof_adr[1];
+    let dof_adr = model.body_dof_adr[1].expect("the body has dofs");
     let nv = model.body_dof_num[1];
     let all_smooth = (0..nv)
         .all(|i| data.qacc[dof_adr + i].to_bits() == data.qacc_smooth[dof_adr + i].to_bits());
@@ -304,7 +304,7 @@ fn check_sleeping_qfrc_zero() -> Check {
     let mut data = model.make_data();
     settle_until_asleep(&model, &mut data, 5000);
 
-    let dof_adr = model.body_dof_adr[1];
+    let dof_adr = model.body_dof_adr[1].expect("the body has dofs");
     let nv = model.body_dof_num[1];
     let all_zero = (0..nv).all(|i| data.qfrc_applied[dof_adr + i] == 0.0);
 

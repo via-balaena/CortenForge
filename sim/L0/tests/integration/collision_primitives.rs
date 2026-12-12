@@ -1998,7 +1998,10 @@ fn add_ground_plane_after_world_geoms_collides_every_geom_once() {
     .expect("load");
     model.add_ground_plane();
     let ground = model.ngeom - 1;
-    assert_eq!((model.body_geom_adr[0], model.body_geom_num[0]), (0, 2));
+    assert_eq!(
+        (model.body_geom_adr[0], model.body_geom_num[0]),
+        (Some(0), 2)
+    );
     let mut data = model.make_data();
     data.forward(&model).expect("forward");
     let mut pairs: Vec<(usize, usize)> = data.contacts[..data.ncon]

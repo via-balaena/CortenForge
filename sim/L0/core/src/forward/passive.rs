@@ -147,10 +147,7 @@ fn mj_ellipsoid_fluid(model: &Model, data: &mut Data, body_id: usize) {
     let beta = model.viscosity;
     let pi = std::f64::consts::PI;
 
-    let geom_adr = model.body_geom_adr[body_id];
-    let geom_num = model.body_geom_num[body_id];
-
-    for gid in geom_adr..geom_adr + geom_num {
+    for gid in model.body_geom_range(body_id) {
         let fluid = &model.geom_fluid[gid];
         let interaction_coef = fluid[0];
         if interaction_coef == 0.0 {
@@ -310,10 +307,9 @@ fn mj_fluid(model: &Model, data: &mut Data) -> bool {
         }
 
         // Dispatch: does any child geom have geom_fluid[0] > 0?
-        let geom_adr = model.body_geom_adr[body_id];
-        let geom_num = model.body_geom_num[body_id];
-        let use_ellipsoid =
-            (geom_adr..geom_adr + geom_num).any(|gid| model.geom_fluid[gid][0] > 0.0);
+        let use_ellipsoid = model
+            .body_geom_range(body_id)
+            .any(|gid| model.geom_fluid[gid][0] > 0.0);
 
         if use_ellipsoid {
             mj_ellipsoid_fluid(model, data, body_id);

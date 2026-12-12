@@ -313,12 +313,15 @@ fn a_pairs_empty_geom_with_every_geom_named_is_refused() {
 
 /// Under `discardvisual`, the visual mesh geom a pair's "" names is kept,
 /// with its mesh, as MuJoCo 3.5.0 keeps it (measured: three geoms, one
-/// mesh, the geom's).
+/// mesh, the geom's); and so is a visual sphere fitted to the mesh, which
+/// holds the mesh, as MuJoCo's `geom_dataid` 0 does (measured 2026-12-12).
 #[test]
 fn under_discardvisual_a_pairs_empty_geom_keeps_the_geom_and_its_mesh() {
     for doc in [
         r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
         r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="mesh" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom2="floor"/></contact></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="sphere" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom1="" geom2="floor"/></contact></mujoco>"#,
+        r#"<mujoco><compiler discardvisual="true"/><asset><mesh name="m" vertex="0 0 0 .1 0 0 0 .1 0 0 0 .1"/></asset><worldbody><geom name="floor" type="plane" size="1 1 .1"/><body name="b" pos="0 0 1"><freejoint/><geom name="g" size=".1"/><geom type="sphere" mesh="m" contype="0" conaffinity="0" group="1"/></body></worldbody><contact><pair geom2="floor"/></contact></mujoco>"#,
     ] {
         let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert_eq!((model.ngeom, model.nmesh), (3, 1), "{doc}");
@@ -487,7 +490,8 @@ fn under_fusestatic_an_sdf_plugin_geom_an_empty_name_binds_is_refused() {
 /// binds is kept with that mesh, as MuJoCo 3.5.0 keeps the mesh of each geom
 /// it marks not visual, of any type (`IndexAssets`,
 /// `user_model.cc:1890-1895`; measured: one mesh, `t1`, and under
-/// `fusestatic` `m1`, the pair 0 and 1; review RL-12c4 FA-1).
+/// `fusestatic` `m1`, held by the box in both (`geom_dataid` 0, the sphere's
+/// −1); the pair 0 and 1; review RL-12c4 FA-1).
 #[test]
 fn under_discardvisual_a_fitted_primitive_an_empty_name_binds_keeps_its_mesh() {
     for (doc, mesh) in [
@@ -503,6 +507,7 @@ fn under_discardvisual_a_fitted_primitive_an_empty_name_binds_keeps_its_mesh() {
         let model = load_model(doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert_eq!((model.ngeom, model.nmesh), (2, 1), "{doc}");
         assert_eq!(model.mesh_name, [mesh], "{doc}");
+        assert_eq!(model.geom_mesh, [Some(0), None], "{doc}");
         let pair = &model.contact_pairs[0];
         assert_eq!((pair.geom1, pair.geom2), (0, 1), "{doc}");
     }

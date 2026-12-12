@@ -38,7 +38,7 @@ pub fn mj_jac(
     if body == 0 {
         return (jacp, jacr);
     }
-    let mut dof = Some(model.body_dof_adr[body] + model.body_dof_num[body] - 1);
+    let mut dof = model.body_dof_range(body).last();
     while let Some(i) = dof {
         let c = &data.cdof[i];
         let tmp = Vector3::new(c[0], c[1], c[2]).cross(&offset);
@@ -80,7 +80,7 @@ pub fn mj_jac_dot(
     if body == 0 {
         return (jacp, jacr);
     }
-    let mut dof = Some(model.body_dof_adr[body] + model.body_dof_num[body] - 1);
+    let mut dof = model.body_dof_range(body).last();
     while let Some(i) = dof {
         let jnt = model.dof_jnt[i];
         let is_quat = match model.jnt_type[jnt] {
@@ -213,7 +213,7 @@ pub(crate) fn mark_merged_chain(model: &Model, b1: usize, b2: usize, chain: &mut
         if weld == 0 {
             continue;
         }
-        let mut dof = Some(model.body_dof_adr[weld] + model.body_dof_num[weld] - 1);
+        let mut dof = model.body_dof_range(weld).last();
         while let Some(d) = dof {
             chain[d] = true;
             dof = model.dof_parent[d];
@@ -277,11 +277,11 @@ mod jac_site_tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, jnt_type.nv()];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), body_pos];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -478,11 +478,11 @@ mod mj_jac_tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, jnt_type.nv()];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), body_pos];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -599,11 +599,11 @@ mod mj_jac_tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 3];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(), Vector3::new(0.0, 0.0, 1.0)];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -711,11 +711,11 @@ mod mj_jac_tests {
         model.nbody = 2;
         model.body_parent = vec![0, 0];
         model.body_rootid = vec![0, 1];
-        model.body_jnt_adr = vec![0, 0];
+        model.body_jnt_adr = vec![None, Some(0)];
         model.body_jnt_num = vec![0, 1];
-        model.body_dof_adr = vec![0, 0];
+        model.body_dof_adr = vec![None, Some(0)];
         model.body_dof_num = vec![0, 6];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, None];
         model.body_geom_num = vec![0, 0];
         model.body_pos = vec![Vector3::zeros(); 2];
         model.body_quat = vec![UnitQuaternion::identity(); 2];
@@ -909,7 +909,7 @@ mod mj_jac_tests {
         model.geom_solmix = vec![1.0];
         model.geom_margin = vec![0.0];
         model.geom_gap = vec![0.0];
-        model.body_geom_adr = vec![0, 0];
+        model.body_geom_adr = vec![None, Some(0)];
         model.body_geom_num = vec![0, 1];
 
         let mut data = model.make_data();
@@ -931,11 +931,11 @@ mod mj_jac_tests {
         model.nbody = 4; // world + 3 bodies
         model.body_parent = vec![0, 0, 1, 2];
         model.body_rootid = vec![0, 1, 1, 1];
-        model.body_jnt_adr = vec![0, 0, 1, 2];
+        model.body_jnt_adr = vec![None, Some(0), Some(1), Some(2)];
         model.body_jnt_num = vec![0, 1, 1, 1];
-        model.body_dof_adr = vec![0, 0, 6, 7];
+        model.body_dof_adr = vec![None, Some(0), Some(6), Some(7)];
         model.body_dof_num = vec![0, 6, 1, 1];
-        model.body_geom_adr = vec![0, 0, 0, 0];
+        model.body_geom_adr = vec![None, None, None, None];
         model.body_geom_num = vec![0, 0, 0, 0];
         model.body_pos = vec![
             Vector3::zeros(),
@@ -1076,11 +1076,11 @@ mod mj_jac_tests {
         model.nbody = 3;
         model.body_parent = vec![0, 0, 1];
         model.body_rootid = vec![0, 1, 1];
-        model.body_jnt_adr = vec![0, 0, 1];
+        model.body_jnt_adr = vec![None, Some(0), Some(1)];
         model.body_jnt_num = vec![0, 1, 1];
-        model.body_dof_adr = vec![0, 0, 6];
+        model.body_dof_adr = vec![None, Some(0), Some(6)];
         model.body_dof_num = vec![0, 6, 3];
-        model.body_geom_adr = vec![0, 0, 0];
+        model.body_geom_adr = vec![None, None, None];
         model.body_geom_num = vec![0, 0, 0];
         model.body_pos = vec![
             Vector3::zeros(),
@@ -1227,11 +1227,11 @@ mod mj_jac_tests {
         model.nbody = 3;
         model.body_parent = vec![0, 0, 1];
         model.body_rootid = vec![0, 1, 1];
-        model.body_jnt_adr = vec![0, 0, 1];
+        model.body_jnt_adr = vec![None, Some(0), Some(1)];
         model.body_jnt_num = vec![0, 1, 1];
-        model.body_dof_adr = vec![0, 0, 1];
+        model.body_dof_adr = vec![None, Some(0), Some(1)];
         model.body_dof_num = vec![0, 1, 1];
-        model.body_geom_adr = vec![0, 0, 0];
+        model.body_geom_adr = vec![None, None, None];
         model.body_geom_num = vec![0, 0, 0];
         model.body_pos = vec![
             Vector3::zeros(),

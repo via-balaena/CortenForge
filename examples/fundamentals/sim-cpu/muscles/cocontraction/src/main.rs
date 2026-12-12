@@ -260,8 +260,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     let ant_force = data.sensor_scalar(&model, "ant_force").unwrap_or(0.0);
     let angle = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
     let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
-    let ago_act = data.act[model.actuator_act_adr[0]];
-    let ant_act = data.act[model.actuator_act_adr[1]];
+    let ago_act = data.act[model.actuator_act_adr[0].expect("the actuator has an activation")];
+    let ant_act = data.act[model.actuator_act_adr[1].expect("the actuator has an activation")];
 
     hud.raw(format!("  phase: {phase}"));
     hud.scalar("agonist act", ago_act, 2);

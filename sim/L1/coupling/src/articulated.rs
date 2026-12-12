@@ -356,7 +356,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         if self.model.nv != 1 || self.model.body_jnt_num[self.body] != 1 {
             return None;
         }
-        let jnt = self.model.body_jnt_adr[self.body];
+        let jnt = self.model.body_jnt_adr[self.body]?;
         (self.model.jnt_type[jnt] == sim_core::MjJointType::Hinge).then_some(jnt)
     }
 

@@ -12,8 +12,8 @@ use super::body_wrench::BodyWrench;
 use super::enums::{
     ActuatorDynamics, ActuatorError, DISABLE_NATIVECCD, ENABLE_SLEEP, EqualityType, ExcludeError,
     Integrator, JacobianType, JointLayoutError, MakeDataError, MjJointType, MjObjectType,
-    MjSensorType, RangeError, ResetError, SleepPolicy, SleepState, SolverType, StepError,
-    TendonError, WrapType,
+    MjSensorType, RangeError, ReferenceError, ResetError, SleepPolicy, SleepState, SolverType,
+    StepError, TendonError, WrapType,
 };
 use super::model::Model;
 
@@ -162,11 +162,11 @@ impl Model {
             // Body tree (initialize world body)
             body_parent: vec![0], // World is its own parent
             body_rootid: vec![0],
-            body_jnt_adr: vec![0],
+            body_jnt_adr: vec![None],
             body_jnt_num: vec![0],
-            body_dof_adr: vec![0],
+            body_dof_adr: vec![None],
             body_dof_num: vec![0],
-            body_geom_adr: vec![0],
+            body_geom_adr: vec![None],
             body_geom_num: vec![0],
 
             // Body properties
@@ -569,6 +569,118 @@ impl Model {
         }
     }
 
+    /// Check what the model's addresses and ids reach, as MuJoCo 3.5.0's
+    /// `mj_validateReferences` checks them, in its order (`engine_io.c:1740`,
+    /// `:1741`, `:1742`, `:1794`, `:1795`, then the wraps at `:1982-2002`):
+    ///
+    /// - each body's joint, dof and geom address, with its count, lies within
+    ///   the model's joints, dofs or geoms: `adr + num <= total`. An address
+    ///   with a count of 0 may equal the total, as in MuJoCo. One with a count
+    ///   and no address (`None`) is refused ([`ReferenceError::NoAddress`],
+    ///   stricter than MuJoCo);
+    /// - each actuator's plugin is one of the model's;
+    /// - each actuator's activation address, as a body's addresses;
+    /// - each joint wrap names one of the model's joints, each site wrap a
+    ///   site, each sphere or cylinder wrap a geom; a pulley's is not read.
+    ///
+    /// Each refusal names MuJoCo's field. The other references MuJoCo checks
+    /// there are not checked here.
+    ///
+    /// # Errors
+    /// The first [`ReferenceError`] found.
+    ///
+    /// # Panics
+    /// Panics if a count array is shorter than its address array.
+    pub fn check_references(&self) -> Result<(), ReferenceError> {
+        let bodies: [(&'static str, &[Option<usize>], &[usize], usize); 3] = [
+            (
+                "body_jntadr",
+                &self.body_jnt_adr,
+                &self.body_jnt_num,
+                self.njnt,
+            ),
+            (
+                "body_dofadr",
+                &self.body_dof_adr,
+                &self.body_dof_num,
+                self.nv,
+            ),
+            (
+                "body_geomadr",
+                &self.body_geom_adr,
+                &self.body_geom_num,
+                self.ngeom,
+            ),
+        ];
+        for (field, adrs, nums, total) in bodies {
+            Self::check_addresses(field, adrs, nums, total)?;
+        }
+        for (index, &plugin) in self.actuator_plugin.iter().enumerate() {
+            if let Some(id) = plugin
+                && id >= self.nplugin
+            {
+                return Err(ReferenceError::Object {
+                    field: "actuator_plugin",
+                    index,
+                    id,
+                    total: self.nplugin,
+                });
+            }
+        }
+        Self::check_addresses(
+            "actuator_actadr",
+            &self.actuator_act_adr,
+            &self.actuator_act_num,
+            self.na,
+        )?;
+        for (wrap, (&kind, &objid)) in self.wrap_type.iter().zip(&self.wrap_objid).enumerate() {
+            let total = match kind {
+                WrapType::Joint => self.njnt,
+                WrapType::Site => self.nsite,
+                WrapType::Geom => self.ngeom,
+                WrapType::Pulley => continue,
+            };
+            if objid >= total {
+                return Err(ReferenceError::WrapObject {
+                    wrap,
+                    kind,
+                    objid,
+                    total,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Each of `field`'s addresses, with its count, within `total`, as
+    /// [`Self::check_references`] checks them.
+    fn check_addresses(
+        field: &'static str,
+        adrs: &[Option<usize>],
+        nums: &[usize],
+        total: usize,
+    ) -> Result<(), ReferenceError> {
+        for (index, &adr) in adrs.iter().enumerate() {
+            let num = nums[index];
+            match adr {
+                None if num > 0 => {
+                    return Err(ReferenceError::NoAddress { field, index, num });
+                }
+                Some(adr) if adr.checked_add(num).is_none_or(|end| end > total) => {
+                    return Err(ReferenceError::PastEnd {
+                        field,
+                        index,
+                        adr,
+                        num,
+                        total,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Check the per-body joint layout, in MuJoCo's order for each body:
     ///
     /// 1. a body's joints have at most 6 degrees of freedom (MuJoCo 3.5.0
@@ -592,7 +704,7 @@ impl Model {
     /// the model's bodies and joints need.
     pub fn check_joint_layout(&self) -> Result<(), JointLayoutError> {
         for body in 0..self.nbody {
-            let joints = self.body_jnt_adr[body]..self.body_jnt_adr[body] + self.body_jnt_num[body];
+            let joints = self.body_jnt_range(body);
             let ndof: usize = joints.clone().map(|j| self.jnt_type[j].nv()).sum();
             if ndof > 6 {
                 return Err(JointLayoutError::TooManyDofs { body, ndof });
@@ -708,7 +820,8 @@ impl Model {
     ///
     /// # Panics
     /// Panics with the [`MakeDataError`]'s message where `try_make_data`
-    /// returns it, and as [`Self::check_joint_layout`] says.
+    /// returns it, and as [`Self::check_references`],
+    /// [`Self::check_joint_layout`] and [`Self::check_actuators`] say.
     #[must_use]
     // The documented panic: `try_make_data` is the non-panicking form.
     #[allow(clippy::panic)]
@@ -716,8 +829,9 @@ impl Model {
         self.try_make_data().unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// Create the `Data` for this model, with every array allocated: the joint
-    /// layout, range, actuator, tendon and exclude checks, then the arrays, each
+    /// Create the `Data` for this model, with every array allocated: the
+    /// reference, joint layout, range, actuator, tendon and exclude checks,
+    /// then the arrays, each
     /// plugin's `init`, and a [`Data::reset`], which clears what `init` wrote
     /// outside the plugin state, sets the sleep state and runs each plugin's
     /// `reset`, as MuJoCo
@@ -725,6 +839,7 @@ impl Model {
     /// (`engine_io.c:1110-1111`).
     ///
     /// # Errors
+    /// [`MakeDataError::References`] ([`Self::check_references`]),
     /// [`MakeDataError::JointLayout`] ([`Self::check_joint_layout`]),
     /// [`MakeDataError::Range`] ([`Self::check_ranges`]),
     /// [`MakeDataError::Actuator`] ([`Self::check_actuators`]),
@@ -740,8 +855,10 @@ impl Model {
     /// is not checked).
     ///
     /// # Panics
-    /// As [`Self::check_joint_layout`] says.
+    /// As [`Self::check_references`], [`Self::check_joint_layout`] and
+    /// [`Self::check_actuators`] say.
     pub fn try_make_data(&self) -> Result<Data, MakeDataError> {
+        self.check_references()?;
         self.check_joint_layout()?;
         self.check_ranges()?;
         self.check_actuators()?;
@@ -768,12 +885,12 @@ impl Model {
         Ok(data)
     }
 
-    /// Check each actuator's plugin, activation count and activation
-    /// addresses, in that order, the actuators in order.
+    /// Check each actuator's plugin and activation count, in that order, the
+    /// actuators in order. Its activation address and its plugin's range are
+    /// [`Self::check_references`]' (`engine_io.c:1794`).
     ///
     /// - A plugin it names must be one of the model's with the actuator
-    ///   capability, as MuJoCo's compiler (`user_objects.cc:6959-6961`) and
-    ///   `mj_validateReferences` (`engine_io.c:1794`) require.
+    ///   capability, as MuJoCo's compiler requires (`user_objects.cc:6959-6961`).
     /// - Its activation count against its dynamics, as MuJoCo's compiler
     ///   checks it (`user_objects.cc:6896-6906`): none with dynamics, one
     ///   without, or more than one with dynamics other than a user's is
@@ -782,20 +899,13 @@ impl Model {
     ///   on every actuator, as the velocity derivative an implicit integrator's
     ///   step takes reads the last activation of each with dynamics
     ///   (`actuator_input`, which `mjd_actuator_vel` calls).
-    /// - Its activations must lie within the model's: `act_adr + act_num <=
-    ///   na`, as `mj_validateReferences` requires (`engine_io.c:1795`). Two
-    ///   actuators may share activations, as in MuJoCo. An actuator with no
-    ///   activation is told by its count, where MuJoCo tells it by its address,
-    ///   −1 (`engine_forward.c:328`, `:443`), which a `usize` cannot hold:
-    ///   sim-mjcf gives it the running sum, cf-design `usize::MAX`. Its
-    ///   address is not checked, and the actuation does not read it.
     ///
     /// # Errors
     /// The first [`ActuatorError`] found.
     ///
     /// # Panics
-    /// Panics if `actuator_dyntype`, `actuator_act_num` or `actuator_act_adr`
-    /// is shorter than the model's actuators.
+    /// Panics if `actuator_dyntype` or `actuator_act_num` is shorter than the
+    /// model's actuators.
     pub fn check_actuators(&self) -> Result<(), ActuatorError> {
         for actuator in 0..self.nu {
             let plugin = crate::forward::actuator_plugin(self, actuator);
@@ -816,15 +926,6 @@ impl Model {
             };
             if refused {
                 return Err(ActuatorError::ActivationCount { actuator, act_num });
-            }
-            let act_adr = self.actuator_act_adr[actuator];
-            if act_num > 0 && act_adr.checked_add(act_num).is_none_or(|end| end > self.na) {
-                return Err(ActuatorError::ActivationAddress {
-                    actuator,
-                    act_adr,
-                    act_num,
-                    na: self.na,
-                });
             }
         }
         Ok(())
@@ -1308,9 +1409,7 @@ impl Model {
             let mut current = body_id;
             while current != 0 {
                 // Add joints attached to this body
-                let jnt_start = self.body_jnt_adr[current];
-                let jnt_end = jnt_start + self.body_jnt_num[current];
-                for jnt_id in jnt_start..jnt_end {
+                for jnt_id in self.body_jnt_range(current) {
                     self.body_ancestor_joints[body_id].push(jnt_id);
                     // Set bit in multi-word mask (supports unlimited joints)
                     let word = jnt_id / 64;
@@ -1770,7 +1869,7 @@ fn compute_body_lengths(model: &Model) -> Vec<f64> {
         }
     }
     for (b, body_size) in size.iter_mut().enumerate().skip(1) {
-        for g in model.body_geom_adr[b]..model.body_geom_adr[b] + model.body_geom_num[b] {
+        for g in model.body_geom_range(b) {
             let rbound = model.geom_rbound[g];
             if rbound > 0.0 {
                 *body_size = body_size.max(rbound + (data.xipos[b] - data.geom_xpos[g]).norm());
@@ -1859,7 +1958,8 @@ mod dof_length_tests {
         model.add_ground_plane();
         model.geom_body[0] = 1;
         model.body_geom_num[0] = 0;
-        model.body_geom_adr[1] = 0;
+        model.body_geom_adr[0] = None;
+        model.body_geom_adr[1] = Some(0);
         model.body_geom_num[1] = 1;
         model.compute_geom_bounding_radii();
         assert_eq!(model.geom_rbound[0].to_bits(), 0.0_f64.to_bits());
@@ -1878,7 +1978,8 @@ mod dof_length_tests {
         model.geom_size[0] = Vector3::new(0.1, 0.0, 0.0);
         model.geom_body[0] = 1;
         model.body_geom_num[0] = 0;
-        model.body_geom_adr[1] = 0;
+        model.body_geom_adr[0] = None;
+        model.body_geom_adr[1] = Some(0);
         model.body_geom_num[1] = 1;
         model.compute_simple_bodies();
         model.compute_geom_bounding_radii();
@@ -1900,7 +2001,8 @@ mod dof_length_tests {
         model.geom_pos[0] = Vector3::new(0.3, 0.0, 0.0);
         model.geom_body[0] = 1;
         model.body_geom_num[0] = 0;
-        model.body_geom_adr[1] = 0;
+        model.body_geom_adr[0] = None;
+        model.body_geom_adr[1] = Some(0);
         model.body_geom_num[1] = 1;
         model.compute_simple_bodies();
         model.compute_geom_bounding_radii();
@@ -1919,7 +2021,7 @@ mod joint_layout_tests {
     };
     use crate::types::{
         ActuatorDynamics, ActuatorError, Data, ExcludeError, JointLayoutError, MakeDataError,
-        Model, ModelError, RangeError,
+        Model, ModelError, RangeError, ReferenceError,
     };
     use nalgebra::Vector3;
 
@@ -2225,6 +2327,7 @@ mod joint_layout_tests {
             let mut m = crate::test_fixtures::hinge_chain(1);
             m.actuator_dyntype[0] = dynamics;
             m.actuator_act_num[0] = act_num;
+            m.actuator_act_adr[0] = (act_num > 0).then_some(0);
             m.na = act_num;
             if let Some((index, capability)) = plugin {
                 m.nplugin = 1;
@@ -2272,15 +2375,16 @@ mod joint_layout_tests {
         assert_eq!(format!("{m:#?}"), before);
     }
 
-    /// The activation addresses `check_actuators` refuses, as MuJoCo's
+    /// The activation addresses `check_references` refuses, as MuJoCo's
     /// `mj_validateReferences` (`engine_io.c:1795`): a filter's activation at
     /// 3 of 1, at 1 of 1, and at `usize::MAX`, whose end overflows; a user's
     /// dynamics' two activations from 0 of 1; the second of two filters at 1
-    /// of 1. At 0 of 1 a filter makes a `Data`, and so do two filters sharing
-    /// it, which MuJoCo admits (`actuator_pass_parity` holds what MuJoCo's
-    /// forward pass does with them), and a motor with no activation at
-    /// `usize::MAX`, as cf-design gives it. `recompute_derived` refuses it
-    /// too, leaving the model as it was.
+    /// of 1; and, stricter than MuJoCo, a filter's activation with no
+    /// address. At 0 of 1 a filter makes a `Data`, and so do two filters
+    /// sharing it, which MuJoCo admits (`actuator_pass_parity` holds what
+    /// MuJoCo's forward pass does with them), and a motor with no activation
+    /// and no address. `recompute_derived` refuses it too, leaving the model
+    /// as it was.
     #[test]
     fn try_make_data_refuses_an_activation_address_past_the_activations() {
         let filters = |n, act_adr: &[usize]| {
@@ -2289,20 +2393,25 @@ mod joint_layout_tests {
                 m.actuator_dyntype[i] = ActuatorDynamics::Filter;
                 m.actuator_dynprm[i][0] = 0.5;
                 m.actuator_act_num[i] = 1;
-                m.actuator_act_adr[i] = adr;
+                m.actuator_act_adr[i] = Some(adr);
             }
             m.na = 1;
             m
         };
-        let address = |actuator, act_adr, act_num| {
-            Some(MakeDataError::Actuator(ActuatorError::ActivationAddress {
-                actuator,
-                act_adr,
-                act_num,
-                na: 1,
-            }))
+        let address = |index, adr: Option<usize>, num| {
+            let field = "actuator_actadr";
+            Some(MakeDataError::References(adr.map_or(
+                ReferenceError::NoAddress { field, index, num },
+                |adr| ReferenceError::PastEnd {
+                    field,
+                    index,
+                    adr,
+                    num,
+                    total: 1,
+                },
+            )))
         };
-        let refused = |act_adr| address(0, act_adr, 1);
+        let refused = |act_adr| address(0, Some(act_adr), 1);
         assert_eq!(filters(1, &[3]).try_make_data().err(), refused(3));
         assert_eq!(filters(1, &[1]).try_make_data().err(), refused(1));
         assert_eq!(
@@ -2312,35 +2421,43 @@ mod joint_layout_tests {
         let mut user = crate::test_fixtures::hinge_chain(1);
         user.actuator_dyntype[0] = ActuatorDynamics::User;
         user.actuator_act_num[0] = 2;
-        user.actuator_act_adr[0] = 0;
+        user.actuator_act_adr[0] = Some(0);
         user.na = 1;
-        assert_eq!(user.try_make_data().err(), address(0, 0, 2));
-        assert_eq!(filters(2, &[0, 1]).try_make_data().err(), address(1, 1, 1));
+        assert_eq!(user.try_make_data().err(), address(0, Some(0), 2));
+        assert_eq!(
+            filters(2, &[0, 1]).try_make_data().err(),
+            address(1, Some(1), 1)
+        );
+        let mut unaddressed = filters(1, &[0]);
+        unaddressed.actuator_act_adr[0] = None;
+        assert_eq!(unaddressed.try_make_data().err(), address(0, None, 1));
         assert_eq!(filters(1, &[0]).try_make_data().err(), None);
         assert_eq!(filters(2, &[0, 0]).try_make_data().err(), None);
-        let mut motor = crate::test_fixtures::hinge_chain(1);
-        motor.actuator_act_adr[0] = usize::MAX;
+        let motor = crate::test_fixtures::hinge_chain(1);
+        assert_eq!(motor.actuator_act_adr[0], None);
         assert_eq!(motor.try_make_data().err(), None);
         let mut m = filters(1, &[3]);
         m.jnt_damping[0] = 5.0;
         let before = crate::validation::debug_text_without_nan(&m).expect("the model holds no NaN");
         assert_eq!(
             m.recompute_derived(),
-            Err(ModelError::Actuator(ActuatorError::ActivationAddress {
-                actuator: 0,
-                act_adr: 3,
-                act_num: 1,
-                na: 1,
+            Err(ModelError::References(ReferenceError::PastEnd {
+                field: "actuator_actadr",
+                index: 0,
+                adr: 3,
+                num: 1,
+                total: 1,
             }))
         );
         assert_eq!(format!("{m:#?}"), before);
     }
 
-    /// The plugins `check_actuators` refuses, as MuJoCo's compiler
-    /// (`user_objects.cc:6959-6961`) and `mj_validateReferences`
-    /// (`engine_io.c:1794`) do, on a two-hinge chain's second motor, given one
-    /// activation: naming a plugin with no actuator capability, or a plugin
-    /// the model lacks. Naming the model's actuator plugin it makes a `Data`
+    /// The plugins refused on a two-hinge chain's second motor, given one
+    /// activation: one with no actuator capability by `check_actuators`, as
+    /// MuJoCo's compiler (`user_objects.cc:6959-6961`); one the model lacks by
+    /// `check_references`, as `mj_validateReferences` (`engine_io.c:1794`),
+    /// and before an activation address past the model's, which MuJoCo names
+    /// second (measured). Naming the model's actuator plugin it makes a `Data`
     /// with its activation within the model's, and is refused for one past
     /// them.
     #[test]
@@ -2359,7 +2476,7 @@ mod joint_layout_tests {
             m.plugin_attrnum.push(0);
             m.actuator_plugin[1] = Some(plugin);
             m.actuator_act_num[1] = 1;
-            m.actuator_act_adr[1] = act_adr;
+            m.actuator_act_adr[1] = Some(act_adr);
             m.na = 1;
             m
         };
@@ -2372,15 +2489,23 @@ mod joint_layout_tests {
         let made =
             |capability, plugin, act_adr| model(capability, plugin, act_adr).try_make_data().err();
         assert_eq!(made(PluginCapabilityBit::Passive, 0, 0), refused(0));
-        assert_eq!(made(PluginCapabilityBit::Actuator, 1, 0), refused(1));
+        let lacked = Some(MakeDataError::References(ReferenceError::Object {
+            field: "actuator_plugin",
+            index: 1,
+            id: 1,
+            total: 1,
+        }));
+        assert_eq!(made(PluginCapabilityBit::Actuator, 1, 0), lacked);
+        assert_eq!(made(PluginCapabilityBit::Actuator, 1, 1), lacked);
         assert_eq!(made(PluginCapabilityBit::Actuator, 0, 0), None);
         assert_eq!(
             made(PluginCapabilityBit::Actuator, 0, 1),
-            Some(MakeDataError::Actuator(ActuatorError::ActivationAddress {
-                actuator: 1,
-                act_adr: 1,
-                act_num: 1,
-                na: 1,
+            Some(MakeDataError::References(ReferenceError::PastEnd {
+                field: "actuator_actadr",
+                index: 1,
+                adr: 1,
+                num: 1,
+                total: 1,
             }))
         );
     }

@@ -1023,7 +1023,10 @@ fn distance_from_the_world_reads_the_worlds_geoms_after_add_ground_plane() {
     assert_relative_eq!(before, 0.95, epsilon = 1e-9);
 
     model.add_ground_plane();
-    assert_eq!((model.body_geom_adr[0], model.body_geom_num[0]), (0, 2));
+    assert_eq!(
+        (model.body_geom_adr[0], model.body_geom_num[0]),
+        (Some(0), 2)
+    );
     assert_eq!(
         model.geom_body[1], 1,
         "the world's range covers the free sphere"

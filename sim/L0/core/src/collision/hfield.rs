@@ -92,11 +92,11 @@ mod tests {
         model.nbody = 2;
         model.body_parent.push(0); // body 1 parent = world
         model.body_rootid.push(1);
-        model.body_jnt_adr.push(0);
+        model.body_jnt_adr.push(None);
         model.body_jnt_num.push(0);
-        model.body_dof_adr.push(0);
+        model.body_dof_adr.push(None);
         model.body_dof_num.push(0);
-        model.body_geom_adr.push(1);
+        model.body_geom_adr.push(Some(1));
         model.body_geom_num.push(1);
         model.body_pos.push(Vector3::zeros());
         model.body_quat.push(UnitQuaternion::identity());
@@ -646,11 +646,11 @@ mod tests {
         model.nbody = 2;
         model.body_parent.push(0);
         model.body_rootid.push(1);
-        model.body_jnt_adr.push(0);
+        model.body_jnt_adr.push(None);
         model.body_jnt_num.push(0);
-        model.body_dof_adr.push(0);
+        model.body_dof_adr.push(None);
         model.body_dof_num.push(0);
-        model.body_geom_adr.push(1);
+        model.body_geom_adr.push(Some(1));
         model.body_geom_num.push(1);
         model.body_pos.push(Vector3::zeros());
         model.body_quat.push(UnitQuaternion::identity());
