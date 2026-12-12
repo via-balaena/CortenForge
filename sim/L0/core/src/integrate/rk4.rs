@@ -129,9 +129,7 @@ pub fn mj_runge_kutta(model: &Model, data: &mut Data) -> Result<(), StepError> {
         // filter and the range. A disabled actuator's act_dot too: it acts
         // with no force, and the advance leaves its activation (S4.8).
         for act_i in 0..model.nu {
-            let act_adr = model.actuator_act_adr[act_i];
-            for k in 0..model.actuator_act_num[act_i] {
-                let a = act_adr + k;
+            for a in model.actuator_act_range(act_i) {
                 let mut sum = 0.0;
                 for j in 0..3 {
                     sum += RK4_A[(i - 1) * 3 + j] * data.rk4_act_dot[j][a];
@@ -189,10 +187,8 @@ pub fn mj_runge_kutta(model: &Model, data: &mut Data) -> Result<(), StepError> {
     // actuator's advance with act_dot = 0 (`mj_advance`, `engine_forward.c:886-895`).
     if !disabled(model, DISABLE_ACTUATION) {
         for act_i in 0..model.nu {
-            let act_adr = model.actuator_act_adr[act_i];
             let is_disabled = actuator_disabled(model, act_i);
-            for k in 0..model.actuator_act_num[act_i] {
-                let a = act_adr + k;
+            for a in model.actuator_act_range(act_i) {
                 let dact_combined: f64 = (0..4)
                     .map(|j| {
                         let ad = if is_disabled {
@@ -217,8 +213,8 @@ pub fn mj_runge_kutta(model: &Model, data: &mut Data) -> Result<(), StepError> {
             // §34: Clamp activation to actrange (replaces muscle-only [0,1])
             if model.actuator_actlimited[act_i] {
                 let range = model.actuator_actrange[act_i];
-                for k in 0..model.actuator_act_num[act_i] {
-                    data.act[act_adr + k] = data.act[act_adr + k].clamp(range.0, range.1);
+                for a in model.actuator_act_range(act_i) {
+                    data.act[a] = data.act[a].clamp(range.0, range.1);
                 }
             }
         }

@@ -1611,6 +1611,45 @@ impl Model {
         }
     }
 
+    // ==================== Address Ranges ====================
+
+    /// Body `body`'s joints: `body_jnt_adr[body]` up to that plus
+    /// `body_jnt_num[body]`, empty for a body with none.
+    #[inline]
+    #[must_use]
+    pub fn body_jnt_range(&self, body: usize) -> std::ops::Range<usize> {
+        let adr = self.body_jnt_adr[body];
+        adr..adr + self.body_jnt_num[body]
+    }
+
+    /// Body `body`'s dofs: `body_dof_adr[body]` up to that plus
+    /// `body_dof_num[body]`, empty for a body with none.
+    #[inline]
+    #[must_use]
+    pub fn body_dof_range(&self, body: usize) -> std::ops::Range<usize> {
+        let adr = self.body_dof_adr[body];
+        adr..adr + self.body_dof_num[body]
+    }
+
+    /// Body `body`'s geoms: `body_geom_adr[body]` up to that plus
+    /// `body_geom_num[body]`, empty for a body with none.
+    #[inline]
+    #[must_use]
+    pub fn body_geom_range(&self, body: usize) -> std::ops::Range<usize> {
+        let adr = self.body_geom_adr[body];
+        adr..adr + self.body_geom_num[body]
+    }
+
+    /// Actuator `actuator`'s activations: `actuator_act_adr[actuator]` up to
+    /// that plus `actuator_act_num[actuator]`, empty for an actuator with
+    /// none.
+    #[inline]
+    #[must_use]
+    pub fn actuator_act_range(&self, actuator: usize) -> std::ops::Range<usize> {
+        let adr = self.actuator_act_adr[actuator];
+        adr..adr + self.actuator_act_num[actuator]
+    }
+
     // ==================== Convenience Name Lookups ====================
 
     /// Look up joint ID by name. Returns `None` if not found.

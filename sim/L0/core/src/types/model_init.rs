@@ -592,7 +592,7 @@ impl Model {
     /// the model's bodies and joints need.
     pub fn check_joint_layout(&self) -> Result<(), JointLayoutError> {
         for body in 0..self.nbody {
-            let joints = self.body_jnt_adr[body]..self.body_jnt_adr[body] + self.body_jnt_num[body];
+            let joints = self.body_jnt_range(body);
             let ndof: usize = joints.clone().map(|j| self.jnt_type[j].nv()).sum();
             if ndof > 6 {
                 return Err(JointLayoutError::TooManyDofs { body, ndof });
@@ -1308,9 +1308,7 @@ impl Model {
             let mut current = body_id;
             while current != 0 {
                 // Add joints attached to this body
-                let jnt_start = self.body_jnt_adr[current];
-                let jnt_end = jnt_start + self.body_jnt_num[current];
-                for jnt_id in jnt_start..jnt_end {
+                for jnt_id in self.body_jnt_range(current) {
                     self.body_ancestor_joints[body_id].push(jnt_id);
                     // Set bit in multi-word mask (supports unlimited joints)
                     let word = jnt_id / 64;
@@ -1770,7 +1768,7 @@ fn compute_body_lengths(model: &Model) -> Vec<f64> {
         }
     }
     for (b, body_size) in size.iter_mut().enumerate().skip(1) {
-        for g in model.body_geom_adr[b]..model.body_geom_adr[b] + model.body_geom_num[b] {
+        for g in model.body_geom_range(b) {
             let rbound = model.geom_rbound[g];
             if rbound > 0.0 {
                 *body_size = body_size.max(rbound + (data.xipos[b] - data.geom_xpos[g]).norm());

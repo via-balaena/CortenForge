@@ -180,9 +180,7 @@ pub fn mj_transmission_site(model: &Model, data: &mut Data) {
             {
                 let mut b = bca;
                 loop {
-                    let jnt_start = model.body_jnt_adr[b];
-                    let jnt_end = jnt_start + model.body_jnt_num[b];
-                    for jnt_id in jnt_start..jnt_end {
+                    for jnt_id in model.body_jnt_range(b) {
                         let dof_start = model.jnt_dof_adr[jnt_id];
                         let ndof = model.jnt_type[jnt_id].nv();
                         for d in dof_start..(dof_start + ndof) {

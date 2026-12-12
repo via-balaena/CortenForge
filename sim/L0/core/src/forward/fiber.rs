@@ -191,9 +191,7 @@ pub fn build_actuator_moment(
                 {
                     let mut b = bca;
                     loop {
-                        let js = model.body_jnt_adr[b];
-                        let je = js + model.body_jnt_num[b];
-                        for jid in js..je {
+                        for jid in model.body_jnt_range(b) {
                             let ds = model.jnt_dof_adr[jid];
                             let nd = model.jnt_type[jid].nv();
                             for d in ds..(ds + nd) {

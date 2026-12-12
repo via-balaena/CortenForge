@@ -210,7 +210,7 @@ fn mj_com_pos(model: &Model, data: &mut Data) {
         } else {
             b
         };
-        let joints = model.body_jnt_adr[body]..model.body_jnt_adr[body] + model.body_jnt_num[body];
+        let joints = model.body_jnt_range(body);
         for jnt in joints {
             let dof = model.jnt_dof_adr[jnt];
             let offset = data.subtree_com[model.body_rootid[body]] - data.xanchor[jnt];
