@@ -562,6 +562,42 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     ] {
         d.exact(f);
     }
+
+    // The bounding-volume hierarchies (RL-12e): each body's nodes whole, each
+    // on its own scale, but a node's geom only at a leaf: MuJoCo 3.5.0's
+    // midphase takes a leaf by its children and reads a geom there alone
+    // (`engine_collision_driver.c:673-698`), and under fusestatic a fused
+    // body's inner nodes hold stale ids (registry D-FUSESTATIC-BVH-NODEID).
+    for f in [
+        "body_bvhadr",
+        "body_bvhnum",
+        "body_bvh_child",
+        "body_bvh_depth",
+    ] {
+        d.exact(f);
+    }
+    let body_nodes = arr(&mj["body_bvh_child"]).len();
+    let leaves = d.where_mj(body_nodes, |m, i| {
+        arr(&arr(&m["body_bvh_child"])[i])
+            .iter()
+            .all(|c| c.as_i64() == Some(-1))
+    });
+    d.exact_at("body_bvh_nodeid", &leaves);
+    d.close_rows("body_bvh_aabb", body_nodes, |_| 6);
+    for f in [
+        "mesh_bvhadr",
+        "mesh_bvhnum",
+        "flex_bvhadr",
+        "flex_bvhnum",
+        "nbvhdynamic",
+    ] {
+        d.exact(f);
+    }
+    // Last, so that a doc whose counts differ is compared in every field
+    // above: under fusestatic MuJoCo 3.5.0 counts more static nodes than it
+    // makes (registry D-FUSESTATIC-BVH-COUNT).
+    d.exact("nbvhstatic");
+    d.exact("nbvh");
     d.fields
 }
 

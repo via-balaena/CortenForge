@@ -270,6 +270,22 @@ pub fn model_json(m: &Model) -> Value {
         "flex_elemnum": m.flex_elemnum,
         "flexvert_bodyid": m.flexvert_bodyid,
     });
+    // The bounding-volume hierarchies (RL-12e): each body's, mesh's and
+    // flex's first node and node count, the counts, and the bodies' nodes
+    // whole, which come first.
+    let body_nodes: usize = m.body_bvhnum.iter().sum();
+    let body_hierarchies = json!({
+        "body_bvhadr": opt_ids(m.body_bvhadr.iter().copied()), "body_bvhnum": m.body_bvhnum,
+        "body_bvh_aabb": rows(m.bvh_aabb.iter().take(body_nodes)),
+        "body_bvh_child": m.bvh_child.iter().take(body_nodes).map(|&c| opt_ids(c)).collect::<Vec<_>>(),
+        "body_bvh_depth": m.bvh_depth.iter().take(body_nodes).collect::<Vec<_>>(),
+        "body_bvh_nodeid": opt_ids(m.bvh_nodeid.iter().take(body_nodes).copied()),
+    });
+    let hierarchies = json!({
+        "mesh_bvhadr": opt_ids(m.mesh_bvhadr.iter().copied()), "mesh_bvhnum": m.mesh_bvhnum,
+        "flex_bvhadr": opt_ids(m.flex_bvhadr.iter().copied()), "flex_bvhnum": m.flex_bvhnum,
+        "nbvhdynamic": m.nbvhdynamic, "nbvhstatic": m.nbvhstatic, "nbvh": m.bvh_depth.len(),
+    });
     merge([
         counts,
         options,
@@ -285,6 +301,8 @@ pub fn model_json(m: &Model) -> Value {
         wraps,
         equalities,
         sensors_and_flex,
+        body_hierarchies,
+        hierarchies,
     ])
 }
 

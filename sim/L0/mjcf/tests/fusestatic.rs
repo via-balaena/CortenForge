@@ -3028,3 +3028,47 @@ fn a_fused_bodys_camera_or_light_is_no_fault() {
         assert_eq!(m.nbody, 2, "the body fused: {doc}");
     }
 }
+
+/// Three static bodies, a geom each, fused into the world beside a hinged
+/// body: [`each_document_fuses_as_mujoco`]'s case "a kept name put back at
+/// the loop's index".
+const THREE_FUSED_INTO_THE_WORLD: &str = r#"<mujoco><compiler fusestatic="true"/><worldbody><body pos="0 0 1"><geom size="0.1"/></body><body pos="1 0 1"><geom size="0.1"/></body><body name="K" pos="2 0 1"><joint type="hinge"/><geom size="0.1"/></body><body name="S" pos="3 0 1"><geom size="0.1"/></body></worldbody><sensor><framepos objtype="body" objname="K"/></sensor></mujoco>"#;
+
+/// Under `fusestatic` the hierarchy counts are the nodes the hierarchies
+/// hold: the world's over its three geoms (5) and the hinged body's (1).
+/// MuJoCo 3.5.0 counts 8 (registry `D-FUSESTATIC-BVH-COUNT`): its
+/// `FuseStatic` counts each fusion's change, and its `SetSizes` every
+/// hierarchy again.
+#[test]
+fn a_fused_models_hierarchies_count_the_nodes_they_hold() {
+    let model = load_model(THREE_FUSED_INTO_THE_WORLD).unwrap();
+    assert_eq!(model.body_bvhadr, [Some(0), Some(5)]);
+    assert_eq!(model.body_bvhnum, [5, 1]);
+    assert_eq!(model.nbvhstatic, 6);
+    assert_eq!(model.nbvhdynamic, 0);
+    assert_eq!(model.bvh_aabb.len(), 6);
+    assert_eq!(model.bvh_depth.len(), 6);
+}
+
+/// Under `fusestatic` a fused body's inner nodes hold no geom, as an
+/// unfused body's do, and its leaves its geoms in MuJoCo 3.5.0's order.
+/// MuJoCo's inner nodes hold 0 and 1 here (registry
+/// `D-FUSESTATIC-BVH-NODEID`).
+#[test]
+fn a_fused_bodys_inner_nodes_hold_no_geom() {
+    let model = load_model(THREE_FUSED_INTO_THE_WORLD).unwrap();
+    assert_eq!(
+        model.bvh_child[..5],
+        [
+            [Some(1), Some(2)],
+            [None, None],
+            [Some(3), Some(4)],
+            [None, None],
+            [None, None],
+        ]
+    );
+    assert_eq!(
+        model.bvh_nodeid[..5],
+        [None, Some(0), None, Some(1), Some(2)]
+    );
+}
