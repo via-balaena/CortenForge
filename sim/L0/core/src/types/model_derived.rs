@@ -58,11 +58,12 @@ impl Model {
     /// above it.
     ///
     /// # Errors
-    /// The [`ModelError`] `check_joint_layout`, `check_ranges`,
-    /// `check_actuators`, `check_tendons` or
+    /// The [`ModelError`] `check_references`, `check_joint_layout`,
+    /// `check_ranges`, `check_actuators`, `check_tendons` or
     /// [`Self::compute_history_addresses`] finds; the model is then
     /// unchanged.
     pub fn recompute_derived(&mut self) -> Result<(), ModelError> {
+        self.check_references()?;
         self.check_joint_layout()?;
         self.check_ranges()?;
         self.check_actuators()?;
