@@ -125,6 +125,81 @@ impl Bounds {
     }
 }
 
+/// MuJoCo's model fields the goldens written before Rigid-loading RL-12e
+/// lack (`assets/census/fields.json`, written by
+/// `scripts/gen_census_fields.py` with the oracle `golden/meta.json` names,
+/// checked on read): the file names the fields once and gives each doc's
+/// values in that order, and lists under `stops` the docs the oracle stopped
+/// on while loading them.
+struct Fields {
+    names: Vec<String>,
+    docs: serde_json::Map<String, Value>,
+    stops: serde_json::Map<String, Value>,
+}
+
+impl Fields {
+    fn read(dir: &Path) -> Self {
+        let file = read_json(&dir.join("fields.json"));
+        let meta = read_json(&dir.join("golden").join("meta.json"));
+        assert_eq!(
+            file["oracle"], meta["oracle"],
+            "fields.json and the golden name different oracles"
+        );
+        let names = file["fields"]
+            .as_array()
+            .expect("fields.json fields")
+            .iter()
+            .map(|n| n.as_str().expect("a field's name").to_string())
+            .collect();
+        let object = |key: &str| {
+            file[key]
+                .as_object()
+                .unwrap_or_else(|| panic!("fields.json {key}"))
+                .clone()
+        };
+        Self {
+            names,
+            docs: object("docs"),
+            stops: object("stops"),
+        }
+    }
+
+    /// Puts the file's fields for `doc` into its golden `mj`. A doc the file
+    /// gives fields for must have a golden that loads and holds none of them.
+    /// A golden that loads and that the file gives none for must hold them
+    /// all, unless the oracle stopped on its doc.
+    fn fill(&self, doc: &str, mj: &mut Value) {
+        let loads = mj["status"] == "ok";
+        let Some(model) = mj.get_mut("model").and_then(Value::as_object_mut) else {
+            assert!(
+                !loads && !self.docs.contains_key(doc),
+                "fields.json: {doc}'s golden holds no model"
+            );
+            return;
+        };
+        let Some(values) = self.docs.get(doc) else {
+            assert!(
+                self.names.iter().all(|n| model.contains_key(n)) || self.stops.contains_key(doc),
+                "{doc}: its golden holds none of the fields fields.json names, and the file gives none"
+            );
+            return;
+        };
+        let values = values.as_array().expect("fields.json: a doc's values");
+        assert_eq!(
+            values.len(),
+            self.names.len(),
+            "fields.json: {doc}'s values against its fields"
+        );
+        for (name, value) in self.names.iter().zip(values) {
+            assert!(
+                !model.contains_key(name),
+                "fields.json names {doc}, whose golden holds {name}"
+            );
+            model.insert(name.clone(), value.clone());
+        }
+    }
+}
+
 #[test]
 fn layer_e_parity_census() {
     let dir = census_dir();
@@ -137,6 +212,7 @@ fn layer_e_parity_census() {
     );
 
     let bounds = Bounds::read(&dir);
+    let fields = Fields::read(&dir);
     let mut got = BTreeMap::new();
     for doc in &golden {
         let xml_path = dir.join("docs").join(format!("{doc}.xml"));
@@ -144,6 +220,7 @@ fn layer_e_parity_census() {
             .unwrap_or_else(|e| panic!("read {}: {e}", xml_path.display()));
         let mut mj = read_json(&dir.join("golden").join(format!("{doc}.json")));
         bounds.fill(doc, &mut mj);
+        fields.fill(doc, &mut mj);
         got.insert(doc.clone(), ratchet::verdict(&mj, &ours::record(&xml)));
     }
 

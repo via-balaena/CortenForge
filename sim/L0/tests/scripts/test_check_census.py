@@ -106,6 +106,8 @@ def base_census(census):
     census.write("golden/meta.json", "{}\n")
     census.write("manifest.tsv", "# manifest\n")
     census.write("divergences.tsv", "# registry\nID\tarea\nD-X\tx\n")
+    census.write("bounds.json", '{"docs":{}}\n')
+    census.write("fields.json", '{"docs":{}}\n')
     for doc in BASE_ROWS:
         census.add_doc(doc)
     census.write_verdicts()
@@ -118,6 +120,8 @@ CASES = [
     ("add a doc with its golden, manifest line and row",
      [lambda c: (c.add_doc(N), c.set_row(N, "agree"), c.set_floor(3))], None),
     ("edit a golden", [lambda c: c.write(f"golden/{A}.json", '{"status":"ok" }\n')], "append-only"),
+    ("edit bounds.json", [lambda c: c.write("bounds.json", '{"docs":{} }\n')], "append-only"),
+    ("edit fields.json", [lambda c: c.write("fields.json", '{"docs":{} }\n')], "append-only"),
     ("delete a doc", [lambda c: (c.remove(f"docs/{A}.xml"), c.remove(f"golden/{A}.json"))],
      "append-only"),
     ("rename a doc", [lambda c: (c.remove(f"docs/{A}.xml"), c.write(f"docs/{N}.xml", "<mujoco/>\n"))],
