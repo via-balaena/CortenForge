@@ -167,7 +167,7 @@ impl Fields {
     /// Puts the file's fields for `doc` into its golden `mj`. A doc the file
     /// gives fields for must have a golden that loads and holds none of them.
     /// A golden that loads and that the file gives none for must hold them
-    /// all, unless the oracle stopped on its doc.
+    /// all, unless the file lists it under `stops`.
     fn fill(&self, doc: &str, mj: &mut Value) {
         let loads = mj["status"] == "ok";
         let Some(model) = mj.get_mut("model").and_then(Value::as_object_mut) else {
