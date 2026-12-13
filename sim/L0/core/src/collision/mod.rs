@@ -39,7 +39,7 @@ pub(crate) fn finite_rotation(
 
 use crate::types::{
     Contact, DISABLE_CONSTRAINT, DISABLE_CONTACT, DISABLE_FILTERPARENT, DISABLE_MIDPHASE, Data,
-    ENABLE_OVERRIDE, ENABLE_SLEEP, GeomType, Model, SleepState, disabled, enabled,
+    ENABLE_OVERRIDE, ENABLE_SLEEP, GeomType, Model, SleepState, StepError, disabled, enabled,
 };
 
 use self::broadphase::{BodyGeoms, bodyflex_pairs, filter_sphere};
@@ -448,7 +448,13 @@ pub(crate) fn assign_friction(model: &Model, source: &[f64; 5]) -> [f64; 5] {
 ///
 /// This function is called after forward kinematics (`mj_fwd_position`) so
 /// `geom_xpos` and `geom_xmat` are up-to-date.
-pub(crate) fn mj_collision(model: &Model, data: &mut Data) {
+///
+/// # Errors
+///
+/// [`StepError::InvalidCondim`] naming the first emitted contact in listed
+/// order whose resolved `condim` (`mj_contactParam`, or `<pair>`'s `condim`)
+/// is outside `1..=6`.
+pub(crate) fn mj_collision(model: &Model, data: &mut Data) -> Result<(), StepError> {
     // Unconditional reset (S4.1 — matches MuJoCo's mj_collision).
     data.contacts.clear();
     data.ncon = 0;
@@ -458,7 +464,7 @@ pub(crate) fn mj_collision(model: &Model, data: &mut Data) {
     // S4.1: Skip collision detection when contacts or constraints are disabled.
     let nbodyflex = model.nbody + model.nflex;
     if disabled(model, DISABLE_CONTACT) || disabled(model, DISABLE_CONSTRAINT) || nbodyflex < 2 {
-        return;
+        return Ok(());
     }
 
     let sleep_enabled = enabled(model, ENABLE_SLEEP);
@@ -595,8 +601,35 @@ pub(crate) fn mj_collision(model: &Model, data: &mut Data) {
     let mut ordered: Vec<(ListPlace, Contact)> =
         places.into_iter().zip(data.contacts.drain(..)).collect();
     ordered.sort_by_key(|(place, _)| *place);
-    data.contacts
-        .extend(ordered.into_iter().map(|(_, contact)| contact));
+    let mut invalid = None;
+    for (idx, (place, contact)) in ordered.into_iter().enumerate() {
+        if invalid.is_none() {
+            let condim = resolved_condim(model, &place, &contact);
+            if !(1..=6).contains(&condim) {
+                invalid = Some((idx, condim));
+            }
+        }
+        data.contacts.push(contact);
+    }
+    data.ncon = data.contacts.len();
+    if let Some((contact, condim)) = invalid {
+        return Err(StepError::InvalidCondim { contact, condim });
+    }
+    Ok(())
+}
+
+/// Signed `condim` resolved for an emitted contact (`mj_contactParam`,
+/// `engine_collision_driver.c:1305-1398`, or `pair_dim[ipair]` at `:1620-1621`).
+fn resolved_condim(model: &Model, place: &ListPlace, contact: &Contact) -> i32 {
+    if let Some(pair_id) = place.explicit_pair() {
+        return model.contact_pairs[pair_id].condim;
+    }
+    match (contact.geom, contact.flex) {
+        ([Some(g1), Some(g2)], _) => contact_param(model, g1, g2).0,
+        ([Some(g), None], [None, Some(f)]) => contact_param_geom_flex(model, g, f).0,
+        ([None, None], [Some(f1), Some(f2)]) => contact_param_flexes(model, f1, f2).0,
+        _ => i32::try_from(contact.dim).unwrap_or(i32::MAX),
+    }
 }
 
 /// Collide one geom pair of a pair of bodies and list its contacts as MuJoCo

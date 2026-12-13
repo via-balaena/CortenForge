@@ -1061,6 +1061,25 @@ pub enum StepError {
         /// The island, an index into `Data::island_itreeadr`.
         island: usize,
     },
+    /// A contact's resolved `condim` (or `Contact::dim`) is outside `1..=6`:
+    /// MuJoCo 3.5.0's `mj_contactParam` stops there ("Invalid condim value:
+    /// …", `engine_collision_driver.c:1394-1397`; for an explicit `<pair>`,
+    /// whose `pair_dim` bypasses `mj_contactParam` at `:1620-1621`, MuJoCo
+    /// under-allocates or reads past the contact rows), so the position stage
+    /// refuses it after collision. `sim-mjcf` refuses a geom's or pair's
+    /// `condim` outside `{1, 3, 4, 6}` and a flex's outside `1..=6` at load,
+    /// so only a `Model` or `Contact` built or mutated in code reaches this
+    /// error. Checked on contacts collision emits (and in
+    /// `check_contact_frames`); where a plane–flex pair
+    /// (`mj_collidePlaneFlex`, `:1671`) or a dim-3 flex's internal pass
+    /// (`mj_collideFlexInternal`, `:1771`) emits no contact, no error is
+    /// returned.
+    InvalidCondim {
+        /// The contact, an index into `Data::contacts`.
+        contact: usize,
+        /// Its resolved `condim`.
+        condim: i32,
+    },
 }
 
 impl std::fmt::Display for StepError {
@@ -1122,6 +1141,9 @@ impl std::fmt::Display for StepError {
             }
             Self::SleepingTreeInIsland { tree, island } => {
                 write!(f, "found sleeping tree {tree} in island {island}")
+            }
+            Self::InvalidCondim { contact, condim } => {
+                write!(f, "contact {contact}: invalid condim value {condim}")
             }
         }
     }

@@ -17,9 +17,9 @@ use super::assembly::finalize_constraint_row;
 /// Assemble contact constraint rows (Phase 3f).
 ///
 /// Handles three contact types:
-/// - **Pyramidal** (cone == 0, μ ≥ 1e-10): 2*(dim-1) facet rows per contact
-/// - **Elliptic** (cone == 1, μ ≥ 1e-10): dim rows per contact
-/// - **Frictionless** (μ < 1e-10): dim rows per contact
+/// - **Pyramidal** (dim ≥ 2, cone == 0, μ ≥ 1e-10): 2*(dim-1) facet rows per contact
+/// - **Elliptic** (dim ≥ 2, cone == 1, μ ≥ 1e-10): dim rows per contact
+/// - **Frictionless** (dim == 1 or μ < 1e-10): dim rows per contact
 ///
 /// Returns the first row and the contact index of each pyramidal or
 /// elliptic contact, for [`regularize_cones`].
@@ -55,8 +55,8 @@ pub(super) fn assemble_contact_rows(
         let si = contact.solimp;
         // includemargin = margin - gap, computed at contact creation.
         let margin = contact.includemargin;
-        let is_elliptic = dim >= 3 && model.cone == 1 && contact.mu[0] >= 1e-10;
-        let is_pyramidal = dim >= 3 && model.cone == 0 && contact.mu[0] >= 1e-10;
+        let is_elliptic = dim >= 2 && model.cone == 1 && contact.mu[0] >= 1e-10;
+        let is_pyramidal = dim >= 2 && model.cone == 0 && contact.mu[0] >= 1e-10;
 
         // Precompute contact bodyweight for DT-39
         let bw_contact = compute_contact_bodyweight(model, data, contact);

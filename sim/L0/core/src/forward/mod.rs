@@ -156,10 +156,12 @@ impl Data {
     /// was made by a model of other dimensions or an input array was resized,
     /// `Err(StepError::TendonEqualityWithSleep)` or
     /// `Err(StepError::FlexEqualityWithSleep)` if sleep is enabled and a
-    /// tendon or flex equality is active, `Err(StepError::UndefinedContactFrame)`
-    /// if a contact's normal, as its collision function wrote it, is shorter
-    /// than 0.5, and `Err(StepError::ConstraintWithoutTree)` if, at the dense
-    /// size with islands, a contact between two static geoms made rows.
+    /// tendon or flex equality is active, `Err(StepError::InvalidCondim)` if a
+    /// contact's resolved `condim` is outside `1..=6`,
+    /// `Err(StepError::UndefinedContactFrame)` if a contact's normal, as its
+    /// collision function wrote it, is shorter than 0.5, and
+    /// `Err(StepError::ConstraintWithoutTree)` if, at the dense size with
+    /// islands, a contact between two static geoms made rows.
     pub fn step1(&mut self, model: &Model) -> Result<(), StepError> {
         check::check_step_inputs(model, self)?;
         check::check_equality_sleep(model)?;
@@ -210,9 +212,11 @@ impl Data {
     /// if `self` was made by a model of other dimensions or an input array
     /// was resized, with `ENABLE_FWDINV` under an integrator the discrete
     /// inverse dynamics refuse when the comparison reaches the inverse (the
-    /// pass made constraint rows; `UnsupportedInverseDiscrete`), or if forward
+    /// pass made constraint rows; `UnsupportedInverseDiscrete`), if forward
     /// acceleration computation fails (`CholeskyFailed` under the implicit
-    /// spring-damper integrator, or when Newton's sparse Hessian loses rank).
+    /// spring-damper integrator, or when Newton's sparse Hessian loses rank),
+    /// or if `mj_sleep` meets an island holding a sleeping tree
+    /// (`SleepingTreeInIsland`).
     pub fn step2(&mut self, model: &Model) -> Result<(), StepError> {
         // §53: RK4 is not compatible with split-step — warn if configured.
         if model.integrator == Integrator::RungeKutta4 {
@@ -262,10 +266,13 @@ impl Data {
     /// - `ENABLE_FWDINV` is set under an integrator the discrete inverse
     ///   dynamics refuse, and the forward pass made constraint rows, so that
     ///   the comparison reaches the inverse (`UnsupportedInverseDiscrete`)
-    /// - A contact's normal, as its collision function wrote it, is shorter
-    ///   than 0.5 (`UndefinedContactFrame`)
+    /// - A contact's resolved `condim` is outside `1..=6` (`InvalidCondim`), or
+    ///   its normal, as its collision function wrote it, is shorter than 0.5
+    ///   (`UndefinedContactFrame`)
     /// - At the dense size with islands, a contact between two static geoms
     ///   made rows (`ConstraintWithoutTree`)
+    /// - `mj_sleep` meets an island holding a sleeping tree
+    ///   (`SleepingTreeInIsland`)
     ///
     /// NaN/divergence in qpos, qvel, or qacc triggers auto-reset (matching
     /// MuJoCo). Disable with `DISABLE_AUTORESET`. Use `data.divergence_detected()`
@@ -346,9 +353,11 @@ impl Data {
     /// made by a model of other dimensions or an input array was resized,
     /// `Err(StepError::TendonEqualityWithSleep)` or
     /// `Err(StepError::FlexEqualityWithSleep)` if sleep is enabled and a
-    /// tendon or flex equality is active, `Err(StepError::UndefinedContactFrame)`
-    /// if a contact's normal, as its collision function wrote it, is shorter than
-    /// 0.5, `Err(StepError::ConstraintWithoutTree)` if, at the dense size with
+    /// tendon or flex equality is active, `Err(StepError::InvalidCondim)` if a
+    /// contact's resolved `condim` is outside `1..=6`,
+    /// `Err(StepError::UndefinedContactFrame)` if a contact's normal, as its
+    /// collision function wrote it, is shorter than 0.5,
+    /// `Err(StepError::ConstraintWithoutTree)` if, at the dense size with
     /// islands, a contact between two static geoms made rows, and
     /// `Err(StepError::CholeskyFailed)` under the implicit spring-damper
     /// integrator when its modified mass matrix is not positive definite, or
@@ -401,7 +410,8 @@ impl Data {
     /// if `self` was made by a model of other dimensions or an input array
     /// was resized, if `skipstage` is `MjStage::None` with sleep enabled and a
     /// tendon or flex equality active (`TendonEqualityWithSleep`,
-    /// `FlexEqualityWithSleep`) or a contact's normal shorter than 0.5
+    /// `FlexEqualityWithSleep`) or a contact's resolved `condim` outside
+    /// `1..=6` (`InvalidCondim`) or a contact's normal shorter than 0.5
     /// (`UndefinedContactFrame`) or, at the dense size with islands, a contact
     /// between two static geoms that made rows (`ConstraintWithoutTree`), or
     /// if the implicit spring-damper integrator's factorization fails or
@@ -472,11 +482,12 @@ impl Data {
     ///
     /// # Errors
     ///
-    /// After each collision, [`StepError::UndefinedContactFrame`]
-    /// ([`check::check_contact_frames`]). In [`Pass::Forward`], from the
-    /// island partition, [`StepError::ConstraintWithoutTree`] (`mj_island`).
-    /// In [`Pass::Inverse`] only, after
-    /// collision: [`StepError::ContactWithSleepingGeom`]
+    /// After each collision, [`StepError::InvalidCondim`] (`mj_collision`,
+    /// [`check::check_contact_frames`]) and
+    /// [`StepError::UndefinedContactFrame`] ([`check::check_contact_frames`]).
+    /// In [`Pass::Forward`], from the island partition,
+    /// [`StepError::ConstraintWithoutTree`] (`mj_island`). In [`Pass::Inverse`]
+    /// only, after collision: [`StepError::ContactWithSleepingGeom`]
     /// ([`check::check_contacts_awake`]), which the forward pass's contact
     /// wake leaves nothing to refuse.
     pub(crate) fn position_stage(
@@ -505,14 +516,14 @@ impl Data {
             crate::island::mj_update_sleep_arrays(model, self);
         }
 
-        crate::collision::mj_collision(model, self);
+        crate::collision::mj_collision(model, self)?;
         check::check_contact_frames(self)?;
 
         // Wake-on-contact: if sleeping body touched awake body, wake it
         // and re-run collision for the newly-awake tree's geoms (§16.5c)
         if wakes && crate::island::mj_wake_collision(model, self) {
             crate::island::mj_update_sleep_arrays(model, self);
-            crate::collision::mj_collision(model, self);
+            crate::collision::mj_collision(model, self)?;
             check::check_contact_frames(self)?;
         }
 
