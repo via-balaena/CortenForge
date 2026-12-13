@@ -434,6 +434,19 @@ M6 was the measurement alone. Jon extended it: its end is the tube on its mandre
   - Every M6b change bit for bit, M5's suite and the tube's run included.
   - The app shows Leg 0's 10k run from rest to the end of the hold at simulated over wall time of at least 1, on
     the 4070 Ti, with the frame rate kept. 50k and 100k are reported, not gated.
+- **M6 is done; the gate held** (2026-12-13):
+  - M6a measured, against Leg 0, at every size;
+  - M6b's first change bit for bit and measured;
+  - M6c's view keeps real time on the 10k run.
+
+  Left from M6b's list, not needed for the gate:
+  - several steps a graph;
+  - fewer kernels a step;
+  - the spike's tuning;
+  - `contact`'s fixed cost.
+
+  Real time at 50k (0.46 headless) and 100k (0.22) needs those and faster kernels: at 100k the GPU alone takes about
+  120 µs of the 32.5 a step allows.
 - **Risks.**
   - The window and CUDA share the GPU. Windows time-slices graphics and compute, so a frame may delay steps; M6c
     measures it.
