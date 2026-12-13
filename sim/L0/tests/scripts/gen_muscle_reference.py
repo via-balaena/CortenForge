@@ -52,6 +52,13 @@ implicit and implicitfast, whose velocity derivative of the muscle force
 (`mjd_muscleGain_vel`, engine_derivative.c:781-826) divides by the same
 clamped quantities, and record qpos and qvel.
 
+`ra_hinge_muscle` is Rounding B review RA's three-body chain (`gen_types1.py`
+actuator 0, ledger L272): `<muscle joint="h1" force="20"
+lengthrange="-1.5 1.5" range="0.75 1.05" vmax="1.5"/>` under `implicitfast` at
+the 12 `default_rng(5)` states, recording `actuator_velocity` and
+`qfrc_actuator` after `mj_forward` and `qDeriv`, `qpos` and `qvel` after
+`mj_step`.
+
 Each fixture isolates one difference: auto_force the resolution of the force
 (its range is wide and its gain and bias parameters equal), bias_from_biasprm
 the bias's parameters, narrow_range the clamps (its forces are explicit),
@@ -111,6 +118,78 @@ FIXTURES = {
 # Fixtures that also step once under each implicit integrator.
 STEPPED = ("narrow_range", "tiny_fv")
 
+RA_HINGE_MUSCLE_XML = """<mujoco>
+  <option timestep="0.002" integrator="implicitfast"/>
+  <worldbody>
+    <body name="b1" pos="0 0 1">
+      <joint name="h1" axis="0 1 0" damping="0.37"/>
+      <inertial pos="0.15 0 0" mass="0.9" diaginertia="0.004 0.03 0.03"/>
+      <geom type="box" size="0.15 0.03 0.03" pos="0.15 0 0"/>
+      <body name="b2" pos="0.3 0 0">
+        <joint name="h2" axis="0 0 1" damping="1.13"/>
+        <inertial pos="0.15 0 0" mass="0.7" diaginertia="0.003 0.02 0.02"/>
+        <geom type="box" size="0.15 0.03 0.03" pos="0.15 0 0"/>
+        <body name="b3" pos="0.3 0 0">
+          <joint name="sl" type="slide" axis="0 1 0" damping="2.7"/>
+          <inertial pos="0 0 0" mass="0.4" diaginertia="0.0004 0.0005 0.0006"/>
+          <geom type="box" size="0.05 0.04 0.03"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <tendon><fixed name="tf"><joint joint="h1" coef="0.5"/><joint joint="h2" coef="-1.2"/><joint joint="sl" coef="0.7"/></fixed></tendon>
+  <actuator>
+    <muscle joint="h1" force="20" lengthrange="-1.5 1.5" range="0.75 1.05" vmax="1.5"/>
+  </actuator>
+</mujoco>"""
+
+
+def ra_hinge_muscle():
+    """RA's L272 probe (gen_types1.py actuator 0): 12 default_rng(5) states."""
+    m = mujoco.MjModel.from_xml_string(RA_HINGE_MUSCLE_XML)
+    d = mujoco.MjData(m)
+    rng = np.random.default_rng(5)
+    states = []
+    for _ in range(12):
+        mujoco.mj_resetData(m, d)
+        qpos = m.qpos0 + rng.uniform(-0.8, 0.8, m.nq)
+        qvel = rng.uniform(-2, 2, m.nv)
+        ctrl = rng.uniform(0, 1, m.nu)
+        act = rng.uniform(0, 1, m.na)
+        d.qpos[:] = qpos
+        d.qvel[:] = qvel
+        d.ctrl[:] = ctrl
+        d.act[:] = act
+        mujoco.mj_forward(m, d)
+        vel = floats(d.actuator_velocity)
+        frc = floats(d.qfrc_actuator)
+        mujoco.mj_resetData(m, d)
+        d.qpos[:] = qpos
+        d.qvel[:] = qvel
+        d.ctrl[:] = ctrl
+        d.act[:] = act
+        mujoco.mj_step(m, d)
+        states.append({
+            "qpos": floats(qpos),
+            "qvel": floats(qvel),
+            "ctrl": floats(ctrl),
+            "act": floats(act),
+            "actuator_velocity": vel,
+            "qfrc_actuator": frc,
+            "qDeriv": floats(d.qDeriv),
+            "qpos_after": floats(d.qpos),
+            "qvel_after": floats(d.qvel),
+        })
+    return {
+        "xml": RA_HINGE_MUSCLE_XML,
+        "lengthrange": floats(m.actuator_lengthrange[0]),
+        "acc0": float(m.actuator_acc0[0]),
+        "D_rownnz": [int(x) for x in m.D_rownnz],
+        "D_rowadr": [int(x) for x in m.D_rowadr],
+        "D_colind": [int(x) for x in m.D_colind],
+        "states": states,
+    }
+
 
 def floats(a):
     return [float(x) for x in np.asarray(a).ravel()]
@@ -165,10 +244,13 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     marker = oracle()
-    doc = {"oracle": marker,
-           "fixtures": finite_or_string([fixture(name, *f) for name, f in FIXTURES.items()])}
+    doc = {
+        "oracle": marker,
+        "fixtures": finite_or_string([fixture(name, *f) for name, f in FIXTURES.items()]),
+        "ra_hinge_muscle": finite_or_string(ra_hinge_muscle()),
+    }
     write(os.path.join(sys.argv[1], "muscle.json"), doc)
-    print(f"{len(FIXTURES)} fixtures -> {sys.argv[1]}")
+    print(f"{len(FIXTURES)} fixtures + ra_hinge_muscle -> {sys.argv[1]}")
 
 
 if __name__ == "__main__":

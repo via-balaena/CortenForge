@@ -55,7 +55,7 @@ tempfile = { workspace = true }
 tracing-core = { workspace = true }
 # Parse the checked-in MuJoCo golden values for the forward-conformance harness
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [features]
 default = ["hfields"]

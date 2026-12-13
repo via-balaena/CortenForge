@@ -206,9 +206,17 @@ fn assert_implicit_steps(name: &str) {
 /// A written `lengthrange` is kept, as MuJoCo 3.5.0's compiler keeps it
 /// (ledgers L37, L272): a muscle on an unlimited hinge, its range written,
 /// loads with the written (-1.5, 1.5), where MuJoCo refuses the model without
-/// it (the range's simulation does not converge).
+/// it (the range's simulation does not converge), and Rounding B review RA's
+/// three-body `implicitfast` muscle probe (`ra_hinge_muscle`, 12
+/// `default_rng(5)` states) matches MuJoCo 3.5.0 in `actuator_velocity` and
+/// `qfrc_actuator` after `forward` and in `qDeriv`, `qpos` and `qvel` after
+/// `step`, bit for bit on macOS arm64 (and within `1e-11` relative elsewhere,
+/// any `NaN` failing).
 #[test]
 fn a_written_length_range_is_kept() {
+    const BITWISE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    const TOL: f64 = 1e-11;
+
     let model = load_model(
         r#"<mujoco>
           <worldbody>
@@ -224,4 +232,86 @@ fn a_written_length_range_is_kept() {
     )
     .expect("load");
     assert_eq!(model.actuator_lengthrange[0], (-1.5, 1.5));
+
+    let usizes = |v: &Value| -> Vec<usize> {
+        v.as_array()
+            .expect("array")
+            .iter()
+            .map(|x| usize::try_from(x.as_u64().expect("u64")).expect("usize"))
+            .collect()
+    };
+    let check = |what: &str, ours: &[f64], theirs: &[f64]| {
+        assert_eq!(ours.len(), theirs.len(), "{what}: length");
+        for (i, (&a, &b)) in ours.iter().zip(theirs).enumerate() {
+            let ok = if BITWISE {
+                a.to_bits() == b.to_bits() && !a.is_nan()
+            } else {
+                (a - b).abs() <= TOL * b.abs().max(1.0)
+            };
+            assert!(
+                ok,
+                "{what}[{i}]: ours {a:e} ({:016x}), MuJoCo {b:e} ({:016x})",
+                a.to_bits(),
+                b.to_bits()
+            );
+        }
+    };
+
+    let golden = golden();
+    let case = &golden["ra_hinge_muscle"];
+    let model = load_model(case["xml"].as_str().expect("xml")).expect("load");
+    let lr = floats(&case["lengthrange"]);
+    assert_eq!(model.actuator_lengthrange[0], (lr[0], lr[1]));
+    check(
+        "ra_hinge_muscle acc0",
+        &[model.actuator_acc0[0]],
+        &[num(&case["acc0"])],
+    );
+    let (rownnz, rowadr, colind) = (
+        usizes(&case["D_rownnz"]),
+        usizes(&case["D_rowadr"]),
+        usizes(&case["D_colind"]),
+    );
+    let states = case["states"].as_array().expect("states");
+    assert_eq!(states.len(), 12, "ra_hinge_muscle: 12 states");
+    for (k, s) in states.iter().enumerate() {
+        let init = |d: &mut sim_core::Data| {
+            d.qpos.as_mut_slice().copy_from_slice(&floats(&s["qpos"]));
+            d.qvel.as_mut_slice().copy_from_slice(&floats(&s["qvel"]));
+            d.ctrl.as_mut_slice().copy_from_slice(&floats(&s["ctrl"]));
+            d.act.as_mut_slice().copy_from_slice(&floats(&s["act"]));
+        };
+        let mut d = model.make_data();
+        init(&mut d);
+        d.forward(&model).expect("forward");
+        check(
+            &format!("state {k} actuator_velocity"),
+            &d.actuator_velocity,
+            &floats(&s["actuator_velocity"]),
+        );
+        check(
+            &format!("state {k} qfrc_actuator"),
+            d.qfrc_actuator.as_slice(),
+            &floats(&s["qfrc_actuator"]),
+        );
+
+        let mut d = model.make_data();
+        init(&mut d);
+        d.step(&model).expect("step");
+        let qderiv: Vec<f64> = (0..model.nv)
+            .flat_map(|r| (rowadr[r]..rowadr[r] + rownnz[r]).map(move |j| (r, j)))
+            .map(|(r, j)| d.qDeriv[(r, colind[j])])
+            .collect();
+        check(&format!("state {k} qDeriv"), &qderiv, &floats(&s["qDeriv"]));
+        check(
+            &format!("state {k} qpos_after"),
+            d.qpos.as_slice(),
+            &floats(&s["qpos_after"]),
+        );
+        check(
+            &format!("state {k} qvel_after"),
+            d.qvel.as_slice(),
+            &floats(&s["qvel_after"]),
+        );
+    }
 }

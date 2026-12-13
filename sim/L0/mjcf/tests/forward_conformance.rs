@@ -212,3 +212,33 @@ fn forward_matches_mujoco_golden() {
         failures.join("\n  ")
     );
 }
+
+/// `cortenforge-sim-mjcf`'s dev-dependency `serde_json` parses golden JSON
+/// floats to the exact `f64` Python wrote (`features = ["float_roundtrip"]`,
+/// ledger L272), matching `str::parse::<f64>` bit for bit even when `sim-mjcf`
+/// is tested without `sim-conformance-tests` in the build graph.
+#[test]
+fn golden_json_parses_each_float_to_exact_bits() {
+    let mut checked = 0usize;
+    for fx in fixtures() {
+        for raw in fx
+            .golden
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-')))
+            .filter(|t| t.contains('.') && (t.as_bytes()[0].is_ascii_digit() || t.starts_with('-')))
+        {
+            if let Ok(want) = raw.parse::<f64>()
+                && let Ok(got) = serde_json::from_str::<f64>(raw)
+            {
+                assert_eq!(
+                    got.to_bits(),
+                    want.to_bits(),
+                    "JSON float {raw:?}: serde_json {got:e} ({:016x}) vs parse {want:e} ({:016x})",
+                    got.to_bits(),
+                    want.to_bits()
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 100, "checked {checked} floats");
+}
