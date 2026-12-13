@@ -45,7 +45,7 @@ pub const fn everything(a: R, b: R, block: Block, flag: bool) -> [R; 4] {
     let [p, q] = pair(a);
     let n: u32 = block.count + 1u32;
     let chosen = if flag { x } else if a > b { z } else { 2.0 };
-    let magnitude = (sum.abs().max(CUTOFF)).sqrt().ln();
+    let magnitude = (sum.abs().max(CUTOFF)).sqrt().floor();
     let clamped = a.clamp(0.0, 1.0) - -b;
     let as_float = (n % 2u32) as R + (a as i32) as R;
     [chosen, magnitude + p * q, clamped, as_float - 2.]
@@ -77,7 +77,7 @@ fn the_subset_translates_and_validates() {
         "    let destructured_1 = pair(a);\n    let p = destructured_1[0];\n    let q = destructured_1[1];",
         "    let n: u32 = block.count + 1u;",
         "    let chosen = select(select(2.0, z, a > b), x, flag);",
-        "    let magnitude = log(sqrt(max(abs(sum), CUTOFF)));",
+        "    let magnitude = floor(sqrt(max(abs(sum), CUTOFF)));",
         "    let clamped = clamp(a, 0.0, 1.0) - -b;",
         "    let as_float = f32(n % 2u) + f32(i32(a));",
         "    return array(chosen, magnitude + (p * q), clamped, as_float - 2.);",
@@ -146,6 +146,11 @@ const REFUSALS: &[(&str, &str, usize)] = &[
     (
         "fn f(a: R) -> R {\n    let b = a.round();\n    b\n}",
         "`.round()`",
+        2,
+    ),
+    (
+        "fn f(a: R) -> R {\n    let b = a.ln();\n    b\n}",
+        "`.ln()`",
         2,
     ),
     (

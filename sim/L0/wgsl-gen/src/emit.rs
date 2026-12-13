@@ -24,12 +24,13 @@ use crate::{Error, Source};
 /// definitions differ (Rust rounds half away from zero, WGSL to even;
 /// `signum(0.0)` is 1 in Rust and `sign(0.0)` is 0 in WGSL), and `mul_add`,
 /// which Rust defines with one rounding and WGSL's `fma` does not. The
-/// trigonometric and exponential functions are left out until the shared
-/// math needs one; WGSL bounds their accuracy loosely.
+/// trigonometric, exponential and logarithmic functions are left out too:
+/// WGSL bounds their accuracy loosely, and neither the CPU's nor a GPU's
+/// equals another's, so the shared math writes the ones it needs in the
+/// subset (`ln`, in `sim-soft-explicit`'s `material.rs`).
 pub const METHODS: &[(&str, &str, usize)] = &[
     ("abs", "abs", 0),
     ("sqrt", "sqrt", 0),
-    ("ln", "log", 0),
     ("floor", "floor", 0),
     ("min", "min", 1),
     ("max", "max", 1),
