@@ -182,11 +182,13 @@ fn an_unsuffixed_integer_literal_is_an_i32_as_in_rust() {
         args.extend(e.load_u32("input", 2, 1, 1, true).unwrap());
         args
     });
-    // `n - 3` with `n = 2` is −1 as an i32, and `(0 - 5) / 2` is −2: signed
-    // subtraction, division and conversion, never their unsigned forms. (The
+    // `n - 3` with `n = 2` folds to −1 as an i32, and `(0 - 5) / 2` to −2
+    // (Rust divides toward zero): signed constants, converted signed. `w - n`
+    // is a signed subtraction at run time. Never the unsigned forms. (The
     // subset refuses a cast of an unannotated literal `let`, so `m` is typed.)
+    assert!(text.contains(", -1;"), "{text}");
+    assert!(text.contains(", -2;"), "{text}");
     assert!(text.contains("sub.s32"), "{text}");
-    assert!(text.contains("div.s32"), "{text}");
     assert!(text.contains("cvt.rn.f32.s32"), "{text}");
     for unsigned in ["sub.u32", "div.u32", "cvt.rn.f32.u32"] {
         assert!(!text.contains(unsigned), "{unsigned}: {text}");

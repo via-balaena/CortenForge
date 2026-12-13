@@ -60,7 +60,11 @@ fn function(f: &ir::Function, out: &mut String) {
             ty_name(&f.returns)
         ),
     );
-    for binding in &f.body.lets {
+    // A shared function's statements are all `let`s; kernels are not printed.
+    for binding in f.body.stmts.iter().filter_map(|stmt| match stmt {
+        ir::Stmt::Let(binding) => Some(binding),
+        _ => None,
+    }) {
         let annotation = binding
             .annotation
             .as_ref()
@@ -163,7 +167,9 @@ fn expr(e: &ir::Expr) -> String {
             }
         }
         Kind::Field(base, member) => format!("{}.{member}", operand(base)),
-        Kind::Index(base, position) => format!("{}[{position}]", operand(base)),
+        Kind::Index(base, position) | Kind::Load(base, position) => {
+            format!("{}[{}]", operand(base), expr(position))
+        }
         Kind::Array(elements) => format!("array({})", join(elements)),
         Kind::Struct(name, values) => format!("{name}({})", join(values)),
         Kind::If(condition, then, otherwise) => format!(
@@ -198,6 +204,7 @@ fn ty_name(ty: &TyName) -> String {
         TyName::Bool => "bool".to_string(),
         TyName::Struct(name) => name.clone(),
         TyName::Array(element, length) => format!("array<{}, {length}>", ty_name(element)),
+        TyName::Slice(element) => format!("array<{}>", ty_name(element)),
     }
 }
 

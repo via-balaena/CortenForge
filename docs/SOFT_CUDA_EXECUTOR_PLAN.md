@@ -96,6 +96,35 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
   - `min` and `max` are now emitted as rustc's x86-64 code computes them. With that, K0 matches on all 4 608
     outputs, the 4 pairs of `+0` and `−0` among them, and K1–K3 still match on every input.
   - The `ptx` tests check the emitted text in CI: 15 in `sim-wgsl-gen`, 1 in `sim-soft-explicit`.
+- **M3a and M3b done: the kernel dialect, in the front end and the PTX backend.**
+  - The front end lowers kernel files (`lower_with_kernels`, `ptx::Shared::with_kernels`) in a dialect of the
+    subset:
+    - `let mut` and assignments (`=`, `+=` and the like);
+    - `for` over a range: unrolled where both bounds are integer literals, so an array's index becomes a literal,
+      and otherwise a loop over `u32` bounds known at run time;
+    - `if` as a statement;
+    - read-only slice parameters `&[T]`, read at `index as usize`;
+    - `[value; N]` scratch arrays.
+    Shared files keep the subset: a slice or `mut` there is refused as before, and `shared.wgsl` regenerates
+    unchanged.
+  - The PTX backend:
+    - folds integer constants;
+    - unrolls literal loops;
+    - emits run-time loops and statement `if`s as branches, holding each binding they assign in fixed registers
+      that an assignment moves into, with value numbering cleared wherever those can change;
+    - reads a slice's element by its `#[repr(C)]` layout.
+    `ptx::kernel` makes a whole entry from a kernel function: its first parameter, a `u32`, is the item; slices
+    are pointers; scalars, structs and arrays are passed by value; the result goes to `out[item]`; and it
+    returns the parameters in launch order.
+  - On the RTX 4070 Ti, through the spike's harness, three kernels in the dialect match the same Rust run on the
+    CPU, bit for bit, plain and with value numbering and `.maxnreg 40`:
+    - a gather over 20 000 random incidence lists: 0 of 20 000 outputs differ;
+    - unrolled loops into a scratch array: 0 of 160 000 differ;
+    - a branch inside a run-time loop: 0 of 20 000 differ.
+  - 6 new tests (`tests/kernel.rs`) check what the dialect accepts and refuses, and the PTX it becomes.
+- **M3c next:** the executor's per-item kernels in the dialect, and the CPU executor moved onto them. The gate is
+  a baseline recorded at `fc65179b` from four runs (the small frictional tube and the 10k tube, at f32 and f64):
+  683 034 words of monitors, final state and phase outputs. It must stay identical.
 
 ## 6. Not decided here
 

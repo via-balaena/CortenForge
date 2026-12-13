@@ -52,10 +52,38 @@ pub struct Const {
     pub value: Expr,
 }
 
-/// A function's `let`s, then its value.
+/// A function's statements, then its value. A shared function's statements
+/// are all [`Stmt::Let`]; a kernel's may be any.
 pub struct Body {
-    pub lets: Vec<Let>,
+    pub stmts: Vec<Stmt>,
     pub value: Value,
+}
+
+pub enum Stmt {
+    Let(Let),
+    /// `target = value`, or with an operator, `target op= value`.
+    Assign {
+        target: Place,
+        op: Option<BinaryOp>,
+        value: Expr,
+    },
+    /// `for var in start..end { body }`. With `unrolled`, both bounds are
+    /// integer literals and the body is repeated once per value; otherwise the
+    /// bounds are `u32`s known at run time and it is a loop.
+    For {
+        var: String,
+        start: Expr,
+        end: Expr,
+        unrolled: bool,
+        body: Vec<Self>,
+    },
+    /// `if condition { then } else { otherwise }` as a statement: one branch
+    /// runs, the other does not.
+    If {
+        condition: Expr,
+        then: Vec<Self>,
+        otherwise: Vec<Self>,
+    },
 }
 
 pub struct Let {
@@ -63,6 +91,13 @@ pub struct Let {
     /// The type the source wrote, if it wrote one.
     pub annotation: Option<TyName>,
     pub value: Value,
+}
+
+/// What an assignment writes: a binding, or an element of one.
+pub enum Place {
+    Name(String),
+    /// An array element, at an index the unrolled loops make constant.
+    Index(Box<Self>, Expr),
 }
 
 /// A statement's value, and whether the source wrote it as an array or struct
@@ -93,8 +128,12 @@ pub enum Kind {
     /// A method from the subset's table, by its Rust name.
     Method(String, Box<Expr>, Vec<Expr>),
     Field(Box<Expr>, String),
-    /// An index into an array, by an integer literal's digits.
-    Index(Box<Expr>, String),
+    /// An index into an array: an integer literal, or in a kernel an
+    /// expression the unrolled loops make constant.
+    Index(Box<Expr>, Box<Expr>),
+    /// A kernel's read of a slice parameter at a `u32` known at run time
+    /// (`slice[index as usize]`).
+    Load(Box<Expr>, Box<Expr>),
     Array(Vec<Expr>),
     /// A struct literal's values, in the struct's declared order.
     Struct(String, Vec<Expr>),
@@ -191,6 +230,8 @@ pub enum TyName {
     Bool,
     Struct(String),
     Array(Box<Self>, usize),
+    /// A kernel's read-only slice parameter, `&[T]`.
+    Slice(Box<Self>),
 }
 
 /// An expression's type, as far as the front end tracks it.
@@ -208,6 +249,10 @@ pub enum Ty {
     IntLiteral,
     Array(Box<Self>, usize),
     Struct(String),
+    /// A kernel's slice parameter.
+    Slice(Box<Self>),
+    /// An unrolled loop's counter: a constant in each repetition.
+    Counter,
     /// Anything not tracked; a backend's own checks see it.
     Unknown,
 }
@@ -219,7 +264,7 @@ impl Ty {
             (same, other) if same == other => same.clone(),
             (Self::FloatLiteral, Self::Real) | (Self::Real, Self::FloatLiteral) => Self::Real,
             (Self::IntLiteral, other) | (other, Self::IntLiteral)
-                if matches!(other, Self::U32 | Self::I32) =>
+                if matches!(other, Self::U32 | Self::I32 | Self::Counter) =>
             {
                 other.clone()
             }

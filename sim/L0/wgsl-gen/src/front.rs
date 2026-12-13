@@ -66,9 +66,22 @@ struct Tables {
 
 /// The IR for `sources`, every one of them inside the subset.
 pub fn lower(sources: &[Source<'_>]) -> Result<ir::Module, Error> {
-    if sources.is_empty() {
+    lower_with_kernels(sources, &[])
+}
+
+/// The IR for the shared math `shared`, inside the subset, and the kernels
+/// `kernels`, inside the kernel dialect: the subset with mutable bindings,
+/// loops, statement `if`s and slice parameters read at run time. A kernel
+/// may call the shared math; the shared math cannot see a kernel.
+pub fn lower_with_kernels(
+    shared: &[Source<'_>],
+    kernels: &[Source<'_>],
+) -> Result<ir::Module, Error> {
+    if shared.is_empty() && kernels.is_empty() {
         return Err(Error::NoSources);
     }
+    let sources: Vec<Source<'_>> = shared.iter().chain(kernels).copied().collect();
+    let sources = sources.as_slice();
     let files = sources
         .iter()
         .map(|source| {
@@ -90,10 +103,11 @@ pub fn lower(sources: &[Source<'_>]) -> Result<ir::Module, Error> {
     let tables = tables(sources, &files)?;
 
     let mut units = Vec::new();
-    for (source, file) in sources.iter().zip(&files) {
+    for (index, (source, file)) in sources.iter().zip(&files).enumerate() {
         let translator = Translator {
             path: source.path,
             tables: &tables,
+            kernel: index >= shared.len(),
         };
         let items = file
             .items
@@ -140,6 +154,7 @@ fn tables(sources: &[Source<'_>], files: &[syn::File]) -> Result<Tables, Error> 
         let translator = Translator {
             path: source.path,
             tables: &tables,
+            kernel: false,
         };
         for item in &file.items {
             match item {
@@ -185,14 +200,22 @@ fn refusal(path: &str, span: Span, message: &dyn std::fmt::Display) -> Error {
 struct Translator<'a> {
     path: &'a str,
     tables: &'a Tables,
+    /// Whether this file is a kernel's, in the kernel dialect.
+    kernel: bool,
 }
 
 /// The names bound in one function and their types. WGSL forbids
-/// redeclaring a name in one scope.
-#[derive(Default)]
+/// redeclaring a name in one scope. A kernel's blocks each see a copy, so a
+/// name declared in a loop's body ends with it.
+#[derive(Clone, Default)]
 struct Scope {
     names: BTreeMap<String, Ty>,
+    /// The `let mut` bindings among them.
+    mutable: BTreeSet<String>,
 }
+
+/// The most repetitions an unrolled loop may have.
+const MOST_UNROLLED: u64 = 4096;
 
 /// Where an attribute sits, which decides the attributes allowed on it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -335,7 +358,7 @@ impl Translator<'_> {
                 }
                 FnArg::Typed(typed) => {
                     self.no_attributes(&typed.attrs)?;
-                    let (named, ty) = self.ty(&typed.ty)?;
+                    let (named, ty) = self.parameter_ty(&typed.ty)?;
                     let param = self.binding(&typed.pat, ty, &mut scope)?;
                     params.push((param, named));
                 }
@@ -405,6 +428,9 @@ impl Translator<'_> {
         let Some((last, statements)) = block.stmts.split_last() else {
             return Err(self.refuse(block.span(), "an empty body has no value"));
         };
+        if self.kernel {
+            return self.kernel_body(last, statements, scope);
+        }
         let mut lets = Vec::new();
         for stmt in statements {
             match stmt {
@@ -425,7 +451,7 @@ impl Translator<'_> {
         }
         match last {
             Stmt::Expr(e, None) => Ok(ir::Body {
-                lets,
+                stmts: lets.into_iter().map(ir::Stmt::Let).collect(),
                 value: self.statement_value(e, scope)?,
             }),
             other => Err(self.refuse(
@@ -513,7 +539,13 @@ impl Translator<'_> {
                         annotation: None,
                         value: ir::Value {
                             expr: expr(
-                                Kind::Index(Box::new(clone_expr(&base)), index.to_string()),
+                                Kind::Index(
+                                    Box::new(clone_expr(&base)),
+                                    Box::new(expr(
+                                        Kind::Int(index.to_string(), IntSuffix::None),
+                                        Ty::IntLiteral,
+                                    )),
+                                ),
                                 element.clone(),
                             ),
                             literal: false,
@@ -622,6 +654,22 @@ impl Translator<'_> {
             }
             Expr::If(conditional) => self.conditional(conditional, scope),
             Expr::Cast(cast) => self.cast(cast, scope),
+            // A kernel's scratch array, `[value; N]`: the value, N times.
+            Expr::Repeat(repeat) if self.kernel => {
+                let Some(length) = int_literal(&repeat.len).filter(|&n| n > 0 && n <= MOST_UNROLLED) else {
+                    return Err(self.refuse(
+                        repeat.len.span(),
+                        format!("an array's length is an integer literal, 1 to {MOST_UNROLLED}"),
+                    ));
+                };
+                let mut elements = Vec::new();
+                for _ in 0..length {
+                    elements.push(self.delimited(&repeat.expr, scope)?);
+                }
+                let ty = elements[0].ty.clone();
+                let length = elements.len();
+                Ok(expr(Kind::Array(elements), Ty::Array(Box::new(ty), length)))
+            }
             _ => Err(self.refused(e)),
         }
     }
@@ -743,6 +791,9 @@ impl Translator<'_> {
     }
 
     fn index(&self, index: &syn::ExprIndex, scope: &Scope) -> Result<ir::Expr, Error> {
+        if self.kernel {
+            return self.kernel_index(index, scope);
+        }
         let Expr::Lit(syn::ExprLit {
             lit: Lit::Int(position),
             attrs,
@@ -761,7 +812,13 @@ impl Translator<'_> {
             _ => Ty::Unknown,
         };
         Ok(expr(
-            Kind::Index(Box::new(base), position.base10_digits().to_string()),
+            Kind::Index(
+                Box::new(base),
+                Box::new(expr(
+                    Kind::Int(position.base10_digits().to_string(), IntSuffix::None),
+                    Ty::IntLiteral,
+                )),
+            ),
             ty,
         ))
     }
@@ -772,10 +829,10 @@ impl Translator<'_> {
         let allowed = match ty {
             // To `R` only from an integer: a float literal cast to `R` is
             // `f64` in Rust first.
-            Ty::Real => matches!(operand.ty, Ty::U32 | Ty::I32 | Ty::Unknown),
+            Ty::Real => matches!(operand.ty, Ty::U32 | Ty::I32 | Ty::Counter | Ty::Unknown),
             Ty::U32 | Ty::I32 => matches!(
                 operand.ty,
-                Ty::Real | Ty::U32 | Ty::I32 | Ty::IntLiteral | Ty::Unknown
+                Ty::Real | Ty::U32 | Ty::I32 | Ty::IntLiteral | Ty::Counter | Ty::Unknown
             ),
             _ => {
                 return Err(self.refuse(cast.ty.span(), "a cast must be to `R`, `u32` or `i32`"));
@@ -1023,6 +1080,375 @@ impl Translator<'_> {
             other => Err(self.refuse(other.span(), "this type is not in the subset")),
         }
     }
+}
+
+/// The kernel dialect: what a kernel file may hold beyond the subset.
+impl Translator<'_> {
+    /// A parameter's type: in a kernel, a read-only slice `&[T]` too.
+    fn parameter_ty(&self, ty: &Type) -> Result<(TyName, Ty), Error> {
+        let Type::Reference(reference) = ty else {
+            return self.ty(ty);
+        };
+        if !self.kernel {
+            return self.ty(ty);
+        }
+        if reference.mutability.is_some() || reference.lifetime.is_some() {
+            return Err(self.refuse(
+                ty.span(),
+                "a kernel's slice parameter is `&[T]`: read-only, with no lifetime",
+            ));
+        }
+        let Type::Slice(slice) = reference.elem.as_ref() else {
+            return Err(self.refuse(ty.span(), "a kernel takes a reference only as a slice, `&[T]`"));
+        };
+        let (element, element_ty) = self.ty(&slice.elem)?;
+        Ok((
+            TyName::Slice(Box::new(element)),
+            Ty::Slice(Box::new(element_ty)),
+        ))
+    }
+
+    fn kernel_body(&self, last: &Stmt, statements: &[Stmt], scope: &mut Scope) -> Result<ir::Body, Error> {
+        let mut stmts = Vec::new();
+        for stmt in statements {
+            stmts.extend(self.kernel_statement(stmt, scope)?);
+        }
+        match last {
+            Stmt::Expr(e, None) if !matches!(e, Expr::ForLoop(_)) => Ok(ir::Body {
+                stmts,
+                value: self.statement_value(e, scope)?,
+            }),
+            other => Err(self.refuse(
+                other.span(),
+                "the body must end in an expression without `;`: the function's value",
+            )),
+        }
+    }
+
+    /// A block of statements, in a copy of `scope`, so its names end with it.
+    fn kernel_block(&self, block: &Block, scope: &Scope) -> Result<Vec<ir::Stmt>, Error> {
+        let mut inner = scope.clone();
+        let mut stmts = Vec::new();
+        for stmt in &block.stmts {
+            stmts.extend(self.kernel_statement(stmt, &mut inner)?);
+        }
+        Ok(stmts)
+    }
+
+    fn kernel_statement(&self, stmt: &Stmt, scope: &mut Scope) -> Result<Vec<ir::Stmt>, Error> {
+        Ok(match stmt {
+            Stmt::Local(local) if mutable_binding(&local.pat) => {
+                vec![self.mutable_local(local, scope)?]
+            }
+            Stmt::Local(local) => self
+                .local(local, scope)?
+                .into_iter()
+                .map(ir::Stmt::Let)
+                .collect(),
+            Stmt::Expr(Expr::ForLoop(f), _) => vec![self.for_loop(f, scope)?],
+            Stmt::Expr(Expr::If(i), _) => vec![self.if_statement(i, scope)?],
+            Stmt::Expr(Expr::Assign(a), _) => {
+                self.no_attributes(&a.attrs)?;
+                vec![self.assign(&a.left, None, &a.right, scope)?]
+            }
+            Stmt::Expr(Expr::Binary(b), _) if compound_operator(&b.op).is_some() => {
+                self.no_attributes(&b.attrs)?;
+                vec![self.assign(&b.left, compound_operator(&b.op), &b.right, scope)?]
+            }
+            Stmt::Expr(e, _) => {
+                return Err(self.refuse(
+                    e.span(),
+                    "a kernel's statements are `let`s, assignments, `for` loops and `if`s; only \
+                     the body's last is a value",
+                ));
+            }
+            other => {
+                return Err(self.refuse(
+                    other.span(),
+                    "nested items and macros are not in the subset",
+                ));
+            }
+        })
+    }
+
+    /// `let mut name = value;` or `let mut name: T = value;`.
+    fn mutable_local(&self, local: &Local, scope: &mut Scope) -> Result<ir::Stmt, Error> {
+        self.attributes(&local.attrs, Site::Statement, local.span())?;
+        let Some(init) = &local.init else {
+            return Err(self.refuse(
+                local.span(),
+                "a `let` needs a value: nothing is assigned later",
+            ));
+        };
+        if let Some((_, diverge)) = &init.diverge {
+            return Err(self.refuse(diverge.span(), "`let … else` is not in the subset"));
+        }
+        let value = self.statement_value(&init.expr, scope)?;
+        let (ident, annotation) = match &local.pat {
+            Pat::Ident(ident) => (ident, None),
+            Pat::Type(typed) => {
+                self.no_attributes(&typed.attrs)?;
+                let Pat::Ident(ident) = typed.pat.as_ref() else {
+                    return Err(self.refuse(typed.pat.span(), "only a plain name can be bound here"));
+                };
+                (ident, Some(self.ty(&typed.ty)?))
+            }
+            other => return Err(self.refuse(other.span(), "only a plain name can be bound here")),
+        };
+        self.no_attributes(&ident.attrs)?;
+        if ident.by_ref.is_some() || ident.subpat.is_some() {
+            return Err(self.refuse(ident.span(), "only a plain name can be bound here"));
+        }
+        let ty = annotation
+            .as_ref()
+            .map_or_else(|| value.expr.ty.clone(), |(_, ty)| ty.clone());
+        if annotation.is_none() && ty.holds_float_literal() {
+            return Err(self.refuse(
+                local.pat.span(),
+                "this `let` holds only literals, so give it a type (`let x: R = …`): \
+                 unconstrained, Rust makes it f64 and WGSL makes it f32",
+            ));
+        }
+        let name = ident.ident.to_string();
+        self.declare(&name, ident.span(), ty, scope)?;
+        scope.mutable.insert(name.clone());
+        Ok(ir::Stmt::Let(ir::Let {
+            name,
+            annotation: annotation.map(|(named, _)| named),
+            value,
+        }))
+    }
+
+    fn assign(
+        &self,
+        left: &Expr,
+        op: Option<BinaryOp>,
+        right: &Expr,
+        scope: &Scope,
+    ) -> Result<ir::Stmt, Error> {
+        let target = self.place(left, scope)?;
+        let value = self.delimited(right, scope)?;
+        Ok(ir::Stmt::Assign { target, op, value })
+    }
+
+    /// What an assignment writes: a `let mut` binding, or an element of one at
+    /// an index the unrolled loops make constant.
+    fn place(&self, e: &Expr, scope: &Scope) -> Result<ir::Place, Error> {
+        match e {
+            Expr::Path(path) => {
+                let name = self.name(path)?;
+                if !scope.mutable.contains(&name) {
+                    return Err(self.refuse(
+                        path.span(),
+                        format!("`{name}` is not `let mut`: only a `let mut` binding is assigned"),
+                    ));
+                }
+                Ok(ir::Place::Name(name))
+            }
+            Expr::Index(index) => {
+                if !constant_index(&index.index, scope) {
+                    return Err(self.refuse(
+                        index.index.span(),
+                        "an assigned element's index must be constant once the loops are \
+                         unrolled: integer literals and unrolled loops' counters",
+                    ));
+                }
+                let base = self.place(&index.expr, scope)?;
+                let position = self.delimited(strip_usize(&index.index), scope)?;
+                Ok(ir::Place::Index(Box::new(base), position))
+            }
+            Expr::Paren(inner) => self.place(&inner.expr, scope),
+            other => Err(self.refuse(
+                other.span(),
+                "only a `let mut` binding, or an element of one, is assigned",
+            )),
+        }
+    }
+
+    fn for_loop(&self, f: &syn::ExprForLoop, scope: &Scope) -> Result<ir::Stmt, Error> {
+        self.no_attributes(&f.attrs)?;
+        if f.label.is_some() {
+            return Err(self.refuse(f.span(), "loop labels are not in the subset"));
+        }
+        let Pat::Ident(ident) = f.pat.as_ref() else {
+            return Err(self.refuse(f.pat.span(), "a loop binds one plain name"));
+        };
+        if ident.mutability.is_some() || ident.by_ref.is_some() || ident.subpat.is_some() {
+            return Err(self.refuse(ident.span(), "a loop binds one plain name"));
+        }
+        let Expr::Range(range) = f.expr.as_ref() else {
+            return Err(self.refuse(f.expr.span(), "a kernel loops over a range, `start..end`"));
+        };
+        let (syn::RangeLimits::HalfOpen(_), Some(start), Some(end)) =
+            (&range.limits, &range.start, &range.end)
+        else {
+            return Err(self.refuse(range.span(), "a loop's range is half-open with both bounds, `start..end`"));
+        };
+        let var = ident.ident.to_string();
+        let mut inner = scope.clone();
+        let (start, end, unrolled) = if let (Some(a), Some(b)) = (int_literal(start), int_literal(end)) {
+            if b < a || b - a > MOST_UNROLLED {
+                return Err(self.refuse(
+                    range.span(),
+                    format!("an unrolled loop runs up from one literal to another, at most {MOST_UNROLLED} times"),
+                ));
+            }
+            self.declare(&var, ident.span(), Ty::Counter, &mut inner)?;
+            (self.delimited(start, scope)?, self.delimited(end, scope)?, true)
+        } else {
+            let (start, end) = (self.delimited(start, scope)?, self.delimited(end, scope)?);
+            if Ty::unify(&start.ty, &end.ty) != Ty::U32 {
+                return Err(self.refuse(
+                    range.span(),
+                    "a loop's bounds are integer literals, and it is unrolled, or `u32`s known at \
+                     run time",
+                ));
+            }
+            self.declare(&var, ident.span(), Ty::U32, &mut inner)?;
+            (start, end, false)
+        };
+        let body = self.kernel_block(&f.body, &inner)?;
+        Ok(ir::Stmt::For {
+            var,
+            start,
+            end,
+            unrolled,
+            body,
+        })
+    }
+
+    fn if_statement(&self, conditional: &ExprIf, scope: &Scope) -> Result<ir::Stmt, Error> {
+        self.no_attributes(&conditional.attrs)?;
+        let condition = self.delimited(&conditional.cond, scope)?;
+        let then = self.kernel_block(&conditional.then_branch, scope)?;
+        let otherwise = match &conditional.else_branch {
+            None => Vec::new(),
+            Some((_, e)) => match e.as_ref() {
+                Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+                    self.kernel_block(&block.block, scope)?
+                }
+                Expr::If(nested) => vec![self.if_statement(nested, scope)?],
+                other => return Err(self.refuse(other.span(), "this `else` is not in the subset")),
+            },
+        };
+        Ok(ir::Stmt::If {
+            condition,
+            then,
+            otherwise,
+        })
+    }
+
+    /// A kernel's index: into a slice at `u32 as usize` known at run time, or
+    /// into an array at an index the unrolled loops make constant.
+    fn kernel_index(&self, index: &syn::ExprIndex, scope: &Scope) -> Result<ir::Expr, Error> {
+        let base = self.expr(&index.expr, scope)?;
+        if let Ty::Slice(element) = &base.ty {
+            let element = element.as_ref().clone();
+            let Some(position) = usize_cast(&index.index) else {
+                return Err(self.refuse(
+                    index.index.span(),
+                    "a slice is read at `index as usize`, with `index` a `u32`",
+                ));
+            };
+            let position = self.delimited(position, scope)?;
+            if !matches!(position.ty, Ty::U32 | Ty::IntLiteral | Ty::Unknown) {
+                return Err(self.refuse(index.index.span(), "a slice's index is a `u32`"));
+            }
+            return Ok(expr(Kind::Load(Box::new(base), Box::new(position)), element));
+        }
+        if !constant_index(&index.index, scope) {
+            return Err(self.refuse(
+                index.index.span(),
+                "an array's index in a kernel must be constant once the loops are unrolled: \
+                 integer literals and unrolled loops' counters; a slice is read at run time",
+            ));
+        }
+        let position = self.delimited(strip_usize(&index.index), scope)?;
+        let ty = match &base.ty {
+            Ty::Array(element, _) => element.as_ref().clone(),
+            _ => Ty::Unknown,
+        };
+        Ok(expr(Kind::Index(Box::new(base), Box::new(position)), ty))
+    }
+}
+
+/// Whether `e` is constant once the loops are unrolled: integer literals and
+/// unrolled loops' counters, under `+ - * / %` and `as usize`.
+fn constant_index(e: &Expr, scope: &Scope) -> bool {
+    match e {
+        Expr::Lit(syn::ExprLit {
+            lit: Lit::Int(_), ..
+        }) => true,
+        Expr::Path(path) => path
+            .path
+            .get_ident()
+            .is_some_and(|ident| scope.names.get(&ident.to_string()) == Some(&Ty::Counter)),
+        Expr::Paren(inner) => constant_index(&inner.expr, scope),
+        Expr::Binary(binary) => {
+            matches!(
+                binary.op,
+                BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_) | BinOp::Div(_) | BinOp::Rem(_)
+            ) && constant_index(&binary.left, scope)
+                && constant_index(&binary.right, scope)
+        }
+        Expr::Cast(_) => usize_cast(e).is_some_and(|inner| constant_index(inner, scope)),
+        _ => false,
+    }
+}
+
+/// Whether a `let`'s pattern binds a `mut` name.
+fn mutable_binding(pat: &Pat) -> bool {
+    match pat {
+        Pat::Ident(ident) => ident.mutability.is_some(),
+        Pat::Type(typed) => mutable_binding(&typed.pat),
+        _ => false,
+    }
+}
+
+/// The operator a compound assignment applies, `+=` to `+`.
+const fn compound_operator(op: &BinOp) -> Option<BinaryOp> {
+    Some(match op {
+        BinOp::AddAssign(_) => BinaryOp::Add,
+        BinOp::SubAssign(_) => BinaryOp::Sub,
+        BinOp::MulAssign(_) => BinaryOp::Mul,
+        BinOp::DivAssign(_) => BinaryOp::Div,
+        BinOp::RemAssign(_) => BinaryOp::Rem,
+        BinOp::BitAndAssign(_) => BinaryOp::BitAnd,
+        BinOp::BitOrAssign(_) => BinaryOp::BitOr,
+        BinOp::BitXorAssign(_) => BinaryOp::BitXor,
+        BinOp::ShlAssign(_) => BinaryOp::Shl,
+        BinOp::ShrAssign(_) => BinaryOp::Shr,
+        _ => return None,
+    })
+}
+
+/// An integer literal's value, through parentheses.
+fn int_literal(e: &Expr) -> Option<u64> {
+    match e {
+        Expr::Paren(inner) => int_literal(&inner.expr),
+        Expr::Lit(syn::ExprLit {
+            lit: Lit::Int(int),
+            ..
+        }) => int.base10_parse().ok(),
+        _ => None,
+    }
+}
+
+/// `inner` where `e` is `inner as usize`, through parentheses.
+fn usize_cast(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Paren(inner) => usize_cast(&inner.expr),
+        Expr::Cast(cast) => match cast.ty.as_ref() {
+            Type::Path(path) if path.path.is_ident("usize") => Some(&cast.expr),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `e` without an outer `as usize`.
+fn strip_usize(e: &Expr) -> &Expr {
+    usize_cast(e).unwrap_or(e)
 }
 
 /// Whether `e` is a name, or a field of one: cheap and pure to repeat.

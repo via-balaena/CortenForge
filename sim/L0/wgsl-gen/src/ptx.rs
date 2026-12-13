@@ -31,9 +31,9 @@
 //! Kernels are built with [`Entry`]: its parameters and item index, loads and
 //! stores in an array-of-structs layout, and calls into the shared math.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::ir::{self, BinaryOp, IntSuffix, Kind, TyName, UnaryOp};
+use crate::ir::{self, BinaryOp, IntSuffix, Kind, Place, TyName, UnaryOp};
 use crate::{Error, Source};
 
 /// A module's header: PTX ISA 7.8 is the first with `sm_89` (spike §10b, B2).
@@ -64,6 +64,9 @@ pub enum Value {
     Array(Vec<Self>),
     /// A struct's name and fields, in declared order.
     Struct(String, Vec<(String, Self)>),
+    /// A kernel's slice: the register holding its global address. Its
+    /// element type is the kernel's to know.
+    Slice(String),
 }
 
 impl Value {
@@ -91,7 +94,16 @@ impl Shared {
     /// # Errors
     /// [`Error::Refused`] if a source leaves the subset.
     pub fn new(sources: &[Source<'_>]) -> Result<Self, Error> {
-        let module = crate::front::lower(sources)?;
+        Self::with_kernels(sources, &[])
+    }
+
+    /// Check the shared math `shared` against the subset, and the kernels
+    /// `kernels` against the kernel dialect, and keep their items.
+    ///
+    /// # Errors
+    /// [`Error::Refused`] if a source leaves its subset or dialect.
+    pub fn with_kernels(shared: &[Source<'_>], kernels: &[Source<'_>]) -> Result<Self, Error> {
+        let module = crate::front::lower_with_kernels(shared, kernels)?;
         let mut shared = Self {
             functions: HashMap::new(),
             structs: HashMap::new(),
@@ -147,6 +159,14 @@ struct Body<'a> {
     /// The functions being inlined, outermost first.
     active: Vec<String>,
     inlined: usize,
+    /// Bindings held in fixed registers while a loop or branch that assigns
+    /// them is emitted: an assignment moves into those registers.
+    pinned: HashSet<String>,
+    /// Each slice's element type, by the register holding its address.
+    slices: HashMap<String, TyName>,
+    /// Labels used so far, and the prefix that makes them the kernel's own.
+    labels: usize,
+    prefix: String,
 }
 
 /// A register class: its counter and its name's prefix.
@@ -260,19 +280,392 @@ impl Body<'_> {
             let arg = self.retype(arg, ty);
             env.insert(param.clone(), arg);
         }
+        // A callee's bindings never reach its caller's assignments.
+        let outer_pinned = std::mem::take(&mut self.pinned);
         let result = (|| {
-            for binding in &f.body.lets {
-                let mut v = self.expr(&binding.value.expr, &env)?;
-                if let Some(ty) = &binding.annotation {
-                    v = self.retype(v, ty);
-                }
-                env.insert(binding.name.clone(), v);
-            }
+            self.statements(&f.body.stmts, &mut env)?;
             let v = self.expr(&f.body.value.expr, &env)?;
             Ok(self.retype(v, &f.returns))
         })();
+        self.pinned = outer_pinned;
         self.active.pop();
         result
+    }
+
+    fn statements(&mut self, stmts: &[ir::Stmt], env: &mut Env) -> Result<(), Error> {
+        stmts.iter().try_for_each(|stmt| self.statement(stmt, env))
+    }
+
+    fn statement(&mut self, stmt: &ir::Stmt, env: &mut Env) -> Result<(), Error> {
+        match stmt {
+            ir::Stmt::Let(binding) => {
+                let mut v = self.expr(&binding.value.expr, env)?;
+                if let Some(ty) = &binding.annotation {
+                    v = self.retype(v, ty);
+                }
+                // A new binding of the name is not the pinned one.
+                self.pinned.remove(&binding.name);
+                env.insert(binding.name.clone(), v);
+                Ok(())
+            }
+            ir::Stmt::Assign { target, op, value } => {
+                let mut new = self.expr(value, env)?;
+                if let Some(op) = op {
+                    let current = self.read_place(target, env)?;
+                    new = self.binary(*op, current, new)?;
+                }
+                self.write_place(target, new, env)
+            }
+            ir::Stmt::For {
+                var,
+                start,
+                end,
+                unrolled: true,
+                body,
+            } => {
+                let (from, to) = (constant(&self.expr(start, env)?)?, constant(&self.expr(end, env)?)?);
+                for k in from..to {
+                    env.insert(var.clone(), Value::I(k.to_string()));
+                    self.statements(body, env)?;
+                }
+                env.remove(var);
+                Ok(())
+            }
+            ir::Stmt::For {
+                var,
+                start,
+                end,
+                body,
+                ..
+            } => self.runtime_loop(var, start, end, body, env),
+            ir::Stmt::If {
+                condition,
+                then,
+                otherwise,
+            } => self.branch(condition, then, otherwise, env),
+        }
+    }
+
+    /// The value a place holds now.
+    fn read_place(&mut self, place: &Place, env: &mut Env) -> Result<Value, Error> {
+        match place {
+            Place::Name(name) => env
+                .get(name)
+                .cloned()
+                .ok_or_else(|| unsupported(format!("unbound name `{name}`"))),
+            Place::Index(base, position) => {
+                let k = constant(&self.expr(position, env)?)?;
+                match self.read_place(base, env)? {
+                    Value::Array(items) => usize::try_from(k)
+                        .ok()
+                        .and_then(|k| items.get(k).cloned())
+                        .ok_or_else(|| unsupported(format!("index {k} out of range"))),
+                    other => Err(unsupported(format!("index into {other:?}"))),
+                }
+            }
+        }
+    }
+
+    /// Write `new` to a place: rebinding it, or, where its binding is pinned,
+    /// moving into the registers that hold it.
+    fn write_place(&mut self, place: &Place, new: Value, env: &mut Env) -> Result<(), Error> {
+        let mut path = Vec::new();
+        let mut at = place;
+        while let Place::Index(base, position) = at {
+            let k = constant(&self.expr(position, env)?)?;
+            path.push(usize::try_from(k).map_err(|_| unsupported(format!("index {k}")))?);
+            at = base;
+        }
+        path.reverse();
+        let Place::Name(name) = at else {
+            unreachable!("a place ends in a name")
+        };
+        let mut whole = env
+            .get(name)
+            .cloned()
+            .ok_or_else(|| unsupported(format!("unbound name `{name}`")))?;
+        let mut slot = &mut whole;
+        for &k in &path {
+            let Value::Array(items) = slot else {
+                return Err(unsupported(format!("index into {slot:?}")));
+            };
+            slot = items
+                .get_mut(k)
+                .ok_or_else(|| unsupported(format!("index {k} out of range")))?;
+        }
+        if self.pinned.contains(name) {
+            let target = slot.clone();
+            self.move_into(&target, &new)?;
+            // The registers changed: no earlier instruction's value stands for them.
+            self.numbered.clear();
+        } else {
+            *slot = new;
+            env.insert(name.clone(), whole);
+        }
+        Ok(())
+    }
+
+    /// `mov` each leaf of `new` into the register leaf of `target`.
+    fn move_into(&mut self, target: &Value, new: &Value) -> Result<(), Error> {
+        let (target, new) = (target.leaves(), new.leaves());
+        if target.len() != new.len() {
+            return Err(unsupported("an assignment of a value of another shape"));
+        }
+        for (t, n) in target.iter().zip(&new) {
+            let line = match (t, n) {
+                (Value::F(t), Value::F(n)) => format!("mov.f32 {t}, {n}"),
+                (Value::U(t) | Value::I(t), Value::U(n) | Value::I(n)) => format!("mov.b32 {t}, {n}"),
+                (Value::B(t), Value::B(n)) => format!("mov.pred {t}, {n}"),
+                (t, n) => return Err(unsupported(format!("an assignment of {n:?} to {t:?}"))),
+            };
+            self.op(&line);
+        }
+        Ok(())
+    }
+
+    /// Hold each binding that `stmts` assign, and that is bound now, in
+    /// fresh registers of its own, so the loop or branch can update them in
+    /// place. Returns the names this pinned, to unpin after.
+    fn pin(&mut self, stmts: &[ir::Stmt], env: &mut Env) -> Result<Vec<String>, Error> {
+        let mut assigned = HashSet::new();
+        assigned_names(stmts, &mut assigned);
+        let mut names: Vec<String> = assigned
+            .into_iter()
+            .filter(|name| env.contains_key(name) && !self.pinned.contains(name))
+            .collect();
+        names.sort();
+        for name in &names {
+            let current = env[name].clone();
+            let fresh = self.fresh_like(&current)?;
+            self.move_into(&fresh, &current)?;
+            env.insert(name.clone(), fresh);
+            self.pinned.insert(name.clone());
+        }
+        Ok(names)
+    }
+
+    /// Fresh registers in the shape of `v`.
+    fn fresh_like(&mut self, v: &Value) -> Result<Value, Error> {
+        Ok(match v {
+            Value::F(_) => Value::F(self.fresh(Class::F32)),
+            Value::U(_) => Value::U(self.fresh(Class::B32)),
+            Value::I(_) => Value::I(self.fresh(Class::B32)),
+            Value::B(_) => Value::B(self.fresh(Class::Pred)),
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| self.fresh_like(item))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Struct(name, fields) => Value::Struct(
+                name.clone(),
+                fields
+                    .iter()
+                    .map(|(f, v)| Ok((f.clone(), self.fresh_like(v)?)))
+                    .collect::<Result<_, Error>>()?,
+            ),
+            Value::Slice(_) => return Err(unsupported("a slice is never assigned")),
+        })
+    }
+
+    /// Put the label label here.
+    fn place_label(&mut self, label: &str) {
+        self.code.push_str(label);
+        self.code.push_str(":\n");
+    }
+
+    fn label(&mut self, what: &str) -> String {
+        self.labels += 1;
+        format!("$L_{}_{what}{}", self.prefix, self.labels)
+    }
+
+    /// `for var in start..end { body }` with bounds known at run time.
+    fn runtime_loop(
+        &mut self,
+        var: &str,
+        start: &ir::Expr,
+        end: &ir::Expr,
+        body: &[ir::Stmt],
+        env: &mut Env,
+    ) -> Result<(), Error> {
+        let integer = |v: Value| match v {
+            Value::U(s) | Value::I(s) => Ok(s),
+            other => Err(unsupported(format!("a loop bound {other:?}"))),
+        };
+        let from = integer(self.expr(start, env)?)?;
+        let to = integer(self.expr(end, env)?)?;
+        let to = self.b32_register(&to);
+        let pinned = self.pin(body, env)?;
+        let counter = self.fresh(Class::B32);
+        self.op(&format!("mov.u32 {counter}, {from}"));
+        let (top, done) = (self.label("top"), self.label("done"));
+        self.numbered.clear();
+        self.place_label(&top);
+        let past = self.fresh(Class::Pred);
+        self.op(&format!("setp.ge.u32 {past}, {counter}, {to}"));
+        self.op(&format!("@{past} bra {done}"));
+        env.insert(var.to_string(), Value::U(counter.clone()));
+        self.statements(body, env)?;
+        self.op(&format!("add.u32 {counter}, {counter}, 1"));
+        self.op(&format!("bra {top}"));
+        self.place_label(&done);
+        self.numbered.clear();
+        env.remove(var);
+        for name in pinned {
+            self.pinned.remove(&name);
+        }
+        Ok(())
+    }
+
+    /// `if condition { then } else { otherwise }` as a statement: a branch.
+    fn branch(
+        &mut self,
+        condition: &ir::Expr,
+        then: &[ir::Stmt],
+        otherwise: &[ir::Stmt],
+        env: &mut Env,
+    ) -> Result<(), Error> {
+        let Value::B(p) = self.expr(condition, env)? else {
+            return Err(unsupported("an `if` on a value that is not a bool"));
+        };
+        let mut pinned = self.pin(then, env)?;
+        pinned.extend(self.pin(otherwise, env)?);
+        let (other, done) = (self.label("else"), self.label("endif"));
+        self.op(&format!("@!{p} bra {other}"));
+        self.numbered.clear();
+        self.statements(then, env)?;
+        self.op(&format!("bra {done}"));
+        self.place_label(&other);
+        self.numbered.clear();
+        self.statements(otherwise, env)?;
+        self.place_label(&done);
+        self.numbered.clear();
+        for name in pinned {
+            self.pinned.remove(&name);
+        }
+        Ok(())
+    }
+
+    /// The bytes a value of `ty` takes in a `#[repr(C)]` record: every scalar
+    /// is 4 bytes, so there is no padding.
+    fn size_of(&self, ty: &TyName) -> Result<u32, Error> {
+        Ok(match ty {
+            TyName::Real | TyName::U32 | TyName::I32 => 4,
+            TyName::Array(element, length) => {
+                self.size_of(element)? * u32::try_from(*length).map_err(|_| unsupported("an array too long"))?
+            }
+            TyName::Struct(name) => {
+                let fields = self
+                    .shared
+                    .structs
+                    .get(name)
+                    .ok_or_else(|| unsupported(format!("no struct `{name}`")))?;
+                let mut size = 0;
+                for (_, ty) in fields {
+                    size += self.size_of(ty)?;
+                }
+                size
+            }
+            TyName::Bool | TyName::Slice(_) => {
+                return Err(unsupported(format!("{ty:?} is not stored in a slice")));
+            }
+        })
+    }
+
+    /// A slice's element at a `u32` index: its address, then each scalar at
+    /// its offset in the record.
+    fn load(&mut self, slice: &str, index: Value) -> Result<Value, Error> {
+        let element = self
+            .slices
+            .get(slice)
+            .cloned()
+            .ok_or_else(|| unsupported(format!("`{slice}` is not a slice")))?;
+        let (Value::U(i) | Value::I(i)) = index else {
+            return Err(unsupported(format!("a slice index {index:?}")));
+        };
+        let i = self.b32_register(&i);
+        let size = self.size_of(&element)?;
+        let offset = self.pure("mul.wide.u32", &format!("{i}, {size}"), Class::B64);
+        let address = self.pure("add.s64", &format!("{slice}, {offset}"), Class::B64);
+        let mut at = 0;
+        self.load_element(&address, &element, &mut at)
+    }
+
+    fn load_element(&mut self, address: &str, ty: &TyName, at: &mut u32) -> Result<Value, Error> {
+        Ok(match ty {
+            TyName::Real => {
+                let v = self.pure("ld.global.f32", &format!("[{address}+{at}]"), Class::F32);
+                *at += 4;
+                Value::F(v)
+            }
+            TyName::U32 | TyName::I32 => {
+                let v = self.pure("ld.global.u32", &format!("[{address}+{at}]"), Class::B32);
+                *at += 4;
+                if *ty == TyName::U32 { Value::U(v) } else { Value::I(v) }
+            }
+            TyName::Array(element, length) => Value::Array(
+                (0..*length)
+                    .map(|_| self.load_element(address, element, at))
+                    .collect::<Result<_, _>>()?,
+            ),
+            TyName::Struct(name) => {
+                let fields = self
+                    .shared
+                    .structs
+                    .get(name)
+                    .ok_or_else(|| unsupported(format!("no struct `{name}`")))?
+                    .clone();
+                Value::Struct(
+                    name.clone(),
+                    fields
+                        .iter()
+                        .map(|(f, ty)| Ok((f.clone(), self.load_element(address, ty, at)?)))
+                        .collect::<Result<_, Error>>()?,
+                )
+            }
+            TyName::Bool | TyName::Slice(_) => {
+                return Err(unsupported(format!("{ty:?} is not stored in a slice")));
+            }
+        })
+    }
+
+    /// An integer operation on two immediates, folded as Rust computes it:
+    /// `u32` or `i32`, wrapping. `None` where it does not fold.
+    fn fold(op: BinaryOp, left: &Value, right: &Value) -> Option<Value> {
+        let (signed, a, b) = match (left, right) {
+            (Value::U(a), Value::U(b)) if immediate(a) && immediate(b) => (false, a, b),
+            (Value::I(a), Value::I(b)) if immediate(a) && immediate(b) => (true, a, b),
+            _ => return None,
+        };
+        let (a, b): (i64, i64) = (a.parse().ok()?, b.parse().ok()?);
+        let v = if signed {
+            #[allow(clippy::cast_possible_truncation)]
+            let (a, b) = (a as i32, b as i32);
+            i64::from(match op {
+                BinaryOp::Add => a.wrapping_add(b),
+                BinaryOp::Sub => a.wrapping_sub(b),
+                BinaryOp::Mul => a.wrapping_mul(b),
+                BinaryOp::Div if b != 0 => a.wrapping_div(b),
+                BinaryOp::Rem if b != 0 => a.wrapping_rem(b),
+                _ => return None,
+            })
+        } else {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let (a, b) = (a as u32, b as u32);
+            i64::from(match op {
+                BinaryOp::Add => a.wrapping_add(b),
+                BinaryOp::Sub => a.wrapping_sub(b),
+                BinaryOp::Mul => a.wrapping_mul(b),
+                BinaryOp::Div if b != 0 => a / b,
+                BinaryOp::Rem if b != 0 => a % b,
+                _ => return None,
+            })
+        };
+        Some(if signed {
+            Value::I(v.to_string())
+        } else {
+            Value::U(v.to_string())
+        })
     }
 
     /// An integer value takes the signedness its declared type gives it (the
@@ -375,10 +768,20 @@ impl Body<'_> {
                     .ok_or_else(|| unsupported(format!("no field `{member}`")))?,
                 other => return Err(unsupported(format!("field of {other:?}"))),
             },
+            Kind::Load(slice, index) => {
+                let Value::Slice(address) = self.expr(slice, env)? else {
+                    return Err(unsupported("a load from a value that is not a slice"));
+                };
+                let index = self.expr(index, env)?;
+                self.load(&address, index)?
+            }
             Kind::Index(base, position) => {
-                let position: usize = position
-                    .parse()
-                    .map_err(|_| unsupported(format!("index {position}")))?;
+                let position = match self.expr(position, env)? {
+                    Value::U(p) | Value::I(p) if immediate(&p) => p
+                        .parse::<usize>()
+                        .map_err(|_| unsupported(format!("index {p}")))?,
+                    other => return Err(unsupported(format!("an array index not constant: {other:?}"))),
+                };
                 match self.expr(base, env)? {
                     Value::Array(mut items) if position < items.len() => items.swap_remove(position),
                     other => return Err(unsupported(format!("index {position} of {other:?}"))),
@@ -459,6 +862,10 @@ impl Body<'_> {
             return self.shift(op, &left, &right);
         }
         let (left, right) = Self::unify(left, right);
+        // Two integer immediates fold, so an unrolled loop's indices are literals.
+        if let Some(folded) = Self::fold(op, &left, &right) {
+            return Ok(folded);
+        }
         let (instr, class, kind) = match (&left, &right) {
             (Value::F(_), Value::F(_)) => match op {
                 BinaryOp::Add => ("add.rn.f32", Class::F32, 'f'),
@@ -739,6 +1146,7 @@ impl Body<'_> {
                     .map(|_| self.build(element, leaves))
                     .collect::<Result<_, _>>()?,
             ),
+            TyName::Slice(_) => return Err(unsupported("a slice is not built from scalars")),
             TyName::Struct(name) => {
                 let fields = self
                     .shared
@@ -760,8 +1168,46 @@ impl Body<'_> {
 /// A scalar's operand text.
 fn scalar(v: &Value) -> &str {
     match v {
-        Value::F(s) | Value::U(s) | Value::I(s) | Value::B(s) => s,
+        Value::F(s) | Value::U(s) | Value::I(s) | Value::B(s) | Value::Slice(s) => s,
         Value::Array(_) | Value::Struct(..) => "",
+    }
+}
+
+/// An integer immediate's value: an unrolled loop's counter, an index or a
+/// bound the loops make constant.
+fn constant(v: &Value) -> Result<i64, Error> {
+    match v {
+        Value::U(s) | Value::I(s) if immediate(s) => s
+            .parse()
+            .map_err(|_| unsupported(format!("an integer {s}"))),
+        other => Err(unsupported(format!(
+            "{other:?} is not constant once the loops are unrolled"
+        ))),
+    }
+}
+
+/// The names `stmts` assign, through loops and branches.
+fn assigned_names(stmts: &[ir::Stmt], names: &mut HashSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            ir::Stmt::Assign { target, .. } => {
+                let mut at = target;
+                while let Place::Index(base, _) = at {
+                    at = base;
+                }
+                if let Place::Name(name) = at {
+                    names.insert(name.clone());
+                }
+            }
+            ir::Stmt::For { body, .. } => assigned_names(body, names),
+            ir::Stmt::If {
+                then, otherwise, ..
+            } => {
+                assigned_names(then, names);
+                assigned_names(otherwise, names);
+            }
+            ir::Stmt::Let(_) => {}
+        }
     }
 }
 
@@ -780,6 +1226,13 @@ impl<'a> Entry<'a> {
     /// item count. Its item index runs over a grid in up to two dimensions.
     #[must_use]
     pub fn new(shared: &'a Shared, name: &str, pointers: &[&str], options: Options) -> Self {
+        let mut params: Vec<Param> = pointers.iter().map(|p| Param::Pointer((*p).to_string())).collect();
+        params.push(Param::Count);
+        Self::with_params(shared, name, &params, options)
+    }
+
+    /// A kernel named `name` taking `params`, in order.
+    fn with_params(shared: &'a Shared, name: &str, params: &[Param], options: Options) -> Self {
         let mut body = Body {
             shared,
             options,
@@ -788,14 +1241,23 @@ impl<'a> Entry<'a> {
             numbered: HashMap::new(),
             active: Vec::new(),
             inlined: 0,
+            pinned: HashSet::new(),
+            slices: HashMap::new(),
+            labels: 0,
+            prefix: name.to_string(),
         };
-        // Pointers are `<kernel>_p_<name>` and the count `<kernel>_n`, so no
-        // pointer's name can clash with the count's.
-        let mut params: Vec<String> = pointers
+        // Parameters are `<kernel>_p_<name>` and the count `<kernel>_n`, so no
+        // parameter's name can clash with the count's.
+        let params: Vec<String> = params
             .iter()
-            .map(|p| format!("\t.param .u64 {name}_p_{p}"))
+            .map(|p| match p {
+                Param::Pointer(p) => format!("\t.param .u64 {name}_p_{p}"),
+                Param::F32(p) => format!("\t.param .f32 {name}_p_{p}"),
+                Param::U32(p) => format!("\t.param .u32 {name}_p_{p}"),
+                Param::S32(p) => format!("\t.param .s32 {name}_p_{p}"),
+                Param::Count => format!("\t.param .u32 {name}_n"),
+            })
             .collect();
-        params.push(format!("\t.param .u32 {name}_n"));
         let [block, width, thread, within, block_y, blocks_x, span, index, n] =
             std::array::from_fn(|_| body.fresh(Class::B32));
         let guard = body.fresh(Class::Pred);
@@ -981,4 +1443,185 @@ impl<'a> Entry<'a> {
             code = self.body.code,
         )
     }
+
+    /// A by-value parameter's scalar, loaded once.
+    fn parameter(&mut self, param: &Param) -> Value {
+        let k = &self.name;
+        match param {
+            Param::Pointer(p) => {
+                let (raw, global) = (self.body.fresh(Class::B64), self.body.fresh(Class::B64));
+                self.body.op(&format!("ld.param.u64 {raw}, [{k}_p_{p}]"));
+                self.body.op(&format!("cvta.to.global.u64 {global}, {raw}"));
+                Value::Slice(global)
+            }
+            Param::F32(p) => {
+                let r = self.body.fresh(Class::F32);
+                self.body.op(&format!("ld.param.f32 {r}, [{k}_p_{p}]"));
+                Value::F(r)
+            }
+            Param::U32(p) => {
+                let r = self.body.fresh(Class::B32);
+                self.body.op(&format!("ld.param.u32 {r}, [{k}_p_{p}]"));
+                Value::U(r)
+            }
+            Param::S32(p) => {
+                let r = self.body.fresh(Class::B32);
+                self.body.op(&format!("ld.param.s32 {r}, [{k}_p_{p}]"));
+                Value::I(r)
+            }
+            Param::Count => Value::U(String::new()),
+        }
+    }
+}
+
+/// A kernel's parameter, in the order a launch passes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Param {
+    /// A global pointer: a slice the kernel reads, or its output.
+    Pointer(String),
+    /// An `R` passed by value.
+    F32(String),
+    /// A `u32`, or a `bool` as 0 or 1, passed by value.
+    U32(String),
+    /// An `i32` passed by value.
+    S32(String),
+    /// The item count, the last parameter.
+    Count,
+}
+
+/// A kernel's entry: its PTX, the parameters a launch passes in order, and
+/// the 4-byte words of each item's output record.
+#[derive(Clone, Debug)]
+pub struct Kernel {
+    /// The `.visible .entry`, to follow [`HEADER`] in a module.
+    pub text: String,
+    /// The parameters, in order. A struct or array passed by value is one
+    /// scalar parameter a leaf, `<name>_<k>`, in its leaves' order.
+    pub params: Vec<Param>,
+    /// The words of each item's output record, at `out[item]`.
+    pub output_words: u32,
+}
+
+/// The scalar parameters a by-value parameter of `ty` flattens to.
+fn by_value(shared: &Shared, name: &str, ty: &TyName, out: &mut Vec<Param>) -> Result<(), Error> {
+    let mut leaves = Vec::new();
+    scalar_types(shared, ty, &mut leaves)?;
+    let single = leaves.len() == 1 && !matches!(ty, TyName::Array(..) | TyName::Struct(_));
+    for (k, scalar) in leaves.into_iter().enumerate() {
+        let name = if single { name.to_string() } else { format!("{name}_{k}") };
+        out.push(match scalar {
+            TyName::Real => Param::F32(name),
+            TyName::I32 => Param::S32(name),
+            _ => Param::U32(name),
+        });
+    }
+    Ok(())
+}
+
+/// The scalar types of a value of `ty`, in its leaves' order.
+fn scalar_types(shared: &Shared, ty: &TyName, out: &mut Vec<TyName>) -> Result<(), Error> {
+    match ty {
+        TyName::Real | TyName::U32 | TyName::I32 | TyName::Bool => out.push(ty.clone()),
+        TyName::Array(element, length) => {
+            for _ in 0..*length {
+                scalar_types(shared, element, out)?;
+            }
+        }
+        TyName::Struct(name) => {
+            let fields = shared
+                .structs
+                .get(name)
+                .ok_or_else(|| unsupported(format!("no struct `{name}`")))?;
+            for (_, ty) in fields {
+                scalar_types(shared, ty, out)?;
+            }
+        }
+        TyName::Slice(_) => return Err(unsupported("a slice is passed as a pointer")),
+    }
+    Ok(())
+}
+
+/// The entry for the kernel function `function`, named after it.
+///
+/// Its first parameter, a `u32`, is the item: the entry runs one for each
+/// index below the count. Each slice parameter is a global pointer; each
+/// scalar, struct or array parameter is passed by value, flattened to
+/// scalars. The function's value is stored at the item's index in an output
+/// array of records, `out`.
+///
+/// # Errors
+/// [`Error::Ptx`] if there is no such function, its first parameter is not a
+/// `u32`, or its body cannot be emitted.
+pub fn kernel(shared: &Shared, function: &str, options: Options) -> Result<Kernel, Error> {
+    let f = shared
+        .functions
+        .get(function)
+        .ok_or_else(|| unsupported(format!("no kernel `{function}`")))?;
+    let Some(((_, TyName::U32), rest)) = f.params.split_first() else {
+        return Err(unsupported(format!(
+            "`{function}`'s first parameter must be the item, a `u32`"
+        )));
+    };
+    let mut params = Vec::new();
+    // Each parameter's scalars, as `params` lists them.
+    let mut spans = Vec::new();
+    for (name, ty) in rest {
+        let first = params.len();
+        match ty {
+            TyName::Slice(_) => params.push(Param::Pointer(name.clone())),
+            ty => by_value(shared, name, ty, &mut params)?,
+        }
+        spans.push(first..params.len());
+    }
+    params.push(Param::Pointer("out".to_string()));
+    params.push(Param::Count);
+    let mut e = Entry::with_params(shared, function, &params, options);
+    let mut args = vec![Value::U(e.index.clone())];
+    for ((_, ty), span) in rest.iter().zip(spans) {
+        let mut scalars = Vec::new();
+        for param in &params[span] {
+            scalars.push(e.parameter(param));
+        }
+        args.push(match ty {
+            TyName::Slice(element) => {
+                let Some(Value::Slice(address)) = scalars.pop() else {
+                    unreachable!("a slice is one pointer")
+                };
+                e.body.slices.insert(address.clone(), element.as_ref().clone());
+                Value::Slice(address)
+            }
+            ty => {
+                // A `bool` arrives as a u32, 0 or 1.
+                let mut types = Vec::new();
+                scalar_types(shared, ty, &mut types)?;
+                let mut converted = Vec::new();
+                for (v, t) in scalars.into_iter().zip(types) {
+                    converted.push(match (v, t) {
+                        (Value::U(r), TyName::Bool) => {
+                            Value::B(e.body.pure("setp.ne.u32", &format!("{r}, 0"), Class::Pred))
+                        }
+                        (v, _) => v,
+                    });
+                }
+                let mut leaves = converted.into_iter();
+                e.body.build(ty, &mut leaves)?
+            }
+        });
+    }
+    let result = e.call(function, args)?;
+    let mut leaves = Vec::new();
+    for leaf in result.leaves() {
+        leaves.push(match leaf {
+            // A `bool` is stored as a u32, 0 or 1.
+            Value::B(p) => Value::U(e.body.pure("selp.b32", &format!("1, 0, {p}"), Class::B32)),
+            other => other,
+        });
+    }
+    let output_words = u32::try_from(leaves.len()).map_err(|_| unsupported("an output too large"))?;
+    e.store("out", output_words, &leaves)?;
+    Ok(Kernel {
+        text: e.finish(),
+        params,
+        output_words,
+    })
 }
