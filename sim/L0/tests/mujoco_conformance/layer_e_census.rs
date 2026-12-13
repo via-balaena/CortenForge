@@ -129,8 +129,9 @@ impl Bounds {
 /// lack (`assets/census/fields.json`, written by
 /// `scripts/gen_census_fields.py` with the oracle `golden/meta.json` names,
 /// checked on read): the file names the fields once and gives each doc's
-/// values in that order, and lists under `stops` the docs the oracle stopped
-/// on while loading them.
+/// values in that order, and lists under `stops` the docs whose loading
+/// stopped the oracle in the run that wrote it (the script says why a stop is
+/// a run's, not a doc's).
 struct Fields {
     names: Vec<String>,
     docs: serde_json::Map<String, Value>,
@@ -180,10 +181,11 @@ impl Fields {
         let Some(values) = self.docs.get(doc) else {
             assert!(
                 self.names.iter().all(|n| model.contains_key(n)) || self.stops.contains_key(doc),
-                "{doc}: its golden holds none of the fields fields.json names, and the file gives none"
+                "{doc}: its golden lacks fields fields.json names, and the file gives none"
             );
             return;
         };
+        assert!(loads, "fields.json names {doc}, whose golden does not load");
         let values = values.as_array().expect("fields.json: a doc's values");
         assert_eq!(
             values.len(),
@@ -197,6 +199,15 @@ impl Fields {
             );
             model.insert(name.clone(), value.clone());
         }
+    }
+
+    /// A doc listed under `stops` has none of the fields, so this crate must
+    /// not load it: were it loaded, each field would be compared against none.
+    fn check_stop(&self, doc: &str, record: &Value) {
+        assert!(
+            !self.stops.contains_key(doc) || record["status"] != "ok",
+            "{doc}: fields.json lists it under stops, so it has none of the fields, and this crate loads it"
+        );
     }
 }
 
@@ -221,7 +232,9 @@ fn layer_e_parity_census() {
         let mut mj = read_json(&dir.join("golden").join(format!("{doc}.json")));
         bounds.fill(doc, &mut mj);
         fields.fill(doc, &mut mj);
-        got.insert(doc.clone(), ratchet::verdict(&mj, &ours::record(&xml)));
+        let record = ours::record(&xml);
+        fields.check_stop(doc, &record);
+        got.insert(doc.clone(), ratchet::verdict(&mj, &record));
     }
 
     let bless = std::env::var("CENSUS_BLESS").is_ok_and(|v| v == "1");

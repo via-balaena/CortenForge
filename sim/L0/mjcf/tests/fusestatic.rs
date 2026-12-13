@@ -1958,7 +1958,7 @@ const CASES: &[(&str, Expect)] = &[
     ),
     // a kept name put back at the loop's index, not its first (round 1 RB-3)
     (
-        r#"<mujoco><compiler fusestatic="true"/><worldbody><body pos="0 0 1"><geom size="0.1"/></body><body pos="1 0 1"><geom size="0.1"/></body><body name="K" pos="2 0 1"><joint type="hinge"/><geom size="0.1"/></body><body name="S" pos="3 0 1"><geom size="0.1"/></body></worldbody><sensor><framepos objtype="body" objname="K"/></sensor></mujoco>"#,
+        THREE_FUSED_INTO_THE_WORLD,
         Expect::Loads(&Model {
             body_name: &["world", "K"],
             body_parent: &[0, 0],
@@ -3037,8 +3037,8 @@ const THREE_FUSED_INTO_THE_WORLD: &str = r#"<mujoco><compiler fusestatic="true"/
 /// Under `fusestatic` the hierarchy counts are the nodes the hierarchies
 /// hold: the world's over its three geoms (5) and the hinged body's (1).
 /// MuJoCo 3.5.0 counts 8 (registry `D-FUSESTATIC-BVH-COUNT`): its
-/// `FuseStatic` counts each fusion's change, and its `SetSizes` every
-/// hierarchy again.
+/// `FuseStatic` adds, for each fusion, the parent's node count after it less
+/// the two before it, and its `SetSizes` then adds every hierarchy's.
 #[test]
 fn a_fused_models_hierarchies_count_the_nodes_they_hold() {
     let model = load_model(THREE_FUSED_INTO_THE_WORLD).unwrap();
@@ -3050,12 +3050,12 @@ fn a_fused_models_hierarchies_count_the_nodes_they_hold() {
     assert_eq!(model.bvh_depth.len(), 6);
 }
 
-/// Under `fusestatic` a fused body's inner nodes hold no geom, as an
-/// unfused body's do, and its leaves its geoms in MuJoCo 3.5.0's order.
-/// MuJoCo's inner nodes hold 0 and 1 here (registry
-/// `D-FUSESTATIC-BVH-NODEID`).
+/// Under `fusestatic` the inner nodes of the parent the bodies fuse into
+/// (here the world) hold no geom, as an unfused body's do, and its leaves
+/// hold its geoms in MuJoCo 3.5.0's order. MuJoCo's inner nodes hold 0 and 1
+/// here (registry `D-FUSESTATIC-BVH-NODEID`).
 #[test]
-fn a_fused_bodys_inner_nodes_hold_no_geom() {
+fn a_fused_parents_inner_nodes_hold_no_geom() {
     let model = load_model(THREE_FUSED_INTO_THE_WORLD).unwrap();
     assert_eq!(
         model.bvh_child[..5],
@@ -3071,4 +3071,18 @@ fn a_fused_bodys_inner_nodes_hold_no_geom() {
         model.bvh_nodeid[..5],
         [None, Some(0), None, Some(1), Some(2)]
     );
+}
+
+/// A static body fused into the world beside a hinged body and a flex (whose
+/// four vertices' bodies hold no geom): the flex's first node follows the
+/// bodies' nodes, which are all the static nodes (4). MuJoCo 3.5.0's first
+/// flex node is 4 too, but it counts 5 static nodes (registry
+/// `D-FUSESTATIC-BVH-COUNT`).
+#[test]
+fn a_fused_models_flex_follows_the_bodies_nodes() {
+    let model = load_model(r#"<mujoco><compiler fusestatic="true"/><worldbody><geom type="box" size="1 1 .1"/><body pos="0 0 1"><geom size="0.1"/></body><body pos="2 0 1"><joint type="hinge"/><geom size="0.1"/></body><flexcomp name="f" type="grid" count="2 2 1" spacing=".1 .1 .1" pos="0 0 .5" dim="2" radius=".01"/></worldbody></mujoco>"#).unwrap();
+    assert_eq!(model.body_bvhnum, [3, 1, 0, 0, 0, 0]);
+    assert_eq!(model.nbvhstatic, 4);
+    assert_eq!(model.flex_bvhadr, [Some(4)]);
+    assert_eq!(model.nbvhdynamic, model.flex_bvhnum[0]);
 }

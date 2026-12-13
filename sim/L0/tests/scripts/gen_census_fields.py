@@ -14,16 +14,20 @@ control and force ranges, the tendon wraps, and the bounding-volume
 hierarchies' counts, addresses and the bodies' nodes. The goldens written
 before it are append-only and never rewritten, so their fields live in one
 file beside them, written once, by this script, as gen_census_bounds.py wrote
-bounds.json: for every golden that loads ("ok") and holds none of them, the
-doc loaded as gen_census_golden.py loads it (from its text, in sim/L0/tests),
-and the fields as fields_since_rl12e writes them.
+bounds.json: for every golden that loads ("ok") and does not hold them (the
+first, body_jntadr, tells), the doc loaded as gen_census_golden.py loads it
+(from its text, in sim/L0/tests), and the fields as fields_since_rl12e writes
+them.
 
-Each doc is loaded in a child process of its own. A doc on which the oracle
-stops (its child dies by a signal) is listed under "stops" with the signal and
-has no fields; a doc the oracle refuses, though its golden loads, stops the
-run. It refuses an interpreter that is not the oracle golden/meta.json names,
-and an existing output file (the file is append-only like the golden: never
-rewritten).
+Each doc is loaded in a child process of its own. A doc whose child dies by a
+signal is listed under "stops" with the signal and has no fields (not a
+golden's "stops" status, where MuJoCo loads a doc and stops in its run).
+Whether it dies can vary from run to run: the one doc listed,
+7da4968b475ce7a6, loads in some runs and stops the oracle in others, and its
+golden loads; so the census refuses a stopped doc this crate loads. A doc whose
+child fails otherwise, though its golden loads, ends the run. It refuses an
+interpreter that is not the oracle golden/meta.json names, and an existing
+output file (the file is append-only like the golden: never rewritten).
 
 The file names the fields once, and gives each doc's values in that order:
 
@@ -93,7 +97,8 @@ def main():
             stops[doc] = fields
             continue
         if outcome == 'refused':
-            sys.exit(f'{doc}: the oracle refuses it, and its golden loads: {fields}')
+            sys.exit(f'{doc}: its child fails (the oracle refuses it, or fields_since_rl12e fails on it), '
+                     f'and its golden loads: {fields}')
         model = record['model']
         if (len(fields['body_jntadr']), len(fields['actuator_actadr'])) != (model['nbody'], model['nu']):
             sys.exit(f'{doc}: the oracle gives {len(fields["body_jntadr"])} bodies and '

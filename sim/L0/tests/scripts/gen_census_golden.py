@@ -212,8 +212,10 @@ def fields_since_rl12e(m):
     size[2], each field's rows in turn. A geom wrap's wrap_prm holds its side
     site, -1 for none. Of the bounding-volume hierarchies, the counts, each
     body's, mesh's and flex's address and node count, and the bodies' nodes
-    whole, which come first: mesh_bvh_parity.rs compares the meshes' nodes,
-    and MuJoCo keeps no box for a flex's, whose boxes move with its vertices.
+    whole, which come first. Not the meshes' nodes, which mesh_bvh_parity.rs
+    compares, nor a flex's, which flex_data_parity.rs compares on its own
+    documents (MuJoCo keeps no box for a flex's nodes: they move with its
+    vertices).
     """
     body_nodes = int(np.sum(m.body_bvhnum))
     heights = []

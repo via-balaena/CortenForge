@@ -184,6 +184,7 @@
 071bf6032eb74e06	agree
 073255e5fdd809e3	agree
 07461205a755ed70	both-refuse
+074e492f5d83e9a6	model:nbvhstatic;dyn:agree	divergence=D-FUSESTATIC-BVH-COUNT
 0755110038e66769	agree
 075d1f2091d10e2b	both-refuse
 07614f9159ce6db6	both-refuse

@@ -4,12 +4,17 @@
 //! [`TOLERANCE`]; contacts and quaternions are compared on absolute
 //! differences. A shape mismatch, a finite value where the other side is not,
 //! or two different non-finite values always differ, and NaN equals NaN at
-//! the same position. Model fields are compared only where they act (a
+//! the same position. Most model fields are compared only where they act (a
 //! joint's range only when it is limited, a geom's solver parameters only when
-//! it collides, and so on). A geom's bounds are compared geom by geom, each on
-//! its own scale, so a plane's 1e10 box does not hide another geom's
-//! difference. A count that sizes other fields (`npair`, `nhfield`, `nwrap`)
-//! is compared first, and the fields it sizes only where it agrees.
+//! it collides, and so on); an actuator's control and force ranges as stored,
+//! its activation and length ranges and its `acc0` are compared on every
+//! actuator. A geom's bounds are compared geom by geom, each on its own scale,
+//! so a plane's 1e10 box does not hide another geom's difference; so are a
+//! height field's sizes and heights, a wrap's parameter, a body's hierarchy
+//! node's box and an actuator's `acc0`. A count that sizes other fields
+//! (`npair`, `nhfield`, `nwrap`) is compared first, and the fields it sizes
+//! only where it agrees. The hierarchy counts `nbvhstatic` and `nbvh` are
+//! compared after every other model field (registry D-FUSESTATIC-BVH-COUNT).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -314,7 +319,7 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     d.exact("body_mocapid");
     // A body's first joint, dof and geom, -1 for none: `gen_census_golden.py`
     // writes them since Rigid-loading RL-12e, as it writes every field below
-    // that names RL-12e, and the census fills them in from `fields.json` for
+    // marked "(RL-12e)", and the census fills them in from `fields.json` for
     // the goldens written before.
     for f in ["body_jntadr", "body_dofadr", "body_geomadr"] {
         d.exact(f);
@@ -395,7 +400,7 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         d.close_at(f, &colliding);
     }
 
-    // The contact pairs, every value of each (RL-12e).
+    // The contact pairs: each one's dimension, geoms and parameters (RL-12e).
     d.exact("npair");
     if ours["npair"] == mj["npair"] {
         for f in ["pair_dim", "pair_geom1", "pair_geom2"] {
@@ -480,9 +485,10 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     // since Rigid-loading PR RL-11a (before it, every actuator took its
     // joint's or tendon's range, so only the muscles' were compared).
     d.close("actuator_lengthrange");
-    // Every actuator's: MuJoCo's compiler computes it for each, as sim-core
-    // does (before RL-12e, only the muscles' were compared).
-    d.close("actuator_acc0");
+    // Every actuator's, each on its own scale: MuJoCo's compiler computes it
+    // for each, as sim-core does (before RL-12e, only the muscles' were
+    // compared).
+    d.close_each("actuator_acc0", nu);
 
     d.exact("tendon_limited");
     d.exact("tendon_num");
@@ -565,9 +571,9 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
 
     // The bounding-volume hierarchies (RL-12e): each body's nodes whole, each
     // on its own scale, but a node's geom only at a leaf: MuJoCo 3.5.0's
-    // midphase takes a leaf by its children and reads a geom there alone
+    // midphase takes a leaf by its children and uses a node's geom only there
     // (`engine_collision_driver.c:673-698`), and under fusestatic a fused
-    // body's inner nodes hold stale ids (registry D-FUSESTATIC-BVH-NODEID).
+    // parent's inner nodes hold stale ids (registry D-FUSESTATIC-BVH-NODEID).
     for f in [
         "body_bvhadr",
         "body_bvhnum",
@@ -854,6 +860,43 @@ mod tests {
         assert_eq!(model_diff(&mj, &mj), Vec::<String>::new());
         assert_eq!(model_diff(&model(0.500_001, 0.5), &mj), ["geom_rbound"]);
         assert_eq!(model_diff(&model(0.5, 0.500_001), &mj), ["geom_aabb"]);
+    }
+
+    #[test]
+    fn each_height_field_wrap_body_node_and_acc0_is_compared_on_its_own_scale() {
+        // Two of each, one small and one large: a difference of 1e-6 in the
+        // small one is reported, though it is 1e-12 of the large one.
+        let mj = json!({
+            "body_quat": [],
+            "geom_quat": [],
+            "nhfield": 2,
+            "hfield_size": [[0.5, 0.5, 0.5, 0.5], [1e6, 1e6, 1e6, 1e6]],
+            "hfield_heights": [[0.5, 0.5], [1e6, 1e6]],
+            "nwrap": 2,
+            "wrap_prm": [0.5, 1e6],
+            "body_bvh_child": [[-1, -1], [-1, -1]],
+            "body_bvh_aabb": [[0.5, 0.5, 0.5, 0.5, 0.5, 0.5], [1e6, 1e6, 1e6, 1e6, 1e6, 1e6]],
+            "nu": 2,
+            "actuator_acc0": [0.5, 1e6],
+        });
+        fn nudge(v: &mut Value) {
+            match v {
+                Value::Array(a) => nudge(&mut a[0]),
+                _ => *v = json!(v.as_f64().expect("a number") + 1e-6),
+            }
+        }
+        assert_eq!(model_diff(&mj, &mj), Vec::<String>::new());
+        for f in [
+            "hfield_size",
+            "hfield_heights",
+            "wrap_prm",
+            "body_bvh_aabb",
+            "actuator_acc0",
+        ] {
+            let mut ours = mj.clone();
+            nudge(&mut ours[f]);
+            assert_eq!(model_diff(&ours, &mj), [f]);
+        }
     }
 
     /// A contact in the golden's layout: geoms, flex vertices, distance,
