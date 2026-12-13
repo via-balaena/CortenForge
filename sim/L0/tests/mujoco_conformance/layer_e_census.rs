@@ -210,6 +210,120 @@ impl Fields {
     }
 }
 
+/// MuJoCo's flex hierarchy nodes (`flex_bvh_child`, `flex_bvh_depth`,
+/// `flex_bvh_nodeid`) for the docs with `nflex > 0` whose golden was written
+/// before Rigid-loading RL-12e2 (`assets/census/flex_bvh.json`, written by
+/// `scripts/gen_census_flex_bvh.py` with the oracle `golden/meta.json` names,
+/// checked on read). A pre-RL-12e2 golden with `nflex == 0` gets empty arrays.
+struct FlexBvh {
+    names: Vec<String>,
+    docs: serde_json::Map<String, Value>,
+    stops: serde_json::Map<String, Value>,
+}
+
+impl FlexBvh {
+    const EXPECTED: [&str; 3] = ["flex_bvh_child", "flex_bvh_depth", "flex_bvh_nodeid"];
+
+    fn read(dir: &Path) -> Self {
+        let file = read_json(&dir.join("flex_bvh.json"));
+        let meta = read_json(&dir.join("golden").join("meta.json"));
+        assert_eq!(
+            file["oracle"], meta["oracle"],
+            "flex_bvh.json and the golden name different oracles"
+        );
+        let names: Vec<String> = file["fields"]
+            .as_array()
+            .expect("flex_bvh.json fields")
+            .iter()
+            .map(|n| n.as_str().expect("a field's name").to_string())
+            .collect();
+        assert_eq!(
+            names,
+            Self::EXPECTED,
+            "flex_bvh.json fields against expected"
+        );
+        let object = |key: &str| {
+            file[key]
+                .as_object()
+                .unwrap_or_else(|| panic!("flex_bvh.json {key}"))
+                .clone()
+        };
+        Self {
+            names,
+            docs: object("docs"),
+            stops: object("stops"),
+        }
+    }
+
+    fn fill(&self, doc: &str, mj: &mut Value) {
+        let loads = mj["status"] == "ok";
+        let Some(model) = mj.get_mut("model").and_then(Value::as_object_mut) else {
+            assert!(
+                !loads && !self.docs.contains_key(doc) && !self.stops.contains_key(doc),
+                "flex_bvh.json: {doc}'s golden holds no model"
+            );
+            return;
+        };
+        if model.get("nflex").and_then(Value::as_u64) == Some(0) {
+            assert!(
+                !self.docs.contains_key(doc) && !self.stops.contains_key(doc),
+                "flex_bvh.json names {doc}, whose golden has nflex 0"
+            );
+            if !model.contains_key(&self.names[0]) {
+                for name in &self.names {
+                    assert!(
+                        !model.contains_key(name),
+                        "{doc}: its golden holds {name} without {}",
+                        self.names[0]
+                    );
+                    model.insert(name.clone(), Value::Array(Vec::new()));
+                }
+            } else {
+                assert!(
+                    self.names.iter().all(|n| model.contains_key(n)),
+                    "{doc}: its golden lacks some of the flex hierarchy fields"
+                );
+            }
+            return;
+        }
+        let Some(values) = self.docs.get(doc) else {
+            assert!(
+                self.names.iter().all(|n| model.contains_key(n)) || self.stops.contains_key(doc),
+                "{doc}: its golden lacks some of the flex hierarchy fields, and flex_bvh.json gives none"
+            );
+            return;
+        };
+        assert!(
+            loads,
+            "flex_bvh.json names {doc}, whose golden does not load"
+        );
+        assert!(
+            !self.stops.contains_key(doc),
+            "flex_bvh.json lists {doc} in both docs and stops"
+        );
+        let values = values.as_array().expect("flex_bvh.json: a doc's values");
+        assert_eq!(
+            values.len(),
+            self.names.len(),
+            "flex_bvh.json: {doc}'s values against its fields"
+        );
+        for (name, value) in self.names.iter().zip(values) {
+            assert!(
+                !model.contains_key(name),
+                "flex_bvh.json names {doc}, whose golden holds {name}"
+            );
+            model.insert(name.clone(), value.clone());
+        }
+    }
+
+    fn check_stop(&self, doc: &str, record: &Value) {
+        assert!(
+            !self.stops.contains_key(doc) || record["status"] != "ok",
+            "{doc}: flex_bvh.json lists it under stops, so it has none of the fields, and this crate loads it"
+        );
+    }
+}
+
 #[test]
 fn layer_e_parity_census() {
     let dir = census_dir();
@@ -223,6 +337,7 @@ fn layer_e_parity_census() {
 
     let bounds = Bounds::read(&dir);
     let fields = Fields::read(&dir);
+    let flex_bvh = FlexBvh::read(&dir);
     let mut got = BTreeMap::new();
     for doc in &golden {
         let xml_path = dir.join("docs").join(format!("{doc}.xml"));
@@ -231,8 +346,10 @@ fn layer_e_parity_census() {
         let mut mj = read_json(&dir.join("golden").join(format!("{doc}.json")));
         bounds.fill(doc, &mut mj);
         fields.fill(doc, &mut mj);
+        flex_bvh.fill(doc, &mut mj);
         let record = ours::record(&xml);
         fields.check_stop(doc, &record);
+        flex_bvh.check_stop(doc, &record);
         got.insert(doc.clone(), ratchet::verdict(&mj, &record));
     }
 

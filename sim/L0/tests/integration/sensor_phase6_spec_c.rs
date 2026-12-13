@@ -1111,6 +1111,10 @@ fn t29_tendonactuatorfrc_sums_its_tendons_actuators() {
     data.forward(&model).expect("forward");
 
     let summed = data.actuator_force[0] + data.actuator_force[2];
+    assert!(
+        summed.is_finite() && data.actuator_force[1].is_finite(),
+        "actuator forces are finite"
+    );
     assert_eq!(data.sensordata[0].to_bits(), summed.to_bits());
     assert!(summed != 0.0 && data.actuator_force[1] != 0.0);
     assert_eq!(
@@ -1157,6 +1161,10 @@ fn t29b_tendonactuatorfrc_skips_another_tendons_actuators() {
     data.ctrl[1] = -0.5;
     data.forward(&model).expect("forward");
 
+    assert!(
+        data.actuator_force[0].is_finite() && data.actuator_force[1].is_finite(),
+        "actuator forces are finite"
+    );
     assert_eq!(
         data.sensordata[0].to_bits(),
         data.actuator_force[0].to_bits()
@@ -1213,6 +1221,10 @@ fn a_nan_cutoff_set_in_code_reads_as_mujoco_3_5_0() {
     }
     let nan = run(&model);
     for (step, (z, n)) in zero.iter().zip(&nan).enumerate() {
+        assert!(
+            z[0].is_finite() && z[1].is_finite(),
+            "step {step}: zero-cutoff jointpos and touch are finite"
+        );
         assert_eq!(
             z[0].to_bits(),
             n[0].to_bits(),

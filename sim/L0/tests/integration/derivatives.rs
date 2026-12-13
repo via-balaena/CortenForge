@@ -4881,17 +4881,15 @@ fn a_sleeping_tendon_adds_no_position_derivative() {
         mjd_smooth_pos(&model, &mut data);
         data.qDeriv_pos
             .iter()
-            .map(|x| x.to_bits())
+            .map(|x| {
+                assert!(x.is_finite(), "qDeriv_pos is finite");
+                x.to_bits()
+            })
             .collect::<Vec<_>>()
     };
     let asleep = derivative(50.0, true);
     assert_eq!(asleep, derivative(0.0, true), "qDeriv_pos");
     let (with, without) = (derivative(50.0, false), derivative(0.0, false));
-    let finite = |bits: &[u64]| bits.iter().all(|&b| f64::from_bits(b).is_finite());
-    assert!(
-        finite(&asleep) && finite(&with) && finite(&without),
-        "qDeriv_pos is finite"
-    );
     assert_ne!(with, without, "awake, the spring's term shows");
 }
 

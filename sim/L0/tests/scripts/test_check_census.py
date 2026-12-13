@@ -108,6 +108,7 @@ def base_census(census):
     census.write("divergences.tsv", "# registry\nID\tarea\nD-X\tx\n")
     census.write("bounds.json", '{"docs":{}}\n')
     census.write("fields.json", '{"docs":{}}\n')
+    census.write("flex_bvh.json", '{"docs":{}}\n')
     for doc in BASE_ROWS:
         census.add_doc(doc)
     census.write_verdicts()
@@ -122,6 +123,7 @@ CASES = [
     ("edit a golden", [lambda c: c.write(f"golden/{A}.json", '{"status":"ok" }\n')], "append-only"),
     ("edit bounds.json", [lambda c: c.write("bounds.json", '{"docs":{} }\n')], "append-only"),
     ("edit fields.json", [lambda c: c.write("fields.json", '{"docs":{} }\n')], "append-only"),
+    ("edit flex_bvh.json", [lambda c: c.write("flex_bvh.json", '{"docs":{} }\n')], "append-only"),
     ("delete a doc", [lambda c: (c.remove(f"docs/{A}.xml"), c.remove(f"golden/{A}.json"))],
      "append-only"),
     ("rename a doc", [lambda c: (c.remove(f"docs/{A}.xml"), c.write(f"docs/{N}.xml", "<mujoco/>\n"))],

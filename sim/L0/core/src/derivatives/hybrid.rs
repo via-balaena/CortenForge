@@ -3796,41 +3796,32 @@ fn rotate_jac_to_local(j: &mut DMatrix<f64>, r: &Matrix3<f64>) {
     }
 }
 
-/// Accumulate `J^T · B · J` into `q_deriv`. B is 6×6 as `[[f64; 6]; 6]`.
-/// Zero-skips on J entries for efficiency (body Jacobians are sparse).
+/// Accumulate `J^T · B · J` into `q_deriv` in MuJoCo's `addJTBJ` order
+/// (`engine_derivative.c:711-742`). B is 6×6 as `[[f64; 6]; 6]`.
 #[allow(non_snake_case)]
 fn add_jtbj(q_deriv: &mut DMatrix<f64>, j: &DMatrix<f64>, b: &[[f64; 6]; 6]) {
     let nv = j.ncols();
-    let b_mat = Matrix6::from_fn(|i, k| b[i][k]);
-    // Compute BJ = B · J (6×nv)
-    // Column-by-column to avoid allocating a full 6×nv temporary
-    for c in 0..nv {
-        let jcol = nalgebra::Vector6::new(
-            j[(0, c)],
-            j[(1, c)],
-            j[(2, c)],
-            j[(3, c)],
-            j[(4, c)],
-            j[(5, c)],
-        );
-        let bj_col = b_mat * jcol;
-        // Accumulate J^T[:,r] · BJ[:,c] for each r
-        for r in 0..nv {
-            let mut dot = 0.0;
-            for k in 0..6 {
-                let jkr = j[(k, r)];
-                if jkr != 0.0 {
-                    dot += jkr * bj_col[k];
-                }
+    for r_b in 0..6 {
+        for c_b in 0..6 {
+            let bij = b[r_b][c_b];
+            if bij == 0.0 {
+                continue;
             }
-            if dot != 0.0 {
-                q_deriv[(r, c)] += dot;
+            for k in 0..nv {
+                let jik = j[(r_b, k)];
+                if jik != 0.0 {
+                    let scl = jik * bij;
+                    for c in 0..nv {
+                        q_deriv[(k, c)] += j[(c_b, c)] * scl;
+                    }
+                }
             }
         }
     }
 }
 
-/// Rank-1 update: `q_deriv += b · row^T · row`. Zero-skips for efficiency.
+/// Rank-1 update: `q_deriv += b · row^T · row` in MuJoCo's `addJTBJ` `n = 1`
+/// order (`engine_derivative.c:711-742`).
 #[allow(non_snake_case)]
 fn add_rank1(q_deriv: &mut DMatrix<f64>, b: f64, j: &DMatrix<f64>, row_idx: usize) {
     let nv = j.ncols();
@@ -3839,12 +3830,9 @@ fn add_rank1(q_deriv: &mut DMatrix<f64>, b: f64, j: &DMatrix<f64>, row_idx: usiz
         if jr == 0.0 {
             continue;
         }
-        let br = b * jr;
+        let scl = jr * b;
         for c in 0..nv {
-            let jc = j[(row_idx, c)];
-            if jc != 0.0 {
-                q_deriv[(r, c)] += br * jc;
-            }
+            q_deriv[(r, c)] += j[(row_idx, c)] * scl;
         }
     }
 }
@@ -3894,42 +3882,39 @@ fn mjd_inertia_box_fluid(model: &Model, data: &mut Data, body_id: usize) {
     let diam = (bx + by + bz) / 3.0;
     let pi = std::f64::consts::PI;
 
-    // Compute 6 diagonal B entries: b_k = viscous_k + quadratic_k
-    let mut b = [0.0f64; 6];
-
-    // Angular axes (k = 0,1,2)
-    for k in 0..3 {
-        let j = (k + 1) % 3;
-        let l = (k + 2) % 3;
-        if beta > 0.0 {
-            b[k] += -pi * diam.powi(3) * beta;
-        }
-        if rho > 0.0 {
-            b[k] += -2.0 * rho * box_dims[k] * (box_dims[j].powi(4) + box_dims[l].powi(4)) / 64.0
-                * lvel[k].abs();
-        }
-    }
-
-    // Linear axes (k = 3,4,5), mapping to box axes (0,1,2)
-    for k in 0..3 {
-        let j = (k + 1) % 3;
-        let l = (k + 2) % 3;
-        if beta > 0.0 {
-            b[3 + k] += -3.0 * pi * diam * beta;
-        }
-        if rho > 0.0 {
-            b[3 + k] += -2.0 * 0.5 * rho * box_dims[j] * box_dims[l] * lvel[3 + k].abs();
-        }
-    }
-
-    // Jacobian at body CoM, rotated to inertia frame
+    // Jacobian at body CoM, rotated to inertia frame (engine_derivative.c:1593-1683)
     let mut jac = mj_jac_body_com(model, data, body_id);
     rotate_jac_to_local(&mut jac, &data.ximat[body_id]);
 
-    // 6 rank-1 updates: qDeriv += b_k · J[k,:]^T · J[k,:]
-    for k in 0..6 {
-        if b[k] != 0.0 {
-            add_rank1(&mut data.qDeriv, b[k], &jac, k);
+    if beta > 0.0 {
+        let b_ang = -pi * diam * diam * diam * beta;
+        if b_ang != 0.0 {
+            for k in 0..3 {
+                add_rank1(&mut data.qDeriv, b_ang, &jac, k);
+            }
+        }
+        let b_lin = -3.0 * pi * diam * beta;
+        if b_lin != 0.0 {
+            for k in 0..3 {
+                add_rank1(&mut data.qDeriv, b_lin, &jac, 3 + k);
+            }
+        }
+    }
+    if rho > 0.0 {
+        let p4 = |v: f64| v * v * v * v;
+        for (k, (j, l)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
+            let b_ang =
+                -rho * box_dims[k] * (p4(box_dims[j]) + p4(box_dims[l])) * 2.0 * lvel[k].abs()
+                    / 64.0;
+            if b_ang != 0.0 {
+                add_rank1(&mut data.qDeriv, b_ang, &jac, k);
+            }
+        }
+        for (k, (j, l)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
+            let b_lin = -0.5 * rho * box_dims[j] * box_dims[l] * 2.0 * lvel[3 + k].abs();
+            if b_lin != 0.0 {
+                add_rank1(&mut data.qDeriv, b_lin, &jac, 3 + k);
+            }
         }
     }
 }
@@ -4012,7 +3997,7 @@ fn mjd_magnus_force(
 }
 
 /// Component 3: Kutta lift derivative → Q(1,1).
-/// Returns 3×3 row-major. Guard: zero at `|v| < MJ_MINVAL`.
+/// Returns 3×3 row-major (`engine_derivative.c:1349-1398`).
 // Single-letter names (x, y, z, a, b, c) and paired (xx, yy, zz) follow the Kutta-lift expansion in MuJoCo's fluid model.
 #[allow(
     clippy::similar_names,
@@ -4023,9 +4008,6 @@ fn mjd_kutta_lift(coef: &[f64; 3], c_k: f64, rho: f64, v: &[f64; 3]) -> [f64; 9]
     let (x, y, z) = (v[0], v[1], v[2]);
     let (xx, yy, zz) = (x * x, y * y, z * z);
     let norm2 = xx + yy + zz;
-    if norm2.sqrt() < MJ_MINVAL {
-        return [0.0; 9];
-    }
 
     let (a, b_c, c) = (coef[0], coef[1], coef[2]);
     let (aa, bb, cc) = (a * a, b_c * b_c, c * c);
@@ -4121,60 +4103,55 @@ fn mjd_viscous_drag(
     let proj_num = a * xx + b_c * yy + c * zz;
     let a_proj = pi * (proj_denom / proj_num.max(MJ_MINVAL)).sqrt();
 
+    let inv_norm = 1.0 / norm.max(MJ_MINVAL);
     let lin_coef = beta * 3.0 * pi * eq_d;
-
-    let mut d = [0.0f64; 9];
-
-    // Stokes drag diagonal: always contributed
+    let quad_coef = rho * (a_proj * c_b + c_s * (a_max - a_proj));
+    let aproj_coef = rho * norm * (c_b - c_s);
+    let da_coef_val = pi
+        / (proj_num * proj_num * proj_num * proj_denom)
+            .sqrt()
+            .max(MJ_MINVAL);
+    let coef_arr = [a, b_c, c];
+    let vel = [x, y, z];
+    let vel_sq = [xx, yy, zz];
+    let mut da_proj_dv = [0.0f64; 3];
+    for (k, (j, l)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
+        da_proj_dv[k] = aproj_coef
+            * da_coef_val
+            * coef_arr[k]
+            * vel[k]
+            * (coef_arr[j] * vel_sq[j] * (coef_arr[k] - coef_arr[j])
+                + coef_arr[l] * vel_sq[l] * (coef_arr[k] - coef_arr[l]));
+    }
+    let mut d = [
+        xx + norm2,
+        x * y,
+        x * z,
+        x * y,
+        yy + norm2,
+        y * z,
+        x * z,
+        y * z,
+        zz + norm2,
+    ];
+    let scl = -quad_coef * inv_norm;
+    for val in &mut d {
+        *val *= scl;
+    }
     for i in 0..3 {
-        d[3 * i + i] -= lin_coef;
-    }
-
-    // Quadratic + area gradient terms: guarded by speed
-    if norm >= MJ_MINVAL {
-        let inv_norm = 1.0 / norm;
-        let quad_coef = rho * (a_proj * c_b + c_s * (a_max - a_proj));
-
-        // Quadratic drag: d(−quad_coef·|v|·v)/dv = −quad_coef · (vvᵀ + |v|²I)/|v|
-        for i in 0..3 {
-            for j in 0..3 {
-                let vi_vj = [x, y, z][i] * [x, y, z][j];
-                d[3 * i + j] +=
-                    -quad_coef * inv_norm * (vi_vj + norm2 * if i == j { 1.0 } else { 0.0 });
-            }
-        }
-
-        // Area gradient contribution
-        let aproj_coef = rho * norm * (c_b - c_s);
-        let da_coef_val = pi / (proj_num.powi(3) * proj_denom).sqrt().max(MJ_MINVAL);
-        let coef_arr = [a, b_c, c];
-        let vel = [x, y, z];
-
-        let mut da_proj_dv = [0.0f64; 3];
-        for k in 0..3 {
-            let j = (k + 1) % 3;
-            let l = (k + 2) % 3;
-            da_proj_dv[k] = aproj_coef
-                * da_coef_val
-                * coef_arr[k]
-                * vel[k]
-                * (coef_arr[j] * vel[j] * vel[j] * (coef_arr[k] - coef_arr[j])
-                    + coef_arr[l] * vel[l] * vel[l] * (coef_arr[k] - coef_arr[l]));
-        }
-
-        // Area gradient outer product: D[i][j] += −v[i] · dAproj_dv[j]
-        for i in 0..3 {
-            for j in 0..3 {
-                d[3 * i + j] += -vel[i] * da_proj_dv[j];
-            }
+        for j in 0..3 {
+            d[3 * i + j] += da_proj_dv[j] * (-vel[i]);
         }
     }
+    d[0] -= lin_coef;
+    d[4] -= lin_coef;
+    d[8] -= lin_coef;
 
     d
 }
 
 /// Component 5: Combined angular drag derivative → Q(0,0).
-/// Anisotropic: guarded by `|mom_visc| < MJ_MINVAL` for quadratic term.
+/// Clamps `|mom_visc|` with `max(MJ_MINVAL)` (`engine_derivative.c:1258`).
 // Paired derivative identifiers (J_q/J_v, M_qq/M_qv) are intentionally similar.
 #[allow(clippy::similar_names)]
 fn mjd_viscous_torque(
@@ -4190,7 +4167,9 @@ fn mjd_viscous_torque(
     let d_max = s[0].max(s[1]).max(s[2]);
     let d_min = s[0].min(s[1]).min(s[2]);
     let d_mid = s[0] + s[1] + s[2] - d_max - d_min;
-    let i_max = (8.0 / 15.0) * pi * d_mid * d_max.powi(4);
+    // Match C left-to-right product `8.0/15.0 * mjPI * d_mid * (d_max*d_max)*(d_max*d_max)`
+    // (`engine_derivative.c:1241`).
+    let i_max = (8.0 / 15.0 * pi * d_mid * (d_max * d_max)) * (d_max * d_max);
 
     let ii = [
         ellipsoid_moment(s, 0),
@@ -4205,32 +4184,22 @@ fn mjd_viscous_torque(
     ];
 
     let mom_visc = [w[0] * mom_coef[0], w[1] * mom_coef[1], w[2] * mom_coef[2]];
-
-    let lin_coef = beta * pi * eq_d.powi(3);
-
+    let lin_visc_torq_coef = pi * eq_d * eq_d * eq_d;
+    let density = rho / norm3(&mom_visc).max(MJ_MINVAL);
+    let mom_sq = [
+        -density * w[0] * mom_coef[0] * mom_coef[0],
+        -density * w[1] * mom_coef[1] * mom_coef[1],
+        -density * w[2] * mom_coef[2] * mom_coef[2],
+    ];
+    let lin_coef = beta * lin_visc_torq_coef;
     let mut d = [0.0f64; 9];
-
-    // Stokes torque diagonal: always contributed
+    let diag = w[0] * mom_sq[0] + w[1] * mom_sq[1] + w[2] * mom_sq[2] - lin_coef;
+    d[0] = diag;
+    d[4] = diag;
+    d[8] = diag;
     for i in 0..3 {
-        d[3 * i + i] -= lin_coef;
-    }
-
-    // Anisotropic quadratic term: guarded by |mom_visc|
-    let mom_norm = norm3(&mom_visc);
-    if mom_norm >= MJ_MINVAL {
-        let density = rho / mom_norm;
-        let mom_sq = [
-            -density * w[0] * mom_coef[0] * mom_coef[0],
-            -density * w[1] * mom_coef[1] * mom_coef[1],
-            -density * w[2] * mom_coef[2] * mom_coef[2],
-        ];
-
-        let diag_val: f64 = (0..3).map(|k| w[k] * mom_sq[k]).sum();
-
-        for i in 0..3 {
-            for j in 0..3 {
-                d[3 * i + j] += if i == j { diag_val } else { 0.0 } + w[i] * mom_sq[j];
-            }
+        for j in 0..3 {
+            d[3 * i + j] += mom_sq[j] * w[i];
         }
     }
 
@@ -4282,17 +4251,15 @@ fn mjd_ellipsoid_fluid(model: &Model, data: &mut Data, body_id: usize) {
         let w = [lvel[0], lvel[1], lvel[2]];
         let v = [lvel[3], lvel[4], lvel[5]];
 
-        // Assemble 6×6 B matrix from 5 components
+        // Assemble 6×6 B matrix from 5 components in MuJoCo's order
+        // (`engine_derivative.c:1503-1518`).
         let mut big_b = [[0.0f64; 6]; 6];
 
-        // Component 1: Added mass
-        mjd_added_mass_forces(&mut big_b, rho, &vmass, &vinertia, &w, &v);
-
-        // Component 2: Magnus lift
+        // Component 1: Magnus lift
         let vol = (4.0 / 3.0) * pi * s[0] * s[1] * s[2];
         mjd_magnus_force(&mut big_b, c_magnus, rho, vol, &w, &v);
 
-        // Component 3: Kutta lift
+        // Component 2: Kutta lift
         let kutta_coef = [
             (s[1] * s[2]).powi(2),
             (s[2] * s[0]).powi(2),
@@ -4301,14 +4268,17 @@ fn mjd_ellipsoid_fluid(model: &Model, data: &mut Data, body_id: usize) {
         let kutta_d = mjd_kutta_lift(&kutta_coef, c_kutta, rho, &v);
         add_to_quadrant(&mut big_b, &kutta_d, 1, 1);
 
-        // Component 4: Viscous drag
+        // Component 3: Viscous drag
         let drag_coef = kutta_coef; // same projected area coefficients
         let drag_d = mjd_viscous_drag(&s, &drag_coef, c_blunt, c_slender, beta, rho, &v);
         add_to_quadrant(&mut big_b, &drag_d, 1, 1);
 
-        // Component 5: Viscous torque
+        // Component 4: Viscous torque
         let torque_d = mjd_viscous_torque(&s, c_ang, c_slender, beta, rho, &w);
         add_to_quadrant(&mut big_b, &torque_d, 0, 0);
+
+        // Component 5: Added mass
+        mjd_added_mass_forces(&mut big_b, rho, &vmass, &vinertia, &w, &v);
 
         // Symmetrize for ImplicitFast
         if is_implicitfast {

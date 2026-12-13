@@ -1085,7 +1085,14 @@ fn tendon_implicit_step_leaves_a_sleeping_tree_as_euler_does() {
         // The sleep filter counts the awake trees (MuJoCo's `ntree_awake`).
         data.ntree_awake = 0;
         let bits = |d: &sim_core::Data| {
-            [&d.qpos, &d.qvel, &d.qacc].map(|v| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+            [&d.qpos, &d.qvel, &d.qacc].map(|v| {
+                v.iter()
+                    .map(|x| {
+                        assert!(x.is_finite(), "non-finite state {x}");
+                        x.to_bits()
+                    })
+                    .collect::<Vec<_>>()
+            })
         };
         let before = bits(&data);
 

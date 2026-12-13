@@ -29,8 +29,13 @@ fn floats(v: &Value) -> Vec<f64> {
         .collect()
 }
 
+fn bit(x: f64) -> u64 {
+    assert!(x.is_finite(), "non-finite value {x}");
+    x.to_bits()
+}
+
 fn bits(v: &[f64]) -> Vec<u64> {
-    v.iter().map(|x| x.to_bits()).collect()
+    v.iter().copied().map(bit).collect()
 }
 
 /// Each row's state as MuJoCo numbers it (`mjtConstraintState`).
@@ -854,8 +859,8 @@ fn the_discrete_inverse_refuses_rk4_as_mujoco() {
                 "rk4: the second step, as MuJoCo's"
             );
             assert_eq!(
-                (data.time.to_bits(), bits(data.qpos.as_slice())),
-                (time.to_bits(), bits(qpos.as_slice())),
+                (bit(data.time), bits(data.qpos.as_slice())),
+                (bit(time), bits(qpos.as_slice())),
                 "rk4: refused before the advance"
             );
         }
@@ -869,8 +874,8 @@ fn the_discrete_inverse_refuses_rk4_as_mujoco() {
             "{integrator:?}: step2 at a row"
         );
         assert_eq!(
-            (data.time.to_bits(), bits(data.qpos.as_slice())),
-            (time.to_bits(), bits(qpos.as_slice())),
+            (bit(data.time), bits(data.qpos.as_slice())),
+            (bit(time), bits(qpos.as_slice())),
             "{integrator:?}: refused before the advance"
         );
         model.enableflags &= !sim_core::ENABLE_FWDINV;

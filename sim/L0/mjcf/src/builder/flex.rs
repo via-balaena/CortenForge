@@ -644,7 +644,8 @@ impl ModelBuilder {
         b: usize,
         rigid: bool,
     ) {
-        let rest_len = (flex.vertices[b] - flex.vertices[a]).norm();
+        let d = flex.vertices[b] - flex.vertices[a];
+        let rest_len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
         self.flexedge_vert.push([vert_start + a, vert_start + b]);
         self.flexedge_length0.push(rest_len);
         self.flexedge_flexid.push(flex_id);

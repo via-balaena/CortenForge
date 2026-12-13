@@ -206,21 +206,10 @@ fn each_octree_read_is_mujocos() {
     );
 }
 
-/// The steps compared of a scene whose later steps leave MuJoCo's for a
-/// reason not the field's: a flexcomp grid with edge equality matches
-/// MuJoCo's at its first step and leaves it by up to 2.6e-21 in `qpos` at
-/// its second, as the same grid does over a box or a mesh geom, at `main`
-/// too (ledger L443).
-const STEPS_COMPARED: [(&str, usize); 2] = [
-    ("f01_flex_on_field", 1),
-    ("f02_flex_on_field_no_midphase", 1),
-];
-
 /// Each golden scene's forward (contacts and sensor readings) and five
-/// steps (but [`STEPS_COMPARED`]) against MuJoCo's: a loaded field against
-/// each primitive, a mesh, another field, a plane, a height field and a
-/// flex, turned and moved; its options; explicit pairs; rangefinders; the
-/// geom-distance sensors.
+/// steps against MuJoCo's: a loaded field against each primitive, a mesh,
+/// another field, a plane, a height field and a flex, turned and moved; its
+/// options; explicit pairs; rangefinders; the geom-distance sensors.
 #[test]
 fn each_scene_is_mujocos() {
     let scenes = golden()["scenes"].as_object().expect("scenes");
@@ -228,11 +217,7 @@ fn each_scene_is_mujocos() {
     let failures: Vec<String> = scenes
         .keys()
         .filter_map(|name| {
-            let steps = STEPS_COMPARED
-                .iter()
-                .find(|(n, _)| n == name)
-                .map_or(5, |&(_, k)| k);
-            let differences = scene_differences(name, steps);
+            let differences = scene_differences(name, 5);
             (!differences.is_empty()).then(|| format!("{name}: {}", differences.join("; ")))
         })
         .collect();

@@ -964,6 +964,10 @@ fn flexcomp_damping_is_implicit_under_implicitspringdamper() {
     bending_only.dof_damping.fill(0.0);
     bending_only.jnt_damping.fill(0.0);
     let (with, bending) = (damper(&model), damper(&bending_only));
+    assert!(
+        with.iter().chain(&bending).all(|x| x.is_finite()),
+        "qfrc_damper is finite"
+    );
     assert!(bending.iter().any(|&x| x != 0.0), "the bending damper acts");
     for i in 0..model.nv {
         assert_eq!(with[i].to_bits(), bending[i].to_bits(), "dof {i}");

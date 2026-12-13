@@ -133,7 +133,10 @@ fn each_written_inertial_is_the_loaders_own() {
                         .chain(m.body_ipos[b].iter().copied())
                         .chain([q.w, q.i, q.j, q.k])
                 })
-                .map(f64::to_bits)
+                .map(|x| {
+                    assert!(x.is_finite(), "{name}: non-finite inertial {x}");
+                    x.to_bits()
+                })
                 .collect()
         };
         assert_eq!(bits(&derived), bits(&written), "{name}");
