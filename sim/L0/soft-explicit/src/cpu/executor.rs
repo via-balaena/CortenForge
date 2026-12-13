@@ -6,7 +6,8 @@
 // under rayon on native and in order on wasm32. A gather sums each node's
 // incidence list in its fixed order, so no two threads add into one place
 // and the result does not depend on how the work is split. Reductions for
-// the monitors run in node order, in f64.
+// the monitors run in node order, in f64, except each step's contact sums:
+// those are `crate::reduce::tree_sum`'s fixed tree, which a GPU forms too.
 
 /// A contact before the first contact phase.
 const NO_CONTACT: shared::ContactResponse = shared::ContactResponse {
@@ -829,23 +830,34 @@ impl Executor for CpuExecutor {
         for (contact, step) in contacts.iter_mut().zip(&steps) {
             *contact = step.response;
         }
-        // The step's resultant and its moment about the obstacle's body origin, where each node is at the start of
-        // the step, and the work the obstacle's move over the step does against them.
+        // The step's resultant, its moment about the obstacle's body origin, where each node is at the start of
+        // the step, and its normal force, each summed in the tree every executor sums them in
+        // (`crate::reduce::tree_sum`); and the work the obstacle's move over the step does against them.
         let (from, to) = (self.track.at(time), self.track.at(time + dt));
         let origin = [from.tx, from.ty, from.tz];
-        let (mut resultant, mut moment) = ([0.0; 3], [0.0; 3]);
-        for (i, contact) in contacts.iter().enumerate() {
+        let sums = crate::reduce::tree_sum(contacts.len(), |i| {
             let a = self.surface_nodes[i] as usize;
-            let force = widen3(contact.force);
+            let force = widen3(contacts[i].force);
             let at = crate::f64::vec3_add(widen3(self.rest[a]), widen3(self.displacements[a]));
-            let arm = crate::f64::vec3_sub(at, origin);
-            resultant = crate::f64::vec3_add(resultant, force);
-            moment = crate::f64::vec3_add(moment, crate::f64::vec3_cross(arm, force));
-        }
+            let moment = crate::f64::vec3_cross(crate::f64::vec3_sub(at, origin), force);
+            [
+                force[0],
+                force[1],
+                force[2],
+                moment[0],
+                moment[1],
+                moment[2],
+                widen(contacts[i].normal_force),
+            ]
+        });
+        let resultant = [sums[0], sums[1], sums[2]];
+        let moment = [sums[3], sums[4], sums[5]];
         let (moved, turn) = rigid_motion(from, to);
         self.obstacle_work +=
             crate::f64::vec3_dot(resultant, moved) + crate::f64::vec3_dot(moment, turn);
+        self.since_read.resultant = crate::f64::vec3_add(self.since_read.resultant, resultant);
         self.since_read.moment = crate::f64::vec3_add(self.since_read.moment, moment);
+        self.since_read.normal += sums[6];
         let previous = std::mem::take(&mut self.maxima);
         self.maxima = vec![[0.0; 2]; previous.len()];
         fill(&mut self.maxima, |i| shared::surface_maxima(item(i), &steps, &previous));
@@ -853,12 +865,8 @@ impl Executor for CpuExecutor {
             .map(|i| u64::from(shared::coarse_correction(item(i), &steps)))
             .sum();
         self.coarse_corrections += coarse;
-        for (i, contact) in contacts.iter().enumerate() {
-            self.anchors[i] = contact.anchor;
-            for d in 0..3 {
-                self.since_read.resultant[d] += widen(contact.force[d]);
-            }
-            self.since_read.normal += widen(contact.normal_force);
+        for (anchor, contact) in self.anchors.iter_mut().zip(&contacts) {
+            *anchor = contact.anchor;
         }
         self.since_read.steps += 1;
         self.contacts = contacts;

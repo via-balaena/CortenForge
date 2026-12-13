@@ -67,6 +67,7 @@ pub mod executor;
 pub mod fixtures;
 mod model;
 pub mod readings;
+pub mod reduce;
 pub mod stepping;
 
 pub use model::{ExplicitModel, Incidence, ModelError};
