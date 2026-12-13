@@ -312,7 +312,7 @@ fn newton_contact(
     Some(SdfContact {
         point: world_point,
         normal: n_world,
-        penetration: (-d_dst).max(0.0),
+        penetration: crate::validation::max_or_nan(-d_dst, 0.0),
     })
 }
 
@@ -513,11 +513,7 @@ fn conservative_local_aabb(world_cell: &Aabb, pose: &Pose) -> Aabb {
 fn dedup_contacts(contacts: &mut Vec<SdfContact>, cell_size: f64) {
     let min_dist_sq = (cell_size * 0.5) * (cell_size * 0.5);
 
-    contacts.sort_by(|a, b| {
-        b.penetration
-            .partial_cmp(&a.penetration)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    contacts.sort_by(|a, b| super::cmp_penetration_desc(a.penetration, b.penetration));
 
     let mut kept = Vec::with_capacity(contacts.len());
     for c in contacts.drain(..) {
@@ -810,7 +806,7 @@ fn extract_plane_leaf(
     contacts.push(SdfContact {
         point: world_point,
         normal: *plane_normal, // Plane contact: normal is the plane normal
-        penetration: (-dist_to_plane).max(0.0),
+        penetration: crate::validation::max_or_nan(-dist_to_plane, 0.0),
     });
 }
 
@@ -1126,5 +1122,108 @@ mod tests {
         let has_far = contacts.iter().any(|c| c.point.x > 9.0);
         assert!(has_origin, "should keep deepest contact near origin");
         assert!(has_far, "should keep farthest contact at x=10");
+    }
+
+    #[derive(Debug)]
+    struct PatchNanIntervalSphere {
+        inner: ShapeSphere,
+        nan_on_projected_tip: bool,
+        nan_all_distances: bool,
+    }
+
+    impl PhysicsShape for PatchNanIntervalSphere {
+        fn distance(&self, local_point: &Point3<f64>) -> Option<f64> {
+            if self.nan_all_distances {
+                return Some(f64::NAN);
+            }
+            // When placed at x = 1.5 against a unit sphere at the origin, the
+            // Newton-projected surface points of `a` satisfy ||p_world|| == 1,
+            // i.e. ||local_point + (1.5, 0, 0)|| == 1, while dyadic octree cell
+            // centers do not.
+            let world_from_a = local_point.coords + Vector3::new(1.5, 0.0, 0.0);
+            if self.nan_on_projected_tip
+                && (world_from_a.norm() - 1.0).abs() < 1e-7
+                && local_point.z > 0.05
+                && local_point.y.abs() < 0.25
+            {
+                return Some(f64::NAN);
+            }
+            self.inner.distance(local_point)
+        }
+
+        fn gradient(&self, local_point: &Point3<f64>) -> Option<Vector3<f64>> {
+            if self.nan_all_distances && local_point.coords.iter().any(|v| v.is_nan()) {
+                return Some(-Vector3::z());
+            }
+            self.inner.gradient(local_point)
+        }
+
+        fn bounds(&self) -> Aabb {
+            self.inner.bounds()
+        }
+
+        fn effective_radius(&self, _local_dir: &Vector3<f64>) -> Option<f64> {
+            None
+        }
+
+        fn sdf_grid(&self) -> &SdfGrid {
+            self.inner.sdf_grid()
+        }
+
+        fn sdf_grid_arc(&self) -> std::sync::Arc<SdfGrid> {
+            self.inner.sdf_grid_arc()
+        }
+
+        fn evaluate_interval(&self, local_aabb: &Aabb) -> Option<(f64, f64)> {
+            self.inner.evaluate_interval(local_aabb)
+        }
+    }
+
+    #[test]
+    fn octree_contact_propagates_nan_distance() {
+        let grid_a = std::sync::Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 24, 0.5));
+        let grid_b = std::sync::Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 24, 0.5));
+        let a = ShapeSphere::new(grid_a, 1.0);
+        let b = PatchNanIntervalSphere {
+            inner: ShapeSphere::new(grid_b, 1.0),
+            nan_on_projected_tip: true,
+            nan_all_distances: false,
+        };
+        let pose_a = Pose::identity();
+        let pose_b = Pose::from_position(Point3::new(1.5, 0.0, 0.0));
+
+        // Budget = 2 exercises both dedup_contacts and select_representatives
+        // when finite and NaN leaf contacts coexist.
+        let contacts = octree_contact_detect(&a, &pose_a, &b, &pose_b, 0.1, 2);
+        assert!(!contacts.is_empty());
+        let min_pen = contacts
+            .iter()
+            .map(|c| c.penetration)
+            .fold(f64::INFINITY, crate::validation::min_or_nan);
+        assert!(
+            min_pen.is_nan(),
+            "octree contact detection must propagate NaN penetration (got {min_pen})"
+        );
+    }
+
+    #[test]
+    fn octree_plane_propagates_nan_distance() {
+        let grid = std::sync::Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 16, 0.5));
+        let shape = PatchNanIntervalSphere {
+            inner: ShapeSphere::new(grid, 1.0),
+            nan_on_projected_tip: false,
+            nan_all_distances: true,
+        };
+        let pose = Pose::from_position(Point3::new(0.0, 0.0, 0.8));
+        let contacts = octree_plane_detect(&shape, &pose, &Vector3::z(), 0.0, 0.1, 4);
+        assert!(!contacts.is_empty());
+        let min_pen = contacts
+            .iter()
+            .map(|c| c.penetration)
+            .fold(f64::INFINITY, crate::validation::min_or_nan);
+        assert!(
+            min_pen.is_nan(),
+            "octree plane detection must propagate NaN penetration (got {min_pen})"
+        );
     }
 }

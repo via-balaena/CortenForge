@@ -150,8 +150,8 @@ pub fn compute_shape_contact(
         )
     {
         let center_dist = (pose_b.position - pose_a.position).norm();
-        let depth = (r_a + r_b - center_dist).max(0.0);
-        if depth > 0.0 || center_dist < r_a + r_b + margin {
+        let depth = crate::validation::max_or_nan(r_a + r_b - center_dist, 0.0);
+        if depth.is_nan() || depth > 0.0 || center_dist < r_a + r_b + margin {
             let contact_point = pose_a.position + dir * (r_a - depth * 0.5);
             let stable_normal = stabilize_direction(dir);
             return vec![SdfContact {
@@ -219,12 +219,12 @@ pub fn compute_shape_plane_contact(
     {
         let dist_to_plane = (shape_pose.position.coords - plane_pos).dot(plane_normal);
         let depth = radius - dist_to_plane;
-        if depth > -margin {
+        if depth.is_nan() || depth > -margin {
             let contact_point = shape_pose.position - plane_normal * (radius - depth * 0.5);
             return vec![SdfContact {
                 point: contact_point,
                 normal: *plane_normal,
-                penetration: depth.max(0.0),
+                penetration: crate::validation::max_or_nan(depth, 0.0),
             }];
         }
         return vec![];
@@ -449,5 +449,66 @@ mod tests {
             !contacts.is_empty(),
             "concave shape on plane should still produce contacts"
         );
+    }
+
+    #[derive(Debug)]
+    struct NanRadiusSphere(ShapeSphere);
+
+    impl PhysicsShape for NanRadiusSphere {
+        fn distance(&self, local_point: &Point3<f64>) -> Option<f64> {
+            self.0.distance(local_point)
+        }
+
+        fn gradient(&self, local_point: &Point3<f64>) -> Option<Vector3<f64>> {
+            self.0.gradient(local_point)
+        }
+
+        fn bounds(&self) -> Aabb {
+            self.0.bounds()
+        }
+
+        fn effective_radius(&self, _local_dir: &Vector3<f64>) -> Option<f64> {
+            Some(f64::NAN)
+        }
+
+        fn prefers_single_contact(&self) -> bool {
+            true
+        }
+
+        fn sdf_grid(&self) -> &SdfGrid {
+            self.0.sdf_grid()
+        }
+
+        fn sdf_grid_arc(&self) -> Arc<SdfGrid> {
+            self.0.sdf_grid_arc()
+        }
+    }
+
+    #[test]
+    fn tier1_analytical_contact_propagates_nan_radius() {
+        let grid = Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 16, 0.5));
+        let nan_sphere = NanRadiusSphere(ShapeSphere::new(Arc::clone(&grid), 1.0));
+        let ok_sphere = ShapeSphere::new(grid, 1.0);
+
+        let pair_contacts = compute_shape_contact(
+            &nan_sphere,
+            &sphere_pose(0.0),
+            &ok_sphere,
+            &sphere_pose(1.5),
+            0.1,
+            4,
+        );
+        assert_eq!(pair_contacts.len(), 1);
+        assert!(pair_contacts[0].penetration.is_nan());
+
+        let plane_contacts = compute_shape_plane_contact(
+            &nan_sphere,
+            &sphere_pose(0.5),
+            &Vector3::zeros(),
+            &Vector3::y(),
+            0.1,
+        );
+        assert_eq!(plane_contacts.len(), 1);
+        assert!(plane_contacts[0].penetration.is_nan());
     }
 }

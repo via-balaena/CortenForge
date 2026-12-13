@@ -698,11 +698,7 @@ pub fn sdf_plane_contact(
     // Depth-sorted spatial dedup: deepest first, skip contacts too close to
     // already-kept ones. This ensures well-separated ground contacts for
     // rotational stability (instead of clustering at the deepest point).
-    contacts.sort_by(|a, b| {
-        b.penetration
-            .partial_cmp(&a.penetration)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    contacts.sort_by(|a, b| super::cmp_penetration_desc(a.penetration, b.penetration));
     let min_dist_sq = (sdf.cell_size() * 2.0) * (sdf.cell_size() * 2.0);
     let mut kept = Vec::with_capacity(MAX_SDF_PLANE_CONTACTS);
     for c in &contacts {
