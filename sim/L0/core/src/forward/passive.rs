@@ -197,53 +197,46 @@ fn mj_ellipsoid_fluid(model: &Model, data: &mut Data, body_id: usize) {
         add_cross3(&mut lfrc[0..3], &pv, &v); // torque += p_v × v
         add_cross3(&mut lfrc[0..3], &lv, &w); // torque += L_v × ω
 
-        // ── Component 2: Magnus lift ──
+        // ── Components 2–5: mj_viscousForces (engine_passive.c:908-991) ──
         let vol = (4.0 / 3.0) * pi * s[0] * s[1] * s[2];
-        let mag = cross3(&w, &v);
-        for i in 0..3 {
-            lfrc[3 + i] += c_magnus * rho * vol * mag[i];
-        }
-
-        // ── Component 3: Kutta lift ──
-        let norm_vec = [
-            (s[1] * s[2]).powi(2) * v[0],
-            (s[2] * s[0]).powi(2) * v[1],
-            (s[0] * s[1]).powi(2) * v[2],
-        ];
-        let proj_denom = (s[1] * s[2]).powi(4) * v[0] * v[0]
-            + (s[2] * s[0]).powi(4) * v[1] * v[1]
-            + (s[0] * s[1]).powi(4) * v[2] * v[2];
-        let proj_num = (s[1] * s[2] * v[0]).powi(2)
-            + (s[2] * s[0] * v[1]).powi(2)
-            + (s[0] * s[1] * v[2]).powi(2);
-        let a_proj = pi * (proj_denom / proj_num.max(MJ_MINVAL)).sqrt();
-        let cos_alpha = proj_num / (speed * proj_denom).max(MJ_MINVAL);
-
-        let mut circ = cross3(&norm_vec, &v);
-        let kutta_scale = c_kutta * rho * cos_alpha * a_proj;
-        for val in &mut circ {
-            *val *= kutta_scale;
-        }
-        let kf = cross3(&circ, &v);
-        for i in 0..3 {
-            lfrc[3 + i] += kf[i];
-        }
-
-        // ── Component 4: Combined linear drag ──
-        let eq_d = (2.0 / 3.0) * (s[0] + s[1] + s[2]);
         let d_max = s[0].max(s[1]).max(s[2]);
         let d_min = s[0].min(s[1]).min(s[2]);
         let d_mid = s[0] + s[1] + s[2] - d_max - d_min;
         let a_max = pi * d_max * d_mid;
 
-        let drag_lin = beta * 3.0 * pi * eq_d
-            + rho * speed * (a_proj * c_blunt + c_slender * (a_max - a_proj));
-        for i in 0..3 {
-            lfrc[3 + i] -= drag_lin * v[i];
+        let mut magnus_force = cross3(&w, &v);
+        let mag_scale = c_magnus * rho * vol;
+        for m in &mut magnus_force {
+            *m *= mag_scale;
         }
 
-        // ── Component 5: Combined angular drag ──
-        let i_max = (8.0 / 15.0) * pi * d_mid * d_max.powi(4);
+        let pow2 = |x: f64| x * x;
+        let pow4 = |x: f64| (x * x) * (x * x);
+        let proj_denom = pow4(s[1] * s[2]) * pow2(v[0])
+            + pow4(s[2] * s[0]) * pow2(v[1])
+            + pow4(s[0] * s[1]) * pow2(v[2]);
+        let proj_num =
+            pow2(s[1] * s[2] * v[0]) + pow2(s[2] * s[0] * v[1]) + pow2(s[0] * s[1] * v[2]);
+        let a_proj = pi * (proj_denom / proj_num.max(MJ_MINVAL)).sqrt();
+        let norm_vec = [
+            pow2(s[1] * s[2]) * v[0],
+            pow2(s[2] * s[0]) * v[1],
+            pow2(s[0] * s[1]) * v[2],
+        ];
+        let cos_alpha = proj_num / (speed * proj_denom).max(MJ_MINVAL);
+
+        let mut kutta_circ = cross3(&norm_vec, &v);
+        let kutta_scale = c_kutta * rho * cos_alpha * a_proj;
+        for val in &mut kutta_circ {
+            *val *= kutta_scale;
+        }
+        let kutta_force = cross3(&kutta_circ, &v);
+
+        let eq_d = (2.0 / 3.0) * (s[0] + s[1] + s[2]);
+        let lin_visc_force_coef = 3.0 * pi * eq_d;
+        let lin_visc_torq_coef = pi * eq_d * eq_d * eq_d;
+
+        let i_max = (8.0 / 15.0) * pi * d_mid * pow4(d_max);
         let ii = [
             ellipsoid_moment(&s, 0),
             ellipsoid_moment(&s, 1),
@@ -254,9 +247,14 @@ fn mj_ellipsoid_fluid(model: &Model, data: &mut Data, body_id: usize) {
             w[1] * (c_ang * ii[1] + c_slender * (i_max - ii[1])),
             w[2] * (c_ang * ii[2] + c_slender * (i_max - ii[2])),
         ];
-        let drag_ang = beta * pi * eq_d.powi(3) + rho * norm3(&mom_visc);
+        let drag_lin = beta * lin_visc_force_coef
+            + rho * speed * (a_proj * c_blunt + c_slender * (a_max - a_proj));
+        let drag_ang = beta * lin_visc_torq_coef + rho * norm3(&mom_visc);
         for i in 0..3 {
             lfrc[i] -= drag_ang * w[i];
+        }
+        for i in 0..3 {
+            lfrc[3 + i] += magnus_force[i] + kutta_force[i] - drag_lin * v[i];
         }
 
         // ── Scale by interaction coefficient and accumulate ──

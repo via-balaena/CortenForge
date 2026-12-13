@@ -100,6 +100,10 @@ pub mod user_actuator_parity;
 /// plugin's actuator, the clamp and the mapping over every actuator.
 pub mod actuator_pass_parity;
 
+/// Ellipsoid and inertia-box fluid forces and velocity derivatives against
+/// MuJoCo 3.5.0 through 300 steps.
+pub mod fluid_ellipsoid_parity;
+
 // ============================================================================
 // Default Class Resolution Tests
 // ============================================================================
