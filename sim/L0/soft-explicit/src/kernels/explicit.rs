@@ -99,6 +99,7 @@ pub fn node_pressure(
 
 /// Phase 4: element `e`'s elastic forces, its λ term's pressure from its
 /// nodes' (phase 3) and its own volume's (phase 1).
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn element_elastic_forces(
@@ -173,6 +174,7 @@ pub fn node_force(a: u32, offsets: &[u32], entries: &[u32], element_forces: &[R]
 
 /// Element `e`'s internal energy: its μ terms and the part of its λ term
 /// taken at its own volume.
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn element_energy(
@@ -239,6 +241,7 @@ pub struct Lookup {
 /// The obstacle's distance and normal at a body-frame point: the tricubic
 /// lookup over the 64 values it names, in the fine grid where `has_fine` and
 /// that grid has all 64, else in the coarse grid.
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn sample_obstacle(
@@ -338,6 +341,7 @@ pub struct ContactStep {
 /// The step's values give the obstacle's pose at the step's start and at its
 /// end, the step, and the mass damping. The kinematic law predicts where the
 /// node lands without contact, so it reads the node's internal force.
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn surface_contact(
@@ -475,6 +479,7 @@ pub struct Advance {
 
 /// Phase 7: node `a`'s central-difference update, with the step's mass
 /// damping, under its internal and contact forces.
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn node_advance(
@@ -526,6 +531,7 @@ pub struct Boundary {
 }
 
 /// Phase 8: node `a`'s constraints, and its energy terms for the step.
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn node_boundary(

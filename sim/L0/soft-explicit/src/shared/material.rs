@@ -126,6 +126,9 @@ pub fn ln_1p_correction(x: R) -> R {
 /// `ln m = f − c` with `c` its [`ln_1p_correction`], and `ln 2` is split in
 /// two so that `e` times the high part, 15 bits, is exact. They are added as
 /// fdlibm adds them, the small terms first: `e ln2_high − ((c − e ln2_low) − f)`.
+// The subset has no `std` constants, so √2 is a literal (`approx_constant`),
+// and fdlibm's low part of `ln 2` keeps every digit it prints
+// (`excessive_precision`), which each precision rounds for itself.
 #[allow(clippy::excessive_precision, clippy::approx_constant)]
 #[must_use]
 pub fn ln(v: R) -> R {
