@@ -216,6 +216,13 @@ a deletion from that list. A crate you add today is enforced from its first
 grade — nothing puts it on the list automatically. Full rationale in
 [STANDARDS.md](docs/STANDARDS.md) under Criterion 1.
 
+One more case prints `(report-only)`: a crate whose tests need hardware CI
+lacks, graded in a run that does not declare that hardware. Today that is
+`sim-cuda`, which needs a CUDA device. Its detail line names the variable to
+set (`CF_REQUIRE_CUDA=1`). Set it on a machine with the hardware, and the
+threshold is enforced there like any crate's. That case is not the to-do list
+above but `COVERAGE_NEEDS_HARDWARE`, beside it in `xtask/src/grade.rs`.
+
 ---
 
 ## The A-Grade Standard

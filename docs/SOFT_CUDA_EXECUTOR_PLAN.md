@@ -191,8 +191,11 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
   - **Coverage**, measured after M4's commit, once the grader found the toolchain's `llvm-cov.exe` on Windows:
     - 91.0% (624 of 685 lines) on the 4070 Ti;
     - 21.7% (149 of 685) with the device hidden, which is what CI's runners, with no GPU, will measure.
-    `sim-cuda` is therefore on the grader's `COVERAGE_REPORT_ONLY` list. Its percentage is reported and the threshold
-    deferred until a GPU runner exists (decision 3); otherwise the weekly coverage sweep would fail on it.
+    The weekly coverage sweep would fail on the second, so the grader enforces `sim-cuda`'s threshold only in a run
+    that declares a CUDA device (`CF_REQUIRE_CUDA=1`, under which its GPU tests fail rather than skip), and defers
+    it, report-only, elsewhere (decision 3). That is `COVERAGE_NEEDS_HARDWARE` in `xtask/src/grade.rs`. It first
+    went on the `COVERAGE_REPORT_ONLY` to-do list, which the review of the xtask changes rightly said was for
+    something else. Graded with `CF_REQUIRE_CUDA=1` on the 4070 Ti: A+, 91.7%. Declared without the device: F.
   - **Not yet run:** the Linux path. WSL2 has the driver's `libcuda.so.1` but no Rust toolchain yet.
   - **The review.** A cold review of the M4 commit checked the FFI table against cudarc's bindgen of `cuda.h`,
     and every symbol, signature and constant matched. It confirmed by experiment that free and unload wait for

@@ -97,10 +97,19 @@ pub fn run(crate_name: &str, force: bool) -> Result<()> {
             println!("  {}", c.measured_detail);
         }
         println!("  A completion record asserts the bar was cleared; this crate's was waived.");
-        println!(
-            "  Take it over 75 % and delete it from COVERAGE_REPORT_ONLY in \
-             xtask/src/grade.rs, then complete it."
-        );
+        if grade::is_on_report_only_list(crate_name) {
+            println!(
+                "  Take it over 75 % and delete it from COVERAGE_REPORT_ONLY in \
+                 xtask/src/grade.rs, then complete it."
+            );
+        } else {
+            // A crate whose tests need hardware: the bar is enforced, and the
+            // completion possible, in a run that declares the hardware.
+            println!(
+                "  Complete it on a machine with the hardware its tests need, declaring \
+                 it as the line above says."
+            );
+        }
         std::process::exit(1);
     }
 
