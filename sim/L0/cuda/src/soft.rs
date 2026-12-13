@@ -172,6 +172,9 @@ struct Kernels {
     count_flags: Function,
     accumulate_words: Function,
     largest_partials: Function,
+    estimate_set: Function,
+    estimate_begin: Function,
+    estimate_end: Function,
     contact_partials: Function,
     contact_row: Function,
 }
@@ -208,6 +211,9 @@ impl Kernels {
             count_flags: f("count_flags")?,
             accumulate_words: f("accumulate_words")?,
             largest_partials: f("largest_partials")?,
+            estimate_set: f("estimate_set")?,
+            estimate_begin: f("estimate_begin")?,
+            estimate_end: f("estimate_end")?,
             contact_partials: f("contact_partials")?,
             contact_row: f("contact_row")?,
         })
@@ -356,6 +362,8 @@ struct Buffers {
 
     // The step.
     values: DeviceBuffer<u32>,
+    /// A `u32` 1: the guard of a copy that always runs.
+    always: DeviceBuffer<u32>,
     displacements: DeviceBuffer<[f32; 3]>,
     velocities: DeviceBuffer<[f32; 3]>,
     previous_velocities: DeviceBuffer<[f32; 3]>,
@@ -409,8 +417,17 @@ struct Buffers {
     damping: DeviceBuffer<[f32; 3]>,
     operator: DeviceBuffer<[f32; 3]>,
     next: DeviceBuffer<[f32; 3]>,
+    /// The terms of the last quotient an iteration took, kept while it runs.
     quotient_terms: DeviceBuffer<[f32; 2]>,
+    /// Each iteration's terms, before they are kept.
+    quotient_scratch: DeviceBuffer<[f32; 2]>,
+    /// The next iterate scaled, before it becomes the iterate.
+    scaled: DeviceBuffer<[f32; 3]>,
     largest_partials: DeviceBuffer<f32>,
+    /// The iteration's values (`hand::ESTIMATE_VALUES`) and flags
+    /// (`hand::ESTIMATE_FLAGS`).
+    estimate_values: DeviceBuffer<f32>,
+    estimate_flags: DeviceBuffer<u32>,
 }
 
 /// The node constants the host needs: to project a state, and to anchor a
@@ -686,6 +703,9 @@ pub struct CudaExecutor {
     /// A whole step's graph, captured at its first launch: without the
     /// window's sums, and with them.
     graphs: [Option<Graph>; 2],
+    /// One iteration of the step estimate's power iteration, captured at its
+    /// first launch: without the viscous term, and with it.
+    estimate_graphs: [Option<Graph>; 2],
     /// Steps whose contact sums are in `since_read`.
     since_read_steps: u64,
     /// Steps the window's sums hold.
@@ -823,6 +843,7 @@ impl CudaExecutor {
                         .map_or_else(Vec::new, |f| narrowed(&f.values)),
                 )?,
                 values: stream.zeros(hand::VALUES_BYTES / 4)?,
+                always: stream.upload(&[1_u32])?,
                 displacements: stream.zeros(n)?,
                 velocities: stream.zeros(n)?,
                 previous_velocities: stream.zeros(n)?,
@@ -871,6 +892,10 @@ impl CudaExecutor {
                 operator: stream.zeros(n)?,
                 next: stream.zeros(n)?,
                 quotient_terms: stream.zeros(n)?,
+                quotient_scratch: stream.zeros(n)?,
+                scaled: stream.zeros(n)?,
+                estimate_values: stream.zeros(hand::ESTIMATE_VALUES)?,
+                estimate_flags: stream.zeros(hand::ESTIMATE_FLAGS)?,
                 largest_partials: stream.zeros(blocks(3 * nodes) as usize)?,
             })
         };
@@ -900,6 +925,7 @@ impl CudaExecutor {
             viscous: model.materials().iter().any(|m| m.viscosity > 0.0),
             pending: Pending::default(),
             graphs: [None, None],
+            estimate_graphs: [None, None],
             since_read_steps: 0,
             accumulated_steps: 0,
         })
@@ -999,19 +1025,13 @@ impl CudaExecutor {
         Ok(graph)
     }
 
-    /// Launch the elastic forces of `displaced` on the scratch arrays, into
-    /// `forces`: phases 1–5, uncounted, as the CPU executor's
-    /// `Elastic::forces`.
-    fn forces_on_scratch(&self, displaced: Displaced, forces: Forces) {
+    /// Launch the elastic forces of the state on the scratch arrays, into
+    /// `base_forces`: phases 1–5, uncounted, as the CPU executor's
+    /// `Elastic::forces`. The power iteration's shifted forces are part of its
+    /// graph (`record_iteration`).
+    fn base_forces(&self) {
         let b = &self.buffers;
-        let displacements = match displaced {
-            Displaced::State => &b.displacements,
-            Displaced::Shifted => &b.shifted,
-        };
-        let out = match forces {
-            Forces::Base => &b.base_forces,
-            Forces::Shifted => &b.shifted_forces,
-        };
+        let (displacements, out) = (&b.displacements, &b.base_forces);
         let mut queue = &self.stream;
         // SAFETY: as `record_phase`'s; the scratch arrays are sized as the
         // step's.
@@ -1035,38 +1055,16 @@ impl CudaExecutor {
         ok(unsafe { record_damping(&mut queue, &self.kernels, &self.buffers, self.counts, v) });
     }
 
-    /// Launch one of the power iteration's per-node kernels over the nodes,
-    /// with `args` and then its output and the count.
-    fn estimate_step(&self, function: &Function, args: &[Arg<'_>], out: &DeviceBuffer<[f32; 3]>) {
-        let nodes = self.counts.nodes;
-        let mut all = args.to_vec();
-        all.extend([out.arg(), nodes.into()]);
-        // SAFETY: each caller passes node vectors and scalars in the kernel's
-        // parameter order, and a node vector out; the kernel reads and writes
-        // node `a`'s rows alone.
-        ok(unsafe { self.stream.launch(function, items(nodes), &all) });
-    }
-
-    /// The largest magnitude among the components of `v`, as the CPU
-    /// executor folds it: per block on the device, over the blocks on the
-    /// host. Every value is above `NaN` and not below `+0`, so any order
-    /// gives the same.
-    fn largest_component(&self, v: &DeviceBuffer<[f32; 3]>) -> f32 {
-        let (k, b) = (&self.kernels, &self.buffers);
-        let components = 3 * self.counts.nodes;
-        // SAFETY: `largest_partials` reads the `3 × nodes` f32s of `v` and
-        // writes one partial a block of 256, as many as `largest_partials`
-        // holds.
-        ok(unsafe {
-            self.stream.launch(
-                &k.largest_partials,
-                trees(components),
-                &[v.arg(), b.largest_partials.arg(), components.into()],
-            )
-        });
-        ok(self.stream.read(&b.largest_partials))
-            .iter()
-            .fold(0.0, |m: f32, &p| m.max(p))
+    /// Capture one iteration of the power iteration, with the viscous term if
+    /// `weighted`, as a graph.
+    fn capture_iteration(&mut self, weighted: bool) -> Result<Graph, Error> {
+        let (kernels, buffers, counts) = (&self.kernels, &self.buffers, self.counts);
+        let mut capture = self.stream.capture()?;
+        // SAFETY: as `record_phase`'s launches.
+        unsafe { record_iteration(&mut capture, kernels, buffers, counts, weighted)? };
+        let graph = capture.finish()?;
+        self.stream.upload_graph(&graph)?;
+        Ok(graph)
     }
 
     /// Launch `quotient_terms` of `v` against `w`.
@@ -1236,6 +1234,167 @@ unsafe fn record_damping(
     }
 }
 
+/// Queue one iteration of the power iteration, as the CPU executor's
+/// `top_mode_and_vector` takes one, with its scalars formed on the device:
+/// `estimate_begin` takes the iterate's largest component and the shift from
+/// it, `estimate_end` the next iterate's and the factor. Where an iteration
+/// stops, the flags' guard keeps the copies that hold its state from running:
+/// the quotient's terms, the vector returned, and the iterate.
+///
+/// # Safety
+///
+/// As [`record_phase`]'s launches.
+// One iteration's launches, each with its arguments in its kernel's order.
+#[allow(clippy::too_many_lines)]
+// SAFETY: its callers keep the contract under `# Safety`.
+unsafe fn record_iteration(
+    queue: &mut impl Queue,
+    k: &Kernels,
+    b: &Buffers,
+    c: Counts,
+    weighted: bool,
+) -> Result<(), Error> {
+    let components = 3 * c.nodes;
+    let partials = blocks(components);
+    let one = Grid::items(1, 1);
+    // SAFETY: the caller's; the control kernels read `partials` partials, as
+    // many as `largest_partials` writes and holds.
+    unsafe {
+        queue.launch(
+            &k.largest_partials,
+            trees(components),
+            &[b.vector.arg(), b.largest_partials.arg(), components.into()],
+        )?;
+        queue.launch(
+            &k.estimate_begin,
+            one,
+            &[
+                b.estimate_values.arg(),
+                b.estimate_flags.arg(),
+                b.largest_partials.arg(),
+                partials.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.estimate_shift,
+            items(c.nodes),
+            &[
+                b.estimate_values.arg(),
+                b.displacements.arg(),
+                b.vector.arg(),
+                b.shifted.arg(),
+                c.nodes.into(),
+            ],
+        )?;
+        record_scratch_forces(queue, k, b, c, &b.shifted, &b.shifted_forces)?;
+        queue.launch(
+            &k.estimate_stiffness,
+            items(c.nodes),
+            &[
+                b.estimate_values.arg(),
+                b.shifted_forces.arg(),
+                b.base_forces.arg(),
+                b.inverse_masses.arg(),
+                b.constraints.arg(),
+                b.stiffness.arg(),
+                c.nodes.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.quotient_terms,
+            items(c.nodes),
+            &[
+                b.vector.arg(),
+                b.stiffness.arg(),
+                b.masses.arg(),
+                b.quotient_scratch.arg(),
+                c.nodes.into(),
+            ],
+        )?;
+        copy_words(
+            queue,
+            k,
+            &b.estimate_flags,
+            (&b.quotient_scratch, 2, 0),
+            (&b.quotient_terms, 2),
+            2,
+            c.nodes,
+        )?;
+        let operator = if weighted {
+            record_damping(queue, k, b, c, &b.vector)?;
+            queue.launch(
+                &k.estimate_operator,
+                items(c.nodes),
+                &[
+                    b.estimate_values.arg(),
+                    b.stiffness.arg(),
+                    b.damping.arg(),
+                    b.operator.arg(),
+                    c.nodes.into(),
+                ],
+            )?;
+            &b.operator
+        } else {
+            &b.stiffness
+        };
+        queue.launch(
+            &k.estimate_next,
+            items(c.nodes),
+            &[
+                operator.arg(),
+                b.inverse_masses.arg(),
+                b.next.arg(),
+                c.nodes.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.largest_partials,
+            trees(components),
+            &[b.next.arg(), b.largest_partials.arg(), components.into()],
+        )?;
+        // The quotient was taken of the iterate: it is the vector returned,
+        // whether or not the iteration goes on.
+        copy_words(
+            queue,
+            k,
+            &b.estimate_flags,
+            (&b.vector, 3, 0),
+            (&b.measured, 3),
+            3,
+            c.nodes,
+        )?;
+        queue.launch(
+            &k.estimate_end,
+            one,
+            &[
+                b.estimate_values.arg(),
+                b.estimate_flags.arg(),
+                b.largest_partials.arg(),
+                partials.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.estimate_scaled,
+            items(c.nodes),
+            &[
+                b.estimate_values.arg(),
+                b.next.arg(),
+                b.scaled.arg(),
+                c.nodes.into(),
+            ],
+        )?;
+        copy_words(
+            queue,
+            k,
+            &b.estimate_flags,
+            (&b.scaled, 3, 0),
+            (&b.vector, 3),
+            3,
+            c.nodes,
+        )
+    }
+}
+
 /// Queue a monitor read's terms: each node's kinetic energy, phases 1–2 on
 /// the scratch arrays and the energies from them, and each surface node's
 /// normal force, word 6 of its contact.
@@ -1314,26 +1473,13 @@ unsafe fn record_read(
         copy_words(
             queue,
             k,
+            &b.always,
             (&b.contacts, CONTACT_WORDS, 6),
             (&b.normal_forces, 1),
             1,
             c.surface,
         )
     }
-}
-
-/// Which displacements the scratch force phases read.
-#[derive(Clone, Copy)]
-enum Displaced {
-    State,
-    Shifted,
-}
-
-/// Which forces they write.
-#[derive(Clone, Copy)]
-enum Forces {
-    Base,
-    Shifted,
 }
 
 /// Queue `phase`'s kernels, in the CPU executor's order.
@@ -1486,6 +1632,7 @@ fn record_phase(
                 copy_words(
                     queue,
                     k,
+                    &b.always,
                     (&b.advances, ADVANCE_WORDS, 0),
                     (&b.velocities, 3),
                     3,
@@ -1494,6 +1641,7 @@ fn record_phase(
                 copy_words(
                     queue,
                     k,
+                    &b.always,
                     (&b.advances, ADVANCE_WORDS, 3),
                     (&b.displacements, 3),
                     3,
@@ -1523,6 +1671,7 @@ fn record_phase(
                 copy_words(
                     queue,
                     k,
+                    &b.always,
                     (&b.boundaries, BOUNDARY_WORDS, 0),
                     (&b.velocities, 3),
                     3,
@@ -1531,6 +1680,7 @@ fn record_phase(
                 copy_words(
                     queue,
                     k,
+                    &b.always,
                     (&b.boundaries, BOUNDARY_WORDS, 3),
                     (&b.displacements, 3),
                     3,
@@ -1645,6 +1795,7 @@ unsafe fn record_contact(
         copy_words(
             queue,
             k,
+            &b.always,
             (&b.steps, STEP_WORDS, 0),
             (&b.contacts, CONTACT_WORDS),
             CONTACT_WORDS,
@@ -1653,6 +1804,7 @@ unsafe fn record_contact(
         copy_words(
             queue,
             k,
+            &b.always,
             (&b.steps, STEP_WORDS, 3),
             (&b.anchors, 3),
             3,
@@ -1711,16 +1863,18 @@ unsafe fn record_contact(
 }
 
 /// Queue `copy_words`: `words` words of each of `n` records of `src`'s
-/// stride from its word `first`, to `dst`'s records of its stride.
+/// stride from its word `first`, to `dst`'s records of its stride, unless
+/// the `u32` in `guard` is 0 (`always` holds 1).
 ///
 /// # Safety
 ///
-/// `n` records of both strides lie in `src` and `dst`, and `first + words`
-/// is within `src`'s stride.
+/// `n` records of both strides lie in `src` and `dst`, `first + words`
+/// is within `src`'s stride, and `guard` holds a `u32`.
 // SAFETY: its callers keep the contract under `# Safety`.
 unsafe fn copy_words<S: Pod, D: Pod>(
     queue: &mut impl Queue,
     k: &Kernels,
+    guard: &DeviceBuffer<u32>,
     (src, src_stride, first): (&DeviceBuffer<S>, u32, u32),
     (dst, dst_stride): (&DeviceBuffer<D>, u32),
     words: u32,
@@ -1734,6 +1888,7 @@ unsafe fn copy_words<S: Pod, D: Pod>(
             &[
                 src.arg(),
                 dst.arg(),
+                guard.arg(),
                 src_stride.into(),
                 first.into(),
                 dst_stride.into(),
@@ -2029,83 +2184,49 @@ impl Executor for CudaExecutor {
         viscous_weight: f64,
     ) -> TopMode {
         self.launch_pending();
-        {
-            let b = &mut self.buffers;
-            ok(self.stream.copy(&b.start_vector, &mut b.vector));
-            ok(self.stream.copy(&b.start_vector, &mut b.measured));
-        }
-        self.forces_on_scratch(Displaced::State, Forces::Base);
         let weight = if self.viscous {
             narrow(viscous_weight)
         } else {
             0.0
         };
+        {
+            let b = &mut self.buffers;
+            ok(self.stream.copy(&b.start_vector, &mut b.vector));
+            ok(self.stream.copy(&b.start_vector, &mut b.measured));
+        }
+        {
+            let (k, b) = (&self.kernels, &self.buffers);
+            // SAFETY: `estimate_set` writes the iteration's values and flags,
+            // which hold `ESTIMATE_VALUES` and `ESTIMATE_FLAGS` words.
+            ok(unsafe {
+                self.stream.launch(
+                    &k.estimate_set,
+                    Grid::items(1, 1),
+                    &[
+                        b.estimate_values.arg(),
+                        b.estimate_flags.arg(),
+                        narrow(perturbation).into(),
+                        weight.into(),
+                    ],
+                )
+            });
+        }
+        self.base_forces();
+        if iterations > 0 {
+            let weighted = weight > 0.0;
+            let slot = usize::from(weighted);
+            if self.estimate_graphs[slot].is_none() {
+                self.estimate_graphs[slot] = Some(ok(self.capture_iteration(weighted)));
+            }
+            if let Some(graph) = &self.estimate_graphs[slot] {
+                for _ in 0..iterations {
+                    ok(self.stream.launch_graph(graph));
+                }
+            }
+        }
         // Whether an iteration took the quotient, so that `quotient_terms`
         // holds the last one's terms.
-        let mut taken = false;
-        for _ in 0..iterations {
-            let largest = self.largest_component(&self.buffers.vector);
-            if largest == 0.0 {
-                break;
-            }
-            let (k, b) = (&self.kernels, &self.buffers);
-            let scale = narrow(perturbation) / largest;
-            self.estimate_step(
-                &k.estimate_shift,
-                &[b.displacements.arg(), b.vector.arg(), scale.into()],
-                &b.shifted,
-            );
-            self.forces_on_scratch(Displaced::Shifted, Forces::Shifted);
-            // K v = −(f(u + s v) − f(u)) / s, in the free directions.
-            let negative_inverse = -1.0 / scale;
-            self.estimate_step(
-                &k.estimate_stiffness,
-                &[
-                    b.shifted_forces.arg(),
-                    b.base_forces.arg(),
-                    b.inverse_masses.arg(),
-                    b.constraints.arg(),
-                    negative_inverse.into(),
-                ],
-                &b.stiffness,
-            );
-            self.quotient_terms(&b.vector, &b.stiffness);
-            taken = true;
-            let operator = if weight > 0.0 {
-                self.damping_at(&b.vector);
-                self.estimate_step(
-                    &k.estimate_operator,
-                    &[b.stiffness.arg(), b.damping.arg(), weight.into()],
-                    &b.operator,
-                );
-                &b.operator
-            } else {
-                &b.stiffness
-            };
-            // The next iterate, M⁻¹ (K + βC) v.
-            self.estimate_step(
-                &k.estimate_next,
-                &[operator.arg(), b.inverse_masses.arg()],
-                &b.next,
-            );
-            let size = self.largest_component(&b.next);
-            // The quotients were taken of the iterate: it is the vector
-            // returned, whether or not the iteration goes on.
-            {
-                let b = &mut self.buffers;
-                ok(self.stream.copy(&b.vector, &mut b.measured));
-            }
-            if size == 0.0 {
-                break;
-            }
-            // Scaled back to a largest component of 1.
-            let (k, b) = (&self.kernels, &self.buffers);
-            self.estimate_step(
-                &k.estimate_scaled,
-                &[b.next.arg(), (1.0 / size).into()],
-                &b.vector,
-            );
-        }
+        let taken = ok(self.stream.read(&self.buffers.estimate_flags))[1] != 0;
         let omega_squared = if taken { self.quotient() } else { 0.0 };
         let damping_quotient = if self.viscous {
             let b = &self.buffers;

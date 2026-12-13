@@ -636,24 +636,31 @@ impl CpuExecutor {
                 break;
             }
             let scale = narrow(perturbation) / largest;
-            let shifted = rows(&|a| shared::estimate_shift(a, &self.displacements, &v, scale));
+            // The iteration's values, as the kernels read them; the factor comes
+            // once the next iterate is formed.
+            let mut values = [shared::EstimateValues {
+                scale,
+                negative_inverse: -1.0 / scale,
+                weight,
+                factor: 0.0,
+            }];
+            let shifted = rows(&|a| shared::estimate_shift(a, &values, &self.displacements, &v));
             let shifted_forces = elastic.forces(&shifted);
             // K v = −(f(u + s v) − f(u)) / s, restricted to the free directions.
-            let negative_inverse = -1.0 / scale;
             let stiffness = rows(&|a| {
                 shared::estimate_stiffness(
                     a,
+                    &values,
                     &shifted_forces,
                     &base,
                     &self.inverse_masses,
                     &self.constraints,
-                    negative_inverse,
                 )
             });
             stiffness_quotient = quotient(&v, &stiffness);
             let operator = if weight > 0.0 {
                 let c = damping(&v);
-                rows(&|a| shared::estimate_operator(a, &stiffness, &c, weight))
+                rows(&|a| shared::estimate_operator(a, &values, &stiffness, &c))
             } else {
                 stiffness
             };
@@ -667,8 +674,8 @@ impl CpuExecutor {
                 measured = std::mem::take(&mut v);
                 break;
             }
-            let factor = 1.0 / size;
-            let scaled = rows(&|a| shared::estimate_scaled(a, &next, factor));
+            values[0].factor = 1.0 / size;
+            let scaled = rows(&|a| shared::estimate_scaled(a, &values, &next));
             measured = std::mem::replace(&mut v, scaled);
         }
         let mode = TopMode {

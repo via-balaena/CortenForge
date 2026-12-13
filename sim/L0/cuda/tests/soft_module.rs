@@ -98,6 +98,9 @@ fn every_kernel_the_executor_launches_is_generated_or_written_by_hand() {
             "count_flags",
             "accumulate_words",
             "largest_partials",
+            "estimate_set",
+            "estimate_begin",
+            "estimate_end",
             "contact_partials",
             "contact_row"
         ]

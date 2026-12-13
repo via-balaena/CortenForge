@@ -380,6 +380,33 @@ M6 was the measurement alone. Jon extended it: its end is the tube on its mandre
   - **Real time at 10k** needs 85.6 µs. Without the estimate's round trips the step is about 60 µs, so the device-side
     estimate comes first in M6b. At 100k the GPU alone takes about 120 µs against 32.5, so real time there needs
     faster kernels, not fewer overheads.
+- **M6b, first: the estimate on the device** (2026-12-13).
+  - **What changed.**
+    - The power iteration's scalars live in device memory: the shift, its negative inverse, the viscous weight, the
+      factor, and a running flag.
+    - Two one-thread kernels, `estimate_begin` and `estimate_end`, form them from the maxima's partials with the
+      CPU's f32 divisions (`div.rn`).
+    - The four estimate kernels that took a scalar by value read it from a one-record slice (`EstimateValues`), as
+      the step's kernels read `StepValues`; the CPU executor calls them the same way.
+    - `copy_words` takes a guard, so that once an iteration stops, nothing it has kept changes: the quotient's
+      terms, the vector returned, and the iterate.
+    - One iteration is captured as a graph, with and without the viscous term, and launched once an iteration. The
+      host reads only at the end.
+  - **Bit for bit, still.**
+    - The CPU's runs are unchanged (`cpubase`, word for word).
+    - The whole CUDA suite passes, K2's tube run and its 40 estimates included.
+    - A new test, a block with every node held, stops at the first iteration and takes no quotient, at 0, 1 and
+      100 iterations, as the CPU does. It fails if the stop at a zero iterate is broken.
+  - **Measured**, three runs each:
+
+    | Mesh | Wall a step | Simulated over wall | Host: estimates, reads, phases (µs a step) |
+    |---|---|---|---|
+    | 10k | 66.9–68.1 µs | **1.26–1.28** | 7.6–7.8, 47–50, 10–12 |
+    | 50k | 103.5–104.0 µs | 0.46 | 14.0, 79, 10–11 |
+    | 100k | 147.9–148.3 µs | 0.22 | 21.2, 117, 10 |
+
+    The 10k run is faster than real time, by about a quarter, and its spread is gone. The estimate costs a fifth of
+    what it did, 14 % at 50k: what is left is its GPU time.
 - **The gate.**
   - M6a's table, measured.
   - Every M6b change bit for bit, M5's suite and the tube's run included.

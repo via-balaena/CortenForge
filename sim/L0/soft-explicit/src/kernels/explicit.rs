@@ -571,23 +571,52 @@ pub fn node_boundary(
 // The power iteration's per-node steps (`Executor::estimate_top_mode`): the
 // executors' loops call these between their sums and maxima over nodes.
 
-/// Node `a`'s displacement moved along the iterate `vector` by `scale`.
+/// What an iteration of the power iteration gives the kernels that take it:
+/// the finite difference's step `scale`, `−1 / scale`, the viscous weight,
+/// and the factor that scales the next iterate back.
+///
+/// Those kernels read it from a slice of one record, as a GPU reads it from
+/// memory: an iteration recorded once then replays with each iteration's
+/// values formed on the device (`docs/SOFT_CUDA_EXECUTOR_PLAN.md`, M6b).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EstimateValues {
+    /// The shift along the iterate: the perturbation over its largest
+    /// component.
+    pub scale: R,
+    /// `−1 / scale`.
+    pub negative_inverse: R,
+    /// The viscous weight `β`.
+    pub weight: R,
+    /// `1 / size`, with `size` the next iterate's largest component.
+    pub factor: R,
+}
+
+/// Node `a`'s displacement moved along the iterate `vector` by the values'
+/// `scale`.
 #[must_use]
-pub fn estimate_shift(a: u32, displacements: &[[R; 3]], vector: &[[R; 3]], scale: R) -> [R; 3] {
+pub fn estimate_shift(
+    a: u32,
+    values: &[EstimateValues],
+    displacements: &[[R; 3]],
+    vector: &[[R; 3]],
+) -> [R; 3] {
+    let scale = values[0_u32 as usize].scale;
     vec3_add(displacements[a as usize], vec3_scale(vector[a as usize], scale))
 }
 
 /// Node `a`'s row of `K v`: the change in its elastic force over the shift,
-/// times `negative_inverse` (`−1 / scale`), in its free directions.
+/// times the values' `negative_inverse` (`−1 / scale`), in its free directions.
 #[must_use]
 pub fn estimate_stiffness(
     a: u32,
+    values: &[EstimateValues],
     shifted_forces: &[[R; 3]],
     base_forces: &[[R; 3]],
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
-    negative_inverse: R,
 ) -> [R; 3] {
+    let negative_inverse = values[0_u32 as usize].negative_inverse;
     let difference = vec3_sub(shifted_forces[a as usize], base_forces[a as usize]);
     free_part(
         inverse_masses[a as usize],
@@ -612,9 +641,15 @@ pub fn estimate_damping(
     )
 }
 
-/// Node `a`'s row of `(K + βC) v`, at the viscous weight `weight`.
+/// Node `a`'s row of `(K + βC) v`, at the values' viscous weight.
 #[must_use]
-pub fn estimate_operator(a: u32, stiffness: &[[R; 3]], damping: &[[R; 3]], weight: R) -> [R; 3] {
+pub fn estimate_operator(
+    a: u32,
+    values: &[EstimateValues],
+    stiffness: &[[R; 3]],
+    damping: &[[R; 3]],
+) -> [R; 3] {
+    let weight = values[0_u32 as usize].weight;
     vec3_add(stiffness[a as usize], vec3_scale(damping[a as usize], weight))
 }
 
@@ -624,10 +659,11 @@ pub fn estimate_next(a: u32, operator: &[[R; 3]], inverse_masses: &[R]) -> [R; 3
     vec3_scale(operator[a as usize], inverse_masses[a as usize])
 }
 
-/// Node `a`'s row of `vector` times `factor`: the next iterate scaled back to
-/// a largest component of 1.
+/// Node `a`'s row of `vector` times the values' `factor`: the next iterate
+/// scaled back to a largest component of 1.
 #[must_use]
-pub fn estimate_scaled(a: u32, vector: &[[R; 3]], factor: R) -> [R; 3] {
+pub fn estimate_scaled(a: u32, values: &[EstimateValues], vector: &[[R; 3]]) -> [R; 3] {
+    let factor = values[0_u32 as usize].factor;
     vec3_scale(vector[a as usize], factor)
 }
 

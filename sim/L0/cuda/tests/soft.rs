@@ -430,3 +430,48 @@ fn a_nan_in_the_state_stops_the_loop_where_it_stops_the_cpus() {
     );
     assert_eq!(stopped_after[0], 1);
 }
+
+#[test]
+fn an_estimate_that_stops_at_once_matches_the_cpu() {
+    let Some(context) = context_or_skip("the CUDA soft executor") else {
+        return;
+    };
+    // Every node held: the start vector is zero, so the iteration stops at its
+    // first step with no quotient taken, on the device as on the CPU. Viscous,
+    // so the damping quotient is taken of that stopped vector too (0/0, a NaN
+    // on both). And zero iterations, where nothing is taken either.
+    let model = conformance::block_model(
+        (2, 2, 1),
+        |_| conformance::material(23.0e3, 0.49, 7.0),
+        |_| true,
+    )
+    .unwrap();
+    let f = custom(
+        "every node held",
+        model,
+        conformance::nowhere(),
+        vec![[0.0; 3]; 18],
+        0.0,
+    );
+    let mut cpu = cpu::f32::CpuExecutor::new(&f.model, &f.obstacle).unwrap();
+    let mut cuda = CudaExecutor::new(&context, &f.model, &f.obstacle).unwrap();
+    for iterations in [0, 1, 100] {
+        let estimates: Vec<TopMode> = [&mut cpu as &mut dyn Executor, &mut cuda]
+            .into_iter()
+            .map(|e| {
+                set(e, &f);
+                let perturbation = e.epsilon().sqrt() * e.shortest_edge();
+                e.estimate_top_mode(iterations, perturbation, 2.0 / f.dt)
+            })
+            .collect();
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+        assert!(
+            same(estimates[0].omega_squared, estimates[1].omega_squared)
+                && same(estimates[0].damping_quotient, estimates[1].damping_quotient),
+            "{iterations} iterations: {:?} against {:?}",
+            estimates[0],
+            estimates[1]
+        );
+        assert_eq!(estimates[0].omega_squared.to_bits(), 0.0_f64.to_bits());
+    }
+}

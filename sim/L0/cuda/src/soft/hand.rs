@@ -54,7 +54,15 @@ impl Text {
 pub fn text() -> String {
     let mut ptx = Text::default();
     ptx.add(step_values());
-    for entry in [COPY_WORDS, COUNT_FLAGS, ACCUMULATE_WORDS, LARGEST_PARTIALS] {
+    for entry in [
+        COPY_WORDS,
+        COUNT_FLAGS,
+        ACCUMULATE_WORDS,
+        LARGEST_PARTIALS,
+        ESTIMATE_SET,
+        ESTIMATE_BEGIN,
+        ESTIMATE_END,
+    ] {
         ptx.add(entry);
     }
     ptx.add(contact_partials());
@@ -101,12 +109,14 @@ const ITEM: &str = "\tmov.u32 %r1, %ctaid.x;\n\
 
 /// `copy_words`: for each item below `n`, `words` 4-byte words from word
 /// `src_first` of its record of `src_stride` words, to its record of
-/// `dst_stride` words. A kernel's record becomes the arrays the next one
-/// reads.
+/// `dst_stride` words, unless the `u32` at `guard` is 0. A kernel's record
+/// becomes the arrays the next one reads; the guard lets a stopped power
+/// iteration leave what it has kept alone.
 const COPY_WORDS: &str = "\
 .visible .entry copy_words(
 \t.param .u64 copy_words_src,
 \t.param .u64 copy_words_dst,
+\t.param .u64 copy_words_guard,
 \t.param .u32 copy_words_src_stride,
 \t.param .u32 copy_words_src_first,
 \t.param .u32 copy_words_dst_stride,
@@ -123,6 +133,11 @@ const COPY_WORDS: &str = "\
 \tmad.lo.u32 %r4, %r1, %r2, %r3;
 \tld.param.u32 %r5, [copy_words_n];
 \tsetp.ge.u32 %p1, %r4, %r5;
+\t@%p1 bra $L_copy_words_done;
+\tld.param.u64 %rd6, [copy_words_guard];
+\tcvta.to.global.u64 %rd6, %rd6;
+\tld.global.u32 %r11, [%rd6];
+\tsetp.eq.u32 %p1, %r11, 0;
 \t@%p1 bra $L_copy_words_done;
 \tld.param.u64 %rd1, [copy_words_src];
 \tcvta.to.global.u64 %rd1, %rd1;
@@ -320,6 +335,159 @@ $L_largest_partials_wait:
 \tadd.s64 %rd3, %rd1, %rd3;
 \tst.global.f32 [%rd3], %f2;
 $L_largest_partials_done:
+\tret;
+}
+";
+
+/// Words of the power iteration's values: `EstimateValues` (the scale, its
+/// negative inverse, the viscous weight, the factor), then the perturbation,
+/// all `f32`.
+pub const ESTIMATE_VALUES: usize = 5;
+
+/// Words of the power iteration's flags, `u32`s: whether it is running (a
+/// copy's guard), and whether any iteration took the quotient.
+pub const ESTIMATE_FLAGS: usize = 2;
+
+/// `estimate_set`: one thread. An estimate's start: the viscous weight and
+/// the perturbation written, the scale, its inverse and the factor zeroed,
+/// running set and no quotient taken.
+const ESTIMATE_SET: &str = "\
+.visible .entry estimate_set(
+\t.param .u64 estimate_set_values,
+\t.param .u64 estimate_set_flags,
+\t.param .f32 estimate_set_perturbation,
+\t.param .f32 estimate_set_weight
+)
+{
+\t.reg .b32 %r<3>;
+\t.reg .f32 %f<3>;
+\t.reg .b64 %rd<3>;
+\tld.param.u64 %rd1, [estimate_set_values];
+\tcvta.to.global.u64 %rd1, %rd1;
+\tld.param.u64 %rd2, [estimate_set_flags];
+\tcvta.to.global.u64 %rd2, %rd2;
+\tld.param.f32 %f1, [estimate_set_perturbation];
+\tld.param.f32 %f2, [estimate_set_weight];
+\tmov.u32 %r1, 0;
+\tmov.u32 %r2, 1;
+\tst.global.u32 [%rd1], %r1;
+\tst.global.u32 [%rd1+4], %r1;
+\tst.global.f32 [%rd1+8], %f2;
+\tst.global.u32 [%rd1+12], %r1;
+\tst.global.f32 [%rd1+16], %f1;
+\tst.global.u32 [%rd2], %r2;
+\tst.global.u32 [%rd2+4], %r1;
+\tret;
+}
+";
+
+/// `estimate_begin`: one thread. An iteration's start, as the CPU executor
+/// begins it: `largest`, the largest of the `blocks` partials of the
+/// iterate's magnitudes, folded from 0. At 0 the iteration stops; else the
+/// scale is the perturbation over it, and its negative inverse `−1 / scale`,
+/// each one `div.rn.f32` as the CPU divides, and the quotient is taken. A
+/// stopped iteration does nothing.
+const ESTIMATE_BEGIN: &str = "\
+.visible .entry estimate_begin(
+\t.param .u64 estimate_begin_values,
+\t.param .u64 estimate_begin_flags,
+\t.param .u64 estimate_begin_partials,
+\t.param .u32 estimate_begin_blocks
+)
+{
+\t.reg .pred %p<4>;
+\t.reg .b32 %r<6>;
+\t.reg .f32 %f<8>;
+\t.reg .b64 %rd<6>;
+\tld.param.u64 %rd1, [estimate_begin_values];
+\tcvta.to.global.u64 %rd1, %rd1;
+\tld.param.u64 %rd5, [estimate_begin_flags];
+\tcvta.to.global.u64 %rd5, %rd5;
+\tld.global.u32 %r1, [%rd5];
+\tsetp.eq.u32 %p1, %r1, 0;
+\t@%p1 bra $L_estimate_begin_done;
+\tld.param.u64 %rd2, [estimate_begin_partials];
+\tcvta.to.global.u64 %rd2, %rd2;
+\tld.param.u32 %r2, [estimate_begin_blocks];
+\tmov.f32 %f1, 0f00000000;
+\tmov.u32 %r3, 0;
+$L_estimate_begin_next:
+\tsetp.ge.u32 %p2, %r3, %r2;
+\t@%p2 bra $L_estimate_begin_folded;
+\tmul.wide.u32 %rd3, %r3, 4;
+\tadd.s64 %rd4, %rd2, %rd3;
+\tld.global.f32 %f2, [%rd4];
+\tmax.f32 %f1, %f1, %f2;
+\tadd.u32 %r3, %r3, 1;
+\tbra $L_estimate_begin_next;
+$L_estimate_begin_folded:
+\tsetp.eq.f32 %p3, %f1, 0f00000000;
+\t@!%p3 bra $L_estimate_begin_scale;
+\tmov.u32 %r4, 0;
+\tst.global.u32 [%rd5], %r4;
+\tbra $L_estimate_begin_done;
+$L_estimate_begin_scale:
+\tld.global.f32 %f3, [%rd1+16];
+\tdiv.rn.f32 %f4, %f3, %f1;
+\tmov.f32 %f6, 0fBF800000;
+\tdiv.rn.f32 %f5, %f6, %f4;
+\tst.global.f32 [%rd1], %f4;
+\tst.global.f32 [%rd1+4], %f5;
+\tmov.u32 %r5, 1;
+\tst.global.u32 [%rd5+4], %r5;
+$L_estimate_begin_done:
+\tret;
+}
+";
+
+/// `estimate_end`: one thread. An iteration's end, as the CPU executor ends
+/// it: `size`, the largest of the `blocks` partials of the next iterate's
+/// magnitudes, folded from 0. At 0 the iteration stops; else the factor is
+/// `1 / size`, one `div.rn.f32`. A stopped iteration does nothing.
+const ESTIMATE_END: &str = "\
+.visible .entry estimate_end(
+\t.param .u64 estimate_end_values,
+\t.param .u64 estimate_end_flags,
+\t.param .u64 estimate_end_partials,
+\t.param .u32 estimate_end_blocks
+)
+{
+\t.reg .pred %p<4>;
+\t.reg .b32 %r<5>;
+\t.reg .f32 %f<5>;
+\t.reg .b64 %rd<6>;
+\tld.param.u64 %rd1, [estimate_end_values];
+\tcvta.to.global.u64 %rd1, %rd1;
+\tld.param.u64 %rd5, [estimate_end_flags];
+\tcvta.to.global.u64 %rd5, %rd5;
+\tld.global.u32 %r1, [%rd5];
+\tsetp.eq.u32 %p1, %r1, 0;
+\t@%p1 bra $L_estimate_end_done;
+\tld.param.u64 %rd2, [estimate_end_partials];
+\tcvta.to.global.u64 %rd2, %rd2;
+\tld.param.u32 %r2, [estimate_end_blocks];
+\tmov.f32 %f1, 0f00000000;
+\tmov.u32 %r3, 0;
+$L_estimate_end_next:
+\tsetp.ge.u32 %p2, %r3, %r2;
+\t@%p2 bra $L_estimate_end_folded;
+\tmul.wide.u32 %rd3, %r3, 4;
+\tadd.s64 %rd4, %rd2, %rd3;
+\tld.global.f32 %f2, [%rd4];
+\tmax.f32 %f1, %f1, %f2;
+\tadd.u32 %r3, %r3, 1;
+\tbra $L_estimate_end_next;
+$L_estimate_end_folded:
+\tsetp.eq.f32 %p3, %f1, 0f00000000;
+\t@!%p3 bra $L_estimate_end_factor;
+\tmov.u32 %r4, 0;
+\tst.global.u32 [%rd5], %r4;
+\tbra $L_estimate_end_done;
+$L_estimate_end_factor:
+\tmov.f32 %f3, 0f3F800000;
+\tdiv.rn.f32 %f4, %f3, %f1;
+\tst.global.f32 [%rd1+12], %f4;
+$L_estimate_end_done:
 \tret;
 }
 ";
@@ -661,6 +829,9 @@ mod tests {
                 "count_flags",
                 "accumulate_words",
                 "largest_partials",
+                "estimate_set",
+                "estimate_begin",
+                "estimate_end",
                 "contact_partials",
                 "contact_row"
             ]
