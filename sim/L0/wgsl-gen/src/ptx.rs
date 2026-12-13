@@ -385,6 +385,8 @@ impl Body<'_> {
         }
         path.reverse();
         let Place::Name(name) = at else {
+            // `Place` is a name or an index; the loop above walks every index
+            // off, so what is left is the name.
             unreachable!("a place ends in a name")
         };
         let mut whole = env
@@ -653,6 +655,7 @@ impl Body<'_> {
         };
         let (a, b): (i64, i64) = (a.parse().ok()?, b.parse().ok()?);
         let v = if signed {
+            // Rust's i32 arithmetic: the operands are i32 literals, so they fit.
             #[allow(clippy::cast_possible_truncation)]
             let (a, b) = (a as i32, b as i32);
             i64::from(match op {
@@ -664,6 +667,7 @@ impl Body<'_> {
                 _ => return None,
             })
         } else {
+            // Rust's u32 arithmetic: the operands are u32 literals, so they fit.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let (a, b) = (a as u32, b as u32);
             i64::from(match op {
@@ -1061,6 +1065,7 @@ impl Body<'_> {
             })
             .collect::<Result<_, _>>()?;
         let (Value::U(x) | Value::I(x)) = receiver else {
+            // `method` calls this only for a `U` or `I` receiver.
             unreachable!("an integer receiver")
         };
         let x = self.b32_register(x);
@@ -1631,6 +1636,8 @@ pub fn kernel(shared: &Shared, function: &str, options: Options) -> Result<Kerne
         args.push(match ty {
             TyName::Slice(element) => {
                 let Some(Value::Slice(address)) = scalars.pop() else {
+                    // A slice is one `Param::Pointer`, which `parameter` returns as a
+                    // `Value::Slice`.
                     unreachable!("a slice is one pointer")
                 };
                 e.body
