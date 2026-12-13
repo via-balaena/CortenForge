@@ -3036,9 +3036,7 @@ const THREE_FUSED_INTO_THE_WORLD: &str = r#"<mujoco><compiler fusestatic="true"/
 
 /// Under `fusestatic` the hierarchy counts are the nodes the hierarchies
 /// hold: the world's over its three geoms (5) and the hinged body's (1).
-/// MuJoCo 3.5.0 counts 8 (registry `D-FUSESTATIC-BVH-COUNT`): its
-/// `FuseStatic` adds, for each fusion, the parent's node count after it less
-/// the two before it, and its `SetSizes` then adds every hierarchy's.
+/// MuJoCo 3.5.0 counts 8 (registry `D-FUSESTATIC-BVH-COUNT`).
 #[test]
 fn a_fused_models_hierarchies_count_the_nodes_they_hold() {
     let model = load_model(THREE_FUSED_INTO_THE_WORLD).unwrap();

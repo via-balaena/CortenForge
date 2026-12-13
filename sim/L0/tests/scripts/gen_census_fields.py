@@ -23,11 +23,12 @@ Each doc is loaded in a child process of its own. A doc whose child dies by a
 signal is listed under "stops" with the signal and has no fields (not a
 golden's "stops" status, where MuJoCo loads a doc and stops in its run).
 Whether it dies can vary from run to run: the one doc listed,
-7da4968b475ce7a6, loads in some runs and stops the oracle in others, and its
-golden loads; so the census refuses a stopped doc this crate loads. A doc whose
-child fails otherwise, though its golden loads, ends the run. It refuses an
-interpreter that is not the oracle golden/meta.json names, and an existing
-output file (the file is append-only like the golden: never rewritten).
+7da4968b475ce7a6, whose golden loads, died in the run that wrote the file and
+loads in others (what differs is not isolated); so the census refuses a stopped
+doc this crate loads. A doc whose child fails otherwise, though its golden
+loads, ends the run. It refuses an interpreter that is not the oracle
+golden/meta.json names, and an existing output file (the file is append-only
+like the golden: never rewritten).
 
 The file names the fields once, and gives each doc's values in that order:
 

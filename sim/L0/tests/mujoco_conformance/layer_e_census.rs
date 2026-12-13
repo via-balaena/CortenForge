@@ -129,9 +129,8 @@ impl Bounds {
 /// lack (`assets/census/fields.json`, written by
 /// `scripts/gen_census_fields.py` with the oracle `golden/meta.json` names,
 /// checked on read): the file names the fields once and gives each doc's
-/// values in that order, and lists under `stops` the docs whose loading
-/// stopped the oracle in the run that wrote it (the script says why a stop is
-/// a run's, not a doc's).
+/// values in that order, and lists under `stops` the docs whose child died
+/// while loading them in the run that wrote it.
 struct Fields {
     names: Vec<String>,
     docs: serde_json::Map<String, Value>,
@@ -181,7 +180,7 @@ impl Fields {
         let Some(values) = self.docs.get(doc) else {
             assert!(
                 self.names.iter().all(|n| model.contains_key(n)) || self.stops.contains_key(doc),
-                "{doc}: its golden lacks fields fields.json names, and the file gives none"
+                "{doc}: its golden lacks some of the fields, and fields.json gives none"
             );
             return;
         };

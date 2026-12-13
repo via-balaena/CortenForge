@@ -214,8 +214,7 @@ def fields_since_rl12e(m):
     body's, mesh's and flex's address and node count, and the bodies' nodes
     whole, which come first. Not the meshes' nodes, which mesh_bvh_parity.rs
     compares, nor a flex's, which flex_data_parity.rs compares on its own
-    documents (MuJoCo keeps no box for a flex's nodes: they move with its
-    vertices).
+    documents.
     """
     body_nodes = int(np.sum(m.body_bvhnum))
     heights = []

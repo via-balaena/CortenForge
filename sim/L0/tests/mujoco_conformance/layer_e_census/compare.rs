@@ -4,17 +4,14 @@
 //! [`TOLERANCE`]; contacts and quaternions are compared on absolute
 //! differences. A shape mismatch, a finite value where the other side is not,
 //! or two different non-finite values always differ, and NaN equals NaN at
-//! the same position. Most model fields are compared only where they act (a
+//! the same position. Some model fields are compared only where they act (a
 //! joint's range only when it is limited, a geom's solver parameters only when
-//! it collides, and so on); an actuator's control and force ranges as stored,
-//! its activation and length ranges and its `acc0` are compared on every
-//! actuator. A geom's bounds are compared geom by geom, each on its own scale,
-//! so a plane's 1e10 box does not hide another geom's difference; so are a
-//! height field's sizes and heights, a wrap's parameter, a body's hierarchy
-//! node's box and an actuator's `acc0`. A count that sizes other fields
-//! (`npair`, `nhfield`, `nwrap`) is compared first, and the fields it sizes
-//! only where it agrees. The hierarchy counts `nbvhstatic` and `nbvh` are
-//! compared after every other model field (registry D-FUSESTATIC-BVH-COUNT).
+//! it collides, and so on). A geom's bounds are compared geom by geom, each on
+//! its own scale, so a plane's 1e10 box does not hide another geom's
+//! difference. A count that sizes other fields (`npair`, `nhfield`, `nwrap`)
+//! is compared first, and the fields it sizes only where it agrees. The
+//! hierarchy counts `nbvhstatic` and `nbvh` are compared after every other
+//! model field (registry D-FUSESTATIC-BVH-COUNT).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -599,9 +596,9 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
     ] {
         d.exact(f);
     }
-    // Last, so that a doc whose counts differ is compared in every field
-    // above: under fusestatic MuJoCo 3.5.0 counts more static nodes than it
-    // makes (registry D-FUSESTATIC-BVH-COUNT).
+    // Last (RL-12e), so that a doc whose counts differ is compared in every
+    // field above: under fusestatic MuJoCo 3.5.0 counts more static nodes
+    // than it makes (registry D-FUSESTATIC-BVH-COUNT).
     d.exact("nbvhstatic");
     d.exact("nbvh");
     d.fields
@@ -862,10 +859,10 @@ mod tests {
         assert_eq!(model_diff(&model(0.5, 0.500_001), &mj), ["geom_aabb"]);
     }
 
+    /// Two of each, one small and one large: a difference of 1e-6 in the
+    /// small one is reported, though it is 1e-12 of the large one.
     #[test]
     fn each_height_field_wrap_body_node_and_acc0_is_compared_on_its_own_scale() {
-        // Two of each, one small and one large: a difference of 1e-6 in the
-        // small one is reported, though it is 1e-12 of the large one.
         let mj = json!({
             "body_quat": [],
             "geom_quat": [],
