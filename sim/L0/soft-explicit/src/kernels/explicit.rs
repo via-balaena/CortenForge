@@ -438,14 +438,19 @@ pub fn surface_contact(
 pub fn surface_maxima(i: u32, steps: &[ContactStep], maxima: &[[R; 2]]) -> [R; 2] {
     let contact = steps[i as usize];
     let deepest = maxima[i as usize];
+    // Every depth is `+0` or more and never `NaN`, so the deeper is a plain
+    // comparison: no zeros of two signs for a `max` to choose between.
+    let penetration = penetration_depth(contact.distance);
+    let prediction = penetration_depth(contact.depth);
+    let penetrated = if penetration > deepest[0] { penetration } else { deepest[0] };
     // A node the law cannot move, held whole, takes no correction, so its
     // depth is not read.
-    let predicted = if contact.stiffness > 0.0 {
-        deepest[1].max((-contact.depth).max(0.0))
+    let predicted = if contact.stiffness > 0.0 && prediction > deepest[1] {
+        prediction
     } else {
         deepest[1]
     };
-    [deepest[0].max((-contact.distance).max(0.0)), predicted]
+    [penetrated, predicted]
 }
 
 /// 1 where surface node `i`'s correction this step took its depth from the

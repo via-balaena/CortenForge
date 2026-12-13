@@ -1042,6 +1042,17 @@ struct ContactResponse {
     friction: array<f32, 3>,
 }
 
+// How far a point at signed distance `distance` lies inside the obstacle:
+// `−distance` inside, `+0` outside, on the surface and at a `NaN`.
+//
+// A comparison, not `(−distance).max(0.0)`: at a distance of `+0` that `max`
+// meets `−0` and `+0`, and Rust leaves which comes back unspecified. rustc's
+// choice varies with the code around it, so a CPU and a GPU could disagree
+// on the zero's sign (M5's review, `docs/SOFT_CUDA_EXECUTOR_PLAN.md`).
+fn penetration_depth(distance: f32) -> f32 {
+    return select(0.0, -distance, distance < 0.0);
+}
+
 // Below this, a contact normal lies almost wholly in a node's constrained
 // directions, and the law leaves the node where it is.
 const KINEMATIC_MIN_REACH: f32 = 1e-3;
@@ -1079,7 +1090,7 @@ fn kinematic_stiffness(mass: f32, inverse_mass: f32, damping: f32, dt: f32) -> f
 // contact the anchor moves with the node, so a new contact starts sticking
 // where it begins.
 fn kinematic_contact(pose: Pose, predicted: array<f32, 3>, sample: SdfSample, anchor: array<f32, 3>, stiffness: f32, friction: f32, constraints: array<array<f32, 3>, 2>) -> ContactResponse {
-    let penetration = max(-sample.distance, 0.0);
+    let penetration = penetration_depth(sample.distance);
     let normal = pose_rotate(pose, sample.normal);
     let free = constrain(normal, constraints[0], constraints[1]);
     let reach = vec3_dot(free, normal);

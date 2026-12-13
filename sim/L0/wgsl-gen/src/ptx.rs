@@ -12,10 +12,14 @@
 //!   Nothing is `.ftz`.
 //! - **`min`, `max` and `clamp` follow the CPU's choices.** For `min` and
 //!   `max` that is the `NaN` rule Rust documents: the operand that is not
-//!   `NaN`. For `+0` against `−0`, which Rust leaves unspecified, it is what
-//!   rustc's x86-64 code does: the second operand. An ARM CPU's `fminnm`
-//!   orders `−0` below `+0` instead. `clamp` is Rust's definition, two
-//!   comparisons and selects, so a `NaN` stays a `NaN`.
+//!   `NaN`. For `+0` against `−0` Rust leaves the result unspecified, and
+//!   rustc's code does not settle it: LLVM treats the operation as
+//!   commutative, and with the same rustc and `-O` the same call returned the
+//!   second operand in one function and the first in another (M5's review).
+//!   The backend returns the second; shared code that needs a zero's sign
+//!   writes a comparison instead (`penetration_depth`). An ARM CPU's
+//!   `fminnm` orders `−0` below `+0`. `clamp` is Rust's definition, two
+//!   comparisons and selects, so a `NaN` stays a `NaN`, and the same on both.
 //! - **Integers are Rust's.**
 //!   - An unsuffixed integer literal is an `i32`, Rust's fallback, until an
 //!     operand, a declared type, a parameter or a return type makes it a
@@ -996,8 +1000,9 @@ impl Body<'_> {
         })
     }
 
-    /// `min` or `max` on f32s, as rustc's x86-64 code computes it: `x` where it
-    /// is strictly on the side asked for, else `y` unless `y` is `NaN`.
+    /// `min` or `max` on f32s: `x` where it is strictly on the side asked for,
+    /// else `y` unless `y` is `NaN`. That is Rust's rule wherever Rust has
+    /// one; for `+0` against `−0` it has none (see the module's docs).
     fn min_max(&mut self, max: bool, x: &str, y: &str) -> String {
         let (x, y) = (self.f32_register(x), self.f32_register(y));
         let compare = if max { "setp.gt.f32" } else { "setp.lt.f32" };
