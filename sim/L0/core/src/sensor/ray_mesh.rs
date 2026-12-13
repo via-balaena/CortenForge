@@ -329,7 +329,8 @@ fn ray_slab(aabb: &[f64; 6], src: &[f64; 3], dir: &[f64; 3]) -> bool {
 /// axis, `user_objects.cc:3765-3769`); else `mju_rayTree`'s: down the mesh's
 /// hierarchy (`mesh_bvhadr`), each node whose box the ray crosses
 /// (`mju_raySlab`), the child pushed last taken first, each leaf's face
-/// through [`ray_triangle`]; the nearest.
+/// through [`ray_triangle`]; the nearest, with that face's normal turned by
+/// `xmat` (`engine_ray.c:847-853`, `:876-878`), zero where the ray misses.
 ///
 /// The mesh is as sim-core holds it: a loaded mesh's vertices in single
 /// precision, its box and its hierarchy's over them before they were
@@ -348,19 +349,21 @@ pub fn mj_ray_mesh(
     xmat: &Matrix3<f64>,
     pnt: &Vector3<f64>,
     vec: &Vector3<f64>,
-) -> f64 {
+) -> (f64, [f64; 3]) {
+    let miss = (-1.0, [0.0; 3]);
     let data = &model.mesh_data[mesh];
     if ray_box(xpos, xmat, &data.origin_box(), pnt, vec).0 < 0.0 {
-        return -1.0;
+        return miss;
     }
     let Some(adr) = model.mesh_bvhadr.get(mesh).copied().flatten() else {
-        return -1.0;
+        return miss;
     };
 
     let (lpnt, lvec) = ray_map(xpos, xmat, pnt, vec);
     let (b0, b1) = ray_basis(&lvec);
     let (vertices, faces) = (data.vertices(), data.triangles());
     let mut x = -1.0;
+    let mut normal_local = [0.0; 3];
     let mut stack = vec![0];
     while let Some(node) = stack.pop() {
         if !ray_slab(&model.bvh_aabb[adr + node], &lpnt, &lvec) {
@@ -371,15 +374,19 @@ pub fn mj_ray_mesh(
                 continue;
             };
             let v = face.map(|i| vertices[i as usize].coords.into());
-            let sol = ray_triangle(&v, &lpnt, &lvec, &b0, &b1).0;
+            let (sol, normal_tri) = ray_triangle(&v, &lpnt, &lvec, &b0, &b1);
             if sol >= 0.0 && (x < 0.0 || sol < x) {
                 x = sol;
+                normal_local = normal_tri;
             }
             continue;
         }
         stack.extend(model.bvh_child[adr + node].into_iter().flatten());
     }
-    x
+    if x < 0.0 {
+        return miss;
+    }
+    (x, mul_mat_vec3(xmat, &normal_local))
 }
 
 #[cfg(test)]
@@ -533,7 +540,8 @@ mod tests {
                 &Matrix3::from_row_slice(&numbers(&ray["mat"])),
                 &vector(&ray["pnt"]),
                 &vector(&ray["vec"]),
-            );
+            )
+            .0;
             let theirs = ray["x"].as_f64().expect("a distance");
             hits += usize::from(theirs >= 0.0);
             if ours.to_bits() != theirs.to_bits() {

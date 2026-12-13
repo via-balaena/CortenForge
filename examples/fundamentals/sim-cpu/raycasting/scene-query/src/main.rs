@@ -86,6 +86,7 @@ fn cast_fan(model: &sim_core::Model, data: &sim_core::Data) -> Vec<Option<SceneR
                 origin,
                 ray_direction(i),
                 MAX_DISTANCE,
+                true,
                 None,
                 None,
             )
@@ -334,7 +335,16 @@ fn run_validation(model: &sim_core::Model, data: &sim_core::Data) {
         .map(|gid| model.geom_body[gid]);
 
     let check4 = if let Some(body_id) = sphere_body {
-        let excluded = raycast_scene(model, data, origin, dir0, MAX_DISTANCE, Some(body_id), None);
+        let excluded = raycast_scene(
+            model,
+            data,
+            origin,
+            dir0,
+            MAX_DISTANCE,
+            true,
+            Some(body_id),
+            None,
+        );
         let original_dist = results[0].as_ref().map_or(f64::MAX, |h| h.hit.distance);
         let excluded_ok = match &excluded {
             None => true,                                    // miss — sphere was the only target

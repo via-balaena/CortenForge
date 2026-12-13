@@ -187,7 +187,8 @@ impl MeshField<'_> {
         let r = norm3(&dir);
         let a = Vector3::from(a);
         let dir = Vector3::from(dir);
-        let dist = crate::sensor::mj_ray_mesh(self.model, self.mesh, self.pos, self.mat, &a, &dir);
+        let dist =
+            crate::sensor::mj_ray_mesh(self.model, self.mesh, self.pos, self.mat, &a, &dir).0;
         (a, dir, dist, dist > r)
     }
 }
@@ -212,6 +213,7 @@ impl Field<'_> {
                         -crate::sensor::mj_ray_mesh(
                             mesh.model, mesh.mesh, mesh.pos, mesh.mat, &a, &dir,
                         )
+                        .0
                     } else {
                         dist
                     }

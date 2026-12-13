@@ -6056,3 +6056,5 @@ e78d4c9a786955a5	sim/L0/tests/integration/sleeping.rs:5103
 87ff40e52c4e886e	sim/L0/tests/integration/flex_self_parity.rs:397
 fbb37e882f162e89	sim/L0/tests/integration/flex_self_parity.rs:677
 fca8997ac0e815f5	sim/L0/tests/integration/flex_self_parity.rs:530
+46924b27272ef649	sim/L0/tests/integration/raycast_heightfield.rs:613
+58b457b66207db40	sim/L0/tests/integration/raycast_heightfield.rs:818

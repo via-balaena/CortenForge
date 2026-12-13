@@ -1,6 +1,6 @@
 //! Narrow-phase collision dispatch — selects a geom pair's collision function.
 //!
-//! Contains the top-level `collide_geoms` dispatcher, the `geom_to_shape` converter,
+//! Contains the top-level `collide_geoms` dispatcher,
 //! `make_contact_from_geoms` contact constructor, `apply_pair_overrides` for mechanism-2
 //! contacts, and shared collision constants.
 
@@ -19,7 +19,6 @@ use super::sdf_collide::collide_with_sdf;
 
 use super::{assign_friction, assign_imp, assign_ref, contact_param};
 use crate::types::{Contact, ContactPair, ENABLE_OVERRIDE, GeomType, Model, enabled, make_frame};
-use cf_geometry::Shape;
 use nalgebra::{Matrix3, Vector3};
 
 // ============================================================================
@@ -231,32 +230,6 @@ pub fn collide_geoms(
 
     // Every other pair is above: MuJoCo's table has no further function.
     vec![]
-}
-
-// ============================================================================
-// Shape conversion
-// ============================================================================
-
-/// Convert `MuJoCo` `GeomType` to `cf_geometry::Shape`.
-#[allow(clippy::match_same_arms)] // Plane and Mesh both return None but for different reasons
-pub fn geom_to_shape(geom_type: GeomType, size: Vector3<f64>) -> Option<Shape> {
-    match geom_type {
-        GeomType::Sphere => Some(Shape::Sphere { radius: size.x }),
-        GeomType::Box => Some(Shape::Box { half_extents: size }),
-        GeomType::Capsule => Some(Shape::Capsule {
-            half_length: size.y, // MuJoCo: size[0]=radius, size[1]=half_length
-            radius: size.x,
-        }),
-        GeomType::Cylinder => Some(Shape::Cylinder {
-            half_length: size.y,
-            radius: size.x,
-        }),
-        GeomType::Ellipsoid => Some(Shape::Ellipsoid { radii: size }),
-        GeomType::Plane => None,  // Handled via collide_with_plane()
-        GeomType::Mesh => None,   // Handled by its pair's own route
-        GeomType::Hfield => None, // Handled via collide_hfield_multi at broadphase level
-        GeomType::Sdf => None,    // Handled via collide_with_sdf()
-    }
 }
 
 // ============================================================================
