@@ -1,0 +1,5 @@
+<mujoco>
+  <worldbody>
+    <flexcomp name="f" type="grid" count="2 2 1" spacing="0.5 0.5 0.5" radius="0.05" mass="1"/>
+  </worldbody>
+</mujoco>

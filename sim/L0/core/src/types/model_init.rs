@@ -1494,6 +1494,28 @@ impl Model {
             .collect();
     }
 
+    /// Recompute `flexedge_length0` from the vertex bodies' world positions at
+    /// `qpos0`, across every flex (`flex_rigid` included), matching MuJoCo
+    /// 3.5.0's `mj_setConst` (`set0`, `engine_setconst.c:591-616`, which
+    /// temporarily clears `flex_rigid` around `mj_flex` and copies
+    /// `d->flexedge_length` into `m->flexedge_length0`).
+    pub fn compute_flexedge_length0(&mut self) {
+        if self.nflexedge == 0 {
+            self.flexedge_length0.clear();
+            return;
+        }
+        let mut data = self.make_data_for_derivation();
+        mj_fwd_position(self, &mut data);
+        self.flexedge_length0 = (0..self.nflexedge)
+            .map(|e| {
+                let [v0, v1] = self.flexedge_vert[e];
+                let diff =
+                    data.xpos[self.flexvert_bodyid[v1]] - data.xpos[self.flexvert_bodyid[v0]];
+                (diff.x * diff.x + diff.y * diff.y + diff.z * diff.z).sqrt()
+            })
+            .collect();
+    }
+
     /// The equality data MuJoCo 3.5.0's `mj_setConst` completes at `qpos0`
     /// (`set0`, `engine_setconst.c:783-838`), from the position stage at
     /// `qpos0` as [`Self::compute_dof_m0`] runs it, each product in MuJoCo's

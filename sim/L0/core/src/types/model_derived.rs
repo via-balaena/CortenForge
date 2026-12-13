@@ -29,8 +29,10 @@ impl Model {
     /// | masses, inertias, `dof_armature`, body poses, `qpos0`, joint axes | `dof_M0`, a simple dof's row of the mass matrix (at every state): first, as what follows builds the mass matrix at `qpos0` | [`Self::compute_dof_m0`] |
     /// | masses, inertias, body poses, `qpos0`, joint axes, flex equalities and names, `tendon_armature` | `body_subtreemass`, `body_invweight0`, `dof_invweight0`, `tendon_invweight0`, `flex_edgeequality`, `flexedge_invweight0`, `stat_meaninertia` | [`Self::compute_invweight0`], [`Self::compute_stat_meaninertia`] |
     /// | gears, transmissions, joint and tendon ranges, masses, `tendon_armature` | `actuator_acc0` | [`Self::compute_actuator_params`] |
+    /// | flex vertex bodies' poses, `qpos0` | `flexedge_length0` | [`Self::compute_flexedge_length0`] |
     /// | spatial tendon geometry, `qpos0`, `qpos_spring` | spatial `tendon_length0`, `tendon_lengthspring` | [`Self::compute_spatial_tendon_length0`] |
     /// | fixed tendon wraps, `qpos0`, `qpos_spring` | fixed `tendon_length0`, `tendon_lengthspring` | [`Self::compute_fixed_tendon_lengths`] |
+    /// | body poses, `qpos0`, body connect/weld anchors or weld relative pose | connect and weld `eq_data` | [`Self::compute_equality_data0`] |
     /// | `geom_size`, `geom_type`, mesh, height field or SDF data | `geom_rbound`, `geom_aabb` | [`Self::compute_geom_bounding_radii`] |
     /// | geom boxes, frames, bodies, `geom_contype`, `geom_conaffinity`, `geom_margin`, body inertial frames, mesh data | `body_margin`, the bodies' and then the meshes' hierarchies (`body_bvhadr`, `body_bvhnum`, `mesh_bvhadr`, `mesh_bvhnum`, `bvh_*`), dropping the flexes' | [`Self::compute_body_bvhs`] |
     /// | flex elements | `flex_elemlayer`, `flex_evpair`, `flex_evpairadr`, `flex_evpairnum` | [`Self::compute_flex_topology`] |
@@ -41,12 +43,13 @@ impl Model {
     /// | `actuator_nsample`, `sensor_nsample`, `sensor_dim` | `actuator_historyadr`, `sensor_historyadr`, `nhistory`, so `Data::history`'s length: make a new `Data` | [`Self::compute_history_addresses`] |
     ///
     /// Some inputs are consumed on the first computation: a damping ratio in
-    /// `actuator_biasprm[2]` (as MuJoCo's `set0` consumes it) and a
-    /// `tendon_lengthspring` of `[-1, -1]` are replaced by the values derived
+    /// `actuator_biasprm[2]` (as MuJoCo's `set0` consumes it), a
+    /// `tendon_lengthspring` of `[-1, -1]`, and a body weld's zero relative
+    /// quaternion `eq_data[6..10]` (zero `eq_data[6..10]` to re-derive the
+    /// weld's anchor and relative pose) are replaced by the values derived
     /// from them; a later edit of the input is not derived again. Not
     /// recomputed here: the tree's own tables `body_rootid` and `dof_parent`,
-    /// which an edit of the tree sets; the connects' and welds' `eq_data`
-    /// [`Self::compute_equality_data0`] makes; `actuator_lengthrange`, which
+    /// which an edit of the tree sets; `actuator_lengthrange`, which
     /// `mj_setConst` leaves out (`:1088`) and [`Self::set_length_range`]
     /// computes (it keeps a range that increases: set one to (0, 0) to have it
     /// computed again); and the flex
@@ -78,10 +81,12 @@ impl Model {
         self.compute_dof_patterns();
         self.compute_implicit_params();
         self.compute_dof_m0();
+        self.compute_flexedge_length0();
         self.compute_spatial_tendon_length0();
         self.compute_actuator_params();
         self.compute_stat_meaninertia();
         self.compute_invweight0();
+        self.compute_equality_data0();
         self.compute_geom_bounding_radii();
         self.compute_body_bvhs();
         self.compute_flex_topology();
