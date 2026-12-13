@@ -307,7 +307,15 @@ fn install_git_hooks_in(root: Root<'_>) -> Result<()> {
 /// shipped green. That is the same class as this arc's original bug: installer wiring
 /// with no gate on it. The pairing now lives once, in `hook_install::HOOKS`.
 fn install_git_hooks_into(hooks_dir: &Path) -> Result<()> {
-    install_git_hooks_into_with(hooks_dir, &crate::hook_install::make_executable)
+    #[cfg(unix)]
+    let repair_bit: &dyn Fn(&Path) -> std::io::Result<()> = &crate::hook_install::make_executable;
+    // Off Unix there is no executable bit to repair (Git for Windows runs a hook
+    // through its own `sh`), and `install_git_hooks_into_with` never calls this.
+    // Naming the Unix-only `make_executable` here unconditionally kept xtask from
+    // compiling on Windows at all.
+    #[cfg(not(unix))]
+    let repair_bit: &dyn Fn(&Path) -> std::io::Result<()> = &|_| Ok(());
+    install_git_hooks_into_with(hooks_dir, repair_bit)
 }
 
 /// As above, with the executable-bit repair injected so a test can make it FAIL.
@@ -1110,6 +1118,9 @@ mod hook_tests {
     /// directions: the warning appears for a control-character path, and does not
     /// appear for ordinary ones.
     #[test]
+    // Unix only: Windows refuses a file name with a control character, so the
+    // fixture cannot be made there (measured: `InvalidFilename`, os error 123).
+    #[cfg(unix)]
     fn a_path_git_had_to_quote_is_announced_rather_than_dropped_in_silence() {
         let (ok, out, argv) = run_hook_with_crate_and_extra("demo", "we\nird.rs");
         assert!(ok, "the hook must still pass;\n{out}");
@@ -1277,6 +1288,31 @@ mod hook_tests {
             "the formatting step is noisy on the happy path ({} lines); captured \
              output must only be printed when it means something;\n{quiet}",
             quiet.lines().count()
+        );
+    }
+
+    /// The format step must check the staged crates, by name, and never the whole
+    /// workspace.
+    ///
+    /// ⚠ `cargo fmt --all` hands rustfmt every target root in the workspace on one
+    /// command line, which Windows caps at 32 767 characters: measured on a Windows
+    /// checkout of this repository, `os error 206`, so no commit could pass the hook
+    /// there.
+    #[test]
+    fn the_format_step_checks_the_staged_crates_not_the_workspace() {
+        let (ok, out, argv) = run_hook_with_crate("demo", false);
+        assert!(ok, "the ordinary case must pass;\n{out}");
+        let fmt = argv
+            .iter()
+            .find(|a| a.starts_with("fmt"))
+            .unwrap_or_else(|| panic!("the format step never ran; argv = {argv:?}\n{out}"));
+        assert!(
+            fmt.contains("-p demo-crate") && fmt.contains("--check"),
+            "the format step did not check the staged crate: {fmt:?}\n{out}"
+        );
+        assert!(
+            !fmt.contains("--all"),
+            "the format step checked the whole workspace: {fmt:?}\n{out}"
         );
     }
 

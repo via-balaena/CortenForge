@@ -289,7 +289,10 @@ component-wise — containment defeated.
 - **Scan/mesh guard** — refuses 23 staged mesh, point-cloud and medical
   extensions (see 1.3.1 below for the list and the policy). Runs first: it is a
   safety rule, not a quality one.
-- Format check (`cargo fmt --check`)
+- Format check (`cargo fmt --check`) on the crates with staged changes, the same
+  set clippy checks. Not `--all`: that put every target in the workspace on one
+  command line, which overflows Windows' limit (os error 206). CI's format job
+  checks the whole workspace.
 - Clippy check — **`--all-targets`** (lib, bins, tests, benches, examples) on the
   crates with staged changes, `-D warnings`
 - Commit message validation (conventional commits). `Merge`/`Revert` subjects and
@@ -298,9 +301,8 @@ component-wise — containment defeated.
 
 ```bash
 # Hooks are auto-installed when building xtask, into the directory git reports.
-# The hooks run:
-cargo fmt --all -- --check || exit 1
-# ...then clippy, scoped to the crates owning the staged files (not the workspace):
+# The hooks run, each scoped to the crates owning the staged files (not the workspace):
+cargo fmt -p <changed> -- --check || exit 1
 cargo clippy -p <changed> --all-targets --all-features -- -D warnings || exit 1
 ```
 

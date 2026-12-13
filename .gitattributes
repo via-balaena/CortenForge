@@ -13,3 +13,10 @@ xtask/hooks/*   text eol=lf
 # would arrive with CRLF, and the test would fail on a fresh clone with "the
 # texts differ only in line endings".
 sim/L0/soft-explicit/src/shared.wgsl   text eol=lf
+
+# Rust sources, which rustfmt.toml formats with `newline_style = "Unix"`. On a
+# core.autocrlf=true checkout they would arrive with CRLF, and `cargo fmt
+# --check` (the pre-commit hook's format step) would refuse every file it
+# checks for its line endings alone: measured, "Incorrect newline style" on a
+# Windows checkout whose committed files were all LF.
+*.rs   text eol=lf

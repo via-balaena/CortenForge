@@ -12,7 +12,8 @@
 # This hook enforces quality standards before commits reach CI.
 # See docs/INFRASTRUCTURE.md for the full constraint specification.
 #
-# Performance: only lints crates with staged changes (not the full workspace).
+# Performance: only format-checks and lints the crates with staged changes (not
+# the full workspace).
 
 set -e
 
@@ -120,24 +121,8 @@ if [ "$guard_unreadable" = "0" ]; then
     fi
 fi
 
-# Format check (fast — only checks already-formatted files, <1s)
-echo "→ Checking formatting..."
-# ⚠ CAPTURED, then shown ONLY ON FAILURE. Two wrong answers were tried first.
-# `2>/dev/null` discarded cargo's diagnostics, so a missing rustfmt component
-# reported just "✗ Formatting check failed. Run: cargo fmt --all" — advice that fixes
-# nothing — while the real cause went to /dev/null. Removing the redirect instead put
-# 3552 lines on EVERY commit: rustfmt.toml then set nightly-only options (removed
-# 2026-11-02) and cargo warned about each. Keeping the output and printing it only
-# when it matters costs nothing on the happy path and loses no evidence on the
-# unhappy one.
-if ! fmt_output=$(cargo fmt --all -- --check 2>&1); then
-    echo "$fmt_output"
-    echo "✗ Formatting check failed. Run: cargo fmt --all"
-    exit 1
-fi
-echo "✓ Formatting OK"
-
-# Determine which crates have staged Rust or Cargo.toml changes.
+# Determine which crates have staged Rust or Cargo.toml changes: the crates the
+# format check and clippy below examine.
 # Pathspec `'*Cargo.toml'` matches nested manifests (sim/L0/**/Cargo.toml,
 # examples/**/Cargo.toml, etc.) as well as the workspace root. A plain
 # `'Cargo.toml'` pathspec would only match the workspace root.
@@ -151,7 +136,8 @@ echo "✓ Formatting OK"
 # `"caf\303\251/src/lib.rs"` — a name no file has, which walks up to no Cargo.toml
 # and silently drops that crate from the lint set.
 if [ "$guard_unreadable" = "1" ]; then
-    echo "→ Skipping clippy: the staged file list could not be read."
+    echo "→ Checking formatting and running clippy: SKIPPED, the staged file list"
+    echo "  could not be read, so the crates to check are unknown."
     staged_rs_files=""
 elif ! staged_rs_files=$(git -c core.quotePath=false diff --cached --name-only \
     --diff-filter=ACMR -- '*.rs' '*Cargo.toml'); then
@@ -160,8 +146,8 @@ elif ! staged_rs_files=$(git -c core.quotePath=false diff --cached --name-only \
     # override let you past the guard and then died one block later, which is the
     # bug it was written to fix, one block further down.
     if [ "${CF_ALLOW_MESH:-0}" = "1" ]; then
-        echo "⚠ CF_ALLOW_MESH=1 — the staged file list could not be read, so clippy"
-        echo "  was SKIPPED for this commit."
+        echo "⚠ CF_ALLOW_MESH=1 — the staged file list could not be read, so the"
+        echo "  format check and clippy were SKIPPED for this commit."
         staged_rs_files=""
         guard_unreadable=1
     else
@@ -178,7 +164,7 @@ fi
 if [ "$guard_unreadable" = "1" ]; then
     :
 elif [ -z "$staged_rs_files" ]; then
-    echo "→ No Rust/Cargo files staged — skipping clippy."
+    echo "→ No Rust/Cargo files staged — skipping the format check and clippy."
 else
     # Extract crate names from staged file paths.
     # Walk up from each file to find nearest Cargo.toml, read [package] name.
@@ -259,19 +245,44 @@ else
         # Reached when no manifest on the walk — up to and including the repository
         # root — declares a `[package]`. For CortenForge that means a root-level
         # staged file, because its root manifest is a virtual workspace.
-        echo "→ Staged Rust files don't belong to a workspace crate — skipping clippy."
+        echo "→ Staged Rust files don't belong to a workspace crate — skipping the"
+        echo "  format check and clippy."
     else
-        echo "→ Running clippy on changed crates: $crates"
-        clippy_args=""
+        package_args=""
         for crate in $crates; do
-            clippy_args="$clippy_args -p $crate"
+            package_args="$package_args -p $crate"
         done
+
+        # Format check, on the staged crates: the same set clippy lints below.
+        # ⚠ NOT `cargo fmt --all`. That hands rustfmt every target root in the
+        # workspace on one command line, and Windows caps a command line at 32 767
+        # characters: measured on a Windows checkout, `The filename or extension is
+        # too long. (os error 206)`, so no commit could pass the hook there. A crate
+        # the commit does not touch is not its to check; CI's format job checks the
+        # whole workspace.
+        echo "→ Checking formatting of changed crates: $crates"
+        # ⚠ CAPTURED, then shown ONLY ON FAILURE. Two wrong answers were tried first.
+        # `2>/dev/null` discarded cargo's diagnostics, so a missing rustfmt component
+        # reported just "✗ Formatting check failed. Run: cargo fmt --all" — advice
+        # that fixes nothing — while the real cause went to /dev/null. Removing the
+        # redirect instead put 3552 lines on EVERY commit: rustfmt.toml then set
+        # nightly-only options (removed 2026-11-02) and cargo warned about each.
+        # Keeping the output and printing it only when it matters costs nothing on
+        # the happy path and loses no evidence on the unhappy one.
+        if ! fmt_output=$(cargo fmt $package_args -- --check 2>&1); then
+            echo "$fmt_output"
+            echo "✗ Formatting check failed. Run: cargo fmt$package_args"
+            exit 1
+        fi
+        echo "✓ Formatting OK"
+
+        echo "→ Running clippy on changed crates: $crates"
         # ⚠ NO `2>/dev/null`. cargo writes every diagnostic to stderr, so discarding
         # it left the developer with `✗ Clippy check failed` and NOTHING else — not
         # the file, not the lint, not the line. It also hid the CRLF failure above
         # for as long as that bug existed. Noise is a cheaper price than a verdict
         # with no evidence.
-        if ! cargo clippy $clippy_args --all-targets --all-features -- -D warnings; then
+        if ! cargo clippy $package_args --all-targets --all-features -- -D warnings; then
             echo "✗ Clippy check failed. Fix errors before committing."
             exit 1
         fi

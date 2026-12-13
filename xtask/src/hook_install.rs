@@ -1981,6 +1981,9 @@ mod tests {
     /// for a file git does not read — a false success, which is the failure mode the
     /// whole arc exists to remove.
     #[test]
+    // Unix only: one of its cases leaves the tree through a symlink, made with
+    // `std::os::unix::fs::symlink`.
+    #[cfg(unix)]
     fn an_old_gits_relative_answer_is_usable_rather_than_discarded() {
         use super::{classify_hooks_dir, parse_git_paths, HooksDir};
         use std::path::{Path, PathBuf};
