@@ -6,12 +6,14 @@
 //! 1.1 times the bore, is inserted over ten shear periods and held for
 //! 0.2 s, 1.235 s of simulated time in all. The tube's surface is coloured by
 //! its hoop stretch, how far each point has been pulled out around the axis:
-//! blue at rest, through white, to red at the mandrel's 10 %.
+//! blue at rest, through white, to red at 5 %. The bore is stretched to the
+//! mandrel's 10 %; the outer wall reaches about 3 %.
 //!
 //! On screen: simulated time, wall time and their ratio. At 1 or more the
 //! run keeps up with the clock and plays in real time; below 1 it plays in
-//! slow motion and says so. At the end the ratio and the frame rate are
-//! printed.
+//! slow motion and says so, as it does when it falls behind the pace asked
+//! for. At the end the ratio, the new states drawn a second and the window's
+//! frame rate are printed.
 //!
 //! `cargo run --release -p example-sim-soft-explicit-tube-live -- [10k|50k|100k] [--speed X] [--max]`
 //!
@@ -23,6 +25,7 @@
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
 use std::f64::consts::TAU;
+use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -49,9 +52,10 @@ const RENDER_SCALE: f32 = 10.0;
 /// A frame for the window, this often.
 const FRAME: Duration = Duration::from_micros(16_667);
 
-/// The hoop stretch the colour scale tops out at: the mandrel's, 1.1 times
-/// the bore.
-const FULL_STRETCH: f32 = 0.1;
+/// The hoop stretch the colour scale tops out at. The bore is stretched to the
+/// mandrel's 10 %, but it is hidden inside; the outer wall, what is seen,
+/// reaches about 3 % (a thick tube 10 mm in, 20 mm out, nearly incompressible).
+const FULL_STRETCH: f32 = 0.05;
 
 /// Leg 0's run on `mesh`: plan §15b's case 0, the tube example's defaults.
 fn leg0_run(mesh: TubeMesh) -> TubeRun {
@@ -85,8 +89,19 @@ enum Pace {
 struct Latest {
     /// The newest frame, taken by the window when it draws it.
     frame: Option<Frame>,
-    /// The run's end, or why it stopped.
-    end: Option<Result<RunEnd, String>>,
+    /// How the run ended.
+    end: Option<Ended>,
+}
+
+/// How a run ended.
+enum Ended {
+    /// At the end of the hold.
+    Done(RunEnd),
+    /// Before it, for a reason another run may not share (a blow-up).
+    Stopped(String),
+    /// For good: no device, or the device failed. The simulation thread has
+    /// ended, so there is no other run to ask for.
+    Gone(String),
 }
 
 /// One frame: every node's position, in Bevy's axes (physics `z` up), and
@@ -204,7 +219,9 @@ fn simulate(
                 steps: stepper.steps(),
             };
             latest.lock().unwrap_or_else(PoisonError::into_inner).frame = Some(frame);
-            next_frame = Instant::now() + FRAME;
+            // On a fixed schedule, so a snapshot's own time does not stretch the
+            // gap; never in the past, so a slow frame is not chased.
+            next_frame = (next_frame + FRAME).max(Instant::now());
         }
         if finished {
             return Ok(RunEnd {
@@ -219,24 +236,40 @@ fn simulate(
         {
             let due = stepper.time() / speed - start.elapsed().as_secs_f64();
             let until_frame = next_frame.saturating_duration_since(Instant::now());
-            std::thread::sleep(Duration::from_secs_f64(due.max(0.0)).min(until_frame));
+            // `speed` is finite and positive (`main`), but a tiny one makes
+            // `due` too large for a `Duration`: the next frame bounds it.
+            let wait = Duration::try_from_secs_f64(due.max(0.0)).unwrap_or(until_frame);
+            std::thread::sleep(wait.min(until_frame));
         }
     }
 }
 
 /// The simulation thread: prepare once, then run each time the window asks
 /// (once it has warmed up, and on R), reporting each run's end.
+///
+/// A panic in a run, which is how the CUDA executor reports a failed device,
+/// ends the thread with a message rather than leaving the window waiting.
 fn serve(run: &TubeRun, pace: Pace, latest: &Mutex<Latest>, starts: &Receiver<()>) {
+    let report = |ended| latest.lock().unwrap_or_else(PoisonError::into_inner).end = Some(ended);
     let prepared = match prepare(run) {
         Ok(prepared) => prepared,
-        Err(why) => {
-            latest.lock().unwrap_or_else(PoisonError::into_inner).end = Some(Err(why));
-            return;
-        }
+        Err(why) => return report(Ended::Gone(why)),
     };
     for () in starts {
-        let end = simulate(run, &prepared, pace, latest);
-        latest.lock().unwrap_or_else(PoisonError::into_inner).end = Some(end);
+        let attempt =
+            std::panic::catch_unwind(AssertUnwindSafe(|| simulate(run, &prepared, pace, latest)));
+        match attempt {
+            Ok(Ok(done)) => report(Ended::Done(done)),
+            Ok(Err(why)) => report(Ended::Stopped(why)),
+            Err(panic) => {
+                let why = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("a panic");
+                return report(Ended::Gone(format!("the simulation failed: {why}")));
+            }
+        }
     }
 }
 
@@ -245,6 +278,8 @@ struct Shared {
     latest: Arc<Mutex<Latest>>,
     /// Asks the simulation thread for a run.
     start: Sender<()>,
+    /// The pace the run was asked for.
+    pace: Pace,
 }
 
 #[derive(Resource)]
@@ -262,15 +297,27 @@ struct Drawn {
     hud: Entity,
     /// Frames drawn in all.
     frames: u64,
-    /// The frame count and real time at the current run's first frame.
+    /// The frame count and real time at the current run's first state.
     run_started: Option<(u64, f64)>,
+    /// New states drawn in the current run.
+    states: u64,
     /// Whether a run is under way: asked for, not yet ended.
     running: bool,
+    /// Whether another run can be asked for: false once the simulation
+    /// thread has ended.
+    serving: bool,
 }
 
 /// A colour for a hoop stretch: blue at rest, through white, to red at
-/// [`FULL_STRETCH`].
+/// [`FULL_STRETCH`], mixed in sRGB and handed to Bevy as the linear colour a
+/// vertex colour is (it replaces the material's base colour as it is).
 fn stretch_colour(stretch: f32) -> [f32; 4] {
+    let [r, g, b, a] = stretch_srgb(stretch);
+    Color::srgba(r, g, b, a).to_linear().to_f32_array()
+}
+
+/// [`stretch_colour`] in sRGB.
+fn stretch_srgb(stretch: f32) -> [f32; 4] {
     let t = (stretch / FULL_STRETCH).clamp(0.0, 1.0);
     let (blue, white, red) = ([0.20, 0.42, 0.85], [0.93, 0.93, 0.93], [0.86, 0.16, 0.12]);
     let mix = |a: [f32; 3], b: [f32; 3], s: f32| {
@@ -407,17 +454,39 @@ fn setup(
         hud,
         frames: 0,
         run_started: None,
+        states: 0,
         running: false,
+        serving: true,
     });
 }
 
-/// The HUD's line for a frame.
-fn clocks(frame: &Frame, nodes: usize) -> String {
-    let ratio = frame.simulated / frame.wall.max(1e-9);
-    let pace = if ratio >= 0.995 {
-        format!("{ratio:.2}x real time")
+/// How a run's simulated time over wall time reads against the pace asked
+/// for: falling behind it, and slow motion, said in words.
+fn pace_words(ratio: f64, pace: Pace) -> String {
+    let mut words = format!("{ratio:.2}x real time");
+    match pace {
+        Pace::Max => words.push_str(", unpaced"),
+        Pace::Speed(speed) if ratio < 0.995 * speed => {
+            words.push_str(", behind the ");
+            words.push_str(&speed.to_string());
+            words.push_str("x asked");
+        }
+        Pace::Speed(_) => {}
+    }
+    if ratio < 0.995 {
+        words.push_str(" (slow motion)");
+    }
+    words
+}
+
+/// The HUD's lines for a frame.
+fn clocks(frame: &Frame, nodes: usize, pace: Pace) -> String {
+    // The run's first frame comes before its clock has run long enough to
+    // say anything.
+    let pace = if frame.wall < 0.05 {
+        "starting".to_string()
     } else {
-        format!("slow motion: {ratio:.2}x real time")
+        pace_words(frame.simulated / frame.wall, pace)
     };
     format!(
         "tube on its mandrel, {nodes} nodes, stepped on CUDA\n\
@@ -446,11 +515,14 @@ fn draw(
     let now = time.elapsed_secs_f64();
     drawn.frames += 1;
     // The first run once the window has warmed up; another on R once it ends.
-    let asked = (drawn.frames == WARM_UP_FRAMES)
-        || (drawn.frames > WARM_UP_FRAMES && !drawn.running && keys.just_pressed(KeyCode::KeyR));
+    let asked = drawn.serving
+        && !drawn.running
+        && (drawn.frames == WARM_UP_FRAMES
+            || (drawn.frames > WARM_UP_FRAMES && keys.just_pressed(KeyCode::KeyR)));
     if asked && shared.start.send(()).is_ok() {
         drawn.running = true;
         drawn.run_started = None;
+        drawn.states = 0;
     }
     let (frame, end) = {
         let mut latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -460,6 +532,7 @@ fn draw(
         if drawn.run_started.is_none() {
             drawn.run_started = Some((drawn.frames, now));
         }
+        drawn.states += 1;
         if let Some(mesh) = meshes.get_mut(&drawn.tube) {
             let colours: Vec<[f32; 4]> = frame.stretch.iter().map(|&s| stretch_colour(s)).collect();
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, frame.positions.clone());
@@ -470,7 +543,7 @@ fn draw(
             transform.translation = Vec3::new(0.0, frame.tip * RENDER_SCALE, 0.0);
         }
         if let Ok(mut text) = texts.get_mut(drawn.hud) {
-            **text = clocks(&frame, shape.0.nodes);
+            **text = clocks(&frame, shape.0.nodes, shared.pace);
         }
     }
     let Some(end) = end else {
@@ -478,53 +551,81 @@ fn draw(
     };
     drawn.running = false;
     let line = match end {
-        Ok(run) => {
-            // The frames the window drew while the run was under way.
-            let fps = drawn.run_started.map_or(0.0, |(frames, at)| {
-                (drawn.frames - frames) as f64 / (now - at).max(1e-9)
+        Ended::Done(run) => {
+            // Over the run: the new states the window drew, and every frame
+            // it drew, most of them the same state again.
+            let (states, fps) = drawn.run_started.map_or((0.0, 0.0), |(frames, at)| {
+                let seconds = (now - at).max(1e-9);
+                (
+                    drawn.states as f64 / seconds,
+                    (drawn.frames - frames) as f64 / seconds,
+                )
             });
             format!(
-                "done: {:.3} s simulated in {:.3} s of wall time, {:.2}x real time, {} steps; \
-                 {fps:.0} frames a second drawn during it",
+                "done: {:.3} s simulated in {:.3} s of wall time, {}, {} steps; \
+                 {states:.0} new states a second drawn, the window at {fps:.0} frames a second\n\
+                 press R to run it again",
                 run.simulated,
                 run.wall,
-                run.simulated / run.wall,
+                pace_words(run.simulated / run.wall, shared.pace),
                 run.steps
             )
         }
-        Err(why) => format!("the run stopped: {why}"),
+        Ended::Stopped(why) => format!("the run stopped: {why}\npress R to run it again"),
+        Ended::Gone(why) => {
+            drawn.serving = false;
+            format!("no run: {why}")
+        }
     };
     println!("{line}");
     if let Ok(mut text) = texts.get_mut(drawn.hud) {
         text.push('\n');
         text.push_str(&line);
-        text.push_str("\npress R to run it again");
     }
+}
+
+const USAGE: &str = "usage: example-sim-soft-explicit-tube-live [10k|50k|100k] [--speed X | --max]";
+
+/// The mesh and the pace the command line asks for, or why it cannot be read.
+fn parse(args: &[String]) -> Result<(TubeMesh, Pace), String> {
+    let (mut mesh, mut pace) = (TubeMesh::TenK, Pace::Speed(1.0));
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "10k" => mesh = TubeMesh::TenK,
+            "50k" => mesh = TubeMesh::FiftyK,
+            "100k" => mesh = TubeMesh::HundredK,
+            "--max" => pace = Pace::Max,
+            "--speed" => {
+                let value = args.next().ok_or("--speed needs a value")?;
+                let speed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("--speed {value}: not a number"))?;
+                if !(speed.is_finite() && speed > 0.0) {
+                    return Err(format!("--speed {value}: it must be positive and finite"));
+                }
+                pace = Pace::Speed(speed);
+            }
+            other => return Err(format!("{other}: not an argument this takes")),
+        }
+    }
+    Ok((mesh, pace))
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mesh = match args.iter().find(|a| a.ends_with('k')).map(String::as_str) {
-        Some("50k") => TubeMesh::FiftyK,
-        Some("100k") => TubeMesh::HundredK,
-        _ => TubeMesh::TenK,
-    };
-    let pace = if args.iter().any(|a| a == "--max") {
-        Pace::Max
-    } else {
-        let speed = args
-            .iter()
-            .position(|a| a == "--speed")
-            .and_then(|i| args.get(i + 1))
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(1.0);
-        Pace::Speed(speed)
+    let (mesh, pace) = match parse(&args) {
+        Ok(parsed) => parsed,
+        Err(why) => {
+            eprintln!("{why}\n{USAGE}");
+            std::process::exit(2);
+        }
     };
     let run = leg0_run(mesh);
     let tube = Tube::plan(mesh);
     let Ok(model) = run.model(&tube) else {
         eprintln!("the tube's model could not be built");
-        return;
+        std::process::exit(1);
     };
     let shape = Shape {
         rest: model.rest_positions().to_vec(),
@@ -546,9 +647,78 @@ fn main() {
             ..default()
         }))
         .add_plugins(OrbitCameraPlugin)
-        .insert_resource(Shared { latest, start })
+        .insert_resource(Shared {
+            latest,
+            start,
+            pace,
+        })
         .insert_resource(SceneShape(shape))
         .add_systems(Startup, setup)
         .add_systems(Update, draw)
         .run();
+}
+
+#[cfg(test)]
+// The values compared are exact: literals parsed and constants mixed.
+#[allow(clippy::float_cmp)]
+mod tests {
+    use super::*;
+
+    fn args(text: &str) -> Vec<String> {
+        text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_command_line_takes_a_mesh_and_a_positive_finite_speed() {
+        assert!(matches!(parse(&args("")), Ok((TubeMesh::TenK, Pace::Speed(s))) if s == 1.0));
+        assert!(matches!(
+            parse(&args("50k --max")),
+            Ok((TubeMesh::FiftyK, Pace::Max))
+        ));
+        assert!(matches!(parse(&args("--speed 2")), Ok((_, Pace::Speed(s))) if s == 2.0));
+        for bad in [
+            "--speed 0",
+            "--speed -1",
+            "--speed nan",
+            "--speed inf",
+            "--speed",
+            "--speed x",
+            "20k",
+            "--speed=2",
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_pace_is_read_against_the_one_asked_for() {
+        assert_eq!(pace_words(1.0, Pace::Speed(1.0)), "1.00x real time");
+        assert_eq!(
+            pace_words(1.1, Pace::Speed(2.0)),
+            "1.10x real time, behind the 2x asked"
+        );
+        assert_eq!(
+            pace_words(0.5, Pace::Speed(0.5)),
+            "0.50x real time (slow motion)"
+        );
+        assert_eq!(
+            pace_words(0.4, Pace::Speed(1.0)),
+            "0.40x real time, behind the 1x asked (slow motion)"
+        );
+        assert_eq!(pace_words(1.11, Pace::Max), "1.11x real time, unpaced");
+    }
+
+    #[test]
+    fn the_colour_scale_runs_blue_to_white_to_red_as_bevy_takes_it() {
+        assert_eq!(stretch_srgb(0.0), [0.20, 0.42, 0.85, 1.0]);
+        let red = stretch_srgb(FULL_STRETCH);
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        assert!(near(red, [0.86, 0.16, 0.12, 1.0]), "{red:?}");
+        assert_eq!(stretch_srgb(2.0 * FULL_STRETCH), stretch_srgb(FULL_STRETCH));
+        // A vertex colour is linear: the sRGB white of the middle is darker
+        // as a linear value.
+        let linear = stretch_colour(FULL_STRETCH / 2.0);
+        assert!((linear[0] - Color::srgb(0.93, 0.93, 0.93).to_linear().red).abs() < 1e-6);
+        assert!(linear[0] < 0.93);
+    }
 }

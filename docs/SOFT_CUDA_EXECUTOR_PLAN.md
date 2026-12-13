@@ -414,21 +414,32 @@ M6 was the measurement alone. Jon extended it: its end is the tube on its mandre
       fresh CUDA executor each time the window asks.
     - Each run is paced to the wall clock, or unpaced with `--max`.
     - About 60 times a second it reads a snapshot and hands the window each node's position and hoop stretch.
-    - The window colours the tube's surface by hoop stretch (blue at rest to red at the mandrel's 10 %), poses the
-      mandrel at its tip, and shows simulated time, wall time and their ratio, with "slow motion" below 1.
+    - The window colours the tube's surface by hoop stretch (blue at rest to red at 5 %; the outer wall reaches
+      about 3 %, the hidden bore the mandrel's 10 %). It poses the mandrel at its tip, and shows simulated time,
+      wall time and their ratio, with "slow motion" below 1 and "behind" short of the pace asked for.
     - The first run waits until the window has drawn 90 frames: started with the program, it ran while Bevy compiled
       its shaders, and the window drew 9 frames a second of it. R runs it again.
-  - **Measured** on the RTX 4070 Ti, the window drawing as the GPU steps:
+  - **Measured** on the RTX 4070 Ti, the window drawing as the GPU steps (after the review below):
 
-    | Mesh | Paced | Simulated over wall | Frames a second drawn during the run |
-    |---|---|---|---|
-    | 10k | 1× | 1.00: 1.235 s in 1.236 s | 221–224 |
-    | 10k | unpaced | **1.11** | 220 |
-    | 50k | 1× | 0.37–0.38, slow motion | 220–221 |
+    | Mesh | Paced | Simulated over wall | New states drawn a second | Window frames a second |
+    |---|---|---|---|---|
+    | 10k | 1× | 1.00: 1.235 s in 1.236 s | 61 | 224 |
+    | 10k | unpaced | **1.11** | 61 | 219 |
+    | 50k | 1× | 0.39, slow motion | 60 | 220 |
 
   - **The gate holds**: Leg 0's 10k run, from rest to the end of the hold, keeps real time with a margin of about a
-    tenth, and the window keeps drawing about 220 frames a second. Sharing the GPU with the window and its 60 reads a
-    second costs about an eighth of the headless 1.26–1.28.
+    tenth, a new state drawn 60 times a second. Sharing the GPU with the window and its 60 reads a second costs about
+    an eighth of the headless 1.26–1.28.
+  - **The review** of the app found no fault in its pacing, geometry, axes or threading. It found:
+    - a panic on the simulation thread left the window frozen;
+    - `--speed 0` or a negative speed busy-looped forever;
+    - with no device, "press R" was offered to no avail;
+    - the colours were sRGB values given as linear ones, and so washed out;
+    - the pace was read against 1, not the speed asked for;
+    - "frames a second" counted redraws, not new states;
+    - the README called a 10 mm radius a 10 mm bore;
+    - unknown arguments were ignored.
+    All are fixed, with three unit tests: the command line, the pace's words, and the colour scale.
 - **The gate.**
   - M6a's table, measured.
   - Every M6b change bit for bit, M5's suite and the tube's run included.
