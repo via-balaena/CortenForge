@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2846
+# agree_floor 2862
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -199,6 +199,7 @@
 080e810263b284c4	both-refuse
 081cef59a4fc4a1c	both-refuse
 0832542cdc8d8880	both-refuse
+0832e56afc581866	agree
 083cd16fa191aaeb	agree
 083da8dd70f7f2df	both-refuse
 084c9d19145cf836	agree
@@ -1078,7 +1079,7 @@
 2f78cb55f07f0e91	both-refuse
 2f7b65fbcf0b0d2b	ours-refused	divergence=D-HISTORY-NEGATIVE-NSAMPLE
 2f8683bf57427e7d	both-refuse
-2f8a41e68db57d00	e1:s1:qfrc_passive
+2f8a41e68db57d00	agree
 2f914831cc77d710	both-refuse
 2f9ee3792fde3063	agree
 2f9fd68e8eb11749	agree
@@ -1445,7 +1446,7 @@
 3dc3cf8a7b6b8dff	agree
 3dc82d1fffaa4c91	e1:t0:sensordata	divergence=D-STATIC-ACCELEROMETER
 3df7278259bc7815	both-refuse
-3df752217951424e	e1:s1:qfrc_passive
+3df752217951424e	agree
 3df9d3d83eeb0cbb	both-refuse
 3e109bc2de81d878	both-refuse
 3e13343b89c6f925	both-refuse
@@ -2051,6 +2052,7 @@
 5818636aa7756dec	both-refuse
 581b4090d8b04cbe	agree
 582c92650b448b93	agree
+583e3fbc60b8e449	agree
 5843268075a929c2	both-refuse
 5846074f48552d40	both-refuse
 585af6160b77e820	agree
@@ -2309,6 +2311,7 @@
 63b5f3ff43a90f60	agree
 63bfeee09790bd00	agree
 6419874c8d9baa40	both-refuse
+642e176d566067f9	agree
 6443b9953bd79d09	both-refuse
 646614e861870cc6	agree
 646ab2d997b33f85	both-refuse
@@ -3393,7 +3396,7 @@
 94d842558b39ec19	agree
 94d8462be8dcd72d	both-refuse
 94dcad3a207dbf64	agree
-94df96d1183ce202	e1:s1:qfrc_passive
+94df96d1183ce202	agree
 94e0077daef0cdd1	agree
 94f74e5cad05f3d3	agree
 94fa7bd4c821f1da	agree
@@ -3579,7 +3582,7 @@
 9d715bfa800ba1ee	both-refuse
 9d77c6de0b5f380e	both-refuse
 9d7cd971b740b94f	both-refuse
-9d7fc10b787bf009	e1:s1:qfrc_passive
+9d7fc10b787bf009	agree
 9d8dec678d4c56fa	agree
 9dbb83a6384c8ed7	agree
 9dc0566de52be0c0	both-refuse
@@ -4020,7 +4023,7 @@ b0a455017b4d7559	agree
 b0ab7185bad4ebd8	agree
 b0b0df86fbd5235f	both-refuse
 b0b86ec4cfc779ab	both-refuse
-b0ba9865782a12f5	e1:s1:qfrc_passive
+b0ba9865782a12f5	agree
 b0bce098f27d7747	mj-refuses	divergence=D-DISCARDVISUAL-REFERENCE
 b0cbd4ba737a2e40	agree
 b0cc7ee3f82e54e0	both-refuse
@@ -4862,6 +4865,7 @@ d4dcd045f7dbe075	agree
 d4ef2aa311a049f8	agree
 d4f39de4a8d85efc	agree
 d4f5cf758c82747b	agree
+d50d7b115cd2cfdf	agree
 d51cb96d781e07d5	agree
 d522f490e8154b72	agree
 d5508eb4b387b674	agree
@@ -4977,7 +4981,7 @@ d9ddc00a8b14d4a1	agree
 d9e5e883cc56b235	agree
 d9ed836544244ca9	both-refuse
 d9eff851fc2d1bf8	both-refuse
-d9f0d1201a8b0fa0	e1:s1:qfrc_passive
+d9f0d1201a8b0fa0	agree
 da0c9352caea2c7b	both-refuse
 da24a052f3690343	agree
 da279d4b06665de6	agree
@@ -5065,7 +5069,7 @@ dd03fa030cb2a169	both-refuse
 dd05156936e7c572	both-refuse
 dd1252c1ec881f35	agree
 dd1e561eaaf2a26b	both-refuse
-dd22406b04d2965a	e1:s1:qfrc_passive
+dd22406b04d2965a	agree
 dd22d2d6819c39c4	agree
 dd2775bf5d116551	agree
 dd2d90eb235163f4	agree
@@ -5168,7 +5172,7 @@ e2079f20c38923f8	both-refuse
 e20908281b6bd76d	agree
 e2090e0212f37aa9	agree
 e218dd6315ff26d5	agree
-e21968e4574bbd81	e1:s1:qfrc_passive
+e21968e4574bbd81	agree
 e220ee16ac384bd0	agree
 e2296b456c509964	agree
 e22bc5397becf2a6	both-refuse
@@ -5238,7 +5242,7 @@ e4f9ed272cf2888a	mj-refuses	divergence=D-FLEX-BEND-PINS
 e4fa4ffda23a5e06	both-refuse
 e4fd238689b71f78	agree
 e50be701f087b1e4	agree
-e515aded5b29aa59	e1:s1:qfrc_passive
+e515aded5b29aa59	agree
 e52718ec62c7c950	agree
 e536fee1398bf76d	both-refuse
 e53f27a993a7cd25	agree
@@ -5354,7 +5358,7 @@ e9c30a1562d115ed	both-refuse
 e9c9311a16b1bb15	agree
 e9f9e30a78367c7e	both-refuse
 e9fe083349a8e7d8	agree
-ea0d37647e207383	e1:s1:qfrc_passive
+ea0d37647e207383	agree
 ea1543e4f1469866	both-refuse
 ea1f28f2996b7857	agree
 ea4ec32b75f99389	agree
@@ -5371,7 +5375,7 @@ eadd4233a43d4364	agree
 eae8a1690a103db5	agree
 eaf1bc3139076470	both-refuse
 eaf578995f7ffed8	both-refuse
-eafc140cc3510526	e1:s1:qfrc_passive
+eafc140cc3510526	agree
 eb0abb390353eff1	both-refuse
 eb17a8fa2402397a	ours-refused	divergence=D-AUTO-RANGE
 eb1d0b9c311aa887	agree
@@ -5839,7 +5843,7 @@ ffab5da504bfe6ae	both-refuse
 ffb88ea1c24a5a5d	both-refuse
 ffba8e8ab4c74f27	both-refuse
 ffbed82177bec8a6	both-refuse
-ffc473e1473ee0bb	e1:s1:qfrc_passive
+ffc473e1473ee0bb	agree
 ffdc191d5d00f71a	agree
 ffe246517dc498d6	agree
 ffe89bd8681e352b	both-refuse

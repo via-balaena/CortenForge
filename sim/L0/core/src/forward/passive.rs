@@ -929,19 +929,23 @@ impl PassiveForceVisitor<'_> {
         let jnt_id = ctx.jnt_id;
 
         if !self.implicit_mode {
-            // S4.7b: Spring gated on DISABLE_SPRING.
+            // S4.7b: Spring gated on DISABLE_SPRING (`engine_passive.c:136`).
             if self.has_spring {
                 let stiffness = self.model.jnt_stiffness[jnt_id];
-                let springref = self.model.qpos_spring[qpos_adr];
-                let q = self.data.qpos[qpos_adr];
-                self.data.qfrc_spring[dof_adr] -= stiffness * (q - springref);
+                if stiffness != 0.0 {
+                    let springref = self.model.qpos_spring[qpos_adr];
+                    let q = self.data.qpos[qpos_adr];
+                    self.data.qfrc_spring[dof_adr] -= stiffness * (q - springref);
+                }
             }
 
-            // S4.7b: Damper gated on DISABLE_DAMPER.
+            // S4.7b: Damper gated on DISABLE_DAMPER (`engine_passive.c:186`).
             if self.has_damper {
                 let damping = self.model.jnt_damping[jnt_id];
-                let qvel = self.data.qvel[dof_adr];
-                self.data.qfrc_damper[dof_adr] -= damping * qvel;
+                if damping != 0.0 {
+                    let qvel = self.data.qvel[dof_adr];
+                    self.data.qfrc_damper[dof_adr] -= damping * qvel;
+                }
             }
         }
     }
@@ -991,14 +995,16 @@ impl PassiveForceVisitor<'_> {
             }
         }
 
-        // Damper (existing code, unchanged).
+        // Damper (`engine_passive.c:186`).
         for i in 0..ctx.nv {
             let dof_idx = ctx.dof_adr + i;
             // S4.7b: Damper gated on DISABLE_DAMPER.
             if !self.implicit_mode && self.has_damper {
                 let dof_damping = self.model.dof_damping[dof_idx];
-                let qvel = self.data.qvel[dof_idx];
-                self.data.qfrc_damper[dof_idx] -= dof_damping * qvel;
+                if dof_damping != 0.0 {
+                    let qvel = self.data.qvel[dof_idx];
+                    self.data.qfrc_damper[dof_idx] -= dof_damping * qvel;
+                }
             }
         }
     }

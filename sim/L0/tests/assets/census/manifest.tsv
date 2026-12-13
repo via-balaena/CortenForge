@@ -6037,3 +6037,7 @@ de621c1353b43915	sim/L0/gpu/src/pipeline/tests.rs:3076
 d55b7e0dd3adacad	sim/L0/mjcf/tests/empty_names.rs:324
 9393bc2bab5aa01e	sim/L0/mjcf/tests/address_ranges.rs:47
 074e492f5d83e9a6	sim/L0/mjcf/tests/fusestatic.rs:3083
+0832e56afc581866	sim/L0/tests/integration/passive_forces.rs:743
+583e3fbc60b8e449	sim/L0/tests/integration/passive_forces.rs:745
+642e176d566067f9	sim/L0/tests/integration/passive_forces.rs:747
+d50d7b115cd2cfdf	sim/L0/tests/integration/passive_forces.rs:784
