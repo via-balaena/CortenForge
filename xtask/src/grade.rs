@@ -2802,6 +2802,15 @@ const COVERAGE_REPORT_ONLY: &[&str] = &[
     // rather than the one line the arithmetic asks for, because the arithmetic
     // carries a few lines of noise.
     "cf-studio-engine",
+    // 21.7 % (149/685) where no CUDA device is present, as on every CI runner:
+    // its GPU tests skip there, and only the tests that need no driver run.
+    // The same tree measures 91.0 % (624/685) on the development machine's
+    // RTX 4070 Ti (2026-12-12); 21.7 % is that run with the device hidden
+    // (`CUDA_VISIBLE_DEVICES=-1`). Deferred by design, not a gap to test away:
+    // code that drives a GPU needs a GPU to run, and no CI runner has one
+    // (docs/SOFT_CUDA_EXECUTOR_PLAN.md §2, decision 3). It leaves this list
+    // when a GPU runner exists.
+    "sim-cuda",
 ];
 
 /// Whether `crate_name` is on [`COVERAGE_REPORT_ONLY`].

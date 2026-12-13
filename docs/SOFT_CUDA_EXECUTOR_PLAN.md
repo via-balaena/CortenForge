@@ -182,12 +182,17 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
     - A kernel that `sim-wgsl-gen` emits from the dialect runs on the GPU: 0 of 50 000 outputs differ from the
       same Rust on the CPU, plain and with value numbering and `.maxnreg 40`. The generator's parameter list
       matches the driver's, in order and in size.
-    - Each GPU test skips with no driver unless `CF_REQUIRE_CUDA` is set. 12 unit tests run anywhere, without the
+    - With the device hidden (`CUDA_VISIBLE_DEVICES=-1`, so `cuInit` finds none), all 12 GPU tests skip and name
+      the reason; with `CF_REQUIRE_CUDA=1` as well, all 12 fail on it. 12 unit tests run anywhere, without the
       driver: the skip policy, the loader's report of a missing library, the launch checks and the grid.
   - **The grader** (`cargo xtask grade sim-cuda`) grades the automated criteria A: documentation, clippy, safety,
-    dependencies and layer integrity. WASM does not apply at L0-io. Coverage reads `?` on the development machine,
-    which lacks `llvm-tools`. xtask did not build on Windows until the commit before this one, which also made the
-    pre-commit hook pass on a Windows checkout.
+    dependencies and layer integrity. WASM does not apply at L0-io. xtask did not build on Windows until the commit
+    before this one, which also made the pre-commit hook pass on a Windows checkout.
+  - **Coverage**, measured after M4's commit, once the grader found the toolchain's `llvm-cov.exe` on Windows:
+    - 91.0% (624 of 685 lines) on the 4070 Ti;
+    - 21.7% (149 of 685) with the device hidden, which is what CI's runners, with no GPU, will measure.
+    `sim-cuda` is therefore on the grader's `COVERAGE_REPORT_ONLY` list. Its percentage is reported and the threshold
+    deferred until a GPU runner exists (decision 3); otherwise the weekly coverage sweep would fail on it.
   - **Not yet run:** the Linux path. WSL2 has the driver's `libcuda.so.1` but no Rust toolchain yet.
 
 ## 6. Not decided here
