@@ -25,8 +25,10 @@
 4. **A step's contact sums are a fixed f64 tree** (added at M5). Each step, the CPU executor summed the contact
    terms node by node: the resultant, its moment and the normal force. A GPU cannot match an in-order sum's rounding
    except on one thread, at 0.1–1 ms a step. So those sums are `sim_soft_explicit::reduce::tree_sum`'s tree, which the
-   CPU executor forms too. The sums read only every hundred steps, and the estimate's quotients, stay in node order;
-   a GPU sums their terms on the host.
+   CPU executor forms too, and the sums since the last read add each step's total in step order. The sums taken
+   only at a read (every `monitor_every` steps, 100 by default), and the estimate's quotients, stay in node order;
+   a GPU sums their terms on the host. NaN bit patterns are outside the bit-for-bit claim: a NaN's payload depends
+   on the order a sum meets it, so with a NaN the executors agree that a value is not finite, not on its bits.
 - **Carried from the spike:**
   - one CUDA Graph per step (Q4);
   - `.rn` on every f32 operation, value numbering, and `.maxnreg` where it pays (§10b);
@@ -297,6 +299,28 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
       crate's suite passed three runs in a row with tests in parallel.
   - **The grader**, with `CF_REQUIRE_CUDA=1` on the 4070 Ti: every automated criterion A, coverage A+ at 94.6%
     (2 120 of 2 239 lines; `soft_tube` is kept out of the coverage sweep).
+  - **The review.** Two cold reviews, of the executor and of the three `sim-soft-explicit` commits, each checked by
+    experiment. They found no soundness hole, no race and no wrong result.
+    - Confirmed sound:
+      - every grid read stays in bounds for any float, by integer clamps that saturate alike on both sides;
+      - the hand-written PTX's barriers, warp vote and 64-bit addressing;
+      - the queue and the graph under random legal call orders;
+      - both bit-for-bit refactors, on paths the tube baseline never ran.
+    - Fixed, each with a test:
+      - **`NaN`s are not bit for bit.** x86 and PTX make different `NaN`s; no kernel reads a `NaN`'s bits, so only a
+        `NaN`'s own bits differ. The contract now says so (decision 4), and `tests/soft_extremes.rs` holds every
+        read equal, `NaN` bits aside, under `NaN`, infinite, huge and subnormal states, steps, damping and obstacles.
+      - **The sign of a zero from `max` was rustc's to choose.** Rust leaves `max(+0, −0)` unspecified, and rustc
+        returned either operand depending on the code around the call. The penetration depth and G2's maxima, the
+        two places a `max` met zeros of both signs, are now comparisons (`penetration_depth`). The CPU's runs are
+        unchanged (`cpubase` against the post-tree baseline). The PTX backend's docs no longer claim rustc's choice is
+        fixed.
+      - **The tree's unit tests pinned one block.** Two more set terms whose rounding depends on which blocks meet in
+        which lane, and catch the three mutants the review wrote.
+      - **Call orders.** `tests/soft_orders.rs`, the review's probe, drives random legal call orders against the CPU,
+        bit for bit at every read. With the step's check dropped from `must_launch_before`, it fails.
+      - Smaller: an unreachable arm in `append` removed; the "Launches" docs cite the clamps, the real reason reads
+        stay in bounds; the since-read sums' grouping documented.
   - **Left for M6:**
     - The estimate is driven from the host, reading two maxima back each iteration.
     - Each step launches one kernel before its graph.

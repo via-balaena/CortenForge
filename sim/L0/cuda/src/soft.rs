@@ -4,6 +4,9 @@
 //! `sim-soft-explicit`'s [`Executor`] over its model and obstacle, at f32,
 //! bit for bit with its CPU executor at f32: every phase's outputs, the
 //! state, the window sums, the counts, the monitors and the step estimate.
+//! A `NaN` is the one exception: where an output is `NaN` both executors give
+//! a `NaN`, but not the same bits (x86 and PTX make different `NaN`s), and no
+//! kernel reads a `NaN`'s bits, so it changes nothing else.
 //!
 //! - **The kernels are the CPU's.** The per-item work is
 //!   `sim-soft-explicit`'s kernel dialect (`src/kernels/explicit.rs`), which
@@ -42,13 +45,24 @@
 //!   nodes its output was laid out for, and guards its item by that count.
 //! - **Its arguments.** They are the buffers and values of its parameters, in
 //!   order; the driver checks each one's size against the kernel's.
-//! - **Its reads at a computed index.** A generated kernel reads the model's
-//!   arrays at the indices the model's own data gives (an element's nodes, a
-//!   node's incidence list), and the obstacle's grids at the indices its
-//!   lookup computes. `ExplicitModel::new` and `check_obstacle` keep those in
-//!   range. The CPU executor reads at the same indices, computed bit for bit
-//!   the same (plan, M2 and M3), and a Rust slice checks each one there. A
-//!   hand-written kernel reads and writes within its records' strides.
+//! - **Its reads at a computed index.**
+//!   - The model's arrays are read at the indices its own data gives (an
+//!     element's nodes, a node's incidence list, a surface node's index),
+//!     which `ExplicitModel::new` checked.
+//!   - The obstacle's grids are read at indices that integer clamps bound for
+//!     any float at all, `NaN` and infinities included. `sdf_tricubic_base`
+//!     takes `.min(size.max(2) - 2)` of the floored coordinate, and
+//!     `sdf_tricubic_axis` takes `.min(last)` of each stencil index. A float
+//!     becomes an integer by `as`, which saturates and sends `NaN` to 0, and
+//!     the PTX backend emits it as `cvt.rzi` with the same result. The fine
+//!     grid is read only where `sdf_on_grid` holds, which is false at a
+//!     `NaN`, and only at brick slots that `check_obstacle` checked.
+//!   - A hand-written kernel reads and writes within its records' strides,
+//!     its addresses formed at 64 bits.
+//!
+//!   M5's review drove the executor through the safe API with `NaN`,
+//!   infinite, huge and subnormal states, steps, damping and obstacles, and
+//!   the device reported no fault (`tests/soft_extremes.rs`).
 
 mod hand;
 
@@ -897,14 +911,12 @@ impl CudaExecutor {
         if self.pending.must_launch_before(phase, values.as_ref()) {
             self.launch_pending();
         }
-        match (values, &self.pending.values) {
-            // The contact phase's values hold its poses and motion, which
-            // the phases after it do not change.
-            (Some(given), None) => self.pending.values = Some(given),
-            (Some(given), Some(_)) if phase == Phase::Contact => {
-                self.pending.values = Some(given);
-            }
-            _ => {}
+        // The first phase that carries values sets the batch's. A contact
+        // phase is always that first one (only phases 1–5, which carry none,
+        // can be queued before it), and the phases after it carry only a
+        // step and damping that `must_launch_before` has checked match.
+        if self.pending.values.is_none() {
+            self.pending.values = values;
         }
         self.pending.phases.push(phase);
     }
