@@ -7,7 +7,8 @@
 // incidence list in its fixed order, so no two threads add into one place
 // and the result does not depend on how the work is split. Reductions for
 // the monitors run in node order, in f64, except each step's contact sums:
-// those are `crate::reduce::tree_sum`'s fixed tree, which a GPU forms too.
+// those are `crate::reduce::tree_sum`'s fixed tree, which a GPU forms too,
+// and the sums since the last read add each step's total, in step order.
 
 /// A contact before the first contact phase.
 const NO_CONTACT: shared::ContactResponse = shared::ContactResponse {

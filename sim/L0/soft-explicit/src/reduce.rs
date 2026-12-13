@@ -6,9 +6,12 @@
 //! 0.1–1 ms a step. Each step's contact sums (the resultant, its moment and
 //! the normal force) are therefore [`tree_sum`]'s fixed tree in f64, which a
 //! GPU forms a block of items at a time and the CPU executor forms in the
-//! same order (Jon, 2026-12-12). The sums the monitors read only every
-//! hundred steps stay in node order: a GPU executor can read back their
-//! terms and sum them on the host.
+//! same order (Jon, 2026-12-12). The sums since the last read then add each
+//! step's tree total, in step order, where the CPU executor once added each
+//! node's term: a GPU executor must group them the same way. The sums the
+//! monitors take only at a read (every `StepperConfig::monitor_every` steps)
+//! stay in node order: a GPU executor can read back their terms and sum them
+//! on the host.
 
 /// Items a block of the tree covers, and lanes in its last level.
 pub const TREE: usize = 256;
@@ -85,5 +88,38 @@ mod tests {
         let [tree] = tree_sum(3, |i| [terms[i]]);
         assert_eq!(sequential, 1.0);
         assert_eq!(tree, 1.0 + f64::EPSILON);
+    }
+
+    // Terms `1` and two `2⁻⁵³`s, each the first item of its own block: the tree
+    // gives 1 + 2⁻⁵² only if the two small ones meet before either meets the 1.
+    // Any other grouping rounds each against the 1 and gives 1.
+    fn grouped(items: [(usize, f64); 3], count: usize) -> f64 {
+        let [sum] = tree_sum(count, |i| {
+            [items
+                .iter()
+                .find(|&&(at, _)| at == i)
+                .map_or(0.0, |&(_, x)| x)]
+        });
+        sum
+    }
+
+    #[test]
+    fn the_lanes_are_summed_pairwise_not_in_order() {
+        // Blocks 0, 1 and 3 hold 1, 2⁻⁵³, 2⁻⁵³, so lanes 0, 1 and 3 do. Pairwise,
+        // lane 1 takes lane 3's at stride 2, then joins lane 0. In lane order,
+        // or with every block in one lane, each 2⁻⁵³ meets the 1 alone.
+        let tiny = f64::EPSILON / 2.0;
+        let sum = grouped([(0, 1.0), (TREE, tiny), (3 * TREE, tiny)], 4 * TREE);
+        assert_eq!(sum, 1.0 + f64::EPSILON);
+    }
+
+    #[test]
+    fn a_block_past_the_256th_joins_its_lane_after_that_lanes_earlier_blocks() {
+        // Block 256 wraps onto lane 0, beside block 0: their 2⁻⁵³s meet there,
+        // and then the 1 of block 1, in lane 1. A block put in any other lane
+        // meets the 1 on its own.
+        let tiny = f64::EPSILON / 2.0;
+        let sum = grouped([(0, tiny), (TREE, 1.0), (256 * TREE, tiny)], 257 * TREE);
+        assert_eq!(sum, 1.0 + f64::EPSILON);
     }
 }
