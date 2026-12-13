@@ -393,7 +393,7 @@ def mujoco_sap_limit():
 
 
 def mujoco_condim_kept():
-    """Registry D-FLEX-CONDIM: MuJoCo 3.5.0 takes a flex's condim of 2 as
+    """MuJoCo 3.5.0 takes a flex's condim of 2 as
     given (its compiler checks a geom's and a pair's condim,
     user_objects.cc:3651-3653, :5666-5668, not a flex's): the bent cable's
     internal contacts, a sphere's of condim 1 on a cloth, and a sphere's of

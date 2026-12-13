@@ -1,6 +1,6 @@
 //! Narrow-phase collision dispatch — selects a geom pair's collision function.
 //!
-//! Contains the top-level `collide_geoms` dispatcher, the `geom_to_shape` converter,
+//! Contains the top-level `collide_geoms` dispatcher,
 //! `make_contact_from_geoms` contact constructor, `apply_pair_overrides` for mechanism-2
 //! contacts, and shared collision constants.
 
@@ -19,7 +19,6 @@ use super::sdf_collide::collide_with_sdf;
 
 use super::{assign_friction, assign_imp, assign_ref, contact_param};
 use crate::types::{Contact, ContactPair, ENABLE_OVERRIDE, GeomType, Model, enabled, make_frame};
-use cf_geometry::Shape;
 use nalgebra::{Matrix3, Vector3};
 
 // ============================================================================
@@ -234,32 +233,6 @@ pub fn collide_geoms(
 }
 
 // ============================================================================
-// Shape conversion
-// ============================================================================
-
-/// Convert `MuJoCo` `GeomType` to `cf_geometry::Shape`.
-#[allow(clippy::match_same_arms)] // Plane and Mesh both return None but for different reasons
-pub fn geom_to_shape(geom_type: GeomType, size: Vector3<f64>) -> Option<Shape> {
-    match geom_type {
-        GeomType::Sphere => Some(Shape::Sphere { radius: size.x }),
-        GeomType::Box => Some(Shape::Box { half_extents: size }),
-        GeomType::Capsule => Some(Shape::Capsule {
-            half_length: size.y, // MuJoCo: size[0]=radius, size[1]=half_length
-            radius: size.x,
-        }),
-        GeomType::Cylinder => Some(Shape::Cylinder {
-            half_length: size.y,
-            radius: size.x,
-        }),
-        GeomType::Ellipsoid => Some(Shape::Ellipsoid { radii: size }),
-        GeomType::Plane => None,  // Handled via collide_with_plane()
-        GeomType::Mesh => None,   // Handled by its pair's own route
-        GeomType::Hfield => None, // Handled via collide_hfield_multi at broadphase level
-        GeomType::Sdf => None,    // Handled via collide_with_sdf()
-    }
-}
-
-// ============================================================================
 // Contact construction
 // ============================================================================
 
@@ -291,18 +264,7 @@ pub fn apply_global_override(model: &Model, contact: &mut Contact, gap: f64) {
 /// with the fully-resolved pair parameters.
 #[inline]
 pub fn apply_pair_overrides(contact: &mut Contact, pair: &ContactPair) {
-    // condim -> dim mapping (same logic as Contact::with_condim)
-    #[allow(clippy::match_same_arms, clippy::cast_sign_loss)]
-    let dim = match pair.condim {
-        1 => 1,
-        3 => 3,
-        4 => 4,
-        6 => 6,
-        0 | 2 => 3,
-        5 => 6,
-        _ => 6,
-    } as usize;
-    contact.dim = dim;
+    contact.dim = usize::try_from(pair.condim).unwrap_or(0);
     // 5D friction: directly from pair (already fully resolved)
     contact.mu = pair.friction;
     contact.friction = pair.friction[0]; // legacy scalar = tan1
@@ -343,13 +305,7 @@ pub fn make_contact_from_geoms(
     let solimp = assign_imp(model, &solimp);
     let mu = assign_friction(model, &mu);
     let includemargin = margin - gap;
-
-    let dim: usize = match condim {
-        1 => 1,
-        4 => 4,
-        6 => 6,
-        _ => 3,
-    };
+    let dim = usize::try_from(condim).unwrap_or(0);
 
     let (normal, frame) = make_frame(&normal, &Vector3::zeros());
 

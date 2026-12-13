@@ -821,7 +821,8 @@ impl Model {
     /// # Panics
     /// Panics with the [`MakeDataError`]'s message where `try_make_data`
     /// returns it, and as [`Self::check_references`],
-    /// [`Self::check_joint_layout`] and [`Self::check_actuators`] say.
+    /// [`Self::check_joint_layout`], [`Self::check_actuators`] and
+    /// [`Self::check_tendons`] say.
     #[must_use]
     // The documented panic: `try_make_data` is the non-panicking form.
     #[allow(clippy::panic)]
@@ -855,8 +856,8 @@ impl Model {
     /// is not checked).
     ///
     /// # Panics
-    /// As [`Self::check_references`], [`Self::check_joint_layout`] and
-    /// [`Self::check_actuators`] say.
+    /// As [`Self::check_references`], [`Self::check_joint_layout`],
+    /// [`Self::check_actuators`] and [`Self::check_tendons`] say.
     pub fn try_make_data(&self) -> Result<Data, MakeDataError> {
         self.check_references()?;
         self.check_joint_layout()?;
@@ -883,6 +884,50 @@ impl Model {
         }
         data.reset_checked(self)?;
         Ok(data)
+    }
+
+    /// With sleep enabled and a tree whose policy is [`SleepPolicy::Init`],
+    /// check that every `Init` tree can be put to sleep at `qpos0`
+    /// ([`MakeDataError::InitSleep`], [`MakeDataError::InitForward`]),
+    /// independently of [`Self::check_ranges`], [`Self::check_actuators`],
+    /// [`Self::check_excludes`], [`DISABLE_NATIVECCD`], history-buffer
+    /// refusals and plugin initialisation.
+    ///
+    /// # Errors
+    /// [`MakeDataError::References`] ([`Self::check_references`]),
+    /// [`MakeDataError::JointLayout`] ([`Self::check_joint_layout`]),
+    /// [`MakeDataError::Tendon`] ([`Self::check_tendons`]),
+    /// [`MakeDataError::InitSleep`] if fewer trees sleep than are marked
+    /// `Init`, or [`MakeDataError::InitForward`] if the forward pass before
+    /// sleep fails.
+    ///
+    /// # Panics
+    /// As [`Self::check_references`], [`Self::check_joint_layout`] and
+    /// [`Self::check_tendons`] say.
+    pub fn check_init_sleep(&self) -> Result<(), MakeDataError> {
+        if self.enableflags & ENABLE_SLEEP == 0
+            || !self.tree_sleep_policy.contains(&SleepPolicy::Init)
+        {
+            return Ok(());
+        }
+        self.check_references()?;
+        self.check_joint_layout()?;
+        self.check_tendons()?;
+        let mut data = self.allocate_data();
+        self.start_sleep(&mut data).map_err(|e| match e {
+            InitSleepRefusal::NotSlept {
+                marked,
+                slept,
+                tree,
+                root_body,
+            } => MakeDataError::InitSleep {
+                marked,
+                slept,
+                tree,
+                root_body,
+            },
+            InitSleepRefusal::Forward(step_err) => MakeDataError::InitForward(step_err),
+        })
     }
 
     /// Check each actuator's plugin and activation count, in that order, the
@@ -940,6 +985,10 @@ impl Model {
     ///
     /// # Errors
     /// The first [`TendonError`] found.
+    ///
+    /// # Panics
+    /// Panics if `tendon_adr`, `tendon_num` or `wrap_type` is shorter than the
+    /// model's tendons and wraps need.
     pub fn check_tendons(&self) -> Result<(), TendonError> {
         for tendon in 0..self.ntendon {
             let path = self.tendon_adr[tendon]..self.tendon_adr[tendon] + self.tendon_num[tendon];
@@ -1350,7 +1399,7 @@ impl Model {
         for t in 0..self.ntree {
             data.tree_asleep[t] = if init(&t) { -1 } else { K_AWAKE };
         }
-        let slept = mj_sleep(self, data);
+        let slept = mj_sleep(self, data).map_err(InitSleepRefusal::Forward)?;
         if slept != marked {
             let tree = (0..self.ntree)
                 .find(|t| init(t) && data.tree_asleep[*t] < 0)
@@ -1490,6 +1539,28 @@ impl Model {
             .map(|i| {
                 let buf = mju_mul_inert_vec(&crb[self.dof_body[i]], &data.cdof[i]);
                 self.dof_armature[i] + mju_dot(data.cdof[i].as_slice(), buf.as_slice())
+            })
+            .collect();
+    }
+
+    /// Recompute `flexedge_length0` from the vertex bodies' world positions at
+    /// `qpos0`, across every flex (`flex_rigid` included), matching MuJoCo
+    /// 3.5.0's `mj_setConst` (`set0`, `engine_setconst.c:591-616`, which
+    /// temporarily clears `flex_rigid` around `mj_flex` and copies
+    /// `d->flexedge_length` into `m->flexedge_length0`).
+    pub fn compute_flexedge_length0(&mut self) {
+        if self.nflexedge == 0 {
+            self.flexedge_length0.clear();
+            return;
+        }
+        let mut data = self.make_data_for_derivation();
+        mj_fwd_position(self, &mut data);
+        self.flexedge_length0 = (0..self.nflexedge)
+            .map(|e| {
+                let [v0, v1] = self.flexedge_vert[e];
+                let diff =
+                    data.xpos[self.flexvert_bodyid[v1]] - data.xpos[self.flexvert_bodyid[v0]];
+                (diff.x * diff.x + diff.y * diff.y + diff.z * diff.z).sqrt()
             })
             .collect();
     }

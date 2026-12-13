@@ -1,0 +1,12 @@
+<mujoco>
+  <worldbody>
+    <body name="b1" pos="1 0 0"><joint name="j1" type="slide" axis="1 0 0"/><geom type="sphere" size="0.1"/><site name="s1" pos="0.1 0 0"/></body>
+    <body name="b2" pos="2 0 0"><joint name="j2" type="hinge" axis="0 0 1"/><geom type="sphere" size="0.1"/><site name="s2" pos="0 0.2 0"/></body>
+  </worldbody>
+  <equality>
+    <connect body1="b1" body2="b2" anchor="0.5 0 0"/>
+    <weld body1="b1" body2="b2"/>
+    <connect site1="s1" site2="s2"/>
+    <weld site1="s1" site2="s2"/>
+  </equality>
+</mujoco>

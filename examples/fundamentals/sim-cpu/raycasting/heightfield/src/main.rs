@@ -101,7 +101,7 @@ fn cast_terrain_rays(model: &sim_core::Model, data: &sim_core::Data) -> Vec<RayR
             let x = -HALF_EXTENT + margin + col as f64 * step;
             let y = -HALF_EXTENT + margin + row as f64 * step;
             let origin = Point3::new(x, y, RAY_Z);
-            let hit = raycast_scene(model, data, origin, dir, 20.0, None, None);
+            let hit = raycast_scene(model, data, origin, dir, 20.0, true, None, None);
             results.push(RayResult {
                 x,
                 y,

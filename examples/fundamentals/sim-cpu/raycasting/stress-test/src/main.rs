@@ -516,7 +516,7 @@ fn check_14_scene_nearest() -> (u32, u32) {
     let (model, data) = make_two_sphere_scene();
     let (origin, dir) = origin_and_plus_z();
 
-    let result = raycast_scene(&model, &data, origin, dir, 100.0, None, None);
+    let result = raycast_scene(&model, &data, origin, dir, 100.0, true, None, None);
     let p = match result {
         Some(h) => {
             let dist_ok = (h.hit.distance - 4.0).abs() < 1e-4;
@@ -542,7 +542,7 @@ fn check_15_body_exclude() -> (u32, u32) {
     let (origin, dir) = origin_and_plus_z();
 
     // Exclude body 1 (has geom 0) → should hit geom 1 at z=10
-    let result = raycast_scene(&model, &data, origin, dir, 100.0, Some(1), None);
+    let result = raycast_scene(&model, &data, origin, dir, 100.0, true, Some(1), None);
     let p = match result {
         Some(h) => {
             let dist_ok = (h.hit.distance - 9.0).abs() < 1e-4;
@@ -578,7 +578,7 @@ fn check_16_geomgroup_filter() -> (u32, u32) {
 
     // Only include group 0 → geom 0 (group 1) filtered out
     let groups = [true, false, false, false, false, false];
-    let result = raycast_scene(&model, &data, origin, dir, 100.0, None, Some(&groups));
+    let result = raycast_scene(&model, &data, origin, dir, 100.0, true, None, Some(&groups));
     let p = match result {
         Some(h) => {
             let id_ok = h.geom_id == 1;
@@ -600,7 +600,7 @@ fn check_17_scene_miss() -> (u32, u32) {
     let origin = Point3::origin();
     let dir = UnitVector3::new_normalize(-Vector3::z()); // away from spheres
 
-    let result = raycast_scene(&model, &data, origin, dir, 100.0, None, None);
+    let result = raycast_scene(&model, &data, origin, dir, 100.0, true, None, None);
     let p = check(
         "Scene miss (ray -Z)",
         result.is_none(),

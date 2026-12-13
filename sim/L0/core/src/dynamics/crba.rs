@@ -97,7 +97,10 @@ pub fn mj_crba(model: &Model, data: &mut Data) {
     for v in 0..nv {
         let i = if crb_filter { data.dof_awake_ind[v] } else { v };
         if model.dof_simplenum.get(i).is_some_and(|&n| n > 0) {
-            data.qM[(i, i)] = model.dof_M0[i];
+            data.qM[(i, i)] = model.dof_M0.get(i).copied().unwrap_or_else(|| {
+                let buf = mju_mul_inert_vec(&data.crb[model.dof_body[i]], &data.cdof[i]);
+                model.dof_armature[i] + mji_dot6(data.cdof[i].as_slice(), buf.as_slice())
+            });
             continue;
         }
         let buf = mju_mul_inert_vec(&data.crb[model.dof_body[i]], &data.cdof[i]);

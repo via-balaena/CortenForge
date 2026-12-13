@@ -360,13 +360,7 @@ fn flex_contact(
     includemargin: f64,
 ) -> Contact {
     let mu = assign_friction(model, mu);
-    let dim = match condim {
-        1 => 1,
-        4 => 4,
-        5 => 5,
-        6 => 6,
-        _ => 3,
-    };
+    let dim = usize::try_from(*condim).unwrap_or(0);
     let (normal, frame) = make_frame(&Vector3::from(raw.normal), &Vector3::zeros());
     Contact {
         pos: Vector3::from(raw.pos),

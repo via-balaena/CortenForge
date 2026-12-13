@@ -839,9 +839,9 @@ pub enum ConstraintType {
     ContactFrictionless,
     /// Pyramidal friction cone facet (§32). Each facet is an independent
     /// non-negative constraint with combined Jacobian `J_normal ± μ·J_friction`.
-    /// A condim=3 contact produces 4 facets, condim=4→6, condim=6→10.
+    /// A contact of `condim` `d` in `2..=6` produces `2*(d - 1)` facets.
     ContactPyramidal,
-    /// Contact with elliptic friction cone (condim ≥ 3 and cone == elliptic).
+    /// Contact with elliptic friction cone (`condim ≥ 2` and `cone == elliptic`).
     ContactElliptic,
 }
 
@@ -1048,6 +1048,38 @@ pub enum StepError {
         /// The row, an index into the `efc_*` arrays.
         row: usize,
     },
+    /// An island discovered at the position stage holds a kinematic tree that
+    /// is already asleep, with no tree ahead of it in the island whose awake
+    /// countdown is still below `-1`: MuJoCo 3.5.0's `mj_sleep` stops there
+    /// ("found sleeping tree … in island …", `engine_sleep.c:533-544`), e.g.
+    /// when a connect or weld couples a mocap body (`SleepState::Awake`, in no
+    /// tree) to a sleeping tree so `equality_asleep` emits constraint rows
+    /// while `mj_wake_equality` has no awake tree to wake from.
+    SleepingTreeInIsland {
+        /// The sleeping kinematic tree.
+        tree: usize,
+        /// The island, an index into `Data::island_itreeadr`.
+        island: usize,
+    },
+    /// A contact's resolved `condim` (or `Contact::dim`) is outside `1..=6`:
+    /// MuJoCo 3.5.0's `mj_contactParam` stops there ("Invalid condim value:
+    /// …", `engine_collision_driver.c:1394-1397`; for an explicit `<pair>`,
+    /// whose `pair_dim` bypasses `mj_contactParam` at `:1620-1621`, MuJoCo
+    /// under-allocates or reads past the contact rows), so the position stage
+    /// refuses it after collision. `sim-mjcf` refuses a geom's or pair's
+    /// `condim` outside `{1, 3, 4, 6}` and a flex's outside `1..=6` at load,
+    /// so only a `Model` or `Contact` built or mutated in code reaches this
+    /// error. Checked on contacts collision emits (and in
+    /// `check_contact_frames`); where a plane–flex pair
+    /// (`mj_collidePlaneFlex`, `:1671`) or a dim-3 flex's internal pass
+    /// (`mj_collideFlexInternal`, `:1771`) emits no contact, no error is
+    /// returned.
+    InvalidCondim {
+        /// The contact, an index into `Data::contacts`.
+        contact: usize,
+        /// Its resolved `condim`.
+        condim: i32,
+    },
 }
 
 impl std::fmt::Display for StepError {
@@ -1106,6 +1138,12 @@ impl std::fmt::Display for StepError {
             ),
             Self::ConstraintWithoutTree { row } => {
                 write!(f, "constraint row {row} reaches no kinematic tree")
+            }
+            Self::SleepingTreeInIsland { tree, island } => {
+                write!(f, "found sleeping tree {tree} in island {island}")
+            }
+            Self::InvalidCondim { contact, condim } => {
+                write!(f, "contact {contact}: invalid condim value {condim}")
             }
         }
     }

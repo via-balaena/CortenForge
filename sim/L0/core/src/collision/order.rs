@@ -28,6 +28,15 @@ pub(super) struct ListPlace {
     within: (usize, usize),
 }
 
+impl ListPlace {
+    /// The explicit `<pair>` index (`Model::contact_pairs`) when this place
+    /// came from [`pair_place`], or `None` for a broadphase or flex contact.
+    #[inline]
+    pub(super) fn explicit_pair(&self) -> Option<usize> {
+        (!self.broadphase).then_some(self.within.0)
+    }
+}
+
 /// What the collision driver needs to list contacts as MuJoCo does.
 pub(super) struct Lister {
     midphase: bool,

@@ -111,11 +111,7 @@ pub fn sdf_sdf_contact_raw_split(
 fn dedup_contacts(contacts: &mut Vec<SdfContact>, cell_size: f64) {
     let min_dist_sq = (cell_size * 0.5) * (cell_size * 0.5);
 
-    contacts.sort_by(|a, b| {
-        b.penetration
-            .partial_cmp(&a.penetration)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    contacts.sort_by(|a, b| super::cmp_penetration_desc(a.penetration, b.penetration));
 
     let mut kept = Vec::with_capacity(contacts.len());
     for c in contacts.drain(..) {
@@ -247,7 +243,7 @@ fn trace_surface_into_other(
                 if dst_dist >= margin {
                     continue;
                 }
-                let penetration = (-dst_dist).max(0.0);
+                let penetration = crate::validation::max_or_nan(-dst_dist, 0.0);
 
                 // Use the destination shape gradient for the contact normal.
                 // The dst gradient is evaluated at the actual contact point,
@@ -744,5 +740,93 @@ mod tests {
         let dir = Vector3::z();
         let stable = stabilize_direction(dir);
         assert!((stable - dir).norm() < 1e-15);
+    }
+
+    #[derive(Debug)]
+    struct NanDistanceShape {
+        inner: ShapeConvex,
+        nan_all: bool,
+    }
+
+    impl PhysicsShape for NanDistanceShape {
+        fn distance(&self, local_point: &Point3<f64>) -> Option<f64> {
+            if self.nan_all || (local_point.z > 0.35 && local_point.y.abs() < 0.15) {
+                Some(f64::NAN)
+            } else {
+                self.inner.distance(local_point)
+            }
+        }
+
+        fn gradient(&self, local_point: &Point3<f64>) -> Option<Vector3<f64>> {
+            self.inner.gradient(local_point)
+        }
+
+        fn bounds(&self) -> cf_geometry::Aabb {
+            self.inner.bounds()
+        }
+
+        fn effective_radius(&self, _local_dir: &Vector3<f64>) -> Option<f64> {
+            None
+        }
+
+        fn sdf_grid(&self) -> &SdfGrid {
+            self.inner.sdf_grid()
+        }
+
+        fn sdf_grid_arc(&self) -> Arc<SdfGrid> {
+            self.inner.sdf_grid_arc()
+        }
+    }
+
+    #[test]
+    fn sdf_sdf_contact_propagates_nan_distance() {
+        let a = sphere_shape(16);
+        let b_all_nan = NanDistanceShape {
+            inner: sphere_shape(16),
+            nan_all: true,
+        };
+        let contacts = sdf_sdf_contact(&a, &Pose::identity(), &b_all_nan, &Pose::identity(), 0.1);
+        assert!(
+            !contacts.is_empty(),
+            "NaN destination distances must not be filtered out as separated"
+        );
+        let min_pen = contacts
+            .iter()
+            .map(|c| c.penetration)
+            .fold(f64::INFINITY, min_or_nan);
+        assert!(
+            min_pen.is_nan(),
+            "NaN destination distances must propagate to penetration (got {min_pen})"
+        );
+        assert!(deepest(&contacts).is_nan());
+
+        let plane_contacts = crate::sdf::shape::compute_shape_plane_contact(
+            &b_all_nan,
+            &Pose::from_position(Point3::new(0.0, 0.0, 0.5)),
+            &Vector3::zeros(),
+            &Vector3::z(),
+            0.1,
+        );
+        assert!(!plane_contacts.is_empty());
+        assert!(plane_contacts.iter().any(|c| c.penetration.is_nan()));
+
+        // Localized NaN patch adjacent to finite penetrating contacts within
+        // 0.5 * cell_size: spatial dedup must keep the NaN penetration rather
+        // than letting a nearby finite contact mask it.
+        let b_patch_nan = NanDistanceShape {
+            inner: sphere_shape(16),
+            nan_all: false,
+        };
+        let pose_b = Pose::from_position(Point3::new(1.5, 0.0, 0.0));
+        let patch_contacts = sdf_sdf_contact(&a, &Pose::identity(), &b_patch_nan, &pose_b, 0.1);
+        assert!(!patch_contacts.is_empty());
+        let patch_min = patch_contacts
+            .iter()
+            .map(|c| c.penetration)
+            .fold(f64::INFINITY, min_or_nan);
+        assert!(
+            patch_min.is_nan(),
+            "localized NaN contact must survive spatial dedup (got {patch_min})"
+        );
     }
 }

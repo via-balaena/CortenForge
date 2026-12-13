@@ -252,6 +252,7 @@ fn the_scene_query_meets_a_loaded_field_as_mujocos_ray() {
             Point3::from(pnt),
             UnitVector3::new_unchecked(Vector3::from(vec)),
             f64::INFINITY,
+            true,
             None,
             None,
         );

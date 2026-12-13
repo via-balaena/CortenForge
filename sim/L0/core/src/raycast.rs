@@ -2,31 +2,30 @@
 //!
 //! This module provides ray casting functionality for distance queries against
 //! collision shapes, for visibility checks and other distance-based queries.
-//! A rangefinder casts MuJoCo's `mj_ray` (`sensor::ray_geom`), which reads a
-//! signed distance field's shape here where it has one (registry D-SDF-RAY);
-//! a mesh's and a height field's rays are ports of MuJoCo's `mj_rayMesh` and
-//! `mj_rayHfield` (`sensor::ray_mesh`). [`raycast_scene`] casts a height
-//! field through that port, with `mj_rayHfield`'s normal, and a signed
-//! distance field loaded from MJCF through `mj_raySdf`; it reads a plane as
-//! unbounded and hit from either side, where `mj_ray` bounds it along each
-//! axis whose size is positive and hits its front only.
+//! [`raycast_scene`] and a site's rangefinder (`sensor::ray_geom`) both cast
+//! MuJoCo 3.5.0's `mj_ray` (`engine_ray.c:1308-1351`) throughout:
+//! `ray_eliminate` (`:68-99`: body exclusion, zero-alpha exclusion with
+//! material-over-geom precedence, static/world-welded/mocap exclusion when
+//! `!include_static`, and `0..=5` group clamping), `mju_rayGeom` on primitives
+//! (a plane bounded along each positive size axis and hit on its +z front face
+//! only), `mj_rayMesh` down a mesh's BVH (`Model::mesh_bvhadr`),
+//! `mj_rayHfield` centred on the height-field geom, `mj_raySdf` on a signed
+//! distance field loaded from MJCF, and `raycast_geom`'s grid march on a
+//! signed distance field given a shape of its own (`Model::shape_data`,
+//! registry `D-SDF-RAY`).
 //!
-//! [`raycast_shape`] casts a [`Shape`] in its own frame: a
-//! `Shape::height_field`'s grid from the pose's origin, as cf-geometry reads
-//! it, where [`raycast_scene`] centres a model's height field on its geom.
-//!
-//! Shape-level intersection is delegated to [`cf_geometry::ray_cast`], which
-//! supports all 10 shape types in local space. This module adds world-space
-//! pose transforms and the scene-level [`raycast_scene`] query.
+//! [`raycast_shape`] casts a standalone [`Shape`] in its own frame through
+//! [`cf_geometry::ray_cast`] (supporting all 10 `cf-geometry` shape types,
+//! with an unbounded double-sided plane and a height-field grid from the
+//! pose's origin).
 
 use nalgebra::{Point3, Rotation3, UnitQuaternion, UnitVector3, Vector3};
 use sim_types::Pose;
 
 use cf_geometry::{Ray, Shape, ray_cast, ray_triangle};
 
-use crate::collision::narrow::geom_to_shape;
 use crate::collision::sdf_collide::is_loaded_sdf;
-use crate::sensor::{mj_ray_hfield, mj_ray_sdf};
+use crate::sensor::{mj_ray_hfield, mj_ray_mesh, mj_ray_sdf, ray_geom_with_normal};
 use crate::types::{Data, GeomType, Model};
 
 /// Result of a ray cast against a shape.
@@ -226,32 +225,85 @@ fn track_closest(
     }
 }
 
-/// Cast a ray against all geoms in the scene, returning the closest hit.
+/// Whether `mj_ray` skips `geom_id` (`ray_eliminate`, `engine_ray.c:68-99`).
+fn ray_eliminate(
+    model: &Model,
+    geom_id: usize,
+    include_static: bool,
+    bodyexclude: Option<usize>,
+    geomgroup: Option<&[bool; 6]>,
+) -> bool {
+    let body = model.geom_body[geom_id];
+    if bodyexclude == Some(body) {
+        return true;
+    }
+    let alpha = match model.geom_matid.get(geom_id).copied().flatten() {
+        Some(mat) => model.mat_rgba[mat][3],
+        None => model.geom_rgba.get(geom_id).map_or(1.0, |c| c[3]),
+    };
+    if alpha == 0.0 {
+        return true;
+    }
+    if !include_static
+        && model
+            .body_weldid
+            .get(body)
+            .copied()
+            .unwrap_or_else(|| usize::from(body != 0))
+            == 0
+    {
+        return true;
+    }
+    if let Some(groups) = geomgroup {
+        let gid = usize::try_from(
+            model
+                .geom_group
+                .get(geom_id)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, 5),
+        )
+        .unwrap_or(0);
+        if !groups[gid] {
+            return true;
+        }
+    }
+    false
+}
+
+/// Cast a ray against all geoms in the scene as MuJoCo 3.5.0's `mj_ray`
+/// (`engine_ray.c:1308-1351`), returning the closest hit nearer than
+/// `max_distance`.
 ///
-/// Iterates over all geoms, applying optional filters, and returns the
-/// nearest intersection. A rangefinder casts MuJoCo's `mj_ray` instead,
-/// ported in `sensor/ray_geom.rs`.
+/// # Filters (`ray_eliminate`, `engine_ray.c:68-99`)
 ///
-/// # Filters
-///
+/// - `include_static` — when `false`, skip geoms on bodies welded to the world
+///   (`body_weldid == 0`, including `worldbody`, static child bodies, and
+///   mocap bodies), matching MuJoCo's `flg_static`.
 /// - `bodyexclude` — skip all geoms attached to this body (e.g., to avoid
-///   self-intersection). To exclude static/worldbody geoms, pass `Some(0)`.
+///   self-intersection).
+/// - Zero-alpha exclusion — a geom whose effective alpha is `0.0` (`mat_rgba`
+///   when `geom_matid` is `Some`, else `geom_rgba`) is skipped.
 /// - `geomgroup` — 6-element boolean array. A geom is skipped if
-///   `!geomgroup[geom.group]`. Pass `None` to include all groups.
+///   `!geomgroup[geom_group.clamp(0, 5)]`. Pass `None` to include all groups.
 ///
-/// # Height fields
+/// # Geoms
 ///
-/// A height field is cast as MuJoCo's `mj_rayHfield` casts it: centred on its
-/// geom, its half-extents, top and base from `hfield_size`, its grid from the
-/// data's counts, with MuJoCo's normal. Data set in code
-/// (`Model::hfield_data`) is cast the same way: its own spacing is not read,
-/// and its heights, below 0 or above `hfield_size[2]` too, meet a ray as
-/// `mj_rayHfield` meets such data.
+/// Primitives cast `mju_rayGeom` (a plane hits its +z front face only, bounded
+/// along each positive `geom_size[0..2]` half-extent); meshes cast
+/// `mj_rayMesh` down `Model::mesh_bvhadr`; height fields cast `mj_rayHfield`
+/// centred on the geom (`hfield_size` sets the half-extents, top and base, and
+/// `Model::hfield_data`'s grid counts set the cells, its own spacing ignored
+/// and heights outside `0..=hfield_size[2]` met as `mj_rayHfield` meets them);
+/// signed distance fields loaded from MJCF cast `mj_raySdf`, and those given
+/// `Model::shape_data` cast their grid (`D-SDF-RAY`).
 ///
 /// # Returns
 ///
 /// The closest [`SceneRayHit`], or `None` if no geom is hit nearer than
 /// `max_distance`.
+// Mirrors MuJoCo's `mj_ray` parameter list (model, data, ray, cutoff, and `ray_eliminate` filters).
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn raycast_scene(
     model: &Model,
@@ -259,6 +311,7 @@ pub fn raycast_scene(
     ray_origin: Point3<f64>,
     ray_direction: UnitVector3<f64>,
     max_distance: f64,
+    include_static: bool,
     bodyexclude: Option<usize>,
     geomgroup: Option<&[bool; 6]>,
 ) -> Option<SceneRayHit> {
@@ -266,23 +319,9 @@ pub fn raycast_scene(
     let mut cutoff = max_distance;
 
     for geom_id in 0..model.ngeom {
-        // Body exclusion filter
-        if let Some(body_id) = bodyexclude
-            && model.geom_body[geom_id] == body_id
-        {
+        if ray_eliminate(model, geom_id, include_static, bodyexclude, geomgroup) {
             continue;
         }
-
-        // Geom group filter
-        if let Some(groups) = geomgroup
-            && let Some(&g) = model.geom_group.get(geom_id)
-        {
-            let g = usize::try_from(g).unwrap_or(0);
-            if g < 6 && !groups[g] {
-                continue;
-            }
-        }
-
         if let Some(hit) = raycast_geom(model, data, geom_id, ray_origin, ray_direction, cutoff) {
             track_closest(hit, geom_id, &mut cutoff, &mut closest);
         }
@@ -310,7 +349,7 @@ fn hit_along(
 }
 
 /// Geom `geom_id`'s nearest hit along a ray within `max_distance`, as
-/// [`raycast_scene`] casts it at each geom.
+/// [`raycast_scene`] casts it at each geom (`mj_ray`, `engine_ray.c:1329-1339`).
 pub(crate) fn raycast_geom(
     model: &Model,
     data: &Data,
@@ -319,32 +358,19 @@ pub(crate) fn raycast_geom(
     ray_direction: UnitVector3<f64>,
     max_distance: f64,
 ) -> Option<RaycastHit> {
-    let pose = geom_pose(data, geom_id);
-    let geom_type = model.geom_type[geom_id];
-    // Primitive shapes via geom_to_shape (Sphere, Box, Capsule, Cylinder, Ellipsoid)
-    if let Some(shape) = geom_to_shape(geom_type, model.geom_size[geom_id]) {
-        return raycast_shape(&shape, &pose, ray_origin, ray_direction, max_distance);
-    }
-    match geom_type {
-        // MuJoCo convention: plane normal = local +Z, passes through geom origin
-        GeomType::Plane => raycast_shape(
-            &Shape::plane(Vector3::z(), 0.0),
-            &pose,
-            ray_origin,
-            ray_direction,
-            max_distance,
-        ),
+    let dir = ray_direction.into_inner();
+    match model.geom_type[geom_id] {
         GeomType::Mesh => model.geom_mesh[geom_id].and_then(|mesh_id| {
-            raycast_triangle_mesh_data(
-                &pose,
-                model.mesh_data[mesh_id].as_ref(),
-                ray_origin,
-                ray_direction,
-                max_distance,
-            )
+            let (distance, normal) = mj_ray_mesh(
+                model,
+                mesh_id,
+                &data.geom_xpos[geom_id],
+                &data.geom_xmat[geom_id],
+                &ray_origin.coords,
+                &dir,
+            );
+            hit_along(ray_origin, ray_direction, distance, normal, max_distance)
         }),
-        // MuJoCo's `mj_rayHfield`: the field centred on the geom, its extent
-        // and top from `hfield_size`, with its normal.
         GeomType::Hfield => model.geom_hfield[geom_id].and_then(|hfield_id| {
             let (distance, normal) = mj_ray_hfield(
                 &model.hfield_data[hfield_id],
@@ -352,12 +378,10 @@ pub(crate) fn raycast_geom(
                 &data.geom_xpos[geom_id],
                 &data.geom_xmat[geom_id],
                 &ray_origin.coords,
-                &ray_direction.into_inner(),
+                &dir,
             );
             hit_along(ray_origin, ray_direction, distance, normal, max_distance)
         }),
-        // A field loaded from MJCF: MuJoCo's `mj_raySdf` along the unit
-        // direction.
         GeomType::Sdf if is_loaded_sdf(model, geom_id) => {
             let octree = model.mesh_data[model.geom_mesh[geom_id]?].octree()?;
             let (distance, normal) = mj_ray_sdf(
@@ -366,16 +390,32 @@ pub(crate) fn raycast_geom(
                 &data.geom_xpos[geom_id],
                 &data.geom_xmat[geom_id],
                 &ray_origin.coords,
-                &ray_direction.into_inner(),
+                &dir,
             );
             hit_along(ray_origin, ray_direction, distance, normal, max_distance)
         }
         GeomType::Sdf => model.geom_shape[geom_id].and_then(|shape_id| {
+            let pose = geom_pose(data, geom_id);
             let shape = Shape::sdf(model.shape_data[shape_id].sdf_grid_arc());
-            raycast_shape(&shape, &pose, ray_origin, ray_direction, max_distance)
+            let rbound = model.geom_rbound[geom_id];
+            let limit = if rbound > 0.0 {
+                max_distance.min((ray_origin.coords - data.geom_xpos[geom_id]).norm() + rbound)
+            } else {
+                max_distance
+            };
+            raycast_shape(&shape, &pose, ray_origin, ray_direction, limit)
         }),
-        // Already handled by geom_to_shape above
-        _ => None,
+        geom_type => {
+            let (distance, normal) = ray_geom_with_normal(
+                &data.geom_xpos[geom_id],
+                &data.geom_xmat[geom_id],
+                &model.geom_size[geom_id],
+                &ray_origin.coords,
+                &dir,
+                geom_type,
+            );
+            hit_along(ray_origin, ray_direction, distance, normal, max_distance)
+        }
     }
 }
 
@@ -678,7 +718,7 @@ mod tests {
         let origin = Point3::origin();
         let direction = UnitVector3::new_normalize(Vector3::z());
 
-        let result = raycast_scene(&model, &data, origin, direction, 100.0, None, None);
+        let result = raycast_scene(&model, &data, origin, direction, 100.0, true, None, None);
         let hit = result.unwrap();
 
         // Closer sphere at z=3 (r=1) → hit at z=2
@@ -693,7 +733,7 @@ mod tests {
         let direction = UnitVector3::new_normalize(Vector3::z());
 
         // Exclude body 1 (has geom 0) — should hit the farther sphere on body 2
-        let result = raycast_scene(&model, &data, origin, direction, 100.0, Some(1), None);
+        let result = raycast_scene(&model, &data, origin, direction, 100.0, true, Some(1), None);
         let hit = result.unwrap();
 
         assert_eq!(hit.geom_id, 1);
@@ -717,7 +757,16 @@ mod tests {
 
         // Only include group 0 → geom 0 (group 1) is filtered out
         let groups = [true, false, false, false, false, false];
-        let result = raycast_scene(&model, &data, origin, direction, 100.0, None, Some(&groups));
+        let result = raycast_scene(
+            &model,
+            &data,
+            origin,
+            direction,
+            100.0,
+            true,
+            None,
+            Some(&groups),
+        );
         let hit = result.unwrap();
 
         assert_eq!(hit.geom_id, 1); // The farther sphere in group 0
@@ -730,7 +779,7 @@ mod tests {
         // Fire ray in -Z — away from both spheres
         let direction = UnitVector3::new_normalize(-Vector3::z());
 
-        let result = raycast_scene(&model, &data, origin, direction, 100.0, None, None);
+        let result = raycast_scene(&model, &data, origin, direction, 100.0, true, None, None);
         assert!(result.is_none());
     }
 
@@ -796,57 +845,64 @@ mod tests {
         data.geom_xpos = vec![Vector3::new(0.0, 0.0, 2.0)];
         data.geom_xmat = vec![nalgebra::Matrix3::identity()];
 
-        let origin = Point3::new(0.0, 0.0, 0.0);
-        let direction = UnitVector3::new_normalize(Vector3::z());
+        // Front-face hit within 10×10 half-extents: from z=4 down to z=2
+        let front = raycast_scene(
+            &model,
+            &data,
+            Point3::new(0.0, 0.0, 4.0),
+            UnitVector3::new_normalize(-Vector3::z()),
+            100.0,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(front.geom_id, 0);
+        assert_relative_eq!(front.hit.distance, 2.0, epsilon = 1e-12);
+        assert_eq!(front.hit.normal, Vector3::z());
 
-        let result = raycast_scene(&model, &data, origin, direction, 100.0, None, None);
-        let hit = result.unwrap();
-        assert_eq!(hit.geom_id, 0);
-        assert_relative_eq!(hit.hit.distance, 2.0, epsilon = 1e-6);
+        // Back-face miss (ray_plane hits +Z front face only)
+        assert!(
+            raycast_scene(
+                &model,
+                &data,
+                Point3::new(0.0, 0.0, 0.0),
+                UnitVector3::new_normalize(Vector3::z()),
+                100.0,
+                true,
+                None,
+                None,
+            )
+            .is_none()
+        );
+
+        // Outside positive plane bounds (|x| = 15 > size[0] = 10)
+        assert!(
+            raycast_scene(
+                &model,
+                &data,
+                Point3::new(15.0, 0.0, 4.0),
+                UnitVector3::new_normalize(-Vector3::z()),
+                100.0,
+                true,
+                None,
+                None,
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn test_raycast_scene_mesh_geom() {
-        let mut model = Model::empty();
-        model.nbody = 1;
-
-        // Build a simple triangle mesh (a quad made of 2 triangles at z=3)
-        let vertices = vec![
-            Point3::new(-1.0, -1.0, 0.0),
-            Point3::new(1.0, -1.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(-1.0, 1.0, 0.0),
-        ];
-        let indices = vec![0, 1, 2, 0, 2, 3];
-        let mesh_data = crate::mesh::TriangleMeshData::new(vertices, indices);
-
-        model.mesh_data.push(std::sync::Arc::new(mesh_data));
-        model.nmesh = 1;
-
-        // Add a mesh geom
-        model.geom_type.push(GeomType::Mesh);
-        model.geom_body.push(0);
-        model.geom_pos.push(Vector3::zeros());
-        model.geom_quat.push(UnitQuaternion::identity());
-        model.geom_size.push(Vector3::new(1.0, 1.0, 1.0));
-        model.geom_friction.push(Vector3::new(1.0, 0.005, 0.0001));
-        model.geom_condim.push(3);
-        model.geom_contype.push(1);
-        model.geom_conaffinity.push(1);
-        model.geom_margin.push(0.0);
-        model.geom_gap.push(0.0);
-        model.geom_priority.push(0);
-        model.geom_solmix.push(1.0);
-        model.geom_solimp.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-        model.geom_solref.push([0.02, 1.0]);
-        model.geom_name.push(None);
-        model.geom_rbound.push(1.5);
-        model.geom_mesh.push(Some(0)); // references mesh_data[0]
-        model.geom_hfield.push(None);
-        model.geom_shape.push(None);
-        model.geom_group.push(0);
-        model.geom_rgba.push([0.5, 0.5, 0.5, 1.0]);
-        model.ngeom = 1;
+        let model = Model::one_mesh(
+            &[
+                -1.0, -1.0, 0.0, //
+                1.0, -1.0, 0.0, //
+                1.0, 1.0, 0.0, //
+                -1.0, 1.0, 0.0,
+            ],
+            &[0, 1, 2, 0, 2, 3],
+        );
 
         let mut data = model.make_data();
         // Mesh at z=3
@@ -856,9 +912,53 @@ mod tests {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let direction = UnitVector3::new_normalize(Vector3::z());
 
-        let result = raycast_scene(&model, &data, origin, direction, 100.0, None, None);
+        let result = raycast_scene(&model, &data, origin, direction, 100.0, true, None, None);
         let hit = result.unwrap();
         assert_eq!(hit.geom_id, 0);
         assert_relative_eq!(hit.hit.distance, 3.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn test_raycast_scene_shape_data_sdf_rbound() {
+        use crate::sdf::SdfGrid;
+        use crate::sdf::shapes::ShapeConvex;
+        use std::sync::Arc;
+
+        // Solid slab at z <= -2.0 inside [-3, 3]^3; ray from z = 1.0 along -Z
+        // reaches the surface at distance 3.0 (|origin - geom_xpos| = 1.0).
+        let grid = Arc::new(SdfGrid::from_fn(
+            25,
+            25,
+            25,
+            0.25,
+            Point3::new(-3.0, -3.0, -3.0),
+            |p| p.z + 2.0,
+        ));
+        let mut model = Model::empty();
+        model.ngeom = 1;
+        model.nshape = 1;
+        model.geom_type = vec![GeomType::Sdf];
+        model.geom_body = vec![0];
+        model.geom_size = vec![Vector3::new(3.0, 3.0, 3.0)];
+        model.geom_mesh = vec![None];
+        model.geom_shape = vec![Some(0)];
+        model.geom_rbound = vec![1.5];
+        model.shape_data = vec![Arc::new(ShapeConvex::new(grid))];
+
+        let mut data = model.make_data();
+        data.geom_xpos = vec![Vector3::zeros()];
+        data.geom_xmat = vec![nalgebra::Matrix3::identity()];
+
+        let origin = Point3::new(0.0, 0.0, 1.0);
+        let dir = UnitVector3::new_normalize(-Vector3::z());
+
+        // rbound = 1.5 > 0 caps reach to |origin - xpos| + rbound = 2.5 < 3.0 -> miss.
+        assert!(raycast_scene(&model, &data, origin, dir, 100.0, true, None, None).is_none());
+
+        // rbound = 0.0 falls back to max_distance = 100.0 -> hits slab at ~3.0.
+        model.geom_rbound[0] = 0.0;
+        let hit = raycast_scene(&model, &data, origin, dir, 100.0, true, None, None).unwrap();
+        assert_eq!(hit.geom_id, 0);
+        assert_relative_eq!(hit.hit.distance, 3.0, epsilon = 1e-3);
     }
 }

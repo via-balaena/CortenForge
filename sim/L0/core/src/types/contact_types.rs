@@ -18,7 +18,7 @@ pub struct ContactPair {
     pub geom1: usize,
     /// Second geometry index.
     pub geom2: usize,
-    /// Contact dimensionality (1, 3, 4, 6).
+    /// Contact dimensionality (`1..=6`).
     pub condim: i32,
     /// 5-element friction: [tan1, tan2, torsional, roll1, roll2].
     pub friction: [f64; 5],
@@ -66,9 +66,10 @@ pub struct Contact {
     pub vert: [Option<usize>; 2],
     /// Friction coefficient (combined from both geoms).
     pub friction: f64,
-    /// Contact dimension (`mjContact::dim`): 1 (frictionless), 3 (sliding
-    /// friction), 4 (and torsional), 5 or 6 (and one or two rolling); 5 only
-    /// from a flex's condim.
+    /// Contact dimension (`mjContact::dim`), `1..=6`: 1 (frictionless),
+    /// 2 or 3 (one or two sliding tangents), 4 (and torsional), 5 or 6 (and
+    /// one or two rolling); a value outside `1..=6` refuses the step
+    /// ([`StepError::InvalidCondim`](crate::StepError::InvalidCondim)).
     pub dim: usize,
     /// Distance threshold for constraint force onset.
     /// `includemargin = effective_margin - effective_gap`
@@ -262,7 +263,7 @@ impl Contact {
     /// * `sliding` - Sliding friction coefficient (mu\[0\], mu\[1\])
     /// * `torsional` - Torsional/spin friction coefficient (mu\[2\])
     /// * `rolling` - Rolling friction coefficient (mu\[3\], mu\[4\])
-    /// * `condim` - Contact dimension (1, 3, 4, or 6)
+    /// * `condim` - Contact dimension (`1..=6`)
     #[must_use]
     #[inline]
     // Contact builder takes the full contact context (geom indices, poses, normal, depth, friction).
@@ -304,30 +305,16 @@ impl Contact {
         // mj_setContact.
         let (normal, frame) = make_frame(&normal, &Vector3::zeros());
 
-        // Contact dimension is determined directly by condim
-        // The friction coefficients determine the cone shape, not the structure
+        // Contact dimension is determined directly by condim (1..=6):
         // condim=1: frictionless (normal only)
-        // condim=3: normal + 2 sliding friction
+        // condim=2..=3: normal + 1 or 2 sliding friction tangents
         // condim=4: normal + 2 sliding + 1 torsional
-        // condim=6: normal + 2 sliding + 1 torsional + 2 rolling
+        // condim=5..=6: normal + 2 sliding + 1 torsional + 1 or 2 rolling
         //
-        // sim-mjcf refuses a geom's or a pair's condim other than 1, 3, 4 or
-        // 6, as MuJoCo 3.5.0's compiler does; another value comes only from a
-        // contact or a Model built in code, and is mapped below where MuJoCo
-        // would make a contact of that dimension or stop (ledger L385).
-        //
-        // clippy::match_same_arms: one arm per value; cast_sign_loss: every
-        // arm is positive.
-        #[allow(clippy::match_same_arms, clippy::cast_sign_loss)]
-        let dim = match condim {
-            1 => 1,
-            3 => 3,
-            4 => 4,
-            6 => 6,
-            0 | 2 => 3,
-            5 => 6,
-            _ => 6,
-        } as usize;
+        // Values outside 1..=6 (negative mapped to 0, >6 kept) are refused by
+        // the position stage (`StepError::InvalidCondim`), matching MuJoCo
+        // 3.5.0's `mj_contactParam` (`engine_collision_driver.c:1394-1397`).
+        let dim = usize::try_from(condim).unwrap_or(0);
 
         Self {
             pos,

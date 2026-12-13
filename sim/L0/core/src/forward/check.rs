@@ -88,16 +88,28 @@ pub fn check_contacts_awake(model: &Model, data: &Data) -> Result<(), StepError>
     Ok(())
 }
 
-/// The check the position stage makes after each collision: MuJoCo 3.5.0's
-/// `mju_makeFrame` stops on a contact normal shorter than 0.5 ("xaxis of
-/// contact frame undefined", `engine_util_spatial.c:511-513`, from
-/// `mj_setContact`), which [`make_frame`](crate::types::make_frame) keeps as
-/// written.
+/// The checks the position stage makes after each collision: a contact's
+/// `dim` outside `1..=6` (from a direct `Data::contacts` mutation; collision
+/// checks the signed `condim` first), and a contact normal shorter than 0.5,
+/// where MuJoCo 3.5.0's `mju_makeFrame` stops ("xaxis of contact frame
+/// undefined", `engine_util_spatial.c:511-513`, from `mj_setContact`), which
+/// [`make_frame`](crate::types::make_frame) keeps as written.
 ///
 /// # Errors
 ///
-/// [`StepError::UndefinedContactFrame`] naming the first such contact.
+/// [`StepError::InvalidCondim`] or [`StepError::UndefinedContactFrame`] naming
+/// the first offending contact.
 pub fn check_contact_frames(data: &Data) -> Result<(), StepError> {
+    if let Some((contact, c)) = data.contacts[..data.ncon]
+        .iter()
+        .enumerate()
+        .find(|(_, c)| !(1..=6).contains(&c.dim))
+    {
+        return Err(StepError::InvalidCondim {
+            contact,
+            condim: i32::try_from(c.dim).unwrap_or(i32::MAX),
+        });
+    }
     match data.contacts[..data.ncon]
         .iter()
         .position(|c| c.normal.norm() < 0.5)
@@ -301,5 +313,79 @@ pub fn mj_check_acc(model: &Model, data: &mut Data) {
             }
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::Vector3;
+
+    use super::check_contact_frames;
+    use crate::types::{Contact, Model, StepError};
+
+    #[test]
+    fn check_contact_frames_refuses_dim_outside_1_to_6_before_short_normal() {
+        let model = Model::empty();
+        let mut data = model.make_data();
+        for (condim, expected) in [(0, 0), (-3, 0), (7, 7)] {
+            let c = Contact::with_condim(
+                Vector3::zeros(),
+                Vector3::new(0.0, 0.0, 0.1), // also < 0.5: dim check comes first
+                0.01,
+                0,
+                1,
+                0.5,
+                0.1,
+                0.01,
+                condim,
+                [0.02, 1.0],
+                [0.9, 0.95, 0.001, 0.5, 2.0],
+            );
+            data.contacts = vec![c];
+            data.ncon = 1;
+            assert_eq!(
+                check_contact_frames(&data),
+                Err(StepError::InvalidCondim {
+                    contact: 0,
+                    condim: expected,
+                })
+            );
+        }
+
+        let valid = Contact::with_condim(
+            Vector3::zeros(),
+            Vector3::z(),
+            0.01,
+            0,
+            1,
+            0.5,
+            0.1,
+            0.01,
+            3,
+            [0.02, 1.0],
+            [0.9, 0.95, 0.001, 0.5, 2.0],
+        );
+        let invalid = Contact::with_condim(
+            Vector3::zeros(),
+            Vector3::z(),
+            0.01,
+            0,
+            1,
+            0.5,
+            0.1,
+            0.01,
+            7,
+            [0.02, 1.0],
+            [0.9, 0.95, 0.001, 0.5, 2.0],
+        );
+        data.contacts = vec![valid, invalid];
+        data.ncon = 2;
+        assert_eq!(
+            check_contact_frames(&data),
+            Err(StepError::InvalidCondim {
+                contact: 1,
+                condim: 7,
+            })
+        );
     }
 }

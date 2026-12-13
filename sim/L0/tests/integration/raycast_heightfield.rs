@@ -381,7 +381,7 @@ fn rays_meet_height_fields_as_mujocos_mj_ray() {
         for ray in RAYS.iter().filter(|r| r.doc == *name) {
             let pnt = Point3::from(bits3(ray.pnt));
             let dir = UnitVector3::new_unchecked(bits3(ray.vec));
-            let hit = raycast_scene(&model, &data, pnt, dir, 1e9, None, None);
+            let hit = raycast_scene(&model, &data, pnt, dir, 1e9, true, None, None);
             let (geom, x, normal) = hit.map_or((-1, -1.0, [0.0; 3]), |h| {
                 let n = h.hit.normal;
                 (
@@ -444,6 +444,7 @@ fn cast(
         Point3::from(from),
         UnitVector3::new_normalize(dir),
         max,
+        true,
         None,
         None,
     )
@@ -601,4 +602,316 @@ fn a_replaced_sinusoidal_field_is_cast_centred_at_its_assets_size() {
             hit.hit.point.z
         );
     }
+}
+
+/// Every geom type in `raycast_scene` (rotated and offset plane front/bounds/back,
+/// sphere, capsule cylinder and both caps, ellipsoid, cylinder side and both
+/// caps, box, mesh, height field, and loaded SDF) matches MuJoCo 3.5.0's
+/// `mj_ray` (`geom_id`, `distance`, `normal`, and `point`, ledger L483).
+#[test]
+fn raycast_scene_matches_mj_ray_across_all_geom_types() {
+    let xml = r#"<mujoco model="ray_scene_parity">
+  <asset>
+    <mesh name="pyr"
+          vertex="-0.4 -0.4 0  0.4 -0.4 0  0.4 0.4 0  -0.4 0.4 0  0 0 0.7"
+          face="0 2 1  0 3 2  0 1 4  1 2 4  2 3 4  3 0 4"/>
+    <mesh name="cube_sdf"
+          vertex="-0.3 -0.3 -0.3  0.3 -0.3 -0.3  0.3 0.3 -0.3  -0.3 0.3 -0.3
+                  -0.3 -0.3  0.3  0.3 -0.3  0.3  0.3 0.3  0.3  -0.3 0.3  0.3"
+          face="0 2 1  0 3 2  4 5 6  4 6 7  0 1 5  0 5 4
+                2 3 7  2 7 6  1 2 6  1 6 5  0 4 7  0 7 3"/>
+    <hfield name="hf" nrow="3" ncol="3" size="0.5 0.5 0.4 0.1"
+            elevation="0.2 0.5 0.3  0.4 0.8 0.6  0.1 0.3 0.7"/>
+  </asset>
+  <worldbody>
+    <geom name="plane" type="plane" pos="0 0 -1.5" euler="8 -6 15" size="1.2 0.9 0.1"/>
+    <geom name="sphere" type="sphere" pos="-3.0 0.2 0.3" euler="15 25 -10" size="0.45"/>
+    <geom name="capsule" type="capsule" pos="-1.5 -0.1 0.4" euler="20 -15 30" size="0.25 0.4"/>
+    <geom name="ellipsoid" type="ellipsoid" pos="0.0 0.1 0.3" euler="-12 18 25" size="0.4 0.3 0.25"/>
+    <geom name="cylinder" type="cylinder" pos="1.5 -0.2 0.35" euler="14 -22 10" size="0.3 0.4"/>
+    <geom name="box" type="box" pos="3.0 0.15 0.3" euler="-18 12 -25" size="0.35 0.25 0.3"/>
+    <geom name="mesh" type="mesh" mesh="pyr" pos="4.5 0.0 0.1" euler="10 -12 20"/>
+    <geom name="hfield" type="hfield" hfield="hf" pos="6.0 0.0 0.1" euler="5 -8 12"/>
+    <geom name="sdf" type="sdf" mesh="cube_sdf" pos="7.5 0.0 0.3" euler="0 0 0"/>
+  </worldbody>
+</mujoco>"#;
+
+    let cases: &[(&str, [u64; 3], [u64; 3], i64, u64, [u64; 3])] = &[
+        (
+            "plane_front_hit",
+            [0x3fb999999999999a, 0xbfc999999999999a, 0x3fe0000000000000],
+            [0x3fa98c34cf86e7b6, 0xbfa4702a3f9f1fc4, 0xbfefef420368a1a3],
+            0,
+            0x40002d98096f4a31,
+            [0xbfbac2609b3c576b, 0xbfc1b77112b15812, 0x3fef83d60c1c5fc4],
+        ),
+        (
+            "plane_outside_bounds",
+            [0x4000000000000000, 0x0000000000000000, 0x3fe0000000000000],
+            [0x0000000000000000, 0x0000000000000000, 0xbff0000000000000],
+            -1,
+            0xbff0000000000000,
+            [0x0000000000000000, 0x0000000000000000, 0x0000000000000000],
+        ),
+        (
+            "plane_back_face",
+            [0x0000000000000000, 0x0000000000000000, 0xc008000000000000],
+            [0x0000000000000000, 0x0000000000000000, 0x3ff0000000000000],
+            3,
+            0x400882783133539f,
+            [0xbfc28fb183e2a6db, 0xbfd73600922f3638, 0xbfed7546d6b9ad46],
+        ),
+        (
+            "sphere_hit",
+            [0xc006cccccccccccd, 0x3fd3333333333333, 0x4000000000000000],
+            [0xbfb463b42a57bd72, 0xbfa97ca134edacce, 0xbfefdbc982291802],
+            1,
+            0x3ff42871c9cf604a,
+            [0x3fbc3f9f659c9012, 0x3fb535fc831012ea, 0x3fefb1a1f252da04],
+        ),
+        (
+            "capsule_side",
+            [0xbff8000000000000, 0xbff3333333333333, 0x3fd999999999999a],
+            [0x3fa9901e2e9a2c5f, 0x3feff425ba40b776, 0x3f94734b587b56b2],
+            2,
+            0x3fead94c3f35109c,
+            [0x3fd0c0a135ab4a33, 0xbfedb66eb038e424, 0xbfd0da256ac03e7b],
+        ),
+        (
+            "capsule_top_cap",
+            [0xbffb6f58410c230b, 0xbfe086e7fc0dd121, 0x3ff825f15bd2e250],
+            [0x3fd0907dc1930691, 0x3fd524b7cf94999a, 0xbfed0ba90696ce75],
+            2,
+            0x3fe24493b5f78d64,
+            [0x3fc2bcbc3a74fcc5, 0xbfd88170e9a2a89f, 0x3fed301183facff7],
+        ),
+        (
+            "capsule_bot_cap",
+            [0xbff45a9c00e6619c, 0x3fd3f4d8f366a228, 0xbfe6a15319fbb379],
+            [0xbfd0907dc1930691, 0xbfd524b7cf94999a, 0x3fed0ba90696ce75],
+            2,
+            0x3fe216a8f2fc5d07,
+            [0xbfb67a3d8bae3278, 0x3fd7ca2309444042, 0xbfed92ef6378c313],
+        ),
+        (
+            "ellipsoid_hit",
+            [0x3fb999999999999a, 0xbfa999999999999a, 0x4000000000000000],
+            [0xbfa97ca134edacce, 0x3fb463b42a57bd72, 0xbfefdbc982291802],
+            3,
+            0x3ff734a839f15084,
+            [0x3fd078c3cce9a3b0, 0xbf67e8e2a031e080, 0x3feeebff59f26664],
+        ),
+        (
+            "cylinder_side",
+            [0x3ff8000000000000, 0xbff4cccccccccccd, 0x3fd47ae147ae147b],
+            [0xbf947779b6e65a66, 0x3feffaae2dc7ed3f, 0x3f9eb33692598798],
+            4,
+            0x3fe960f746248081,
+            [0x3fa1403c8ceb3b18, 0xbfef22641a7cafd8, 0xbfcd413df8dc0389],
+        ),
+        (
+            "cylinder_top_cap",
+            [0x3ff7333333333333, 0xbfc70a3d70a3d70a, 0x4000000000000000],
+            [0x3f9eb33692598798, 0xbf947779b6e65a66, 0xbfeffaae2dc7ed3f],
+            4,
+            0x3ff3680c71897b04,
+            [0xbfd7f98deee59681, 0xbfccb60fbda3e5b0, 0x3fecc9df22644492],
+        ),
+        (
+            "cylinder_bot_cap",
+            [0x3ff8cccccccccccd, 0xbfcc28f5c28f5c29, 0xbff0000000000000],
+            [0xbf947991dc886d5e, 0x3f847991dc886d5e, 0x3feffdf3e8952ae2],
+            4,
+            0x3fed50ab5e746239,
+            [0x3fd7f98deee59681, 0x3fccb60fbda3e5b0, 0xbfecc9df22644492],
+        ),
+        (
+            "box_hit",
+            [0x400799999999999a, 0x3fb999999999999a, 0x4000000000000000],
+            [0x3fa47456b2952c5d, 0x3f9eae820bdfc28b, 0xbfeff5c777091551],
+            5,
+            0x3ff60a54e698a77d,
+            [0x3fca9cd9ac4258f6, 0x3fd3584c13678aee, 0x3fedc4cd3ea85a3a],
+        ),
+        (
+            "mesh_hit",
+            [0x4012333333333333, 0x3fa999999999999a, 0x4000000000000000],
+            [0xbf947991dc886d5e, 0xbf847991dc886d5e, 0xbfeffdf3e8952ae2],
+            6,
+            0x3ff6ea64c6061c64,
+            [0x3fe63c9e16c9cef1, 0x3fc6e03bcd5dec94, 0x3fe64a17ed208230],
+        ),
+        (
+            "hfield_hit",
+            [0x4018333333333333, 0xbfb47ae147ae147b, 0x4000000000000000],
+            [0xbf947779b6e65a66, 0x3f9eb33692598798, 0xbfeffaae2dc7ed3f],
+            7,
+            0x3ff85818a10f1ea5,
+            [0x3fc5c9deb2681664, 0xbfe0597ced93b0b2, 0x3feaf69bf8be1f3f],
+        ),
+        (
+            "sdf_hit",
+            [0x401e000000000000, 0x0000000000000000, 0x3ff3333333333333],
+            [0x0000000000000000, 0x0000000000000000, 0xbff0000000000000],
+            8,
+            0x3fe333332ccccccc,
+            [0x0000000000000000, 0xbcf71b26ba4afd75, 0x3ff0000000000000],
+        ),
+    ];
+
+    let bits3 = |b: [u64; 3]| {
+        Vector3::new(
+            f64::from_bits(b[0]),
+            f64::from_bits(b[1]),
+            f64::from_bits(b[2]),
+        )
+    };
+    let model = load_model(xml).expect("load");
+    let mut data = model.make_data();
+    data.forward(&model).expect("forward");
+
+    for &(label, pnt_b, vec_b, exp_geom, exp_x, exp_n) in cases {
+        let pnt = Point3::from(bits3(pnt_b));
+        let dir = UnitVector3::new_unchecked(bits3(vec_b));
+        let hit = raycast_scene(&model, &data, pnt, dir, 1e9, true, None, None);
+        let (geom, x, normal) = hit.map_or((-1, -1.0, [0.0; 3]), |h| {
+            let n = h.hit.normal;
+            (
+                i64::try_from(h.geom_id).expect("geom id"),
+                h.hit.distance,
+                [n.x, n.y, n.z],
+            )
+        });
+        assert_eq!(geom, exp_geom, "{label}: geom");
+        assert!(
+            close(&[x], &[exp_x]),
+            "{label}: distance {x:e} ({:#018x}) vs {:e} ({exp_x:#018x})",
+            x.to_bits(),
+            f64::from_bits(exp_x)
+        );
+        assert!(
+            close(&normal, &exp_n),
+            "{label}: normal {normal:?} vs {:?}",
+            exp_n.map(f64::from_bits)
+        );
+        if let Some(h) = hit {
+            let want = pnt + dir.into_inner() * f64::from_bits(exp_x);
+            assert!(
+                close(
+                    &[h.hit.point.x, h.hit.point.y, h.hit.point.z],
+                    &[want.x, want.y, want.z].map(f64::to_bits),
+                ),
+                "{label}: point {:?} vs {want:?}",
+                h.hit.point
+            );
+        }
+    }
+}
+
+/// `raycast_scene` filters geoms identically to MuJoCo 3.5.0's `ray_eliminate`
+/// (`engine_ray.c:68-99`, ledger L483): zero-alpha exclusion with
+/// material-over-geom precedence in both directions, `include_static = false`
+/// skipping worldbody, world-welded static child bodies and mocap bodies
+/// (`body_weldid == 0`), `bodyexclude`, and `geom_group` clamped to `0..=5`.
+#[test]
+fn raycast_scene_matches_ray_eliminate_filters() {
+    let xml = r#"<mujoco model="ray_filter_parity">
+  <asset>
+    <material name="mat_invis" rgba="1 0 0 0"/>
+    <material name="mat_vis" rgba="0 1 0 1"/>
+  </asset>
+  <worldbody>
+    <geom name="g0_geom_invis" type="sphere" pos="0 0 5" size="0.4" rgba="1 1 1 0"/>
+    <geom name="g1_mat_invis_over_vis_geom" type="sphere" pos="0 0 4" size="0.4" material="mat_invis" rgba="1 1 1 1"/>
+    <geom name="g2_mat_vis_over_invis_geom" type="sphere" pos="0 0 3" size="0.4" material="mat_vis" rgba="1 1 1 0" group="2"/>
+    <body name="static_child" pos="0 0 2">
+      <geom name="g3_static_child" type="sphere" size="0.4" group="1"/>
+    </body>
+    <body name="mocap_body" mocap="true" pos="0 0 1">
+      <geom name="g4_mocap" type="sphere" size="0.4" group="3"/>
+    </body>
+    <body name="dyn_body" pos="0 0 0">
+      <freejoint/>
+      <geom name="g5_dynamic" type="sphere" size="0.4" group="4"/>
+    </body>
+  </worldbody>
+</mujoco>"#;
+
+    let mut model = load_model(xml).expect("load");
+    let mut data = model.make_data();
+    data.forward(&model).expect("forward");
+
+    let origin = Point3::new(0.0, 0.0, 6.0);
+    let dir = UnitVector3::new_normalize(-Vector3::z());
+
+    // 1. include_static = true, no group filter: skips g0 (geom alpha=0) and
+    // g1 (mat alpha=0 over geom alpha=1), and hits g2 (mat alpha=1 over geom alpha=0).
+    let hit_all = raycast_scene(&model, &data, origin, dir, 20.0, true, None, None).unwrap();
+    assert_eq!(hit_all.geom_id, 2);
+    assert!(close(&[hit_all.hit.distance], &[0x4004_cccc_cccc_cccc]));
+    assert_eq!(hit_all.hit.normal, Vector3::z());
+
+    // 2. include_static = false: skips worldbody (g0..g2), static_child (g3,
+    // body_weldid == 0), and mocap_body (g4, body_weldid == 0), hitting g5.
+    let hit_dyn = raycast_scene(&model, &data, origin, dir, 20.0, false, None, None).unwrap();
+    assert_eq!(hit_dyn.geom_id, 5);
+    assert!(close(&[hit_dyn.hit.distance], &[0x4016_6666_6666_666b]));
+
+    // 3. bodyexclude = Some(0) with include_static = true: skips worldbody
+    // geoms and hits static_child (body 1, geom 3).
+    let hit_ex0 = raycast_scene(&model, &data, origin, dir, 20.0, true, Some(0), None).unwrap();
+    assert_eq!(hit_ex0.geom_id, 3);
+    assert!(close(&[hit_ex0.hit.distance], &[0x400c_cccc_cccc_cccc]));
+
+    // 4. geomgroup filters: group 1 -> g3; group 3 -> g4 (mocap).
+    let grp1 = [false, true, false, false, false, false];
+    assert_eq!(
+        raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp1))
+            .unwrap()
+            .geom_id,
+        3
+    );
+    let grp3 = [false, false, false, true, false, false];
+    let hit_grp3 =
+        raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp3)).unwrap();
+    assert_eq!(hit_grp3.geom_id, 4);
+    assert!(close(&[hit_grp3.hit.distance], &[0x4012_6666_6666_6666]));
+
+    // 5. Out-of-range geom_group in code-built/mutated Model clamps to 0..=5.
+    model.geom_group[2] = -3;
+    let grp0 = [true, false, false, false, false, false];
+    assert_eq!(
+        raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp0))
+            .unwrap()
+            .geom_id,
+        2
+    );
+    assert!(
+        raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp1))
+            .is_some_and(|h| h.geom_id == 3)
+    );
+
+    model.geom_group[2] = 9;
+    let grp5 = [false, false, false, false, false, true];
+    assert_eq!(
+        raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp5))
+            .unwrap()
+            .geom_id,
+        2
+    );
+    assert_eq!(
+        raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp0)).map(|h| h.geom_id),
+        None
+    );
+
+    // 6. Jointless child body welded to a dynamic body (body_dof_num == 0,
+    // body_weldid != 0) is included when include_static = false.
+    model.body_weldid[1] = 3;
+    assert_eq!(model.body_dof_num[1], 0);
+    assert_eq!(
+        raycast_scene(&model, &data, origin, dir, 20.0, false, None, None)
+            .unwrap()
+            .geom_id,
+        3
+    );
 }

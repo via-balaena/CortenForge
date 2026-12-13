@@ -115,3 +115,102 @@ fn velocity_derivative_sums_as_mujoco() {
         failures.join("\n")
     );
 }
+
+/// Registry `D-FLUID-DERIV` (ledger L546): `mjd_ellipsoid_fluid` scales `B` by
+/// `geom_fluid[gid][0]` (`interaction_coef`), and `mjd_fluid_vel` runs whenever
+/// `density != 0 || viscosity != 0` (including negative `density` / `viscosity`
+/// on ellipsoid fluid geoms), matching `mj_fluid` and central finite
+/// differences of `qfrc_smooth` (`Implicit`) and symmetrized `qfrc_fluid`
+/// (`ImplicitFast`).
+#[test]
+fn ellipsoid_fluid_velocity_derivative_matches_finite_differences() {
+    let xml = r#"<mujoco>
+  <option integrator="implicit" density="1.2" viscosity="0.1" wind="0.4 -0.3 0.2" timestep="0.002"/>
+  <worldbody>
+    <body name="b" pos="0 0 1" euler="15 -20 35">
+      <freejoint/>
+      <geom name="g" type="ellipsoid" size="0.2 0.15 0.1" mass="1.5" fluidshape="ellipsoid"/>
+    </body>
+  </worldbody>
+</mujoco>"#;
+
+    let qvel0 = [0.8, -0.5, 0.4, 1.1, -0.7, 0.9];
+    let eps = 1e-7;
+
+    for (label, coef, density, viscosity) in [
+        ("coef_0.5", 0.5, 1.2, 0.1),
+        ("coef_2.0", 2.0, 1.2, 0.1),
+        ("neg_both", 1.0, -1.2, -0.1),
+        ("neg_density_only", 1.0, -1.2, 0.0),
+        ("neg_viscosity_only", 1.0, 0.0, -0.1),
+    ] {
+        // 1. Implicit: qDeriv == ∂(qfrc_passive + qfrc_actuator - qfrc_bias)/∂qvel
+        let mut model = sim_mjcf::load_model(xml).expect("load");
+        model.geom_fluid[0][0] = coef;
+        model.density = density;
+        model.viscosity = viscosity;
+
+        let mut nominal = model.make_data();
+        nominal.qvel.as_mut_slice().copy_from_slice(&qvel0);
+        nominal.forward(&model).expect("forward");
+        let max_fluid = nominal
+            .qfrc_fluid
+            .iter()
+            .fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+        assert!(
+            max_fluid > 1e-3,
+            "{label}: expected nonzero qfrc_fluid, got {max_fluid}"
+        );
+
+        let mut stepped = model.make_data();
+        stepped.qvel.as_mut_slice().copy_from_slice(&qvel0);
+        stepped.step(&model).expect("step implicit");
+
+        let mut fd_smooth = [[0.0_f64; 6]; 6];
+        let mut fd_fluid = [[0.0_f64; 6]; 6];
+        for col in 0..6 {
+            let mut dp = model.make_data();
+            let mut dm = model.make_data();
+            dp.qvel.as_mut_slice().copy_from_slice(&qvel0);
+            dm.qvel.as_mut_slice().copy_from_slice(&qvel0);
+            dp.qvel[col] += eps;
+            dm.qvel[col] -= eps;
+            dp.forward(&model).expect("forward +eps");
+            dm.forward(&model).expect("forward -eps");
+            for row in 0..6 {
+                let fp = dp.qfrc_passive[row] + dp.qfrc_actuator[row] - dp.qfrc_bias[row];
+                let fm = dm.qfrc_passive[row] + dm.qfrc_actuator[row] - dm.qfrc_bias[row];
+                fd_smooth[row][col] = (fp - fm) / (2.0 * eps);
+                fd_fluid[row][col] = (dp.qfrc_fluid[row] - dm.qfrc_fluid[row]) / (2.0 * eps);
+            }
+        }
+
+        for (r, smooth_row) in fd_smooth.iter().enumerate() {
+            for (c, &want) in smooth_row.iter().enumerate() {
+                let got = stepped.qDeriv[(r, c)];
+                assert!(
+                    got.is_finite() && (got - want).abs() <= 1e-7,
+                    "{label} Implicit qDeriv[({r}, {c})] = {got}, FD = {want} (diff {})",
+                    (got - want).abs()
+                );
+            }
+        }
+
+        // 2. ImplicitFast: no Coriolis term and symmetrized fluid B -> 0.5 * (FD_fluid + FD_fluid^T).
+        model.integrator = sim_core::Integrator::ImplicitFast;
+        let mut fast = model.make_data();
+        fast.qvel.as_mut_slice().copy_from_slice(&qvel0);
+        fast.step(&model).expect("step implicitfast");
+        for (r, row_r) in fd_fluid.iter().enumerate() {
+            for (c, (&rc, row_c)) in row_r.iter().zip(&fd_fluid).enumerate() {
+                let got = fast.qDeriv[(r, c)];
+                let want = 0.5 * (rc + row_c[r]);
+                assert!(
+                    got.is_finite() && (got - want).abs() <= 1e-7,
+                    "{label} ImplicitFast qDeriv[({r}, {c})] = {got}, sym FD = {want} (diff {})",
+                    (got - want).abs()
+                );
+            }
+        }
+    }
+}

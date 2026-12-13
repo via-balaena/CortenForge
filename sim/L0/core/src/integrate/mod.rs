@@ -87,7 +87,10 @@ impl Data {
     /// of other dimensions or an input array was resized, and
     /// `StepError::LuSingular` under the implicit integrator when a diagonal
     /// of its factor is below mjMINVAL in magnitude, all before the state
-    /// changes; and the error of the forward pass a sleep step runs (the
+    /// changes; `StepError::SleepingTreeInIsland` if `mj_sleep` meets an
+    /// already-sleeping tree in an island (after the history samples and the
+    /// activations advance); and the error of the forward pass a sleep step
+    /// runs (the
     /// implicit spring-damper's factorization), which leaves the history
     /// samples inserted, the activations advanced, the slept trees asleep
     /// with their velocities zeroed but the sleep arrays not updated for
@@ -157,7 +160,7 @@ impl Data {
             Integrator::Euler | Integrator::RungeKutta4
         ) && eulerdamp_applies(model, self))
         .then(|| self.eulerdamp_acceleration(model));
-        if crate::island::mj_sleep(model, self) > 0 {
+        if crate::island::mj_sleep(model, self)? > 0 {
             // The re-forward overwrites `qacc` (not `qacc_implicit`).
             let implicit = matches!(
                 model.integrator,

@@ -594,10 +594,12 @@ struct Primal<'a> {
     mgrad: Vec<f64>,
     search: Vec<f64>,
     /// Each row's cost along `search` while quadratic, `quad[0] + α·quad[1] +
-    /// α²·quad[2]`, 3 per row: `[jaref·D·jaref/2, jv·D·jaref, jv·D·jv/2]`; an
-    /// elliptic contact's first row sums its rows', and its cone terms take
-    /// the slots of its second and third rows.
-    quad: Vec<f64>,
+    /// α²·quad[2]`: `[jaref·D·jaref/2, jv·D·jaref, jv·D·jv/2]`; an elliptic
+    /// contact's first row sums its rows' in `0..3` and stores its 6 cone
+    /// terms `[U0, V0, UU, UV, VV, Dm]` in `3..9` (kept per row so an elliptic
+    /// `dim == 2` contact never aliases row `i + 2`'s slot or overruns into
+    /// `search`; registry `D-ELLIPTIC-CONDIM2`).
+    quad: Vec<[f64; 9]>,
     /// Newton: each row's `D` while quadratic, else 0.
     hd: Vec<f64>,
     /// Newton, dense: the Hessian's factor, and with cones the factor of the
@@ -670,7 +672,7 @@ impl<'a> Primal<'a> {
             grad: vec![0.0; nv],
             mgrad: vec![0.0; nv],
             search: vec![0.0; nv],
-            quad: vec![0.0; nefc * 3],
+            quad: vec![[0.0; 9]; nefc],
             hd: vec![0.0; if newton { nefc } else { 0 }],
             l: vec![0.0; if dense_newton { nv * nv } else { 0 }],
             lcone: vec![0.0; if dense_newton { nv * nv } else { 0 }],
@@ -781,8 +783,7 @@ impl<'a> Primal<'a> {
 
     /// The Gauss term's and each row's quadratic in the step along `search`,
     /// and each elliptic contact's cone terms (`PrimalPrepare`,
-    /// `engine_solver.c:1075-1147`). A contact's cone terms go in the slots
-    /// of its second and third rows.
+    /// `engine_solver.c:1075-1147`).
     // Single-letter names (`d`, `q`, `u`, `v`) are MuJoCo's own.
     #[allow(clippy::many_single_char_names)]
     fn prepare(&mut self) {
@@ -792,20 +793,20 @@ impl<'a> Primal<'a> {
         let (jv, jaref, d) = (&self.jv, &self.jaref, &self.rows.d);
         let mut i = 0;
         while i < self.nefc {
-            let q = 3 * i;
             let dj0 = d[i] * jaref[i];
-            self.quad[q] = jaref[i] * dj0;
-            self.quad[q + 1] = jv[i] * dj0;
-            self.quad[q + 2] = jv[i] * d[i] * jv[i];
+            let quad = &mut self.quad[i];
+            quad[0] = jaref[i] * dj0;
+            quad[1] = jv[i] * dj0;
+            quad[2] = jv[i] * d[i] * jv[i];
             let next = if self.rows.ty[i] == ConstraintType::ContactElliptic {
                 let dim = self.rows.dim[i];
                 let mu = self.rows.mu[i];
                 let friction = &self.rows.friction[i];
                 for j in 1..dim {
                     let djj = d[i + j] * jaref[i + j];
-                    self.quad[q] += jaref[i + j] * djj;
-                    self.quad[q + 1] += jv[i + j] * djj;
-                    self.quad[q + 2] += jv[i + j] * d[i + j] * jv[i + j];
+                    quad[0] += jaref[i + j] * djj;
+                    quad[1] += jv[i + j] * djj;
+                    quad[2] += jv[i + j] * d[i + j] * jv[i + j];
                 }
                 let (mut u, mut v) = ([0.0; 6], [0.0; 6]);
                 u[0] = jaref[i] * mu;
@@ -820,18 +821,18 @@ impl<'a> Primal<'a> {
                     uv += u[j] * v[j];
                     vv += v[j] * v[j];
                 }
-                self.quad[q + 3] = u[0];
-                self.quad[q + 4] = v[0];
-                self.quad[q + 5] = uu;
-                self.quad[q + 6] = uv;
-                self.quad[q + 7] = vv;
-                self.quad[q + 8] = d[i] / ((mu * mu) * (1.0 + (mu * mu)));
+                quad[3] = u[0];
+                quad[4] = v[0];
+                quad[5] = uu;
+                quad[6] = uv;
+                quad[7] = vv;
+                quad[8] = d[i] / ((mu * mu) * (1.0 + (mu * mu)));
                 i + dim
             } else {
                 i + 1
             };
-            self.quad[q] *= 0.5;
-            self.quad[q + 2] *= 0.5;
+            quad[0] *= 0.5;
+            quad[2] *= 0.5;
             i = next;
         }
     }
@@ -852,7 +853,7 @@ impl<'a> Primal<'a> {
         };
         let mut i = 0;
         while i < self.nefc {
-            let quad = &self.quad[3 * i..];
+            let quad = &self.quad[i];
             if i < rows.ne {
                 add(&mut total, quad);
                 i += 1;

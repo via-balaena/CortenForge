@@ -673,7 +673,7 @@ pub fn sdf_plane_contact(
                 let dist_to_plane = plane_normal.dot(&world_point.coords) - plane_offset;
                 let penetration = -dist_to_plane;
 
-                if penetration > 0.0 {
+                if !(penetration <= 0.0) {
                     let surface_point = shape.gradient(&local_point).map_or(world_point, |grad| {
                         let src_dist = shape.distance(&local_point).unwrap_or(sdf_value);
                         let surface_local = local_point - grad * src_dist;
@@ -683,7 +683,7 @@ pub fn sdf_plane_contact(
                     let surface_dist = plane_normal.dot(&surface_point.coords) - plane_offset;
                     let surface_penetration = -surface_dist;
 
-                    if surface_penetration > 0.0 {
+                    if !(surface_penetration <= 0.0) {
                         contacts.push(SdfContact {
                             point: surface_point,
                             normal: *plane_normal,
@@ -698,11 +698,7 @@ pub fn sdf_plane_contact(
     // Depth-sorted spatial dedup: deepest first, skip contacts too close to
     // already-kept ones. This ensures well-separated ground contacts for
     // rotational stability (instead of clustering at the deepest point).
-    contacts.sort_by(|a, b| {
-        b.penetration
-            .partial_cmp(&a.penetration)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    contacts.sort_by(|a, b| super::cmp_penetration_desc(a.penetration, b.penetration));
     let min_dist_sq = (sdf.cell_size() * 2.0) * (sdf.cell_size() * 2.0);
     let mut kept = Vec::with_capacity(MAX_SDF_PLANE_CONTACTS);
     for c in &contacts {

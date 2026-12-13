@@ -1,0 +1,10 @@
+<mujoco>
+  <option cone="elliptic" timestep="0.002"/>
+  <worldbody>
+    <geom name="g1" type="plane" size="2 2 0.1" friction="0.8 0.2 0.05"/>
+    <body name="b" pos="0 0 0.08">
+      <freejoint/>
+      <geom name="g2" type="sphere" size="0.1" mass="1" friction="0.8 0.2 0.05"/>
+    </body>
+  </worldbody>
+</mujoco>

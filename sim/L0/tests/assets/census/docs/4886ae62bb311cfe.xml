@@ -1,0 +1,6 @@
+<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="t0" pos="0 0 1"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>
+    <body name="t1" pos="2 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>
+  </worldbody>
+</mujoco>

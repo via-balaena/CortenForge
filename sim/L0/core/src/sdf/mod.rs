@@ -74,3 +74,14 @@ pub struct SdfContact {
     /// Penetration depth (positive when object is inside the SDF surface).
     pub penetration: f64,
 }
+
+/// Order penetration depths deepest-first, placing `NaN` ahead of finite values
+/// so spatial deduplication and contact capping never drop a `NaN` penetration.
+pub(crate) fn cmp_penetration_desc(a: f64, b: f64) -> std::cmp::Ordering {
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => b.total_cmp(&a),
+    }
+}

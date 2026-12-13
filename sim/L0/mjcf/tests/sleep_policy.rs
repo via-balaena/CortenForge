@@ -460,3 +460,92 @@ const INIT_BESIDE_NEGATIVE_ARMATURE: &str = r#"<mujoco><option timestep="0.002">
 
 const INIT_BESIDE_NEGATIVE_INERTIAL: &str = r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option>
 <worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><inertial pos="0 0 0" mass="-1" diaginertia="1 1 1"/></body></worldbody></mujoco>"#;
+
+const DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP: &str = r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option>
+<worldbody><geom type="plane" size="5 5 0.1"/><body name="r" pos="2 0 1"><joint name="jh" type="hinge" limited="true" range="30.000000000000007 30.00000000000001"/><geom type="sphere" size="0.05" mass="1"/></body><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body></worldbody></mujoco>"#;
+
+/// An `init` tree that cannot sleep is refused at load even when
+/// `Model::try_make_data` would refuse the model for an earlier check first
+/// (`D-MODEL-CHECKS` collapsed degree range at load, or `DISABLE_NATIVECCD`
+/// and `history_refusal` on a code-mutated `Model`).
+#[test]
+fn init_sleep_is_checked_even_when_try_make_data_refuses_another_check() {
+    let err = load_model(DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP)
+        .expect_err("must refuse init tree at load")
+        .to_string();
+    assert_eq!(
+        err,
+        "1 trees were marked as sleep='init' but only 0 could be slept. \
+         Body 'b' (id=3) is the root of the first tree that could not be slept."
+    );
+
+    // Control with sleep="allowed": loads, try_make_data fails on Range first,
+    // and once tree 2 is marked Init in code, Model::check_init_sleep still
+    // catches InitSleep across Range, DISABLE_NATIVECCD, and InvalidTimestep.
+    let allowed_xml =
+        DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP.replace(r#"sleep="init""#, r#"sleep="allowed""#);
+    let mut model = load_model(&allowed_xml).expect("allowed loads");
+    assert!(matches!(
+        model.try_make_data(),
+        Err(sim_core::MakeDataError::Range(_))
+    ));
+    model.tree_sleep_policy[2] = Init;
+    let want = Err(sim_core::MakeDataError::InitSleep {
+        marked: 1,
+        slept: 0,
+        tree: 2,
+        root_body: 3,
+    });
+    assert_eq!(model.check_init_sleep(), want);
+
+    model.jnt_range[0] = (0.0, 1.0);
+    model.disableflags |= sim_core::DISABLE_NATIVECCD;
+    assert!(matches!(
+        model.try_make_data(),
+        Err(sim_core::MakeDataError::Unsupported { .. })
+    ));
+    assert_eq!(model.check_init_sleep(), want);
+
+    model.disableflags &= !sim_core::DISABLE_NATIVECCD;
+    let with_sensor_xml = allowed_xml.replace(
+        "</mujoco>",
+        r#"<sensor><framepos objtype="body" objname="b" nsample="1" interval="0.01 -0.005"/></sensor></mujoco>"#,
+    );
+    let mut sensor_model = load_model(&with_sensor_xml).expect("allowed with history sensor loads");
+    sensor_model.jnt_range[0] = (0.0, 1.0);
+    sensor_model.tree_sleep_policy[2] = Init;
+    sensor_model.timestep = 0.0;
+    assert!(sensor_model.nhistory > 0);
+    assert!(matches!(
+        sensor_model.try_make_data(),
+        Err(sim_core::MakeDataError::InvalidTimestep)
+    ));
+    assert_eq!(sensor_model.check_init_sleep(), want);
+    sensor_model.sensor_delay[0] = f64::NAN;
+    assert_eq!(sensor_model.check_init_sleep(), want);
+
+    let wrap_xml = allowed_xml.replace(
+        "</worldbody>",
+        r#"<site name="s0" pos="-1 0 1"/><site name="s1" pos="1 0 1"/><geom name="wg" type="sphere" pos="0 0 1" size="0.2"/></worldbody><tendon><spatial name="tw"><site site="s0"/><geom geom="wg"/><site site="s1"/></spatial></tendon>"#,
+    );
+    let mut wrap_model = load_model(&wrap_xml).expect("allowed with spatial wrap tendon loads");
+    wrap_model.tree_sleep_policy[2] = Init;
+    wrap_model.tendon_armature[0] = 0.5;
+    assert!(matches!(
+        wrap_model.check_init_sleep(),
+        Err(sim_core::MakeDataError::Tendon(_))
+    ));
+
+    let coaxial_xml = DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP
+        .replace(
+            r#"<option timestep="0.002">"#,
+            r#"<option timestep="0.002" integrator="implicitspringdamper">"#,
+        )
+        .replace(
+            r#"<body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>"#,
+            r#"<body name="b" pos="0 0 2" sleep="init"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="1 0 0"/><geom type="sphere" size="0.1" mass="1"/></body>"#,
+        );
+    let coaxial =
+        load_model(&coaxial_xml).expect("co-axial simple slides load under implicitspringdamper");
+    assert!(coaxial.dof_M0.is_empty());
+}

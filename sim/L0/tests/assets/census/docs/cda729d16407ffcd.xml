@@ -1,0 +1,6 @@
+<mujoco><option timestep="0.002" integrator="RK4"/>
+<worldbody>
+<body name="l" pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" damping="0.1"/>
+  <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/></body>
+</worldbody>
+<actuator><general name="a" joint="j" group="0" gainprm="1" gear="1" dyntype="filterexact" dynprm="1e-16"/></actuator></mujoco>

@@ -731,3 +731,102 @@ fn test_springref_with_gravity() {
         data.qpos[0]
     );
 }
+
+/// Zero joint stiffness and zero joint damping skip multiplication by `qpos`
+/// and `qvel` (`mj_springdamper`, MuJoCo 3.5.0 `engine_passive.c:136, 186`),
+/// so `0 * NaN` does not pollute `qfrc_spring`, `qfrc_damper`, or
+/// `qfrc_passive` after a singular mass matrix triggers a `NaN` step.
+#[test]
+fn zero_joint_stiffness_and_damping_do_not_multiply_nan_state() {
+    let singular_docs = [
+        // 0832e56afc581866: three slides and three hinges on one axis at one point
+        r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint type="slide"/><joint type="slide"/><joint type="slide"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#,
+        // 583e3fbc60b8e449: hinge then ball at body origin
+        r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint type="hinge"/><joint type="ball"/><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#,
+        // 642e176d566067f9: two hinges then ball at body origin
+        r#"<mujoco><worldbody><body name="b" pos="0 0 1"><joint type="hinge"/><joint type="hinge"/><joint type="ball"/><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#,
+    ];
+
+    for (idx, xml) in singular_docs.iter().enumerate() {
+        let model = load_model(xml).expect("singular mass-matrix fixture should load");
+        let mut data = model.make_data();
+        for i in 0..model.nv {
+            let v = 0.1 * f64::from(1 + u8::try_from(i % 3).unwrap_or(0));
+            data.qvel[i] = v;
+        }
+        data.step(&model)
+            .expect("singular step completes with warning/reset");
+        data.forward(&model).expect("post-step forward completes");
+
+        for dof in 0..model.nv {
+            assert!(
+                data.qfrc_spring[dof].to_bits() == 0.0_f64.to_bits(),
+                "doc {idx} dof {dof}: expected +0.0 qfrc_spring, got {}",
+                data.qfrc_spring[dof]
+            );
+            assert!(
+                data.qfrc_damper[dof].to_bits() == 0.0_f64.to_bits(),
+                "doc {idx} dof {dof}: expected +0.0 qfrc_damper, got {}",
+                data.qfrc_damper[dof]
+            );
+            assert!(
+                data.qfrc_passive[dof].to_bits() == 0.0_f64.to_bits(),
+                "doc {idx} dof {dof}: expected +0.0 qfrc_passive, got {}",
+                data.qfrc_passive[dof]
+            );
+        }
+    }
+
+    // Isolated 1-DOF checks: zero stiffness ignores NaN qpos while nonzero
+    // damping stays finite; zero damping ignores NaN qvel while nonzero
+    // stiffness stays finite.
+    let mut one_dof = load_model(
+        r#"<mujoco><option gravity="0 0 0"/><worldbody><body><joint name="h" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#,
+    )
+    .expect("1-dof model loads");
+
+    one_dof.jnt_stiffness[0] = 0.0;
+    one_dof.jnt_damping[0] = 2.0;
+    one_dof.dof_damping[0] = 2.0;
+    let mut d_stiff0 = one_dof.make_data();
+    d_stiff0.qpos[0] = f64::NAN;
+    d_stiff0.qvel[0] = 1.5;
+    d_stiff0.forward(&one_dof).expect("forward completes");
+    assert!(d_stiff0.qfrc_spring[0].to_bits() == 0.0_f64.to_bits());
+    assert!(
+        d_stiff0.qfrc_damper[0].is_finite() && (d_stiff0.qfrc_damper[0] - (-3.0)).abs() < 1e-15
+    );
+    assert!(
+        d_stiff0.qfrc_passive[0].is_finite() && (d_stiff0.qfrc_passive[0] - (-3.0)).abs() < 1e-15
+    );
+
+    one_dof.jnt_stiffness[0] = 4.0;
+    one_dof.jnt_damping[0] = 0.0;
+    one_dof.dof_damping[0] = 0.0;
+    let mut d_damp0 = one_dof.make_data();
+    d_damp0.qpos[0] = 0.5;
+    d_damp0.qvel[0] = f64::NAN;
+    d_damp0.forward(&one_dof).expect("forward completes");
+    assert!(d_damp0.qfrc_spring[0].is_finite() && (d_damp0.qfrc_spring[0] - (-2.0)).abs() < 1e-15);
+    assert!(d_damp0.qfrc_damper[0].to_bits() == 0.0_f64.to_bits());
+    assert!(
+        d_damp0.qfrc_passive[0].is_finite() && (d_damp0.qfrc_passive[0] - (-2.0)).abs() < 1e-15
+    );
+
+    // Multi-DOF (hinge + ball) mixed dof_damping: zero-damped DOFs ignore NaN
+    // qvel while the nonzero-damped ball DOF stays finite.
+    let mut multi_dof = load_model(singular_docs[1]).expect("hinge+ball loads");
+    multi_dof.dof_damping = vec![0.0, 0.0, 2.0, 0.0];
+    let mut d_multi = multi_dof.make_data();
+    d_multi.qvel[0] = f64::NAN;
+    d_multi.qvel[1] = f64::NAN;
+    d_multi.qvel[2] = 1.5;
+    d_multi.qvel[3] = f64::NAN;
+    d_multi
+        .forward(&multi_dof)
+        .expect("multi-dof forward completes");
+    assert_eq!(d_multi.qfrc_damper[0].to_bits(), 0.0_f64.to_bits());
+    assert_eq!(d_multi.qfrc_damper[1].to_bits(), 0.0_f64.to_bits());
+    assert!(d_multi.qfrc_damper[2].is_finite() && (d_multi.qfrc_damper[2] - (-3.0)).abs() < 1e-15);
+    assert_eq!(d_multi.qfrc_damper[3].to_bits(), 0.0_f64.to_bits());
+}

@@ -309,7 +309,7 @@ pub fn assemble_unified_constraints(model: &Model, data: &mut Data) {
             .iter()
             .filter(|c| !c.is_passive(model) && !c.is_excluded())
         {
-            let is_pyramidal = c.dim >= 3 && model.cone == 0 && c.mu[0] >= 1e-10;
+            let is_pyramidal = c.dim >= 2 && model.cone == 0 && c.mu[0] >= 1e-10;
             if is_pyramidal {
                 nefc += 2 * (c.dim - 1);
             } else {

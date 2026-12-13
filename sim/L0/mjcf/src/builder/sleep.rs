@@ -86,24 +86,20 @@ pub fn check_tendon_sleep_policies(model: &Model) -> Result<()> {
 }
 
 /// With sleep enabled and a tree whose policy is `init`, refuse the model
-/// [`Model::try_make_data`] refuses for those trees: one that cannot be put to
-/// sleep ([`MakeDataError::InitSleep`]) or whose forward pass before it fails
-/// ([`MakeDataError::InitForward`]), as MuJoCo's compiler makes a `mjData`
-/// for them, last (`user_model.cc:5159-5185`). A model `try_make_data`
-/// refuses for another reason first is not refused here, so its `init` trees
-/// are not put to sleep at load.
+/// [`Model::check_init_sleep`] refuses for those trees: one that cannot be put
+/// to sleep ([`MakeDataError::InitSleep`]) or whose forward pass before it
+/// fails ([`MakeDataError::InitForward`]), as MuJoCo's compiler makes a
+/// `mjData` for them, last (`user_model.cc:5159-5185`). Using
+/// [`Model::check_init_sleep`] checks the `init` trees even when
+/// [`Model::try_make_data`] would refuse the model for another reason first
+/// (such as a range [`Model::check_ranges`] refuses under `D-MODEL-CHECKS`).
 ///
 /// # Errors
 /// For trees that cannot be put to sleep, MuJoCo's message
 /// (`engine_io.c:1490-1492`) on one line, with the root body's name and id;
 /// for the forward pass, [`MakeDataError::InitForward`]'s.
 pub fn check_init_sleep(model: &Model) -> Result<()> {
-    if model.enableflags & sim_core::ENABLE_SLEEP == 0
-        || !model.tree_sleep_policy.contains(&SleepPolicy::Init)
-    {
-        return Ok(());
-    }
-    match model.try_make_data() {
+    match model.check_init_sleep() {
         Err(MakeDataError::InitSleep {
             marked,
             slept,
@@ -118,6 +114,6 @@ pub fn check_init_sleep(model: &Model) -> Result<()> {
             )))
         }
         Err(e @ MakeDataError::InitForward(_)) => Err(MjcfError::invalid_model(e.to_string())),
-        _ => Ok(()),
+        Ok(()) | Err(_) => Ok(()),
     }
 }

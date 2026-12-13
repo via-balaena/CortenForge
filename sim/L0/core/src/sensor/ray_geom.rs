@@ -62,6 +62,7 @@ pub fn mj_ray(
                     pnt,
                     vec,
                 )
+                .0
             }),
             GeomType::Sdf if is_loaded_sdf(model, g) => model.geom_mesh[g]
                 .and_then(|m| model.mesh_data[m].octree())
@@ -165,6 +166,19 @@ pub fn ray_geom(
     vec: &Vector3<f64>,
     geom_type: GeomType,
 ) -> f64 {
+    ray_geom_with_normal(pos, mat, size, pnt, vec, geom_type).0
+}
+
+/// `mju_rayGeom` (`engine_ray.c:972-998`) with its surface normal in the
+/// world's frame (zero where the ray misses).
+pub fn ray_geom_with_normal(
+    pos: &Vector3<f64>,
+    mat: &Matrix3<f64>,
+    size: &Vector3<f64>,
+    pnt: &Vector3<f64>,
+    vec: &Vector3<f64>,
+    geom_type: GeomType,
+) -> (f64, [f64; 3]) {
     let size = [size.x, size.y, size.z];
     match geom_type {
         GeomType::Plane => ray_plane(pos, mat, &size, pnt, vec),
@@ -172,8 +186,11 @@ pub fn ray_geom(
         GeomType::Capsule => ray_capsule(pos, mat, &size, pnt, vec),
         GeomType::Ellipsoid => ray_ellipsoid(pos, mat, &size, pnt, vec),
         GeomType::Cylinder => ray_cylinder(pos, mat, &size, pnt, vec),
-        GeomType::Box => ray_box(pos, mat, &size, pnt, vec).0,
-        GeomType::Mesh | GeomType::Hfield | GeomType::Sdf => -1.0,
+        GeomType::Box => {
+            let (x, _, normal) = ray_box(pos, mat, &size, pnt, vec);
+            (x, normal)
+        }
+        GeomType::Mesh | GeomType::Hfield | GeomType::Sdf => (-1.0, [0.0; 3]),
     }
 }
 
@@ -215,56 +232,73 @@ fn ray_quad(a: f64, b: f64, c: f64) -> (f64, [f64; 2]) {
     (nearest, x)
 }
 
-/// `ray_plane`: its front face only, within its size where that is above 0.
+/// `ray_plane` (`engine_ray.c:204-238`): its front face only, within its size
+/// where that is above 0, with the plane's +z normal (`mat` column 2).
 fn ray_plane(
     pos: &Vector3<f64>,
     mat: &Matrix3<f64>,
     size: &[f64; 3],
     pnt: &Vector3<f64>,
     vec: &Vector3<f64>,
-) -> f64 {
+) -> (f64, [f64; 3]) {
+    let miss = (-1.0, [0.0; 3]);
     let (lp, lv) = ray_map(pos, mat, pnt, vec);
     if lv[2] > -MJ_MINVAL {
-        return -1.0;
+        return miss;
     }
     let x = -lp[2] / lv[2];
     if x < 0.0 {
-        return -1.0;
+        return miss;
     }
     let p0 = lp[0] + x * lv[0];
     let p1 = lp[1] + x * lv[1];
     if (size[0] <= 0.0 || p0.abs() <= size[0]) && (size[1] <= 0.0 || p1.abs() <= size[1]) {
-        x
+        (x, [mat[(0, 2)], mat[(1, 2)], mat[(2, 2)]])
     } else {
-        -1.0
+        miss
     }
 }
 
-/// `ray_sphere`: a sphere of radius `√dist_sqr` about `pos` (the bounding
-/// sphere of the other types too).
-fn ray_sphere(pos: &Vector3<f64>, dist_sqr: f64, pnt: &Vector3<f64>, vec: &Vector3<f64>) -> f64 {
+/// `ray_sphere` (`engine_ray.c:242-268`): a sphere of radius `√dist_sqr`
+/// about `pos` (the bounding sphere of the other types too), with its outward
+/// unit normal in the world's frame.
+fn ray_sphere(
+    pos: &Vector3<f64>,
+    dist_sqr: f64,
+    pnt: &Vector3<f64>,
+    vec: &Vector3<f64>,
+) -> (f64, [f64; 3]) {
     let dif = [pnt.x - pos.x, pnt.y - pos.y, pnt.z - pos.z];
     let a = vec.x * vec.x + vec.y * vec.y + vec.z * vec.z;
     let b = vec.x * dif[0] + vec.y * dif[1] + vec.z * dif[2];
     let c = dif[0] * dif[0] + dif[1] * dif[1] + dif[2] * dif[2] - dist_sqr;
-    ray_quad(a, b, c).0
+    let x = ray_quad(a, b, c).0;
+    if x < 0.0 {
+        return (-1.0, [0.0; 3]);
+    }
+    let hit = [pnt.x + vec.x * x, pnt.y + vec.y * x, pnt.z + vec.z * x];
+    let mut normal = [hit[0] - pos.x, hit[1] - pos.y, hit[2] - pos.z];
+    normalize3(&mut normal);
+    (x, normal)
 }
 
-/// `ray_capsule`: its round side between its flat ends, then each cap's
-/// half sphere, the nearest crossing of the three.
+/// `ray_capsule` (`engine_ray.c:272-354`): its round side between its flat
+/// ends, then each cap's half sphere, the nearest crossing of the three, with
+/// its outward normal turned by `mat`.
 fn ray_capsule(
     pos: &Vector3<f64>,
     mat: &Matrix3<f64>,
     size: &[f64; 3],
     pnt: &Vector3<f64>,
     vec: &Vector3<f64>,
-) -> f64 {
+) -> (f64, [f64; 3]) {
     let ssz = size[0] + size[1];
-    if ray_sphere(pos, ssz * ssz, pnt, vec) < 0.0 {
-        return -1.0;
+    if ray_sphere(pos, ssz * ssz, pnt, vec).0 < 0.0 {
+        return (-1.0, [0.0; 3]);
     }
     let (lp, lv) = ray_map(pos, mat, pnt, vec);
     let mut x = -1.0;
+    let mut part: i32 = 0;
 
     let a = lv[0] * lv[0] + lv[1] * lv[1];
     let b = lv[0] * lp[0] + lv[1] * lp[1];
@@ -272,6 +306,7 @@ fn ray_capsule(
     let (sol, _) = ray_quad(a, b, c);
     if sol >= 0.0 && (lp[2] + sol * lv[2]).abs() <= size[1] && (x < 0.0 || sol < x) {
         x = sol;
+        part = 0;
     }
 
     let mut ldif = [lp[0], lp[1], lp[2] - size[1]];
@@ -281,6 +316,7 @@ fn ray_capsule(
     for xi in ray_quad(a, b, c).1 {
         if xi >= 0.0 && lp[2] + xi * lv[2] >= size[1] && (x < 0.0 || xi < x) {
             x = xi;
+            part = 1;
         }
     }
 
@@ -290,42 +326,67 @@ fn ray_capsule(
     for xi in ray_quad(a, b, c).1 {
         if xi >= 0.0 && lp[2] + xi * lv[2] <= -size[1] && (x < 0.0 || xi < x) {
             x = xi;
+            part = -1;
         }
     }
-    x
+    if x < 0.0 {
+        return (-1.0, [0.0; 3]);
+    }
+    let mut normal = [
+        lp[0] + lv[0] * x,
+        lp[1] + lv[1] * x,
+        if part == 0 {
+            0.0
+        } else {
+            lp[2] + lv[2] * x - size[1] * f64::from(part)
+        },
+    ];
+    normalize3(&mut normal);
+    (x, mul_mat_vec3(mat, &normal))
 }
 
-/// `ray_ellipsoid`: the ray scaled by the inverse squared half axes.
+/// `ray_ellipsoid` (`engine_ray.c:358-397`): the ray scaled by the inverse
+/// squared half axes, with the ellipsoid gradient normalized and turned by
+/// `mat`.
 fn ray_ellipsoid(
     pos: &Vector3<f64>,
     mat: &Matrix3<f64>,
     size: &[f64; 3],
     pnt: &Vector3<f64>,
     vec: &Vector3<f64>,
-) -> f64 {
+) -> (f64, [f64; 3]) {
     let (lp, lv) = ray_map(pos, mat, pnt, vec);
-    let s = size.map(|h| 1.0 / (h * h));
-    let a = s[0] * lv[0] * lv[0] + s[1] * lv[1] * lv[1] + s[2] * lv[2] * lv[2];
-    let b = s[0] * lv[0] * lp[0] + s[1] * lv[1] * lp[1] + s[2] * lv[2] * lp[2];
-    let c = s[0] * lp[0] * lp[0] + s[1] * lp[1] * lp[1] + s[2] * lp[2] * lp[2] - 1.0;
-    ray_quad(a, b, c).0
+    let inv2 = size.map(|h| 1.0 / (h * h));
+    let a = inv2[0] * lv[0] * lv[0] + inv2[1] * lv[1] * lv[1] + inv2[2] * lv[2] * lv[2];
+    let b = inv2[0] * lv[0] * lp[0] + inv2[1] * lv[1] * lp[1] + inv2[2] * lv[2] * lp[2];
+    let c = inv2[0] * lp[0] * lp[0] + inv2[1] * lp[1] * lp[1] + inv2[2] * lp[2] * lp[2] - 1.0;
+    let x = ray_quad(a, b, c).0;
+    if x < 0.0 {
+        return (-1.0, [0.0; 3]);
+    }
+    let hit = [lp[0] + lv[0] * x, lp[1] + lv[1] * x, lp[2] + lv[2] * x];
+    let mut normal = [inv2[0] * hit[0], inv2[1] * hit[1], inv2[2] * hit[2]];
+    normalize3(&mut normal);
+    (x, mul_mat_vec3(mat, &normal))
 }
 
-/// `ray_cylinder`: each flat end within its radius, then its round side
-/// between them, the nearest crossing.
+/// `ray_cylinder` (`engine_ray.c:401-486`): each flat end within its radius,
+/// then its round side between them, the nearest crossing, with its outward
+/// normal turned by `mat`.
 fn ray_cylinder(
     pos: &Vector3<f64>,
     mat: &Matrix3<f64>,
     size: &[f64; 3],
     pnt: &Vector3<f64>,
     vec: &Vector3<f64>,
-) -> f64 {
+) -> (f64, [f64; 3]) {
     let ssz = size[0] * size[0] + size[1] * size[1];
-    if ray_sphere(pos, ssz, pnt, vec) < 0.0 {
-        return -1.0;
+    if ray_sphere(pos, ssz, pnt, vec).0 < 0.0 {
+        return (-1.0, [0.0; 3]);
     }
     let (lp, lv) = ray_map(pos, mat, pnt, vec);
     let mut x = -1.0;
+    let mut part = 0.0;
     if lv[2].abs() > MJ_MINVAL {
         for side in [-1.0, 1.0] {
             let sol = (side * size[1] - lp[2]) / lv[2];
@@ -334,6 +395,7 @@ fn ray_cylinder(
                 let p1 = lp[1] + sol * lv[1];
                 if p0 * p0 + p1 * p1 <= size[0] * size[0] && (x < 0.0 || sol < x) {
                     x = sol;
+                    part = side;
                 }
             }
         }
@@ -344,8 +406,19 @@ fn ray_cylinder(
     let (sol, _) = ray_quad(a, b, c);
     if sol >= 0.0 && (lp[2] + sol * lv[2]).abs() <= size[1] && (x < 0.0 || sol < x) {
         x = sol;
+        part = 0.0;
     }
-    x
+    if x < 0.0 {
+        return (-1.0, [0.0; 3]);
+    }
+    let normal = if part == 0.0 {
+        let mut nrm = [lp[0] + lv[0] * x, lp[1] + lv[1] * x, 0.0];
+        normalize3(&mut nrm);
+        nrm
+    } else {
+        [0.0, 0.0, part]
+    };
+    (x, mul_mat_vec3(mat, &normal))
 }
 
 /// `ray_box`: each face within its rectangle, the nearest crossing; each
@@ -364,7 +437,7 @@ pub(super) fn ray_box(
     const IFACE: [[usize; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
     let mut all = [-1.0; 6];
     let ssz = size[0] * size[0] + size[1] * size[1] + size[2] * size[2];
-    if ray_sphere(pos, ssz, pnt, vec) < 0.0 {
+    if ray_sphere(pos, ssz, pnt, vec).0 < 0.0 {
         return (-1.0, all, [0.0; 3]);
     }
     let (lp, lv) = ray_map(pos, mat, pnt, vec);

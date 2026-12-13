@@ -312,13 +312,7 @@ fn geom_flex_contact(
 ) -> Contact {
     let (condim, gap, solref, solimp, mu) = contact_param_geom_flex(model, g, f);
     let mu = assign_friction(model, &mu);
-    let dim = match condim {
-        1 => 1,
-        4 => 4,
-        5 => 5,
-        6 => 6,
-        _ => 3,
-    };
+    let dim = usize::try_from(condim).unwrap_or(0);
     let (normal, frame) = make_frame(&Vector3::from(raw.normal), &Vector3::zeros());
     Contact {
         pos: Vector3::from(raw.pos),

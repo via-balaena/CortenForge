@@ -1030,3 +1030,183 @@ fn recompute_derived_refuses_a_backwards_limited_range() {
         "a refused recompute changed the model"
     );
 }
+
+fn assert_bits_or_close(label: &str, got: &[f64], want_bits: &[u64]) {
+    const BITWISE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    assert_eq!(got.len(), want_bits.len(), "{label}: length mismatch");
+    for (i, (&g, &wb)) in got.iter().zip(want_bits).enumerate() {
+        let w = f64::from_bits(wb);
+        if BITWISE {
+            assert_eq!(
+                g.to_bits(),
+                wb,
+                "{label}[{i}]: got {g} (0x{:016x}), want {w} (0x{wb:016x})",
+                g.to_bits()
+            );
+        } else {
+            assert!(
+                g.is_finite() && w.is_finite() && (g - w).abs() <= 1e-14,
+                "{label}[{i}]: got {g}, want {w}"
+            );
+        }
+    }
+}
+
+/// `recompute_derived` remakes connect and weld `eq_data` at `qpos0` as
+/// MuJoCo 3.5.0's `mj_setConst` (`engine_setconst.c:783-839`): a body connect's
+/// second anchor follows `body_pos`/`body_quat`, a site connect's row is
+/// cleared to zero, a site weld's row is kept, and a body weld keeps (and
+/// normalizes) a non-zero relative quaternion until `eq_data[6..10]` is zeroed.
+#[test]
+fn recompute_derived_remakes_connect_and_weld_eq_data() {
+    const XML: &str = r#"<mujoco>
+  <worldbody>
+    <body name="b1" pos="1 0 0"><joint name="j1" type="slide" axis="1 0 0"/><geom type="sphere" size="0.1"/><site name="s1" pos="0.1 0 0"/></body>
+    <body name="b2" pos="2 0 0"><joint name="j2" type="hinge" axis="0 0 1"/><geom type="sphere" size="0.1"/><site name="s2" pos="0 0.2 0"/></body>
+  </worldbody>
+  <equality>
+    <connect body1="b1" body2="b2" anchor="0.5 0 0"/>
+    <weld body1="b1" body2="b2"/>
+    <connect site1="s1" site2="s2"/>
+    <weld site1="s1" site2="s2"/>
+  </equality>
+</mujoco>"#;
+
+    let mut model = load_model(XML).unwrap();
+    // Idempotence on a built model holding connects and welds.
+    let before = debug_text_without_nan(&model).expect("built model holds no NaN");
+    model.recompute_derived().unwrap();
+    assert_eq!(format!("{model:#?}"), before);
+
+    model.body_pos[1].x = 1.25;
+    let half = 0.3_f64;
+    model.body_quat[2] = nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+        half.cos(),
+        0.0,
+        0.0,
+        half.sin(),
+    ));
+    model.eq_data[1][6] = 2.0; // unnormalized non-zero relative quaternion
+    model.eq_data[2][0] = 99.0; // dirtied site-connect row
+
+    model.recompute_derived().unwrap();
+
+    assert_bits_or_close(
+        "pass1 body connect",
+        &model.eq_data[0],
+        &[
+            0x3fe0_0000_0000_0000,
+            0,
+            0,
+            0xbfca_6926_3c48_5b14,
+            0x3fc2_118d_17a5_4158,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0x3ff0_0000_0000_0000,
+        ],
+    );
+    assert_bits_or_close(
+        "pass1 body weld non-zero quat normalized",
+        &model.eq_data[1],
+        &[
+            0,
+            0,
+            0,
+            0x3ff0_0000_0000_0000,
+            0,
+            0,
+            0x3ff0_0000_0000_0000,
+            0,
+            0,
+            0,
+            0x3ff0_0000_0000_0000,
+        ],
+    );
+    assert_bits_or_close("pass1 site connect zeroed", &model.eq_data[2], &[0; 11]);
+    assert_bits_or_close(
+        "pass1 site weld kept",
+        &model.eq_data[3],
+        &[
+            0,
+            0x3ff0_0000_0000_0000,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0x3ff0_0000_0000_0000,
+        ],
+    );
+
+    // Zero the weld quaternion sentinel to re-derive anchor and relative pose.
+    model.eq_data[1][6..10].fill(0.0);
+    model.recompute_derived().unwrap();
+    assert_bits_or_close(
+        "pass2 body weld re-derived",
+        &model.eq_data[1],
+        &[
+            0,
+            0,
+            0,
+            0x3fe8_0000_0000_0000,
+            0,
+            0,
+            0x3fee_921d_d42f_09ba,
+            0,
+            0,
+            0x3fd2_e9cd_95ba_ba33,
+            0x3ff0_0000_0000_0000,
+        ],
+    );
+}
+
+/// `recompute_derived` recomputes `flexedge_length0` at `qpos0` across every
+/// flex (`flex_rigid` included), matching MuJoCo 3.5.0's `mj_setConst`
+/// (`engine_setconst.c:591-616`).
+#[test]
+fn recompute_derived_recomputes_flexedge_length0() {
+    const XML: &str = r#"<mujoco>
+  <worldbody>
+    <flexcomp name="f" type="grid" count="2 2 1" spacing="0.5 0.5 0.5" radius="0.05" mass="1"/>
+  </worldbody>
+</mujoco>"#;
+
+    let mut model = load_model(XML).unwrap();
+    let before = debug_text_without_nan(&model).expect("built flex model holds no NaN");
+    model.recompute_derived().unwrap();
+    assert_eq!(format!("{model:#?}"), before);
+
+    let expected_bits = [
+        0x3fe0_0000_0000_0000,
+        0x3fe1_e377_9b97_f4a8,
+        0x3fd0_0000_0000_0000,
+        0x3fe0_0000_0000_0000,
+        0x3fe1_e377_9b97_f4a8,
+    ];
+
+    model.body_pos[1].x += 0.25;
+    assert!(!model.flex_rigid[0]);
+    model.flexedge_length0.clear();
+    model.recompute_derived().unwrap();
+    assert_bits_or_close(
+        "flexedge_length0 (non-rigid)",
+        &model.flexedge_length0,
+        &expected_bits,
+    );
+
+    model.flex_rigid[0] = true;
+    model.flexedge_length0.clear();
+    model.recompute_derived().unwrap();
+    assert!(model.flex_rigid[0]);
+    assert_bits_or_close(
+        "flexedge_length0 (rigid)",
+        &model.flexedge_length0,
+        &expected_bits,
+    );
+}

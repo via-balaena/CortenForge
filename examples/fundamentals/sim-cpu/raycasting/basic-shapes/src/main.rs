@@ -85,7 +85,7 @@ fn cast_rays(
         .iter()
         .map(|&(name, x, expected)| {
             let origin = Point3::new(x, 0.0, RAY_Z);
-            let hit = raycast_scene(model, data, origin, dir, 20.0, None, None);
+            let hit = raycast_scene(model, data, origin, dir, 20.0, true, None, None);
             (name, expected, hit.map(|h| h.hit))
         })
         .collect()

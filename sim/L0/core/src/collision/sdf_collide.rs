@@ -29,12 +29,8 @@ fn cap_sdf_contacts(contacts: &mut Vec<SdfContact>, max: usize) {
         return;
     }
 
-    // Sort by penetration depth (deepest first)
-    contacts.sort_by(|a, b| {
-        b.penetration
-            .partial_cmp(&a.penetration)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // Sort by penetration depth (deepest first, NaN ahead of finite)
+    contacts.sort_by(|a, b| crate::sdf::cmp_penetration_desc(a.penetration, b.penetration));
 
     // Estimate spacing from contact extent to hit the cap
     let extent_sq = contacts
