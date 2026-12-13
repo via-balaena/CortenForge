@@ -15,6 +15,18 @@
 //! per backend, with the whole of each language available. The plan behind
 //! the split is `docs/SOFT_CONTACT_ARCHITECTURE_RECON.md` §13–§14.
 //!
+//! ## One front end, two backends
+//!
+//! The front end checks the subset and lowers the sources to a typed
+//! intermediate form. Two backends print it:
+//! - **WGSL**, through [`translate`];
+//! - **PTX** for NVIDIA's driver, through [`ptx`]. It inlines every call,
+//!   rounds every f32 operation as the CPU does, and makes the choices Rust
+//!   leaves open (`min` of `+0` and `−0`) as rustc's x86-64 code makes them.
+//!   So its kernels compute an x86-64 CPU's f32 bit for bit
+//!   (`docs/SOFT_GPU_PTX_SPIKE_PLAN.md` §10d,
+//!   `docs/SOFT_CUDA_EXECUTOR_PLAN.md`).
+//!
 //! ## The subset
 //!
 //! **Items:** `fn` (plain or `const`), `#[repr(C)]` structs with named fields,
@@ -74,11 +86,14 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
-mod emit;
+mod front;
+mod ir;
+pub mod ptx;
+mod wgsl;
 
 use std::path::Path;
 
-pub use emit::METHODS;
+pub use front::METHODS;
 
 /// One Rust source file of shared math.
 #[derive(Clone, Copy, Debug)]
@@ -128,6 +143,13 @@ pub enum Error {
     /// There was nothing to translate.
     #[error("no sources were given")]
     NoSources,
+    /// The PTX backend met something it cannot emit: a call to a function
+    /// the sources do not hold, or values of the wrong kind for an operation.
+    #[error("PTX: {message}")]
+    Ptx {
+        /// What could not be emitted.
+        message: String,
+    },
     /// The committed WGSL differs from what the sources generate.
     #[error("{path} is stale ({difference}); regenerate it with `{command}`")]
     Stale {
@@ -146,7 +168,7 @@ pub enum Error {
 /// [`Error::Refused`] if a source leaves the subset, and [`Error::Invalid`] if
 /// naga rejects the result.
 pub fn translate(sources: &[Source<'_>]) -> Result<String, Error> {
-    let wgsl = emit::module(sources)?;
+    let wgsl = wgsl::module(&front::lower(sources)?);
     validate(&wgsl)?;
     Ok(wgsl)
 }

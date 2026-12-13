@@ -209,6 +209,22 @@ backlog wants to be visible anyway. ⚠ It remains powerless over a PR: no
 merge-blocking shard measures coverage, per **Enforcement → "What CI does NOT
 run"** below.
 
+**Crates whose tests need hardware.** A second, narrower deferral, separate
+from the list above. `COVERAGE_NEEDS_HARDWARE` in `xtask/src/grade.rs` pairs
+such a crate with the variable a run sets to declare the hardware present. Today
+that is `sim-cuda` with `CF_REQUIRE_CUDA`.
+- **Where the run declares the hardware**, the crate's coverage is graded like
+  any other's, from its first grade. Its tests honour the same variable, so
+  without the hardware they fail rather than skip, and the grade is F, not a
+  deferral.
+- **Where the run does not declare it**, as on every CI runner, its hardware
+  tests skip, so the number measures only what runs anywhere. The threshold is
+  then deferred, and the detail line says why and how to have it enforced.
+
+Deferring everywhere would let a drop in its coverage on the hardware fail
+nowhere, and refuse a completion record to a crate above the bar. Enforcing
+everywhere would grade the runner rather than the crate.
+
 ⚠ And it does **not** make that job green. `cf-viewer` is measured, fails at
 33.8 %, and is deliberately not deferred; the other crates already known to sit
 under the bar — sim-core, sim-mjcf, sim-bevy, cf-device-geometry — are not

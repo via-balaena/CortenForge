@@ -307,7 +307,15 @@ fn install_git_hooks_in(root: Root<'_>) -> Result<()> {
 /// shipped green. That is the same class as this arc's original bug: installer wiring
 /// with no gate on it. The pairing now lives once, in `hook_install::HOOKS`.
 fn install_git_hooks_into(hooks_dir: &Path) -> Result<()> {
-    install_git_hooks_into_with(hooks_dir, &crate::hook_install::make_executable)
+    #[cfg(unix)]
+    let repair_bit: &dyn Fn(&Path) -> std::io::Result<()> = &crate::hook_install::make_executable;
+    // Off Unix there is no executable bit to repair (Git for Windows runs a hook
+    // through its own `sh`), and `install_git_hooks_into_with` never calls this.
+    // Naming the Unix-only `make_executable` here unconditionally kept xtask from
+    // compiling on Windows at all.
+    #[cfg(not(unix))]
+    let repair_bit: &dyn Fn(&Path) -> std::io::Result<()> = &|_| Ok(());
+    install_git_hooks_into_with(hooks_dir, repair_bit)
 }
 
 /// As above, with the executable-bit repair injected so a test can make it FAIL.
@@ -658,6 +666,11 @@ mod hook_tests {
     /// assertion still passes. That was measured, not imagined: it is exactly what
     /// the first version of this test did.
     fn run_hook(staged: &str, allow_mesh: bool) -> (bool, String) {
+        run_hook_staging(staged, b"solid x\n", allow_mesh)
+    }
+
+    /// [`run_hook`], staging `staged` with the bytes `content`.
+    fn run_hook_staging(staged: &str, content: &[u8], allow_mesh: bool) -> (bool, String) {
         // ⚠ Per-INVOCATION, not per-filename. Two tests both stage "part.stl", so a
         // name derived from the filename collided and they raced each other's
         // temp dir — cargo runs tests in parallel. It passed when run alone and
@@ -707,7 +720,7 @@ mod hook_tests {
         .expect("Cargo.toml");
         std::fs::create_dir_all(dir.join("src")).expect("src");
         std::fs::write(dir.join("src/main.rs"), b"fn main() {}\n").expect("main.rs");
-        std::fs::write(dir.join(staged), b"solid x\n").expect("fixture");
+        std::fs::write(dir.join(staged), content).expect("fixture");
         git(&["add", "-f", staged]);
 
         let hook = dir.join("hook.sh");
@@ -1110,6 +1123,9 @@ mod hook_tests {
     /// directions: the warning appears for a control-character path, and does not
     /// appear for ordinary ones.
     #[test]
+    // Unix only: Windows refuses a file name with a control character, so the
+    // fixture cannot be made there (measured: `InvalidFilename`, os error 123).
+    #[cfg(unix)]
     fn a_path_git_had_to_quote_is_announced_rather_than_dropped_in_silence() {
         let (ok, out, argv) = run_hook_with_crate_and_extra("demo", "we\nird.rs");
         assert!(ok, "the hook must still pass;\n{out}");
@@ -1277,6 +1293,181 @@ mod hook_tests {
             "the formatting step is noisy on the happy path ({} lines); captured \
              output must only be printed when it means something;\n{quiet}",
             quiet.lines().count()
+        );
+    }
+
+    /// The format step must check the staged crates, by name, and never the whole
+    /// workspace.
+    ///
+    /// ⚠ `cargo fmt --all` hands rustfmt every target root in the workspace on one
+    /// command line, which Windows caps at 32 767 characters: measured on a Windows
+    /// checkout of this repository, `os error 206`, so no commit could pass the hook
+    /// there.
+    #[test]
+    fn the_format_step_checks_the_staged_crates_not_the_workspace() {
+        let (ok, out, argv) = run_hook_with_crate("demo", false);
+        assert!(ok, "the ordinary case must pass;\n{out}");
+        let fmt = argv
+            .iter()
+            .find(|a| a.starts_with("fmt"))
+            .unwrap_or_else(|| panic!("the format step never ran; argv = {argv:?}\n{out}"));
+        assert!(
+            fmt.contains("-p demo-crate") && fmt.contains("--check"),
+            "the format step did not check the staged crate: {fmt:?}\n{out}"
+        );
+        assert!(
+            !fmt.contains("--all"),
+            "the format step checked the whole workspace: {fmt:?}\n{out}"
+        );
+    }
+
+    /// Staged formatter configuration must be checked against EVERY crate.
+    ///
+    /// ⚠ A commit that changes only `rustfmt.toml` stages no Rust file, so a format
+    /// step keyed on the staged crates alone checked nothing and passed it — while
+    /// the configuration reformats the whole workspace. Measured, against a scratch
+    /// repo, when the step was first scoped to staged crates.
+    #[test]
+    fn staged_formatter_config_is_checked_against_every_crate() {
+        // A setting that `src/main.rs`, written with LF, does not meet.
+        let (ok, out) = run_hook_staging("rustfmt.toml", b"newline_style = \"Windows\"\n", false);
+        assert!(
+            !ok,
+            "a formatter config that misformats the crate passed;\n{out}"
+        );
+        assert!(
+            out.contains("Checking formatting of every workspace crate")
+                && out.contains("rustfmt.toml")
+                && out.contains("Formatting check failed"),
+            "the staged config was not checked against the workspace;\n{out}"
+        );
+
+        // POSITIVE CONTROL: a config the crate already meets passes, through the
+        // same whole-workspace path.
+        let (ok, out) = run_hook_staging("rustfmt.toml", b"max_width = 100\n", false);
+        assert!(ok, "a formatter config the crate meets was refused;\n{out}");
+        assert!(
+            out.contains("Checking formatting of every workspace crate")
+                && out.contains("Formatting OK"),
+            "the whole-workspace path did not run;\n{out}"
+        );
+    }
+
+    /// Run the hook in a scratch repo staging `rustfmt.toml`, with `cargo` the
+    /// stub script `stub`; the hook's output and each cargo call's arguments.
+    fn run_hook_with_stub_cargo(stub: &str) -> (bool, String, Vec<String>) {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let uniq = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cf-stub-{}-{uniq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "scratch-repo setup failed at `git {}`",
+                args.join(" ")
+            );
+        };
+        git(&["init", "-q", "."]);
+        git(&["config", "user.email", "t@t"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("rustfmt.toml"), b"max_width = 100\n").expect("rustfmt.toml");
+        git(&["add", "rustfmt.toml"]);
+
+        let bin = dir.join("stubbin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let log = dir.join("cargo.log");
+        std::fs::write(
+            bin.join("cargo"),
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{stub}",
+                log.display()
+            ),
+        )
+        .expect("stub");
+        #[cfg(unix)]
+        crate::hook_install::make_executable(&bin.join("cargo")).expect("chmod stub");
+
+        let hook = dir.join("hook.sh");
+        std::fs::write(&hook, PRE_COMMIT_HOOK).expect("hook");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = Command::new("sh")
+            .arg(&hook)
+            .current_dir(&dir)
+            .env("PATH", path)
+            .env_remove("CF_ALLOW_MESH")
+            .output()
+            .expect("run hook");
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let calls = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        (out.status.success(), combined, calls)
+    }
+
+    /// A format command too long for the OS must be split until it fits, and a
+    /// crate too long on its own must fail rather than loop.
+    ///
+    /// ⚠ cargo fmt puts every target root of the crates it is given on ONE rustfmt
+    /// command line. On Windows, whose limit is 32 767 characters, this workspace
+    /// comes to about 63 000: measured, `os error 206` for `--all`, and for a commit
+    /// touching about a fifth of the crates.
+    #[test]
+    fn an_overlong_format_command_is_split_until_it_fits() {
+        // Three crates; any `fmt` naming two or more is "too long".
+        let members = "tree) printf 'a v0.0.0 (x)\\nb v0.0.0 (y)\\nc v0.0.0 (z)\\n' ;;";
+        let too_long =
+            "printf '%s\\n' 'The filename or extension is too long. (os error 206)' >&2; exit 1";
+        let stub = format!(
+            "case \"$1\" in\n{members}\nfmt) case \"$*\" in *'-p '*'-p '*) {too_long};; esac ;;\nesac\nexit 0\n"
+        );
+        let (ok, out, calls) = run_hook_with_stub_cargo(&stub);
+        assert!(
+            ok,
+            "the split format check did not pass;\n{out}\ncalls = {calls:?}"
+        );
+        assert!(out.contains("Formatting OK"), "{out}");
+        let fmt: Vec<&String> = calls.iter().filter(|c| c.starts_with("fmt")).collect();
+        for single in [
+            "fmt -p a -- --check",
+            "fmt -p b -- --check",
+            "fmt -p c -- --check",
+        ] {
+            assert!(
+                fmt.iter().any(|c| c.as_str() == single),
+                "no call checked one crate as `{single}`: {fmt:?}"
+            );
+        }
+        assert_eq!(
+            fmt.first().map(|c| c.as_str()),
+            Some("fmt -p a -p b -p c -- --check"),
+            "the whole list must be tried first, in one call"
+        );
+
+        // A single crate that is still too long cannot be split: it must fail,
+        // with the OS's reason, and not recurse forever.
+        let stub = format!("case \"$1\" in\n{members}\nfmt) {too_long};;\nesac\nexit 0\n");
+        let (ok, out, _) = run_hook_with_stub_cargo(&stub);
+        assert!(!ok, "a crate too long to check on its own passed;\n{out}");
+        assert!(
+            out.contains("os error 206") && out.contains("Formatting check failed"),
+            "the failure did not show its cause;\n{out}"
         );
     }
 

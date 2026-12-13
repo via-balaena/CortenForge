@@ -14,7 +14,6 @@
 )]
 
 mod conformance;
-mod fixtures;
 mod gates;
 
 use sim_core::validation::max_or_nan;

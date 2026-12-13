@@ -1,0 +1,46 @@
+# sim-cuda — Layer-0 CUDA: NVIDIA's driver API, bound by hand and loaded at
+# run time. Full story in src/lib.rs; the plan is
+# docs/SOFT_CUDA_EXECUTOR_PLAN.md.
+
+[package]
+name = "sim-cuda"
+description = "NVIDIA's CUDA driver API, loaded at run time, for running CortenForge's generated PTX"
+keywords = ["cuda", "ptx", "gpu", "physics", "simulation"]
+categories = ["hardware-support", "science", "simulation"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.cortenforge]
+tier = "L0-io"
+# `soft_tube` runs K2 on the 10k tube, ~13k steps, on the CPU executor beside the CUDA
+# one. The weekly coverage job runs every test binary instrumented, at
+# 164–1 226x the time (sim-soft-explicit's Cargo.toml), so it is kept out;
+# `soft` covers the same paths on the conformance fixtures.
+coverage_skip_binaries = ["soft_tube"]
+
+[dependencies]
+# Opens the driver library (nvcuda.dll, libcuda.so.1) at run time, so
+# building needs no CUDA toolkit and running needs only the driver.
+libloading = { workspace = true }
+# The `Pod` bound on device buffers: any bytes a copy brings back are a valid
+# value of the element type.
+bytemuck = { workspace = true }
+# Derive macro for the error type.
+thiserror = { workspace = true }
+# The explicit soft-body solver: its model, its `Executor` trait, and the
+# shared math and per-item kernels at f32 that the CPU executor runs, which
+# this crate's executor matches bit for bit.
+sim-soft-explicit = { workspace = true }
+
+[dev-dependencies]
+# Emits a kernel-dialect function as a PTX entry, so a test runs what the
+# generator makes, as the executor will, against the same Rust on the CPU.
+sim-wgsl-gen = { workspace = true }
+
+[lints]
+workspace = true

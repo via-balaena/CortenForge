@@ -1,11 +1,13 @@
-//! The translator: a syntax-directed walk from `syn`'s tree to WGSL text.
+//! The front end: a syntax-directed walk from `syn`'s tree to the typed IR
+//! ([`crate::ir`]) that the backends print.
 //!
 //! Every construct outside the subset is refused where it is met, with its
 //! line and column. The walk also tracks each expression's type, far enough
 //! to refuse the places where Rust and WGSL would type or round a literal
 //! differently. Other type errors are left to naga, which validates the whole
-//! module afterwards.
+//! WGSL module afterwards.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::Span;
@@ -15,6 +17,7 @@ use syn::{
     Local, Member, Pat, ReturnType, Stmt, Type, UnOp,
 };
 
+use crate::ir::{self, BinaryOp, IntSuffix, Kind, Ty, TyName, UnaryOp};
 use crate::{Error, Source};
 
 /// The methods the subset accepts, as `(Rust name, WGSL builtin, argument
@@ -24,12 +27,13 @@ use crate::{Error, Source};
 /// definitions differ (Rust rounds half away from zero, WGSL to even;
 /// `signum(0.0)` is 1 in Rust and `sign(0.0)` is 0 in WGSL), and `mul_add`,
 /// which Rust defines with one rounding and WGSL's `fma` does not. The
-/// trigonometric and exponential functions are left out until the shared
-/// math needs one; WGSL bounds their accuracy loosely.
+/// trigonometric, exponential and logarithmic functions are left out too:
+/// WGSL bounds their accuracy loosely, and neither the CPU's nor a GPU's
+/// equals another's, so the shared math writes the ones it needs in the
+/// subset (`ln`, in `sim-soft-explicit`'s `material.rs`).
 pub const METHODS: &[(&str, &str, usize)] = &[
     ("abs", "abs", 0),
     ("sqrt", "sqrt", 0),
-    ("ln", "log", 0),
     ("floor", "floor", 0),
     ("min", "min", 1),
     ("max", "max", 1),
@@ -40,10 +44,6 @@ pub const METHODS: &[(&str, &str, usize)] = &[
 /// binding with one of these names would silently capture the call.
 const BUILTINS_USED: &[&str] = &["select", "array", "f32", "u32", "i32", "bool"];
 
-/// The line length past which a statement's array or struct literal is
-/// broken into one element per line.
-const MAX_LINE: usize = 100;
-
 /// The characters that end a WGSL line comment in naga's lexer.
 const ENDS_A_COMMENT: [char; 7] = [
     '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
@@ -51,61 +51,6 @@ const ENDS_A_COMMENT: [char; 7] = [
 
 /// The prefix of the names the translator gives its own temporaries.
 const TEMPORARY: &str = "destructured_";
-
-/// An expression's type, as far as the translator tracks it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Ty {
-    /// The scalar alias `R`.
-    Real,
-    U32,
-    I32,
-    Bool,
-    /// Float literals, and operations on nothing else: Rust has not fixed
-    /// the type yet, and falls back to `f64` if nothing does.
-    FloatLiteral,
-    /// Integer literals, and operations on nothing else.
-    IntLiteral,
-    Array(Box<Self>, usize),
-    Struct(String),
-    /// Anything not tracked; naga checks it.
-    Unknown,
-}
-
-impl Ty {
-    /// The type two operands (or two `if` arms) share.
-    fn unify(left: &Self, right: &Self) -> Self {
-        match (left, right) {
-            (same, other) if same == other => same.clone(),
-            (Self::FloatLiteral, Self::Real) | (Self::Real, Self::FloatLiteral) => Self::Real,
-            (Self::IntLiteral, other) | (other, Self::IntLiteral)
-                if matches!(other, Self::U32 | Self::I32) =>
-            {
-                other.clone()
-            }
-            (Self::Array(left, length), Self::Array(right, other_length))
-                if length == other_length =>
-            {
-                Self::Array(Box::new(Self::unify(left, right)), *length)
-            }
-            _ => Self::Unknown,
-        }
-    }
-
-    /// Whether Rust could still pick `f64` for part of a value of this type.
-    fn holds_float_literal(&self) -> bool {
-        match self {
-            Self::FloatLiteral => true,
-            Self::Array(element, _) => element.holds_float_literal(),
-            _ => false,
-        }
-    }
-}
-
-/// A translated expression and its type.
-struct Typed {
-    text: String,
-    ty: Ty,
-}
 
 /// What every function can see: the sources' items.
 #[derive(Default)]
@@ -120,11 +65,24 @@ struct Tables {
     constants: BTreeMap<String, Ty>,
 }
 
-/// The WGSL module for `sources`, not yet validated.
-pub fn module(sources: &[Source<'_>]) -> Result<String, Error> {
-    if sources.is_empty() {
+/// The IR for `sources`, every one of them inside the subset.
+pub fn lower(sources: &[Source<'_>]) -> Result<ir::Module, Error> {
+    lower_with_kernels(sources, &[])
+}
+
+/// The IR for the shared math `shared`, inside the subset, and the kernels
+/// `kernels`, inside the kernel dialect: the subset with mutable bindings,
+/// loops, statement `if`s and slice parameters read at run time. A kernel
+/// may call the shared math; the shared math cannot see a kernel.
+pub fn lower_with_kernels(
+    shared: &[Source<'_>],
+    kernels: &[Source<'_>],
+) -> Result<ir::Module, Error> {
+    if shared.is_empty() && kernels.is_empty() {
         return Err(Error::NoSources);
     }
+    let sources: Vec<Source<'_>> = shared.iter().chain(kernels).copied().collect();
+    let sources = sources.as_slice();
     let files = sources
         .iter()
         .map(|source| {
@@ -145,28 +103,25 @@ pub fn module(sources: &[Source<'_>]) -> Result<String, Error> {
         .collect::<Result<Vec<_>, _>>()?;
     let tables = tables(sources, &files)?;
 
-    let mut out = String::from(
-        "// GENERATED by sim-wgsl-gen from the Rust sources listed below. Do not edit\n\
-         // this file: edit the sources and regenerate it (the freshness test that\n\
-         // fails names the command). The Rust scalar type `R` is written as `f32`.\n\
-         //\n\
-         // Sources:\n",
-    );
-    for source in sources {
-        push_line(&mut out, &format!("//   {}", source.path));
-    }
-    for (source, file) in sources.iter().zip(&files) {
+    let mut units = Vec::new();
+    for (index, (source, file)) in sources.iter().zip(&files).enumerate() {
         let translator = Translator {
             path: source.path,
             tables: &tables,
+            kernel: index >= shared.len(),
+            selecting: Cell::new(0),
         };
-        push_line(&mut out, &format!("\n// ---- {} ----", source.path));
-        for item in &file.items {
-            out.push('\n');
-            translator.item(item, &mut out)?;
-        }
+        let items = file
+            .items
+            .iter()
+            .map(|item| translator.item(item))
+            .collect::<Result<_, _>>()?;
+        units.push(ir::Unit {
+            path: source.path.to_string(),
+            items,
+        });
     }
-    Ok(out)
+    Ok(ir::Module { units })
 }
 
 /// The item tables, in two passes: struct names first, since field,
@@ -201,6 +156,8 @@ fn tables(sources: &[Source<'_>], files: &[syn::File]) -> Result<Tables, Error> 
         let translator = Translator {
             path: source.path,
             tables: &tables,
+            kernel: false,
+            selecting: Cell::new(0),
         };
         for item in &file.items {
             match item {
@@ -246,14 +203,31 @@ fn refusal(path: &str, span: Span, message: &dyn std::fmt::Display) -> Error {
 struct Translator<'a> {
     path: &'a str,
     tables: &'a Tables,
+    /// Whether this file is a kernel's, in the kernel dialect.
+    kernel: bool,
+    /// How many `if` expressions' arms are being lowered around the current
+    /// expression. On the GPU both arms of one run, so a kernel may read a
+    /// slice in neither.
+    selecting: Cell<u32>,
 }
 
 /// The names bound in one function and their types. WGSL forbids
-/// redeclaring a name in one scope.
-#[derive(Default)]
+/// redeclaring a name in one scope. A kernel's blocks each see a copy, so a
+/// name declared in a loop's body ends with it.
+#[derive(Clone, Default)]
 struct Scope {
     names: BTreeMap<String, Ty>,
+    /// The `let mut` bindings among them.
+    mutable: BTreeSet<String>,
 }
+
+/// The most repetitions an unrolled loop may have.
+const MOST_UNROLLED: u64 = 4096;
+
+/// Why a kernel may not read a slice inside an `if` expression's arm.
+const SELECT_READS: &str = "a slice read inside an `if` expression's arm: Rust runs one arm, the GPU \
+     runs both as one select, so it would read where the condition is false, perhaps out of \
+     bounds; read it in an `if` statement";
 
 /// Where an attribute sits, which decides the attributes allowed on it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -265,6 +239,10 @@ enum Site {
     Statement,
 }
 
+const fn expr(kind: Kind, ty: Ty) -> ir::Expr {
+    ir::Expr { kind, ty }
+}
+
 impl Translator<'_> {
     fn refuse(&self, span: Span, message: impl std::fmt::Display) -> Error {
         refusal(self.path, span, &message)
@@ -272,11 +250,11 @@ impl Translator<'_> {
 
     // ---- items ----
 
-    fn item(&self, item: &Item, out: &mut String) -> Result<(), Error> {
+    fn item(&self, item: &Item) -> Result<ir::Item, Error> {
         match item {
-            Item::Fn(f) => self.function(f, out),
-            Item::Struct(s) => self.structure(s, out),
-            Item::Const(c) => self.constant(c, out),
+            Item::Fn(f) => self.function(f).map(ir::Item::Function),
+            Item::Struct(s) => self.structure(s).map(ir::Item::Struct),
+            Item::Const(c) => self.constant(c).map(ir::Item::Const),
             other => Err(self.refuse(
                 other.span(),
                 "only `fn`, `struct` and `const` items are in the subset",
@@ -367,7 +345,7 @@ impl Translator<'_> {
         Ok(name)
     }
 
-    fn function(&self, f: &ItemFn, out: &mut String) -> Result<(), Error> {
+    fn function(&self, f: &ItemFn) -> Result<ir::Function, Error> {
         let docs = self.attributes(&f.attrs, Site::Function, f.sig.ident.span())?;
         let sig = &f.sig;
         if sig.asyncness.is_some() || sig.unsafety.is_some() || sig.abi.is_some() {
@@ -392,9 +370,9 @@ impl Translator<'_> {
                 }
                 FnArg::Typed(typed) => {
                     self.no_attributes(&typed.attrs)?;
-                    let (text, ty) = self.ty(&typed.ty)?;
+                    let (named, ty) = self.parameter_ty(&typed.ty)?;
                     let param = self.binding(&typed.pat, ty, &mut scope)?;
-                    params.push(format!("{param}: {text}"));
+                    params.push((param, named));
                 }
             }
         }
@@ -405,18 +383,17 @@ impl Translator<'_> {
             ));
         };
         let returns = self.ty(returns)?.0;
-
-        comments(out, &docs, "");
-        push_line(
-            out,
-            &format!("fn {name}({}) -> {returns} {{", params.join(", ")),
-        );
-        self.body(&f.block, &mut scope, out)?;
-        out.push_str("}\n");
-        Ok(())
+        let body = self.body(&f.block, &mut scope)?;
+        Ok(ir::Function {
+            docs,
+            name,
+            params,
+            returns,
+            body,
+        })
     }
 
-    fn structure(&self, s: &ItemStruct, out: &mut String) -> Result<(), Error> {
+    fn structure(&self, s: &ItemStruct) -> Result<ir::Struct, Error> {
         let docs = self.attributes(&s.attrs, Site::Struct, s.ident.span())?;
         if !s.generics.params.is_empty() {
             return Err(self.refuse(s.generics.span(), "generic structs are not in the subset"));
@@ -425,42 +402,51 @@ impl Translator<'_> {
         let Fields::Named(fields) = &s.fields else {
             return Err(self.refuse(s.ident.span(), "a shared struct needs named fields"));
         };
-        comments(out, &docs, "");
-        push_line(out, &format!("struct {name} {{"));
+        let mut out = Vec::new();
         for field in &fields.named {
-            let field_docs = self.attributes(&field.attrs, Site::Field, field.span())?;
-            comments(out, &field_docs, "    ");
+            let docs = self.attributes(&field.attrs, Site::Field, field.span())?;
             let ident = field
                 .ident
                 .as_ref()
                 .ok_or_else(|| self.refuse(field.span(), "a shared struct needs named fields"))?;
-            push_line(out, &format!("    {ident}: {},", self.ty(&field.ty)?.0));
+            out.push(ir::Field {
+                docs,
+                name: ident.to_string(),
+                ty: self.ty(&field.ty)?.0,
+            });
         }
-        out.push_str("}\n");
-        Ok(())
+        Ok(ir::Struct {
+            docs,
+            name,
+            fields: out,
+        })
     }
 
-    fn constant(&self, c: &ItemConst, out: &mut String) -> Result<(), Error> {
+    fn constant(&self, c: &ItemConst) -> Result<ir::Const, Error> {
         let docs = self.attributes(&c.attrs, Site::Constant, c.ident.span())?;
         let name = self.declare_item_name(&c.ident)?;
         let value = self.expr(&c.expr, &Scope::default())?;
-        comments(out, &docs, "");
-        push_line(
-            out,
-            &format!("const {name}: {} = {};", self.ty(&c.ty)?.0, value.text),
-        );
-        Ok(())
+        Ok(ir::Const {
+            docs,
+            name,
+            ty: self.ty(&c.ty)?.0,
+            value,
+        })
     }
 
     // ---- statements ----
 
-    fn body(&self, block: &Block, scope: &mut Scope, out: &mut String) -> Result<(), Error> {
-        let Some((last, lets)) = block.stmts.split_last() else {
+    fn body(&self, block: &Block, scope: &mut Scope) -> Result<ir::Body, Error> {
+        let Some((last, statements)) = block.stmts.split_last() else {
             return Err(self.refuse(block.span(), "an empty body has no value"));
         };
-        for stmt in lets {
+        if self.kernel {
+            return self.kernel_body(last, statements, scope);
+        }
+        let mut lets = Vec::new();
+        for stmt in statements {
             match stmt {
-                Stmt::Local(local) => self.local(local, scope, out)?,
+                Stmt::Local(local) => lets.extend(self.local(local, scope)?),
                 Stmt::Expr(e, _) => {
                     return Err(self.refuse(
                         e.span(),
@@ -476,11 +462,10 @@ impl Translator<'_> {
             }
         }
         match last {
-            Stmt::Expr(e, None) => {
-                let value = self.statement_value(e, scope, "    return ".len())?;
-                push_line(out, &format!("    return {value};"));
-                Ok(())
-            }
+            Stmt::Expr(e, None) => Ok(ir::Body {
+                stmts: lets.into_iter().map(ir::Stmt::Let).collect(),
+                value: self.statement_value(e, scope)?,
+            }),
             other => Err(self.refuse(
                 other.span(),
                 "the body must end in an expression without `;`: the function's value",
@@ -488,7 +473,7 @@ impl Translator<'_> {
         }
     }
 
-    fn local(&self, local: &Local, scope: &mut Scope, out: &mut String) -> Result<(), Error> {
+    fn local(&self, local: &Local, scope: &mut Scope) -> Result<Vec<ir::Let>, Error> {
         self.attributes(&local.attrs, Site::Statement, local.span())?;
         let Some(init) = &local.init else {
             return Err(self.refuse(
@@ -499,8 +484,8 @@ impl Translator<'_> {
         if let Some((_, diverge)) = &init.diverge {
             return Err(self.refuse(diverge.span(), "`let … else` is not in the subset"));
         }
-        let ty = self.expr(&init.expr, scope)?.ty;
-        let value = self.statement_value(&init.expr, scope, "    let ".len() + 16)?;
+        let value = self.statement_value(&init.expr, scope)?;
+        let ty = value.expr.ty.clone();
         let unpinned = |span: Span| {
             self.refuse(
                 span,
@@ -508,19 +493,28 @@ impl Translator<'_> {
                  unconstrained, Rust makes it f64 and WGSL makes it f32",
             )
         };
+        let mut lets = Vec::new();
         match &local.pat {
             Pat::Ident(_) => {
                 if ty.holds_float_literal() {
                     return Err(unpinned(local.pat.span()));
                 }
                 let name = self.binding(&local.pat, ty, scope)?;
-                push_line(out, &format!("    let {name} = {value};"));
+                lets.push(ir::Let {
+                    name,
+                    annotation: None,
+                    value,
+                });
             }
             Pat::Type(typed) => {
                 self.no_attributes(&typed.attrs)?;
-                let (text, declared) = self.ty(&typed.ty)?;
+                let (named, declared) = self.ty(&typed.ty)?;
                 let name = self.binding(&typed.pat, declared, scope)?;
-                push_line(out, &format!("    let {name}: {text} = {value};"));
+                lets.push(ir::Let {
+                    name,
+                    annotation: Some(named),
+                    value,
+                });
             }
             Pat::Slice(slice) => {
                 self.no_attributes(&slice.attrs)?;
@@ -533,13 +527,18 @@ impl Translator<'_> {
                 };
                 // A name, or a field of one, is indexed in place; anything
                 // else is bound once, so it is not evaluated once per element.
-                let base = if is_place(&init.expr) {
-                    value
+                let place = is_place(&init.expr);
+                let base = if place {
+                    value.expr
                 } else {
                     let temporary = self.temporary(scope);
-                    self.declare(&temporary, local.span(), ty, scope)?;
-                    push_line(out, &format!("    let {temporary} = {value};"));
-                    temporary
+                    self.declare(&temporary, local.span(), ty.clone(), scope)?;
+                    lets.push(ir::Let {
+                        name: temporary.clone(),
+                        annotation: None,
+                        value,
+                    });
+                    expr(Kind::Name(temporary), ty)
                 };
                 for (index, element_pattern) in slice.elems.iter().enumerate() {
                     if let Pat::Wild(wild) = element_pattern {
@@ -547,7 +546,23 @@ impl Translator<'_> {
                         continue;
                     }
                     let name = self.binding(element_pattern, element.clone(), scope)?;
-                    push_line(out, &format!("    let {name} = {base}[{index}];"));
+                    lets.push(ir::Let {
+                        name,
+                        annotation: None,
+                        value: ir::Value {
+                            expr: expr(
+                                Kind::Index(
+                                    Box::new(clone_expr(&base)),
+                                    Box::new(expr(
+                                        Kind::Int(index.to_string(), IntSuffix::None),
+                                        Ty::IntLiteral,
+                                    )),
+                                ),
+                                element.clone(),
+                            ),
+                            literal: false,
+                        },
+                    });
                 }
             }
             other => {
@@ -557,7 +572,7 @@ impl Translator<'_> {
                 ));
             }
         }
-        Ok(())
+        Ok(lets)
     }
 
     /// A name for a translator temporary that no item or binding uses.
@@ -607,7 +622,7 @@ impl Translator<'_> {
 
     // ---- expressions ----
 
-    fn expr(&self, e: &Expr, scope: &Scope) -> Result<Typed, Error> {
+    fn expr(&self, e: &Expr, scope: &Scope) -> Result<ir::Expr, Error> {
         self.no_attributes(expression_attributes(e))?;
         match e {
             Expr::Lit(lit) => self.literal(&lit.lit),
@@ -619,14 +634,12 @@ impl Translator<'_> {
                     .or_else(|| self.tables.constants.get(&name))
                     .cloned()
                     .unwrap_or(Ty::Unknown);
-                Ok(Typed { text: name, ty })
+                Ok(expr(Kind::Name(name), ty))
             }
             Expr::Paren(inner) => {
                 let inner = self.expr(&inner.expr, scope)?;
-                Ok(Typed {
-                    text: format!("({})", inner.text),
-                    ty: inner.ty,
-                })
+                let ty = inner.ty.clone();
+                Ok(expr(Kind::Paren(Box::new(inner)), ty))
             }
             Expr::Binary(binary) => self.binary(binary, scope),
             Expr::Unary(unary) => self.unary(unary, scope),
@@ -644,35 +657,48 @@ impl Translator<'_> {
                     .map(|element| element.ty.clone())
                     .reduce(|a, b| Ty::unify(&a, &b))
                     .unwrap_or(Ty::Unknown);
-                Ok(Typed {
-                    text: format!("array({})", join(&elements)),
-                    ty: Ty::Array(Box::new(ty), elements.len()),
-                })
+                let length = elements.len();
+                Ok(expr(Kind::Array(elements), Ty::Array(Box::new(ty), length)))
             }
             Expr::Struct(literal) => {
-                let (name, arguments) = self.struct_arguments(literal, scope)?;
-                Ok(Typed {
-                    text: format!("{name}({})", arguments.join(", ")),
-                    ty: Ty::Struct(name),
-                })
+                let (name, values) = self.struct_arguments(literal, scope)?;
+                Ok(expr(Kind::Struct(name.clone(), values), Ty::Struct(name)))
             }
             Expr::If(conditional) => self.conditional(conditional, scope),
             Expr::Cast(cast) => self.cast(cast, scope),
+            // A kernel's scratch array, `[value; N]`: the value, N times.
+            Expr::Repeat(repeat) if self.kernel => {
+                let Some(length) =
+                    int_literal(&repeat.len).filter(|&n| n > 0 && n <= MOST_UNROLLED)
+                else {
+                    return Err(self.refuse(
+                        repeat.len.span(),
+                        format!("an array's length is an integer literal, 1 to {MOST_UNROLLED}"),
+                    ));
+                };
+                let mut elements = Vec::new();
+                for _ in 0..length {
+                    elements.push(self.delimited(&repeat.expr, scope)?);
+                }
+                let ty = elements[0].ty.clone();
+                let length = elements.len();
+                Ok(expr(Kind::Array(elements), Ty::Array(Box::new(ty), length)))
+            }
             _ => Err(self.refused(e)),
         }
     }
 
-    fn binary(&self, binary: &syn::ExprBinary, scope: &Scope) -> Result<Typed, Error> {
+    fn binary(&self, binary: &syn::ExprBinary, scope: &Scope) -> Result<ir::Expr, Error> {
         let op = binary_operator(&binary.op).ok_or_else(|| {
             self.refuse(
                 binary.op.span(),
                 "compound assignment is mutation, which is not in the subset",
             )
         })?;
-        let left = self.operand(&binary.left, scope)?;
-        let right = self.operand(&binary.right, scope)?;
+        let left = self.expr(&binary.left, scope)?;
+        let right = self.expr(&binary.right, scope)?;
         let float = |ty: &Ty| matches!(ty, Ty::Real | Ty::FloatLiteral);
-        if op == "%" && (float(&left.ty) || float(&right.ty)) {
+        if op == BinaryOp::Rem && (float(&left.ty) || float(&right.ty)) {
             return Err(self.refuse(
                 binary.span(),
                 "`%` on floats is not in the subset: Rust computes an exact remainder, WGSL \
@@ -686,40 +712,28 @@ impl Translator<'_> {
                  they fold it differently; write its value as one literal, or name its type",
             ));
         }
-        let ty = match op {
-            "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => Ty::Bool,
-            "<<" | ">>" => left.ty,
-            _ => Ty::unify(&left.ty, &right.ty),
+        let ty = if op.gives_bool() {
+            Ty::Bool
+        } else if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+            left.ty.clone()
+        } else {
+            Ty::unify(&left.ty, &right.ty)
         };
-        Ok(Typed {
-            text: format!("{} {op} {}", left.text, right.text),
-            ty,
-        })
+        Ok(expr(Kind::Binary(op, Box::new(left), Box::new(right)), ty))
     }
 
-    fn unary(&self, unary: &syn::ExprUnary, scope: &Scope) -> Result<Typed, Error> {
+    fn unary(&self, unary: &syn::ExprUnary, scope: &Scope) -> Result<ir::Expr, Error> {
         let op = match unary.op {
-            UnOp::Neg(_) => "-",
-            UnOp::Not(_) => "!",
+            UnOp::Neg(_) => UnaryOp::Neg,
+            UnOp::Not(_) => UnaryOp::Not,
             _ => return Err(self.refuse(unary.span(), "dereferencing is not in the subset")),
         };
-        let operand = match unary.expr.as_ref() {
-            Expr::Unary(_) => {
-                let inner = self.expr(&unary.expr, scope)?;
-                Typed {
-                    text: format!("({})", inner.text),
-                    ty: inner.ty,
-                }
-            }
-            other => self.operand(other, scope)?,
-        };
-        Ok(Typed {
-            text: format!("{op}{}", operand.text),
-            ty: operand.ty,
-        })
+        let operand = self.expr(&unary.expr, scope)?;
+        let ty = operand.ty.clone();
+        Ok(expr(Kind::Unary(op, Box::new(operand)), ty))
     }
 
-    fn call(&self, call: &syn::ExprCall, scope: &Scope) -> Result<Typed, Error> {
+    fn call(&self, call: &syn::ExprCall, scope: &Scope) -> Result<ir::Expr, Error> {
         let Expr::Path(path) = call.func.as_ref() else {
             return Err(self.refuse(
                 call.func.span(),
@@ -729,24 +743,24 @@ impl Translator<'_> {
         self.no_attributes(&path.attrs)?;
         let name = self.name(path)?;
         let arguments = self.arguments(call.args.iter(), scope)?;
+        if self.selecting.get() > 0 && arguments.iter().any(|a| matches!(a.ty, Ty::Slice(_))) {
+            return Err(self.refuse(call.span(), SELECT_READS));
+        }
         let ty = self
             .tables
             .functions
             .get(&name)
             .cloned()
             .unwrap_or(Ty::Unknown);
-        Ok(Typed {
-            text: format!("{name}({})", join(&arguments)),
-            ty,
-        })
+        Ok(expr(Kind::Call(name, arguments), ty))
     }
 
-    fn method(&self, call: &syn::ExprMethodCall, scope: &Scope) -> Result<Typed, Error> {
+    fn method(&self, call: &syn::ExprMethodCall, scope: &Scope) -> Result<ir::Expr, Error> {
         if call.turbofish.is_some() {
             return Err(self.refuse(call.span(), "turbofish is not in the subset"));
         }
         let method = call.method.to_string();
-        let Some((_, builtin, arity)) = METHODS.iter().find(|m| m.0 == method) else {
+        let Some((_, _, arity)) = METHODS.iter().find(|m| m.0 == method) else {
             let known: Vec<&str> = METHODS.iter().map(|m| m.0).collect();
             return Err(self.refuse(
                 call.method.span(),
@@ -767,19 +781,17 @@ impl Translator<'_> {
         let ty = arguments.iter().fold(receiver.ty.clone(), |ty, argument| {
             Ty::unify(&ty, &argument.ty)
         });
-        let text = if arguments.is_empty() {
-            format!("{builtin}({})", receiver.text)
-        } else {
-            format!("{builtin}({}, {})", receiver.text, join(&arguments))
-        };
-        Ok(Typed { text, ty })
+        Ok(expr(
+            Kind::Method(method, Box::new(receiver), arguments),
+            ty,
+        ))
     }
 
-    fn field(&self, field: &syn::ExprField, scope: &Scope) -> Result<Typed, Error> {
+    fn field(&self, field: &syn::ExprField, scope: &Scope) -> Result<ir::Expr, Error> {
         let Member::Named(member) = &field.member else {
             return Err(self.refuse(field.span(), "tuple fields are not in the subset"));
         };
-        let base = self.operand(&field.base, scope)?;
+        let base = self.expr(&field.base, scope)?;
         let ty = match &base.ty {
             Ty::Struct(name) => self
                 .tables
@@ -789,13 +801,13 @@ impl Translator<'_> {
                 .map_or(Ty::Unknown, |(_, ty)| ty.clone()),
             _ => Ty::Unknown,
         };
-        Ok(Typed {
-            text: format!("{}.{member}", base.text),
-            ty,
-        })
+        Ok(expr(Kind::Field(Box::new(base), member.to_string()), ty))
     }
 
-    fn index(&self, index: &syn::ExprIndex, scope: &Scope) -> Result<Typed, Error> {
+    fn index(&self, index: &syn::ExprIndex, scope: &Scope) -> Result<ir::Expr, Error> {
+        if self.kernel {
+            return self.kernel_index(index, scope);
+        }
         let Expr::Lit(syn::ExprLit {
             lit: Lit::Int(position),
             attrs,
@@ -808,27 +820,33 @@ impl Translator<'_> {
             ));
         };
         self.no_attributes(attrs)?;
-        let base = self.operand(&index.expr, scope)?;
-        let ty = match base.ty {
-            Ty::Array(element, _) => *element,
+        let base = self.expr(&index.expr, scope)?;
+        let ty = match &base.ty {
+            Ty::Array(element, _) => element.as_ref().clone(),
             _ => Ty::Unknown,
         };
-        Ok(Typed {
-            text: format!("{}[{}]", base.text, position.base10_digits()),
+        Ok(expr(
+            Kind::Index(
+                Box::new(base),
+                Box::new(expr(
+                    Kind::Int(position.base10_digits().to_string(), IntSuffix::None),
+                    Ty::IntLiteral,
+                )),
+            ),
             ty,
-        })
+        ))
     }
 
-    fn cast(&self, cast: &syn::ExprCast, scope: &Scope) -> Result<Typed, Error> {
+    fn cast(&self, cast: &syn::ExprCast, scope: &Scope) -> Result<ir::Expr, Error> {
         let (target, ty) = self.ty(&cast.ty)?;
         let operand = self.delimited(&cast.expr, scope)?;
         let allowed = match ty {
             // To `R` only from an integer: a float literal cast to `R` is
             // `f64` in Rust first.
-            Ty::Real => matches!(operand.ty, Ty::U32 | Ty::I32 | Ty::Unknown),
+            Ty::Real => matches!(operand.ty, Ty::U32 | Ty::I32 | Ty::Counter | Ty::Unknown),
             Ty::U32 | Ty::I32 => matches!(
                 operand.ty,
-                Ty::Real | Ty::U32 | Ty::I32 | Ty::IntLiteral | Ty::Unknown
+                Ty::Real | Ty::U32 | Ty::I32 | Ty::IntLiteral | Ty::Counter | Ty::Unknown
             ),
             _ => {
                 return Err(self.refuse(cast.ty.span(), "a cast must be to `R`, `u32` or `i32`"));
@@ -841,10 +859,7 @@ impl Translator<'_> {
                  never cast a float literal (Rust would read it as f64)",
             ));
         }
-        Ok(Typed {
-            text: format!("{target}({})", operand.text),
-            ty,
-        })
+        Ok(expr(Kind::Cast(target, Box::new(operand)), ty))
     }
 
     /// The refusal for an expression outside the subset.
@@ -864,30 +879,15 @@ impl Translator<'_> {
         self.refuse(e.span(), message)
     }
 
-    /// `e`, parenthesized when it is itself an operation, so the WGSL groups
-    /// exactly as the Rust did (WGSL also refuses some unparenthesized mixes,
-    /// such as `a && b || c`).
-    fn operand(&self, e: &Expr, scope: &Scope) -> Result<Typed, Error> {
-        let typed = self.expr(e, scope)?;
-        Ok(if matches!(e, Expr::Binary(_)) {
-            Typed {
-                text: format!("({})", typed.text),
-                ty: typed.ty,
-            }
-        } else {
-            typed
-        })
-    }
-
     fn arguments<'e>(
         &self,
         args: impl Iterator<Item = &'e Expr>,
         scope: &Scope,
-    ) -> Result<Vec<Typed>, Error> {
+    ) -> Result<Vec<ir::Expr>, Error> {
         args.map(|a| self.delimited(a, scope)).collect()
     }
 
-    fn literal(&self, lit: &Lit) -> Result<Typed, Error> {
+    fn literal(&self, lit: &Lit) -> Result<ir::Expr, Error> {
         match lit {
             Lit::Float(float) => {
                 if !float.suffix().is_empty() {
@@ -896,23 +896,17 @@ impl Translator<'_> {
                         "a float literal takes no suffix: its type is `R`",
                     ));
                 }
-                let digits = float.base10_digits();
-                let text = if digits.contains(['.', 'e', 'E']) {
-                    digits.to_string()
-                } else {
-                    format!("{digits}.0")
-                };
-                Ok(Typed {
-                    text,
-                    ty: Ty::FloatLiteral,
-                })
+                Ok(expr(
+                    Kind::Float(float.base10_digits().to_string()),
+                    Ty::FloatLiteral,
+                ))
             }
             Lit::Int(int) => {
-                let digits = int.base10_digits();
-                let (text, ty) = match int.suffix() {
-                    "" => (digits.to_string(), Ty::IntLiteral),
-                    "u32" => (format!("{digits}u"), Ty::U32),
-                    "i32" => (format!("{digits}i"), Ty::I32),
+                let digits = int.base10_digits().to_string();
+                let (suffix, ty) = match int.suffix() {
+                    "" => (IntSuffix::None, Ty::IntLiteral),
+                    "u32" => (IntSuffix::U32, Ty::U32),
+                    "i32" => (IntSuffix::I32, Ty::I32),
                     _ => {
                         return Err(self.refuse(
                             int.span(),
@@ -920,12 +914,9 @@ impl Translator<'_> {
                         ));
                     }
                 };
-                Ok(Typed { text, ty })
+                Ok(expr(Kind::Int(digits, suffix), ty))
             }
-            Lit::Bool(b) => Ok(Typed {
-                text: b.value.to_string(),
-                ty: Ty::Bool,
-            }),
+            Lit::Bool(b) => Ok(expr(Kind::Bool(b.value), Ty::Bool)),
             other => Err(self.refuse(
                 other.span(),
                 "only numbers and booleans are literals in the subset",
@@ -958,7 +949,7 @@ impl Translator<'_> {
         &self,
         literal: &syn::ExprStruct,
         scope: &Scope,
-    ) -> Result<(String, Vec<String>), Error> {
+    ) -> Result<(String, Vec<ir::Expr>), Error> {
         if let Some(rest) = &literal.rest {
             return Err(self.refuse(
                 rest.span(),
@@ -982,7 +973,7 @@ impl Translator<'_> {
             let Member::Named(member) = &field.member else {
                 return Err(self.refuse(field.span(), "tuple fields are not in the subset"));
             };
-            values.insert(member.to_string(), self.delimited(&field.expr, scope)?.text);
+            values.insert(member.to_string(), self.delimited(&field.expr, scope)?);
         }
         let mut arguments = Vec::new();
         for (field, _) in order {
@@ -999,7 +990,7 @@ impl Translator<'_> {
 
     /// `e` where its position already delimits it (an argument, a `let`
     /// value, a returned value), so redundant outer parentheses are dropped.
-    fn delimited(&self, mut e: &Expr, scope: &Scope) -> Result<Typed, Error> {
+    fn delimited(&self, mut e: &Expr, scope: &Scope) -> Result<ir::Expr, Error> {
         while let Expr::Paren(inner) = e {
             self.no_attributes(&inner.attrs)?;
             e = &inner.expr;
@@ -1007,36 +998,30 @@ impl Translator<'_> {
         self.expr(e, scope)
     }
 
-    /// A statement's value. An array or struct literal too long for one line
-    /// (after `lead` characters) gets one element per line.
-    fn statement_value(&self, e: &Expr, scope: &Scope, lead: usize) -> Result<String, Error> {
-        let one_line = self.delimited(e, scope)?.text;
-        if lead + one_line.len() <= MAX_LINE {
-            return Ok(one_line);
-        }
-        let (head, items) = match e {
-            Expr::Array(array) => (
-                "array".to_string(),
-                self.arguments(array.elems.iter(), scope)?
-                    .into_iter()
-                    .map(|element| element.text)
-                    .collect(),
-            ),
-            Expr::Struct(literal) => self.struct_arguments(literal, scope)?,
-            _ => return Ok(one_line),
-        };
-        let mut text = format!("{head}(\n");
-        for item in items {
-            text.push_str("        ");
-            text.push_str(&item);
-            text.push_str(",\n");
-        }
-        text.push_str("    )");
-        Ok(text)
+    /// A statement's value: delimited, and marked when the source wrote it as
+    /// an array or struct literal.
+    fn statement_value(&self, e: &Expr, scope: &Scope) -> Result<ir::Value, Error> {
+        Ok(ir::Value {
+            expr: self.delimited(e, scope)?,
+            literal: matches!(e, Expr::Array(_) | Expr::Struct(_)),
+        })
     }
 
-    fn conditional(&self, conditional: &ExprIf, scope: &Scope) -> Result<Typed, Error> {
+    fn conditional(&self, conditional: &ExprIf, scope: &Scope) -> Result<ir::Expr, Error> {
         let condition = self.delimited(&conditional.cond, scope)?;
+        self.selecting.set(self.selecting.get() + 1);
+        let arms = self.arms(conditional, scope);
+        self.selecting.set(self.selecting.get() - 1);
+        let (then, otherwise) = arms?;
+        let ty = Ty::unify(&then.ty, &otherwise.ty);
+        Ok(expr(
+            Kind::If(Box::new(condition), Box::new(then), Box::new(otherwise)),
+            ty,
+        ))
+    }
+
+    /// An `if` expression's two arms.
+    fn arms(&self, conditional: &ExprIf, scope: &Scope) -> Result<(ir::Expr, ir::Expr), Error> {
         let then = self.branch(&conditional.then_branch, scope)?;
         let Some((_, otherwise)) = &conditional.else_branch else {
             return Err(self.refuse(
@@ -1051,17 +1036,11 @@ impl Translator<'_> {
             Expr::If(nested) => self.conditional(nested, scope)?,
             other => return Err(self.refuse(other.span(), "this `else` is not in the subset")),
         };
-        Ok(Typed {
-            text: format!(
-                "select({}, {}, {})",
-                otherwise.text, then.text, condition.text
-            ),
-            ty: Ty::unify(&then.ty, &otherwise.ty),
-        })
+        Ok((then, otherwise))
     }
 
     /// An `if` arm: a block holding one expression.
-    fn branch(&self, block: &Block, scope: &Scope) -> Result<Typed, Error> {
+    fn branch(&self, block: &Block, scope: &Scope) -> Result<ir::Expr, Error> {
         match block.stmts.as_slice() {
             [Stmt::Expr(e, None)] => self.delimited(e, scope),
             _ => Err(self.refuse(
@@ -1073,8 +1052,8 @@ impl Translator<'_> {
 
     // ---- types ----
 
-    /// A type's WGSL spelling and its tracked type.
-    fn ty(&self, ty: &Type) -> Result<(String, Ty), Error> {
+    /// A type as the IR names it, and its tracked type.
+    fn ty(&self, ty: &Type) -> Result<(TyName, Ty), Error> {
         match ty {
             Type::Path(path)
                 if path.qself.is_none()
@@ -1083,16 +1062,16 @@ impl Translator<'_> {
             {
                 let name = path.path.segments[0].ident.to_string();
                 match name.as_str() {
-                    "R" => Ok(("f32".to_string(), Ty::Real)),
-                    "u32" => Ok((name, Ty::U32)),
-                    "i32" => Ok((name, Ty::I32)),
-                    "bool" => Ok((name, Ty::Bool)),
+                    "R" => Ok((TyName::Real, Ty::Real)),
+                    "u32" => Ok((TyName::U32, Ty::U32)),
+                    "i32" => Ok((TyName::I32, Ty::I32)),
+                    "bool" => Ok((TyName::Bool, Ty::Bool)),
                     "f32" | "f64" => Err(self.refuse(
                         ty.span(),
                         format!("`{name}` is not in the subset: write `R`, or the f32 and f64 builds differ"),
                     )),
                     _ if self.tables.structs.contains_key(&name) => {
-                        Ok((name.clone(), Ty::Struct(name)))
+                        Ok((TyName::Struct(name.clone()), Ty::Struct(name)))
                     }
                     _ => Err(self.refuse(ty.span(), format!("type `{name}` is not in the subset"))),
                 }
@@ -1116,7 +1095,7 @@ impl Translator<'_> {
                 };
                 let (element, element_ty) = self.ty(&array.elem)?;
                 Ok((
-                    format!("array<{element}, {length}>"),
+                    TyName::Array(Box::new(element), length),
                     Ty::Array(Box::new(element_ty), length),
                 ))
             }
@@ -1126,6 +1105,399 @@ impl Translator<'_> {
     }
 }
 
+/// The kernel dialect: what a kernel file may hold beyond the subset.
+impl Translator<'_> {
+    /// A parameter's type: in a kernel, a read-only slice `&[T]` too.
+    fn parameter_ty(&self, ty: &Type) -> Result<(TyName, Ty), Error> {
+        let Type::Reference(reference) = ty else {
+            return self.ty(ty);
+        };
+        if !self.kernel {
+            return self.ty(ty);
+        }
+        if reference.mutability.is_some() || reference.lifetime.is_some() {
+            return Err(self.refuse(
+                ty.span(),
+                "a kernel's slice parameter is `&[T]`: read-only, with no lifetime",
+            ));
+        }
+        let Type::Slice(slice) = reference.elem.as_ref() else {
+            return Err(self.refuse(
+                ty.span(),
+                "a kernel takes a reference only as a slice, `&[T]`",
+            ));
+        };
+        let (element, element_ty) = self.ty(&slice.elem)?;
+        Ok((
+            TyName::Slice(Box::new(element)),
+            Ty::Slice(Box::new(element_ty)),
+        ))
+    }
+
+    fn kernel_body(
+        &self,
+        last: &Stmt,
+        statements: &[Stmt],
+        scope: &mut Scope,
+    ) -> Result<ir::Body, Error> {
+        let mut stmts = Vec::new();
+        for stmt in statements {
+            stmts.extend(self.kernel_statement(stmt, scope)?);
+        }
+        match last {
+            Stmt::Expr(e, None) if !matches!(e, Expr::ForLoop(_)) => Ok(ir::Body {
+                stmts,
+                value: self.statement_value(e, scope)?,
+            }),
+            other => Err(self.refuse(
+                other.span(),
+                "the body must end in an expression without `;`: the function's value",
+            )),
+        }
+    }
+
+    /// A block of statements, in a copy of `scope`, so its names end with it.
+    fn kernel_block(&self, block: &Block, scope: &Scope) -> Result<Vec<ir::Stmt>, Error> {
+        let mut inner = scope.clone();
+        let mut stmts = Vec::new();
+        for stmt in &block.stmts {
+            stmts.extend(self.kernel_statement(stmt, &mut inner)?);
+        }
+        Ok(stmts)
+    }
+
+    fn kernel_statement(&self, stmt: &Stmt, scope: &mut Scope) -> Result<Vec<ir::Stmt>, Error> {
+        Ok(match stmt {
+            Stmt::Local(local) if mutable_binding(&local.pat) => {
+                vec![self.mutable_local(local, scope)?]
+            }
+            Stmt::Local(local) => self
+                .local(local, scope)?
+                .into_iter()
+                .map(ir::Stmt::Let)
+                .collect(),
+            Stmt::Expr(Expr::ForLoop(f), _) => vec![self.for_loop(f, scope)?],
+            Stmt::Expr(Expr::If(i), _) => vec![self.if_statement(i, scope)?],
+            Stmt::Expr(Expr::Assign(a), _) => {
+                self.no_attributes(&a.attrs)?;
+                vec![self.assign(&a.left, None, &a.right, scope)?]
+            }
+            Stmt::Expr(Expr::Binary(b), _) if compound_operator(&b.op).is_some() => {
+                self.no_attributes(&b.attrs)?;
+                vec![self.assign(&b.left, compound_operator(&b.op), &b.right, scope)?]
+            }
+            Stmt::Expr(e, _) => {
+                return Err(self.refuse(
+                    e.span(),
+                    "a kernel's statements are `let`s, assignments, `for` loops and `if`s; only \
+                     the body's last is a value",
+                ));
+            }
+            other => {
+                return Err(self.refuse(
+                    other.span(),
+                    "nested items and macros are not in the subset",
+                ));
+            }
+        })
+    }
+
+    /// `let mut name = value;` or `let mut name: T = value;`.
+    fn mutable_local(&self, local: &Local, scope: &mut Scope) -> Result<ir::Stmt, Error> {
+        self.attributes(&local.attrs, Site::Statement, local.span())?;
+        let Some(init) = &local.init else {
+            return Err(self.refuse(
+                local.span(),
+                "a `let` needs a value: nothing is assigned later",
+            ));
+        };
+        if let Some((_, diverge)) = &init.diverge {
+            return Err(self.refuse(diverge.span(), "`let … else` is not in the subset"));
+        }
+        let value = self.statement_value(&init.expr, scope)?;
+        let (ident, annotation) = match &local.pat {
+            Pat::Ident(ident) => (ident, None),
+            Pat::Type(typed) => {
+                self.no_attributes(&typed.attrs)?;
+                let Pat::Ident(ident) = typed.pat.as_ref() else {
+                    return Err(
+                        self.refuse(typed.pat.span(), "only a plain name can be bound here")
+                    );
+                };
+                (ident, Some(self.ty(&typed.ty)?))
+            }
+            other => return Err(self.refuse(other.span(), "only a plain name can be bound here")),
+        };
+        self.no_attributes(&ident.attrs)?;
+        if ident.by_ref.is_some() || ident.subpat.is_some() {
+            return Err(self.refuse(ident.span(), "only a plain name can be bound here"));
+        }
+        let ty = annotation
+            .as_ref()
+            .map_or_else(|| value.expr.ty.clone(), |(_, ty)| ty.clone());
+        if annotation.is_none() && ty.holds_float_literal() {
+            return Err(self.refuse(
+                local.pat.span(),
+                "this `let` holds only literals, so give it a type (`let x: R = …`): \
+                 unconstrained, Rust makes it f64 and WGSL makes it f32",
+            ));
+        }
+        let name = ident.ident.to_string();
+        self.declare(&name, ident.span(), ty, scope)?;
+        scope.mutable.insert(name.clone());
+        Ok(ir::Stmt::Let(ir::Let {
+            name,
+            annotation: annotation.map(|(named, _)| named),
+            value,
+        }))
+    }
+
+    fn assign(
+        &self,
+        left: &Expr,
+        op: Option<BinaryOp>,
+        right: &Expr,
+        scope: &Scope,
+    ) -> Result<ir::Stmt, Error> {
+        let target = self.place(left, scope)?;
+        let value = self.delimited(right, scope)?;
+        Ok(ir::Stmt::Assign { target, op, value })
+    }
+
+    /// What an assignment writes: a `let mut` binding, or an element of one at
+    /// an index the unrolled loops make constant.
+    fn place(&self, e: &Expr, scope: &Scope) -> Result<ir::Place, Error> {
+        match e {
+            Expr::Path(path) => {
+                let name = self.name(path)?;
+                if !scope.mutable.contains(&name) {
+                    return Err(self.refuse(
+                        path.span(),
+                        format!("`{name}` is not `let mut`: only a `let mut` binding is assigned"),
+                    ));
+                }
+                Ok(ir::Place::Name(name))
+            }
+            Expr::Index(index) => {
+                if !constant_index(&index.index, scope) {
+                    return Err(self.refuse(
+                        index.index.span(),
+                        "an assigned element's index must be constant once the loops are \
+                         unrolled: integer literals and unrolled loops' counters",
+                    ));
+                }
+                let base = self.place(&index.expr, scope)?;
+                let position = self.delimited(strip_usize(&index.index), scope)?;
+                Ok(ir::Place::Index(Box::new(base), position))
+            }
+            Expr::Paren(inner) => self.place(&inner.expr, scope),
+            other => Err(self.refuse(
+                other.span(),
+                "only a `let mut` binding, or an element of one, is assigned",
+            )),
+        }
+    }
+
+    fn for_loop(&self, f: &syn::ExprForLoop, scope: &Scope) -> Result<ir::Stmt, Error> {
+        self.no_attributes(&f.attrs)?;
+        if f.label.is_some() {
+            return Err(self.refuse(f.span(), "loop labels are not in the subset"));
+        }
+        let Pat::Ident(ident) = f.pat.as_ref() else {
+            return Err(self.refuse(f.pat.span(), "a loop binds one plain name"));
+        };
+        if ident.mutability.is_some() || ident.by_ref.is_some() || ident.subpat.is_some() {
+            return Err(self.refuse(ident.span(), "a loop binds one plain name"));
+        }
+        let Expr::Range(range) = f.expr.as_ref() else {
+            return Err(self.refuse(f.expr.span(), "a kernel loops over a range, `start..end`"));
+        };
+        let (syn::RangeLimits::HalfOpen(_), Some(start), Some(end)) =
+            (&range.limits, &range.start, &range.end)
+        else {
+            return Err(self.refuse(
+                range.span(),
+                "a loop's range is half-open with both bounds, `start..end`",
+            ));
+        };
+        let var = ident.ident.to_string();
+        let mut inner = scope.clone();
+        let (start, end, unrolled) = if let (Some(a), Some(b)) =
+            (int_literal(start), int_literal(end))
+        {
+            if b < a || b - a > MOST_UNROLLED {
+                return Err(self.refuse(
+                    range.span(),
+                    format!("an unrolled loop runs up from one literal to another, at most {MOST_UNROLLED} times"),
+                ));
+            }
+            self.declare(&var, ident.span(), Ty::Counter, &mut inner)?;
+            (
+                self.delimited(start, scope)?,
+                self.delimited(end, scope)?,
+                true,
+            )
+        } else {
+            let (start, end) = (self.delimited(start, scope)?, self.delimited(end, scope)?);
+            if Ty::unify(&start.ty, &end.ty) != Ty::U32 {
+                return Err(self.refuse(
+                    range.span(),
+                    "a loop's bounds are integer literals, and it is unrolled, or `u32`s known at \
+                     run time",
+                ));
+            }
+            self.declare(&var, ident.span(), Ty::U32, &mut inner)?;
+            (start, end, false)
+        };
+        let body = self.kernel_block(&f.body, &inner)?;
+        Ok(ir::Stmt::For {
+            var,
+            start,
+            end,
+            unrolled,
+            body,
+        })
+    }
+
+    fn if_statement(&self, conditional: &ExprIf, scope: &Scope) -> Result<ir::Stmt, Error> {
+        self.no_attributes(&conditional.attrs)?;
+        let condition = self.delimited(&conditional.cond, scope)?;
+        let then = self.kernel_block(&conditional.then_branch, scope)?;
+        let otherwise = match &conditional.else_branch {
+            None => Vec::new(),
+            Some((_, e)) => match e.as_ref() {
+                Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+                    self.kernel_block(&block.block, scope)?
+                }
+                Expr::If(nested) => vec![self.if_statement(nested, scope)?],
+                other => return Err(self.refuse(other.span(), "this `else` is not in the subset")),
+            },
+        };
+        Ok(ir::Stmt::If {
+            condition,
+            then,
+            otherwise,
+        })
+    }
+
+    /// A kernel's index: into a slice at `u32 as usize` known at run time, or
+    /// into an array at an index the unrolled loops make constant.
+    fn kernel_index(&self, index: &syn::ExprIndex, scope: &Scope) -> Result<ir::Expr, Error> {
+        let base = self.expr(&index.expr, scope)?;
+        if let Ty::Slice(element) = &base.ty {
+            if self.selecting.get() > 0 {
+                return Err(self.refuse(index.span(), SELECT_READS));
+            }
+            let element = element.as_ref().clone();
+            let Some(position) = usize_cast(&index.index) else {
+                return Err(self.refuse(
+                    index.index.span(),
+                    "a slice is read at `index as usize`, with `index` a `u32`",
+                ));
+            };
+            let position = self.delimited(position, scope)?;
+            if !matches!(position.ty, Ty::U32 | Ty::IntLiteral | Ty::Unknown) {
+                return Err(self.refuse(index.index.span(), "a slice's index is a `u32`"));
+            }
+            return Ok(expr(
+                Kind::Load(Box::new(base), Box::new(position)),
+                element,
+            ));
+        }
+        if !constant_index(&index.index, scope) {
+            return Err(self.refuse(
+                index.index.span(),
+                "an array's index in a kernel must be constant once the loops are unrolled: \
+                 integer literals and unrolled loops' counters; a slice is read at run time",
+            ));
+        }
+        let position = self.delimited(strip_usize(&index.index), scope)?;
+        let ty = match &base.ty {
+            Ty::Array(element, _) => element.as_ref().clone(),
+            _ => Ty::Unknown,
+        };
+        Ok(expr(Kind::Index(Box::new(base), Box::new(position)), ty))
+    }
+}
+
+/// Whether `e` is constant once the loops are unrolled: integer literals and
+/// unrolled loops' counters, under `+ - * / %` and `as usize`.
+fn constant_index(e: &Expr, scope: &Scope) -> bool {
+    match e {
+        Expr::Lit(syn::ExprLit {
+            lit: Lit::Int(_), ..
+        }) => true,
+        Expr::Path(path) => path
+            .path
+            .get_ident()
+            .is_some_and(|ident| scope.names.get(&ident.to_string()) == Some(&Ty::Counter)),
+        Expr::Paren(inner) => constant_index(&inner.expr, scope),
+        Expr::Binary(binary) => {
+            matches!(
+                binary.op,
+                BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_) | BinOp::Div(_) | BinOp::Rem(_)
+            ) && constant_index(&binary.left, scope)
+                && constant_index(&binary.right, scope)
+        }
+        Expr::Cast(_) => usize_cast(e).is_some_and(|inner| constant_index(inner, scope)),
+        _ => false,
+    }
+}
+
+/// Whether a `let`'s pattern binds a `mut` name.
+fn mutable_binding(pat: &Pat) -> bool {
+    match pat {
+        Pat::Ident(ident) => ident.mutability.is_some(),
+        Pat::Type(typed) => mutable_binding(&typed.pat),
+        _ => false,
+    }
+}
+
+/// The operator a compound assignment applies, `+=` to `+`.
+const fn compound_operator(op: &BinOp) -> Option<BinaryOp> {
+    Some(match op {
+        BinOp::AddAssign(_) => BinaryOp::Add,
+        BinOp::SubAssign(_) => BinaryOp::Sub,
+        BinOp::MulAssign(_) => BinaryOp::Mul,
+        BinOp::DivAssign(_) => BinaryOp::Div,
+        BinOp::RemAssign(_) => BinaryOp::Rem,
+        BinOp::BitAndAssign(_) => BinaryOp::BitAnd,
+        BinOp::BitOrAssign(_) => BinaryOp::BitOr,
+        BinOp::BitXorAssign(_) => BinaryOp::BitXor,
+        BinOp::ShlAssign(_) => BinaryOp::Shl,
+        BinOp::ShrAssign(_) => BinaryOp::Shr,
+        _ => return None,
+    })
+}
+
+/// An integer literal's value, through parentheses.
+fn int_literal(e: &Expr) -> Option<u64> {
+    match e {
+        Expr::Paren(inner) => int_literal(&inner.expr),
+        Expr::Lit(syn::ExprLit {
+            lit: Lit::Int(int), ..
+        }) => int.base10_parse().ok(),
+        _ => None,
+    }
+}
+
+/// `inner` where `e` is `inner as usize`, through parentheses.
+fn usize_cast(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Paren(inner) => usize_cast(&inner.expr),
+        Expr::Cast(cast) => match cast.ty.as_ref() {
+            Type::Path(path) if path.path.is_ident("usize") => Some(&cast.expr),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `e` without an outer `as usize`.
+fn strip_usize(e: &Expr) -> &Expr {
+    usize_cast(e).unwrap_or(e)
+}
+
 /// Whether `e` is a name, or a field of one: cheap and pure to repeat.
 fn is_place(e: &Expr) -> bool {
     match e {
@@ -1133,6 +1505,18 @@ fn is_place(e: &Expr) -> bool {
         Expr::Field(field) => is_place(&field.base),
         _ => false,
     }
+}
+
+/// A copy of a place expression (a name, or fields of one), which a
+/// destructuring `let` indexes once per element.
+fn clone_expr(e: &ir::Expr) -> ir::Expr {
+    let kind = match &e.kind {
+        Kind::Name(name) => Kind::Name(name.clone()),
+        Kind::Field(base, member) => Kind::Field(Box::new(clone_expr(base)), member.clone()),
+        // `is_place` admits only names and fields; a temporary is a name.
+        _ => Kind::Name(String::new()),
+    };
+    expr(kind, e.ty.clone())
 }
 
 /// The attributes an expression the subset handles can carry.
@@ -1156,49 +1540,26 @@ fn expression_attributes(e: &Expr) -> &[Attribute] {
     }
 }
 
-fn join(typed: &[Typed]) -> String {
-    typed
-        .iter()
-        .map(|t| t.text.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-const fn binary_operator(op: &BinOp) -> Option<&'static str> {
+const fn binary_operator(op: &BinOp) -> Option<BinaryOp> {
     Some(match op {
-        BinOp::Add(_) => "+",
-        BinOp::Sub(_) => "-",
-        BinOp::Mul(_) => "*",
-        BinOp::Div(_) => "/",
-        BinOp::Rem(_) => "%",
-        BinOp::And(_) => "&&",
-        BinOp::Or(_) => "||",
-        BinOp::BitXor(_) => "^",
-        BinOp::BitAnd(_) => "&",
-        BinOp::BitOr(_) => "|",
-        BinOp::Shl(_) => "<<",
-        BinOp::Shr(_) => ">>",
-        BinOp::Eq(_) => "==",
-        BinOp::Lt(_) => "<",
-        BinOp::Le(_) => "<=",
-        BinOp::Ne(_) => "!=",
-        BinOp::Ge(_) => ">=",
-        BinOp::Gt(_) => ">",
+        BinOp::Add(_) => BinaryOp::Add,
+        BinOp::Sub(_) => BinaryOp::Sub,
+        BinOp::Mul(_) => BinaryOp::Mul,
+        BinOp::Div(_) => BinaryOp::Div,
+        BinOp::Rem(_) => BinaryOp::Rem,
+        BinOp::And(_) => BinaryOp::And,
+        BinOp::Or(_) => BinaryOp::Or,
+        BinOp::BitXor(_) => BinaryOp::BitXor,
+        BinOp::BitAnd(_) => BinaryOp::BitAnd,
+        BinOp::BitOr(_) => BinaryOp::BitOr,
+        BinOp::Shl(_) => BinaryOp::Shl,
+        BinOp::Shr(_) => BinaryOp::Shr,
+        BinOp::Eq(_) => BinaryOp::Eq,
+        BinOp::Lt(_) => BinaryOp::Lt,
+        BinOp::Le(_) => BinaryOp::Le,
+        BinOp::Ne(_) => BinaryOp::Ne,
+        BinOp::Ge(_) => BinaryOp::Ge,
+        BinOp::Gt(_) => BinaryOp::Gt,
         _ => return None,
     })
-}
-
-fn comments(out: &mut String, lines: &[String], indent: &str) {
-    for line in lines {
-        if line.is_empty() {
-            push_line(out, &format!("{indent}//"));
-        } else {
-            push_line(out, &format!("{indent}// {line}"));
-        }
-    }
-}
-
-fn push_line(out: &mut String, line: &str) {
-    out.push_str(line);
-    out.push('\n');
 }

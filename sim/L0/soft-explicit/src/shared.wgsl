@@ -203,27 +203,128 @@ fn guarded_dilation(dilation: f32) -> f32 {
     return select(0.0, dilation, dilation > -1.0);
 }
 
-// `ln(1 + x)` for `x > −1`, without forming `1 + x` where `x` is small.
-//
-// For `|x| ≤ 0.25` it sums `2 atanh(y)`, `y = x / (2 + x)`, to `y²¹`;
-// elsewhere it is `ln(1 + x)`. Written here rather than left to each
-// backend's `ln`, so the CPU and the GPU evaluate the same expression.
+// `ln(1 + x)` for `x > −1`, without forming `1 + x` where `x` is small:
+// `x` less its [`ln_1p_correction`] for `|x| ≤ 0.25`, and [`ln`] of `1 + x`
+// elsewhere.
 fn ln_1p(x: f32) -> f32 {
-    let y = x / (2.0 + x);
-    let y2 = y * y;
-    let tail_19 = (0.047619047619047616 * y2) + 0.05263157894736842;
-    let tail_17 = (tail_19 * y2) + 0.058823529411764705;
-    let tail_15 = (tail_17 * y2) + 0.06666666666666667;
-    let tail_13 = (tail_15 * y2) + 0.07692307692307693;
-    let tail_11 = (tail_13 * y2) + 0.09090909090909091;
-    let tail_9 = (tail_11 * y2) + 0.11111111111111111;
-    let tail_7 = (tail_9 * y2) + 0.14285714285714285;
-    let tail_5 = (tail_7 * y2) + 0.2;
-    let tail_3 = (tail_5 * y2) + 0.3333333333333333;
-    let tail_1 = (tail_3 * y2) + 1.0;
-    let series = (2.0 * y) * tail_1;
-    let direct = log(1.0 + x);
+    let series = x - ln_1p_correction(x);
+    let direct = ln(1.0 + x);
     return select(direct, series, abs(x) <= 0.25);
+}
+
+// `x − ln(1 + x)`, for the `x` its callers give it: in `[√½ − 1, √2 − 1)`
+// from [`ln`], and in `[−0.25, 0.25]` from [`ln_1p`].
+//
+// `ln(1 + x)` is then `x` less this small correction, so its rounding error
+// falls on the correction alone (fdlibm's arrangement). With
+// `s = x / (2 + x)`, `ln(1 + x) = 2 atanh(s)` and `2s = x − s·x`, so the
+// correction is `x²/2 − s (x²/2 + R)` with `R = 2 (s²/3 + s⁴/5 + …)`, summed
+// here to `s²⁰/21`. Over those `x`, `|s| ≤ 0.172`, and the first term left
+// out is below `10⁻¹⁸` of `ln(1 + x)`. Further out it is not: at `x = −0.42`,
+// `|s|` is 0.266 and that term about `10⁻¹⁴`.
+fn ln_1p_correction(x: f32) -> f32 {
+    let s = x / (2.0 + x);
+    let z = s * s;
+    let tail_19 = (0.047619047619047616 * z) + 0.05263157894736842;
+    let tail_17 = (tail_19 * z) + 0.058823529411764705;
+    let tail_15 = (tail_17 * z) + 0.06666666666666667;
+    let tail_13 = (tail_15 * z) + 0.07692307692307693;
+    let tail_11 = (tail_13 * z) + 0.09090909090909091;
+    let tail_9 = (tail_11 * z) + 0.11111111111111111;
+    let tail_7 = (tail_9 * z) + 0.14285714285714285;
+    let tail_5 = (tail_7 * z) + 0.2;
+    let tail_3 = (tail_5 * z) + 0.3333333333333333;
+    let r = (2.0 * z) * tail_3;
+    let half_square = (0.5 * x) * x;
+    return half_square - (s * (half_square + r));
+}
+
+// `ln v`, written here rather than left to each backend's logarithm, so the
+// CPU and the GPU evaluate the same expression. The subset has no `ln`.
+//
+// `v` is clamped to `[2⁻¹²⁶, 2¹²⁷]`, f32's normal range, at both
+// precisions. Outside it the result saturates, at about −87.3 and 88.0: an
+// infinite or overflowing `J` reads 88.0, at f64 too. A run that blows up
+// still stops, on its monitors and step estimate (`RunError::NonFinite`),
+// not on this. On the CPU and in PTX a `NaN` stays a `NaN`; WGSL's `clamp`
+// makes no such promise, and WGSL may assume no `NaN` occurs, so callers
+// guard the operand (plan §13d rule 2). Then `v = m · 2ᵉ` with `m` in
+// `[√½, √2)`, found by scaling with powers of two, which is exact:
+// - seven steps of [`ln_scale_down`] bring a `v ≥ 1` below 2;
+// - seven of [`ln_scale_up`] bring a `v < 1` to 1 or above;
+// - one halves an `m ≥ √2`.
+//
+// No step can overflow: it multiplies by `2ᵏ` only once `v < 2`.
+// `ln v = e ln 2 + ln m`. Here `f = m − 1` is exact (Sterbenz's lemma),
+// `ln m = f − c` with `c` its [`ln_1p_correction`], and `ln 2` is split in
+// two so that `e` times the high part, 15 bits, is exact. They are added as
+// fdlibm adds them, the small terms first: `e ln2_high − ((c − e ln2_low) − f)`.
+fn ln(v: f32) -> f32 {
+    let v0 = clamp(v, 1.1754943508222875e-38, 1.7014118346046923e38);
+    let destructured_1 = ln_scale_down(v0, 0.0, 5.421010862427522e-20, 64.0);
+    let v1 = destructured_1[0];
+    let e1 = destructured_1[1];
+    let destructured_2 = ln_scale_down(v1, e1, 2.3283064365386963e-10, 32.0);
+    let v2 = destructured_2[0];
+    let e2 = destructured_2[1];
+    let destructured_3 = ln_scale_down(v2, e2, 0.0000152587890625, 16.0);
+    let v3 = destructured_3[0];
+    let e3 = destructured_3[1];
+    let destructured_4 = ln_scale_down(v3, e3, 0.00390625, 8.0);
+    let v4 = destructured_4[0];
+    let e4 = destructured_4[1];
+    let destructured_5 = ln_scale_down(v4, e4, 0.0625, 4.0);
+    let v5 = destructured_5[0];
+    let e5 = destructured_5[1];
+    let destructured_6 = ln_scale_down(v5, e5, 0.25, 2.0);
+    let v6 = destructured_6[0];
+    let e6 = destructured_6[1];
+    let destructured_7 = ln_scale_down(v6, e6, 0.5, 1.0);
+    let v7 = destructured_7[0];
+    let e7 = destructured_7[1];
+    let destructured_8 = ln_scale_up(v7, e7, 18446744073709551616.0, 64.0);
+    let v8 = destructured_8[0];
+    let e8 = destructured_8[1];
+    let destructured_9 = ln_scale_up(v8, e8, 4294967296.0, 32.0);
+    let v9 = destructured_9[0];
+    let e9 = destructured_9[1];
+    let destructured_10 = ln_scale_up(v9, e9, 65536.0, 16.0);
+    let v10 = destructured_10[0];
+    let e10 = destructured_10[1];
+    let destructured_11 = ln_scale_up(v10, e10, 256.0, 8.0);
+    let v11 = destructured_11[0];
+    let e11 = destructured_11[1];
+    let destructured_12 = ln_scale_up(v11, e11, 16.0, 4.0);
+    let v12 = destructured_12[0];
+    let e12 = destructured_12[1];
+    let destructured_13 = ln_scale_up(v12, e12, 4.0, 2.0);
+    let v13 = destructured_13[0];
+    let e13 = destructured_13[1];
+    let destructured_14 = ln_scale_up(v13, e13, 2.0, 1.0);
+    let v14 = destructured_14[0];
+    let e14 = destructured_14[1];
+    let high = v14 >= 1.4142135623730951;
+    let m = select(v14, v14 * 0.5, high);
+    let e = select(e14, e14 + 1.0, high);
+    let f = m - 1.0;
+    return (e * 0.693145751953125) - ((ln_1p_correction(f) - (e * 1.428606820309417232e-6)) - f);
+}
+
+// One of [`ln`]'s steps down: `[v · 2⁻ᵏ, e + k]` where that scaled `v` is
+// still at least 1, else `[v, e]`. `inverse` is `2⁻ᵏ`.
+fn ln_scale_down(v: f32, e: f32, inverse: f32, k: f32) -> array<f32, 2> {
+    let scaled = v * inverse;
+    let take = scaled >= 1.0;
+    return array(select(v, scaled, take), select(e, e + k, take));
+}
+
+// One of [`ln`]'s steps up: `[v · 2ᵏ, e − k]` where that scaled `v` is
+// still below 2, else `[v, e]`. `power` is `2ᵏ`; `v` is below 2 here, so
+// the product is finite.
+fn ln_scale_up(v: f32, e: f32, power: f32, k: f32) -> array<f32, 2> {
+    let scaled = v * power;
+    let take = scaled < 2.0;
+    return array(select(v, scaled, take), select(e, e - k, take));
 }
 
 // `J − 1 = det(I + H) − 1`, by expansion: `tr H + m₂(H) + det H`, with
@@ -941,6 +1042,17 @@ struct ContactResponse {
     friction: array<f32, 3>,
 }
 
+// How far a point at signed distance `distance` lies inside the obstacle:
+// `−distance` inside, `+0` outside, on the surface and at a `NaN`.
+//
+// A comparison, not `(−distance).max(0.0)`: at a distance of `+0` that `max`
+// meets `−0` and `+0`, and Rust leaves which comes back unspecified. rustc's
+// choice varies with the code around it, so a CPU and a GPU could disagree
+// on the zero's sign (M5's review, `docs/SOFT_CUDA_EXECUTOR_PLAN.md`).
+fn penetration_depth(distance: f32) -> f32 {
+    return select(0.0, -distance, distance < 0.0);
+}
+
 // Below this, a contact normal lies almost wholly in a node's constrained
 // directions, and the law leaves the node where it is.
 const KINEMATIC_MIN_REACH: f32 = 1e-3;
@@ -978,7 +1090,7 @@ fn kinematic_stiffness(mass: f32, inverse_mass: f32, damping: f32, dt: f32) -> f
 // contact the anchor moves with the node, so a new contact starts sticking
 // where it begins.
 fn kinematic_contact(pose: Pose, predicted: array<f32, 3>, sample: SdfSample, anchor: array<f32, 3>, stiffness: f32, friction: f32, constraints: array<array<f32, 3>, 2>) -> ContactResponse {
-    let penetration = max(-sample.distance, 0.0);
+    let penetration = penetration_depth(sample.distance);
     let normal = pose_rotate(pose, sample.normal);
     let free = constrain(normal, constraints[0], constraints[1]);
     let reach = vec3_dot(free, normal);

@@ -12,7 +12,8 @@
 # This hook enforces quality standards before commits reach CI.
 # See docs/INFRASTRUCTURE.md for the full constraint specification.
 #
-# Performance: only lints crates with staged changes (not the full workspace).
+# Performance: only format-checks and lints the crates with staged changes (not
+# the full workspace).
 
 set -e
 
@@ -120,24 +121,8 @@ if [ "$guard_unreadable" = "0" ]; then
     fi
 fi
 
-# Format check (fast — only checks already-formatted files, <1s)
-echo "→ Checking formatting..."
-# ⚠ CAPTURED, then shown ONLY ON FAILURE. Two wrong answers were tried first.
-# `2>/dev/null` discarded cargo's diagnostics, so a missing rustfmt component
-# reported just "✗ Formatting check failed. Run: cargo fmt --all" — advice that fixes
-# nothing — while the real cause went to /dev/null. Removing the redirect instead put
-# 3552 lines on EVERY commit: rustfmt.toml then set nightly-only options (removed
-# 2026-11-02) and cargo warned about each. Keeping the output and printing it only
-# when it matters costs nothing on the happy path and loses no evidence on the
-# unhappy one.
-if ! fmt_output=$(cargo fmt --all -- --check 2>&1); then
-    echo "$fmt_output"
-    echo "✗ Formatting check failed. Run: cargo fmt --all"
-    exit 1
-fi
-echo "✓ Formatting OK"
-
-# Determine which crates have staged Rust or Cargo.toml changes.
+# Determine which crates have staged Rust or Cargo.toml changes: the crates the
+# format check and clippy below examine.
 # Pathspec `'*Cargo.toml'` matches nested manifests (sim/L0/**/Cargo.toml,
 # examples/**/Cargo.toml, etc.) as well as the workspace root. A plain
 # `'Cargo.toml'` pathspec would only match the workspace root.
@@ -151,7 +136,6 @@ echo "✓ Formatting OK"
 # `"caf\303\251/src/lib.rs"` — a name no file has, which walks up to no Cargo.toml
 # and silently drops that crate from the lint set.
 if [ "$guard_unreadable" = "1" ]; then
-    echo "→ Skipping clippy: the staged file list could not be read."
     staged_rs_files=""
 elif ! staged_rs_files=$(git -c core.quotePath=false diff --cached --name-only \
     --diff-filter=ACMR -- '*.rs' '*Cargo.toml'); then
@@ -160,8 +144,8 @@ elif ! staged_rs_files=$(git -c core.quotePath=false diff --cached --name-only \
     # override let you past the guard and then died one block later, which is the
     # bug it was written to fix, one block further down.
     if [ "${CF_ALLOW_MESH:-0}" = "1" ]; then
-        echo "⚠ CF_ALLOW_MESH=1 — the staged file list could not be read, so clippy"
-        echo "  was SKIPPED for this commit."
+        echo "⚠ CF_ALLOW_MESH=1 — the staged file list could not be read, so the"
+        echo "  format check and clippy were SKIPPED for this commit."
         staged_rs_files=""
         guard_unreadable=1
     else
@@ -171,15 +155,32 @@ elif ! staged_rs_files=$(git -c core.quotePath=false diff --cached --name-only \
     fi
 fi
 
-# ⚠ The "nothing staged" message is reachable ONLY when the list was actually read.
-# It used to sit on an `if [ -z ]` that an unreadable index also satisfied, so the
-# hook announced a clean stage it had never looked at — one line after saying it
-# could not look. Same false clean bill of health the mesh guard refuses to print.
-if [ "$guard_unreadable" = "1" ]; then
-    :
-elif [ -z "$staged_rs_files" ]; then
-    echo "→ No Rust/Cargo files staged — skipping clippy."
-else
+# Formatter configuration: rustfmt's, and the toolchain that chooses the rustfmt.
+# A change to either can reformat EVERY crate, so the format check then covers the
+# whole workspace — and a commit that changes only `rustfmt.toml` stages no Rust
+# file at all, so keyed on Rust files alone it would check nothing. Deletions count:
+# removing a `rustfmt.toml` changes formatting as surely as editing one.
+staged_fmt_config=""
+if [ "$guard_unreadable" = "0" ]; then
+    if ! staged_fmt_config=$(git -c core.quotePath=false diff --cached --name-only \
+        --diff-filter=ACMRD -- '*rustfmt.toml' '*rust-toolchain' '*rust-toolchain.toml'); then
+        # The same index the call above just read, and the same escape as there.
+        if [ "${CF_ALLOW_MESH:-0}" = "1" ]; then
+            echo "⚠ CF_ALLOW_MESH=1 — the staged file list could not be read, so the"
+            echo "  format check and clippy were SKIPPED for this commit."
+            guard_unreadable=1
+        else
+            echo "✗ Could not read the staged file list, so the crates to check cannot be"
+            echo "  determined. Refusing the commit rather than skipping the checks silently."
+            exit 1
+        fi
+    fi
+fi
+
+# The crates owning the staged Rust and Cargo files: what clippy lints, and what
+# the format check checks unless formatter configuration is staged.
+crates=""
+if [ "$guard_unreadable" = "0" ] && [ -n "$staged_rs_files" ]; then
     # Extract crate names from staged file paths.
     # Walk up from each file to find nearest Cargo.toml, read [package] name.
     #
@@ -255,28 +256,147 @@ else
             ;;
     esac
 
-    if [ -z "$crates" ]; then
-        # Reached when no manifest on the walk — up to and including the repository
-        # root — declares a `[package]`. For CortenForge that means a root-level
-        # staged file, because its root manifest is a virtual workspace.
-        echo "→ Staged Rust files don't belong to a workspace crate — skipping clippy."
-    else
-        echo "→ Running clippy on changed crates: $crates"
-        clippy_args=""
-        for crate in $crates; do
-            clippy_args="$clippy_args -p $crate"
-        done
-        # ⚠ NO `2>/dev/null`. cargo writes every diagnostic to stderr, so discarding
-        # it left the developer with `✗ Clippy check failed` and NOTHING else — not
-        # the file, not the lint, not the line. It also hid the CRLF failure above
-        # for as long as that bug existed. Noise is a cheaper price than a verdict
-        # with no evidence.
-        if ! cargo clippy $clippy_args --all-targets --all-features -- -D warnings; then
-            echo "✗ Clippy check failed. Fix errors before committing."
+fi
+
+# fmt_check CRATE...: `cargo fmt --check` over the crates; prints what fails.
+#
+# ⚠ SPLIT ON OVERFLOW. cargo fmt puts every target root of the crates it is given
+# on ONE rustfmt command line, as absolute paths, and Windows caps a command line at
+# 32 767 characters. Measured on a Windows checkout of this repository: the whole
+# workspace comes to about 63 000, so `cargo fmt --all` failed with `The filename or
+# extension is too long. (os error 206)` on every commit, and a commit touching a
+# fifth of the crates fails the same way. So the list is tried whole — one call,
+# wherever it fits — and only when the OS refuses the command line is it halved and
+# each half tried in turn, down to one crate a call if need be.
+# Each half runs in a subshell: POSIX sh has no `local`, and the recursion would
+# otherwise overwrite the half still waiting its turn.
+# Crate names go unquoted on purpose: a package name cannot hold a space or a glob
+# character.
+fmt_check() {
+    fmt_args=""
+    for fmt_crate in "$@"; do
+        fmt_args="$fmt_args -p $fmt_crate"
+    done
+    # ⚠ CAPTURED, then shown ONLY ON FAILURE. Two wrong answers were tried first.
+    # `2>/dev/null` discarded cargo's diagnostics, so a missing rustfmt component
+    # reported just "✗ Formatting check failed. Run: cargo fmt --all" — advice that
+    # fixes nothing — while the real cause went to /dev/null. Removing the redirect
+    # instead put 3552 lines on EVERY commit: rustfmt.toml then set nightly-only
+    # options (removed 2026-11-02) and cargo warned about each. Keeping the output
+    # and printing it only when it matters costs nothing on the happy path and loses
+    # no evidence on the unhappy one.
+    if fmt_output=$(cargo fmt $fmt_args -- --check 2>&1); then
+        return 0
+    fi
+    case "$fmt_output" in
+        *"os error 206"* | *"Argument list too long"*)
+            if [ "$#" -gt 1 ]; then
+                fmt_half=$(($# / 2))
+                fmt_first=""
+                fmt_second=""
+                fmt_i=0
+                for fmt_crate in "$@"; do
+                    fmt_i=$((fmt_i + 1))
+                    if [ "$fmt_i" -le "$fmt_half" ]; then
+                        fmt_first="$fmt_first $fmt_crate"
+                    else
+                        fmt_second="$fmt_second $fmt_crate"
+                    fi
+                done
+                fmt_status=0
+                (fmt_check $fmt_first) || fmt_status=1
+                (fmt_check $fmt_second) || fmt_status=1
+                return "$fmt_status"
+            fi
+            ;;
+    esac
+    echo "$fmt_output"
+    case "$fmt_output" in
+        *"Incorrect newline style"*)
+            # A Windows checkout made before .gitattributes pinned `*.rs` to LF keeps
+            # its CRLF files: pulling the attribute does not rewrite unchanged files,
+            # and `git status` stays clean, so nothing else says so.
+            echo "  If these files have CRLF line endings from a checkout made before"
+            echo "  .gitattributes pinned *.rs to LF, \`cargo fmt\` rewrites them as LF,"
+            echo "  which git sees as no change."
+            ;;
+    esac
+    echo "✗ Formatting check failed. Run: cargo fmt$fmt_args"
+    return 1
+}
+
+# Format check. ⚠ ANNOUNCED ON EVERY PATH past the guard, skips included: the mesh
+# guard's tests prove the guard EXITS by the absence of this line, which only means
+# something if every commit that gets past the guard prints it.
+# The crates checked are the staged ones — not `--all`: a crate the commit does not
+# touch is not its to check, and CI's format job checks the whole workspace — or
+# every crate when formatter configuration is staged.
+if [ "$guard_unreadable" = "1" ]; then
+    echo "→ Checking formatting: SKIPPED, the staged file list could not be read, so"
+    echo "  the crates to check are unknown."
+else
+    fmt_crates="$crates"
+    if [ -n "$staged_fmt_config" ]; then
+        # `cargo tree` prints each workspace member as `name vX.Y.Z (path)`; the
+        # pattern keeps those lines and drops any warning cargo mixes in.
+        if ! fmt_members=$(cargo tree --workspace --depth 0 --prefix none 2>&1); then
+            echo "$fmt_members"
+            echo "✗ Formatter configuration is staged, but cargo could not list the"
+            echo "  workspace's crates to check against it."
             exit 1
         fi
-        echo "✓ Clippy OK"
+        fmt_crates=$(printf '%s\n' "$fmt_members" | grep -E '^[A-Za-z0-9_-]+ v[0-9]' \
+            | cut -d ' ' -f 1 | sort -u | tr '\n' ' ' | sed 's/ *$//')
+        echo "→ Checking formatting of every workspace crate: formatter configuration"
+        echo "  is staged:"
+        printf '%s\n' "$staged_fmt_config" | sed 's/^/      /'
+    elif [ -n "$crates" ]; then
+        echo "→ Checking formatting of changed crates: $crates"
+    elif [ -z "$staged_rs_files" ]; then
+        echo "→ Checking formatting: no Rust/Cargo files staged, so none to check."
+    else
+        echo "→ Checking formatting: the staged Rust files don't belong to a workspace"
+        echo "  crate, so none to check."
     fi
+    if [ -n "$fmt_crates" ]; then
+        if fmt_check $fmt_crates; then
+            echo "✓ Formatting OK"
+        else
+            exit 1
+        fi
+    fi
+fi
+
+# Clippy, on the crates with staged changes.
+# ⚠ The "nothing staged" message is reachable ONLY when the list was actually read.
+# It used to sit on an `if [ -z ]` that an unreadable index also satisfied, so the
+# hook announced a clean stage it had never looked at — one line after saying it
+# could not look. Same false clean bill of health the mesh guard refuses to print.
+if [ "$guard_unreadable" = "1" ]; then
+    echo "→ Running clippy: SKIPPED, the staged file list could not be read."
+elif [ -z "$staged_rs_files" ]; then
+    echo "→ No Rust/Cargo files staged — skipping clippy."
+elif [ -z "$crates" ]; then
+    # Reached when no manifest on the walk — up to and including the repository
+    # root — declares a `[package]`. For CortenForge that means a root-level staged
+    # file, because its root manifest is a virtual workspace.
+    echo "→ Staged Rust files don't belong to a workspace crate — skipping clippy."
+else
+    clippy_args=""
+    for crate in $crates; do
+        clippy_args="$clippy_args -p $crate"
+    done
+    echo "→ Running clippy on changed crates: $crates"
+    # ⚠ NO `2>/dev/null`. cargo writes every diagnostic to stderr, so discarding
+    # it left the developer with `✗ Clippy check failed` and NOTHING else — not
+    # the file, not the lint, not the line. It also hid the CRLF failure above
+    # for as long as that bug existed. Noise is a cheaper price than a verdict
+    # with no evidence.
+    if ! cargo clippy $clippy_args --all-targets --all-features -- -D warnings; then
+        echo "✗ Clippy check failed. Fix errors before committing."
+        exit 1
+    fi
+    echo "✓ Clippy OK"
 fi
 
 # Note: unwrap/expect enforcement is handled by clippy via workspace lints

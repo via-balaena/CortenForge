@@ -63,38 +63,114 @@ pub const fn guarded_dilation(dilation: R) -> R {
     if dilation > -1.0 { dilation } else { 0.0 }
 }
 
-/// `ln(1 + x)` for `x > −1`, without forming `1 + x` where `x` is small.
-///
-/// For `|x| ≤ 0.25` it sums `2 atanh(y)`, `y = x / (2 + x)`, to `y²¹`;
-/// elsewhere it is `ln(1 + x)`. Written here rather than left to each
-/// backend's `ln`, so the CPU and the GPU evaluate the same expression.
-// The coefficients are 1/3, 1/5, …, 1/21 to f64 precision, more than f32
-// holds; the partial sums are named for the power each starts at; `ln_1p` is
-// not in the subset, and `(1 + x).ln()` is used only where |x| > 0.25.
-#[allow(
-    clippy::excessive_precision,
-    clippy::similar_names,
-    clippy::imprecise_flops
-)]
+/// `ln(1 + x)` for `x > −1`, without forming `1 + x` where `x` is small:
+/// `x` less its [`ln_1p_correction`] for `|x| ≤ 0.25`, and [`ln`] of `1 + x`
+/// elsewhere.
 #[must_use]
 pub fn ln_1p(x: R) -> R {
-    let y = x / (2.0 + x);
-    let y2 = y * y;
-    // Horner's rule, from the y²¹ term down: `tail_k` sums the terms from
-    // `yᵏ / k` on, divided by `yᵏ`.
-    let tail_19 = 0.047_619_047_619_047_616 * y2 + 0.052_631_578_947_368_42;
-    let tail_17 = tail_19 * y2 + 0.058_823_529_411_764_705;
-    let tail_15 = tail_17 * y2 + 0.066_666_666_666_666_67;
-    let tail_13 = tail_15 * y2 + 0.076_923_076_923_076_93;
-    let tail_11 = tail_13 * y2 + 0.090_909_090_909_090_91;
-    let tail_9 = tail_11 * y2 + 0.111_111_111_111_111_11;
-    let tail_7 = tail_9 * y2 + 0.142_857_142_857_142_85;
-    let tail_5 = tail_7 * y2 + 0.2;
-    let tail_3 = tail_5 * y2 + 0.333_333_333_333_333_3;
-    let tail_1 = tail_3 * y2 + 1.0;
-    let series = 2.0 * y * tail_1;
-    let direct = (1.0 + x).ln();
+    let series = x - ln_1p_correction(x);
+    let direct = ln(1.0 + x);
     if x.abs() <= 0.25 { series } else { direct }
+}
+
+/// `x − ln(1 + x)`, for the `x` its callers give it: in `[√½ − 1, √2 − 1)`
+/// from [`ln`], and in `[−0.25, 0.25]` from [`ln_1p`].
+///
+/// `ln(1 + x)` is then `x` less this small correction, so its rounding error
+/// falls on the correction alone (fdlibm's arrangement). With
+/// `s = x / (2 + x)`, `ln(1 + x) = 2 atanh(s)` and `2s = x − s·x`, so the
+/// correction is `x²/2 − s (x²/2 + R)` with `R = 2 (s²/3 + s⁴/5 + …)`, summed
+/// here to `s²⁰/21`. Over those `x`, `|s| ≤ 0.172`, and the first term left
+/// out is below `10⁻¹⁸` of `ln(1 + x)`. Further out it is not: at `x = −0.42`,
+/// `|s|` is 0.266 and that term about `10⁻¹⁴`.
+// The coefficients are 1/3, 1/5, …, 1/21 to f64 precision, more than f32
+// holds; the partial sums are named for the power each starts at.
+#[allow(clippy::excessive_precision, clippy::similar_names)]
+#[must_use]
+pub fn ln_1p_correction(x: R) -> R {
+    let s = x / (2.0 + x);
+    let z = s * s;
+    // Horner's rule, from the s²¹ term down: `tail_k` sums the terms from
+    // `sᵏ / k` on, divided by `sᵏ`.
+    let tail_19 = 0.047_619_047_619_047_616 * z + 0.052_631_578_947_368_42;
+    let tail_17 = tail_19 * z + 0.058_823_529_411_764_705;
+    let tail_15 = tail_17 * z + 0.066_666_666_666_666_67;
+    let tail_13 = tail_15 * z + 0.076_923_076_923_076_93;
+    let tail_11 = tail_13 * z + 0.090_909_090_909_090_91;
+    let tail_9 = tail_11 * z + 0.111_111_111_111_111_11;
+    let tail_7 = tail_9 * z + 0.142_857_142_857_142_85;
+    let tail_5 = tail_7 * z + 0.2;
+    let tail_3 = tail_5 * z + 0.333_333_333_333_333_3;
+    let r = 2.0 * z * tail_3;
+    let half_square = 0.5 * x * x;
+    half_square - s * (half_square + r)
+}
+
+/// `ln v`, written here rather than left to each backend's logarithm, so the
+/// CPU and the GPU evaluate the same expression. The subset has no `ln`.
+///
+/// `v` is clamped to `[2⁻¹²⁶, 2¹²⁷]`, f32's normal range, at both
+/// precisions. Outside it the result saturates, at about −87.3 and 88.0: an
+/// infinite or overflowing `J` reads 88.0, at f64 too. A run that blows up
+/// still stops, on its monitors and step estimate (`RunError::NonFinite`),
+/// not on this. On the CPU and in PTX a `NaN` stays a `NaN`; WGSL's `clamp`
+/// makes no such promise, and WGSL may assume no `NaN` occurs, so callers
+/// guard the operand (plan §13d rule 2). Then `v = m · 2ᵉ` with `m` in
+/// `[√½, √2)`, found by scaling with powers of two, which is exact:
+/// - seven steps of [`ln_scale_down`] bring a `v ≥ 1` below 2;
+/// - seven of [`ln_scale_up`] bring a `v < 1` to 1 or above;
+/// - one halves an `m ≥ √2`.
+///
+/// No step can overflow: it multiplies by `2ᵏ` only once `v < 2`.
+/// `ln v = e ln 2 + ln m`. Here `f = m − 1` is exact (Sterbenz's lemma),
+/// `ln m = f − c` with `c` its [`ln_1p_correction`], and `ln 2` is split in
+/// two so that `e` times the high part, 15 bits, is exact. They are added as
+/// fdlibm adds them, the small terms first: `e ln2_high − ((c − e ln2_low) − f)`.
+// The subset has no `std` constants, so √2 is a literal (`approx_constant`),
+// and fdlibm's low part of `ln 2` keeps every digit it prints
+// (`excessive_precision`), which each precision rounds for itself.
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
+#[must_use]
+pub fn ln(v: R) -> R {
+    let v0 = v.clamp(1.175_494_350_822_287_5e-38, 1.701_411_834_604_692_3e38);
+    let [v1, e1] = ln_scale_down(v0, 0.0, 5.421_010_862_427_522e-20, 64.0);
+    let [v2, e2] = ln_scale_down(v1, e1, 2.328_306_436_538_696_3e-10, 32.0);
+    let [v3, e3] = ln_scale_down(v2, e2, 0.000_015_258_789_062_5, 16.0);
+    let [v4, e4] = ln_scale_down(v3, e3, 0.003_906_25, 8.0);
+    let [v5, e5] = ln_scale_down(v4, e4, 0.062_5, 4.0);
+    let [v6, e6] = ln_scale_down(v5, e5, 0.25, 2.0);
+    let [v7, e7] = ln_scale_down(v6, e6, 0.5, 1.0);
+    let [v8, e8] = ln_scale_up(v7, e7, 18_446_744_073_709_551_616.0, 64.0);
+    let [v9, e9] = ln_scale_up(v8, e8, 4_294_967_296.0, 32.0);
+    let [v10, e10] = ln_scale_up(v9, e9, 65_536.0, 16.0);
+    let [v11, e11] = ln_scale_up(v10, e10, 256.0, 8.0);
+    let [v12, e12] = ln_scale_up(v11, e11, 16.0, 4.0);
+    let [v13, e13] = ln_scale_up(v12, e12, 4.0, 2.0);
+    let [v14, e14] = ln_scale_up(v13, e13, 2.0, 1.0);
+    let high = v14 >= 1.414_213_562_373_095_1;
+    let m = if high { v14 * 0.5 } else { v14 };
+    let e = if high { e14 + 1.0 } else { e14 };
+    let f = m - 1.0;
+    e * 0.693_145_751_953_125 - ((ln_1p_correction(f) - e * 1.428_606_820_309_417_232e-6) - f)
+}
+
+/// One of [`ln`]'s steps down: `[v · 2⁻ᵏ, e + k]` where that scaled `v` is
+/// still at least 1, else `[v, e]`. `inverse` is `2⁻ᵏ`.
+#[must_use]
+pub const fn ln_scale_down(v: R, e: R, inverse: R, k: R) -> [R; 2] {
+    let scaled = v * inverse;
+    let take = scaled >= 1.0;
+    [if take { scaled } else { v }, if take { e + k } else { e }]
+}
+
+/// One of [`ln`]'s steps up: `[v · 2ᵏ, e − k]` where that scaled `v` is
+/// still below 2, else `[v, e]`. `power` is `2ᵏ`; `v` is below 2 here, so
+/// the product is finite.
+#[must_use]
+pub const fn ln_scale_up(v: R, e: R, power: R, k: R) -> [R; 2] {
+    let scaled = v * power;
+    let take = scaled < 2.0;
+    [if take { scaled } else { v }, if take { e - k } else { e }]
 }
 
 /// `J − 1 = det(I + H) − 1`, by expansion: `tr H + m₂(H) + det H`, with

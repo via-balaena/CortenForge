@@ -305,13 +305,14 @@ pub(crate) fn check_at(root: &Path) -> Result<()> {
     let notice_path = workspace_root.join("NOTICE");
     let notice = std::fs::read_to_string(&notice_path)
         .with_context(|| format!("read {}", notice_path.display()))?;
+    let symlinks = index_symlinks(workspace_root);
     for name in set.keys() {
         let pkg = &packages[name];
         let dir = pkg
             .dir
             .as_deref()
             .with_context(|| format!("`cargo metadata` gave no manifest path for `{name}`"))?;
-        let packaging = packaging(workspace_root, dir)?;
+        let packaging = packaging(workspace_root, dir, &symlinks)?;
         found.extend(packaging_problems(
             name,
             pkg.lib.as_deref(),
@@ -567,15 +568,80 @@ struct Packaging {
     files: BTreeSet<String>,
 }
 
+/// The paths git's index records as symlinks (mode 120000), relative to the
+/// repository `root`, with `/` between components; empty outside a git
+/// checkout.
+///
+/// ⚠ A checkout without symlink support writes each as a plain file holding
+/// the link's target, as Git for Windows does by default
+/// (`core.symlinks=false`). Read through, every crate's licence symlink then
+/// held `../LICENSE-MIT` rather than the licence, and this check reported 98
+/// of them as copies that differ (measured on a Windows checkout).
+fn index_symlinks(root: &Path) -> BTreeSet<String> {
+    let Ok(out) = std::process::Command::new("git")
+        .args(["ls-files", "--stage", "-z"])
+        .current_dir(root)
+        .output()
+    else {
+        return BTreeSet::new();
+    };
+    if !out.status.success() {
+        return BTreeSet::new();
+    }
+    out.stdout
+        .split(|&byte| byte == 0)
+        .filter_map(|entry| {
+            let (meta, path) = std::str::from_utf8(entry).ok()?.split_once('\t')?;
+            meta.starts_with("120000 ").then(|| path.to_owned())
+        })
+        .collect()
+}
+
+/// Whether `bytes`, read from `dir`'s `file`, is a symlink to the root's
+/// `file` that was checked out as a plain file: git's index says the path is
+/// a symlink, and the target it holds resolves to the root's file. A plain
+/// file that merely holds such a path, which would ship as that text, is
+/// not one.
+fn checked_out_link_to_root(
+    root: &Path,
+    dir: &Path,
+    file: &str,
+    bytes: &[u8],
+    symlinks: &BTreeSet<String>,
+) -> bool {
+    let path = dir.join(file);
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let relative: Vec<String> = relative
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if !symlinks.contains(&relative.join("/")) {
+        return false;
+    }
+    let Ok(target) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    match (
+        std::fs::canonicalize(dir.join(target)),
+        std::fs::canonicalize(root.join(file)),
+    ) {
+        (Ok(target), Ok(root_file)) => target == root_file,
+        _ => false,
+    }
+}
+
 /// Read a crate's packaging from its directory `dir`, against the workspace
-/// `root`'s files.
-fn packaging(root: &Path, dir: &Path) -> Result<Packaging> {
+/// `root`'s files; `symlinks` are the index's ([`index_symlinks`]).
+fn packaging(root: &Path, dir: &Path, symlinks: &BTreeSet<String>) -> Result<Packaging> {
     let mut root_files = Vec::new();
     for file in ROOT_FILES {
         let wanted = std::fs::read(root.join(file))
             .with_context(|| format!("read the workspace root's `{file}`"))?;
         let held = match std::fs::read(dir.join(file)) {
             Ok(bytes) if bytes == wanted => Held::Same,
+            Ok(bytes) if checked_out_link_to_root(root, dir, file, &bytes, symlinks) => Held::Same,
             Ok(_) => Held::Differs,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Held::Missing,
             Err(err) => {
@@ -585,7 +651,10 @@ fn packaging(root: &Path, dir: &Path) -> Result<Packaging> {
         root_files.push((file, held));
     }
     let readme = match std::fs::read_to_string(dir.join(README)) {
-        Ok(text) => Some(text),
+        // As committed: a checkout with `core.autocrlf=true` writes CRLF, and
+        // every README then differed from its generated text on every line
+        // (31 of them, measured on a Windows checkout).
+        Ok(text) => Some(text.replace("\r\n", "\n")),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => {
             return Err(err).with_context(|| format!("read {}", dir.join(README).display()))
@@ -1575,6 +1644,52 @@ mod tests {
         assert_eq!(prefix_problems(&prefixed), Vec::<String>::new());
     }
 
+    /// A symlink that a checkout without symlink support wrote as a plain file
+    /// holding its target is the root's file where git's index records the
+    /// path as a symlink. A plain file holding the same text is not: it would
+    /// ship as that text. And a README checked out with CRLF reads as its
+    /// committed text.
+    #[test]
+    fn a_symlink_checked_out_as_a_file_is_the_roots_only_where_the_index_says_so() {
+        let root =
+            std::env::temp_dir().join(format!("cf-publish-set-checkout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("crates/c");
+        std::fs::create_dir_all(&dir).expect("make dirs");
+        for file in ROOT_FILES {
+            std::fs::write(root.join(file), format!("{file} text")).expect("write root file");
+            std::fs::write(dir.join(file), format!("../../{file}")).expect("write link text");
+        }
+        std::fs::write(dir.join(README), "# c\r\n\r\nText.\r\n").expect("write readme");
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"c\"\n").expect("manifest");
+
+        let links: BTreeSet<String> = ROOT_FILES
+            .iter()
+            .map(|file| format!("crates/c/{file}"))
+            .collect();
+        let as_links = packaging(&root, &dir, &links);
+        let as_files = packaging(&root, &dir, &BTreeSet::new());
+        let _ = std::fs::remove_dir_all(&root);
+        let (as_links, as_files) = (as_links.expect("read"), as_files.expect("read"));
+        assert!(
+            as_links
+                .root_files
+                .iter()
+                .all(|(_, held)| *held == Held::Same),
+            "{:?}",
+            as_links.root_files
+        );
+        assert!(
+            as_files
+                .root_files
+                .iter()
+                .all(|(_, held)| *held == Held::Differs),
+            "{:?}",
+            as_files.root_files
+        );
+        assert_eq!(as_links.readme.as_deref(), Some("# c\n\nText.\n"));
+    }
+
     /// The reader follows a symlink, tells a drifted copy and a missing file
     /// apart, and refuses `include`, a `readme` naming another file, and an
     /// `exclude` that is not a list of paths.
@@ -1605,7 +1720,8 @@ mod tests {
         )
         .expect("write manifest");
 
-        let (read_a, read_b) = (packaging(&root, &a), packaging(&root, &b));
+        let none = BTreeSet::new();
+        let (read_a, read_b) = (packaging(&root, &a, &none), packaging(&root, &b, &none));
         let _ = std::fs::remove_dir_all(&root);
         let (read_a, read_b) = (read_a.expect("read a"), read_b.expect("read b"));
         assert_eq!(

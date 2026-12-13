@@ -15,10 +15,12 @@ use super::super::{
     Constants, GpuExecutor, MAX, Maker, RING_SLOTS, Reduction, SUM, StepValues, TREE, bytes,
     record_pass,
 };
-use super::fixtures::{self, Fixture, SILICONE, block_model, nowhere, turning_floor};
 use super::{context, monitor_bits, outputs_bits, snapshot_bits};
 use crate::context::GpuContext;
 use crate::submit::Recorder;
+use sim_soft_explicit::fixtures::conformance::{
+    self as fixtures, Fixture, SILICONE, block_model, nowhere, turning_floor,
+};
 
 /// One step of `f`'s fixed `dt` from time `time`.
 fn step(e: &mut dyn Executor, f: &Fixture, time: f64) {
@@ -51,7 +53,7 @@ fn gpu(ctx: &GpuContext, f: &Fixture) -> GpuExecutor {
 #[test]
 fn a_new_pose_track_between_steps_leaves_the_work_as_a_read_before_it_would() {
     let Some(ctx) = context() else { return };
-    let f = fixtures::moving_and_turning();
+    let f = fixtures::moving_and_turning().unwrap();
     let turned = turning_floor(3.0);
     let work = |read_before: bool, new_track: bool| {
         let mut gpu = gpu(&ctx, &f);
@@ -93,7 +95,7 @@ fn a_new_pose_track_between_steps_leaves_the_work_as_a_read_before_it_would() {
 #[test]
 fn a_read_and_an_estimate_leave_the_steps_outputs_and_count_alone() {
     let Some(ctx) = context() else { return };
-    let mut f = fixtures::two_materials();
+    let mut f = fixtures::two_materials().unwrap();
     // A corner node pushed through the block, turning its elements inside out.
     f.displacements[0] = [0.015, 0.015, 0.015];
     let mut gpu = gpu(&ctx, &f);
@@ -158,7 +160,7 @@ fn run(ctx: &GpuContext, f: &Fixture, split: bool, (steps, iterations): (u32, us
 fn one_pass_a_step_is_the_same_as_a_pass_a_dispatch() {
     let Some(ctx) = context() else { return };
     let length = (70, 40);
-    for f in [fixtures::tube(), fixtures::viscous()] {
+    for f in [fixtures::tube().unwrap(), fixtures::viscous().unwrap()] {
         let (one, each) = (run(&ctx, &f, false, length), run(&ctx, &f, true, length));
         let bits = |r: &Read| {
             let top = [r.3.omega_squared, r.3.damping_quotient].map(f64::to_bits);
@@ -193,7 +195,7 @@ fn a_pass_a_dispatch_comes_back_under_its_phase_and_entry_point() {
         eprintln!("soft executor: SKIP the timed passes: this adapter cannot write timestamps");
         return;
     };
-    let f = fixtures::viscous();
+    let f = fixtures::viscous().unwrap();
     let mut gpu = gpu(&ctx, &f);
     gpu.time_passes();
     gpu.pass_per_dispatch();
@@ -296,10 +298,10 @@ fn perturbation(e: &dyn Executor) -> f64 {
 fn the_estimate_follows_the_cpu_with_one_read() {
     let Some(ctx) = context() else { return };
     for f in [
-        fixtures::tube(),
-        fixtures::viscous(),
-        fixtures::stabilized(),
-        fixtures::constrained(),
+        fixtures::tube().unwrap(),
+        fixtures::viscous().unwrap(),
+        fixtures::stabilized().unwrap(),
+        fixtures::constrained().unwrap(),
     ] {
         let mut cpu32 = cpu::f32::CpuExecutor::new(&f.model, &f.obstacle).unwrap();
         let mut cpu64 = cpu::f64::CpuExecutor::new(&f.model, &f.obstacle).unwrap();
@@ -362,7 +364,7 @@ fn the_estimate_follows_the_cpu_with_one_read() {
 #[test]
 fn a_break_at_the_first_iteration_leaves_omega_squared_at_zero() {
     let Some(ctx) = context() else { return };
-    let model = block_model((2, 2, 1), |_| SILICONE, |_| true);
+    let model = block_model((2, 2, 1), |_| SILICONE, |_| true).unwrap();
     let mut cpu = cpu::f32::CpuExecutor::new(&model, &nowhere()).unwrap();
     let mut gpu = GpuExecutor::new(&ctx, &model, &nowhere()).unwrap();
     let (c, g) = (
@@ -388,7 +390,7 @@ fn three_runs_on_metal_repeat_bit_for_bit() {
         println!("  the repeat gate runs on Metal (recon §17b)");
         return;
     }
-    let f = fixtures::tube();
+    let f = fixtures::tube().unwrap();
     let runs: Vec<(Result<(), RunError>, Vec<u64>)> = (0..3)
         .map(|_| {
             let mut stepper = Stepper::new(gpu(&ctx, &f), StepperConfig::new(f.damping), f.time);
@@ -419,7 +421,7 @@ fn three_runs_on_metal_repeat_bit_for_bit() {
 #[test]
 fn reading_every_step_or_every_hundred_gives_the_same_run() {
     let Some(ctx) = context() else { return };
-    let f = fixtures::tube();
+    let f = fixtures::tube().unwrap();
     let run = |monitor_every: u64| {
         let config = StepperConfig {
             monitor_every,
@@ -469,7 +471,7 @@ fn reading_every_step_or_every_hundred_gives_the_same_run() {
 #[test]
 fn a_still_states_window_sums_hold_over_a_thousand_steps() {
     let Some(ctx) = context() else { return };
-    let model = block_model((2, 2, 1), |_| SILICONE, |_| false);
+    let model = block_model((2, 2, 1), |_| SILICONE, |_| false).unwrap();
     // A rigid translation: no strain, no force, no motion. Each component
     // one whose f32 sum over 1 000 steps drifts 1.5e-5 from 1 000 times it,
     // about the most a constant addend drifts.
@@ -516,7 +518,7 @@ fn a_still_states_window_sums_hold_over_a_thousand_steps() {
 #[test]
 fn a_nan_stops_the_loop() {
     let Some(ctx) = context() else { return };
-    let f = fixtures::two_materials();
+    let f = fixtures::two_materials().unwrap();
     let mut velocities = f.velocities.clone();
     velocities[7][1] = f64::NAN;
     stops(
@@ -549,7 +551,7 @@ fn stops(mut e: impl Executor, f: &Fixture, velocities: &[[f64; 3]]) {
 #[test]
 fn a_count_carries_past_two_to_the_thirty_second() {
     let Some(ctx) = context() else { return };
-    let model = block_model((3, 2, 2), |_| SILICONE, |_| false);
+    let model = block_model((3, 2, 2), |_| SILICONE, |_| false).unwrap();
     let mut gpu = GpuExecutor::new(&ctx, &model, &nowhere()).unwrap();
     // Each node sent through the origin to its mirror image: every element
     // turned inside out.

@@ -10,6 +10,8 @@ examples/
     sim-cpu/          CPU physics fundamentals (MJCF, joints, sensors)
     sim-ml/           ML boundary layer (spaces, environments, learning algorithms)
     sim-gpu/          GPU physics fundamentals (future)
+  sim-soft/           sim-soft, the implicit soft-body solver
+  sim-soft-explicit/  The explicit soft-body solver, live on CUDA
   integration/        Cross-domain pipelines (design → sim → mesh → print)
   sdf-physics/
     cpu/              SDF collision proof ladder (CPU pipeline, 16 baby steps)
@@ -377,6 +379,14 @@ The replay clock is per-entity — a `ReplayEpoch` component captures the wall-c
 
 [sbsp]: ../sim/L1/sim-bevy-soft/src/plugin.rs
 [step-replay]: ../sim/L1/sim-bevy-soft/src/trajectory.rs
+
+## sim-soft-explicit/
+
+The explicit soft-body solver (`sim-soft-explicit`) on its CUDA executor (`sim-cuda`), drawn live.
+
+| Example | Package | Status | Notes |
+|---------|---------|--------|-------|
+| `tube-live` | `example-sim-soft-explicit-tube-live` | Working | The tube sliding onto its mandrel, stepped on CUDA and drawn in real time at 10k; needs an NVIDIA GPU |
 
 ## integration/
 

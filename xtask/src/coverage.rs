@@ -257,9 +257,18 @@ impl ProductionCoverage {
 /// path unshortened is the harmless answer if it ever does.
 fn relative_to_crate(name: &str, crate_path: &str) -> String {
     match name.rfind(crate_path) {
-        Some(at) => name[at + crate_path.len()..]
-            .trim_start_matches('/')
-            .to_string(),
+        Some(at) => {
+            let rest = &name[at + crate_path.len()..];
+            // ⚠ On Windows llvm-cov names files with `\`, so the remainder was
+            // `\src\main.rs`: the `/` trim left it whole, and `is_bin_target_file`,
+            // which matches `src/main.rs`, never recognised a binary there.
+            let rest = if cfg!(windows) {
+                rest.replace('\\', "/")
+            } else {
+                rest.to_string()
+            };
+            rest.trim_start_matches('/').to_string()
+        }
         None => name.to_string(),
     }
 }
@@ -1905,6 +1914,21 @@ mod tests {
             "src/foo.rs",
             "a repeated crate path must resolve to the innermost root"
         );
+    }
+
+    /// On Windows llvm-cov names files with `\`; the remainder must still come out
+    /// as `src/bin/x.rs`, the form `is_bin_target_file` matches, or every binary
+    /// file is counted as library code there.
+    #[test]
+    #[cfg(windows)]
+    fn a_windows_path_comes_out_with_forward_slashes() {
+        let relative = relative_to_crate(r"C:\w\cf\sim\L0\cuda\src\bin\x.rs", r"sim\L0\cuda");
+        assert_eq!(relative, "src/bin/x.rs");
+        assert!(is_bin_target_file(&relative));
+        assert!(is_bin_target_file(&relative_to_crate(
+            r"C:\w\d\src\main.rs",
+            "d"
+        )));
     }
 
     /// The fallback is unreachable behind `is_own_production_file`, but must not

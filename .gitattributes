@@ -6,3 +6,18 @@
 # arrive with CRLF, the shebang would become `#!/bin/sh\r`, and every hook would
 # fail to execute. Pin them to LF so the bytes are the same everywhere.
 xtask/hooks/*   text eol=lf
+
+# Generated files that a freshness test compares, byte for byte, with what their
+# generator writes now. The generator writes LF, and the test reads the
+# committed file with `include_str!`. On a core.autocrlf=true checkout the file
+# would arrive with CRLF, and the test would fail on a fresh clone with "the
+# texts differ only in line endings".
+sim/L0/soft-explicit/src/shared.wgsl   text eol=lf
+sim/L0/cuda/src/soft/explicit.ptx.txt   text eol=lf
+
+# Rust sources, which rustfmt.toml formats with `newline_style = "Unix"`. On a
+# core.autocrlf=true checkout they would arrive with CRLF, and `cargo fmt
+# --check` (the pre-commit hook's format step) would refuse every file it
+# checks for its line endings alone: measured, "Incorrect newline style" on a
+# Windows checkout whose committed files were all LF.
+*.rs   text eol=lf

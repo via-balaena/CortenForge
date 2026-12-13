@@ -1,0 +1,37 @@
+[package]
+name = "example-sim-soft-explicit-tube-live"
+description = "The tube sliding onto its mandrel, stepped live on the CUDA soft executor and drawn as it runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The explicit soft-body solver: Leg 0's tube run (`fixtures::tube`), its
+# model and obstacle, and the stepping loop.
+sim-soft-explicit = { workspace = true }
+# The CUDA executor the run steps on, and its context.
+sim-cuda = { workspace = true }
+# OrbitCamera + OrbitCameraPlugin, the workspace's camera controller.
+cf-bevy-common = { workspace = true }
+# Bevy 0.18 with a window, PBR and UI text, mirroring the other soft-body
+# examples' set (examples/sim-soft/soft-drop-on-plane).
+bevy = { workspace = true, default-features = false, features = [
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_state",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "default_font",
+    "bevy_winit",
+    "multi_threaded",
+    "tonemapping_luts",
+    "zstd_rust",
+    "x11",
+] }
+
+[lints]
+workspace = true

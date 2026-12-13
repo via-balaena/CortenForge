@@ -1981,6 +1981,9 @@ mod tests {
     /// for a file git does not read — a false success, which is the failure mode the
     /// whole arc exists to remove.
     #[test]
+    // Unix only: one of its cases leaves the tree through a symlink, made with
+    // `std::os::unix::fs::symlink`.
+    #[cfg(unix)]
     fn an_old_gits_relative_answer_is_usable_rather_than_discarded() {
         use super::{classify_hooks_dir, parse_git_paths, HooksDir};
         use std::path::{Path, PathBuf};
@@ -2275,22 +2278,30 @@ mod tests {
     #[test]
     fn a_dot_component_is_resolved_away_rather_than_carried() {
         use super::parse_git_paths;
-        use std::ffi::OsStr;
         use std::path::Path;
 
         let base = Path::new("/nx-cf-dot-repo");
+        // The base with `parts` pushed on, each with the platform's separator, as
+        // resolution pushes them: on Unix the bytes `/nx-cf-dot-repo/nested`, on
+        // Windows `/nx-cf-dot-repo\nested`. Bytes either way, so a `.` that
+        // survived would still show.
+        let expected = |parts: &[&str]| {
+            parts
+                .iter()
+                .fold(base.to_path_buf(), |path, part| path.join(part))
+        };
 
         let nested = parse_git_paths(&ask("/nx-cf-dot-repo", "./.git", "./nested"), base)
             .expect("four answers");
         assert_eq!(
             nested.hooks.as_os_str(),
-            OsStr::new("/nx-cf-dot-repo/nested"),
+            expected(&["nested"]).as_os_str(),
             "a `./` survived into the resolved hooks path: {:?}",
             nested.hooks
         );
         assert_eq!(
             nested.common_dir.as_os_str(),
-            OsStr::new("/nx-cf-dot-repo/.git"),
+            expected(&[".git"]).as_os_str(),
             "and into the git dir: {:?}",
             nested.common_dir
         );
@@ -2300,7 +2311,7 @@ mod tests {
             .expect("four answers");
         assert_eq!(
             root.hooks.as_os_str(),
-            OsStr::new("/nx-cf-dot-repo"),
+            expected(&[]).as_os_str(),
             "`core.hooksPath = .` must resolve to the root itself, not `<root>/.`: {:?}",
             root.hooks
         );
@@ -2311,7 +2322,7 @@ mod tests {
             .expect("four answers");
         assert_eq!(
             plain.hooks.as_os_str(),
-            OsStr::new("/nx-cf-dot-repo/.git/hooks"),
+            expected(&[".git", "hooks"]).as_os_str(),
             "POSITIVE CONTROL: an ordinary answer must be unchanged"
         );
     }

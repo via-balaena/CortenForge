@@ -117,6 +117,50 @@ fn ln_1p_matches_the_standard_library() {
     assert!(worst32 <= 4.0 * f64::from(f32::EPSILON), "f32 {worst32:e}");
 }
 
+/// The shared `ln` against the standard library's: within 1 ulp of f64's
+/// `ln` rounded to f32 at every 997th f32 of its range, and within 4 ε at f64
+/// across it; exact at 1; saturated outside `[2⁻¹²⁶, 2¹²⁷]`; `NaN` to `NaN`.
+#[test]
+fn ln_matches_the_standard_library() {
+    use sim_soft_explicit::f32 as single;
+    // The ordered distance between two finite f32s, in ulps.
+    let ulps = |a: f32, b: f32| {
+        let key = |x: f32| {
+            let bits = i64::from(x.to_bits());
+            if bits < 0x8000_0000 {
+                bits
+            } else {
+                0x8000_0000 - bits
+            }
+        };
+        (key(a) - key(b)).unsigned_abs()
+    };
+    let (lowest, highest) = (f32::MIN_POSITIVE.to_bits(), 2.0_f32.powi(127).to_bits());
+    let mut worst32 = 0;
+    for bits in (lowest..=highest).step_by(997).chain([highest]) {
+        let x = f32::from_bits(bits);
+        let exact = f64::from(x).ln() as f32;
+        worst32 = worst32.max(ulps(single::ln(x), exact));
+    }
+    let mut worst64 = 0.0_f64;
+    for i in 0..=200_000 {
+        let x = 2.0_f64.powf(-126.0 + 253.0 * f64::from(i) / 200_000.0);
+        let exact = x.ln();
+        if exact != 0.0 {
+            worst64 = worst64.max(((shared::ln(x) - exact) / exact).abs());
+        }
+    }
+    eprintln!("MARGIN ln error: f32 {worst32} ulps, f64 relative {worst64:e}");
+    assert!(worst32 <= 1, "f32 {worst32} ulps");
+    assert!(worst64 <= 4.0 * f64::EPSILON, "f64 {worst64:e}");
+    assert_eq!(single::ln(1.0), 0.0);
+    assert_eq!(shared::ln(1.0), 0.0);
+    assert_eq!(single::ln(0.0), single::ln(f32::MIN_POSITIVE));
+    assert_eq!(single::ln(f32::MAX), single::ln(2.0_f32.powi(127)));
+    assert_eq!(shared::ln(1e-300), shared::ln(f64::from(f32::MIN_POSITIVE)));
+    assert!(single::ln(f32::NAN).is_nan() && shared::ln(f64::NAN).is_nan());
+}
+
 #[test]
 fn the_stress_is_the_energys_derivative() {
     for material in [SILICONE, YEOH] {

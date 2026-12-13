@@ -2516,7 +2516,7 @@ fn coverage_result_for(
     coverage_result(
         measured,
         heavy,
-        is_coverage_report_only(crate_name),
+        coverage_deferral(crate_name),
         skipped,
         skip_unmatched,
     )
@@ -2547,10 +2547,13 @@ const C_PERCENT: u64 = 40;
 /// binary-target marker one at a time, and the suite stayed green through all
 /// three. Same principle that pulled the file-walking half out of criteria 3
 /// and 4.
+///
+/// `deferred` is why the threshold is not enforced for this crate, when it is
+/// not: the clause the detail line gives after `REPORT-ONLY:`.
 fn coverage_result(
     measured: &crate::coverage::ProductionCoverage,
     heavy: &HeavyRun,
-    report_only: bool,
+    deferred: Option<&str>,
     skipped: &[String],
     skip_unmatched: &[String],
 ) -> CriterionResult {
@@ -2683,15 +2686,14 @@ fn coverage_result(
     // this gate. That is the flag doing what it says; the defect was a comment
     // asserting a guarantee the tool does not provide. CI's `tests-debug` +
     // `tests-release` jobs are what execute tests there.
-    if heavy_passed && report_only {
+    if let (true, Some(why)) = (heavy_passed, deferred) {
         return CriterionResult {
             name: "1. Coverage",
             result: format!("{} (report-only)", coverage_display(coverage)),
             grade: Grade::NotApplicable,
             threshold: "≥75%/≥90% A+",
             measured_detail: format!(
-                "{detail} — REPORT-ONLY: this crate's coverage was never measured before \
-                 2026-08-16 and is not yet enforced; grade would be {}",
+                "{detail} — REPORT-ONLY: {why}; grade would be {}",
                 grade.as_str()
             ),
         };
@@ -2804,12 +2806,85 @@ const COVERAGE_REPORT_ONLY: &[&str] = &[
     "cf-studio-engine",
 ];
 
-/// Whether `crate_name` is on [`COVERAGE_REPORT_ONLY`].
+/// Why a [`COVERAGE_REPORT_ONLY`] crate's threshold is deferred.
+const NEWLY_MEASURED: &str =
+    "this crate's coverage was never measured before 2026-08-16 and is not yet enforced";
+
+/// A crate whose tests need hardware that CI's runners lack.
+struct NeedsHardware {
+    /// The crate.
+    name: &'static str,
+    /// The variable by which a run declares the hardware present. The crate's
+    /// tests honour it too: set, they fail without the hardware, rather than
+    /// skip.
+    variable: &'static str,
+    /// Why the threshold is deferred in a run that does not declare it.
+    deferred: &'static str,
+}
+
+/// Crates whose coverage threshold is enforced only where the run declares
+/// their hardware.
+///
+/// ⚠ NOT [`COVERAGE_REPORT_ONLY`], which is a finite to-do of crates newly
+/// brought into measurement. These crates are measured and gated from their
+/// first grade, wherever the hardware is. Without it, their hardware tests
+/// skip, so the number measures only the code that runs anywhere, and
+/// enforcing the bar there would grade the runner, not the crate. Deferring
+/// everywhere instead would leave a drop in coverage on the hardware failing
+/// nowhere, and would refuse a completion record to a crate that clears the
+/// bar.
+///
+/// sim-cuda: 91.7 % (700/763) on the development machine's RTX 4070 Ti, and
+/// 20.8 % (159/763) with the device hidden (`CUDA_VISIBLE_DEVICES=-1`), as on
+/// every CI runner (2026-12-12; docs/SOFT_CUDA_EXECUTOR_PLAN.md §2, decision 3).
+const COVERAGE_NEEDS_HARDWARE: &[NeedsHardware] = &[NeedsHardware {
+    name: "sim-cuda",
+    variable: "CF_REQUIRE_CUDA",
+    deferred: "its tests need a CUDA device, and this run did not declare one; \
+               with one, set CF_REQUIRE_CUDA=1 and the threshold is enforced",
+}];
+
+/// Whether a run declares its hardware present by `value`, the variable's:
+/// unset, empty and `0` do not, as `sim-cuda`'s test support reads it.
+fn declares_hardware(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), None | Some("" | "0"))
+}
+
+/// Why `crate_name`'s coverage threshold is not enforced in this run, or
+/// `None` when it is.
+fn coverage_deferral(crate_name: &str) -> Option<&'static str> {
+    coverage_deferral_in(crate_name, |variable| std::env::var(variable).ok())
+}
+
+/// [`coverage_deferral`], reading the environment through `env`.
+fn coverage_deferral_in(
+    crate_name: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<&'static str> {
+    if COVERAGE_REPORT_ONLY.contains(&crate_name) {
+        return Some(NEWLY_MEASURED);
+    }
+    COVERAGE_NEEDS_HARDWARE
+        .iter()
+        .find(|h| h.name == crate_name)
+        .filter(|h| !declares_hardware(env(h.variable).as_deref()))
+        .map(|h| h.deferred)
+}
+
+/// Whether `crate_name`'s coverage threshold is deferred in this run: it is
+/// on [`COVERAGE_REPORT_ONLY`], or on [`COVERAGE_NEEDS_HARDWARE`] and the run
+/// does not declare the hardware.
 ///
 /// `pub(crate)` so [`crate::complete`] can refuse to stamp a completion record
 /// for a crate whose coverage threshold is only deferred — see there for why
 /// that refusal is load-bearing.
 pub(crate) fn is_coverage_report_only(crate_name: &str) -> bool {
+    coverage_deferral(crate_name).is_some()
+}
+
+/// Whether `crate_name` is on [`COVERAGE_REPORT_ONLY`], the to-do list, as
+/// opposed to deferred for want of hardware: what `complete` advises.
+pub(crate) fn is_on_report_only_list(crate_name: &str) -> bool {
     COVERAGE_REPORT_ONLY.contains(&crate_name)
 }
 
@@ -6032,7 +6107,7 @@ serde = \"1\"
         let r = coverage_result(
             &measurement(80, 100, 0, 0),
             &HeavyRun::ok(),
-            false,
+            None,
             &["kept".to_string()],
             &["renamed_away".to_string()],
         );
@@ -6064,7 +6139,7 @@ serde = \"1\"
         let r = coverage_result(
             &measurement(80, 100, 0, 0),
             &HeavyRun::ok(),
-            false,
+            None,
             &[],
             &[
                 "zeta_gone".to_string(),
@@ -6117,7 +6192,7 @@ serde = \"1\"
         let r = coverage_result(
             &measurement(80, 100, 0, 0),
             &HeavyRun::ok(),
-            false,
+            None,
             &[
                 "zeta".to_string(),
                 "alpha".to_string(),
@@ -6140,7 +6215,7 @@ serde = \"1\"
         let r = coverage_result(
             &measurement(80, 100, 0, 0),
             &HeavyRun::ok(),
-            false,
+            None,
             &["bonded_layer_indentation".to_string()],
             &[],
         );
@@ -6497,7 +6572,7 @@ serde = \"1\"
             let r = coverage_result(
                 &measurement(covered, 100, 0, 0),
                 &HeavyRun::ok(),
-                false,
+                None,
                 &[],
                 &[],
             );
@@ -6510,7 +6585,13 @@ serde = \"1\"
     /// is told the enforcement is deferred rather than absent.
     #[test]
     fn a_report_only_crate_still_reports_its_real_number() {
-        let r = coverage_result(&measurement(30, 100, 0, 0), &HeavyRun::ok(), true, &[], &[]);
+        let r = coverage_result(
+            &measurement(30, 100, 0, 0),
+            &HeavyRun::ok(),
+            Some(NEWLY_MEASURED),
+            &[],
+            &[],
+        );
 
         assert_eq!(r.grade, Grade::NotApplicable, "the threshold is waived");
         assert_eq!(r.result, "30.0% (report-only)");
@@ -6530,7 +6611,7 @@ serde = \"1\"
         let r = coverage_result(
             &measurement(99, 100, 0, 0),
             &HeavyRun::failed_unnamed(),
-            true,
+            Some(NEWLY_MEASURED),
             &[],
             &[],
         );
@@ -6598,17 +6679,60 @@ serde = \"1\"
         );
     }
 
+    /// A crate whose tests need hardware is gated where the run declares the
+    /// hardware, and deferred, saying why, where it does not.
+    ///
+    /// ⚠ Both directions. Deferred everywhere, a drop in its coverage on the
+    /// hardware fails nowhere, and `complete` refuses it even above the bar;
+    /// enforced everywhere, CI's runners, which lack the hardware, grade it F
+    /// for code their skipped tests never ran.
+    #[test]
+    fn a_hardware_crate_is_gated_only_where_the_run_declares_its_hardware() {
+        let undeclared = |_: &str| None;
+        let declared = |variable: &str| (variable == "CF_REQUIRE_CUDA").then(|| "1".to_string());
+        let zero = |_: &str| Some("0".to_string());
+
+        let why = coverage_deferral_in("sim-cuda", undeclared).expect("deferred undeclared");
+        assert!(why.contains("CF_REQUIRE_CUDA"), "{why}");
+        assert_eq!(coverage_deferral_in("sim-cuda", zero), Some(why));
+        assert_eq!(coverage_deferral_in("sim-cuda", declared), None);
+        // Declaring hardware defers nothing else, and enforces nothing on the
+        // to-do list.
+        assert_eq!(coverage_deferral_in("cf-viewer", undeclared), None);
+        for name in COVERAGE_REPORT_ONLY {
+            assert_eq!(coverage_deferral_in(name, declared), Some(NEWLY_MEASURED));
+        }
+        assert!(!COVERAGE_REPORT_ONLY.contains(&"sim-cuda"));
+
+        // The verdicts the two answers give: F where enforced, and deferred,
+        // with the reason in the detail, where not.
+        let low = measurement(30, 100, 0, 0);
+        let gated = coverage_result(&low, &HeavyRun::ok(), None, &[], &[]);
+        assert_eq!(gated.grade, Grade::F);
+        let deferred = coverage_result(&low, &HeavyRun::ok(), Some(why), &[], &[]);
+        assert_eq!(deferred.grade, Grade::NotApplicable);
+        assert!(
+            deferred.measured_detail.contains(why)
+                && deferred.measured_detail.contains("would be F"),
+            "{}",
+            deferred.measured_detail
+        );
+    }
+
+    #[test]
+    fn hardware_is_declared_by_any_value_but_unset_empty_and_zero() {
+        assert!(!declares_hardware(None));
+        assert!(!declares_hardware(Some("")));
+        assert!(!declares_hardware(Some(" 0 ")));
+        assert!(declares_hardware(Some("1")));
+        assert!(declares_hardware(Some("yes")));
+    }
+
     /// The same crate not on the list grades normally, so the test above is
     /// about `heavy_passed` and not about the list being ineffective.
     #[test]
     fn an_undeferred_crate_grades_on_the_threshold() {
-        let r = coverage_result(
-            &measurement(30, 100, 0, 0),
-            &HeavyRun::ok(),
-            false,
-            &[],
-            &[],
-        );
+        let r = coverage_result(&measurement(30, 100, 0, 0), &HeavyRun::ok(), None, &[], &[]);
         assert_eq!(r.grade, Grade::F);
         assert_eq!(r.result, "30.0%");
         assert!(!r.measured_detail.contains("REPORT-ONLY"));
@@ -6623,7 +6747,7 @@ serde = \"1\"
         let r = coverage_result(
             &measurement(40, 100, 0, 50),
             &HeavyRun::ok(),
-            false,
+            None,
             &[],
             &[],
         );
@@ -6641,19 +6765,13 @@ serde = \"1\"
     /// same number twice under two names.
     #[test]
     fn the_detail_omits_the_library_figure_when_there_is_no_binary() {
-        let r = coverage_result(
-            &measurement(40, 100, 0, 0),
-            &HeavyRun::ok(),
-            false,
-            &[],
-            &[],
-        );
+        let r = coverage_result(&measurement(40, 100, 0, 0), &HeavyRun::ok(), None, &[], &[]);
         assert!(!r.measured_detail.contains("library lines alone"));
     }
 
     #[test]
     fn a_measurement_with_no_production_lines_is_not_a_bad_grade() {
-        let r = coverage_result(&measurement(0, 0, 0, 0), &HeavyRun::ok(), false, &[], &[]);
+        let r = coverage_result(&measurement(0, 0, 0, 0), &HeavyRun::ok(), None, &[], &[]);
         assert_eq!(r.grade, Grade::NotApplicable);
         assert_eq!(r.result, "(no production lines)");
     }
@@ -7809,6 +7927,20 @@ tier_up_features = { sneaky = "App" }
         root
     }
 
+    /// A path under `root` whose children's metadata cannot be read: the
+    /// regular file `afile` that [`walk_fixture`] made, so a child yields
+    /// ENOTDIR. ⚠ Not on Windows, which reports a regular file's child as
+    /// merely not found (os error 3), the honest "absent" `try_exists` must
+    /// keep. There the path is one whose name holds a character Windows
+    /// refuses, `<` (os error 123), whose metadata cannot be read either.
+    fn unstat_able(root: &Path) -> PathBuf {
+        if cfg!(windows) {
+            root.join("a<b")
+        } else {
+            root.join("afile")
+        }
+    }
+
     #[test]
     fn glob_rs_files_collects_nested_sources_and_ignores_other_extensions() {
         let root = walk_fixture(
@@ -7817,9 +7949,16 @@ tier_up_features = { sneaky = "App" }
         );
         let found = glob_rs_files(&root.to_string_lossy()).expect("walk");
         assert_eq!(found.len(), 2, "collected {found:?}");
-        assert!(found.iter().any(|p| p.ends_with("lib.rs")), "{found:?}");
+        // By path components, not by string suffix: on Windows the walk gives
+        // `inner\deep\mod.rs`, which no `/`-separated suffix matches.
         assert!(
-            found.iter().any(|p| p.ends_with("inner/deep/mod.rs")),
+            found.iter().any(|p| Path::new(p).ends_with("lib.rs")),
+            "{found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|p| Path::new(p).ends_with("inner/deep/mod.rs")),
             "{found:?}"
         );
     }
@@ -7842,7 +7981,7 @@ tier_up_features = { sneaky = "App" }
         // has no src/", i.e. from "zero violations". `try_exists` keeps
         // the two apart.
         let root = walk_fixture("not-a-dir", &["afile"]);
-        let src = root.join("afile").join("src");
+        let src = unstat_able(&root).join("src");
         assert!(
             !src.exists(),
             "precondition: the old check answers 'absent'"
@@ -7969,7 +8108,7 @@ tier_up_features = { sneaky = "App" }
         let root = walk_fixture("safety-not-a-dir", &["afile"]);
         grade_safety(
             &sh,
-            &root.join("afile").to_string_lossy(),
+            &unstat_able(&root).to_string_lossy(),
             CrateProfile::Layer0,
         )
         .expect_err("an unstat-able src/ must not vanish into the Manual arm");
@@ -9268,7 +9407,7 @@ test result: FAILED. 786 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out
     /// when the tests fail.
     fn report_measuring_with(covered: u64, total: u64, heavy: &HeavyRun) -> GradeReport {
         let m = measurement(covered, total, 0, 0);
-        let criterion = coverage_result(&m, heavy, false, &[], &[]);
+        let criterion = coverage_result(&m, heavy, None, &[], &[]);
         GradeReport {
             criteria: vec![criterion],
             coverage: Some(m),
@@ -9378,13 +9517,7 @@ test result: FAILED. 786 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out
     #[test]
     fn the_coverage_detail_line_says_how_far_from_the_bar_the_crate_is() {
         // 76/100 — one line above the 75-line bar, inside the 6-line floor.
-        let thin = coverage_result(
-            &measurement(76, 100, 0, 0),
-            &HeavyRun::ok(),
-            false,
-            &[],
-            &[],
-        );
+        let thin = coverage_result(&measurement(76, 100, 0, 0), &HeavyRun::ok(), None, &[], &[]);
         assert_eq!(thin.grade, Grade::A);
         assert!(
             thin.measured_detail.contains("could put it under the bar"),
@@ -9398,7 +9531,7 @@ test result: FAILED. 786 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out
         let red = coverage_result(
             &measurement(76, 100, 0, 0),
             &HeavyRun::failed_unnamed(),
-            false,
+            None,
             &[],
             &[],
         );
@@ -9411,13 +9544,7 @@ test result: FAILED. 786 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out
         );
 
         // 50/100 — 25 lines short.
-        let failing = coverage_result(
-            &measurement(50, 100, 0, 0),
-            &HeavyRun::ok(),
-            false,
-            &[],
-            &[],
-        );
+        let failing = coverage_result(&measurement(50, 100, 0, 0), &HeavyRun::ok(), None, &[], &[]);
         assert_eq!(failing.grade, Grade::C);
         assert!(
             failing
@@ -9429,7 +9556,7 @@ test result: FAILED. 786 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out
 
         // A crate with nothing to measure has no bar to be near, and must not
         // print a margin of zero as though it were sitting on one.
-        let empty = coverage_result(&measurement(0, 0, 0, 0), &HeavyRun::ok(), false, &[], &[]);
+        let empty = coverage_result(&measurement(0, 0, 0, 0), &HeavyRun::ok(), None, &[], &[]);
         assert!(
             !empty.measured_detail.contains("bar"),
             "{}",
@@ -9530,7 +9657,13 @@ test result: FAILED. 786 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out
     fn a_report_only_crate_is_not_listed_as_passing_by_a_little() {
         let m = measurement(7500, 10_000, 0, 0);
         let deferred = GradeReport {
-            criteria: vec![coverage_result(&m, &HeavyRun::ok(), true, &[], &[])],
+            criteria: vec![coverage_result(
+                &m,
+                &HeavyRun::ok(),
+                Some(NEWLY_MEASURED),
+                &[],
+                &[],
+            )],
             coverage: Some(m),
             ..empty_report()
         };

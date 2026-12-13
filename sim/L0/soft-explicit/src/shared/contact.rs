@@ -34,6 +34,18 @@ pub struct ContactResponse {
     pub friction: [R; 3],
 }
 
+/// How far a point at signed distance `distance` lies inside the obstacle:
+/// `−distance` inside, `+0` outside, on the surface and at a `NaN`.
+///
+/// A comparison, not `(−distance).max(0.0)`: at a distance of `+0` that `max`
+/// meets `−0` and `+0`, and Rust leaves which comes back unspecified. rustc's
+/// choice varies with the code around it, so a CPU and a GPU could disagree
+/// on the zero's sign (M5's review, `docs/SOFT_CUDA_EXECUTOR_PLAN.md`).
+#[must_use]
+pub const fn penetration_depth(distance: R) -> R {
+    if distance < 0.0 { -distance } else { 0.0 }
+}
+
 /// Below this, a contact normal lies almost wholly in a node's constrained
 /// directions, and the law leaves the node where it is.
 pub const KINEMATIC_MIN_REACH: R = 1e-3;
@@ -85,7 +97,7 @@ pub fn kinematic_contact(
     friction: R,
     constraints: [[R; 3]; 2],
 ) -> ContactResponse {
-    let penetration = (-sample.distance).max(0.0);
+    let penetration = penetration_depth(sample.distance);
     let normal = pose_rotate(pose, sample.normal);
     let free = constrain(normal, constraints[0], constraints[1]);
     let reach = vec3_dot(free, normal);
