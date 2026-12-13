@@ -44,8 +44,13 @@ fn the_committed_wgsl_is_what_the_shared_sources_generate() {
     }
 }
 
-/// A shared file that is compiled but not translated (or the reverse) would
-/// let the CPU and GPU drift apart unnoticed.
+/// The kernel files, in the kernel dialect: compiled at both precisions after
+/// the shared math, and emitted as PTX (`tests/ptx.rs`) rather than
+/// translated to WGSL.
+const KERNEL_SOURCES: [&str; 1] = ["src/kernels/explicit.rs"];
+
+/// A shared or kernel file that is compiled but does not reach the GPU (or
+/// the reverse) would let the CPU and GPU drift apart unnoticed.
 #[test]
 fn every_shared_file_is_compiled_at_both_precisions_and_translated() {
     let lib = read("src/lib.rs");
@@ -59,19 +64,21 @@ fn every_shared_file_is_compiled_at_both_precisions_and_translated() {
             .collect();
         let expected: Vec<String> = SOURCES
             .iter()
+            .chain(&KERNEL_SOURCES)
             .map(|s| s.trim_start_matches("src/").to_string())
             .collect();
         assert_eq!(
             included, expected,
-            "{module} includes differ from the translated list"
+            "{module} includes differ from the translated and emitted lists"
         );
     }
-    let on_disk = std::fs::read_dir(format!("{}/src/shared", env!("CARGO_MANIFEST_DIR")))
-        .unwrap()
-        .count();
-    assert_eq!(
-        on_disk,
-        SOURCES.len(),
-        "a file in src/shared/ is neither compiled nor translated"
-    );
+    for (dir, listed) in [("src/shared", SOURCES.len()), ("src/kernels", KERNEL_SOURCES.len())] {
+        let on_disk = std::fs::read_dir(format!("{}/{dir}", env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .count();
+        assert_eq!(
+            on_disk, listed,
+            "a file in {dir}/ is neither compiled nor sent to the GPU"
+        );
+    }
 }

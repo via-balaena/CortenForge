@@ -7,6 +7,7 @@
 //! differently. Other type errors are left to naga, which validates the whole
 //! WGSL module afterwards.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::Span;
@@ -108,6 +109,7 @@ pub fn lower_with_kernels(
             path: source.path,
             tables: &tables,
             kernel: index >= shared.len(),
+            selecting: Cell::new(0),
         };
         let items = file
             .items
@@ -155,6 +157,7 @@ fn tables(sources: &[Source<'_>], files: &[syn::File]) -> Result<Tables, Error> 
             path: source.path,
             tables: &tables,
             kernel: false,
+            selecting: Cell::new(0),
         };
         for item in &file.items {
             match item {
@@ -202,6 +205,10 @@ struct Translator<'a> {
     tables: &'a Tables,
     /// Whether this file is a kernel's, in the kernel dialect.
     kernel: bool,
+    /// How many `if` expressions' arms are being lowered around the current
+    /// expression. On the GPU both arms of one run, so a kernel may read a
+    /// slice in neither.
+    selecting: Cell<u32>,
 }
 
 /// The names bound in one function and their types. WGSL forbids
@@ -216,6 +223,11 @@ struct Scope {
 
 /// The most repetitions an unrolled loop may have.
 const MOST_UNROLLED: u64 = 4096;
+
+/// Why a kernel may not read a slice inside an `if` expression's arm.
+const SELECT_READS: &str = "a slice read inside an `if` expression's arm: Rust runs one arm, the GPU \
+     runs both as one select, so it would read where the condition is false, perhaps out of \
+     bounds; read it in an `if` statement";
 
 /// Where an attribute sits, which decides the attributes allowed on it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -732,6 +744,9 @@ impl Translator<'_> {
         self.no_attributes(&path.attrs)?;
         let name = self.name(path)?;
         let arguments = self.arguments(call.args.iter(), scope)?;
+        if self.selecting.get() > 0 && arguments.iter().any(|a| matches!(a.ty, Ty::Slice(_))) {
+            return Err(self.refuse(call.span(), SELECT_READS));
+        }
         let ty = self
             .tables
             .functions
@@ -995,6 +1010,19 @@ impl Translator<'_> {
 
     fn conditional(&self, conditional: &ExprIf, scope: &Scope) -> Result<ir::Expr, Error> {
         let condition = self.delimited(&conditional.cond, scope)?;
+        self.selecting.set(self.selecting.get() + 1);
+        let arms = self.arms(conditional, scope);
+        self.selecting.set(self.selecting.get() - 1);
+        let (then, otherwise) = arms?;
+        let ty = Ty::unify(&then.ty, &otherwise.ty);
+        Ok(expr(
+            Kind::If(Box::new(condition), Box::new(then), Box::new(otherwise)),
+            ty,
+        ))
+    }
+
+    /// An `if` expression's two arms.
+    fn arms(&self, conditional: &ExprIf, scope: &Scope) -> Result<(ir::Expr, ir::Expr), Error> {
         let then = self.branch(&conditional.then_branch, scope)?;
         let Some((_, otherwise)) = &conditional.else_branch else {
             return Err(self.refuse(
@@ -1009,11 +1037,7 @@ impl Translator<'_> {
             Expr::If(nested) => self.conditional(nested, scope)?,
             other => return Err(self.refuse(other.span(), "this `else` is not in the subset")),
         };
-        let ty = Ty::unify(&then.ty, &otherwise.ty);
-        Ok(expr(
-            Kind::If(Box::new(condition), Box::new(then), Box::new(otherwise)),
-            ty,
-        ))
+        Ok((then, otherwise))
     }
 
     /// An `if` arm: a block holding one expression.
@@ -1343,6 +1367,9 @@ impl Translator<'_> {
     fn kernel_index(&self, index: &syn::ExprIndex, scope: &Scope) -> Result<ir::Expr, Error> {
         let base = self.expr(&index.expr, scope)?;
         if let Ty::Slice(element) = &base.ty {
+            if self.selecting.get() > 0 {
+                return Err(self.refuse(index.span(), SELECT_READS));
+            }
             let element = element.as_ref().clone();
             let Some(position) = usize_cast(&index.index) else {
                 return Err(self.refuse(

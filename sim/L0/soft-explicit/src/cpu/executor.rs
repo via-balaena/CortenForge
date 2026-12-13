@@ -8,26 +8,48 @@
 // and the result does not depend on how the work is split. Reductions for
 // the monitors run in node order, in f64.
 
-/// An obstacle sample before the first contact phase.
-const NO_SAMPLE: shared::SdfSample = shared::SdfSample {
-    distance: 0.0,
-    normal: [0.0; 3],
+/// A contact before the first contact phase.
+const NO_CONTACT: shared::ContactResponse = shared::ContactResponse {
+    force: [0.0; 3],
+    anchor: [0.0; 3],
+    normal_force: 0.0,
+    friction: [0.0; 3],
 };
 
-/// A surface node's position at the end of a step without contact, the
-/// obstacle's distance there, and whether the fine grid answered.
-#[derive(Clone, Copy, Debug)]
-struct Prediction {
-    point: [R; 3],
-    depth: R,
-    fine: bool,
-}
-
-/// A prediction before the first contact phase.
-const NO_PREDICTION: Prediction = Prediction {
-    point: [0.0; 3],
+/// A surface node's contact step before the first contact phase.
+const NO_STEP: shared::ContactStep = shared::ContactStep {
+    response: NO_CONTACT,
+    distance: 0.0,
     depth: 0.0,
     fine: true,
+    stiffness: 0.0,
+};
+
+/// A node's update before the first step.
+const NO_ADVANCE: shared::Advance = shared::Advance {
+    velocity: [0.0; 3],
+    displacement: [0.0; 3],
+};
+
+/// A node's constraints and energy terms before the first step.
+const NO_BOUNDARY: shared::Boundary = shared::Boundary {
+    velocity: [0.0; 3],
+    displacement: [0.0; 3],
+    contact_work: 0.0,
+    damping_loss: 0.0,
+    viscous_work: 0.0,
+};
+
+/// The fine grid's layout where the obstacle has none: never read, since the
+/// lookup is told there is no fine grid.
+const NO_GRID: shared::SdfGridLayout = shared::SdfGridLayout {
+    origin_x: 0.0,
+    origin_y: 0.0,
+    origin_z: 0.0,
+    cell_size: 1.0,
+    size_x: 1,
+    size_y: 1,
+    size_z: 1,
 };
 
 /// A boundary value at this executor's precision.
@@ -97,21 +119,17 @@ const fn narrow_pose(p: crate::f64::Pose) -> shared::Pose {
     }
 }
 
-/// One element's nodal vectors, as the shared math takes them.
-fn gather12(values: &[[R; 3]], element: [u32; 4]) -> [R; 12] {
-    let [a, b, c, d] = element.map(|n| values[n as usize]);
-    [
-        a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2],
-    ]
-}
-
-/// A node's slots in an incidence list.
-fn slots<'a>(offsets: &[u32], entries: &'a [u32], node: usize) -> &'a [u32] {
-    &entries[offsets[node] as usize..offsets[node + 1] as usize]
+/// An element's, node's or surface node's index as a kernel takes it.
+// `ExplicitModel::new` refuses a model whose elements, nodes or slots do not
+// fit a u32 (`ModelError::TooLarge`), so no index truncates.
+#[allow(clippy::cast_possible_truncation)]
+const fn item(index: usize) -> u32 {
+    index as u32
 }
 
 /// The per-element arrays phases 1–5 read, borrowed together so the force
-/// evaluation can run on any displacement field.
+/// evaluation can run on any displacement field. Each phase is its kernel
+/// (`src/kernels/explicit.rs`), item by item.
 struct Elastic<'a> {
     elements: &'a [[u32; 4]],
     materials: &'a [shared::Material],
@@ -128,31 +146,25 @@ impl Elastic<'_> {
     /// Phase 1 into `dilations`.
     fn dilations(&self, displacements: &[[R; 3]], dilations: &mut [R]) {
         fill(dilations, |e| {
-            shared::tet4_dilation(
-                gather12(displacements, self.elements[e]),
-                self.rest_edge_inverses[e],
-            )
+            shared::element_dilation(item(e), displacements, self.elements, self.rest_edge_inverses)
         });
     }
 
     /// Phase 2 into `volume_changes`: `Δv_a = Σ V_e (J_e − 1) / 4`.
     fn volume_changes(&self, dilations: &[R], volume_changes: &mut [R]) {
         fill(volume_changes, |a| {
-            slots(self.offsets, self.entries, a)
-                .iter()
-                .fold(0.0, |sum, &slot| {
-                    let e = slot as usize / 4;
-                    sum + 0.25 * self.rest_volumes[e] * dilations[e]
-                })
+            shared::node_volume_change(item(a), self.offsets, self.entries, self.rest_volumes, dilations)
         });
     }
 
     /// Phase 3 into `pressures`.
     fn pressures(&self, volume_changes: &[R], pressures: &mut [R]) {
         fill(pressures, |a| {
-            shared::pressure_lambda_term(
-                shared::nodal_dilation(volume_changes[a], self.node_rest_volumes[a]),
-                self.averaged_lambdas[a],
+            shared::node_pressure(
+                item(a),
+                volume_changes,
+                self.node_rest_volumes,
+                self.averaged_lambdas,
             )
         });
     }
@@ -167,32 +179,24 @@ impl Elastic<'_> {
         element_forces: &mut [[R; 12]],
     ) {
         fill(element_forces, |e| {
-            let [a, b, c, d] = self.elements[e].map(|n| pressures[n as usize]);
-            shared::tet4_elastic_forces(
-                gather12(displacements, self.elements[e]),
-                self.rest_edge_inverses[e],
-                self.rest_volumes[e],
-                self.materials[e],
-                shared::sampled_element_pressure(
-                    [a, b, c, d],
-                    dilations[e],
-                    self.element_stabilizations[e],
-                ),
+            shared::element_elastic_forces(
+                item(e),
+                displacements,
+                self.elements,
+                self.rest_edge_inverses,
+                self.rest_volumes,
+                self.materials,
+                self.element_stabilizations,
+                dilations,
+                pressures,
             )
         });
     }
 
     /// Phase 5 into `forces`.
     fn gather_forces(&self, element_forces: &[[R; 12]], forces: &mut [[R; 3]]) {
-        fill(forces, |a| {
-            slots(self.offsets, self.entries, a)
-                .iter()
-                .fold([0.0; 3], |sum, &slot| {
-                    let (e, corner) = (slot as usize / 4, slot as usize % 4);
-                    let f = &element_forces[e][3 * corner..3 * corner + 3];
-                    [sum[0] + f[0], sum[1] + f[1], sum[2] + f[2]]
-                })
-        });
+        let rows = element_forces.as_flattened();
+        fill(forces, |a| shared::node_force(item(a), self.offsets, self.entries, rows));
     }
 
     /// Phase 4's viscous part into `element_viscous_forces`, at `velocities`.
@@ -203,12 +207,14 @@ impl Elastic<'_> {
         element_viscous_forces: &mut [[R; 12]],
     ) {
         fill(element_viscous_forces, |e| {
-            shared::tet4_viscous_forces(
-                gather12(displacements, self.elements[e]),
-                gather12(velocities, self.elements[e]),
-                self.rest_edge_inverses[e],
-                self.rest_volumes[e],
-                self.materials[e],
+            shared::element_viscous_forces(
+                item(e),
+                displacements,
+                velocities,
+                self.elements,
+                self.rest_edge_inverses,
+                self.rest_volumes,
+                self.materials,
             )
         });
     }
@@ -241,29 +247,26 @@ impl Elastic<'_> {
         self.volume_changes(&dilations, &mut volume_changes);
         let elements: f64 = (0..self.elements.len())
             .map(|e| {
-                widen(
-                    shared::tet4_energy_mu_terms(
-                        gather12(displacements, self.elements[e]),
-                        self.rest_edge_inverses[e],
-                        self.rest_volumes[e],
-                        self.materials[e],
-                    ) + self.rest_volumes[e]
-                        * shared::energy_density_lambda_term(
-                            dilations[e],
-                            self.element_stabilizations[e],
-                        ),
-                )
+                widen(shared::element_energy(
+                    item(e),
+                    displacements,
+                    self.elements,
+                    self.rest_edge_inverses,
+                    self.rest_volumes,
+                    self.materials,
+                    self.element_stabilizations,
+                    &dilations,
+                ))
             })
             .sum();
         let nodes: f64 = (0..nodes)
             .map(|a| {
-                widen(
-                    self.node_rest_volumes[a]
-                        * shared::energy_density_lambda_term(
-                            shared::nodal_dilation(volume_changes[a], self.node_rest_volumes[a]),
-                            self.averaged_lambdas[a],
-                        ),
-                )
+                widen(shared::node_energy(
+                    item(a),
+                    &volume_changes,
+                    self.node_rest_volumes,
+                    self.averaged_lambdas,
+                ))
             })
             .sum();
         elements + nodes
@@ -326,14 +329,13 @@ pub struct CpuExecutor {
     viscous_forces: Vec<[R; 3]>,
     contacts: Vec<shared::ContactResponse>,
     anchors: Vec<[R; 3]>,
-    stiffnesses: Vec<R>,
-    /// Each surface node's obstacle sample where it sits this step: the
-    /// normal its correction follows, and G2's depth.
-    samples: Vec<shared::SdfSample>,
-    /// Each surface node's position at the end of this step without
-    /// contact, and the obstacle's distance there: the depth its correction
-    /// takes.
-    predictions: Vec<Prediction>,
+    /// Each surface node's contact this step, as its kernel gave it: the
+    /// response, G2's depths and the stiffness.
+    steps: Vec<shared::ContactStep>,
+    /// Each node's update this step (phase 7), and its constraints and energy
+    /// terms (phase 8), as their kernels gave them.
+    advances: Vec<shared::Advance>,
+    boundaries: Vec<shared::Boundary>,
 
     max_penetrations: Vec<R>,
     max_predictions: Vec<R>,
@@ -416,12 +418,6 @@ impl CpuExecutor {
         }
         let incidence = model.element_incidence();
         let grid = obstacle.grid;
-        let empty_contact = shared::ContactResponse {
-            force: [0.0; 3],
-            anchor: [0.0; 3],
-            normal_force: 0.0,
-            friction: [0.0; 3],
-        };
         let rest: Vec<[R; 3]> = model.rest_positions().iter().map(|&p| narrow3(p)).collect();
         // Each surface node starts anchored where it sits against the track's
         // first pose, in the obstacle's body frame, as the contact law reads
@@ -486,11 +482,11 @@ impl CpuExecutor {
             elastic_forces: vec![[0.0; 3]; nodes],
             element_viscous_forces: vec![[0.0; 12]; model.element_count()],
             viscous_forces: vec![[0.0; 3]; nodes],
-            contacts: vec![empty_contact; surface_count],
+            contacts: vec![NO_CONTACT; surface_count],
             anchors,
-            stiffnesses: vec![0.0; surface_count],
-            samples: vec![NO_SAMPLE; surface_count],
-            predictions: vec![NO_PREDICTION; surface_count],
+            steps: vec![NO_STEP; surface_count],
+            advances: vec![NO_ADVANCE; nodes],
+            boundaries: vec![NO_BOUNDARY; nodes],
             max_penetrations: vec![0.0; surface_count],
             max_predictions: vec![0.0; surface_count],
             coarse_corrections: 0,
@@ -538,87 +534,17 @@ impl CpuExecutor {
         )
     }
 
-    /// A node's internal force this step: elastic plus viscous.
-    fn internal_force(&self, node: usize) -> [R; 3] {
-        shared::vec3_add(self.elastic_forces[node], self.viscous_forces[node])
-    }
-
-    /// A node's contact force this step: zero off the surface.
-    fn contact_force(&self, node: usize) -> [R; 3] {
-        let i = self.surface_index[node];
-        if i == u32::MAX {
-            [0.0; 3]
-        } else {
-            self.contacts[i as usize].force
-        }
-    }
-
     /// Remove a node's held and constrained directions from `v`.
     fn free_part(&self, node: usize, v: [R; 3]) -> [R; 3] {
-        if self.inverse_masses[node] == 0.0 {
-            [0.0; 3]
-        } else {
-            let [first, second] = self.constraints[node];
-            shared::constrain(v, first, second)
-        }
+        shared::free_part(self.inverse_masses[node], self.constraints[node], v)
     }
 
-    /// The obstacle's distance and normal at a body-frame point: the shared
-    /// tricubic lookup over the 64 grid values it names, in the fine grid
-    /// where that has them all.
-    fn sample(&self, point: [R; 3]) -> shared::SdfSample {
-        self.sample_and_grid(point).0
-    }
-
-    /// [`Self::sample`], and whether the fine grid answered it.
-    fn sample_and_grid(&self, point: [R; 3]) -> (shared::SdfSample, bool) {
-        if let Some(sample) = self.fine_sample(point) {
-            return (sample, true);
-        }
-        let grid = self.grid;
-        let coordinate = shared::sdf_grid_coordinate(point, grid);
-        let columns = shared::sdf_tricubic_axis(coordinate[0], grid.size_x);
-        let rows = shared::sdf_tricubic_axis(coordinate[1], grid.size_y);
-        let layers = shared::sdf_tricubic_axis(coordinate[2], grid.size_z);
-        let mut values = [0.0; 64];
-        for (k, &layer) in layers.iter().enumerate() {
-            for (j, &row) in rows.iter().enumerate() {
-                let start = shared::sdf_grid_index(columns[0], row, layer, grid) as usize;
-                let line = &self.grid_values[start..];
-                for (i, &column) in columns.iter().enumerate() {
-                    values[(k * 4 + j) * 4 + i] = line[(column - columns[0]) as usize];
-                }
-            }
-        }
-        (shared::sdf_tricubic(coordinate, values, grid), false)
-    }
-
-    /// The lookup in the fine grid, or `None` where the point is off its
-    /// lattice or one of its 64 samples has no brick (`Obstacle::sample`'s
-    /// rule).
-    fn fine_sample(&self, point: [R; 3]) -> Option<shared::SdfSample> {
-        let (grid, map, bricks) = self.fine.as_ref()?;
-        let grid = *grid;
-        if !shared::sdf_on_grid(point, grid) {
-            return None;
-        }
-        let coordinate = shared::sdf_grid_coordinate(point, grid);
-        let columns = shared::sdf_tricubic_axis(coordinate[0], grid.size_x);
-        let rows = shared::sdf_tricubic_axis(coordinate[1], grid.size_y);
-        let layers = shared::sdf_tricubic_axis(coordinate[2], grid.size_z);
-        let slots =
-            shared::sdf_stencil_bricks(columns, rows, layers, grid).map(|entry| map[entry as usize]);
-        if !shared::sdf_fine_present(slots) {
-            return None;
-        }
-        let mut values = [0.0; 64];
-        for (index, value) in values.iter_mut().enumerate() {
-            let (column, row, layer) = (columns[index % 4], rows[index / 4 % 4], layers[index / 16]);
-            *value = bricks[shared::sdf_fine_index(
-                column, row, layer, columns[0], rows[0], layers[0], slots,
-            ) as usize];
-        }
-        Some(shared::sdf_tricubic(coordinate, values, grid))
+    /// The fine grid, as the lookup kernel takes it: its layout, whether
+    /// there is one, its brick map and its bricks' values.
+    fn fine_grid(&self) -> (shared::SdfGridLayout, bool, &[u32], &[R]) {
+        self.fine.as_ref().map_or((NO_GRID, false, &[][..], &[][..]), |(grid, map, bricks)| {
+            (*grid, true, map.as_slice(), bricks.as_slice())
+        })
     }
 
     /// The power iteration of [`Executor::estimate_top_mode`], and the
@@ -844,61 +770,40 @@ impl Executor for CpuExecutor {
 
     fn contact(&mut self, time: f64, dt: f64, damping: f64) {
         let pose = self.pose_at(time);
-        let (step, alpha) = (narrow(dt), narrow(damping));
-        let body = |a: usize| {
-            shared::pose_to_body(pose, shared::vec3_add(self.rest[a], self.displacements[a]))
-        };
-        let mut samples = std::mem::take(&mut self.samples);
-        fill(&mut samples, |i| self.sample(body(self.surface_nodes[i] as usize)));
-        let mut stiffnesses = std::mem::take(&mut self.stiffnesses);
-        let mut contacts = std::mem::take(&mut self.contacts);
-        fill(&mut stiffnesses, |i| {
-            let a = self.surface_nodes[i] as usize;
-            shared::kinematic_stiffness(self.masses[a], self.inverse_masses[a], alpha, step)
-        });
         let next = self.pose_at(time + dt);
-        let mut predictions = std::mem::take(&mut self.predictions);
-        fill(&mut predictions, |i| {
-            let a = self.surface_nodes[i] as usize;
-            // Where the node lands without contact, its constraints applied.
-            let velocity = self.free_part(
-                a,
-                shared::advance_velocity(
-                    self.velocities[a],
-                    self.internal_force(a),
-                    self.inverse_masses[a],
-                    alpha,
-                    step,
-                ),
-            );
-            let displacement = shared::advance_displacement(self.displacements[a], velocity, step);
-            let point = shared::vec3_add(self.rest[a], self.free_part(a, displacement));
-            // How deep the predicted position is, and which grid said so.
-            let (sample, fine) = self.sample_and_grid(shared::pose_to_body(next, point));
-            Prediction {
-                point,
-                depth: sample.distance,
-                fine,
-            }
-        });
-        fill(&mut contacts, |i| {
-            let a = self.surface_nodes[i] as usize;
-            // The normal where the node is now, carried into the step's end
-            // frame.
-            let normal = shared::pose_unrotate(next, shared::pose_rotate(pose, samples[i].normal));
-            shared::kinematic_contact(
+        let (step, alpha) = (narrow(dt), narrow(damping));
+        let mut steps = std::mem::take(&mut self.steps);
+        let (fine, has_fine, fine_map, fine_values) = self.fine_grid();
+        fill(&mut steps, |i| {
+            shared::surface_contact(
+                item(i),
+                &self.surface_nodes,
+                &self.rest,
+                &self.displacements,
+                &self.velocities,
+                &self.elastic_forces,
+                &self.viscous_forces,
+                &self.masses,
+                &self.inverse_masses,
+                &self.constraints,
+                &self.anchors,
+                pose,
                 next,
-                predictions[i].point,
-                shared::SdfSample {
-                    distance: predictions[i].depth,
-                    normal,
-                },
-                self.anchors[i],
-                stiffnesses[i],
+                step,
+                alpha,
                 self.friction,
-                self.constraints[a],
+                self.grid,
+                &self.grid_values,
+                fine,
+                has_fine,
+                fine_map,
+                fine_values,
             )
         });
+        let mut contacts = std::mem::take(&mut self.contacts);
+        for (contact, step) in contacts.iter_mut().zip(&steps) {
+            *contact = step.response;
+        }
         // The step's resultant and its moment about the obstacle's body origin, where each node is at the start of
         // the step, and the work the obstacle's move over the step does against them.
         let (from, to) = (self.track.at(time), self.track.at(time + dt));
@@ -916,16 +821,16 @@ impl Executor for CpuExecutor {
         self.obstacle_work +=
             crate::f64::vec3_dot(resultant, moved) + crate::f64::vec3_dot(moment, turn);
         self.since_read.moment = crate::f64::vec3_add(self.since_read.moment, moment);
-        for (i, contact) in contacts.iter().enumerate() {
+        for (i, (contact, step)) in contacts.iter().zip(&steps).enumerate() {
             self.anchors[i] = contact.anchor;
-            let depth = (-samples[i].distance).max(0.0);
+            let depth = (-step.distance).max(0.0);
             self.max_penetrations[i] = self.max_penetrations[i].max(depth);
             // A node the law cannot move, held whole, takes no correction, so its depth is not read.
-            if stiffnesses[i] > 0.0 {
-                let predicted = (-predictions[i].depth).max(0.0);
+            if step.stiffness > 0.0 {
+                let predicted = (-step.depth).max(0.0);
                 self.max_predictions[i] = self.max_predictions[i].max(predicted);
             }
-            if contact.normal_force > 0.0 && !predictions[i].fine {
+            if contact.normal_force > 0.0 && !step.fine {
                 self.coarse_corrections += 1;
             }
             for d in 0..3 {
@@ -935,62 +840,58 @@ impl Executor for CpuExecutor {
         }
         self.since_read.steps += 1;
         self.contacts = contacts;
-        self.stiffnesses = stiffnesses;
-        self.samples = samples;
-        self.predictions = predictions;
+        self.steps = steps;
     }
 
     fn integrate(&mut self, dt: f64, damping: f64) {
         let (step, alpha) = (narrow(dt), narrow(damping));
         self.previous_velocities.copy_from_slice(&self.velocities);
-        let mut velocities = std::mem::take(&mut self.velocities);
-        update(&mut velocities, |a, v| {
-            let force = shared::vec3_add(self.internal_force(a), self.contact_force(a));
-            shared::advance_velocity(v, force, self.inverse_masses[a], alpha, step)
+        let mut advances = std::mem::take(&mut self.advances);
+        fill(&mut advances, |a| {
+            shared::node_advance(
+                item(a),
+                step,
+                alpha,
+                &self.velocities,
+                &self.displacements,
+                &self.elastic_forces,
+                &self.viscous_forces,
+                &self.inverse_masses,
+                &self.surface_index,
+                &self.contacts,
+            )
         });
-        let mut displacements = std::mem::take(&mut self.displacements);
-        update(&mut displacements, |a, u| {
-            shared::advance_displacement(u, velocities[a], step)
-        });
-        self.velocities = velocities;
-        self.displacements = displacements;
+        update(&mut self.velocities, |a, _| advances[a].velocity);
+        update(&mut self.displacements, |a, _| advances[a].displacement);
+        self.advances = advances;
     }
 
     fn boundary_conditions(&mut self, dt: f64, damping: f64) {
         let (step, alpha) = (narrow(dt), narrow(damping));
-        let mut velocities = std::mem::take(&mut self.velocities);
-        update(&mut velocities, |a, v| self.free_part(a, v));
-        let mut displacements = std::mem::take(&mut self.displacements);
-        update(&mut displacements, |a, u| self.free_part(a, u));
-        let mut work = std::mem::take(&mut self.contact_work);
-        update(&mut work, |a, w| {
-            w + widen(shared::step_work(
-                self.contact_force(a),
-                self.previous_velocities[a],
-                velocities[a],
+        let mut boundaries = std::mem::take(&mut self.boundaries);
+        fill(&mut boundaries, |a| {
+            shared::node_boundary(
+                item(a),
                 step,
-            ))
-        });
-        let mut losses = std::mem::take(&mut self.damping_losses);
-        update(&mut losses, |a, loss| {
-            let viscous = shared::step_work(
-                self.viscous_forces[a],
-                self.previous_velocities[a],
-                velocities[a],
-                step,
-            );
-            loss + widen(shared::damping_loss(
-                self.masses[a],
                 alpha,
-                self.previous_velocities[a],
-                velocities[a],
-                step,
-            )) - widen(viscous)
+                &self.velocities,
+                &self.displacements,
+                &self.previous_velocities,
+                &self.viscous_forces,
+                &self.masses,
+                &self.inverse_masses,
+                &self.constraints,
+                &self.surface_index,
+                &self.contacts,
+            )
         });
-        self.velocities = velocities;
-        self.displacements = displacements;
-        self.contact_work = work;
-        self.damping_losses = losses;
+        update(&mut self.velocities, |a, _| boundaries[a].velocity);
+        update(&mut self.displacements, |a, _| boundaries[a].displacement);
+        update(&mut self.contact_work, |a, w| w + widen(boundaries[a].contact_work));
+        update(&mut self.damping_losses, |a, loss| {
+            loss + widen(boundaries[a].damping_loss) - widen(boundaries[a].viscous_work)
+        });
+        self.boundaries = boundaries;
     }
 
     fn accumulate(&mut self) {
@@ -1018,7 +919,8 @@ impl Executor for CpuExecutor {
     // Step counts stay far below 2^52, where u64 → f64 starts to round.
     #[allow(clippy::cast_precision_loss)]
     fn monitors(&mut self) -> Monitors {
-        let kinetic = |a: usize| widen(shared::kinetic_energy(self.masses[a], self.velocities[a]));
+        let kinetic =
+            |a: usize| widen(shared::node_kinetic_energy(item(a), &self.masses, &self.velocities));
         let steps = self.since_read.steps;
         let mean = if steps == 0 { 0.0 } else { 1.0 / steps as f64 };
         let monitors = Monitors {

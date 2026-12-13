@@ -3,7 +3,7 @@
 //! every f32 operation rounded as the CPU rounds it. Running them against the
 //! CPU needs NVIDIA's driver (`docs/SOFT_CUDA_EXECUTOR_PLAN.md`, M5).
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use sim_wgsl_gen::Source;
 use sim_wgsl_gen::ptx::{Entry, Options, Shared, Value};
@@ -31,6 +31,48 @@ fn shared() -> Shared {
         .map(|(path, text)| Source { path, text })
         .collect();
     Shared::new(&sources).unwrap()
+}
+
+/// The executor's kernels, in the kernel dialect.
+const KERNELS: &str = "src/kernels/explicit.rs";
+
+/// Every kernel the CPU executor calls item by item.
+const KERNEL_NAMES: [&str; 12] = [
+    "element_dilation",
+    "node_volume_change",
+    "node_pressure",
+    "element_elastic_forces",
+    "element_viscous_forces",
+    "node_force",
+    "element_energy",
+    "node_energy",
+    "node_kinetic_energy",
+    "surface_contact",
+    "node_advance",
+    "node_boundary",
+];
+
+#[test]
+fn every_kernel_passes_the_dialect_and_emits_an_entry() {
+    let texts: Vec<String> = SOURCES
+        .iter()
+        .chain(&[KERNELS])
+        .map(|s| std::fs::read_to_string(format!("{}/{s}", env!("CARGO_MANIFEST_DIR"))).unwrap())
+        .collect();
+    let sources: Vec<Source<'_>> = SOURCES
+        .iter()
+        .chain(&[KERNELS])
+        .zip(&texts)
+        .map(|(path, text)| Source { path, text })
+        .collect();
+    let (shared, kernels) = sources.split_at(SOURCES.len());
+    let all = Shared::with_kernels(shared, kernels).unwrap();
+    for name in KERNEL_NAMES {
+        let k = sim_wgsl_gen::ptx::kernel(&all, name, Options::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(k.text.starts_with(&format!(".visible .entry {name}(")), "{name}");
+        assert!(!k.text.contains("fma") && !k.text.contains(".ftz"), "{name}");
+    }
 }
 
 #[test]

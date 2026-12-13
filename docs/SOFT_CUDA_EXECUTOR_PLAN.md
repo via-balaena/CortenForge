@@ -122,9 +122,27 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
     - unrolled loops into a scratch array: 0 of 160 000 differ;
     - a branch inside a run-time loop: 0 of 20 000 differ.
   - 6 new tests (`tests/kernel.rs`) check what the dialect accepts and refuses, and the PTX it becomes.
-- **M3c next:** the executor's per-item kernels in the dialect, and the CPU executor moved onto them. The gate is
-  a baseline recorded at `fc65179b` from four runs (the small frictional tube and the 10k tube, at f32 and f64):
-  683 034 words of monitors, final state and phase outputs. It must stay identical.
+- **M3c done: the CPU executor on the kernels.**
+  - `src/kernels/explicit.rs` holds the executor's per-item work in the dialect, compiled into `f32` and `f64`
+    after the shared math:
+    - phases 1–5: `element_dilation`, `node_volume_change`, `node_pressure`, `element_elastic_forces`,
+      `element_viscous_forces` and `node_force`;
+    - the contact phase: `surface_contact`, with `sample_obstacle`, the fine-then-coarse tricubic lookup;
+    - phases 7 and 8: `node_advance` and `node_boundary`;
+    - the energies: `element_energy`, `node_energy` and `node_kinetic_energy`.
+  - The CPU executor calls each one item by item. Its sums over nodes stay its own, in f64. So do the pose
+    interpolation and the power iteration's vector steps.
+  - **The gate held.** The baseline recorded at `fc65179b` is reproduced word for word: 683 034 words of
+    monitors, final state and phase outputs. They come from the small frictional tube and the 10k tube, each at
+    f32 and f64.
+  - The full suite passes in release, the long runs included. The CPU executor is no slower: `tube_release` took
+    38.0 s, against 39.7 s before.
+  - **A rule the dialect gained for it.** A slice may not be read inside an `if` expression's arm. Rust evaluates
+    one arm, the GPU evaluates both as a select, so the read would happen where the condition is false, perhaps
+    out of bounds. The executor's `contact_force` read `contacts[u32::MAX]` in exactly that way for a node off
+    the surface. It is now an `if` statement.
+  - All 12 kernels pass the dialect and emit PTX entries (`tests/ptx.rs`). The freshness test now requires every
+    compiled file to reach the GPU: shared files as WGSL, kernel files as PTX.
 
 ## 6. Not decided here
 

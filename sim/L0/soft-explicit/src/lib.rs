@@ -39,6 +39,15 @@
 //! storage indexing, dispatch) belongs to each executor. Vectors are `[R; 3]`
 //! and 3×3 matrices `[R; 9]`, row-major.
 //!
+//! ## The per-item kernels
+//!
+//! `src/kernels/explicit.rs` holds each phase's work for one element, node or
+//! surface node, in `sim-wgsl-gen`'s kernel dialect: the shared math's subset
+//! with loops, mutable bindings and read-only slices. It is compiled into both
+//! modules beside the shared math. The CPU executor calls each kernel item by
+//! item, and `sim_wgsl_gen::ptx::kernel` makes a PTX entry of each
+//! (`docs/SOFT_CUDA_EXECUTOR_PLAN.md` §3).
+//!
 //! ## The lowered model
 //!
 //! [`ExplicitModel`] is the data every executor uploads: flat node and
@@ -76,6 +85,7 @@ pub mod f32 {
     include!("shared/pose.rs");
     include!("shared/sdf.rs");
     include!("shared/contact.rs");
+    include!("kernels/explicit.rs");
 }
 
 /// The shared math at `f64`: the reference the `f32` results are checked
@@ -92,6 +102,7 @@ pub mod f64 {
     include!("shared/pose.rs");
     include!("shared/sdf.rs");
     include!("shared/contact.rs");
+    include!("kernels/explicit.rs");
 }
 
 /// The shared math as WGSL, generated from `src/shared/` by `sim-wgsl-gen`

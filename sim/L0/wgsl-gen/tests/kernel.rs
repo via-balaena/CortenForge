@@ -203,6 +203,17 @@ fn the_dialect_refuses_what_it_cannot_make_one_meaning_of() {
             "must end in an expression",
             3,
         ),
+        // Both arms of an `if` expression run on the GPU: a read in one is refused.
+        (
+            "pub fn f(i: u32, xs: &[R], n: u32) -> R {\n    if i < n { xs[i as usize] } else { 0.0 }\n}",
+            "runs both as one select",
+            2,
+        ),
+        (
+            "pub fn g(xs: &[R]) -> R {\n    0.0\n}\npub fn f(i: u32, xs: &[R]) -> R {\n    if i > 0 { g(xs) } else { 0.0 }\n}",
+            "runs both as one select",
+            5,
+        ),
     ] {
         let (at, message) = refused(source);
         assert!(message.contains(expected), "for {source:?}: {message}");
