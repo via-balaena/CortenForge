@@ -1,6 +1,6 @@
 # Parity-census verdicts against MuJoCo 3.5.0: one row per snapshot doc, `doc<TAB>verdict[<TAB>note]`.
 # Written by mujoco_conformance/layer_e_census.rs with CENSUS_BLESS=1; read its module doc before editing.
-# agree_floor 2878
+# agree_floor 2881
 0011dca4f1300086	agree
 001bc4149d608b24	agree
 00234df43ca929fd	agree
@@ -3455,6 +3455,7 @@
 972b46b9c5113469	both-refuse
 97356b1b048749d8	agree
 973b669c75bf5a73	agree
+97406b3ca8d7455c	agree
 975707be8f4f097e	agree
 9771839793978a85	both-refuse
 9771856b7dc307a4	both-refuse
@@ -4707,6 +4708,7 @@ cd92a1110e1db789	ours-refused	divergence=D-INERTIAL-NEGATIVE
 cd9ef2b338368440	both-refuse
 cda1730e416796ec	agree
 cda32151c13499a1	both-refuse
+cda729d16407ffcd	agree
 cdb28f03523c238f	ours-refused	divergence=D-FLEXCOMP-FORM
 cdb48489ae5da952	both-refuse
 cdb98c6b8d0412bc	both-refuse
@@ -5667,6 +5669,7 @@ f73deb277bea3303	both-refuse
 f74745a6bca00bba	agree
 f755f97997aaced0	ours-refused	divergence=D-CYLINDER-BIAS
 f756f487d3a91914	agree
+f7619cec5da26e8d	agree
 f76b93d5eb81be7f	both-refuse
 f7a044603b7e7b1d	agree
 f7b03338af7f1e3f	ours-refused	divergence=D-TENDON-ARMATURE-NEGATIVE

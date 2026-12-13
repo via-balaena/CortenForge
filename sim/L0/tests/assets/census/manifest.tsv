@@ -6058,3 +6058,6 @@ fbb37e882f162e89	sim/L0/tests/integration/flex_self_parity.rs:677
 fca8997ac0e815f5	sim/L0/tests/integration/flex_self_parity.rs:530
 46924b27272ef649	sim/L0/tests/integration/raycast_heightfield.rs:613
 58b457b66207db40	sim/L0/tests/integration/raycast_heightfield.rs:818
+97406b3ca8d7455c	sim/L0/tests/integration/activation_parity.rs:118
+cda729d16407ffcd	sim/L0/tests/integration/activation_parity.rs:111
+f7619cec5da26e8d	sim/L0/tests/integration/velocity_derivative_parity.rs:127

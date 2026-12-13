@@ -1,0 +1,9 @@
+<mujoco>
+  <option integrator="implicit" density="1.2" viscosity="0.1" wind="0.4 -0.3 0.2" timestep="0.002"/>
+  <worldbody>
+    <body name="b" pos="0 0 1" euler="15 -20 35">
+      <freejoint/>
+      <geom name="g" type="ellipsoid" size="0.2 0.15 0.1" mass="1.5" fluidshape="ellipsoid"/>
+    </body>
+  </worldbody>
+</mujoco>

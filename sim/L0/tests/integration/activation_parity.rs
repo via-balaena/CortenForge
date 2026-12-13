@@ -102,6 +102,92 @@ fn filter_time_constant_floor_is_mjminval() {
     assert_matches_mujoco("tau_floor_exact_RK4");
 }
 
+/// Ledger L121: an RK4 step with an exact filter at `tau = 1e-16` (clamped to
+/// `mjMINVAL = 1e-15`), `gear = 1`, and `ctrl = 1` matches MuJoCo 3.5.0 on both
+/// the capsule hinge and the given-inertia hinge (bit for bit on macOS arm64,
+/// finite within `1e-12` relative elsewhere).
+#[test]
+fn tau_floor_exact_rk4_with_unit_gear_matches_mujoco() {
+    let capsule_xml = r#"<mujoco><option timestep="0.002" integrator="RK4"/>
+<worldbody>
+<body name="l" pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" damping="0.1"/>
+  <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="1"/></body>
+</worldbody>
+<actuator><general name="a" joint="j" group="0" gainprm="1" gear="1" dyntype="filterexact" dynprm="1e-16"/></actuator></mujoco>"#;
+
+    let given_inertia_xml = r#"<mujoco><option timestep="0.002" integrator="RK4"/>
+<worldbody>
+<body name="l" pos="0 0 1"><joint name="j" type="hinge" axis="0 1 0" damping="0.1"/>
+  <inertial pos="0.15 0 0" mass="1" diaginertia="0.00044 0.0099 0.0099"/></body>
+</worldbody>
+<actuator><general name="a" joint="j" group="0" gainprm="1" gear="1" dyntype="filterexact" dynprm="1e-16"/></actuator></mujoco>"#;
+
+    let check_bits = |name: &str, field: &str, got: f64, bits: u64| {
+        let want = f64::from_bits(bits);
+        assert!(
+            got.is_finite(),
+            "{name} {field}: non-finite {got} (expected {want})"
+        );
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(
+                got.to_bits(),
+                bits,
+                "{name} {field}: got {got:e} ({:#018x}), MuJoCo {want:e} ({bits:#018x})",
+                got.to_bits()
+            );
+        } else {
+            assert!(
+                (got - want).abs() <= 1e-12 * want.abs().max(1.0),
+                "{name} {field}: got {got:e}, MuJoCo {want:e}"
+            );
+        }
+    };
+
+    for (name, xml, exp_qpos, exp_qvel, exp_act, exp_act_dot, exp_qacc) in [
+        (
+            "capsule",
+            capsule_xml,
+            0xc3f1_d872_1f72_4ac6u64,
+            0x470f_b330_9dd8_c7b1u64,
+            0xc750_0ca6_8a50_9d4bu64,
+            0xca95_61d2_76dd_e63cu64,
+            0x47c7_37be_1b9c_5fcau64,
+        ),
+        (
+            "given_inertia",
+            given_inertia_xml,
+            0xc3f1_d8d1_ac0a_3510,
+            0x470f_b3da_5b39_0cac,
+            0xc750_0ca6_8a50_9d4b,
+            0xca95_61d2_76dd_e63c,
+            0x47c7_383a_6dd0_6250,
+        ),
+    ] {
+        let model = load_model(xml).expect("load");
+        let mut data = model.make_data();
+        data.ctrl[0] = 1.0;
+        data.forward(&model).expect("forward");
+        check_bits(
+            name,
+            "forward_act_dot",
+            data.act_dot[0],
+            0x430c_6bf5_2633_ffff,
+        );
+        check_bits(name, "forward_actuator_force", data.actuator_force[0], 0);
+
+        data.step(&model).expect("step");
+        for (field, got, bits) in [
+            ("qpos", data.qpos[0], exp_qpos),
+            ("qvel", data.qvel[0], exp_qvel),
+            ("act", data.act[0], exp_act),
+            ("act_dot", data.act_dot[0], exp_act_dot),
+            ("qacc", data.qacc[0], exp_qacc),
+        ] {
+            check_bits(name, field, got, bits);
+        }
+    }
+}
+
 /// Muscle activation dynamics blend the two time constants through the
 /// sigmoid of `dctrl / width + 0.5` (`mju_muscleDynamics`,
 /// `engine_util_misc.c:733-770`): a width of 0.3, 60 steps from rest, the
