@@ -305,3 +305,101 @@ fn a_tetrahedral_flex_with_no_active_layer_loads() {
         "the midphase on and off"
     );
 }
+
+/// Twenty steps of a flex edge equality beside hinged muscles whose
+/// `lengthrange` is computed at compile time (`fx01`, ledger L473), and of a
+/// 3×3 `<flexcomp>` grid with `<edge equality="true"/>` dropped onto a box
+/// and onto a cube mesh geom with the midphase on and off (ledger L443),
+/// against MuJoCo 3.5.0 (`assets/golden/flex/edge_equality.json`, written by
+/// `scripts/gen_flex_edge_equality_reference.py`): `flexedge_length0`,
+/// `actuator_lengthrange`, `actuator_acc0`, `ncon`, `qpos` and `qvel` match
+/// bit for bit on macOS arm64 (and within `1e-11` relative elsewhere, any
+/// `NaN` failing).
+#[test]
+fn flex_edge_equality_steps_match_mujoco() {
+    const BITWISE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    const TOL: f64 = 1e-11;
+
+    let double = |v: &Value| {
+        f64::from_bits(u64::from_str_radix(v.as_str().expect("hex"), 16).expect("hex bits"))
+    };
+    let doubles =
+        |v: &Value| -> Vec<f64> { v.as_array().expect("array").iter().map(double).collect() };
+    let check = |what: &str, ours: &[f64], theirs: &[f64]| {
+        assert_eq!(ours.len(), theirs.len(), "{what}: length");
+        for (i, (&a, &b)) in ours.iter().zip(theirs).enumerate() {
+            let ok = if BITWISE {
+                a.to_bits() == b.to_bits() && !a.is_nan()
+            } else {
+                (a - b).abs() <= TOL * b.abs().max(1.0)
+            };
+            assert!(
+                ok,
+                "{what}[{i}]: ours {a:e} ({:016x}), MuJoCo {b:e} ({:016x})",
+                a.to_bits(),
+                b.to_bits()
+            );
+        }
+    };
+
+    let g: Value = serde_json::from_str(include_str!("../assets/golden/flex/edge_equality.json"))
+        .expect("flex edge equality golden parses");
+    let cases = g["cases"].as_array().expect("cases");
+    assert_eq!(cases.len(), 4, "golden flex edge-equality cases");
+
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        let model = load_model(case["xml"].as_str().expect("xml")).expect("load");
+        check(
+            &format!("{name} flexedge_length0"),
+            &model.flexedge_length0,
+            &doubles(&case["flexedge_length0"]),
+        );
+        let ours_lr: Vec<f64> = model
+            .actuator_lengthrange
+            .iter()
+            .flat_map(|&(lo, hi)| [lo, hi])
+            .collect();
+        let mj_lr: Vec<f64> = case["actuator_lengthrange"]
+            .as_array()
+            .expect("actuator_lengthrange")
+            .iter()
+            .flat_map(doubles)
+            .collect();
+        check(&format!("{name} actuator_lengthrange"), &ours_lr, &mj_lr);
+        check(
+            &format!("{name} actuator_acc0"),
+            &model.actuator_acc0,
+            &doubles(&case["actuator_acc0"]),
+        );
+
+        let mut data = model.make_data();
+        data.qvel
+            .as_mut_slice()
+            .copy_from_slice(&floats(&case["qvel0"]));
+        let ctrl0 = floats(&case["ctrl0"]);
+        if !ctrl0.is_empty() {
+            data.ctrl.as_mut_slice().copy_from_slice(&ctrl0);
+        }
+        let steps = case["steps"].as_array().expect("steps");
+        assert_eq!(steps.len(), 20, "{name}: 20 steps");
+        for st in steps {
+            let k = st["step"].as_u64().expect("step");
+            data.step(&model).expect("step");
+            let at = format!("{name} step {k}");
+            if BITWISE {
+                assert_eq!(data.ncon, count(&st["ncon"]), "{at}: ncon");
+            }
+            check(
+                &format!("{at} qpos"),
+                data.qpos.as_slice(),
+                &doubles(&st["qpos"]),
+            );
+            check(
+                &format!("{at} qvel"),
+                data.qvel.as_slice(),
+                &doubles(&st["qvel"]),
+            );
+        }
+    }
+}

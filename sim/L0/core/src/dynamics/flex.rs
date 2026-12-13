@@ -131,15 +131,17 @@ pub fn mj_flex_edge(model: &Model, data: &mut Data) {
         for e in edge_start..edge_start + edge_count {
             let [v0, v1] = model.flexedge_vert[e];
             let diff = data.flexvert_xpos[v1] - data.flexvert_xpos[v0];
-            let dist = diff.norm();
+            let dist = (diff.x * diff.x + diff.y * diff.y + diff.z * diff.z).sqrt();
             data.flexedge_length[e] = dist;
 
             // Unit edge direction at any length: the x axis below `mjMINVAL`,
-            // as MuJoCo's `mju_normalize3` (`engine_util_blas.c:120-135`).
+            // else multiplied by `1 / dist`, as MuJoCo's `mju_normalize3`
+            // (`engine_util_blas.c:120-135`).
             let vec = if dist < MJ_MINVAL {
                 Vector3::x()
             } else {
-                diff / dist
+                let norm_inv = 1.0 / dist;
+                Vector3::new(diff.x * norm_inv, diff.y * norm_inv, diff.z * norm_inv)
             };
 
             if skip_jacobian {
