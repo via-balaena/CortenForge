@@ -22,6 +22,11 @@
 3. **GPU tests run locally.** Code that never touches the driver (PTX generation, layouts, graph planning) is tested in
    CI. GPU tests skip when no driver is present, as `sim-gpu`'s do without an adapter, and run on the development
    machine (RTX 4070 Ti). Coverage may grade below A until a GPU runner exists.
+4. **A step's contact sums are a fixed f64 tree** (added at M5). Each step, the CPU executor summed the contact
+   terms node by node: the resultant, its moment and the normal force. A GPU cannot match an in-order sum's rounding
+   except on one thread, at 0.1–1 ms a step. So those sums are `sim_soft_explicit::reduce::tree_sum`'s tree, which the
+   CPU executor forms too. The sums read only every hundred steps, and the estimate's quotients, stay in node order;
+   a GPU sums their terms on the host.
 - **Carried from the spike:**
   - one CUDA Graph per step (Q4);
   - `.rn` on every f32 operation, value numbering, and `.maxnreg` where it pays (§10b);
@@ -58,9 +63,9 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
 - **`driver`:** the bindings, a context, modules, device memory, streams, events, graphs and the JIT's error log.
 - **`soft`:** the executor. Buffers laid out from `ExplicitModel` as `sim-gpu`'s are, each step captured once as a
   graph, and the step's values written before each launch. Reads follow the `Executor` trait.
-- **The generated module** is committed, with a freshness test, as `shared.wgsl` is. It cannot be named `soft.ptx`:
-  `*.ptx` is also a scan format (Leica's point clouds), so `.gitignore` and the pre-commit scan guard both refuse
-  it (found at M4). M5 chooses the name, for example `soft.ptx.txt`, or the text as a Rust constant.
+- **The generated module** is committed, with a freshness test, as `shared.wgsl` is: `src/soft/explicit.ptx.txt`.
+  It cannot be named `*.ptx`, which is also a scan format (Leica's point clouds), so `.gitignore` and the pre-commit
+  scan guard both refuse it (found at M4).
 
 ## 5. Milestones and their gates
 
@@ -73,7 +78,7 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
 | M5 | The executor | Every phase bit for bit against the CPU f32 on every `sim-gpu` conformance fixture; the tube's run identical |
 | M6 | Measured | The tube at 10k, 50k and 100k against Leg 0 (§10a): wall time a step, GPU time a step |
 
-### Status (2026-12-12)
+### Status (2026-12-13)
 
 - **M1 done.**
   - `sim-wgsl-gen` is now `front.rs`, which holds the checks and lowers to the IR, `ir.rs`, and `wgsl.rs`, which
@@ -233,6 +238,71 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
       Coverage is 91.7% (700 of 763 lines) with the GPU and 20.8% (159 of 763) without.
     - Not changed: `Graph` is `Sync`, so threads may launch one executable graph at once. CUDA does not document
       that as safe, but the review's 8 threads × 20 000 launches found nothing wrong.
+- **M5 done: the executor**, `sim_cuda::soft::CudaExecutor`.
+  - **Its kernels.**
+    - 22 come from the dialect: phases 1–8, the energies, the contact's maxima and counts, and the power
+      iteration's per-node steps.
+    - They are committed as `src/soft/explicit.ptx.txt` (12 012 lines, plain: no value numbering, no
+      `.maxnreg`), with `.gitattributes` pinning LF. A freshness test regenerates it
+      (`CF_WRITE_SOFT_PTX=1 cargo test -p sim-cuda --test soft_module` writes it).
+    - Seven are hand-written (`src/soft/hand.rs`):
+      - the step's values;
+      - a copy of words between records, so a kernel's record becomes the arrays the next one reads;
+      - a count of flags, a warp's at once, into a `u64`;
+      - f64 accumulation, for contact work, damping loss and the window;
+      - the largest magnitude, as a `max` tree;
+      - the step's contact sums, in two kernels (partials, then the row).
+    - Each mirrors a line of the CPU executor, operation for operation: f64 `add.rn`, `sub.rn` and `mul.rn` in its
+      order, nothing fused.
+  - **What `sim-soft-explicit` gained for it**, three commits, the first two bit for bit:
+    - the conformance fixtures moved out of sim-gpu's tests into `fixtures::conformance`;
+    - `StepValues` read from a one-record slice, so a captured graph replays unchanged;
+    - `ContactStep::fine` as a `u32`;
+    - the contact's maxima and counts, and the power iteration's per-node steps, as kernels the CPU executor calls;
+    - decision 4's tree.
+    The M3 baseline (`cpubase`, 683 034 words) held word for word through the first two. With the tree, only the
+    four contact monitors moved, and only on the small frictional tube. They moved by at most 9e-15 of themselves
+    where they are not zero by symmetry; the obstacle's work by 3e-16.
+  - **Sums.**
+    - A step's contact sums are the tree on both executors.
+    - The energies, contact work, damping loss, the maxima and the estimate's quotients come back as per-item
+      terms, and the host sums them in the CPU's order. Per-node f64 accumulators are added on the device as the
+      CPU adds them.
+    - The largest-magnitude tree's values are never `NaN` or below `+0`, so any order gives the same.
+    - Counts are integers.
+  - **A graph a step.** Phases queue until the next does not follow, the step or damping changes, or something is
+    read. A whole step, with or without the window's sums, runs as a graph captured at its first launch, after one
+    small kernel writes the step's values. Anything less runs kernel by kernel.
+  - **The gate held.**
+    - **Every phase, bit for bit, on every fixture.** All nine `sim-gpu` conformance fixtures, 93 852 values in
+      all: every phase's outputs, the state after phases 7 and 8, the anchors, the window's sums, every
+      monitor, and the step estimate.
+    - **Beyond the fixtures, also bit for bit:**
+      - inverted elements, counted;
+      - a slab whose 145 082 surface nodes span 567 blocks of the contact tree, past its 256 lanes;
+      - runs through the stepping loop (the frictional tube 1200 steps, a viscous block 600), with re-estimates, a
+        window, and the obstacle's track replaced mid-run;
+      - a NaN in the state stops the loop at the same read as the CPU's, with no fault on the device.
+    - **The tube's run, identical.** K2's run on the 10k tube (`TubeRun`, as `tube_release` makes it): 19 252
+      steps, 40 estimates, 194 monitor reads, the final state, window and band reading, bit for bit
+      (`tests/soft_tube.rs`, release only).
+    - **Mutation checks.** Each of these was made to break a test:
+      - a cross product's terms swapped;
+      - the damping loss added where it is taken away;
+      - the graph without the window's sums;
+      - `min` for `max` in the largest-magnitude tree;
+      - warps counted for flags;
+      - the tree's lane stride doubled, which only the slab caught.
+    - With the device hidden the GPU tests skip and name the reason; with `CF_REQUIRE_CUDA=1` they fail. The
+      crate's suite passed three runs in a row with tests in parallel.
+  - **The grader**, with `CF_REQUIRE_CUDA=1` on the 4070 Ti: every automated criterion A, coverage A+ at 94.6%
+    (2 120 of 2 239 lines; `soft_tube` is kept out of the coverage sweep).
+  - **Left for M6:**
+    - The estimate is driven from the host, reading two maxima back each iteration.
+    - Each step launches one kernel before its graph.
+    - The kernels are emitted plain.
+    - Nothing is measured yet. One sign, from the test that checks the tube's run: K2's 19 252 steps took 2.2 s on
+      CUDA and 19.5 s on the CPU executor at f32, each with its model and executor built, the JIT included.
 
 ## 6. Not decided here
 

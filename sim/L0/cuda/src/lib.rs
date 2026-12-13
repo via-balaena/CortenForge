@@ -7,9 +7,12 @@
 //! driver and nothing else: no CUDA toolkit, no NVRTC, at build time or at run
 //! time. This crate is the driver's API, as much of it as that needs, in
 //! [`driver`]: devices and their primary contexts, modules loaded from PTX
-//! (with the JIT's error log when it refuses one), device memory, streams, events, and graphs captured
-//! from a stream, which launch a step's kernels as one call (the spike's Q4,
-//! `docs/SOFT_GPU_PTX_SPIKE_PLAN.md` §10b).
+//! (with the JIT's error log when it refuses one), device memory, streams,
+//! events, and graphs captured from a stream, which launch a step's kernels
+//! as one call (the spike's Q4, `docs/SOFT_GPU_PTX_SPIKE_PLAN.md` §10b).
+//!
+//! On it, [`soft`] is `sim-soft-explicit`'s explicit executor, bit for bit
+//! with its CPU executor at f32.
 //!
 //! # Without the driver
 //!
@@ -20,10 +23,14 @@
 //!
 //! # Unsafe code
 //!
-//! All of it is in [`driver`]: the calls into the driver, each with its
-//! `SAFETY` argument. One operation is unsafe to callers, a kernel launch,
-//! because nothing can check what a kernel does with the buffers it is
-//! given; [`driver`]'s documentation says why the rest is safe.
+//! The calls into the driver are in [`driver`], each with its `SAFETY`
+//! argument. One operation is unsafe to callers, a kernel launch, because
+//! nothing can check what a kernel does with the buffers it is given;
+//! [`driver`]'s documentation says why the rest is safe. [`soft`] launches
+//! its kernels, and vouches for each: its buffers are laid out for the
+//! counts it launches over, and its kernels index the model's arrays as the
+//! CPU executor does, at indices the model's and obstacle's checks keep in
+//! range.
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![deny(unsafe_code)]
@@ -32,6 +39,9 @@
 // block in them carries its SAFETY argument.
 #[allow(unsafe_code)]
 pub mod driver;
+// The executor's kernel launches, each block with its SAFETY argument.
+#[allow(unsafe_code)]
+pub mod soft;
 pub mod test_support;
 
 pub use driver::{

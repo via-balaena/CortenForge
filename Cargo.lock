@@ -10261,6 +10261,7 @@ name = "sim-cuda"
 version = "0.9.0"
 dependencies = [
  "bytemuck",
+ "cortenforge-sim-soft-explicit",
  "libloading",
  "sim-wgsl-gen",
  "thiserror 2.0.18",

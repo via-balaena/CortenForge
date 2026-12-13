@@ -782,6 +782,7 @@ enum ArgValue<'a> {
     U32(u32),
     I32(i32),
     F32(f32),
+    F64(f64),
 }
 
 impl Arg<'_> {
@@ -793,6 +794,7 @@ impl Arg<'_> {
             ArgValue::U32(_) => size_of::<u32>(),
             ArgValue::I32(_) => size_of::<i32>(),
             ArgValue::F32(_) => size_of::<f32>(),
+            ArgValue::F64(_) => size_of::<f64>(),
         }
     }
 
@@ -802,6 +804,7 @@ impl Arg<'_> {
             ArgValue::U32(_) => "a u32",
             ArgValue::I32(_) => "an i32",
             ArgValue::F32(_) => "an f32",
+            ArgValue::F64(_) => "an f64",
         }
     }
 
@@ -815,6 +818,7 @@ impl Arg<'_> {
             ArgValue::U32(value) => std::ptr::from_ref(value).cast_mut().cast(),
             ArgValue::I32(value) => std::ptr::from_ref(value).cast_mut().cast(),
             ArgValue::F32(value) => std::ptr::from_ref(value).cast_mut().cast(),
+            ArgValue::F64(value) => std::ptr::from_ref(value).cast_mut().cast(),
         }
     }
 }
@@ -837,6 +841,12 @@ impl From<f32> for Arg<'_> {
     }
 }
 
+impl From<f64> for Arg<'_> {
+    fn from(value: f64) -> Self {
+        Self(ArgValue::F64(value))
+    }
+}
+
 impl fmt::Debug for Arg<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
@@ -844,6 +854,7 @@ impl fmt::Debug for Arg<'_> {
             ArgValue::U32(value) => write!(f, "U32({value})"),
             ArgValue::I32(value) => write!(f, "I32({value})"),
             ArgValue::F32(value) => write!(f, "F32({value})"),
+            ArgValue::F64(value) => write!(f, "F64({value})"),
         }
     }
 }
@@ -1594,11 +1605,23 @@ mod tests {
     }
 
     #[test]
-    fn scalars_take_four_bytes() {
+    fn scalars_take_their_own_bytes() {
         assert_eq!(Arg::from(1u32).size(), 4);
         assert_eq!(Arg::from(-1i32).size(), 4);
         assert_eq!(Arg::from(0.5f32).size(), 4);
+        assert_eq!(Arg::from(0.5f64).size(), 8);
         assert_eq!(format!("{:?}", Arg::from(-3i32)), "I32(-3)");
+        assert_eq!(format!("{:?}", Arg::from(-0.25f64)), "F64(-0.25)");
+        // An f64 where the kernel takes an f32, and the reverse.
+        let grid = Grid::items(1, 64);
+        assert_eq!(
+            refusal(&[4], grid, &[Arg::from(1.0f64)]),
+            "parameter 0 takes 4 bytes, and was given an f64 of 8"
+        );
+        assert_eq!(
+            refusal(&[8], grid, &[Arg::from(1.0f32)]),
+            "parameter 0 takes 8 bytes, and was given an f32 of 4"
+        );
     }
 
     #[test]
