@@ -105,7 +105,11 @@ fn a_gather_is_a_loop_over_the_incidence_list() {
     assert!(text.contains("$L_gather_top"), "{text}");
     assert!(text.contains("bra $L_gather_done"), "{text}");
     let ops = instructions(text);
-    assert!(ops.iter().any(|o| o.starts_with("add.u32") && o.ends_with(", 1;")), "{text}");
+    assert!(
+        ops.iter()
+            .any(|o| o.starts_with("add.u32") && o.ends_with(", 1;")),
+        "{text}"
+    );
     // The sum lives in one register the loop moves each new sum into.
     assert!(ops.iter().any(|o| o.starts_with("mov.f32")), "{text}");
     assert!(ops.iter().any(|o| o.starts_with("ld.global.u32")), "{text}");
@@ -139,9 +143,21 @@ fn unrolled_loops_make_indices_literals_and_no_branch() {
     let k = kernel(&shared, "table", Options::default()).unwrap();
     assert_eq!(k.output_words, 8);
     let ops = instructions(&k.text);
-    assert_eq!(ops.iter().filter(|o| o.starts_with("ld.global.f32")).count(), 8, "{}", k.text);
+    assert_eq!(
+        ops.iter()
+            .filter(|o| o.starts_with("ld.global.f32"))
+            .count(),
+        8,
+        "{}",
+        k.text
+    );
     // The only branch is the entry's guard.
-    assert_eq!(ops.iter().filter(|o| o.contains("bra ")).count(), 1, "{}", k.text);
+    assert_eq!(
+        ops.iter().filter(|o| o.contains("bra ")).count(),
+        1,
+        "{}",
+        k.text
+    );
 }
 
 #[test]
@@ -162,7 +178,10 @@ fn a_statement_if_branches_and_moves_into_its_binding() {
     assert!(text.contains("$L_choose_endif"), "{text}");
     let ops = instructions(text);
     // One move to pin the binding, and one in each arm.
-    assert!(ops.iter().filter(|o| o.starts_with("mov.f32")).count() >= 3, "{text}");
+    assert!(
+        ops.iter().filter(|o| o.starts_with("mov.f32")).count() >= 3,
+        "{text}"
+    );
 }
 
 #[test]
@@ -228,10 +247,18 @@ fn shared_math_keeps_the_subset() {
         path: "shared/test.rs",
         text: "pub fn f(xs: &[R]) -> R {\n    0.0\n}",
     }]);
-    assert!(matches!(slice, Err(Error::Refused { line: 1, .. })), "{:?}", slice.err());
+    assert!(
+        matches!(slice, Err(Error::Refused { line: 1, .. })),
+        "{:?}",
+        slice.err()
+    );
     let mutation = Shared::new(&[Source {
         path: "shared/test.rs",
         text: "pub fn f(x: R) -> R {\n    let mut y = x;\n    y\n}",
     }]);
-    assert!(matches!(mutation, Err(Error::Refused { line: 2, .. })), "{:?}", mutation.err());
+    assert!(
+        matches!(mutation, Err(Error::Refused { line: 2, .. })),
+        "{:?}",
+        mutation.err()
+    );
 }

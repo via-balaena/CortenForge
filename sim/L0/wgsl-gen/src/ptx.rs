@@ -323,7 +323,10 @@ impl Body<'_> {
                 unrolled: true,
                 body,
             } => {
-                let (from, to) = (constant(&self.expr(start, env)?)?, constant(&self.expr(end, env)?)?);
+                let (from, to) = (
+                    constant(&self.expr(start, env)?)?,
+                    constant(&self.expr(end, env)?)?,
+                );
                 for k in from..to {
                     env.insert(var.clone(), Value::I(k.to_string()));
                     self.statements(body, env)?;
@@ -414,7 +417,9 @@ impl Body<'_> {
         for (t, n) in target.iter().zip(&new) {
             let line = match (t, n) {
                 (Value::F(t), Value::F(n)) => format!("mov.f32 {t}, {n}"),
-                (Value::U(t) | Value::I(t), Value::U(n) | Value::I(n)) => format!("mov.b32 {t}, {n}"),
+                (Value::U(t) | Value::I(t), Value::U(n) | Value::I(n)) => {
+                    format!("mov.b32 {t}, {n}")
+                }
                 (Value::B(t), Value::B(n)) => format!("mov.pred {t}, {n}"),
                 (t, n) => return Err(unsupported(format!("an assignment of {n:?} to {t:?}"))),
             };
@@ -552,7 +557,8 @@ impl Body<'_> {
         Ok(match ty {
             TyName::Real | TyName::U32 | TyName::I32 => 4,
             TyName::Array(element, length) => {
-                self.size_of(element)? * u32::try_from(*length).map_err(|_| unsupported("an array too long"))?
+                self.size_of(element)?
+                    * u32::try_from(*length).map_err(|_| unsupported("an array too long"))?
             }
             TyName::Struct(name) => {
                 let fields = self
@@ -601,7 +607,11 @@ impl Body<'_> {
             TyName::U32 | TyName::I32 => {
                 let v = self.pure("ld.global.u32", &format!("[{address}+{at}]"), Class::B32);
                 *at += 4;
-                if *ty == TyName::U32 { Value::U(v) } else { Value::I(v) }
+                if *ty == TyName::U32 {
+                    Value::U(v)
+                } else {
+                    Value::I(v)
+                }
             }
             TyName::Array(element, length) => Value::Array(
                 (0..*length)
@@ -722,6 +732,9 @@ impl Body<'_> {
         })
     }
 
+    // One match over the IR's expressions, an arm each; split, every piece would
+    // take the emitter's state back as arguments.
+    #[allow(clippy::too_many_lines)]
     fn expr(&mut self, e: &ir::Expr, env: &Env) -> Result<Value, Error> {
         Ok(match &e.kind {
             literal @ (Kind::Float(_) | Kind::Int(..) | Kind::Bool(_)) => self.literal(literal)?,
@@ -780,10 +793,16 @@ impl Body<'_> {
                     Value::U(p) | Value::I(p) if immediate(&p) => p
                         .parse::<usize>()
                         .map_err(|_| unsupported(format!("index {p}")))?,
-                    other => return Err(unsupported(format!("an array index not constant: {other:?}"))),
+                    other => {
+                        return Err(unsupported(format!(
+                            "an array index not constant: {other:?}"
+                        )));
+                    }
                 };
                 match self.expr(base, env)? {
-                    Value::Array(mut items) if position < items.len() => items.swap_remove(position),
+                    Value::Array(mut items) if position < items.len() => {
+                        items.swap_remove(position)
+                    }
                     other => return Err(unsupported(format!("index {position} of {other:?}"))),
                 }
             }
@@ -1021,7 +1040,12 @@ impl Body<'_> {
         }))
     }
 
-    fn integer_method(&mut self, name: &str, receiver: &Value, args: Vec<Value>) -> Result<Value, Error> {
+    fn integer_method(
+        &mut self,
+        name: &str,
+        receiver: &Value,
+        args: Vec<Value>,
+    ) -> Result<Value, Error> {
         let signed = matches!(receiver, Value::I(_));
         // Each argument takes the receiver's signedness, as a literal would.
         let args: Vec<String> = args
@@ -1037,7 +1061,9 @@ impl Body<'_> {
         let x = self.b32_register(x);
         let ty = if signed { "s32" } else { "u32" };
         let d = match (name, args.as_slice()) {
-            ("min" | "max", [y]) => self.pure(&format!("{name}.{ty}"), &format!("{x}, {y}"), Class::B32),
+            ("min" | "max", [y]) => {
+                self.pure(&format!("{name}.{ty}"), &format!("{x}, {y}"), Class::B32)
+            }
             // Rust's `Ord::clamp`: `max(lo)`, then `min(hi)`, for integers.
             ("clamp", [lo, hi]) => {
                 let raised = self.pure(&format!("max.{ty}"), &format!("{x}, {lo}"), Class::B32);
@@ -1226,7 +1252,10 @@ impl<'a> Entry<'a> {
     /// item count. Its item index runs over a grid in up to two dimensions.
     #[must_use]
     pub fn new(shared: &'a Shared, name: &str, pointers: &[&str], options: Options) -> Self {
-        let mut params: Vec<Param> = pointers.iter().map(|p| Param::Pointer((*p).to_string())).collect();
+        let mut params: Vec<Param> = pointers
+            .iter()
+            .map(|p| Param::Pointer((*p).to_string()))
+            .collect();
         params.push(Param::Count);
         Self::with_params(shared, name, &params, options)
     }
@@ -1258,8 +1287,17 @@ impl<'a> Entry<'a> {
                 Param::Count => format!("\t.param .u32 {name}_n"),
             })
             .collect();
-        let [block, width, thread, within, block_y, blocks_x, span, index, n] =
-            std::array::from_fn(|_| body.fresh(Class::B32));
+        let [
+            block,
+            width,
+            thread,
+            within,
+            block_y,
+            blocks_x,
+            span,
+            index,
+            n,
+        ] = std::array::from_fn(|_| body.fresh(Class::B32));
         let guard = body.fresh(Class::Pred);
         body.op(&format!("mov.u32 {block}, %ctaid.x"));
         body.op(&format!("mov.u32 {width}, %ntid.x"));
@@ -1383,8 +1421,7 @@ impl<'a> Entry<'a> {
                 Value::U(x) | Value::I(x) => ("st.global.u32", self.body.b32_register(x)),
                 other => return Err(unsupported(format!("a store of {other:?}"))),
             };
-            self.body
-                .op(&format!("{instr} [{address}+{}], {x}", k * 4));
+            self.body.op(&format!("{instr} [{address}+{}], {x}", k * 4));
         }
         Ok(())
     }
@@ -1508,7 +1545,11 @@ fn by_value(shared: &Shared, name: &str, ty: &TyName, out: &mut Vec<Param>) -> R
     scalar_types(shared, ty, &mut leaves)?;
     let single = leaves.len() == 1 && !matches!(ty, TyName::Array(..) | TyName::Struct(_));
     for (k, scalar) in leaves.into_iter().enumerate() {
-        let name = if single { name.to_string() } else { format!("{name}_{k}") };
+        let name = if single {
+            name.to_string()
+        } else {
+            format!("{name}_{k}")
+        };
         out.push(match scalar {
             TyName::Real => Param::F32(name),
             TyName::I32 => Param::S32(name),
@@ -1587,7 +1628,9 @@ pub fn kernel(shared: &Shared, function: &str, options: Options) -> Result<Kerne
                 let Some(Value::Slice(address)) = scalars.pop() else {
                     unreachable!("a slice is one pointer")
                 };
-                e.body.slices.insert(address.clone(), element.as_ref().clone());
+                e.body
+                    .slices
+                    .insert(address.clone(), element.as_ref().clone());
                 Value::Slice(address)
             }
             ty => {
@@ -1617,7 +1660,8 @@ pub fn kernel(shared: &Shared, function: &str, options: Options) -> Result<Kerne
             other => other,
         });
     }
-    let output_words = u32::try_from(leaves.len()).map_err(|_| unsupported("an output too large"))?;
+    let output_words =
+        u32::try_from(leaves.len()).map_err(|_| unsupported("an output too large"))?;
     e.store("out", output_words, &leaves)?;
     Ok(Kernel {
         text: e.finish(),

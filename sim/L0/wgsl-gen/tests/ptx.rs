@@ -127,7 +127,9 @@ fn every_f32_operation_is_rounded_as_the_cpu_rounds_it() {
     for op in &ops {
         let name = op.split_whitespace().next().unwrap();
         // An add, sub or mul without `.rn` may be fused into an FMA by the JIT.
-        if ["add", "sub", "mul"].iter().any(|o| name.starts_with(&format!("{o}.")))
+        if ["add", "sub", "mul"]
+            .iter()
+            .any(|o| name.starts_with(&format!("{o}.")))
             && name.rsplit('.').next() == Some("f32")
         {
             assert!(name.contains(".rn."), "unrounded: {op}");
@@ -158,9 +160,21 @@ fn rusts_not_equal_holds_for_nan_and_clamp_keeps_it() {
         .iter()
         .position(|o| o.starts_with("setp.lt.f32") && o.ends_with(", 0f00000000;"))
         .unwrap();
-    assert!(ops[at + 1].starts_with("selp.f32"), "{:?}", &ops[at..at + 4]);
-    assert!(ops[at + 2].starts_with("setp.gt.f32"), "{:?}", &ops[at..at + 4]);
-    assert!(ops[at + 3].starts_with("selp.f32"), "{:?}", &ops[at..at + 4]);
+    assert!(
+        ops[at + 1].starts_with("selp.f32"),
+        "{:?}",
+        &ops[at..at + 4]
+    );
+    assert!(
+        ops[at + 2].starts_with("setp.gt.f32"),
+        "{:?}",
+        &ops[at..at + 4]
+    );
+    assert!(
+        ops[at + 3].starts_with("selp.f32"),
+        "{:?}",
+        &ops[at..at + 4]
+    );
 }
 
 #[test]
@@ -169,8 +183,16 @@ fn min_and_max_take_the_second_operand_unless_it_is_nan_as_x86_does() {
     let ops = instructions(&text);
     // Each: a strict comparison, a NaN test on the second operand, an `or`
     // and a select; never PTX's own `min.f32`, which orders −0 below +0.
-    assert!(!ops.iter().any(|o| o.starts_with("min.f32") || o.starts_with("max.f32")), "{text}");
-    assert_eq!(ops.iter().filter(|o| o.starts_with("setp.nan.f32")).count(), 2, "{text}");
+    assert!(
+        !ops.iter()
+            .any(|o| o.starts_with("min.f32") || o.starts_with("max.f32")),
+        "{text}"
+    );
+    assert_eq!(
+        ops.iter().filter(|o| o.starts_with("setp.nan.f32")).count(),
+        2,
+        "{text}"
+    );
     assert!(ops.iter().any(|o| o.starts_with("setp.lt.f32")), "{text}");
     assert!(ops.iter().any(|o| o.starts_with("setp.gt.f32")), "{text}");
 }
@@ -204,12 +226,22 @@ fn integer_methods_shifts_and_negated_constants_are_rusts() {
         args
     });
     let ops = instructions(&text);
-    for want in ["max.s32", "min.s32", "abs.s32", "min.u32", "shl.b32", "shr.u32"] {
+    for want in [
+        "max.s32", "min.s32", "abs.s32", "min.u32", "shl.b32", "shr.u32",
+    ] {
         assert!(ops.iter().any(|o| o.starts_with(want)), "no {want}: {text}");
     }
     // The runtime shift amount is masked to five bits, and `>> 33` is `>> 1`.
-    assert!(ops.iter().any(|o| o.starts_with("and.b32") && o.ends_with(", 31;")), "{text}");
-    assert!(ops.iter().any(|o| o.starts_with("shr.u32") && o.ends_with(", 1;")), "{text}");
+    assert!(
+        ops.iter()
+            .any(|o| o.starts_with("and.b32") && o.ends_with(", 31;")),
+        "{text}"
+    );
+    assert!(
+        ops.iter()
+            .any(|o| o.starts_with("shr.u32") && o.ends_with(", 1;")),
+        "{text}"
+    );
     // `-BACK`, with `BACK = -5`, is the literal 5, not `--5`.
     assert!(!text.contains("--"), "{text}");
 }
@@ -224,18 +256,30 @@ fn a_struct_is_built_from_its_fields_types() {
     let Value::Struct(_, fields) = &layout else {
         panic!("{layout:?}")
     };
-    assert!(matches!(&fields[0].1, Value::Array(items) if items.len() == 3), "{layout:?}");
+    assert!(
+        matches!(&fields[0].1, Value::Array(items) if items.len() == 3),
+        "{layout:?}"
+    );
     assert!(matches!(&fields[2].1, Value::U(_)), "{layout:?}");
     let spot = e.call("spot", vec![layout]).unwrap();
     e.store("output", 1, &[spot]).unwrap();
     // A u32 field given an f32, and the wrong number of scalars, are refused.
     let mut wrong = leaves.clone();
     wrong[4] = leaves[0].clone();
-    assert!(matches!(e.structure("Layout", wrong), Err(Error::Ptx { .. })));
-    assert!(matches!(e.structure("Layout", leaves[..4].to_vec()), Err(Error::Ptx { .. })));
+    assert!(matches!(
+        e.structure("Layout", wrong),
+        Err(Error::Ptx { .. })
+    ));
+    assert!(matches!(
+        e.structure("Layout", leaves[..4].to_vec()),
+        Err(Error::Ptx { .. })
+    ));
     let mut more = leaves.clone();
     more.push(leaves[0].clone());
-    assert!(matches!(e.structure("Layout", more), Err(Error::Ptx { .. })));
+    assert!(matches!(
+        e.structure("Layout", more),
+        Err(Error::Ptx { .. })
+    ));
 }
 
 #[test]
@@ -253,8 +297,14 @@ fn recursion_is_an_error_not_a_stack_overflow() {
 fn a_load_or_store_past_its_record_is_an_error() {
     let shared = shared();
     let mut e = Entry::new(&shared, "k", &["input", "output"], Options::default());
-    assert!(matches!(e.load("input", 2, 1, 2, true), Err(Error::Ptx { .. })));
-    assert!(matches!(e.load_u32("input", 3, 4, 0, true), Err(Error::Ptx { .. })));
+    assert!(matches!(
+        e.load("input", 2, 1, 2, true),
+        Err(Error::Ptx { .. })
+    ));
+    assert!(matches!(
+        e.load_u32("input", 3, 4, 0, true),
+        Err(Error::Ptx { .. })
+    ));
     let x = e.load("input", 2, 0, 2, true).unwrap();
     assert!(matches!(e.store("output", 1, &x), Err(Error::Ptx { .. })));
 }
@@ -273,7 +323,10 @@ fn value_numbering_emits_a_repeated_expression_once() {
             .count()
     };
     // `a * b + block.offset` is written twice.
-    assert_eq!(count(&plain, "mul.rn.f32"), count(&numbered, "mul.rn.f32") + 1);
+    assert_eq!(
+        count(&plain, "mul.rn.f32"),
+        count(&numbered, "mul.rn.f32") + 1
+    );
     assert!(instructions(&numbered).len() < instructions(&plain).len());
 }
 

@@ -668,7 +668,9 @@ impl Translator<'_> {
             Expr::Cast(cast) => self.cast(cast, scope),
             // A kernel's scratch array, `[value; N]`: the value, N times.
             Expr::Repeat(repeat) if self.kernel => {
-                let Some(length) = int_literal(&repeat.len).filter(|&n| n > 0 && n <= MOST_UNROLLED) else {
+                let Some(length) =
+                    int_literal(&repeat.len).filter(|&n| n > 0 && n <= MOST_UNROLLED)
+                else {
                     return Err(self.refuse(
                         repeat.len.span(),
                         format!("an array's length is an integer literal, 1 to {MOST_UNROLLED}"),
@@ -717,10 +719,7 @@ impl Translator<'_> {
         } else {
             Ty::unify(&left.ty, &right.ty)
         };
-        Ok(expr(
-            Kind::Binary(op, Box::new(left), Box::new(right)),
-            ty,
-        ))
+        Ok(expr(Kind::Binary(op, Box::new(left), Box::new(right)), ty))
     }
 
     fn unary(&self, unary: &syn::ExprUnary, scope: &Scope) -> Result<ir::Expr, Error> {
@@ -1123,7 +1122,10 @@ impl Translator<'_> {
             ));
         }
         let Type::Slice(slice) = reference.elem.as_ref() else {
-            return Err(self.refuse(ty.span(), "a kernel takes a reference only as a slice, `&[T]`"));
+            return Err(self.refuse(
+                ty.span(),
+                "a kernel takes a reference only as a slice, `&[T]`",
+            ));
         };
         let (element, element_ty) = self.ty(&slice.elem)?;
         Ok((
@@ -1132,7 +1134,12 @@ impl Translator<'_> {
         ))
     }
 
-    fn kernel_body(&self, last: &Stmt, statements: &[Stmt], scope: &mut Scope) -> Result<ir::Body, Error> {
+    fn kernel_body(
+        &self,
+        last: &Stmt,
+        statements: &[Stmt],
+        scope: &mut Scope,
+    ) -> Result<ir::Body, Error> {
         let mut stmts = Vec::new();
         for stmt in statements {
             stmts.extend(self.kernel_statement(stmt, scope)?);
@@ -1213,7 +1220,9 @@ impl Translator<'_> {
             Pat::Type(typed) => {
                 self.no_attributes(&typed.attrs)?;
                 let Pat::Ident(ident) = typed.pat.as_ref() else {
-                    return Err(self.refuse(typed.pat.span(), "only a plain name can be bound here"));
+                    return Err(
+                        self.refuse(typed.pat.span(), "only a plain name can be bound here")
+                    );
                 };
                 (ident, Some(self.ty(&typed.ty)?))
             }
@@ -1306,11 +1315,16 @@ impl Translator<'_> {
         let (syn::RangeLimits::HalfOpen(_), Some(start), Some(end)) =
             (&range.limits, &range.start, &range.end)
         else {
-            return Err(self.refuse(range.span(), "a loop's range is half-open with both bounds, `start..end`"));
+            return Err(self.refuse(
+                range.span(),
+                "a loop's range is half-open with both bounds, `start..end`",
+            ));
         };
         let var = ident.ident.to_string();
         let mut inner = scope.clone();
-        let (start, end, unrolled) = if let (Some(a), Some(b)) = (int_literal(start), int_literal(end)) {
+        let (start, end, unrolled) = if let (Some(a), Some(b)) =
+            (int_literal(start), int_literal(end))
+        {
             if b < a || b - a > MOST_UNROLLED {
                 return Err(self.refuse(
                     range.span(),
@@ -1318,7 +1332,11 @@ impl Translator<'_> {
                 ));
             }
             self.declare(&var, ident.span(), Ty::Counter, &mut inner)?;
-            (self.delimited(start, scope)?, self.delimited(end, scope)?, true)
+            (
+                self.delimited(start, scope)?,
+                self.delimited(end, scope)?,
+                true,
+            )
         } else {
             let (start, end) = (self.delimited(start, scope)?, self.delimited(end, scope)?);
             if Ty::unify(&start.ty, &end.ty) != Ty::U32 {
@@ -1381,7 +1399,10 @@ impl Translator<'_> {
             if !matches!(position.ty, Ty::U32 | Ty::IntLiteral | Ty::Unknown) {
                 return Err(self.refuse(index.index.span(), "a slice's index is a `u32`"));
             }
-            return Ok(expr(Kind::Load(Box::new(base), Box::new(position)), element));
+            return Ok(expr(
+                Kind::Load(Box::new(base), Box::new(position)),
+                element,
+            ));
         }
         if !constant_index(&index.index, scope) {
             return Err(self.refuse(
@@ -1454,8 +1475,7 @@ fn int_literal(e: &Expr) -> Option<u64> {
     match e {
         Expr::Paren(inner) => int_literal(&inner.expr),
         Expr::Lit(syn::ExprLit {
-            lit: Lit::Int(int),
-            ..
+            lit: Lit::Int(int), ..
         }) => int.base10_parse().ok(),
         _ => None,
     }
