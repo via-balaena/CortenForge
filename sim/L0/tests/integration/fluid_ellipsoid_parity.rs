@@ -64,16 +64,13 @@ fn assert_same_slice(what: &str, ours: &[f64], theirs: &[f64]) {
     }
 }
 
-/// Every golden fluid scene — a free box with `fluidshape="ellipsoid"` under
-/// density, viscosity and wind (L424, Euler and `implicitfast`, unturned and
-/// turned with custom `fluidcoef`), and a free body with an off-centre fluid
-/// capsule beside an inertia-box sphere (L447, from rest under Euler and
-/// moving under `implicitfast`) — matches MuJoCo 3.5.0 through 300 steps.
+/// Every golden fluid scene in `scripts/gen_fluid_ellipsoid_reference.py`
+/// matches MuJoCo 3.5.0 through 300 steps (ledgers L424, L447).
 #[test]
 fn fluid_ellipsoid_and_inertia_box_trajectories_match_mujoco() {
     let g = golden();
     let cases = g["cases"].as_array().expect("cases");
-    assert_eq!(cases.len(), 7, "golden fluid cases");
+    assert_eq!(cases.len(), 8, "golden fluid cases");
 
     for case in cases {
         let name = case["name"].as_str().expect("name");

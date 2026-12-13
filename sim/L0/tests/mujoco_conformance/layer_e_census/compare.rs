@@ -632,7 +632,8 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         // Every sensor's, the none of a clock and of a user sensor naming no
         // object too (ledger L521), where its target kind's count agrees.
         let sensor_targets = d.where_mj(nsensor, |m, i| {
-            int_at(&m["sensor_objid"], i) < 0
+            int_at(&ours["sensor_objid"], i) < 0
+                || int_at(&m["sensor_objid"], i) < 0
                 || match sensor_name(str_at(&m["sensor_type"], i)).as_str() {
                     "jointpos" | "jointvel" | "jointlimitpos" | "jointlimitvel"
                     | "jointlimitfrc" | "jointactfrc" | "ballquat" | "ballangvel" => same("njnt"),
@@ -642,6 +643,7 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
                     "touch" | "accelerometer" | "velocimeter" | "gyro" | "force" | "torque"
                     | "magnetometer" | "rangefinder" | "camprojection" => same("nsite"),
                     "subtreecom" | "subtreelinvel" | "subtreeangmom" => same("nbody"),
+                    "geomdist" | "geomnormal" | "geomfromto" => same("nbody") && same("ngeom"),
                     "tactile" => same_len("mesh_bvhadr"),
                     "clock" | "epotential" | "ekinetic" => true,
                     "user" | "plugin" => {
@@ -1046,11 +1048,10 @@ mod tests {
         }
     }
 
-    /// When a model count differs (`nbody`, `ngeom`, `nsite`, `nq`), arrays
-    /// sized or indexed by that count are skipped without panicking in either
-    /// length direction, while agreeing subsystems are still compared ahead of
-    /// `COUNT_FIELDS` so a regression in one shifts the doc's first differing
-    /// field (ledger L543).
+    /// When a model count differs, arrays sized or indexed by that count are
+    /// skipped without panicking in either length direction, while agreeing
+    /// subsystems are still compared ahead of `COUNT_FIELDS` so a regression in
+    /// one shifts the doc's first differing field (ledger L543).
     #[test]
     fn a_count_difference_still_compares_agreeing_model_fields() {
         let mj: Value = serde_json::from_str(
@@ -1189,18 +1190,49 @@ mod tests {
         flexvert_base["eq_obj2id"] = json!([-1]);
         let mut flexvert_diff = flexvert_base.clone();
         flexvert_diff["nflex"] = json!(2);
+        flexvert_diff["flex_dim"] = json!([2, 2]);
         flexvert_diff["eq_obj1id"] = json!([1]);
         assert_eq!(model_diff(&flexvert_diff, &flexvert_base), ["nflex"]);
+        assert_eq!(model_diff(&flexvert_base, &flexvert_diff), ["nflex"]);
+
+        let mut geomdist_base = mj.clone();
+        geomdist_base["sensor_type"] = json!(["geomdist"]);
+        geomdist_base["sensor_objid"] = json!([0]);
+        let mut geomdist_diff = geomdist_base.clone();
+        geomdist_diff["nsite"] = json!(2);
+        geomdist_diff["eq_obj2id"] = json!([1]);
+        geomdist_diff["sensor_objid"] = json!([1]);
+        assert_eq!(
+            model_diff(&geomdist_diff, &geomdist_base),
+            ["sensor_objid", "nsite"]
+        );
+        assert_eq!(
+            model_diff(&geomdist_base, &geomdist_diff),
+            ["sensor_objid", "nsite"]
+        );
 
         let mut user_base = mj.clone();
         user_base["sensor_type"] = json!(["user"]);
         user_base["sensor_objid"] = json!([0]);
         let mut user_diff = user_base.clone();
         user_diff["njnt"] = json!(2);
+        user_diff["jnt_type"] = json!(["Hinge", "Hinge"]);
         user_diff["actuator_trnid"] = json!([1]);
         user_diff["wrap_objid"] = json!([1]);
         user_diff["sensor_objid"] = json!([1]);
         assert_eq!(model_diff(&user_diff, &user_base), ["njnt"]);
+        assert_eq!(model_diff(&user_base, &user_diff), ["njnt"]);
+
+        let mut user_dropped = user_diff;
+        user_dropped["sensor_objid"] = json!([-1]);
+        assert_eq!(
+            model_diff(&user_dropped, &user_base),
+            ["sensor_objid", "njnt"]
+        );
+        assert_eq!(
+            model_diff(&user_base, &user_dropped),
+            ["sensor_objid", "njnt"]
+        );
 
         // An agreeing-subsystem regression on the count-differing doc appears
         // ahead of `nbody`, so `ratchet::verdict` sees it first.

@@ -134,6 +134,24 @@ SCENES = (
 </mujoco>""",
         [5e-16, 0.0, 0.0, 0.0, 0.0, 0.0],
     ),
+    (
+        "anisotropic_one_ulp_edges_implicit",
+        """<mujoco>
+  <option timestep="0.002" integrator="implicit" density="1.2" viscosity="0.0018" wind="0 0 0"/>
+  <worldbody>
+    <body name="a" pos="-1 0 1">
+      <freejoint/>
+      <inertial pos="0 0 0" mass="1.5" diaginertia="0.01 0.03 0.036"/>
+      <geom type="sphere" size="0.05"/>
+    </body>
+    <body name="b" pos="1 0 1">
+      <freejoint/>
+      <geom type="ellipsoid" size="0.05 0.17 0.12" fluidshape="ellipsoid" fluidcoef="1.2 0.1 1.5 0.0 0.0"/>
+    </body>
+  </worldbody>
+</mujoco>""",
+        [0.4, 0.6, 0.3, 1.3, -0.5, 0.6, -1.87, -1.13, 0.03, 0.0, 0.0, 0.0],
+    ),
 )
 
 
