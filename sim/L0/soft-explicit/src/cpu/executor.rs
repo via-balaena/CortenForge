@@ -21,7 +21,7 @@ const NO_STEP: shared::ContactStep = shared::ContactStep {
     response: NO_CONTACT,
     distance: 0.0,
     depth: 0.0,
-    fine: true,
+    fine: 1,
     stiffness: 0.0,
 };
 
@@ -51,6 +51,29 @@ const NO_GRID: shared::SdfGridLayout = shared::SdfGridLayout {
     size_y: 1,
     size_z: 1,
 };
+
+/// A pose that is never read: the step values of the phases that read only
+/// the step and the damping.
+const NO_POSE: shared::Pose = shared::Pose {
+    qw: 1.0,
+    qx: 0.0,
+    qy: 0.0,
+    qz: 0.0,
+    tx: 0.0,
+    ty: 0.0,
+    tz: 0.0,
+};
+
+/// The step values of phases 7 and 8, which read only the step `dt` and the
+/// mass damping `damping`.
+const fn timing(dt: f64, damping: f64) -> shared::StepValues {
+    shared::StepValues {
+        pose: NO_POSE,
+        next: NO_POSE,
+        step: narrow(dt),
+        alpha: narrow(damping),
+    }
+}
 
 /// A boundary value at this executor's precision.
 // f64 → f32 rounds, which is the point; at f64 it is the identity.
@@ -337,8 +360,9 @@ pub struct CpuExecutor {
     advances: Vec<shared::Advance>,
     boundaries: Vec<shared::Boundary>,
 
-    max_penetrations: Vec<R>,
-    max_predictions: Vec<R>,
+    /// Each surface node's deepest penetration and deepest predicted depth
+    /// so far (`shared::surface_maxima`).
+    maxima: Vec<[R; 2]>,
     coarse_corrections: u64,
     contact_work: Vec<f64>,
     damping_losses: Vec<f64>,
@@ -487,8 +511,7 @@ impl CpuExecutor {
             steps: vec![NO_STEP; surface_count],
             advances: vec![NO_ADVANCE; nodes],
             boundaries: vec![NO_BOUNDARY; nodes],
-            max_penetrations: vec![0.0; surface_count],
-            max_predictions: vec![0.0; surface_count],
+            maxima: vec![[0.0; 2]; surface_count],
             coarse_corrections: 0,
             contact_work: vec![0.0; nodes],
             damping_losses: vec![0.0; nodes],
@@ -569,15 +592,21 @@ impl CpuExecutor {
             .collect();
         let elastic = self.elastic();
         let base = elastic.forces(&self.displacements);
+        // Each node's row of a vector the kernel `row` gives.
+        let rows = |row: &(dyn Fn(u32) -> [R; 3] + Sync)| -> Vec<[R; 3]> {
+            let mut out = vec![[0.0; 3]; nodes];
+            fill(&mut out, |a| row(item(a)));
+            out
+        };
         // C v: minus the viscous forces at velocities v, in the free directions.
         let damping = |v: &[[R; 3]]| -> Vec<[R; 3]> {
             let mut element_viscous = vec![[0.0; 12]; self.elements.len()];
             elastic.viscous_forces(&self.displacements, v, &mut element_viscous);
             let mut viscous = vec![[0.0; 3]; nodes];
             elastic.gather_forces(&element_viscous, &mut viscous);
-            (0..nodes)
-                .map(|a| self.free_part(a, shared::vec3_scale(viscous[a], -1.0)))
-                .collect()
+            rows(&|a| {
+                shared::estimate_damping(a, &viscous, &self.inverse_masses, &self.constraints)
+            })
         };
         let weight = if self.viscous {
             narrow(viscous_weight)
@@ -586,64 +615,58 @@ impl CpuExecutor {
         };
         let quotient = |v: &[[R; 3]], w: &[[R; 3]]| -> f64 {
             let (numerator, denominator) = (0..nodes).fold((0.0, 0.0), |(n, d), a| {
-                (
-                    n + widen(shared::vec3_dot(v[a], w[a])),
-                    d + widen(self.masses[a] * shared::vec3_dot(v[a], v[a])),
-                )
+                let [along, mass] = shared::quotient_terms(item(a), v, w, &self.masses);
+                (n + widen(along), d + widen(mass))
             });
             numerator / denominator
+        };
+        // The largest magnitude among a vector's components.
+        let largest_component = |v: &[[R; 3]]| {
+            v.iter()
+                .flat_map(|x| x.iter())
+                .fold(0.0, |m: R, &c| m.max(c.abs()))
         };
         // The vector the latest quotient was taken of, and that quotient.
         let (mut measured, mut stiffness_quotient) = (v.clone(), 0.0);
         for _ in 0..iterations {
-            let largest = v
-                .iter()
-                .flat_map(|x| x.iter())
-                .fold(0.0, |m: R, &c| m.max(c.abs()));
+            let largest = largest_component(&v);
             if largest == 0.0 {
                 break;
             }
             let scale = narrow(perturbation) / largest;
-            let shifted: Vec<[R; 3]> = self
-                .displacements
-                .iter()
-                .zip(&v)
-                .map(|(&u, &x)| shared::vec3_add(u, shared::vec3_scale(x, scale)))
-                .collect();
+            let shifted = rows(&|a| shared::estimate_shift(a, &self.displacements, &v, scale));
             let shifted_forces = elastic.forces(&shifted);
             // K v = −(f(u + s v) − f(u)) / s, restricted to the free directions.
-            let stiffness: Vec<[R; 3]> = (0..nodes)
-                .map(|a| {
-                    let difference = shared::vec3_sub(shifted_forces[a], base[a]);
-                    self.free_part(a, shared::vec3_scale(difference, -1.0 / scale))
-                })
-                .collect();
+            let negative_inverse = -1.0 / scale;
+            let stiffness = rows(&|a| {
+                shared::estimate_stiffness(
+                    a,
+                    &shifted_forces,
+                    &base,
+                    &self.inverse_masses,
+                    &self.constraints,
+                    negative_inverse,
+                )
+            });
             stiffness_quotient = quotient(&v, &stiffness);
-            let operator: Vec<[R; 3]> = if weight > 0.0 {
-                damping(&v)
-                    .iter()
-                    .zip(&stiffness)
-                    .map(|(&c, &k)| shared::vec3_add(k, shared::vec3_scale(c, weight)))
-                    .collect()
+            let operator = if weight > 0.0 {
+                let c = damping(&v);
+                rows(&|a| shared::estimate_operator(a, &stiffness, &c, weight))
             } else {
                 stiffness
             };
             // The next iterate, M⁻¹ (K + βC) v, scaled back to a largest
             // component of 1: unscaled it grows by about ω² per iteration and
             // overflows.
-            let next: Vec<[R; 3]> = (0..nodes)
-                .map(|a| shared::vec3_scale(operator[a], self.inverse_masses[a]))
-                .collect();
-            let size = next
-                .iter()
-                .flat_map(|x| x.iter())
-                .fold(0.0, |m: R, &c| m.max(c.abs()));
+            let next = rows(&|a| shared::estimate_next(a, &operator, &self.inverse_masses));
+            let size = largest_component(&next);
             if size == 0.0 {
                 // The quotients were taken of `v`; it is the vector returned.
                 measured = std::mem::take(&mut v);
                 break;
             }
-            let scaled = next.iter().map(|&x| shared::vec3_scale(x, 1.0 / size)).collect();
+            let factor = 1.0 / size;
+            let scaled = rows(&|a| shared::estimate_scaled(a, &next, factor));
             measured = std::mem::replace(&mut v, scaled);
         }
         let mode = TopMode {
@@ -722,8 +745,10 @@ impl Executor for CpuExecutor {
     fn element_dilations(&mut self) {
         let mut dilations = std::mem::take(&mut self.dilations);
         self.elastic().dilations(&self.displacements, &mut dilations);
-        let inverted = dilations.iter().filter(|&&d| shared::is_inverted(d)).count();
-        self.inverted_element_steps += inverted as u64;
+        let inverted: u64 = (0..dilations.len())
+            .map(|e| u64::from(shared::element_inverted(item(e), &dilations)))
+            .sum();
+        self.inverted_element_steps += inverted;
         self.dilations = dilations;
     }
 
@@ -769,14 +794,18 @@ impl Executor for CpuExecutor {
     }
 
     fn contact(&mut self, time: f64, dt: f64, damping: f64) {
-        let pose = self.pose_at(time);
-        let next = self.pose_at(time + dt);
-        let (step, alpha) = (narrow(dt), narrow(damping));
+        let values = [shared::StepValues {
+            pose: self.pose_at(time),
+            next: self.pose_at(time + dt),
+            step: narrow(dt),
+            alpha: narrow(damping),
+        }];
         let mut steps = std::mem::take(&mut self.steps);
         let (fine, has_fine, fine_map, fine_values) = self.fine_grid();
         fill(&mut steps, |i| {
             shared::surface_contact(
                 item(i),
+                &values,
                 &self.surface_nodes,
                 &self.rest,
                 &self.displacements,
@@ -787,10 +816,6 @@ impl Executor for CpuExecutor {
                 &self.inverse_masses,
                 &self.constraints,
                 &self.anchors,
-                pose,
-                next,
-                step,
-                alpha,
                 self.friction,
                 self.grid,
                 &self.grid_values,
@@ -821,18 +846,15 @@ impl Executor for CpuExecutor {
         self.obstacle_work +=
             crate::f64::vec3_dot(resultant, moved) + crate::f64::vec3_dot(moment, turn);
         self.since_read.moment = crate::f64::vec3_add(self.since_read.moment, moment);
-        for (i, (contact, step)) in contacts.iter().zip(&steps).enumerate() {
+        let previous = std::mem::take(&mut self.maxima);
+        self.maxima = vec![[0.0; 2]; previous.len()];
+        fill(&mut self.maxima, |i| shared::surface_maxima(item(i), &steps, &previous));
+        let coarse: u64 = (0..steps.len())
+            .map(|i| u64::from(shared::coarse_correction(item(i), &steps)))
+            .sum();
+        self.coarse_corrections += coarse;
+        for (i, contact) in contacts.iter().enumerate() {
             self.anchors[i] = contact.anchor;
-            let depth = (-step.distance).max(0.0);
-            self.max_penetrations[i] = self.max_penetrations[i].max(depth);
-            // A node the law cannot move, held whole, takes no correction, so its depth is not read.
-            if step.stiffness > 0.0 {
-                let predicted = (-step.depth).max(0.0);
-                self.max_predictions[i] = self.max_predictions[i].max(predicted);
-            }
-            if contact.normal_force > 0.0 && !step.fine {
-                self.coarse_corrections += 1;
-            }
             for d in 0..3 {
                 self.since_read.resultant[d] += widen(contact.force[d]);
             }
@@ -844,14 +866,13 @@ impl Executor for CpuExecutor {
     }
 
     fn integrate(&mut self, dt: f64, damping: f64) {
-        let (step, alpha) = (narrow(dt), narrow(damping));
+        let values = [timing(dt, damping)];
         self.previous_velocities.copy_from_slice(&self.velocities);
         let mut advances = std::mem::take(&mut self.advances);
         fill(&mut advances, |a| {
             shared::node_advance(
                 item(a),
-                step,
-                alpha,
+                &values,
                 &self.velocities,
                 &self.displacements,
                 &self.elastic_forces,
@@ -867,13 +888,12 @@ impl Executor for CpuExecutor {
     }
 
     fn boundary_conditions(&mut self, dt: f64, damping: f64) {
-        let (step, alpha) = (narrow(dt), narrow(damping));
+        let values = [timing(dt, damping)];
         let mut boundaries = std::mem::take(&mut self.boundaries);
         fill(&mut boundaries, |a| {
             shared::node_boundary(
                 item(a),
-                step,
-                alpha,
+                &values,
                 &self.velocities,
                 &self.displacements,
                 &self.previous_velocities,
@@ -942,13 +962,13 @@ impl Executor for CpuExecutor {
             obstacle_work: self.obstacle_work,
             damping_loss: self.damping_losses.iter().sum(),
             max_penetration: self
-                .max_penetrations
+                .maxima
                 .iter()
-                .fold(0.0, |m: f64, &p| m.max(widen(p))),
+                .fold(0.0, |m: f64, p| m.max(widen(p[0]))),
             deepest_prediction: self
-                .max_predictions
+                .maxima
                 .iter()
-                .fold(0.0, |m: f64, &p| m.max(widen(p))),
+                .fold(0.0, |m: f64, p| m.max(widen(p[1]))),
             coarse_corrections: self.coarse_corrections,
         };
         self.since_read = SinceRead::default();

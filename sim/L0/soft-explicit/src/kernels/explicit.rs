@@ -12,6 +12,25 @@
 /// The value marking a node that is not on the surface.
 pub const NOT_SURFACE: u32 = 4_294_967_295;
 
+/// What a step gives the kernels that take it: the obstacle's pose at the
+/// step's start and at its end, the step, and the mass damping.
+///
+/// Those kernels read it from a slice of one record, as a GPU reads it from
+/// memory: a step recorded once can then be replayed with each step's values
+/// written before it (`docs/SOFT_CUDA_EXECUTOR_PLAN.md`, M5).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepValues {
+    /// The obstacle's pose at the step's start.
+    pub pose: Pose,
+    /// Its pose at the step's end.
+    pub next: Pose,
+    /// The step `Δt`.
+    pub step: R,
+    /// The mass damping `α`.
+    pub alpha: R,
+}
+
 /// One element's nodal vectors, as the shared math takes them.
 #[must_use]
 pub fn gather12(values: &[[R; 3]], element: [u32; 4]) -> [R; 12] {
@@ -306,8 +325,9 @@ pub struct ContactStep {
     pub distance: R,
     /// The obstacle's distance where the node lands without contact.
     pub depth: R,
-    /// Whether the fine grid gave that depth.
-    pub fine: bool,
+    /// 1 where the fine grid gave that depth, else 0: a `u32`, so the record
+    /// is stored and read back in a slice as it is.
+    pub fine: u32,
     /// The kinematic law's stiffness for the node: zero where the law cannot
     /// move it.
     pub stiffness: R,
@@ -315,14 +335,14 @@ pub struct ContactStep {
 
 /// Phase 6: surface node `i`'s contact with the obstacle.
 ///
-/// The obstacle is at `pose` at the step's start and at `next` at its end,
-/// for a step `step` with mass damping `alpha`. The kinematic law predicts
-/// where the node lands without contact, so it reads the node's internal
-/// force.
+/// The step's values give the obstacle's pose at the step's start and at its
+/// end, the step, and the mass damping. The kinematic law predicts where the
+/// node lands without contact, so it reads the node's internal force.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn surface_contact(
     i: u32,
+    values: &[StepValues],
     surface_nodes: &[u32],
     rest: &[[R; 3]],
     displacements: &[[R; 3]],
@@ -333,10 +353,6 @@ pub fn surface_contact(
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
     anchors: &[[R; 3]],
-    pose: Pose,
-    next: Pose,
-    step: R,
-    alpha: R,
     friction: R,
     grid: SdfGridLayout,
     grid_values: &[R],
@@ -345,6 +361,11 @@ pub fn surface_contact(
     fine_map: &[u32],
     fine_values: &[R],
 ) -> ContactStep {
+    let step_values = values[0_u32 as usize];
+    let pose = step_values.pose;
+    let next = step_values.next;
+    let step = step_values.step;
+    let alpha = step_values.alpha;
     let a = surface_nodes[i as usize];
     let inverse_mass = inverse_masses[a as usize];
     let held = constraints[a as usize];
@@ -395,13 +416,51 @@ pub fn surface_contact(
         friction,
         held,
     );
+    // The kernel dialect has no `u32::from`; it emits the `if` as a select.
+    #[allow(clippy::bool_to_int_with_if)]
+    let from_fine: u32 = if predicted.fine { 1 } else { 0 };
     ContactStep {
         response,
         distance: here.sample.distance,
         depth: predicted.sample.distance,
-        fine: predicted.fine,
+        fine: from_fine,
         stiffness,
     }
+}
+
+/// Surface node `i`'s deepest penetration and deepest predicted depth so far,
+/// `maxima[i]` taken with this step's contact: G2's depths (plan §16u, §16w).
+#[must_use]
+pub fn surface_maxima(i: u32, steps: &[ContactStep], maxima: &[[R; 2]]) -> [R; 2] {
+    let contact = steps[i as usize];
+    let deepest = maxima[i as usize];
+    // A node the law cannot move, held whole, takes no correction, so its
+    // depth is not read.
+    let predicted = if contact.stiffness > 0.0 {
+        deepest[1].max((-contact.depth).max(0.0))
+    } else {
+        deepest[1]
+    };
+    [deepest[0].max((-contact.distance).max(0.0)), predicted]
+}
+
+/// 1 where surface node `i`'s correction this step took its depth from the
+/// obstacle's coarse grid, where the fine one did not reach; else 0.
+// The kernel dialect has no `u32::from`; it emits the `if` as a select.
+#[allow(clippy::bool_to_int_with_if)]
+#[must_use]
+pub fn coarse_correction(i: u32, steps: &[ContactStep]) -> u32 {
+    let contact = steps[i as usize];
+    if contact.response.normal_force > 0.0 && contact.fine == 0 { 1 } else { 0 }
+}
+
+/// 1 where element `e` is inverted, `J ≤ 0` (K4); else 0.
+// The kernel dialect has no `u32::from`; it emits the `if` as a select.
+#[allow(clippy::bool_to_int_with_if)]
+#[must_use]
+pub fn element_inverted(e: u32, dilations: &[R]) -> u32 {
+    let dilation = dilations[e as usize];
+    if is_inverted(dilation) { 1 } else { 0 }
 }
 
 /// A node's step: its new velocity and displacement.
@@ -414,14 +473,13 @@ pub struct Advance {
     pub displacement: [R; 3],
 }
 
-/// Phase 7: node `a`'s central-difference update with mass damping `alpha`,
-/// under its internal and contact forces.
+/// Phase 7: node `a`'s central-difference update, with the step's mass
+/// damping, under its internal and contact forces.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn node_advance(
     a: u32,
-    step: R,
-    alpha: R,
+    values: &[StepValues],
     velocities: &[[R; 3]],
     displacements: &[[R; 3]],
     elastic_forces: &[[R; 3]],
@@ -430,6 +488,9 @@ pub fn node_advance(
     surface_index: &[u32],
     contacts: &[ContactResponse],
 ) -> Advance {
+    let step_values = values[0_u32 as usize];
+    let step = step_values.step;
+    let alpha = step_values.alpha;
     let force = vec3_add(
         vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
         contact_force(a, surface_index, contacts),
@@ -469,8 +530,7 @@ pub struct Boundary {
 #[must_use]
 pub fn node_boundary(
     a: u32,
-    step: R,
-    alpha: R,
+    values: &[StepValues],
     velocities: &[[R; 3]],
     displacements: &[[R; 3]],
     previous_velocities: &[[R; 3]],
@@ -481,6 +541,9 @@ pub fn node_boundary(
     surface_index: &[u32],
     contacts: &[ContactResponse],
 ) -> Boundary {
+    let step_values = values[0_u32 as usize];
+    let step = step_values.step;
+    let alpha = step_values.alpha;
     let inverse_mass = inverse_masses[a as usize];
     let held = constraints[a as usize];
     let velocity = free_part(inverse_mass, held, velocities[a as usize]);
@@ -492,4 +555,74 @@ pub fn node_boundary(
         damping_loss: damping_loss(masses[a as usize], alpha, previous, velocity, step),
         viscous_work: step_work(viscous_forces[a as usize], previous, velocity, step),
     }
+}
+
+// The power iteration's per-node steps (`Executor::estimate_top_mode`): the
+// executors' loops call these between their sums and maxima over nodes.
+
+/// Node `a`'s displacement moved along the iterate `vector` by `scale`.
+#[must_use]
+pub fn estimate_shift(a: u32, displacements: &[[R; 3]], vector: &[[R; 3]], scale: R) -> [R; 3] {
+    vec3_add(displacements[a as usize], vec3_scale(vector[a as usize], scale))
+}
+
+/// Node `a`'s row of `K v`: the change in its elastic force over the shift,
+/// times `negative_inverse` (`−1 / scale`), in its free directions.
+#[must_use]
+pub fn estimate_stiffness(
+    a: u32,
+    shifted_forces: &[[R; 3]],
+    base_forces: &[[R; 3]],
+    inverse_masses: &[R],
+    constraints: &[[[R; 3]; 2]],
+    negative_inverse: R,
+) -> [R; 3] {
+    let difference = vec3_sub(shifted_forces[a as usize], base_forces[a as usize]);
+    free_part(
+        inverse_masses[a as usize],
+        constraints[a as usize],
+        vec3_scale(difference, negative_inverse),
+    )
+}
+
+/// Node `a`'s row of `C v`: minus its viscous force at velocities `v`, in its
+/// free directions.
+#[must_use]
+pub fn estimate_damping(
+    a: u32,
+    viscous_forces: &[[R; 3]],
+    inverse_masses: &[R],
+    constraints: &[[[R; 3]; 2]],
+) -> [R; 3] {
+    free_part(
+        inverse_masses[a as usize],
+        constraints[a as usize],
+        vec3_scale(viscous_forces[a as usize], -1.0),
+    )
+}
+
+/// Node `a`'s row of `(K + βC) v`, at the viscous weight `weight`.
+#[must_use]
+pub fn estimate_operator(a: u32, stiffness: &[[R; 3]], damping: &[[R; 3]], weight: R) -> [R; 3] {
+    vec3_add(stiffness[a as usize], vec3_scale(damping[a as usize], weight))
+}
+
+/// Node `a`'s row of the next iterate, `M⁻¹ (K + βC) v`.
+#[must_use]
+pub fn estimate_next(a: u32, operator: &[[R; 3]], inverse_masses: &[R]) -> [R; 3] {
+    vec3_scale(operator[a as usize], inverse_masses[a as usize])
+}
+
+/// Node `a`'s row of `vector` times `factor`: the next iterate scaled back to
+/// a largest component of 1.
+#[must_use]
+pub fn estimate_scaled(a: u32, vector: &[[R; 3]], factor: R) -> [R; 3] {
+    vec3_scale(vector[a as usize], factor)
+}
+
+/// Node `a`'s terms of a quotient `vᵀ w / vᵀ M v`: `v · w` and `m v · v`.
+#[must_use]
+pub fn quotient_terms(a: u32, v: &[[R; 3]], w: &[[R; 3]], masses: &[R]) -> [R; 2] {
+    let x = v[a as usize];
+    [vec3_dot(x, w[a as usize]), masses[a as usize] * vec3_dot(x, x)]
 }
