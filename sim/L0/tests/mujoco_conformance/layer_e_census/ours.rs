@@ -11,7 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 use serde_json::{Map, Value, json};
-use sim_core::{Data, Model};
+use sim_core::{Data, Model, WrapType};
 
 /// Steps per excitation.
 pub const NSTEP: usize = 100;
@@ -93,6 +93,11 @@ fn id(x: usize) -> i64 {
 
 fn ids(xs: impl IntoIterator<Item = usize>) -> Value {
     Value::Array(xs.into_iter().map(|x| json!(id(x))).collect())
+}
+
+/// Optional indices as MuJoCo stores them: none is -1.
+fn opt_ids(xs: impl IntoIterator<Item = Option<usize>>) -> Value {
+    Value::Array(xs.into_iter().map(|x| json!(x.map_or(-1, id))).collect())
 }
 
 fn merge(parts: impl IntoIterator<Item = Value>) -> Value {
@@ -182,6 +187,49 @@ pub fn model_json(m: &Model) -> Value {
         "actuator_acc0": nums(m.actuator_acc0.iter().copied()), "actuator_actnum": m.actuator_act_num,
         "actuator_delay": nums(m.actuator_delay.iter().copied()), "actuator_nsample": m.actuator_nsample,
     });
+    // The fields the goldens hold since Rigid-loading RL-12e (`fields.json`
+    // for the goldens written before): the addresses, each geom's mesh or
+    // height field, and the ranges as stored, under their own names.
+    let addresses = json!({
+        "body_jntadr": opt_ids(m.body_jnt_adr.iter().copied()),
+        "body_dofadr": opt_ids(m.body_dof_adr.iter().copied()),
+        "body_geomadr": opt_ids(m.body_geom_adr.iter().copied()),
+        "geom_dataid": opt_ids(m.geom_mesh.iter().zip(&m.geom_hfield).map(|(&mesh, &hfield)| mesh.or(hfield))),
+        "actuator_actadr": opt_ids(m.actuator_act_adr.iter().copied()),
+    });
+    let stored_ranges = json!({
+        "actuator_ctrllimited": flags(&m.actuator_ctrllimited),
+        "actuator_forcelimited": flags(&m.actuator_forcelimited),
+        "actuator_ctrlrange_stored": pairs(&m.actuator_ctrlrange),
+        "actuator_forcerange_stored": pairs(&m.actuator_forcerange),
+    });
+    let p = &m.contact_pairs;
+    let contact_pairs = json!({
+        "npair": p.len(), "pair_dim": p.iter().map(|q| q.condim).collect::<Vec<_>>(),
+        "pair_geom1": p.iter().map(|q| q.geom1).collect::<Vec<_>>(),
+        "pair_geom2": p.iter().map(|q| q.geom2).collect::<Vec<_>>(),
+        "pair_friction": rows(p.iter().map(|q| &q.friction)), "pair_solref": rows(p.iter().map(|q| &q.solref)),
+        "pair_solreffriction": rows(p.iter().map(|q| &q.solreffriction)),
+        "pair_solimp": rows(p.iter().map(|q| &q.solimp)),
+        "pair_margin": nums(p.iter().map(|q| q.margin)), "pair_gap": nums(p.iter().map(|q| q.gap)),
+    });
+    // Each height field's heights, its rows in turn: MuJoCo's `hfield_data`
+    // times the field's top size.
+    let heights: Vec<Value> = m
+        .hfield_data
+        .iter()
+        .map(|h| {
+            nums(
+                (0..h.depth())
+                    .flat_map(|y| (0..h.width()).map(move |x| h.get(x, y).unwrap_or(f64::NAN))),
+            )
+        })
+        .collect();
+    let height_fields = json!({
+        "nhfield": m.nhfield, "hfield_nrow": m.hfield_data.iter().map(|h| h.depth()).collect::<Vec<_>>(),
+        "hfield_ncol": m.hfield_data.iter().map(|h| h.width()).collect::<Vec<_>>(),
+        "hfield_size": rows(&m.hfield_size), "hfield_heights": heights,
+    });
     let tendons = json!({
         "tendon_limited": flags(&m.tendon_limited),
         "tendon_range": pairs(&m.tendon_range), "tendon_stiffness": nums(m.tendon_stiffness.iter().copied()),
@@ -191,6 +239,21 @@ pub fn model_json(m: &Model) -> Value {
         "tendon_margin": nums(m.tendon_margin.iter().copied()), "tendon_num": m.tendon_num,
         "tendon_length0": nums(m.tendon_length0.iter().copied()),
         "tendon_solref_lim": rows(&m.tendon_solref_lim), "tendon_solimp_lim": rows(&m.tendon_solimp_lim),
+    });
+    // A geom wrap's side site, -1 for none, where MuJoCo stores it: in
+    // `wrap_prm` (this crate keeps it in `wrap_sidesite`).
+    let wrap_prm = m
+        .wrap_type
+        .iter()
+        .zip(&m.wrap_prm)
+        .zip(&m.wrap_sidesite)
+        .map(|((kind, &prm), &side)| match kind {
+            WrapType::Geom => id(side) as f64,
+            WrapType::Site | WrapType::Joint | WrapType::Pulley => prm,
+        });
+    let wraps = json!({
+        "nwrap": m.nwrap, "wrap_type": names(&m.wrap_type),
+        "wrap_objid": ids(m.wrap_objid.iter().copied()), "wrap_prm": nums(wrap_prm),
     });
     let equalities = json!({
         "eq_type": names(&m.eq_type), "eq_obj1id": ids(m.eq_obj1id.iter().copied()),
@@ -207,6 +270,22 @@ pub fn model_json(m: &Model) -> Value {
         "flex_elemnum": m.flex_elemnum,
         "flexvert_bodyid": m.flexvert_bodyid,
     });
+    // The bounding-volume hierarchies (RL-12e): each body's, mesh's and
+    // flex's first node and node count, the counts, and the bodies' nodes
+    // whole, which come first.
+    let body_nodes: usize = m.body_bvhnum.iter().sum();
+    let body_hierarchies = json!({
+        "body_bvhadr": opt_ids(m.body_bvhadr.iter().copied()), "body_bvhnum": m.body_bvhnum,
+        "body_bvh_aabb": rows(m.bvh_aabb.iter().take(body_nodes)),
+        "body_bvh_child": m.bvh_child.iter().take(body_nodes).map(|&c| opt_ids(c)).collect::<Vec<_>>(),
+        "body_bvh_depth": m.bvh_depth.iter().take(body_nodes).collect::<Vec<_>>(),
+        "body_bvh_nodeid": opt_ids(m.bvh_nodeid.iter().take(body_nodes).copied()),
+    });
+    let hierarchies = json!({
+        "mesh_bvhadr": opt_ids(m.mesh_bvhadr.iter().copied()), "mesh_bvhnum": m.mesh_bvhnum,
+        "flex_bvhadr": opt_ids(m.flex_bvhadr.iter().copied()), "flex_bvhnum": m.flex_bvhnum,
+        "nbvhdynamic": m.nbvhdynamic, "nbvhstatic": m.nbvhstatic, "nbvh": m.bvh_depth.len(),
+    });
     merge([
         counts,
         options,
@@ -214,9 +293,16 @@ pub fn model_json(m: &Model) -> Value {
         joints,
         geoms,
         actuators,
+        addresses,
+        stored_ranges,
+        contact_pairs,
+        height_fields,
         tendons,
+        wraps,
         equalities,
         sensors_and_flex,
+        body_hierarchies,
+        hierarchies,
     ])
 }
 

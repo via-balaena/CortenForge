@@ -6036,3 +6036,4 @@ de621c1353b43915	sim/L0/gpu/src/pipeline/tests.rs:3076
 08e8891a971c217c	sim/L0/mjcf/tests/empty_names.rs:323
 d55b7e0dd3adacad	sim/L0/mjcf/tests/empty_names.rs:324
 9393bc2bab5aa01e	sim/L0/mjcf/tests/address_ranges.rs:47
+074e492f5d83e9a6	sim/L0/mjcf/tests/fusestatic.rs:3083

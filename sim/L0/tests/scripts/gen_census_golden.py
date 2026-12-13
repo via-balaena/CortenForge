@@ -30,7 +30,9 @@ byte-stable. "stops": MuJoCo loads the doc and stops (mju_error) while it
 runs it, in mj_forward or mj_step; like "refused" it carries no data. Non-finite numbers are the strings "inf", "-inf" and "nan",
 because JSON has none. A model holds geom_rbound and geom_aabb since
 Rigid-loading PR RL-9b3; the goldens written before it have their two in
-../bounds.json (gen_census_bounds.py). Without an ids-file it also writes <golden>/meta.json:
+../bounds.json (gen_census_bounds.py). It holds the fields fields_since_rl12e
+writes since Rigid-loading RL-12e; the goldens written before it have theirs in
+../fields.json (gen_census_fields.py). Without an ids-file it also writes <golden>/meta.json:
 the oracle, the platform, the versions and the rules below, with no timestamp.
 
 The rules are the census's, and layer_e_census.rs runs the same ones on our side:
@@ -80,6 +82,9 @@ DYNAMICS = {0: 'None', 1: 'Integrator', 2: 'Filter', 3: 'FilterExact', 4: 'Muscl
 GAIN = {0: 'Fixed', 1: 'Affine', 2: 'Muscle', 3: 'User'}
 BIAS = {0: 'None', 1: 'Affine', 2: 'Muscle', 3: 'User'}
 EQUALITY = {0: 'Connect', 1: 'Weld', 2: 'Joint', 3: 'Tendon', 4: 'Flex', 5: 'FlexVert', 6: 'Distance'}
+# MuJoCo's sphere and cylinder wraps are one kind in sim-core, which reads the
+# shape from the geom.
+WRAP = {1: 'Joint', 2: 'Pulley', 3: 'Site', 4: 'Geom', 5: 'Geom'}
 CONSTRAINT = {0: 'Equality', 1: 'FrictionLoss', 2: 'FrictionLoss', 3: 'LimitJoint', 4: 'LimitTendon',
               5: 'ContactFrictionless', 6: 'ContactPyramidal', 7: 'ContactElliptic'}
 SENSOR = {int(getattr(mujoco.mjtSensor, n)): n[len('mjSENS_'):]
@@ -193,6 +198,56 @@ def model_json(m):
         'flex_dim': ints(m.flex_dim), 'flex_vertnum': ints(m.flex_vertnum),
         'flex_edgenum': ints(m.flex_edgenum), 'flex_elemnum': ints(m.flex_elemnum),
         'flexvert_bodyid': ints(m.flex_vertbodyid),
+        **fields_since_rl12e(m),
+    }
+
+
+def fields_since_rl12e(m):
+    """The model fields a golden holds since Rigid-loading RL-12e (../fields.json
+    holds them for the goldens written before it, gen_census_fields.py).
+
+    The control and force ranges as stored, under their own names: the golden's
+    actuator_ctrlrange and actuator_forcerange are the bounds the forward pass
+    clamps to. A height field's heights, MuJoCo's hfield_data times its top
+    size[2], each field's rows in turn. A geom wrap's wrap_prm holds its side
+    site, -1 for none. Of the bounding-volume hierarchies, the counts, each
+    body's, mesh's and flex's address and node count, and the bodies' nodes
+    whole, which come first. Not the meshes' nodes, which mesh_bvh_parity.rs
+    compares, nor a flex's, which flex_data_parity.rs compares on its own
+    documents.
+    """
+    body_nodes = int(np.sum(m.body_bvhnum))
+    heights = []
+    for h in range(m.nhfield):
+        adr, n = int(m.hfield_adr[h]), int(m.hfield_nrow[h]) * int(m.hfield_ncol[h])
+        top = float(m.hfield_size[h][2])
+        heights.append([float(x) * top for x in m.hfield_data[adr:adr + n]])
+    return {
+        'body_jntadr': ints(m.body_jntadr), 'body_dofadr': ints(m.body_dofadr),
+        'body_geomadr': ints(m.body_geomadr), 'geom_dataid': ints(m.geom_dataid),
+        'npair': int(m.npair), 'pair_dim': ints(m.pair_dim), 'pair_geom1': ints(m.pair_geom1),
+        'pair_geom2': ints(m.pair_geom2), 'pair_friction': rows(m.pair_friction, 5),
+        'pair_solref': rows(m.pair_solref, 2), 'pair_solreffriction': rows(m.pair_solreffriction, 2),
+        'pair_solimp': rows(m.pair_solimp, 5), 'pair_margin': floats(m.pair_margin),
+        'pair_gap': floats(m.pair_gap),
+        'nhfield': int(m.nhfield), 'hfield_nrow': ints(m.hfield_nrow),
+        'hfield_ncol': ints(m.hfield_ncol), 'hfield_size': rows(m.hfield_size, 4),
+        'hfield_heights': heights,
+        'actuator_actadr': ints(m.actuator_actadr),
+        'actuator_ctrllimited': ints(m.actuator_ctrllimited),
+        'actuator_forcelimited': ints(m.actuator_forcelimited),
+        'actuator_ctrlrange_stored': rows(m.actuator_ctrlrange, 2),
+        'actuator_forcerange_stored': rows(m.actuator_forcerange, 2),
+        'nwrap': int(m.nwrap), 'wrap_type': [WRAP.get(int(t), str(int(t))) for t in m.wrap_type],
+        'wrap_objid': ints(m.wrap_objid), 'wrap_prm': floats(m.wrap_prm),
+        'body_bvhadr': ints(m.body_bvhadr), 'body_bvhnum': ints(m.body_bvhnum),
+        'body_bvh_aabb': rows(m.bvh_aabb[:body_nodes], 6),
+        'body_bvh_child': [ints(c) for c in np.asarray(m.bvh_child).reshape(-1, 2)[:body_nodes]],
+        'body_bvh_depth': ints(m.bvh_depth[:body_nodes]),
+        'body_bvh_nodeid': ints(m.bvh_nodeid[:body_nodes]),
+        'mesh_bvhadr': ints(m.mesh_bvhadr), 'mesh_bvhnum': ints(m.mesh_bvhnum),
+        'flex_bvhadr': ints(m.flex_bvhadr), 'flex_bvhnum': ints(m.flex_bvhnum),
+        'nbvhdynamic': int(m.nbvhdynamic), 'nbvhstatic': int(m.nbvhstatic), 'nbvh': int(m.nbvh),
     }
 
 
