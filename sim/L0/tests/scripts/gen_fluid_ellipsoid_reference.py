@@ -104,6 +104,36 @@ SCENES = (
 </mujoco>""",
         [0.1, 0.2, 0.3, 0.1, -0.1, 0.2, 0.4, -0.3, 0.2, 1.1, -0.8, 0.6],
     ),
+    (
+        "anisotropic_inertia_box_and_ellipsoid_implicit",
+        """<mujoco>
+  <option timestep="0.002" integrator="implicit" density="1.2" viscosity="0.0018" wind="1.3 -0.7 0.4"/>
+  <worldbody>
+    <body name="a" pos="-1 0 1" euler="12 -18 24">
+      <freejoint/>
+      <geom type="box" size="0.13 0.19 0.27" euler="15 -25 35"/>
+    </body>
+    <body name="b" pos="1 0 1">
+      <freejoint/>
+      <geom type="ellipsoid" size="0.05 0.17 0.12" fluidshape="ellipsoid" fluidcoef="1.2 0.1 1.5 0.9 1.1"/>
+    </body>
+  </worldbody>
+</mujoco>""",
+        [0.4, -0.1, 0.3, 0.7, -0.5, 0.6, -1.87, -1.13, 0.03, 0.8, -0.6, 0.4],
+    ),
+    (
+        "sub_minval_kutta_lift_implicit",
+        """<mujoco>
+  <option timestep="0.002" integrator="implicit" gravity="0 0 0" density="1.2" viscosity="0" wind="0 0 0"/>
+  <worldbody>
+    <body name="b" pos="0 0 1">
+      <freejoint/>
+      <geom type="box" size="0.15 0.25 0.35" fluidshape="ellipsoid" fluidcoef="0 0 0 1.0 0"/>
+    </body>
+  </worldbody>
+</mujoco>""",
+        [5e-16, 0.0, 0.0, 0.0, 0.0, 0.0],
+    ),
 )
 
 

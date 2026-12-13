@@ -1,6 +1,6 @@
 //! Flex vertex world positions, element boxes and hierarchies, and edge
 //! lengths and Jacobians, as MuJoCo's `mj_flex` (`engine_core_smooth.c:
-//! 548-713`).
+//! 548-720`).
 //!
 //! Each flex vertex has a body (`flexvert_bodyid`); its `xpos`, computed by
 //! the standard forward kinematics, IS the vertex's world position.

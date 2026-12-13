@@ -1,7 +1,8 @@
 //! Ellipsoid and inertia-box fluid forces and velocity derivatives against
-//! MuJoCo 3.5.0 (`mj_ellipsoidFluid`, `mj_viscousForces`,
-//! `engine_passive.c:808-991`; `mjd_ellipsoidFluid`, `mjd_inertiaBoxFluid`,
-//! `engine_derivative.c:711-742, 1184-1678`; ledgers L424, L447).
+//! MuJoCo 3.5.0 (`mj_inertiaBoxFluidModel`, `mj_ellipsoidFluidModel`,
+//! `mj_addedMassForces`, `mj_viscousForces`, `engine_passive.c:732-991`;
+//! `mjd_ellipsoidFluid`, `mjd_inertiaBoxFluid`,
+//! `engine_derivative.c:711-742, 1184-1686`; ledgers L424, L447).
 //!
 //! The golden is `assets/golden/fluid/ellipsoid.json`, written by
 //! `scripts/gen_fluid_ellipsoid_reference.py` on the unfused MuJoCo 3.5.0
@@ -52,7 +53,7 @@ fn assert_same_slice(what: &str, ours: &[f64], theirs: &[f64]) {
         let ok = if BITWISE {
             a.to_bits() == b.to_bits() && !a.is_nan()
         } else {
-            (a - b).abs() <= TOL * b.abs().max(1.0)
+            a.is_finite() && b.is_finite() && (a - b).abs() <= TOL * b.abs().max(1.0)
         };
         assert!(
             ok,
@@ -72,7 +73,7 @@ fn assert_same_slice(what: &str, ours: &[f64], theirs: &[f64]) {
 fn fluid_ellipsoid_and_inertia_box_trajectories_match_mujoco() {
     let g = golden();
     let cases = g["cases"].as_array().expect("cases");
-    assert_eq!(cases.len(), 5, "golden fluid cases");
+    assert_eq!(cases.len(), 7, "golden fluid cases");
 
     for case in cases {
         let name = case["name"].as_str().expect("name");

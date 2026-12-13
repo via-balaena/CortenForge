@@ -52,8 +52,8 @@ implicit and implicitfast, whose velocity derivative of the muscle force
 (`mjd_muscleGain_vel`, engine_derivative.c:781-826) divides by the same
 clamped quantities, and record qpos and qvel.
 
-`ra_hinge_muscle` is Rounding B review RA's three-body chain (`gen_types1.py`
-actuator 0, ledger L272): `<muscle joint="h1" force="20"
+`ra_hinge_muscle` is Rounding B review RA's three-body chain (actuator-0
+probe, ledger L272): `<muscle joint="h1" force="20"
 lengthrange="-1.5 1.5" range="0.75 1.05" vmax="1.5"/>` under `implicitfast` at
 the 12 `default_rng(5)` states, recording `actuator_velocity` and
 `qfrc_actuator` after `mj_forward` and `qDeriv`, `qpos` and `qvel` after
@@ -145,7 +145,7 @@ RA_HINGE_MUSCLE_XML = """<mujoco>
 
 
 def ra_hinge_muscle():
-    """RA's L272 probe (gen_types1.py actuator 0): 12 default_rng(5) states."""
+    """Rounding B review RA's L272 actuator-0 probe: 12 default_rng(5) states."""
     m = mujoco.MjModel.from_xml_string(RA_HINGE_MUSCLE_XML)
     d = mujoco.MjData(m)
     rng = np.random.default_rng(5)

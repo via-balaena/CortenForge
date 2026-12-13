@@ -246,7 +246,7 @@ fn a_written_length_range_is_kept() {
             let ok = if BITWISE {
                 a.to_bits() == b.to_bits() && !a.is_nan()
             } else {
-                (a - b).abs() <= TOL * b.abs().max(1.0)
+                a.is_finite() && b.is_finite() && (a - b).abs() <= TOL * b.abs().max(1.0)
             };
             assert!(
                 ok,

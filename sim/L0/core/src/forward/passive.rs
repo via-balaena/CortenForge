@@ -103,13 +103,14 @@ fn mj_inertia_box_fluid(model: &Model, data: &mut Data, body_id: usize) {
     // Viscous resistance (assignment, matching MuJoCo's mji_scl3)
     if beta > 0.0 {
         let diam = (bx + by + bz) / 3.0;
-        let d3 = diam * diam * diam;
         let pi = std::f64::consts::PI;
+        let scl_ang = -pi * diam * diam * diam * beta;
         for i in 0..3 {
-            lfrc[i] = -pi * d3 * beta * lvel[i];
+            lfrc[i] = lvel[i] * scl_ang;
         }
+        let scl_lin = -3.0 * pi * diam * beta;
         for i in 0..3 {
-            lfrc[3 + i] = -3.0 * pi * diam * beta * lvel[3 + i];
+            lfrc[3 + i] = lvel[3 + i] * scl_lin;
         }
     }
 
@@ -119,9 +120,10 @@ fn mj_inertia_box_fluid(model: &Model, data: &mut Data, body_id: usize) {
         lfrc[4] -= 0.5 * rho * bx * bz * lvel[4].abs() * lvel[4];
         lfrc[5] -= 0.5 * rho * bx * by * lvel[5].abs() * lvel[5];
 
-        lfrc[0] -= rho * bx * (by.powi(4) + bz.powi(4)) / 64.0 * lvel[0].abs() * lvel[0];
-        lfrc[1] -= rho * by * (bx.powi(4) + bz.powi(4)) / 64.0 * lvel[1].abs() * lvel[1];
-        lfrc[2] -= rho * bz * (bx.powi(4) + by.powi(4)) / 64.0 * lvel[2].abs() * lvel[2];
+        let p4 = |v: f64| v * v * v * v;
+        lfrc[0] -= rho * bx * (p4(by) + p4(bz)) * lvel[0].abs() * lvel[0] / 64.0;
+        lfrc[1] -= rho * by * (p4(bx) + p4(bz)) * lvel[1].abs() * lvel[1] / 64.0;
+        lfrc[2] -= rho * bz * (p4(bx) + p4(by)) * lvel[2].abs() * lvel[2] / 64.0;
     }
 
     // 5. Rotate to world frame and apply at body CoM

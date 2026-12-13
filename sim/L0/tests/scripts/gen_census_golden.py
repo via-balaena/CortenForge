@@ -32,7 +32,9 @@ because JSON has none. A model holds geom_rbound and geom_aabb since
 Rigid-loading PR RL-9b3; the goldens written before it have their two in
 ../bounds.json (gen_census_bounds.py). It holds the fields fields_since_rl12e
 writes since Rigid-loading RL-12e; the goldens written before it have theirs in
-../fields.json (gen_census_fields.py). Without an ids-file it also writes <golden>/meta.json:
+../fields.json (gen_census_fields.py), and the flex hierarchy nodes
+fields_since_rl12e2 writes since Rigid-loading RL-12e2 (../flex_bvh.json,
+gen_census_flex_bvh.py, for earlier goldens with nflex > 0). Without an ids-file it also writes <golden>/meta.json:
 the oracle, the platform, the versions and the rules below, with no timestamp.
 
 The rules are the census's, and layer_e_census.rs runs the same ones on our side:
@@ -255,8 +257,9 @@ def fields_since_rl12e2(m):
     """Each flex's bounding-volume hierarchy nodes (../flex_bvh.json holds them
     for the goldens with nflex > 0 written before Rigid-loading RL-12e2,
     gen_census_flex_bvh.py): its children, depths and element ids, sliced from
-    bvh_* by flex_bvhadr and flex_bvhnum (MuJoCo's model bvh_aabb is zero on
-    every flex node; the boxes live in mjData).
+    bvh_* by flex_bvhadr and flex_bvhnum (MuJoCo's mjModel.bvh_aabb is sized
+    nbvhstatic x 6 and holds no flex nodes; flex boxes live in
+    mjData.bvh_aabb_dyn).
     """
     bvh_child = np.asarray(m.bvh_child).reshape(-1, 2)
     child, depth, nodeid = [], [], []

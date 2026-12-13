@@ -392,9 +392,12 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
             d.exact("geom_body");
         }
         // A geom's mesh or height field, -1 for none (RL-12e).
-        if same("nhfield") && same_len("mesh_bvhadr") {
-            d.exact("geom_dataid");
-        }
+        let geom_data_targets = d.where_mj(ngeom, |m, g| match str_at(&m["geom_type"], g) {
+            "Hfield" => same("nhfield"),
+            "Mesh" | "Sdf" => same_len("mesh_bvhadr"),
+            _ => true,
+        });
+        d.exact_at("geom_dataid", &geom_data_targets);
         d.close("geom_pos");
         d.quat("geom_quat");
         // A height field's three since Rigid-loading PR RL-11b: its asset's
@@ -586,8 +589,7 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
             "Joint" => same("njnt"),
             "Tendon" => same("ntendon"),
             "Distance" => same("ngeom"),
-            "Flex" => same("nflex"),
-            "FlexVert" => same("nflexvert"),
+            "Flex" | "FlexVert" => same("nflex"),
             _ => true,
         });
         d.exact_at("eq_obj1id", &eq_targets);
@@ -630,18 +632,33 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         // Every sensor's, the none of a clock and of a user sensor naming no
         // object too (ledger L521), where its target kind's count agrees.
         let sensor_targets = d.where_mj(nsensor, |m, i| {
-            match sensor_name(str_at(&m["sensor_type"], i)).as_str() {
-                "jointpos" | "jointvel" | "jointlimitpos" | "jointlimitvel" | "jointlimitfrc"
-                | "jointactfrc" | "ballquat" | "ballangvel" => same("njnt"),
-                "tendonpos" | "tendonvel" | "tendonlimitpos" | "tendonlimitvel"
-                | "tendonlimitfrc" | "tendonactfrc" => same("ntendon"),
-                "actuatorpos" | "actuatorvel" | "actuatorfrc" => same("nu"),
-                "touch" | "accelerometer" | "velocimeter" | "gyro" | "force" | "torque"
-                | "magnetometer" | "rangefinder" => same("nsite"),
-                "subtreecom" | "subtreelinvel" | "subtreeangmom" => same("nbody"),
-                "clock" | "epotential" | "ekinetic" => true,
-                _ => same("nbody") && same("ngeom") && same("nsite"),
-            }
+            int_at(&m["sensor_objid"], i) < 0
+                || match sensor_name(str_at(&m["sensor_type"], i)).as_str() {
+                    "jointpos" | "jointvel" | "jointlimitpos" | "jointlimitvel"
+                    | "jointlimitfrc" | "jointactfrc" | "ballquat" | "ballangvel" => same("njnt"),
+                    "tendonpos" | "tendonvel" | "tendonlimitpos" | "tendonlimitvel"
+                    | "tendonlimitfrc" | "tendonactfrc" => same("ntendon"),
+                    "actuatorpos" | "actuatorvel" | "actuatorfrc" => same("nu"),
+                    "touch" | "accelerometer" | "velocimeter" | "gyro" | "force" | "torque"
+                    | "magnetometer" | "rangefinder" | "camprojection" => same("nsite"),
+                    "subtreecom" | "subtreelinvel" | "subtreeangmom" => same("nbody"),
+                    "tactile" => same_len("mesh_bvhadr"),
+                    "clock" | "epotential" | "ekinetic" => true,
+                    "user" | "plugin" => {
+                        same("nbody")
+                            && same("njnt")
+                            && same("ngeom")
+                            && same("nsite")
+                            && same("ntendon")
+                            && same("nu")
+                            && same("nflex")
+                            && same("npair")
+                            && same("neq")
+                            && same("nhfield")
+                            && same_len("mesh_bvhadr")
+                    }
+                    _ => same("nbody") && same("ngeom") && same("nsite"),
+                }
         });
         d.exact_at("sensor_objid", &sensor_targets);
         d.exact("sensor_nsample");
@@ -681,7 +698,9 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         d.exact_at("body_bvh_nodeid", &leaves);
         d.close_rows("body_bvh_aabb", body_nodes, |_| 6);
     }
-    d.exact("mesh_bvhadr");
+    if same("nbody") && same("ngeom") {
+        d.exact("mesh_bvhadr");
+    }
     d.exact("mesh_bvhnum");
     if same("nflex") {
         if same("nbody") && same("ngeom") && same_len("mesh_bvhadr") {
@@ -1107,17 +1126,17 @@ mod tests {
             "body_bvh_child": [[-1, -1], [-1, -1]], "body_bvh_depth": [0, 0],
             "body_bvh_nodeid": [0, 1],
             "body_bvh_aabb": [[0.0, 0.0, 0.0, 0.1, 0.1, 0.1], [0.0, 0.0, 0.0, 0.2, 0.2, 0.2]],
-            "mesh_bvhadr": [], "mesh_bvhnum": [],
-            "flex_bvhadr": [2], "flex_bvhnum": [1], "flex_bvh_child": [[-1, -1]],
+            "mesh_bvhadr": [2], "mesh_bvhnum": [1],
+            "flex_bvhadr": [3], "flex_bvhnum": [1], "flex_bvh_child": [[-1, -1]],
             "flex_bvh_depth": [0], "flex_bvh_nodeid": [0],
-            "nbvhdynamic": 1, "nbvhstatic": 2, "nbvh": 3
+            "nbvhdynamic": 1, "nbvhstatic": 3, "nbvh": 4
         }"#,
         )
         .unwrap();
 
-        // Simulate D-FLEX-PINNED-BODY: ours has an extra body (nbody 3 vs 2)
-        // shifting body indices in jnt_body, dof_body, geom_body, eq_obj2id
-        // and flexvert_bodyid, while every other subsystem agrees.
+        // Simulate D-FLEX-PINNED-BODY: ours has an extra body with a geom BVH
+        // node (nbody 3 vs 2, shifting mesh_bvhadr, flex_bvhadr and body ids)
+        // while every other subsystem agrees.
         let mut pinned = mj.clone();
         pinned["nbody"] = json!(3);
         pinned["body_parent"] = json!([0, 0, 0]);
@@ -1131,24 +1150,79 @@ mod tests {
         pinned["geom_body"] = json!([0, 2]);
         pinned["eq_obj2id"] = json!([2]);
         pinned["flexvert_bodyid"] = json!([1, 2]);
-        assert_eq!(model_diff(&pinned, &mj), ["nbody"]);
-        assert_eq!(model_diff(&mj, &pinned), ["nbody"]);
+        pinned["mesh_bvhadr"] = json!([3]);
+        pinned["flex_bvhadr"] = json!([4]);
+        pinned["nbvhstatic"] = json!(4);
+        pinned["nbvh"] = json!(5);
+        assert_eq!(model_diff(&pinned, &mj), ["nbody", "nbvhstatic", "nbvh"]);
+        assert_eq!(model_diff(&mj, &pinned), ["nbody", "nbvhstatic", "nbvh"]);
+
+        // Vary ngeom, nsite and nq in both directions.
+        let mut diff_geom = mj.clone();
+        diff_geom["ngeom"] = json!(3);
+        diff_geom["pair_geom2"] = json!([2]);
+        diff_geom["mesh_bvhadr"] = json!([3]);
+        diff_geom["flex_bvhadr"] = json!([4]);
+        diff_geom["nbvhstatic"] = json!(4);
+        diff_geom["nbvh"] = json!(5);
+        assert_eq!(model_diff(&diff_geom, &mj), ["ngeom", "nbvhstatic", "nbvh"]);
+        assert_eq!(model_diff(&mj, &diff_geom), ["ngeom", "nbvhstatic", "nbvh"]);
+
+        let mut diff_site = mj.clone();
+        diff_site["nsite"] = json!(2);
+        diff_site["eq_obj2id"] = json!([1]);
+        assert_eq!(model_diff(&diff_site, &mj), ["nsite"]);
+        assert_eq!(model_diff(&mj, &diff_site), ["nsite"]);
+
+        let mut diff_nq = mj.clone();
+        diff_nq["nq"] = json!(2);
+        diff_nq["qpos0"] = json!([0.0, 1.0]);
+        diff_nq["jnt_qposadr"] = json!([1]);
+        assert_eq!(model_diff(&diff_nq, &mj), ["nq"]);
+        assert_eq!(model_diff(&mj, &diff_nq), ["nq"]);
+
+        // FlexVert equality stores a flex id (`0..nflex`), and a user sensor
+        // on a joint shifts `sensor_objid` when `njnt` differs.
+        let mut flexvert_base = mj.clone();
+        flexvert_base["eq_type"] = json!(["FlexVert"]);
+        flexvert_base["eq_obj1id"] = json!([0]);
+        flexvert_base["eq_obj2id"] = json!([-1]);
+        let mut flexvert_diff = flexvert_base.clone();
+        flexvert_diff["nflex"] = json!(2);
+        flexvert_diff["eq_obj1id"] = json!([1]);
+        assert_eq!(model_diff(&flexvert_diff, &flexvert_base), ["nflex"]);
+
+        let mut user_base = mj.clone();
+        user_base["sensor_type"] = json!(["user"]);
+        user_base["sensor_objid"] = json!([0]);
+        let mut user_diff = user_base.clone();
+        user_diff["njnt"] = json!(2);
+        user_diff["actuator_trnid"] = json!([1]);
+        user_diff["wrap_objid"] = json!([1]);
+        user_diff["sensor_objid"] = json!([1]);
+        assert_eq!(model_diff(&user_diff, &user_base), ["njnt"]);
 
         // An agreeing-subsystem regression on the count-differing doc appears
         // ahead of `nbody`, so `ratchet::verdict` sees it first.
         let mut regressed = pinned.clone();
         regressed["jnt_stiffness"] = json!([9.0]);
-        assert_eq!(model_diff(&regressed, &mj), ["jnt_stiffness", "nbody"]);
+        assert_eq!(
+            model_diff(&regressed, &mj),
+            ["jnt_stiffness", "nbody", "nbvhstatic", "nbvh"]
+        );
 
         let mut regressed_act = pinned.clone();
         regressed_act["actuator_trnid"] = json!([7]);
-        assert_eq!(model_diff(&regressed_act, &mj), ["actuator_trnid", "nbody"]);
+        assert_eq!(
+            model_diff(&regressed_act, &mj),
+            ["actuator_trnid", "nbody", "nbvhstatic", "nbvh"]
+        );
 
         let mut regressed_flex = pinned;
         regressed_flex["flex_bvh_depth"] = json!([4]);
         assert_eq!(
             model_diff(&regressed_flex, &mj),
-            ["flex_bvh_depth", "nbody"]
+            ["flex_bvh_depth", "nbody", "nbvhstatic", "nbvh"]
         );
     }
 

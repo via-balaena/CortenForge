@@ -3882,7 +3882,7 @@ fn mjd_inertia_box_fluid(model: &Model, data: &mut Data, body_id: usize) {
     let diam = (bx + by + bz) / 3.0;
     let pi = std::f64::consts::PI;
 
-    // Jacobian at body CoM, rotated to inertia frame (engine_derivative.c:1593-1678)
+    // Jacobian at body CoM, rotated to inertia frame (engine_derivative.c:1593-1683)
     let mut jac = mj_jac_body_com(model, data, body_id);
     rotate_jac_to_local(&mut jac, &data.ximat[body_id]);
 
@@ -3902,9 +3902,7 @@ fn mjd_inertia_box_fluid(model: &Model, data: &mut Data, body_id: usize) {
     }
     if rho > 0.0 {
         let p4 = |v: f64| v * v * v * v;
-        for k in 0..3 {
-            let j = (k + 1) % 3;
-            let l = (k + 2) % 3;
+        for (k, (j, l)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
             let b_ang =
                 -rho * box_dims[k] * (p4(box_dims[j]) + p4(box_dims[l])) * 2.0 * lvel[k].abs()
                     / 64.0;
@@ -3912,9 +3910,7 @@ fn mjd_inertia_box_fluid(model: &Model, data: &mut Data, body_id: usize) {
                 add_rank1(&mut data.qDeriv, b_ang, &jac, k);
             }
         }
-        for k in 0..3 {
-            let j = (k + 1) % 3;
-            let l = (k + 2) % 3;
+        for (k, (j, l)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
             let b_lin = -0.5 * rho * box_dims[j] * box_dims[l] * 2.0 * lvel[3 + k].abs();
             if b_lin != 0.0 {
                 add_rank1(&mut data.qDeriv, b_lin, &jac, 3 + k);
@@ -4001,7 +3997,7 @@ fn mjd_magnus_force(
 }
 
 /// Component 3: Kutta lift derivative → Q(1,1).
-/// Returns 3×3 row-major. Guard: zero at `|v| < MJ_MINVAL`.
+/// Returns 3×3 row-major (`engine_derivative.c:1349-1398`).
 // Single-letter names (x, y, z, a, b, c) and paired (xx, yy, zz) follow the Kutta-lift expansion in MuJoCo's fluid model.
 #[allow(
     clippy::similar_names,
@@ -4012,9 +4008,6 @@ fn mjd_kutta_lift(coef: &[f64; 3], c_k: f64, rho: f64, v: &[f64; 3]) -> [f64; 9]
     let (x, y, z) = (v[0], v[1], v[2]);
     let (xx, yy, zz) = (x * x, y * y, z * z);
     let norm2 = xx + yy + zz;
-    if norm2.sqrt() < MJ_MINVAL {
-        return [0.0; 9];
-    }
 
     let (a, b_c, c) = (coef[0], coef[1], coef[2]);
     let (aa, bb, cc) = (a * a, b_c * b_c, c * c);
@@ -4120,16 +4113,15 @@ fn mjd_viscous_drag(
             .max(MJ_MINVAL);
     let coef_arr = [a, b_c, c];
     let vel = [x, y, z];
+    let vel_sq = [xx, yy, zz];
     let mut da_proj_dv = [0.0f64; 3];
-    for k in 0..3 {
-        let j = (k + 1) % 3;
-        let l = (k + 2) % 3;
+    for (k, (j, l)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
         da_proj_dv[k] = aproj_coef
             * da_coef_val
             * coef_arr[k]
             * vel[k]
-            * (coef_arr[j] * vel[j] * vel[j] * (coef_arr[k] - coef_arr[j])
-                + coef_arr[l] * vel[l] * vel[l] * (coef_arr[k] - coef_arr[l]));
+            * (coef_arr[j] * vel_sq[j] * (coef_arr[k] - coef_arr[j])
+                + coef_arr[l] * vel_sq[l] * (coef_arr[k] - coef_arr[l]));
     }
     let mut d = [
         xx + norm2,
@@ -4159,7 +4151,7 @@ fn mjd_viscous_drag(
 }
 
 /// Component 5: Combined angular drag derivative → Q(0,0).
-/// Anisotropic: guarded by `|mom_visc| < MJ_MINVAL` for quadratic term.
+/// Clamps `|mom_visc|` with `max(MJ_MINVAL)` (`engine_derivative.c:1258`).
 // Paired derivative identifiers (J_q/J_v, M_qq/M_qv) are intentionally similar.
 #[allow(clippy::similar_names)]
 fn mjd_viscous_torque(
