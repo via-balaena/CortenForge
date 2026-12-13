@@ -248,13 +248,17 @@ pub(crate) fn run_as_rustc_wrapper(target_crate: &str) -> Result<i32> {
 /// Taken from the active toolchain rather than `PATH` so the tool's version
 /// matches the `rustc` that wrote the coverage mapping; a mismatched
 /// `llvm-profdata` rejects the profile format outright.
+///
+/// ⚠ With the platform's executable suffix: on Windows the file is
+/// `llvm-cov.exe`, and looking for a bare `llvm-cov` reported the tools
+/// missing (`llvm-tools n/a`) on a toolchain that had them.
 fn llvm_tool(sh: &Shell, name: &str) -> Result<PathBuf> {
     let libdir = cmd!(sh, "rustc --print target-libdir").read()?;
     let bin = Path::new(libdir.trim())
         .parent()
         .context("target-libdir has no parent")?
         .join("bin")
-        .join(name);
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if !bin.is_file() {
         bail!(
             "{name} not found at {} — run `rustup component add llvm-tools-preview`",
