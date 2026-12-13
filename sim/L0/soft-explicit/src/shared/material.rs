@@ -73,13 +73,16 @@ pub fn ln_1p(x: R) -> R {
     if x.abs() <= 0.25 { series } else { direct }
 }
 
-/// `x − ln(1 + x)`, for the `|x| ≤ 0.42` that [`ln_1p`] and [`ln`] give it.
+/// `x − ln(1 + x)`, for the `x` its callers give it: in `[√½ − 1, √2 − 1)`
+/// from [`ln`], and in `[−0.25, 0.25]` from [`ln_1p`].
 ///
 /// `ln(1 + x)` is then `x` less this small correction, so its rounding error
-/// falls on the correction alone (fdlibm's arrangement). With `s = x / (2 + x)`, `ln(1 + x) = 2 atanh(s)` and `2s = x − s·x`, so
-/// the correction is `x²/2 − s (x²/2 + R)` with `R = 2 (s²/3 + s⁴/5 + …)`,
-/// summed here to `s²⁰/21`. For `|x| ≤ 0.42`, `|s| ≤ 0.172`, and the first
-/// term left out is below `10⁻¹⁸` of `ln(1 + x)`.
+/// falls on the correction alone (fdlibm's arrangement). With
+/// `s = x / (2 + x)`, `ln(1 + x) = 2 atanh(s)` and `2s = x − s·x`, so the
+/// correction is `x²/2 − s (x²/2 + R)` with `R = 2 (s²/3 + s⁴/5 + …)`, summed
+/// here to `s²⁰/21`. Over those `x`, `|s| ≤ 0.172`, and the first term left
+/// out is below `10⁻¹⁸` of `ln(1 + x)`. Further out it is not: at `x = −0.42`,
+/// `|s|` is 0.266 and that term about `10⁻¹⁴`.
 // The coefficients are 1/3, 1/5, …, 1/21 to f64 precision, more than f32
 // holds; the partial sums are named for the power each starts at.
 #[allow(clippy::excessive_precision, clippy::similar_names)]
@@ -87,8 +90,8 @@ pub fn ln_1p(x: R) -> R {
 pub fn ln_1p_correction(x: R) -> R {
     let s = x / (2.0 + x);
     let z = s * s;
-    // Horner's rule, from the s²⁰ term down: `tail_k` sums the terms from
-    // `sᵏ⁻³ / k` on.
+    // Horner's rule, from the s²¹ term down: `tail_k` sums the terms from
+    // `sᵏ / k` on, divided by `sᵏ`.
     let tail_19 = 0.047_619_047_619_047_616 * z + 0.052_631_578_947_368_42;
     let tail_17 = tail_19 * z + 0.058_823_529_411_764_705;
     let tail_15 = tail_17 * z + 0.066_666_666_666_666_67;
@@ -107,9 +110,13 @@ pub fn ln_1p_correction(x: R) -> R {
 /// CPU and the GPU evaluate the same expression. The subset has no `ln`.
 ///
 /// `v` is clamped to `[2⁻¹²⁶, 2¹²⁷]`, f32's normal range, at both
-/// precisions. Outside it the result saturates, at about −87.3 and 88.0, and
-/// a `NaN` stays a `NaN`. Then `v = m · 2ᵉ` with `m` in `[√½, √2)`, found by
-/// scaling with powers of two, which is exact:
+/// precisions. Outside it the result saturates, at about −87.3 and 88.0: an
+/// infinite or overflowing `J` reads 88.0, at f64 too. A run that blows up
+/// still stops, on its monitors and step estimate (`RunError::NonFinite`),
+/// not on this. On the CPU and in PTX a `NaN` stays a `NaN`; WGSL's `clamp`
+/// makes no such promise, and WGSL may assume no `NaN` occurs, so callers
+/// guard the operand (plan §13d rule 2). Then `v = m · 2ᵉ` with `m` in
+/// `[√½, √2)`, found by scaling with powers of two, which is exact:
 /// - seven steps of [`ln_scale_down`] bring a `v ≥ 1` below 2;
 /// - seven of [`ln_scale_up`] bring a `v < 1` to 1 or above;
 /// - one halves an `m ≥ √2`.
