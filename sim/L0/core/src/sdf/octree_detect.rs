@@ -1225,6 +1225,33 @@ mod tests {
         let ba_contacts = octree_contact_detect(&b_all_nan, &pose_b, &a, &pose_a, 0.1, 2);
         assert!(!ba_contacts.is_empty());
         assert!(ba_contacts.iter().any(|c| c.penetration.is_nan()));
+
+        let a_no_grad = PatchNanIntervalSphere {
+            inner: ShapeSphere::new(
+                std::sync::Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 24, 0.5)),
+                1.0,
+            ),
+            nan_on_projected_tip: false,
+            nan_all_distances: false,
+            no_gradient: true,
+        };
+        let b_nan_grad = PatchNanIntervalSphere {
+            inner: ShapeSphere::new(
+                std::sync::Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 24, 0.5)),
+                1.0,
+            ),
+            nan_on_projected_tip: false,
+            nan_all_distances: true,
+            no_gradient: false,
+        };
+        let src_a_contacts =
+            octree_contact_detect(&b_nan_grad, &pose_b, &a_no_grad, &pose_a, 0.1, 2);
+        assert!(!src_a_contacts.is_empty());
+        assert!(src_a_contacts.iter().any(|c| c.penetration.is_nan()));
+        let src_b_contacts =
+            octree_contact_detect(&a_no_grad, &pose_a, &b_nan_grad, &pose_b, 0.1, 2);
+        assert!(!src_b_contacts.is_empty());
+        assert!(src_b_contacts.iter().any(|c| c.penetration.is_nan()));
     }
 
     #[test]

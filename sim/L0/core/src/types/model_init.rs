@@ -821,7 +821,8 @@ impl Model {
     /// # Panics
     /// Panics with the [`MakeDataError`]'s message where `try_make_data`
     /// returns it, and as [`Self::check_references`],
-    /// [`Self::check_joint_layout`] and [`Self::check_actuators`] say.
+    /// [`Self::check_joint_layout`], [`Self::check_actuators`] and
+    /// [`Self::check_tendons`] say.
     #[must_use]
     // The documented panic: `try_make_data` is the non-panicking form.
     #[allow(clippy::panic)]
@@ -855,8 +856,8 @@ impl Model {
     /// is not checked).
     ///
     /// # Panics
-    /// As [`Self::check_references`], [`Self::check_joint_layout`] and
-    /// [`Self::check_actuators`] say.
+    /// As [`Self::check_references`], [`Self::check_joint_layout`],
+    /// [`Self::check_actuators`] and [`Self::check_tendons`] say.
     pub fn try_make_data(&self) -> Result<Data, MakeDataError> {
         self.check_references()?;
         self.check_joint_layout()?;
@@ -987,7 +988,7 @@ impl Model {
     ///
     /// # Panics
     /// Panics if `tendon_adr`, `tendon_num` or `wrap_type` is shorter than the
-    /// model's tendons and wraps.
+    /// model's tendons and wraps need.
     pub fn check_tendons(&self) -> Result<(), TendonError> {
         for tendon in 0..self.ntendon {
             let path = self.tendon_adr[tendon]..self.tendon_adr[tendon] + self.tendon_num[tendon];
