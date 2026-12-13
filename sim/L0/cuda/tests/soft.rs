@@ -475,3 +475,70 @@ fn an_estimate_that_stops_at_once_matches_the_cpu() {
         assert_eq!(estimates[0].omega_squared.to_bits(), 0.0_f64.to_bits());
     }
 }
+
+#[test]
+fn an_estimate_that_stops_partway_matches_the_cpu() {
+    let Some(context) = context_or_skip("the CUDA soft executor") else {
+        return;
+    };
+    // Two ways to stop after the first iteration, found by M6's review:
+    // - a perturbation of 1e-12: the shift rounds away, `K v` is zero, and
+    //   the second iteration stops at a zero next iterate;
+    // - the viscous block at a weight of 1e38: the first next iterate
+    //   overflows, its factor is 0, and the second iteration stops at a zero
+    //   (or NaN) iterate.
+    // Only a stop after the first iteration shows whether the guards keep
+    // the quotient and the vector returned; each case must stop that way.
+    let same = |a: &TopMode, b: &TopMode| {
+        let one = |x: f64, y: f64| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan());
+        one(a.omega_squared, b.omega_squared) && one(a.damping_quotient, b.damping_quotient)
+    };
+    let mut cases: Vec<(Fixture, f64, Option<f64>)> = conformance::all()
+        .unwrap()
+        .into_iter()
+        .map(|f| (f, 1e-12, None))
+        .collect();
+    cases.push((conformance::viscous().unwrap(), 0.0, Some(1e38)));
+    let (mut failures, mut stopped_partway) = (Vec::new(), 0);
+    for (f, perturbation, weight) in &cases {
+        let mut cpu = cpu::f32::CpuExecutor::new(&f.model, &f.obstacle).unwrap();
+        let mut cuda = CudaExecutor::new(&context, &f.model, &f.obstacle).unwrap();
+        set(&mut cpu, f);
+        set(&mut cuda, f);
+        let perturbation = if *perturbation > 0.0 {
+            *perturbation
+        } else {
+            cpu.epsilon().sqrt() * cpu.shortest_edge()
+        };
+        let weight = weight.unwrap_or(2.0 / f.dt);
+        let mut on_cpu = Vec::new();
+        for iterations in [1, 2, 3, 7] {
+            let a = cpu.estimate_top_mode(iterations, perturbation, weight);
+            let b = cuda.estimate_top_mode(iterations, perturbation, weight);
+            if !same(&a, &b) {
+                failures.push(format!(
+                    "{}, {iterations} iterations: {a:?} against {b:?}",
+                    f.name
+                ));
+            }
+            on_cpu.push(a);
+        }
+        // The second iteration ran (its result is not the first's), and the
+        // iteration stopped there (the third and seventh give the second's).
+        if !same(&on_cpu[0], &on_cpu[1])
+            && same(&on_cpu[1], &on_cpu[2])
+            && same(&on_cpu[1], &on_cpu[3])
+        {
+            stopped_partway += 1;
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(
+        stopped_partway >= 2,
+        "only {stopped_partway} cases stopped partway"
+    );
+    println!(
+        "{stopped_partway} of {} cases stopped partway, all as on the CPU",
+        cases.len()
+    );
+}

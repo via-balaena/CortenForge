@@ -1238,8 +1238,9 @@ unsafe fn record_damping(
 /// `top_mode_and_vector` takes one, with its scalars formed on the device:
 /// `estimate_begin` takes the iterate's largest component and the shift from
 /// it, `estimate_end` the next iterate's and the factor. Where an iteration
-/// stops, the flags' guard keeps the copies that hold its state from running:
-/// the quotient's terms, the vector returned, and the iterate.
+/// stops, the flags' guard keeps the copies that hold the result from running:
+/// the quotient's terms and the vector returned. The iterate's copy is guarded
+/// too, though nothing reads the iterate once the iteration has stopped.
 ///
 /// # Safety
 ///
@@ -2219,8 +2220,18 @@ impl Executor for CudaExecutor {
                 self.estimate_graphs[slot] = Some(ok(self.capture_iteration(weighted)));
             }
             if let Some(graph) = &self.estimate_graphs[slot] {
-                for _ in 0..iterations {
+                // The device runs on past a stop doing nothing that is kept;
+                // the flags, read after iterations 1, 2, 4, 8, …, end the
+                // launches within twice the stop's count, as the CPU breaks.
+                let mut check = 1;
+                for launched in 1..=iterations {
                     ok(self.stream.launch_graph(graph));
+                    if launched == check {
+                        if ok(self.stream.read(&self.buffers.estimate_flags))[0] == 0 {
+                            break;
+                        }
+                        check = check.saturating_mul(2);
+                    }
                 }
             }
         }
@@ -2286,6 +2297,28 @@ mod tests {
         assert!(args[16..].iter().all(|a| a.size() == 8));
         assert_eq!(format!("{:?}", args[14]), "F32(0.00001)");
         assert_eq!(format!("{:?}", args[16]), "F64(1)");
+    }
+
+    #[test]
+    fn the_records_the_kernels_read_sit_where_the_hand_written_ptx_writes_them() {
+        use std::mem::{offset_of, size_of};
+        // `step_values` writes the pose, the next pose, the step and the
+        // damping as 16 f32s in that order; the generated kernels read them
+        // as `StepValues`.
+        assert_eq!(offset_of!(shared::StepValues, pose), 0);
+        assert_eq!(offset_of!(shared::StepValues, next), 7 * 4);
+        assert_eq!(offset_of!(shared::StepValues, step), 14 * 4);
+        assert_eq!(offset_of!(shared::StepValues, alpha), 15 * 4);
+        assert_eq!(size_of::<shared::StepValues>(), 16 * 4);
+        // `estimate_set`, `estimate_begin` and `estimate_end` write the scale
+        // at +0, its negative inverse at +4, the weight at +8 and the factor at
+        // +12, then the perturbation at +16, past the record the kernels read.
+        assert_eq!(offset_of!(shared::EstimateValues, scale), 0);
+        assert_eq!(offset_of!(shared::EstimateValues, negative_inverse), 4);
+        assert_eq!(offset_of!(shared::EstimateValues, weight), 8);
+        assert_eq!(offset_of!(shared::EstimateValues, factor), 12);
+        assert_eq!(size_of::<shared::EstimateValues>(), 16);
+        assert_eq!(hand::ESTIMATE_VALUES, 16 / 4 + 1);
     }
 
     #[test]

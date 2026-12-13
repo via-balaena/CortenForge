@@ -407,6 +407,19 @@ M6 was the measurement alone. Jon extended it: its end is the tube on its mandre
 
     The 10k run is faster than real time, by about a quarter, and its spread is gone. The estimate costs a fifth of
     what it did, 14 % at 50k: what is left is its GPU time.
+  - **The review** (a cold one, with experiments on the GPU) found no wrong output. The device iteration matched the
+    CPU in every path, including stops after the first iteration, which it reached two ways:
+    - a perturbation of 1e-12 stops at a zero next iterate;
+    - the viscous block at a weight of 1e38 stops at a zero or `NaN` iterate.
+    Its findings, fixed:
+    - **No test saw the guards.** With either guard removed, the whole suite passed. A new test,
+      `an_estimate_that_stops_partway_matches_the_cpu`, runs those stops on every fixture and asserts that some
+      stop at the second iteration. It fails with either guard removed.
+    - **The iterate's guard keeps nothing the result reads.** The docs no longer say it does.
+    - **The device ran on past a stop.** The host now reads the flags after iterations 1, 2, 4, 8, …, so launches end
+      within twice the stop's count, as the CPU breaks. The timing is unchanged: 67.4 µs a step at 10k.
+    - **Nothing pinned `EstimateValues` and `StepValues`** against the offsets the hand-written PTX writes them at. A
+      unit test does now.
 - **M6c, drawn live** (2026-12-13): `examples/sim-soft-explicit/tube-live`
   (`cargo run --release -p example-sim-soft-explicit-tube-live`).
   - **The app.**
