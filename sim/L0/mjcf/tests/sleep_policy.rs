@@ -460,3 +460,58 @@ const INIT_BESIDE_NEGATIVE_ARMATURE: &str = r#"<mujoco><option timestep="0.002">
 
 const INIT_BESIDE_NEGATIVE_INERTIAL: &str = r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option>
 <worldbody><geom type="plane" size="5 5 0.1"/><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="c" pos="2 0 1"><inertial pos="0 0 0" mass="-1" diaginertia="1 1 1"/></body></worldbody></mujoco>"#;
+
+const DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP: &str = r#"<mujoco><option timestep="0.002"><flag sleep="enable"/></option>
+<worldbody><geom type="plane" size="5 5 0.1"/><body name="r" pos="2 0 1"><joint name="jh" type="hinge" limited="true" range="30.000000000000007 30.00000000000001"/><geom type="sphere" size="0.05" mass="1"/></body><body name="a" pos="0 0 0.0995"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body><body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body></worldbody></mujoco>"#;
+
+/// An `init` tree that cannot sleep is refused at load even when
+/// `Model::try_make_data` would refuse the model for an earlier check first
+/// (`D-MODEL-CHECKS` collapsed degree range at load, or `DISABLE_NATIVECCD`
+/// and `history_refusal` on a code-mutated `Model`).
+#[test]
+fn init_sleep_is_checked_even_when_try_make_data_refuses_another_check() {
+    let err = load_model(DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP)
+        .expect_err("must refuse init tree at load")
+        .to_string();
+    assert_eq!(
+        err,
+        "1 trees were marked as sleep='init' but only 0 could be slept. \
+         Body 'b' (id=3) is the root of the first tree that could not be slept."
+    );
+
+    // Control with sleep="allowed": loads, try_make_data fails on Range first,
+    // and once tree 2 is marked Init in code, Model::check_init_sleep still
+    // catches InitSleep across Range, DISABLE_NATIVECCD, and InvalidTimestep.
+    let allowed_xml =
+        DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP.replace(r#"sleep="init""#, r#"sleep="allowed""#);
+    let mut model = load_model(&allowed_xml).expect("allowed loads");
+    assert!(matches!(
+        model.try_make_data(),
+        Err(sim_core::MakeDataError::Range(_))
+    ));
+    model.tree_sleep_policy[2] = Init;
+    let want = Err(sim_core::MakeDataError::InitSleep {
+        marked: 1,
+        slept: 0,
+        tree: 2,
+        root_body: 3,
+    });
+    assert_eq!(model.check_init_sleep(), want);
+
+    model.jnt_range[0] = (0.0, 1.0);
+    model.disableflags |= sim_core::DISABLE_NATIVECCD;
+    assert!(matches!(
+        model.try_make_data(),
+        Err(sim_core::MakeDataError::Unsupported { .. })
+    ));
+    assert_eq!(model.check_init_sleep(), want);
+
+    model.disableflags &= !sim_core::DISABLE_NATIVECCD;
+    model.nhistory = 5;
+    model.timestep = 0.0;
+    assert!(matches!(
+        model.try_make_data(),
+        Err(sim_core::MakeDataError::InvalidTimestep)
+    ));
+    assert_eq!(model.check_init_sleep(), want);
+}

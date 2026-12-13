@@ -6043,3 +6043,10 @@ d55b7e0dd3adacad	sim/L0/mjcf/tests/empty_names.rs:324
 d50d7b115cd2cfdf	sim/L0/tests/integration/passive_forces.rs:784
 0a41f932cec87975	sim/L0/tests/integration/model_data_pipeline.rs:1062
 6e1ea17310a9f405	sim/L0/tests/integration/model_data_pipeline.rs:1174
+0d2e2c3cae91b10e	sim/L0/mjcf/tests/sleep_policy.rs:464
+3e1613b2b53ca089	sim/L0/tests/integration/sleeping.rs:5113
+44f5eefaa0d7b5a8	sim/L0/tests/integration/sleeping.rs:5133
+4886ae62bb311cfe	sim/L0/tests/integration/sleeping.rs:5196
+c67e383e7b03748f	sim/L0/tests/integration/sleeping.rs:5143
+da447069fdb351e5	sim/L0/tests/integration/sleeping.rs:5123
+e78d4c9a786955a5	sim/L0/tests/integration/sleeping.rs:5103

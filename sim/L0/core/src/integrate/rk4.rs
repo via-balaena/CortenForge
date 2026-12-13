@@ -225,7 +225,7 @@ pub fn mj_runge_kutta(model: &Model, data: &mut Data) -> Result<(), StepError> {
     // and all that follows from them are the start state's. MuJoCo's skips
     // that stage and keeps the last stage's poses, which the next step's
     // kinematics find changed, waking the tree (registry `D-RK4-SLEEP`).
-    if crate::island::mj_sleep(model, data) > 0 {
+    if crate::island::mj_sleep(model, data)? > 0 {
         data.reforward_after_sleep(model, MjStage::None)?;
     }
 

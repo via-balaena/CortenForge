@@ -885,6 +885,48 @@ impl Model {
         Ok(data)
     }
 
+    /// With sleep enabled and a tree whose policy is [`SleepPolicy::Init`],
+    /// check that every `Init` tree can be put to sleep at `qpos0`
+    /// ([`MakeDataError::InitSleep`], [`MakeDataError::InitForward`]),
+    /// independently of [`Self::check_ranges`], [`Self::check_actuators`],
+    /// [`Self::check_tendons`], [`Self::check_excludes`],
+    /// [`DISABLE_NATIVECCD`], history-buffer refusals and plugin
+    /// initialisation.
+    ///
+    /// # Errors
+    /// [`MakeDataError::References`] ([`Self::check_references`]),
+    /// [`MakeDataError::JointLayout`] ([`Self::check_joint_layout`]),
+    /// [`MakeDataError::InitSleep`] if fewer trees sleep than are marked
+    /// `Init`, or [`MakeDataError::InitForward`] if the forward pass before
+    /// sleep fails.
+    ///
+    /// # Panics
+    /// As [`Self::check_references`] and [`Self::check_joint_layout`] say.
+    pub fn check_init_sleep(&self) -> Result<(), MakeDataError> {
+        if self.enableflags & ENABLE_SLEEP == 0
+            || !self.tree_sleep_policy.contains(&SleepPolicy::Init)
+        {
+            return Ok(());
+        }
+        self.check_references()?;
+        self.check_joint_layout()?;
+        let mut data = self.allocate_data();
+        self.start_sleep(&mut data).map_err(|e| match e {
+            InitSleepRefusal::NotSlept {
+                marked,
+                slept,
+                tree,
+                root_body,
+            } => MakeDataError::InitSleep {
+                marked,
+                slept,
+                tree,
+                root_body,
+            },
+            InitSleepRefusal::Forward(step_err) => MakeDataError::InitForward(step_err),
+        })
+    }
+
     /// Check each actuator's plugin and activation count, in that order, the
     /// actuators in order. Its activation address and its plugin's range are
     /// [`Self::check_references`]' (`engine_io.c:1794`).
@@ -1350,7 +1392,7 @@ impl Model {
         for t in 0..self.ntree {
             data.tree_asleep[t] = if init(&t) { -1 } else { K_AWAKE };
         }
-        let slept = mj_sleep(self, data);
+        let slept = mj_sleep(self, data).map_err(InitSleepRefusal::Forward)?;
         if slept != marked {
             let tree = (0..self.ntree)
                 .find(|t| init(t) && data.tree_asleep[*t] < 0)

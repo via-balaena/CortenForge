@@ -5085,3 +5085,138 @@ fn test_partial_ldl_solve_zero_sleeping_rhs() {
         "awake tree 0 should have non-zero qacc (force applied to free body)"
     );
 }
+
+/// An equality (`connect` or `weld`, body or site form) coupling a mocap body
+/// (`SleepState::Awake`, in no tree) to a sleeping tree emits constraint rows
+/// without waking the tree, so `mj_sleep` stops with
+/// `StepError::SleepingTreeInIsland` ("found sleeping tree … in island …",
+/// MuJoCo 3.5.0 `engine_sleep.c:533-544`): at step 1 for `sleep="init"` (under
+/// both Euler and RK4), and at step 11 after the 10-step countdown for
+/// `sleep="allowed"` in zero gravity. When an awake tree (`tree_asleep < -1`)
+/// precedes a sleeping tree in an island, `mj_sleep` breaks out without error
+/// (`:535-538`).
+#[test]
+fn mocap_equality_with_sleeping_tree_stops_in_mj_sleep() {
+    let init_cases = [
+        (
+            "body connect",
+            r#"<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="mc" mocap="true" pos="0 0 1"><site name="smc" pos="0 0 0"/></body>
+    <body name="b" pos="0 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/><site name="sb" pos="0 0 0"/></body>
+  </worldbody>
+  <equality><connect body1="mc" body2="b" anchor="0 0 0"/></equality>
+</mujoco>"#,
+        ),
+        (
+            "body weld",
+            r#"<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="mc" mocap="true" pos="0 0 1"><site name="smc" pos="0 0 0"/></body>
+    <body name="b" pos="0 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/><site name="sb" pos="0 0 0"/></body>
+  </worldbody>
+  <equality><weld body1="mc" body2="b"/></equality>
+</mujoco>"#,
+        ),
+        (
+            "body weld relpose",
+            r#"<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="mc" mocap="true" pos="0 0 1"><site name="smc" pos="0 0 0"/></body>
+    <body name="b" pos="0 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/><site name="sb" pos="0 0 0"/></body>
+  </worldbody>
+  <equality><weld body1="mc" body2="b" relpose="0 0 0 1 0 0 0"/></equality>
+</mujoco>"#,
+        ),
+        (
+            "site connect",
+            r#"<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="mc" mocap="true" pos="0 0 1"><site name="smc" pos="0 0 0"/></body>
+    <body name="b" pos="0 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/><site name="sb" pos="0 0 0"/></body>
+  </worldbody>
+  <equality><connect site1="smc" site2="sb"/></equality>
+</mujoco>"#,
+        ),
+        (
+            "site weld",
+            r#"<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="mc" mocap="true" pos="0 0 1"><site name="smc" pos="0 0 0"/></body>
+    <body name="b" pos="0 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/><site name="sb" pos="0 0 0"/></body>
+  </worldbody>
+  <equality><weld site1="smc" site2="sb"/></equality>
+</mujoco>"#,
+        ),
+    ];
+
+    for (label, xml) in init_cases {
+        for integrator in [
+            sim_core::Integrator::Euler,
+            sim_core::Integrator::RungeKutta4,
+        ] {
+            let mut model = load_model(xml).expect(label);
+            model.integrator = integrator;
+            let mut data = model.try_make_data().expect(label);
+            assert_eq!(data.tree_asleep, vec![0], "{label}");
+            let err = data
+                .step(&model)
+                .expect_err("first step must stop in mj_sleep");
+            assert_eq!(
+                err,
+                sim_core::StepError::SleepingTreeInIsland { tree: 0, island: 0 },
+                "{label} ({integrator:?})"
+            );
+            assert_eq!(err.to_string(), "found sleeping tree 0 in island 0");
+        }
+    }
+
+    // With sleep="allowed" in zero gravity, the tree sleeps on step 10 and
+    // stops on step 11.
+    let allowed_xml = init_cases[0]
+        .1
+        .replace(r#"sleep="init""#, r#"sleep="allowed""#);
+    let model_allowed = load_model(&allowed_xml).expect("allowed loads");
+    let mut data_allowed = model_allowed.make_data();
+    for step in 1..=10 {
+        data_allowed
+            .step(&model_allowed)
+            .unwrap_or_else(|e| panic!("step {step} failed early: {e}"));
+    }
+    assert_eq!(data_allowed.tree_asleep, vec![0]);
+    assert_eq!(
+        data_allowed.step(&model_allowed),
+        Err(sim_core::StepError::SleepingTreeInIsland { tree: 0, island: 0 })
+    );
+
+    // Island order (`engine_sleep.c:535-543`): an awake tree with countdown
+    // `< -1` ahead of a sleeping tree breaks out of the island loop without
+    // raising SleepingTreeInIsland; once the leading tree reaches `-1`, the
+    // sleeping tree after it is reported.
+    let two_tree_xml = r#"<mujoco><option gravity="0 0 0"><flag sleep="enable"/></option>
+  <worldbody>
+    <body name="t0" pos="0 0 1"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>
+    <body name="t1" pos="2 0 1" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>
+  </worldbody>
+</mujoco>"#;
+    let two_tree = load_model(two_tree_xml).expect("two_tree loads");
+    let mut d = two_tree.make_data();
+    d.efc_type.push(sim_core::ConstraintType::Equality);
+    d.nisland = 1;
+    d.island_itreeadr[0] = 0;
+    d.island_ntree[0] = 2;
+    d.map_itree2tree[0] = 0;
+    d.map_itree2tree[1] = 1;
+    d.tree_island[0] = 0;
+    d.tree_island[1] = 0;
+    d.tree_asleep[0] = -11; // increments to -10 (< -1) -> breaks out
+    d.tree_asleep[1] = 1;
+    assert_eq!(d.integrate(&two_tree), Ok(()));
+
+    d.tree_asleep[0] = -2; // increments to -1 -> continues to tree 1 (asleep)
+    d.tree_asleep[1] = 1;
+    assert_eq!(
+        d.integrate(&two_tree),
+        Err(sim_core::StepError::SleepingTreeInIsland { tree: 1, island: 0 })
+    );
+}

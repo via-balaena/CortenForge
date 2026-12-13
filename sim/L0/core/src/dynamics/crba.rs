@@ -96,8 +96,10 @@ pub fn mj_crba(model: &Model, data: &mut Data) {
     let nv = if crb_filter { data.nv_awake } else { model.nv };
     for v in 0..nv {
         let i = if crb_filter { data.dof_awake_ind[v] } else { v };
-        if model.dof_simplenum.get(i).is_some_and(|&n| n > 0) {
-            data.qM[(i, i)] = model.dof_M0[i];
+        if model.dof_simplenum.get(i).is_some_and(|&n| n > 0)
+            && let Some(&m0) = model.dof_M0.get(i)
+        {
+            data.qM[(i, i)] = m0;
             continue;
         }
         let buf = mju_mul_inert_vec(&data.crb[model.dof_body[i]], &data.cdof[i]);

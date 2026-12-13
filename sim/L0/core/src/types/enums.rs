@@ -1048,6 +1048,19 @@ pub enum StepError {
         /// The row, an index into the `efc_*` arrays.
         row: usize,
     },
+    /// An island discovered at the position stage holds a kinematic tree that
+    /// is already asleep, with no tree ahead of it in the island whose awake
+    /// countdown is still below `-1`: MuJoCo 3.5.0's `mj_sleep` stops there
+    /// ("found sleeping tree … in island …", `engine_sleep.c:533-544`), e.g.
+    /// when a connect or weld couples a mocap body (`SleepState::Awake`, in no
+    /// tree) to a sleeping tree so `equality_asleep` emits constraint rows
+    /// while `mj_wake_equality` has no awake tree to wake from.
+    SleepingTreeInIsland {
+        /// The sleeping kinematic tree.
+        tree: usize,
+        /// The island, an index into `Data::island_itreeadr`.
+        island: usize,
+    },
 }
 
 impl std::fmt::Display for StepError {
@@ -1106,6 +1119,9 @@ impl std::fmt::Display for StepError {
             ),
             Self::ConstraintWithoutTree { row } => {
                 write!(f, "constraint row {row} reaches no kinematic tree")
+            }
+            Self::SleepingTreeInIsland { tree, island } => {
+                write!(f, "found sleeping tree {tree} in island {island}")
             }
         }
     }

@@ -6,7 +6,7 @@
 
 use crate::types::{
     ActuatorTransmission, Contact, Data, ENABLE_SLEEP, EqualityType, MIN_AWAKE, MjObjectType,
-    MjSensorType, Model, SleepPolicy, SleepState,
+    MjSensorType, Model, SleepPolicy, SleepState, StepError,
 };
 
 // ---------------------------------------------------------------------------
@@ -61,14 +61,19 @@ impl Data {
 /// 3. Singleton sleep: unconstrained trees (no island) that are ready
 ///
 /// Returns the number of trees that were put to sleep.
+///
+/// # Errors
+/// [`StepError::SleepingTreeInIsland`] if an island holds a tree that is
+/// already asleep with no tree ahead of it in the island whose countdown is
+/// still below `-1` (`engine_sleep.c:533-544`).
 // `island_id` and contact-island indices are i32 in MuJoCo's spec but always non-negative.
 #[allow(clippy::cast_sign_loss)]
-pub fn mj_sleep(model: &Model, data: &mut Data) -> usize {
+pub fn mj_sleep(model: &Model, data: &mut Data) -> Result<usize, StepError> {
     if model.enableflags & ENABLE_SLEEP == 0 {
-        return 0;
+        return Ok(0);
     }
     if !data.efc_type.is_empty() && data.nisland == 0 {
-        return 0;
+        return Ok(0);
     }
 
     // Phase 1: Countdown for awake trees
@@ -88,17 +93,24 @@ pub fn mj_sleep(model: &Model, data: &mut Data) -> usize {
 
     let mut nslept = 0;
 
-    // Phase 2: Sleep entire islands where ALL trees are ready
+    // Phase 2: Sleep entire islands where ALL trees are ready (`engine_sleep.c:528-553`).
     for island in 0..data.nisland {
         let itree_start = data.island_itreeadr[island];
         let itree_end = itree_start + data.island_ntree[island];
 
-        let all_ready = (itree_start..itree_end).all(|idx| {
+        let mut can_sleep = true;
+        for idx in itree_start..itree_end {
             let tree = data.map_itree2tree[idx];
-            data.tree_asleep[tree] == -1
-        });
+            let tree_asleep = data.tree_asleep[tree];
+            if tree_asleep < -1 {
+                can_sleep = false;
+                break;
+            } else if tree_asleep >= 0 {
+                return Err(StepError::SleepingTreeInIsland { tree, island });
+            }
+        }
 
-        if all_ready {
+        if can_sleep {
             let trees: Vec<usize> = (itree_start..itree_end)
                 .map(|idx| data.map_itree2tree[idx])
                 .collect();
@@ -115,7 +127,7 @@ pub fn mj_sleep(model: &Model, data: &mut Data) -> usize {
         }
     }
 
-    nslept
+    Ok(nslept)
 }
 
 /// Whether tree `tree` can sleep (MuJoCo `treeCanSleep`,
