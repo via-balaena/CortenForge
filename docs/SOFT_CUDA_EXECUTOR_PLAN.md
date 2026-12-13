@@ -17,8 +17,8 @@
    with loops and read-only slice indexing. rustc compiles them for the CPU executor, and the translator emits them as
    PTX, so the orchestration is written once. Only the GPU-only kernels are hand-written PTX: the reduction trees and
    the counters, about 150 lines.
-2. **Bindings are our own:** about 25 driver functions, loaded at run time from `nvcuda.dll` or `libcuda.so`, with the
-   `unsafe` code in one module and a `SAFETY` comment on each block.
+2. **Bindings are our own:** about 25 driver functions (39 as built, M4), loaded at run time from `nvcuda.dll` or
+   `libcuda.so`, with the `unsafe` code in one module and a `SAFETY` comment on each block.
 3. **GPU tests run locally.** Code that never touches the driver (PTX generation, layouts, graph planning) is tested in
    CI. GPU tests skip when no driver is present, as `sim-gpu`'s do without an adapter, and run on the development
    machine (RTX 4070 Ti). Coverage may grade below A until a GPU runner exists.
@@ -55,10 +55,12 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
 
 `sim/L0/cuda`, tier L0-io, beside `sim-gpu`.
 
-- **`driver`:** the bindings, a context, modules, device memory, streams, events, graphs and the JIT's logs.
+- **`driver`:** the bindings, a context, modules, device memory, streams, events, graphs and the JIT's error log.
 - **`soft`:** the executor. Buffers laid out from `ExplicitModel` as `sim-gpu`'s are, each step captured once as a
   graph, and the step's values written before each launch. Reads follow the `Executor` trait.
-- **The generated module** (`soft.ptx`) is committed, with a freshness test, as `shared.wgsl` is.
+- **The generated module** is committed, with a freshness test, as `shared.wgsl` is. It cannot be named `soft.ptx`:
+  `*.ptx` is also a scan format (Leica's point clouds), so `.gitignore` and the pre-commit scan guard both refuse
+  it (found at M4). M5 chooses the name, for example `soft.ptx.txt`, or the text as a Rust constant.
 
 ## 5. Milestones and their gates
 
@@ -143,6 +145,50 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
     the surface. It is now an `if` statement.
   - All 12 kernels pass the dialect and emit PTX entries (`tests/ptx.rs`). The freshness test now requires every
     compiled file to reach the GPU: shared files as WGSL, kernel files as PTX.
+- **M4 done: `sim-cuda`'s driver module** (`sim/L0/cuda`, L0-io).
+  - **The bindings.** 39 driver functions, in a table in `driver/sys.rs`.
+    - Each is named by the versioned symbol `cuda.h` maps it to, and resolved by `libloading` from `nvcuda.dll`
+      (System32 only) or `libcuda.so.1`.
+    - The newest is `cuFuncGetParamInfo`, so the oldest driver the crate loads is CUDA 12.4's.
+    - The crate denies `unsafe` outside `driver`. Inside it, all 46 unsafe sites carry a `SAFETY` comment.
+  - **The safe layer.**
+    - `Device` and `Context`: a primary context, retained, made current before every call, so any handle works
+      from any thread.
+    - `Module` and `Function`: the JIT's error log on refusal, and registers, spills and parameter sizes.
+    - `DeviceBuffer<T: Pod>`, with `Stream` copies checked for length. A read is complete before it returns.
+    - `Event`.
+    - `Capture` and `Graph`: a graph holds every buffer and module its launches use.
+  - **What is unsafe.** One operation: a kernel launch. Before the driver sees it, it is checked against the
+    kernel's parameters, in number and in size, as `cuFuncGetParamInfo` reports them. What the kernel then
+    accesses is the caller's to vouch for.
+  - **What the driver does, measured on the 4070 Ti** (driver 621.47, CUDA 13.5) by a probe in the spike's
+    workspace (`ptx/src/bin/capture_probe.rs`):
+    - **Free and unload wait.** `cuMemFree` called under a kernel still writing the memory returned when the
+      kernel did, after 142 ms, and the kernel finished cleanly. `cuModuleUnload` waited the same way (135 ms).
+      The free matches the programming guide: `cudaFree` "causes GPU to synchronize across all executing CUDA
+      streams". So drops free directly, with no synchronize first.
+    - **Only one call breaks a capture.** While a `THREAD_LOCAL` capture was open, another thread made each of
+      these calls: allocate and free, a legacy-stream read, another stream's copies and syncs, module load and
+      unload, events, and destroying another graph. None disturbed the capture. One call did: a context-wide
+      `cuCtxSynchronize` invalidated it (`CUDA_ERROR_STREAM_CAPTURE_INVALIDATED`). The first draft synchronized
+      the context on every drop, and the suite's two graph tests failed run in parallel. Nothing calls it now,
+      and a test captures while another thread does all of the above.
+    - **No info log.** The JIT writes no info log for PTX, even on a cold load, as the spike also found. Registers
+      and spills come from the function's attributes.
+  - **The gate held.**
+    - 12 tests pass on the 4070 Ti, five runs in a row with tests in parallel: the device and its context, buffers
+      bit for bit, the JIT's refusals, a launch against the CPU, refused launches, graphs (replay, lifetimes,
+      abandonment, beside other threads), events, and threads.
+    - A kernel that `sim-wgsl-gen` emits from the dialect runs on the GPU: 0 of 50 000 outputs differ from the
+      same Rust on the CPU, plain and with value numbering and `.maxnreg 40`. The generator's parameter list
+      matches the driver's, in order and in size.
+    - Each GPU test skips with no driver unless `CF_REQUIRE_CUDA` is set. 12 unit tests run anywhere, without the
+      driver: the skip policy, the loader's report of a missing library, the launch checks and the grid.
+  - **The grader** (`cargo xtask grade sim-cuda`) grades the automated criteria A: documentation, clippy, safety,
+    dependencies and layer integrity. WASM does not apply at L0-io. Coverage reads `?` on the development machine,
+    which lacks `llvm-tools`. xtask did not build on Windows until the commit before this one, which also made the
+    pre-commit hook pass on a Windows checkout.
+  - **Not yet run:** the Linux path. WSL2 has the driver's `libcuda.so.1` but no Rust toolchain yet.
 
 ## 6. Not decided here
 

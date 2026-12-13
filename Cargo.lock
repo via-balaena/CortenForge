@@ -10257,6 +10257,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-cuda"
+version = "0.9.0"
+dependencies = [
+ "bytemuck",
+ "libloading",
+ "sim-wgsl-gen",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "sim-gpu"
 version = "0.9.0"
 dependencies = [

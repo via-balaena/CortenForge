@@ -648,7 +648,7 @@ jobs:
           # execute. The "cheap per crate" expectation held.
           - id: 3
             crates: cortenforge-sim-soft cortenforge-sim-core cortenforge-sim-mjcf cortenforge-sim-urdf sim-gpu cortenforge-sim-types cortenforge-sim-qhull
-              sim-truss sim-gpu-benches cortenforge-sim-soft-explicit sim-wgsl-gen
+              sim-truss sim-gpu-benches cortenforge-sim-soft-explicit sim-wgsl-gen sim-cuda
               cortenforge-sim-therm-env cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cf-cast-cli cortenforge-sim
               pbit-analyze pbit-fw-core
               cortenforge-mesh-types cortenforge-mesh-io cortenforge-mesh-repair cortenforge-mesh-loft cortenforge-mesh-select cortenforge-mesh-sdf cortenforge-mesh-offset

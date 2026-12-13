@@ -505,6 +505,7 @@ members = [
     "sim/L0/tests",
     "sim/L0/gpu",
     "sim/L0/gpu-benches",
+    "sim/L0/cuda",
     "sim/L0/ml-chassis",
     "sim/L0/ml-chassis-benches",
     "sim/L0/rl",
@@ -714,6 +715,10 @@ wgpu = "27"
 naga = "27"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
+# Opens NVIDIA's driver library at run time for `sim-cuda`, so building needs
+# no CUDA toolkit and running needs only the driver. Already in the tree
+# through wgpu's Vulkan loader, so it adds no package.
+libloading = "0.8"
 
 # ---------------------------------------------------------------------------
 # Mesh-CSG
@@ -851,7 +856,8 @@ sim-urdf = { path = "sim/L0/urdf", version = "=0.9.0", package = "cortenforge-si
 sim-qhull = { path = "sim/L0/qhull", version = "=0.9.0", package = "cortenforge-sim-qhull" }
 sim-gpu = { path = "sim/L0/gpu" }
 sim-gpu-benches = { path = "sim/L0/gpu-benches" }
-sim-ml-chassis = { path = "sim/L0/ml-chassis", version = "=0.9.0", package = "cortenforge-sim-ml-chassis" }
+sim-cuda = { path = "sim/L0/cuda" }
+sim-ml-chassis ={ path = "sim/L0/ml-chassis", version = "=0.9.0", package = "cortenforge-sim-ml-chassis" }
 sim-ml-chassis-benches = { path = "sim/L0/ml-chassis-benches" }
 sim-rl = { path = "sim/L0/rl", version = "=0.9.0", package = "cortenforge-sim-rl" }
 sim-rl-baselines = { path = "sim/L0/rl-baselines" }
