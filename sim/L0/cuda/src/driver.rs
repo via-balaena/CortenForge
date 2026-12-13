@@ -26,29 +26,41 @@
 //! buffer writes into whatever lies there, and where the device shares the
 //! host's address space (Linux's HMM), that can be the host's memory. So the
 //! caller vouches for the kernel's accesses. Everything else is safe:
-//! - copies are checked for length, and a copy into host memory is complete
-//!   before it returns;
+//! - copies are checked for length. A copy into host memory is complete
+//!   before it returns. A copy from host memory reads a copy the call owns,
+//!   never the caller's slice, which therefore cannot be read once the call
+//!   has returned, even on an error;
 //! - nothing queued uses freed memory or code: the driver's free and unload
 //!   wait for the work queued on every stream, and it frees a running graph
 //!   when the graph completes;
 //! - a [`Graph`] holds every buffer and module its launches use, so replaying
 //!   it never reaches freed memory.
 //!
-//! # Captures and other threads
+//! # Captures and threads
 //!
-//! A graph is captured with `CU_STREAM_CAPTURE_MODE_THREAD_LOCAL`: while it
-//! is open, its own thread may not make calls the capture cannot record
-//! (allocating, freeing, reading back: they fail, and the capture with them),
-//! and other threads may make any call but one.
-//! That one is a context-wide synchronize (`cuCtxSynchronize`), which
-//! invalidates every open capture, so nothing here makes it.
+//! A graph is captured with `CU_STREAM_CAPTURE_MODE_THREAD_LOCAL`.
+//!
+//! **On the capture's own thread**, while it is open, the driver forbids
+//! some calls: allocating, freeing, synchronizing, copying to or from the
+//! host, and loading a module. A forbidden call breaks the capture, which
+//! then fails at [`Capture::finish`]. A refused free also loses its memory
+//! for good. A module load is worse: it succeeds and breaks the capture
+//! anyway. (Measured: plan, M4 status.) So on such a thread this module
+//! refuses those calls itself, with [`Error::CaptureOpen`], before the
+//! driver sees them. Freeing and destroying are put off until the capture
+//! ends instead.
+//!
+//! **Other threads** may make any call but one, a context-wide synchronize
+//! (`cuCtxSynchronize`), which invalidates every open capture, so nothing
+//! here makes it.
 
 mod sys;
 
+use std::cell::Cell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bytemuck::Pod;
 
@@ -98,6 +110,82 @@ fn log_text(buffer: &[u8]) -> String {
     String::from_utf8_lossy(&buffer[..end])
         .trim_end()
         .to_string()
+}
+
+/// A failed module load, as an error: the JIT's refusal when it wrote a log,
+/// and otherwise the driver's error. A load also fails, with no log, on a
+/// context a kernel's fault has already broken, which is no fault of the PTX.
+fn load_error(code: CUresult, name: String, description: String, log: String) -> Error {
+    if log.is_empty() {
+        Error::Driver {
+            call: "cuModuleLoadDataEx",
+            code,
+            name,
+            description,
+        }
+    } else {
+        Error::Jit { code, name, log }
+    }
+}
+
+thread_local! {
+    /// How many of this module's captures are open on this thread.
+    static CAPTURES_OPEN: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether this thread has a capture open.
+fn capture_open() -> bool {
+    CAPTURES_OPEN.with(Cell::get) > 0
+}
+
+/// Refuse `operation` on a thread with a capture open: the driver forbids it
+/// there, and attempting it would break the capture.
+fn refuse_while_capturing(operation: &'static str) -> Result<(), Error> {
+    if capture_open() {
+        Err(Error::CaptureOpen { operation })
+    } else {
+        Ok(())
+    }
+}
+
+/// A handle to free or destroy, kept until no capture is open on the thread
+/// that drops it. There the driver refuses the free, loses the memory for
+/// good, and breaks the capture (demonstrated in review).
+enum Deferred {
+    Memory(CUdeviceptr),
+    Module(CUmodule),
+    Graph(CUgraphExec),
+    Stream(CUstream),
+    Event(CUevent),
+}
+
+// SAFETY: a driver handle may be freed or destroyed from any thread: the
+// driver API is thread-safe, and the context is made current first.
+unsafe impl Send for Deferred {}
+
+impl Deferred {
+    /// Free or destroy it, with its context current.
+    ///
+    /// Each of these waits for, or outlasts, the queued work still using the
+    /// handle: a free and an unload wait for it, and a running graph, a
+    /// stream or an event is released once its work is done.
+    ///
+    /// # Safety
+    ///
+    /// The handle is its context's, alive, and held by nothing else.
+    // SAFETY: an unsafe fn; its callers keep the contract under `# Safety`.
+    unsafe fn destroy(self, api: &Api) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            match self {
+                Self::Memory(pointer) => (api.mem_free)(pointer),
+                Self::Module(module) => (api.module_unload)(module),
+                Self::Graph(exec) => (api.graph_exec_destroy)(exec),
+                Self::Stream(stream) => (api.stream_destroy)(stream),
+                Self::Event(event) => (api.event_destroy)(event),
+            };
+        }
+    }
 }
 
 /// The bytes the JIT's error log may hold.
@@ -275,16 +363,66 @@ struct ContextInner {
     api: &'static Api,
     device: Device,
     handle: CUcontext,
+    /// Handles dropped on a thread with a capture open, to free or destroy
+    /// once that thread has none.
+    deferred: Mutex<Vec<Deferred>>,
 }
 
 // SAFETY: a context may be used from any thread: the driver API is
 // thread-safe, and every call here makes the context current first.
 unsafe impl Send for ContextInner {}
-// SAFETY: as for `Send`; nothing here changes through a shared reference.
+// SAFETY: as for `Send`; the deferred handles change only under their lock.
 unsafe impl Sync for ContextInner {}
+
+impl ContextInner {
+    /// Make this the calling thread's current context, as the calls after it
+    /// need; the driver's functions.
+    fn bind(&self) -> Result<&'static Api, Error> {
+        let api = self.api;
+        // SAFETY: the context is retained while `self` is alive.
+        let status = unsafe { (api.ctx_set_current)(self.handle) };
+        check(api, "cuCtxSetCurrent", status)?;
+        Ok(api)
+    }
+
+    fn deferred(&self) -> MutexGuard<'_, Vec<Deferred>> {
+        // A panic elsewhere while the lock was held leaves a list of handles,
+        // which is still the list to destroy.
+        self.deferred.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Free or destroy `item` now, with whatever an earlier drop put off;
+    /// or, on a thread with a capture open, once the capture ends.
+    fn destroy(&self, item: Deferred) {
+        self.deferred().push(item);
+        self.drain();
+    }
+
+    /// Free and destroy what was put off, unless this thread has a capture
+    /// open. If the context cannot be made current, its handles go with it.
+    fn drain(&self) {
+        if capture_open() {
+            return;
+        }
+        let items = std::mem::take(&mut *self.deferred());
+        if items.is_empty() {
+            return;
+        }
+        if let Ok(api) = self.bind() {
+            for item in items {
+                // SAFETY: each handle is this context's, and its owner was
+                // dropped, so nothing else holds it.
+                unsafe { item.destroy(api) };
+            }
+        }
+    }
+}
 
 impl Drop for ContextInner {
     fn drop(&mut self) {
+        // On a thread with a capture open, what is still put off stays so,
+        // and is reclaimed with the context when nothing retains it.
+        self.drain();
         let api = self.api;
         // SAFETY: no handle made from the context remains, since each held a
         // clone; the thread is left with no current context.
@@ -321,6 +459,7 @@ impl Context {
                 api,
                 device,
                 handle,
+                deferred: Mutex::new(Vec::new()),
             }),
         })
     }
@@ -343,11 +482,7 @@ impl Context {
     /// Make this the calling thread's current context, as the calls after it
     /// need; the driver's functions.
     fn bind(&self) -> Result<&'static Api, Error> {
-        let api = self.inner.api;
-        // SAFETY: the context is retained while `self` is alive.
-        let status = unsafe { (api.ctx_set_current)(self.inner.handle) };
-        check(api, "cuCtxSetCurrent", status)?;
-        Ok(api)
+        self.inner.bind()
     }
 
     /// Have the driver's JIT compile `ptx` for this device, and load it.
@@ -359,9 +494,12 @@ impl Context {
     /// # Errors
     ///
     /// [`Error::Jit`] with the JIT's error log when it refuses the module;
-    /// [`Error::Nul`] when `ptx` contains a NUL.
+    /// [`Error::Driver`] when the load fails without one, as it does on a
+    /// context a kernel's fault has broken; [`Error::Nul`] when `ptx` contains
+    /// a NUL; [`Error::CaptureOpen`] on a thread with a capture open.
     pub fn load_module(&self, ptx: &str) -> Result<Module, Error> {
         let source = CString::new(ptx).map_err(|_| Error::Nul("the PTX"))?;
+        refuse_while_capturing("loading a module")?;
         let api = self.bind()?;
         let mut error = vec![0u8; LOG_BYTES];
         let mut options: [c_int; 2] = [sys::JIT_ERROR_LOG, sys::JIT_ERROR_LOG_BYTES];
@@ -384,12 +522,8 @@ impl Context {
             )
         };
         if status != sys::CUDA_SUCCESS {
-            let (name, _) = sys::describe(api, status);
-            return Err(Error::Jit {
-                code: status,
-                name,
-                log: log_text(&error),
-            });
+            let (name, description) = sys::describe(api, status);
+            return Err(load_error(status, name, description, log_text(&error)));
         }
         Ok(Module {
             inner: Arc::new(ModuleInner {
@@ -397,6 +531,23 @@ impl Context {
                 handle,
             }),
         })
+    }
+
+    /// The device memory free now, in bytes, across every process using the
+    /// device.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Driver`] when the call fails; [`Error::CaptureOpen`] on a
+    /// thread with a capture open.
+    pub fn free_memory(&self) -> Result<usize, Error> {
+        refuse_while_capturing("reading the free memory")?;
+        let api = self.bind()?;
+        let (mut free, mut total) = (0usize, 0usize);
+        // SAFETY: the driver writes two sizes.
+        let status = unsafe { (api.mem_get_info)(&raw mut free, &raw mut total) };
+        check(api, "cuMemGetInfo_v2", status)?;
+        Ok(free)
     }
 
     /// A stream: a queue of work that runs in order, apart from any other
@@ -453,12 +604,10 @@ unsafe impl Sync for ModuleInner {}
 impl Drop for ModuleInner {
     fn drop(&mut self) {
         // `cuModuleUnload` waits for the kernels still running from the
-        // module (measured: plan, M4 status), as `cuMemFree` does.
-        if let Ok(api) = self.context.bind() {
-            // SAFETY: the module is loaded and held by nothing else; no graph
-            // holds it, since a graph holds the modules it launches from.
-            unsafe { (api.module_unload)(self.handle) };
-        }
+        // module (measured: plan, M4 status, and `tests/driver.rs`), as
+        // `cuMemFree` does. No graph holds the module, since a graph holds
+        // the modules it launches from.
+        self.context.inner.destroy(Deferred::Module(self.handle));
     }
 }
 
@@ -745,14 +894,11 @@ impl Drop for Allocation {
         // frees: freeing so "causes GPU to synchronize across all executing
         // CUDA streams" (CUDA C++ Programming Guide, the stream-ordered
         // allocator), and a free under a running kernel returns when the
-        // kernel does (measured: plan, M4 status). So no queued work reaches
-        // freed memory, and no context-wide synchronize is needed: that call
-        // would invalidate a capture open on another thread.
-        if let Ok(api) = self.context.bind() {
-            // SAFETY: the allocation is held by nothing else, and the free
-            // waits for the work that might still use it.
-            unsafe { (api.mem_free)(self.pointer) };
-        }
+        // kernel does (measured: plan, M4 status, and `tests/driver.rs`). So
+        // no queued work reaches freed memory, and no context-wide synchronize
+        // is needed: that call would invalidate a capture open on another
+        // thread.
+        self.context.inner.destroy(Deferred::Memory(self.pointer));
     }
 }
 
@@ -816,11 +962,8 @@ unsafe impl Sync for Stream {}
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Ok(api) = self.context.bind() {
-            // SAFETY: the driver releases the stream once its queued work is
-            // done; nothing else holds it.
-            unsafe { (api.stream_destroy)(self.handle) };
-        }
+        // The driver releases the stream once its queued work is done.
+        self.context.inner.destroy(Deferred::Stream(self.handle));
     }
 }
 
@@ -841,8 +984,10 @@ impl Stream {
     ///
     /// # Errors
     ///
-    /// [`Error::Driver`] when it fails, as it does after a kernel faults.
+    /// [`Error::Driver`] when it fails, as it does after a kernel faults;
+    /// [`Error::CaptureOpen`] on a thread with a capture open.
     pub fn synchronize(&self) -> Result<(), Error> {
+        refuse_while_capturing("waiting for a stream")?;
         let api = self.context.bind()?;
         // SAFETY: the stream is alive while `self` is.
         let status = unsafe { (api.stream_synchronize)(self.handle) };
@@ -855,6 +1000,7 @@ impl Stream {
             len,
             element: size_of::<T>(),
         })?;
+        refuse_while_capturing("allocating device memory")?;
         let api = self.context.bind()?;
         let mut pointer: CUdeviceptr = 0;
         // SAFETY: the driver writes one device address. A buffer of no
@@ -876,7 +1022,8 @@ impl Stream {
     /// # Errors
     ///
     /// [`Error::TooLarge`] when its bytes overflow a `usize`; [`Error::Driver`]
-    /// when the allocation or the copy fails.
+    /// when the allocation or the copy fails; [`Error::CaptureOpen`] on a
+    /// thread with a capture open.
     pub fn upload<T: Pod>(&self, data: &[T]) -> Result<DeviceBuffer<T>, Error> {
         let mut buffer = self.allocate(data.len())?;
         self.write(&mut buffer, data)?;
@@ -897,36 +1044,51 @@ impl Stream {
     /// Copy `data` into `buffer` after the work queued before it, and wait
     /// for the copy.
     ///
+    /// The device copies from a copy of `data` that this call owns, never
+    /// from `data` itself. If the wait fails, the device may still be
+    /// reading its source, and with page-locked memory it does: in review, a
+    /// failed `write` was followed by the device taking what the caller wrote
+    /// into its slice afterwards. So the call's own copy is freed only once
+    /// the copy is known to be done, and is leaked otherwise.
+    ///
     /// # Errors
     ///
     /// [`Error::Length`] when their lengths differ; [`Error::Driver`] when the
-    /// copy fails.
+    /// copy fails; [`Error::CaptureOpen`] on a thread with a capture open.
     pub fn write<T: Pod>(&self, buffer: &mut DeviceBuffer<T>, data: &[T]) -> Result<(), Error> {
         same_length(data.len(), buffer.len)?;
         let bytes = size_of_val(data);
         if bytes == 0 {
             return Ok(());
         }
+        refuse_while_capturing("writing to the device")?;
+        let staging: Box<[u8]> = bytemuck::cast_slice(data).into();
         let api = self.context.bind()?;
-        // SAFETY: `data` is `bytes` readable bytes, the allocation holds as
-        // many, and the stream is synchronized below, while `data` is lent.
+        // SAFETY: the staging copy is `bytes` readable bytes, the allocation
+        // holds as many, and the staging copy outlives the copy (below).
         let status = unsafe {
             (api.memcpy_htod_async)(
                 buffer.allocation.pointer,
-                data.as_ptr().cast(),
+                staging.as_ptr().cast(),
                 bytes,
                 self.handle,
             )
         };
         check(api, "cuMemcpyHtoDAsync_v2", status)?;
-        self.synchronize()
+        if let Err(e) = self.synchronize() {
+            // The copy may still be reading the staging memory.
+            std::mem::forget(staging);
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// `buffer`'s elements, after the work queued before this.
     ///
     /// # Errors
     ///
-    /// [`Error::Driver`] when the copy fails, or queued work faulted.
+    /// [`Error::Driver`] when the copy fails, or queued work faulted;
+    /// [`Error::CaptureOpen`] on a thread with a capture open.
     pub fn read<T: Pod>(&self, buffer: &DeviceBuffer<T>) -> Result<Vec<T>, Error> {
         let mut out = vec![T::zeroed(); buffer.len];
         self.read_into(buffer, &mut out)?;
@@ -945,6 +1107,7 @@ impl Stream {
         if bytes == 0 {
             return Ok(());
         }
+        refuse_while_capturing("reading from the device")?;
         self.synchronize()?;
         let api = self.context.bind()?;
         // SAFETY: `out` is `bytes` writable bytes of a type any bytes are
@@ -1065,6 +1228,9 @@ impl Stream {
     /// Begin capturing a graph: until [`Capture::finish`], work queued
     /// through the capture is recorded, not run.
     ///
+    /// While it is open, this thread is refused what the driver forbids it
+    /// (see the module's documentation on captures).
+    ///
     /// # Errors
     ///
     /// [`Error::Driver`] when the driver cannot begin.
@@ -1074,10 +1240,12 @@ impl Stream {
         // and ends the capture when dropped.
         let status = unsafe { (api.stream_begin_capture)(self.handle, sys::CAPTURE_THREAD_LOCAL) };
         check(api, "cuStreamBeginCapture_v2", status)?;
+        CAPTURES_OPEN.with(|open| open.set(open.get() + 1));
         Ok(Capture {
             stream: self,
             held: Vec::new(),
             open: true,
+            failed: None,
             _thread: PhantomData,
         })
     }
@@ -1119,8 +1287,9 @@ type Held = Arc<dyn Send + Sync>;
 /// A graph being captured from a stream.
 ///
 /// Launches, copies and fills queued through it are recorded, to be replayed
-/// by the [`Graph`] that [`Capture::finish`] makes. Dropped unfinished, it
-/// ends the capture and discards what it recorded.
+/// by the [`Graph`] that [`Capture::finish`] makes. If any recording fails,
+/// `finish` makes no graph, rather than one missing that work. Dropped
+/// unfinished, it ends the capture and discards what it recorded.
 ///
 /// It stays on the thread that began it: outside the driver's relaxed mode,
 /// only that thread may end a capture.
@@ -1128,6 +1297,8 @@ pub struct Capture<'s> {
     stream: &'s mut Stream,
     held: Vec<Held>,
     open: bool,
+    /// The first recording that failed.
+    failed: Option<Error>,
     /// Neither `Send` nor `Sync`, so it cannot leave its thread.
     _thread: PhantomData<*const ()>,
 }
@@ -1141,12 +1312,21 @@ impl fmt::Debug for Capture<'_> {
 }
 
 impl Capture<'_> {
+    /// Keep `outcome`'s error, if it is the first, so that [`Self::finish`]
+    /// makes no graph; return `outcome`.
+    fn record(&mut self, outcome: Result<(), Error>) -> Result<(), Error> {
+        if let Err(e) = &outcome {
+            self.failed.get_or_insert_with(|| e.clone());
+        }
+        outcome
+    }
+
     /// Record [`Stream::launch`].
     ///
     /// # Errors
     ///
-    /// As [`Stream::launch`]. A failure ends the capture's usefulness:
-    /// [`Self::finish`] then fails too.
+    /// As [`Stream::launch`]. A failure, whether this module refused the
+    /// launch or the driver did, makes [`Self::finish`] fail too.
     ///
     /// # Safety
     ///
@@ -1160,7 +1340,8 @@ impl Capture<'_> {
         args: &[Arg<'_>],
     ) -> Result<(), Error> {
         // SAFETY: the caller's contract, which covers every replay.
-        unsafe { self.stream.launch(function, grid, args) }?;
+        let launched = unsafe { self.stream.launch(function, grid, args) };
+        self.record(launched)?;
         self.held.push(Arc::clone(&function.module) as Held);
         for arg in args {
             if let ArgValue::Buffer(allocation) = arg.0 {
@@ -1174,13 +1355,14 @@ impl Capture<'_> {
     ///
     /// # Errors
     ///
-    /// As [`Stream::copy`].
+    /// As [`Stream::copy`]; a failure makes [`Self::finish`] fail too.
     pub fn copy<T: Pod>(
         &mut self,
         from: &DeviceBuffer<T>,
         to: &mut DeviceBuffer<T>,
     ) -> Result<(), Error> {
-        self.stream.copy(from, to)?;
+        let copied = self.stream.copy(from, to);
+        self.record(copied)?;
         self.held.push(Arc::clone(&from.allocation) as Held);
         self.held.push(Arc::clone(&to.allocation) as Held);
         Ok(())
@@ -1190,9 +1372,10 @@ impl Capture<'_> {
     ///
     /// # Errors
     ///
-    /// As [`Stream::zero`].
+    /// As [`Stream::zero`]; a failure makes [`Self::finish`] fail too.
     pub fn zero<T: Pod>(&mut self, buffer: &mut DeviceBuffer<T>) -> Result<(), Error> {
-        self.stream.zero(buffer)?;
+        let zeroed = self.stream.zero(buffer);
+        self.record(zeroed)?;
         self.held.push(Arc::clone(&buffer.allocation) as Held);
         Ok(())
     }
@@ -1201,18 +1384,26 @@ impl Capture<'_> {
     ///
     /// # Errors
     ///
-    /// [`Error::Driver`] when the capture was invalidated (a call that cannot
-    /// be captured was made on this thread while it ran, or a recording
-    /// failed) or the driver cannot instantiate it.
+    /// [`Error::CaptureFailed`] when a recording failed, with its error;
+    /// [`Error::Driver`] when the driver invalidated the capture or cannot
+    /// instantiate it.
     pub fn finish(mut self) -> Result<Graph, Error> {
+        let ended = self.end();
+        self.stream.context.inner.drain();
+        if let Some(first) = self.failed.take() {
+            if let Ok(graph) = ended {
+                self.discard(graph);
+            }
+            return Err(Error::CaptureFailed {
+                first: Box::new(first),
+            });
+        }
+        let graph = ended?;
         let api = self.stream.context.bind()?;
-        let graph = self.end(api)?;
         let mut exec: CUgraphExec = std::ptr::null_mut();
         // SAFETY: the graph was just captured; the driver writes one handle.
         let status = unsafe { (api.graph_instantiate)(&raw mut exec, graph, 0) };
-        // SAFETY: the captured graph is not needed once instantiated, or
-        // refused, and nothing else holds it.
-        unsafe { (api.graph_destroy)(graph) };
+        self.discard(graph);
         check(api, "cuGraphInstantiateWithFlags", status)?;
         Ok(Graph {
             context: self.stream.context.clone(),
@@ -1222,14 +1413,27 @@ impl Capture<'_> {
     }
 
     /// End the capture: the graph it recorded.
-    fn end(&mut self, api: &Api) -> Result<CUgraph, Error> {
+    fn end(&mut self) -> Result<CUgraph, Error> {
+        // Over for this module's bookkeeping, whatever the driver says, so
+        // that a failure here cannot leave the thread refused for good.
         self.open = false;
+        CAPTURES_OPEN.with(|open| open.set(open.get().saturating_sub(1)));
+        let api = self.stream.context.bind()?;
         let mut graph: CUgraph = std::ptr::null_mut();
         // SAFETY: the stream is capturing, since `Stream::capture` began it
         // and only this ends it; the driver writes one graph handle.
         let status = unsafe { (api.stream_end_capture)(self.stream.handle, &raw mut graph) };
         check(api, "cuStreamEndCapture", status)?;
         Ok(graph)
+    }
+
+    /// Destroy a captured graph, once it is instantiated or no longer wanted.
+    fn discard(&self, graph: CUgraph) {
+        if let Ok(api) = self.stream.context.bind() {
+            // SAFETY: the graph was captured here, and nothing else holds it;
+            // an executable graph made from it does not need it.
+            unsafe { (api.graph_destroy)(graph) };
+        }
     }
 }
 
@@ -1238,12 +1442,10 @@ impl Drop for Capture<'_> {
         if !self.open {
             return;
         }
-        if let Ok(api) = self.stream.context.bind()
-            && let Ok(graph) = self.end(api)
-        {
-            // SAFETY: the graph was just captured and nothing else holds it.
-            unsafe { (api.graph_destroy)(graph) };
+        if let Ok(graph) = self.end() {
+            self.discard(graph);
         }
+        self.stream.context.inner.drain();
     }
 }
 
@@ -1267,10 +1469,7 @@ impl Drop for Graph {
         // The driver frees an executable graph still running "asynchronously
         // on completion" (`cuGraphExecDestroy`); what it holds is released
         // after, and each allocation's free waits for the graph's kernels.
-        if let Ok(api) = self.context.bind() {
-            // SAFETY: the graph is held by nothing else.
-            unsafe { (api.graph_exec_destroy)(self.exec) };
-        }
+        self.context.inner.destroy(Deferred::Graph(self.exec));
     }
 }
 
@@ -1294,11 +1493,8 @@ unsafe impl Sync for Event {}
 
 impl Drop for Event {
     fn drop(&mut self) {
-        if let Ok(api) = self.context.bind() {
-            // SAFETY: the driver releases the event once any pending record
-            // of it is done; nothing else holds it.
-            unsafe { (api.event_destroy)(self.handle) };
-        }
+        // The driver releases the event once any pending record of it is done.
+        self.context.inner.destroy(Deferred::Event(self.handle));
     }
 }
 
@@ -1313,8 +1509,10 @@ impl Event {
     ///
     /// # Errors
     ///
-    /// [`Error::Driver`] when it fails, as it does after a kernel faults.
+    /// [`Error::Driver`] when it fails, as it does after a kernel faults;
+    /// [`Error::CaptureOpen`] on a thread with a capture open.
     pub fn synchronize(&self) -> Result<(), Error> {
+        refuse_while_capturing("waiting for an event")?;
         let api = self.context.bind()?;
         // SAFETY: the event is alive while `self` is.
         let status = unsafe { (api.event_synchronize)(self.handle) };
@@ -1420,6 +1618,36 @@ mod tests {
     fn copies_between_different_lengths_are_refused() {
         assert_eq!(same_length(3, 3), Ok(()));
         assert_eq!(same_length(3, 4), Err(Error::Length { from: 3, to: 4 }));
+    }
+
+    #[test]
+    fn a_load_failure_blames_the_ptx_only_when_the_jit_wrote_a_log() {
+        let refused = load_error(
+            218,
+            "CUDA_ERROR_INVALID_PTX".into(),
+            "a PTX JIT compilation failed".into(),
+            "line 67: error".into(),
+        );
+        assert!(
+            matches!(refused, Error::Jit { code: 218, .. }),
+            "{refused:?}"
+        );
+        // A load on a context a fault has broken fails with no log.
+        let broken = load_error(
+            719,
+            "CUDA_ERROR_LAUNCH_FAILED".into(),
+            "unspecified launch failure".into(),
+            String::new(),
+        );
+        assert_eq!(
+            broken,
+            Error::Driver {
+                call: "cuModuleLoadDataEx",
+                code: 719,
+                name: "CUDA_ERROR_LAUNCH_FAILED".into(),
+                description: "unspecified launch failure".into(),
+            }
+        );
     }
 
     #[test]

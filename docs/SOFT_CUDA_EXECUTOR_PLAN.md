@@ -17,7 +17,7 @@
    with loops and read-only slice indexing. rustc compiles them for the CPU executor, and the translator emits them as
    PTX, so the orchestration is written once. Only the GPU-only kernels are hand-written PTX: the reduction trees and
    the counters, about 150 lines.
-2. **Bindings are our own:** about 25 driver functions (39 as built, M4), loaded at run time from `nvcuda.dll` or
+2. **Bindings are our own:** about 25 driver functions (40 as built, M4), loaded at run time from `nvcuda.dll` or
    `libcuda.so`, with the `unsafe` code in one module and a `SAFETY` comment on each block.
 3. **GPU tests run locally.** Code that never touches the driver (PTX generation, layouts, graph planning) is tested in
    CI. GPU tests skip when no driver is present, as `sim-gpu`'s do without an adapter, and run on the development
@@ -146,7 +146,7 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
   - All 12 kernels pass the dialect and emit PTX entries (`tests/ptx.rs`). The freshness test now requires every
     compiled file to reach the GPU: shared files as WGSL, kernel files as PTX.
 - **M4 done: `sim-cuda`'s driver module** (`sim/L0/cuda`, L0-io).
-  - **The bindings.** 39 driver functions, in a table in `driver/sys.rs`.
+  - **The bindings.** 39 driver functions at M4's commit (40 after its review), in a table in `driver/sys.rs`.
     - Each is named by the versioned symbol `cuda.h` maps it to, and resolved by `libloading` from `nvcuda.dll`
       (System32 only) or `libcuda.so.1`.
     - The newest is `cuFuncGetParamInfo`, so the oldest driver the crate loads is CUDA 12.4's.
@@ -194,6 +194,42 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
     `sim-cuda` is therefore on the grader's `COVERAGE_REPORT_ONLY` list. Its percentage is reported and the threshold
     deferred until a GPU runner exists (decision 3); otherwise the weekly coverage sweep would fail on it.
   - **Not yet run:** the Linux path. WSL2 has the driver's `libcuda.so.1` but no Rust toolchain yet.
+  - **The review.** A cold review of the M4 commit checked the FFI table against cudarc's bindgen of `cuda.h`,
+    and every symbol, signature and constant matched. It confirmed by experiment that free and unload wait for
+    queued work, from any thread. It found one hole in the safety design, two bugs, two doc errors and three
+    test gaps. All are fixed, each with a test:
+    - **Unsound: `Stream::write`.** It queued an asynchronous copy from the caller's slice and then waited. If
+      the wait failed, `write` returned while the copy could still read the slice, and with page-locked memory it
+      did: the device took what the caller wrote into the slice after the `Err`. The copy now reads a copy the
+      call owns, which is leaked if the copy cannot be confirmed done.
+    - **A drop on a thread with a capture open lost its memory for good.** The driver refused the free, and the
+      refusal broke the capture.
+      - The crate now counts its open captures a thread. On such a thread it refuses, before the driver sees
+        them, the calls the driver forbids there: allocating, waiting, host copies, reading free memory, and
+        loading a module.
+      - Measured on the capture's own thread: a module load *succeeds* and still breaks the capture; creating
+        streams and events, recording, and launching on another stream do not break it.
+      - Destructions are put off until the capture ends. A test drops 512 MiB inside a capture and finds it
+        freed after.
+    - **A refused recording no longer leaves a graph missing work.** A launch or copy this crate refused never
+      reached the driver, so `finish` made a graph without it. Now `finish` fails, with the first error.
+    - **Load errors no longer blame the PTX.** A failed load counts as the JIT's refusal only when the JIT wrote a
+      log. A load on a context a fault has broken is a driver error.
+    - **Doc errors:** `cuEventElapsedTime` is the one symbol not taken by its 13.x name (`_v2`, new in 12.8), so
+      that 12.4 stays the oldest driver; and the capture docs said a refusal fails the capture, which was untrue
+      until the fix above.
+    - **Test gaps:**
+      - The graph-lifetime test passed with graphs holding nothing, since freed memory stays mapped. A decoy
+        allocated after the drop now catches it.
+      - Free and unload waiting had no test in the crate. One now launches a kernel that spins for 109 ms: a free
+        under it waited 108 ms, and the next allocation took its address untouched.
+      - Each new test was checked by breaking what it guards (a graph holding nothing, a drop attempted inside a
+        capture, a refused recording forgotten), and each failed.
+    - After the fixes: 44 unsafe sites with `SAFETY` comments. 40 functions, with `cuMemGetInfo_v2` added for
+      `Context::free_memory`. 16 GPU tests and 13 unit tests, all passing five runs in a row with tests in parallel.
+      Coverage is 91.7% (700 of 763 lines) with the GPU and 20.8% (159 of 763) without.
+    - Not changed: `Graph` is `Sync`, so threads may launch one executable graph at once. CUDA does not document
+      that as safe, but the review's 8 threads × 20 000 launches found nothing wrong.
 
 ## 6. Not decided here
 

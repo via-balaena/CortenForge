@@ -4,8 +4,16 @@
 //!
 //! Each function is named by the versioned symbol `cuda.h` maps it to (so
 //! `cuMemAlloc` is `cuMemAlloc_v2`), and never by its per-thread
-//! default-stream variant: this crate passes every stream explicitly. The
-//! newest symbol in the table, `cuFuncGetParamInfo`, came with CUDA 12.4,
+//! default-stream variant: this crate passes every stream explicitly.
+//!
+//! One exception: `cuEventElapsedTime`. CUDA 13's headers map it to
+//! `cuEventElapsedTime_v2`, which first appeared in 12.8. The table takes the
+//! original symbol, which drivers keep for programs built against older
+//! headers, so that 12.4 stays the oldest driver this crate loads. It times
+//! correctly on driver 621.47 (CUDA 13.5). Whatever `_v2` changes is
+//! undocumented in the headers.
+//!
+//! The newest symbol in the table, `cuFuncGetParamInfo`, came with CUDA 12.4,
 //! which is therefore the oldest driver this crate loads.
 
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
@@ -162,6 +170,8 @@ table! {
     mem_alloc = "cuMemAlloc_v2"(pointer: *mut CUdeviceptr, bytes: usize);
     /// `cuMemFree`.
     mem_free = "cuMemFree_v2"(pointer: CUdeviceptr);
+    /// `cuMemGetInfo`.
+    mem_get_info = "cuMemGetInfo_v2"(free: *mut usize, total: *mut usize);
     /// `cuMemcpyHtoDAsync`.
     memcpy_htod_async = "cuMemcpyHtoDAsync_v2"(
         destination: CUdeviceptr,

@@ -14,6 +14,8 @@
     unsafe_code
 )]
 
+use std::time::Instant;
+
 use sim_cuda::test_support::context_or_skip;
 use sim_cuda::{Arg, Context, Device, Error, Function, Grid, Module, Stream, driver_version};
 use sim_wgsl_gen::Source;
@@ -94,7 +96,43 @@ DONE:
 DONE:
 	ret;
 }
+
+.visible .entry spin(
+	.param .u64 spin_x,
+	.param .u32 spin_iters
+)
+{
+	.reg .pred %p<2>;
+	.reg .b32 %r<3>;
+	.reg .b64 %rd<3>;
+
+	ld.param.u64 %rd1, [spin_x];
+	cvta.to.global.u64 %rd2, %rd1;
+	ld.param.u32 %r1, [spin_iters];
+	mov.u32 %r2, 0;
+LOOP:
+	add.u32 %r2, %r2, 1;
+	st.volatile.global.u32 [%rd2], %r2;
+	setp.lt.u32 %p1, %r2, %r1;
+	@%p1 bra LOOP;
+	ret;
+}
 ";
+
+/// `spin`'s iterations: a single thread counting into `x[0]`, one volatile
+/// store a step, for a tenth of a second or so on the 4070 Ti.
+const SPIN: u32 = 30_000_000;
+
+/// A value no kernel here writes, to fill memory a kernel must leave alone.
+const SENTINEL: u32 = 0x5EED;
+
+/// `u32`s in the buffer whose free a drop inside a capture puts off: 2^29
+/// bytes, so that the change in free memory stands clear of what the tests
+/// running beside it allocate and free.
+const BIG: usize = 128 << 20;
+
+/// The free-memory reading's tolerance for those other tests.
+const SLACK: usize = 64 << 20;
 
 /// Threads a block, as the executor will launch them.
 const BLOCK: u32 = 64;
@@ -416,11 +454,22 @@ fn a_graph_keeps_the_buffers_it_uses_alive() {
     let graph = capture.finish().unwrap();
     // The graph's handle on the scratch is now the only one.
     drop(scratch);
+    // Memory of the scratch's size, made now. Had the drop freed the scratch,
+    // this would most likely take its address (the driver reuses a freed
+    // address for the next allocation of its size), and each replay would
+    // zero and count in it. A freed address stays mapped, so without this
+    // decoy a graph writing into freed memory would go unseen: in review,
+    // this test passed with the graph holding nothing at all.
+    let decoy = stream.upload(&vec![SENTINEL; n]).unwrap();
 
     for _ in 0..4 {
         stream.launch_graph(&graph).unwrap();
     }
     assert!(stream.read(&out).unwrap().iter().all(|&c| c == 3));
+    assert!(
+        stream.read(&decoy).unwrap().iter().all(|&d| d == SENTINEL),
+        "the graph wrote into memory allocated after its scratch was dropped"
+    );
     drop(graph);
     // The scratch, freed with the graph, leaves the stream sound.
     // SAFETY: as in the test above; `out` holds `count` counters.
@@ -557,6 +606,207 @@ fn one_context_serves_every_thread() {
         });
     });
     assert!(shared.read(&counters).unwrap().iter().all(|&c| c == 1));
+}
+
+/// Launch `spin` on one thread, counting into `x[0]`.
+fn spin(stream: &Stream, function: &Function, x: &sim_cuda::DeviceBuffer<u32>) {
+    // SAFETY: spin writes x[0] only, and every buffer here holds at least one.
+    unsafe { stream.launch(function, Grid::items(1, 1), &[x.arg(), SPIN.into()]) }.unwrap();
+}
+
+/// The drops free and unload without synchronizing first, on the strength of
+/// the driver's free and unload waiting for the work still using what they
+/// release (plan, M4 status). This holds the driver to it.
+#[test]
+fn freeing_and_unloading_wait_for_the_kernels_still_using_them() {
+    let Some(context) = context_or_skip("free and unload wait") else {
+        return;
+    };
+    let (busy, other) = (context.stream().unwrap(), context.stream().unwrap());
+    let spinner = module(&context).function("spin").unwrap();
+
+    // How long `spin` runs, on the GPU's clock.
+    let probe = busy.zeros::<u32>(1).unwrap();
+    let (start, end) = (context.event().unwrap(), context.event().unwrap());
+    busy.record(&start).unwrap();
+    spin(&busy, &spinner, &probe);
+    busy.record(&end).unwrap();
+    let runs = start.seconds_to(&end).unwrap();
+    assert_eq!(busy.read(&probe).unwrap(), [SPIN]);
+
+    // A free under a kernel still writing the memory. A free that waits
+    // takes as long as the kernel has left to run, all of it but the
+    // microseconds since the launch.
+    let x = busy.zeros::<u32>(1024).unwrap();
+    let address = format!("{:?}", x.arg());
+    spin(&busy, &spinner, &x);
+    let started = Instant::now();
+    drop(x);
+    let waited = started.elapsed().as_secs_f64();
+    assert!(
+        waited >= 0.5 * runs,
+        "the free returned after {:.1} ms, under a kernel that runs {:.1} ms",
+        waited * 1e3,
+        runs * 1e3
+    );
+    // And memory of its size made now, usually at its address, is left alone.
+    let sentinel = vec![SENTINEL; 1024];
+    let y = other.upload(&sentinel).unwrap();
+    busy.synchronize().unwrap();
+    assert_eq!(other.read(&y).unwrap(), sentinel);
+    eprintln!(
+        "  spin runs {:.1} ms; a free under it waited {:.1} ms; the next allocation {} its address",
+        runs * 1e3,
+        waited * 1e3,
+        if format!("{:?}", y.arg()) == address {
+            "took"
+        } else {
+            "did not take"
+        }
+    );
+
+    // An unload under a kernel still running the module's code: a kernel
+    // whose code went from under it would fault, and the wait would say so.
+    let spare = context.load_module(PTX).unwrap();
+    let spare_spin = spare.function("spin").unwrap();
+    let z = busy.zeros::<u32>(1).unwrap();
+    spin(&busy, &spare_spin, &z);
+    let started = Instant::now();
+    drop((spare_spin, spare));
+    let waited = started.elapsed().as_secs_f64();
+    busy.synchronize().unwrap();
+    assert_eq!(busy.read(&z).unwrap(), [SPIN]);
+    assert!(
+        waited >= 0.5 * runs,
+        "the unload returned after {:.1} ms, under a kernel that runs {:.1} ms",
+        waited * 1e3,
+        runs * 1e3
+    );
+}
+
+/// What a test expects refused on a thread with a capture open: the refusal's
+/// operation.
+fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> &'static str {
+    match result {
+        Err(Error::CaptureOpen { operation }) => operation,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// On a thread with a capture open the driver forbids allocating, freeing,
+/// waiting, copying to or from the host and loading a module, and each
+/// breaks the capture; a module load does while appearing to succeed. They
+/// are refused before the driver sees them, and the capture survives.
+#[test]
+fn a_thread_with_a_capture_open_is_refused_what_would_break_it() {
+    let Some(context) = context_or_skip("capture's own thread") else {
+        return;
+    };
+    let mut stream = context.stream().unwrap();
+    let other = context.stream().unwrap();
+    let increment = module(&context).function("increment").unwrap();
+    let n = 256;
+    let (count, grid) = increments(n);
+    let counters = stream.zeros::<u32>(n).unwrap();
+    let mut target = other.zeros::<u32>(n).unwrap();
+    let event = context.event().unwrap();
+    other.record(&event).unwrap();
+
+    let mut capture = stream.capture().unwrap();
+    assert_eq!(refused(other.upload(&[1u32])), "allocating device memory");
+    assert_eq!(refused(other.zeros::<u32>(4)), "allocating device memory");
+    assert_eq!(
+        refused(other.write(&mut target, &vec![1; n])),
+        "writing to the device"
+    );
+    assert_eq!(refused(other.read(&target)), "reading from the device");
+    assert_eq!(refused(other.synchronize()), "waiting for a stream");
+    assert_eq!(refused(event.synchronize()), "waiting for an event");
+    assert_eq!(refused(context.load_module(PTX)), "loading a module");
+    assert_eq!(refused(context.free_memory()), "reading the free memory");
+    // SAFETY: as in the tests above.
+    unsafe { capture.launch(&increment, grid, &[counters.arg(), count.into()]) }.unwrap();
+    let graph = capture.finish().unwrap();
+    stream.launch_graph(&graph).unwrap();
+    assert!(stream.read(&counters).unwrap().iter().all(|&c| c == 1));
+    // Once the capture has ended, the thread may do all of it again.
+    other.write(&mut target, &vec![7; n]).unwrap();
+    assert!(other.read(&target).unwrap().iter().all(|&t| t == 7));
+}
+
+/// A drop on a thread with a capture open is put off, not attempted: the
+/// driver would refuse the free, lose the memory for good and break the
+/// capture (demonstrated in review). The memory is freed when the capture
+/// ends.
+#[test]
+fn a_drop_inside_a_capture_is_put_off_and_then_freed() {
+    let Some(context) = context_or_skip("drop inside a capture") else {
+        return;
+    };
+    let mut stream = context.stream().unwrap();
+    let increment = module(&context).function("increment").unwrap();
+    let n = 256;
+    let (count, grid) = increments(n);
+    let counters = stream.zeros::<u32>(n).unwrap();
+    let before = context.free_memory().unwrap();
+    let big = stream.zeros::<u32>(BIG).unwrap();
+    let with_big = context.free_memory().unwrap();
+    assert!(
+        before - with_big > 4 * BIG - SLACK,
+        "the allocation did not show"
+    );
+
+    let mut capture = stream.capture().unwrap();
+    drop(big);
+    // SAFETY: as in the tests above.
+    unsafe { capture.launch(&increment, grid, &[counters.arg(), count.into()]) }.unwrap();
+    let graph = capture.finish().unwrap();
+    let after = context.free_memory().unwrap();
+    assert!(
+        after > with_big + 4 * BIG - SLACK,
+        "the memory dropped inside the capture was never freed: {} MiB free with it, {} MiB after",
+        with_big >> 20,
+        after >> 20
+    );
+    stream.launch_graph(&graph).unwrap();
+    assert!(stream.read(&counters).unwrap().iter().all(|&c| c == 1));
+}
+
+/// A recording this crate refuses never reaches the driver, so the driver
+/// would end the capture without it and make a graph missing that work. The
+/// capture makes no graph instead.
+#[test]
+fn a_refused_recording_fails_the_capture() {
+    let Some(context) = context_or_skip("refused recording") else {
+        return;
+    };
+    let mut stream = context.stream().unwrap();
+    let increment = module(&context).function("increment").unwrap();
+    let n = 64;
+    let (count, grid) = increments(n);
+    let counters = stream.zeros::<u32>(n).unwrap();
+    let mut short = stream.zeros::<u32>(n / 2).unwrap();
+
+    let mut capture = stream.capture().unwrap();
+    // SAFETY: refused before the driver sees it (one argument of two).
+    let refusal = unsafe { capture.launch(&increment, grid, &[counters.arg()]) }.unwrap_err();
+    assert!(matches!(refusal, Error::Launch { .. }), "{refusal:?}");
+    // SAFETY: as in the tests above.
+    unsafe { capture.launch(&increment, grid, &[counters.arg(), count.into()]) }.unwrap();
+    match capture.finish().unwrap_err() {
+        Error::CaptureFailed { first } => assert_eq!(*first, refusal),
+        other => panic!("{other:?}"),
+    }
+
+    let mut capture = stream.capture().unwrap();
+    let mismatch = capture.copy(&counters, &mut short).unwrap_err();
+    assert_eq!(mismatch, Error::Length { from: n, to: n / 2 });
+    match capture.finish().unwrap_err() {
+        Error::CaptureFailed { first } => assert_eq!(*first, mismatch),
+        other => panic!("{other:?}"),
+    }
+    // Neither capture ran anything, and the stream is free for more.
+    assert!(stream.read(&counters).unwrap().iter().all(|&c| c == 0));
 }
 
 /// The kernel `tests/kernels/gather.rs`, compiled here at `f32`.

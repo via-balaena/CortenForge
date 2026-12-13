@@ -102,6 +102,20 @@ pub enum Error {
         /// The bytes an element takes.
         element: usize,
     },
+    /// An operation the driver forbids on a thread with a graph capture open,
+    /// refused before it reached the driver, where it would break the capture.
+    #[error("{operation} cannot run on a thread with a graph capture open")]
+    CaptureOpen {
+        /// What was refused, as `allocating device memory`.
+        operation: &'static str,
+    },
+    /// A capture in which a recording failed: it makes no graph, rather than
+    /// one missing that work.
+    #[error("the capture made no graph, because a recording in it failed: {first}")]
+    CaptureFailed {
+        /// The first recording's error.
+        first: Box<Self>,
+    },
     /// A string for the driver contains a NUL byte.
     #[error("{0} contains a NUL byte")]
     Nul(&'static str),
