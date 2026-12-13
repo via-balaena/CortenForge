@@ -426,6 +426,7 @@ members = [
     "examples/sim-soft/hertz-sphere-plane",
     "examples/sim-soft/compressive-block",
     "examples/sim-soft/contact-force-readout",
+    "examples/sim-soft-explicit/tube-live",
     # SDF-bridge domain: mesh-scan-as-solid + solid-to-sim-soft folded into one
     # stress-test (rows 15-16) — one domain -> one validation superset (both
     # directions of the cf_design::Sdf trait as the SDF interop spine).

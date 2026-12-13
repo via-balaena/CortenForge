@@ -407,6 +407,28 @@ M6 was the measurement alone. Jon extended it: its end is the tube on its mandre
 
     The 10k run is faster than real time, by about a quarter, and its spread is gone. The estimate costs a fifth of
     what it did, 14 % at 50k: what is left is its GPU time.
+- **M6c, drawn live** (2026-12-13): `examples/sim-soft-explicit/tube-live`
+  (`cargo run --release -p example-sim-soft-explicit-tube-live`).
+  - **The app.**
+    - A simulation thread builds the device, the model and the mandrel once, then runs Leg 0's run from rest on a
+      fresh CUDA executor each time the window asks.
+    - Each run is paced to the wall clock, or unpaced with `--max`.
+    - About 60 times a second it reads a snapshot and hands the window each node's position and hoop stretch.
+    - The window colours the tube's surface by hoop stretch (blue at rest to red at the mandrel's 10 %), poses the
+      mandrel at its tip, and shows simulated time, wall time and their ratio, with "slow motion" below 1.
+    - The first run waits until the window has drawn 90 frames: started with the program, it ran while Bevy compiled
+      its shaders, and the window drew 9 frames a second of it. R runs it again.
+  - **Measured** on the RTX 4070 Ti, the window drawing as the GPU steps:
+
+    | Mesh | Paced | Simulated over wall | Frames a second drawn during the run |
+    |---|---|---|---|
+    | 10k | 1× | 1.00: 1.235 s in 1.236 s | 221–224 |
+    | 10k | unpaced | **1.11** | 220 |
+    | 50k | 1× | 0.37–0.38, slow motion | 220–221 |
+
+  - **The gate holds**: Leg 0's 10k run, from rest to the end of the hold, keeps real time with a margin of about a
+    tenth, and the window keeps drawing about 220 frames a second. Sharing the GPU with the window and its 60 reads a
+    second costs about an eighth of the headless 1.26–1.28.
 - **The gate.**
   - M6a's table, measured.
   - Every M6b change bit for bit, M5's suite and the tube's run included.

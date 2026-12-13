@@ -5891,6 +5891,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "example-sim-soft-explicit-tube-live"
+version = "0.9.0"
+dependencies = [
+ "bevy",
+ "cf-bevy-common",
+ "cortenforge-sim-soft-explicit",
+ "sim-cuda",
+]
+
+[[package]]
 name = "example-sim-soft-hertz-sphere-plane"
 version = "0.9.0"
 dependencies = [
