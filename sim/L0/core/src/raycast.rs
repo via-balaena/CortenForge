@@ -255,13 +255,15 @@ fn ray_eliminate(
         return true;
     }
     if let Some(groups) = geomgroup {
-        #[allow(clippy::cast_sign_loss)]
-        let gid = model
-            .geom_group
-            .get(geom_id)
-            .copied()
-            .unwrap_or(0)
-            .clamp(0, 5) as usize;
+        let gid = usize::try_from(
+            model
+                .geom_group
+                .get(geom_id)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, 5),
+        )
+        .unwrap_or(0);
         if !groups[gid] {
             return true;
         }
