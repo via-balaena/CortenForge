@@ -507,11 +507,45 @@ fn init_sleep_is_checked_even_when_try_make_data_refuses_another_check() {
     assert_eq!(model.check_init_sleep(), want);
 
     model.disableflags &= !sim_core::DISABLE_NATIVECCD;
-    model.nhistory = 5;
-    model.timestep = 0.0;
+    let with_sensor_xml = allowed_xml.replace(
+        "</mujoco>",
+        r#"<sensor><framepos objtype="body" objname="b" nsample="1" interval="0.01 -0.005"/></sensor></mujoco>"#,
+    );
+    let mut sensor_model = load_model(&with_sensor_xml).expect("allowed with history sensor loads");
+    sensor_model.jnt_range[0] = (0.0, 1.0);
+    sensor_model.tree_sleep_policy[2] = Init;
+    sensor_model.timestep = 0.0;
+    assert!(sensor_model.nhistory > 0);
     assert!(matches!(
-        model.try_make_data(),
+        sensor_model.try_make_data(),
         Err(sim_core::MakeDataError::InvalidTimestep)
     ));
-    assert_eq!(model.check_init_sleep(), want);
+    assert_eq!(sensor_model.check_init_sleep(), want);
+    sensor_model.sensor_delay[0] = f64::NAN;
+    assert_eq!(sensor_model.check_init_sleep(), want);
+
+    let wrap_xml = allowed_xml.replace(
+        "</worldbody>",
+        r#"<site name="s0" pos="-1 0 1"/><site name="s1" pos="1 0 1"/><geom name="wg" type="sphere" pos="0 0 1" size="0.2"/></worldbody><tendon><spatial name="tw"><site site="s0"/><geom geom="wg"/><site site="s1"/></spatial></tendon>"#,
+    );
+    let mut wrap_model = load_model(&wrap_xml).expect("allowed with spatial wrap tendon loads");
+    wrap_model.tree_sleep_policy[2] = Init;
+    wrap_model.tendon_armature[0] = 0.5;
+    assert!(matches!(
+        wrap_model.check_init_sleep(),
+        Err(sim_core::MakeDataError::Tendon(_))
+    ));
+
+    let coaxial_xml = DEG_RANGE_COLLAPSES_BESIDE_INIT_SLEEP
+        .replace(
+            r#"<option timestep="0.002">"#,
+            r#"<option timestep="0.002" integrator="implicitspringdamper">"#,
+        )
+        .replace(
+            r#"<body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>"#,
+            r#"<body name="b" pos="0 0 2" sleep="init"><joint type="slide" axis="1 0 0" damping="1"/><joint type="slide" axis="1 0 0" damping="1"/><geom type="sphere" size="0.1" mass="1"/></body>"#,
+        );
+    let coaxial =
+        load_model(&coaxial_xml).expect("co-axial simple slides load under implicitspringdamper");
+    assert!(coaxial.dof_M0.is_empty());
 }

@@ -800,6 +800,16 @@ mod tests {
         );
         assert!(deepest(&contacts).is_nan());
 
+        let plane_contacts = crate::sdf::shape::compute_shape_plane_contact(
+            &b_all_nan,
+            &Pose::from_position(Point3::new(0.0, 0.0, 0.5)),
+            &Vector3::zeros(),
+            &Vector3::z(),
+            0.1,
+        );
+        assert!(!plane_contacts.is_empty());
+        assert!(plane_contacts.iter().any(|c| c.penetration.is_nan()));
+
         // Localized NaN patch adjacent to finite penetrating contacts within
         // 0.5 * cell_size: spatial dedup must keep the NaN penetration rather
         // than letting a nearby finite contact mask it.

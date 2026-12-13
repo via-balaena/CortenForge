@@ -903,4 +903,15 @@ fn raycast_scene_matches_ray_eliminate_filters() {
         raycast_scene(&model, &data, origin, dir, 20.0, true, None, Some(&grp0)).map(|h| h.geom_id),
         None
     );
+
+    // 6. Jointless child body welded to a dynamic body (body_dof_num == 0,
+    // body_weldid != 0) is included when include_static = false.
+    model.body_weldid[1] = 3;
+    assert_eq!(model.body_dof_num[1], 0);
+    assert_eq!(
+        raycast_scene(&model, &data, origin, dir, 20.0, false, None, None)
+            .unwrap()
+            .geom_id,
+        3
+    );
 }

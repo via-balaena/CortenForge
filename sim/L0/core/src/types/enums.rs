@@ -839,9 +839,9 @@ pub enum ConstraintType {
     ContactFrictionless,
     /// Pyramidal friction cone facet (§32). Each facet is an independent
     /// non-negative constraint with combined Jacobian `J_normal ± μ·J_friction`.
-    /// A condim=3 contact produces 4 facets, condim=4→6, condim=6→10.
+    /// A contact of `condim` `d` in `2..=6` produces `2*(d - 1)` facets.
     ContactPyramidal,
-    /// Contact with elliptic friction cone (condim ≥ 3 and cone == elliptic).
+    /// Contact with elliptic friction cone (`condim ≥ 2` and `cone == elliptic`).
     ContactElliptic,
 }
 

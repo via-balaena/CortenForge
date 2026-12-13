@@ -1182,20 +1182,31 @@ fn recompute_derived_recomputes_flexedge_length0() {
     model.recompute_derived().unwrap();
     assert_eq!(format!("{model:#?}"), before);
 
+    let expected_bits = [
+        0x3fe0_0000_0000_0000,
+        0x3fe1_e377_9b97_f4a8,
+        0x3fd0_0000_0000_0000,
+        0x3fe0_0000_0000_0000,
+        0x3fe1_e377_9b97_f4a8,
+    ];
+
     model.body_pos[1].x += 0.25;
+    assert!(!model.flex_rigid[0]);
+    model.flexedge_length0.clear();
+    model.recompute_derived().unwrap();
+    assert_bits_or_close(
+        "flexedge_length0 (non-rigid)",
+        &model.flexedge_length0,
+        &expected_bits,
+    );
+
     model.flex_rigid[0] = true;
     model.flexedge_length0.clear();
     model.recompute_derived().unwrap();
     assert!(model.flex_rigid[0]);
     assert_bits_or_close(
-        "flexedge_length0",
+        "flexedge_length0 (rigid)",
         &model.flexedge_length0,
-        &[
-            0x3fe0_0000_0000_0000,
-            0x3fe1_e377_9b97_f4a8,
-            0x3fd0_0000_0000_0000,
-            0x3fe0_0000_0000_0000,
-            0x3fe1_e377_9b97_f4a8,
-        ],
+        &expected_bits,
     );
 }

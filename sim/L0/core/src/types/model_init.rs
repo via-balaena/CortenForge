@@ -889,19 +889,20 @@ impl Model {
     /// check that every `Init` tree can be put to sleep at `qpos0`
     /// ([`MakeDataError::InitSleep`], [`MakeDataError::InitForward`]),
     /// independently of [`Self::check_ranges`], [`Self::check_actuators`],
-    /// [`Self::check_tendons`], [`Self::check_excludes`],
-    /// [`DISABLE_NATIVECCD`], history-buffer refusals and plugin
-    /// initialisation.
+    /// [`Self::check_excludes`], [`DISABLE_NATIVECCD`], history-buffer
+    /// refusals and plugin initialisation.
     ///
     /// # Errors
     /// [`MakeDataError::References`] ([`Self::check_references`]),
     /// [`MakeDataError::JointLayout`] ([`Self::check_joint_layout`]),
+    /// [`MakeDataError::Tendon`] ([`Self::check_tendons`]),
     /// [`MakeDataError::InitSleep`] if fewer trees sleep than are marked
     /// `Init`, or [`MakeDataError::InitForward`] if the forward pass before
     /// sleep fails.
     ///
     /// # Panics
-    /// As [`Self::check_references`] and [`Self::check_joint_layout`] say.
+    /// As [`Self::check_references`], [`Self::check_joint_layout`] and
+    /// [`Self::check_tendons`] say.
     pub fn check_init_sleep(&self) -> Result<(), MakeDataError> {
         if self.enableflags & ENABLE_SLEEP == 0
             || !self.tree_sleep_policy.contains(&SleepPolicy::Init)
@@ -910,6 +911,7 @@ impl Model {
         }
         self.check_references()?;
         self.check_joint_layout()?;
+        self.check_tendons()?;
         let mut data = self.allocate_data();
         self.start_sleep(&mut data).map_err(|e| match e {
             InitSleepRefusal::NotSlept {

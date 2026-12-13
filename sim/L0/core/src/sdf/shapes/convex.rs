@@ -51,10 +51,13 @@ impl PhysicsShape for ShapeConvex {
             let Some(dist) = self.grid.distance(point) else {
                 return Some(t);
             };
+            if dist.is_nan() {
+                return Some(f64::NAN);
+            }
             if dist >= 0.0 {
                 return Some(t);
             }
-            t += (-dist).max(self.grid.cell_size() * 0.01);
+            t += crate::validation::max_or_nan(-dist, self.grid.cell_size() * 0.01);
         }
         Some(t)
     }
@@ -98,5 +101,16 @@ mod tests {
                 "radius {shape_r} too far from analytical {radius} for dir {dir:?}"
             );
         }
+
+        let nan_grid = Arc::new(SdfGrid::from_fn(
+            6,
+            6,
+            6,
+            0.5,
+            Point3::new(-1.25, -1.25, -1.25),
+            |p| if p.x > 0.25 { f64::NAN } else { -0.5 },
+        ));
+        let nan_shape = ShapeConvex::new(nan_grid);
+        assert!(nan_shape.effective_radius(&Vector3::x()).unwrap().is_nan());
     }
 }

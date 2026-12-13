@@ -22,8 +22,8 @@ land and which direction the surface faces.
 ## Physics
 
 Each ray is cast via `raycast_scene`, which iterates all geoms and returns
-the closest intersection. Under the hood, `cf_geometry::ray_cast` handles
-each shape type analytically:
+the closest intersection. Under the hood, MuJoCo's `mju_rayGeom` handles
+each primitive type analytically:
 
 | Shape | Intersection method | Expected distance |
 |-------|-------------------|-------------------|

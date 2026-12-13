@@ -337,7 +337,7 @@ fn a_flex_condim_of_2_has_dimension_2() {
     }
 
     // D-ELLIPTIC-CONDIM2: multi-contact elliptic dim=2 cable with nonzero qvel
-    // neither panics nor corrupts row 2's quad / search.
+    // neither panics nor aliases row i + 2's quad slot / search.
     let mut pgs_force = Vec::new();
     for (solver_attr, tol_force) in [("PGS", 0.0), ("Newton", 1e-2), ("CG", 1e-2)] {
         let xml = cable_xml.replace(
@@ -349,8 +349,7 @@ fn a_flex_condim_of_2_has_dimension_2() {
         let model = load_model(&xml).expect("load elliptic cable");
         let mut data = model.make_data();
         for i in 0..model.nv {
-            #[allow(clippy::cast_precision_loss)]
-            let v = 0.2 * ((i % 5) as f64 - 2.0);
+            let v = [-0.4, -0.2, 0.0, 0.2, 0.4][i % 5];
             data.qvel[i] = v;
         }
         data.step(&model).expect("step elliptic cable");
@@ -658,8 +657,12 @@ fn condim_2_and_5_pyramidal_and_elliptic_match_mujoco() {
         let mut data = model.make_data();
         data.qvel.as_mut_slice().copy_from_slice(&qvel0);
         data.step(&model).expect("step");
-        assert_eq!(data.efc_R[0].to_bits(), 0x3faa_f286_bca1_af30);
-        assert_eq!(data.efc_R[1].to_bits(), 0x3faa_f286_bca1_af30);
+        assert_oracle_f64_slice(
+            &format!("{solver:?} elliptic cd=2 efc_R"),
+            data.efc_R.as_slice(),
+            &[0x3faa_f286_bca1_af30; 2],
+            1e-12,
+        );
         for (i, (&got, &exp)) in data.qvel.iter().zip(&pgs_qvel_cd2).enumerate() {
             assert!(
                 got.is_finite() && (got - exp).abs() <= 1e-11,

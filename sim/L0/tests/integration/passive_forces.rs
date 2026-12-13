@@ -751,8 +751,7 @@ fn zero_joint_stiffness_and_damping_do_not_multiply_nan_state() {
         let model = load_model(xml).expect("singular mass-matrix fixture should load");
         let mut data = model.make_data();
         for i in 0..model.nv {
-            #[allow(clippy::cast_precision_loss)]
-            let v = 0.1 * (1.0 + ((i % 3) as f64));
+            let v = 0.1 * f64::from(1 + u8::try_from(i % 3).unwrap_or(0));
             data.qvel[i] = v;
         }
         data.step(&model)
@@ -813,4 +812,21 @@ fn zero_joint_stiffness_and_damping_do_not_multiply_nan_state() {
     assert!(
         d_damp0.qfrc_passive[0].is_finite() && (d_damp0.qfrc_passive[0] - (-2.0)).abs() < 1e-15
     );
+
+    // Multi-DOF (hinge + ball) mixed dof_damping: zero-damped DOFs ignore NaN
+    // qvel while the nonzero-damped ball DOF stays finite.
+    let mut multi_dof = load_model(singular_docs[1]).expect("hinge+ball loads");
+    multi_dof.dof_damping = vec![0.0, 0.0, 2.0, 0.0];
+    let mut d_multi = multi_dof.make_data();
+    d_multi.qvel[0] = f64::NAN;
+    d_multi.qvel[1] = f64::NAN;
+    d_multi.qvel[2] = 1.5;
+    d_multi.qvel[3] = f64::NAN;
+    d_multi
+        .forward(&multi_dof)
+        .expect("multi-dof forward completes");
+    assert_eq!(d_multi.qfrc_damper[0].to_bits(), 0.0_f64.to_bits());
+    assert_eq!(d_multi.qfrc_damper[1].to_bits(), 0.0_f64.to_bits());
+    assert!(d_multi.qfrc_damper[2].is_finite() && (d_multi.qfrc_damper[2] - (-3.0)).abs() < 1e-15);
+    assert_eq!(d_multi.qfrc_damper[3].to_bits(), 0.0_f64.to_bits());
 }

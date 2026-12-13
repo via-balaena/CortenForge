@@ -292,8 +292,11 @@ fn ray_eliminate(
 /// Primitives cast `mju_rayGeom` (a plane hits its +z front face only, bounded
 /// along each positive `geom_size[0..2]` half-extent); meshes cast
 /// `mj_rayMesh` down `Model::mesh_bvhadr`; height fields cast `mj_rayHfield`
-/// centred on the geom; signed distance fields loaded from MJCF cast
-/// `mj_raySdf`, and those given `Model::shape_data` cast their grid (`D-SDF-RAY`).
+/// centred on the geom (`hfield_size` sets the half-extents, top and base, and
+/// `Model::hfield_data`'s grid counts set the cells, its own spacing ignored
+/// and heights outside `0..=hfield_size[2]` met as `mj_rayHfield` meets them);
+/// signed distance fields loaded from MJCF cast `mj_raySdf`, and those given
+/// `Model::shape_data` cast their grid (`D-SDF-RAY`).
 ///
 /// # Returns
 ///
@@ -346,7 +349,7 @@ fn hit_along(
 }
 
 /// Geom `geom_id`'s nearest hit along a ray within `max_distance`, as
-/// [`raycast_scene`] casts it at each geom (`mj_ray`, `engine_ray.c:1329-1340`).
+/// [`raycast_scene`] casts it at each geom (`mj_ray`, `engine_ray.c:1329-1339`).
 pub(crate) fn raycast_geom(
     model: &Model,
     data: &Data,
@@ -913,5 +916,49 @@ mod tests {
         let hit = result.unwrap();
         assert_eq!(hit.geom_id, 0);
         assert_relative_eq!(hit.hit.distance, 3.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn test_raycast_scene_shape_data_sdf_rbound() {
+        use crate::sdf::SdfGrid;
+        use crate::sdf::shapes::ShapeConvex;
+        use std::sync::Arc;
+
+        // Solid slab at z <= -2.0 inside [-3, 3]^3; ray from z = 1.0 along -Z
+        // reaches the surface at distance 3.0 (|origin - geom_xpos| = 1.0).
+        let grid = Arc::new(SdfGrid::from_fn(
+            25,
+            25,
+            25,
+            0.25,
+            Point3::new(-3.0, -3.0, -3.0),
+            |p| p.z + 2.0,
+        ));
+        let mut model = Model::empty();
+        model.ngeom = 1;
+        model.nshape = 1;
+        model.geom_type = vec![GeomType::Sdf];
+        model.geom_body = vec![0];
+        model.geom_size = vec![Vector3::new(3.0, 3.0, 3.0)];
+        model.geom_mesh = vec![None];
+        model.geom_shape = vec![Some(0)];
+        model.geom_rbound = vec![1.5];
+        model.shape_data = vec![Arc::new(ShapeConvex::new(grid))];
+
+        let mut data = model.make_data();
+        data.geom_xpos = vec![Vector3::zeros()];
+        data.geom_xmat = vec![nalgebra::Matrix3::identity()];
+
+        let origin = Point3::new(0.0, 0.0, 1.0);
+        let dir = UnitVector3::new_normalize(-Vector3::z());
+
+        // rbound = 1.5 > 0 caps reach to |origin - xpos| + rbound = 2.5 < 3.0 -> miss.
+        assert!(raycast_scene(&model, &data, origin, dir, 100.0, true, None, None).is_none());
+
+        // rbound = 0.0 falls back to max_distance = 100.0 -> hits slab at ~3.0.
+        model.geom_rbound[0] = 0.0;
+        let hit = raycast_scene(&model, &data, origin, dir, 100.0, true, None, None).unwrap();
+        assert_eq!(hit.geom_id, 0);
+        assert_relative_eq!(hit.hit.distance, 3.0, epsilon = 1e-3);
     }
 }

@@ -18,7 +18,7 @@ pub struct ContactPair {
     pub geom1: usize,
     /// Second geometry index.
     pub geom2: usize,
-    /// Contact dimensionality (1, 3, 4, 6).
+    /// Contact dimensionality (`1..=6`).
     pub condim: i32,
     /// 5-element friction: [tan1, tan2, torsional, roll1, roll2].
     pub friction: [f64; 5],
@@ -263,7 +263,7 @@ impl Contact {
     /// * `sliding` - Sliding friction coefficient (mu\[0\], mu\[1\])
     /// * `torsional` - Torsional/spin friction coefficient (mu\[2\])
     /// * `rolling` - Rolling friction coefficient (mu\[3\], mu\[4\])
-    /// * `condim` - Contact dimension (1, 3, 4, or 6)
+    /// * `condim` - Contact dimension (`1..=6`)
     #[must_use]
     #[inline]
     // Contact builder takes the full contact context (geom indices, poses, normal, depth, friction).

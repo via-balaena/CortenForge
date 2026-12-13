@@ -673,7 +673,7 @@ pub fn sdf_plane_contact(
                 let dist_to_plane = plane_normal.dot(&world_point.coords) - plane_offset;
                 let penetration = -dist_to_plane;
 
-                if penetration > 0.0 {
+                if !(penetration <= 0.0) {
                     let surface_point = shape.gradient(&local_point).map_or(world_point, |grad| {
                         let src_dist = shape.distance(&local_point).unwrap_or(sdf_value);
                         let surface_local = local_point - grad * src_dist;
@@ -683,7 +683,7 @@ pub fn sdf_plane_contact(
                     let surface_dist = plane_normal.dot(&surface_point.coords) - plane_offset;
                     let surface_penetration = -surface_dist;
 
-                    if surface_penetration > 0.0 {
+                    if !(surface_penetration <= 0.0) {
                         contacts.push(SdfContact {
                             point: surface_point,
                             normal: *plane_normal,

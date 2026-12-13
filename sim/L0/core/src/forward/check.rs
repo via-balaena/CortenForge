@@ -351,5 +351,41 @@ mod tests {
                 })
             );
         }
+
+        let valid = Contact::with_condim(
+            Vector3::zeros(),
+            Vector3::z(),
+            0.01,
+            0,
+            1,
+            0.5,
+            0.1,
+            0.01,
+            3,
+            [0.02, 1.0],
+            [0.9, 0.95, 0.001, 0.5, 2.0],
+        );
+        let invalid = Contact::with_condim(
+            Vector3::zeros(),
+            Vector3::z(),
+            0.01,
+            0,
+            1,
+            0.5,
+            0.1,
+            0.01,
+            7,
+            [0.02, 1.0],
+            [0.9, 0.95, 0.001, 0.5, 2.0],
+        );
+        data.contacts = vec![valid, invalid];
+        data.ncon = 2;
+        assert_eq!(
+            check_contact_frames(&data),
+            Err(StepError::InvalidCondim {
+                contact: 1,
+                condim: 7,
+            })
+        );
     }
 }

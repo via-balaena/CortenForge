@@ -4,9 +4,8 @@ A fan of 36 rays sweeps 360° in the physics XZ plane from a central eye
 point. `raycast_scene` returns the nearest hit across all geoms for each
 ray. The result is a LIDAR-like distance scan of the scene.
 
-**One concept:** `raycast_scene` with body exclusion and geom group
-filtering — the scene-level query. (A rangefinder sensor casts MuJoCo's
-`mj_ray` instead, which skips a geom whose alpha is 0 and reads no group.)
+**One concept:** `raycast_scene` with static-body, zero-alpha, body-exclusion,
+and `[0, 5]` geom-group filtering — the scene-level query (`mj_ray`).
 
 ## What you see
 

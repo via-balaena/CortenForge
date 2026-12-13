@@ -235,8 +235,8 @@ fn extract_leaf_contacts(
 
     // Contact from A's surface penetrating B:
     // A's surface is near the cell center AND the cell center is inside/near B
-    if d_a.abs() < half_size * 2.0
-        && d_b < margin
+    if !(d_a.abs() >= half_size * 2.0)
+        && !(d_b >= margin)
         && let Some(c) = newton_contact(&p_a, a, pose_a, b, pose_b, margin, max_displacement)
     {
         contacts.push(c);
@@ -244,8 +244,8 @@ fn extract_leaf_contacts(
 
     // Contact from B's surface penetrating A:
     // B's surface is near the cell center AND the cell center is inside/near A
-    if d_b.abs() < half_size * 2.0
-        && d_a < margin
+    if !(d_b.abs() >= half_size * 2.0)
+        && !(d_a >= margin)
         && let Some(mut c) = newton_contact(&p_b, b, pose_b, a, pose_a, margin, max_displacement)
     {
         // Negate normal: B's outward normal points B→A, convention is A→B
@@ -1204,6 +1204,18 @@ mod tests {
             min_pen.is_nan(),
             "octree contact detection must propagate NaN penetration (got {min_pen})"
         );
+
+        let b_all_nan = PatchNanIntervalSphere {
+            inner: ShapeSphere::new(
+                std::sync::Arc::new(SdfGrid::sphere(Point3::origin(), 1.0, 24, 0.5)),
+                1.0,
+            ),
+            nan_on_projected_tip: false,
+            nan_all_distances: true,
+        };
+        let all_nan_contacts = octree_contact_detect(&a, &pose_a, &b_all_nan, &pose_b, 0.1, 2);
+        assert!(!all_nan_contacts.is_empty());
+        assert!(all_nan_contacts.iter().any(|c| c.penetration.is_nan()));
     }
 
     #[test]

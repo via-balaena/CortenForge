@@ -118,15 +118,15 @@ pub fn read(
     let values = 2 + n;
     let oldest = physical(cursor, n, 0);
     let newest = physical(cursor, n, n - 1);
-    if t <= times[oldest] + MINVAL {
+    if n <= 1 || !(t > times[oldest] + MINVAL) {
         return Some(values + oldest * dim);
     }
-    if t >= times[newest] - MINVAL {
+    if !(t < times[newest] - MINVAL) {
         return Some(values + newest * dim);
     }
     let i = find_index(times, n, cursor, t);
     let hi = physical(cursor, n, i);
-    if (t - times[hi]).abs() < MINVAL {
+    if i == 0 || (t - times[hi]).abs() < MINVAL {
         return Some(values + hi * dim);
     }
     let lo = physical(cursor, n, i - 1);
@@ -213,7 +213,11 @@ pub fn init(model: &Model, history: &mut [f64]) {
         buf[1] = (n - 1) as f64;
         for j in 0..n {
             buf[2 + j] = if period > 0.0 {
-                ((t0 - ((n - 1 - j) as f64) * period) / dt).ceil() * dt
+                if dt > 0.0 && dt.is_finite() {
+                    ((t0 - ((n - 1 - j) as f64) * period) / dt).ceil() * dt
+                } else {
+                    t0 - ((n - 1 - j) as f64) * period
+                }
             } else {
                 -((n - j) as f64) * dt
             };

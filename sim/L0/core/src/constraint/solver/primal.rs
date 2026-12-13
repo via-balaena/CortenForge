@@ -597,8 +597,8 @@ struct Primal<'a> {
     /// α²·quad[2]`: `[jaref·D·jaref/2, jv·D·jaref, jv·D·jv/2]`; an elliptic
     /// contact's first row sums its rows' in `0..3` and stores its 6 cone
     /// terms `[U0, V0, UU, UV, VV, Dm]` in `3..9` (kept per row so an elliptic
-    /// `dim == 2` contact never overruns into the next row or `search`;
-    /// registry `D-ELLIPTIC-CONDIM2`).
+    /// `dim == 2` contact never aliases row `i + 2`'s slot or overruns into
+    /// `search`; registry `D-ELLIPTIC-CONDIM2`).
     quad: Vec<[f64; 9]>,
     /// Newton: each row's `D` while quadratic, else 0.
     hd: Vec<f64>,
@@ -783,8 +783,7 @@ impl<'a> Primal<'a> {
 
     /// The Gauss term's and each row's quadratic in the step along `search`,
     /// and each elliptic contact's cone terms (`PrimalPrepare`,
-    /// `engine_solver.c:1075-1147`). A contact's cone terms go in the slots
-    /// of its second and third rows.
+    /// `engine_solver.c:1075-1147`).
     // Single-letter names (`d`, `q`, `u`, `v`) are MuJoCo's own.
     #[allow(clippy::many_single_char_names)]
     fn prepare(&mut self) {
