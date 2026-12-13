@@ -127,7 +127,11 @@ fn ln_matches_the_standard_library() {
     let ulps = |a: f32, b: f32| {
         let key = |x: f32| {
             let bits = i64::from(x.to_bits());
-            if bits < 0x8000_0000 { bits } else { 0x8000_0000 - bits }
+            if bits < 0x8000_0000 {
+                bits
+            } else {
+                0x8000_0000 - bits
+            }
         };
         (key(a) - key(b)).unsigned_abs()
     };

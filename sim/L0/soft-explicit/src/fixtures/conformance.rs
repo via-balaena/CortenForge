@@ -1,21 +1,24 @@
-//! The conformance fixtures (recon §17b), each a model, an obstacle and one
-//! state set on every executor, deformed 1–10 % unless named; and the margins
-//! each asserts from the CPU's state: clear of where an output jumps.
+//! The executors' conformance fixtures (recon §17b).
+//!
+//! Each is a model, an obstacle, and one state and step every executor is
+//! given, deformed 1–10 % unless named; and the margins each asserts from the
+//! CPU's state, clear of where an output jumps.
+//!
+//! Every executor's conformance suite runs these: `sim-gpu`'s against the CPU
+//! executor at f32 within a bar, `sim-cuda`'s bit for bit.
 
-#![cfg(test)]
-
-use sim_core::validation::min_or_nan;
-use sim_soft_explicit::executor::{Obstacle, PhaseOutputs, Snapshot};
-use sim_soft_explicit::f64::{Material, Pose, SdfGridLayout};
-use sim_soft_explicit::fixtures::grid::bricks;
-use sim_soft_explicit::fixtures::tube::{Insertion, Mandrel, Mesh, Tube, Walls};
-use sim_soft_explicit::{ExplicitModel, f64 as shared};
+use crate::executor::{Obstacle, PhaseOutputs, Snapshot};
+use crate::f64::{Material, Pose, SdfGridLayout};
+use crate::fixtures::grid::{BakeError, bricks};
+use crate::fixtures::tube::{Insertion, Mandrel, Mesh, Tube, Walls};
+use crate::{ExplicitModel, ModelError, f64 as shared};
 
 /// Silicone-like: μ 23 kPa, ν 0.49, ρ 1070 kg/m³.
 pub const SILICONE: Material = material(23.0e3, 0.49, 0.0);
 
 /// A material of shear modulus `mu`, Poisson's ratio `nu` and viscosity
 /// `viscosity`, at the silicone's density.
+#[must_use]
 pub const fn material(mu: f64, nu: f64, viscosity: f64) -> Material {
     Material {
         mu,
@@ -26,6 +29,7 @@ pub const fn material(mu: f64, nu: f64, viscosity: f64) -> Material {
     }
 }
 
+/// The pose that leaves a body where it is.
 pub const IDENTITY: Pose = Pose {
     qw: 1.0,
     qx: 0.0,
@@ -36,38 +40,71 @@ pub const IDENTITY: Pose = Pose {
     tz: 0.0,
 };
 
+/// Why a fixture could not be built.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum ConformanceError {
+    /// Its model was rejected.
+    #[error(transparent)]
+    Model(#[from] ModelError),
+    /// Its obstacle could not be baked.
+    #[error(transparent)]
+    Bake(#[from] BakeError),
+    /// Its insertion never reaches the depth the fixture starts at.
+    #[error("the insertion never reaches {depth} m")]
+    Unreached {
+        /// The depth sought.
+        depth: f64,
+    },
+}
+
 /// A model, an obstacle, and the state and step every executor is given.
 pub struct Fixture {
+    /// What it is, in a failure's message.
     pub name: &'static str,
+    /// The lowered model.
     pub model: ExplicitModel,
+    /// The obstacle.
     pub obstacle: Obstacle,
+    /// The time of the step.
     pub time: f64,
+    /// The step.
     pub dt: f64,
+    /// The mass damping.
     pub damping: f64,
+    /// The state set: each node's displacement.
     pub displacements: Vec<[f64; 3]>,
+    /// Each node's velocity.
     pub velocities: Vec<[f64; 3]>,
+    /// Each node's friction anchor, or `None` to anchor each where it sits.
     pub anchors: Option<Vec<[f64; 3]>>,
     /// Whether its model and step show what the fixture is for.
     pub shows: fn(&ExplicitModel, &Margins) -> bool,
 }
 
 /// Every fixture §17b names.
-pub fn all() -> Vec<Fixture> {
-    vec![
-        tube(),
-        two_materials(),
-        viscous(),
-        stabilized(),
-        constrained(),
-        fine_grid(),
-        moving_and_turning(),
-        sticking_and_slipping(),
-        compressed(),
-    ]
+///
+/// # Errors
+/// The first fixture's [`ConformanceError`]; none is expected, since each is
+/// fixed.
+pub fn all() -> Result<Vec<Fixture>, ConformanceError> {
+    Ok(vec![
+        tube()?,
+        two_materials()?,
+        viscous()?,
+        stabilized()?,
+        constrained()?,
+        fine_grid()?,
+        moving_and_turning()?,
+        sticking_and_slipping()?,
+        compressed()?,
+    ])
 }
 
 /// A block of `n.0 × n.1 × n.2` cubes of side `side`, each split into six
 /// tetrahedra around one body diagonal, positively oriented.
+// A block's node indices fit a u32 and its cell counts an f64's mantissa.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[must_use]
 pub fn block(n: (usize, usize, usize), side: f64) -> (Vec<[f64; 3]>, Vec<[u32; 4]>) {
     let node = |i: usize, j: usize, k: usize| ((k * (n.1 + 1) + j) * (n.0 + 1) + i) as u32;
     let mut positions = Vec::new();
@@ -112,6 +149,7 @@ pub fn block(n: (usize, usize, usize), side: f64) -> (Vec<[f64; 3]>, Vec<[u32; 4
 }
 
 /// One element's nodal vectors, as the shared math takes them.
+#[must_use]
 pub fn gather(values: &[[f64; 3]], element: [u32; 4]) -> [f64; 12] {
     let mut x = [0.0; 12];
     for (slot, &node) in element.iter().enumerate() {
@@ -121,11 +159,14 @@ pub fn gather(values: &[[f64; 3]], element: [u32; 4]) -> [f64; 12] {
 }
 
 /// A block of cubes of 10 mm in `material`, the nodes `held` says held.
+///
+/// # Errors
+/// The [`ModelError`] the model is rejected with.
 pub fn block_model(
     n: (usize, usize, usize),
     material: impl Fn([f64; 3]) -> Material,
     held: impl Fn([f64; 3]) -> bool,
-) -> ExplicitModel {
+) -> Result<ExplicitModel, ModelError> {
     let (positions, elements) = block(n, 0.01);
     let materials = elements
         .iter()
@@ -139,11 +180,12 @@ pub fn block_model(
         })
         .collect();
     let held = positions.iter().map(|&p| held(p)).collect();
-    ExplicitModel::new(positions, elements, materials, held).unwrap()
+    ExplicitModel::new(positions, elements, materials, held)
 }
 
 /// A smooth, non-uniform deformation's displacements over a body about
 /// `size` across, of strain about `amount`.
+#[must_use]
 pub fn deformation(model: &ExplicitModel, size: f64, amount: f64) -> Vec<[f64; 3]> {
     let s = 3.0 / size;
     model
@@ -160,6 +202,9 @@ pub fn deformation(model: &ExplicitModel, size: f64, amount: f64) -> Vec<[f64; 3
 }
 
 /// A velocity field.
+// Node indices only vary the field; their rounding changes which field it is.
+#[allow(clippy::cast_precision_loss)]
+#[must_use]
 pub fn velocities(model: &ExplicitModel) -> Vec<[f64; 3]> {
     (0..model.node_count())
         .map(|a| [0.01 * (a as f64).sin(), -0.02, 0.005 * (a as f64).cos()])
@@ -169,6 +214,9 @@ pub fn velocities(model: &ExplicitModel) -> Vec<[f64; 3]> {
 /// A floor: in its body frame the surface is `z = 0` and the inside `z < 0`,
 /// baked at `cell` over `[low, high]`, on the pose track `poses` sampled
 /// every `interval` from time 0.
+// The box spans a whole, small number of cells on each axis.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[must_use]
 pub fn floor(
     (low, high, cell): ([f64; 3], [f64; 3], f64),
     interval: f64,
@@ -204,6 +252,7 @@ pub fn floor(
 
 /// A pose track moving by `velocity` per second from `start`, 101 samples
 /// over 0.1 s.
+#[must_use]
 pub fn sliding(start: [f64; 3], velocity: [f64; 3]) -> (f64, Vec<Pose>) {
     let interval = 0.001;
     let poses = (0..=100)
@@ -221,6 +270,7 @@ pub fn sliding(start: [f64; 3], velocity: [f64; 3]) -> (f64, Vec<Pose>) {
 }
 
 /// A floor far below everything, never touched.
+#[must_use]
 pub fn nowhere() -> Obstacle {
     floor(
         ([-1.0; 3], [1.0; 3], 1.0),
@@ -250,24 +300,27 @@ const RISEN: f64 = 0.075;
 
 /// The tube on a mandrel 5 % wider than its bore, frictional, the nose 40 mm
 /// in.
-pub fn tube() -> Fixture {
+///
+/// # Errors
+/// A [`ConformanceError`] if its model or obstacle cannot be built.
+pub fn tube() -> Result<Fixture, ConformanceError> {
     let tube = Tube::plan(Mesh::Cells {
         radial: 2,
         circumferential: 16,
         axial: 8,
     });
-    let model = tube.model(SILICONE, Walls::Free).unwrap();
+    let model = tube.model(SILICONE, Walls::Free)?;
     let insertion = Insertion::plan(0.5);
     let mandrel = Mandrel {
         radius: 1.05 * tube.inner_radius,
     };
-    let obstacle = insertion.obstacle(mandrel, &tube, 0.0005, 0.3).unwrap();
-    // The time the nose is 40 mm in.
+    let obstacle = insertion.obstacle(mandrel, &tube, 0.0005, 0.3)?;
+    let depth = 0.04;
     let time = (0..=1000)
         .map(|i| f64::from(i) * 0.0005)
-        .find(|&t| insertion.tip(t) >= 0.04)
-        .unwrap();
-    Fixture {
+        .find(|&t| insertion.tip(t) >= depth)
+        .ok_or(ConformanceError::Unreached { depth })?;
+    Ok(Fixture {
         name: "the tube, frictional",
         shows: |_, m| m.in_contact > 0,
         displacements: deformation(&model, tube.length, 0.01),
@@ -278,11 +331,14 @@ pub fn tube() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// Two materials side by side, at ν 0.49 and 0.4975.
-pub fn two_materials() -> Fixture {
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn two_materials() -> Result<Fixture, ConformanceError> {
     let model = block_model(
         (4, 3, 2),
         |c| {
@@ -293,9 +349,12 @@ pub fn two_materials() -> Fixture {
             }
         },
         |_| false,
-    );
-    Fixture {
+    )?;
+    Ok(Fixture {
         name: "two materials",
+        // Exact: the materials are two constants, so their ratios are equal or
+        // they are not.
+        #[allow(clippy::float_cmp)]
         shows: |model, _| {
             let ratio = |m: &Material| m.lambda / m.mu;
             let first = ratio(&model.materials()[0]);
@@ -309,15 +368,20 @@ pub fn two_materials() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// The silicone with its viscosity (7 Pa·s).
-pub fn viscous() -> Fixture {
-    let model = block_model((3, 3, 2), |_| material(23.0e3, 0.49, 7.0), |_| false);
-    Fixture {
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn viscous() -> Result<Fixture, ConformanceError> {
+    let model = block_model((3, 3, 2), |_| material(23.0e3, 0.49, 7.0), |_| false)?;
+    Ok(Fixture {
         name: "viscous",
-        // The product's combination: viscosity without the stabilization.
+        // The product's combination: viscosity without the stabilization, which
+        // is exactly zero where unset.
+        #[allow(clippy::float_cmp)]
         shows: |model, _| {
             model.materials().iter().all(|m| m.viscosity > 0.0)
                 && model.element_stabilizations().iter().all(|&k| k == 0.0)
@@ -330,16 +394,18 @@ pub fn viscous() -> Fixture {
         dt: 1e-5,
         damping: 0.0,
         anchors: None,
-    }
+    })
 }
 
 /// A block with a volumetric stabilization of twice μ (recon §16y), which
 /// the product runs without.
-pub fn stabilized() -> Fixture {
-    let model = block_model((3, 2, 2), |_| SILICONE, |_| false)
-        .with_volumetric_stabilization(2.0)
-        .unwrap();
-    Fixture {
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn stabilized() -> Result<Fixture, ConformanceError> {
+    let model =
+        block_model((3, 2, 2), |_| SILICONE, |_| false)?.with_volumetric_stabilization(2.0)?;
+    Ok(Fixture {
         name: "a volumetric stabilization",
         shows: |model, _| model.element_stabilizations().iter().all(|&k| k > 0.0),
         displacements: deformation(&model, 0.03, 0.05),
@@ -350,14 +416,17 @@ pub fn stabilized() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// A block pressed on a frictional floor, its top held whole, the face `x = 0`
 /// constrained along x and the face `y = 0` along y and z; so the floor's
 /// normal lies in some nodes' constrained directions.
-pub fn constrained() -> Fixture {
-    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9);
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn constrained() -> Result<Fixture, ConformanceError> {
+    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9)?;
     let constraints = model
         .rest_positions()
         .iter()
@@ -371,8 +440,8 @@ pub fn constrained() -> Fixture {
             }
         })
         .collect();
-    let model = model.with_constraints(constraints).unwrap();
-    Fixture {
+    let model = model.with_constraints(constraints)?;
+    Ok(Fixture {
         name: "held and constrained",
         shows: |_, m| m.constrained_contacts > 0,
         displacements: deformation(&model, 0.03, 0.03),
@@ -383,13 +452,16 @@ pub fn constrained() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// A block pressed on a floor with a fine grid under part of it, 0.1 mm
 /// lower than the coarse grid's, so a depth read from the wrong grid shows.
-fn fine_grid() -> Fixture {
-    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9);
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn fine_grid() -> Result<Fixture, ConformanceError> {
+    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9)?;
     let coarse = rising_floor(0.0);
     let mut fine = floor(
         ([-0.01, -0.01, -0.005], [0.04, 0.04, 0.005], 0.0005),
@@ -404,7 +476,7 @@ fn fine_grid() -> Fixture {
         fine: Some(bricks(fine.grid, &fine.values, |[i, _, _]| i < 3)),
         ..coarse
     };
-    Fixture {
+    Ok(Fixture {
         name: "a fine grid",
         shows: |_, m| m.fine_contacts > 0 && m.fine_contacts < m.in_contact,
         displacements: deformation(&model, 0.03, 0.03),
@@ -415,14 +487,17 @@ fn fine_grid() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// A floor tilted 0.1 rad about x, turning about y at 1 rad/s and rising,
 /// pressed into a block's bottom face, frictional.
-pub fn moving_and_turning() -> Fixture {
-    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9);
-    Fixture {
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn moving_and_turning() -> Result<Fixture, ConformanceError> {
+    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9)?;
+    Ok(Fixture {
         name: "an obstacle that moves and turns",
         shows: |_, m| m.in_contact > 0,
         displacements: deformation(&model, 0.03, 0.03),
@@ -433,11 +508,12 @@ pub fn moving_and_turning() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// A floor tilted 0.1 rad about x and turning about y at `rate`, its origin
 /// under a block of cubes of 10 mm and rising, frictional.
+#[must_use]
 pub fn turning_floor(rate: f64) -> Obstacle {
     let samples = 101_u32;
     let interval = 0.1 / f64::from(samples - 1);
@@ -470,8 +546,14 @@ pub fn turning_floor(rate: f64) -> Obstacle {
 /// A block pressed on a frictional floor, its bottom nodes anchored so some
 /// stick and some slip: anchors 0.02 mm and 1 mm from where each sits, the
 /// friction limit 0.3 of the press.
-fn sticking_and_slipping() -> Fixture {
-    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9);
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+// Node indices only turn the anchors' offsets; their rounding changes which
+// way each points.
+#[allow(clippy::cast_precision_loss)]
+pub fn sticking_and_slipping() -> Result<Fixture, ConformanceError> {
+    let model = block_model((3, 3, 2), |_| SILICONE, |p| p[2] > 0.02 - 1e-9)?;
     let displacements = deformation(&model, 0.03, 0.03);
     let obstacle = rising_floor(0.3);
     let pose = obstacle.pose_at(RISEN);
@@ -487,7 +569,7 @@ fn sticking_and_slipping() -> Fixture {
             shared::vec3_add(at, [offset * angle.cos(), offset * angle.sin(), 0.0])
         })
         .collect();
-    Fixture {
+    Ok(Fixture {
         name: "friction sticking and slipping",
         shows: |_, m| m.slipping > 0 && m.slipping < m.in_contact,
         displacements,
@@ -498,19 +580,22 @@ fn sticking_and_slipping() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: Some(anchors),
-    }
+    })
 }
 
 /// A block compressed 30 % along z, past `|J − 1| = 0.25`, where `ln_1p`
 /// takes the backend's `log`.
-fn compressed() -> Fixture {
-    let model = block_model((3, 2, 2), |_| SILICONE, |_| false);
+///
+/// # Errors
+/// A [`ConformanceError`] if its model cannot be built.
+pub fn compressed() -> Result<Fixture, ConformanceError> {
+    let model = block_model((3, 2, 2), |_| SILICONE, |_| false)?;
     let displacements = deformation(&model, 0.03, 0.02)
         .iter()
         .zip(model.rest_positions())
         .map(|(u, p)| [u[0], u[1], u[2] - 0.3 * p[2]])
         .collect();
-    Fixture {
+    Ok(Fixture {
         name: "compressed past |J - 1| = 0.25",
         shows: |_, m| m.jacobian < 0.75,
         displacements,
@@ -521,7 +606,7 @@ fn compressed() -> Fixture {
         dt: 1e-5,
         damping: 30.0,
         anchors: None,
-    }
+    })
 }
 
 /// How close the fixture's step comes to where an output jumps, read from
@@ -555,6 +640,11 @@ impl Margins {
     /// Assert every margin: 1 µm of depth, 0.1 µm of slip, 1e-4 of reach, no
     /// grid change within 1 µm, and 0.1 of `J` (at `J` = 0.002 the pressures
     /// at f32 missed their bar).
+    ///
+    /// # Panics
+    /// Where a margin is not clear, naming the fixture `name` and the margin:
+    /// a test's failure, since a step that near a jump says nothing about
+    /// conformance.
     pub fn assert_clear(&self, name: &str) {
         assert!(
             self.touch > 1e-6,
@@ -597,6 +687,7 @@ fn fine_changes(obstacle: &Obstacle, point: [f64; 3]) -> bool {
 
 /// The margins of `fixture`'s step, from the state `before` it and the
 /// phase outputs of it, at f64 on the CPU's values.
+#[must_use]
 pub fn margins(fixture: &Fixture, before: &Snapshot, outputs: &PhaseOutputs) -> Margins {
     let (model, obstacle) = (&fixture.model, &fixture.obstacle);
     let (dt, damping) = (fixture.dt, fixture.damping);
@@ -691,4 +782,14 @@ pub fn margins(fixture: &Fixture, before: &Snapshot, outputs: &PhaseOutputs) -> 
         }
     }
     margins
+}
+
+/// The smaller of `a` and `b`, or `NaN` if either is: a margin that reads a
+/// `NaN` must not pass as clear.
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
 }

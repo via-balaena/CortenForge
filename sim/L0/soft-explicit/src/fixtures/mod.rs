@@ -4,9 +4,10 @@
 //!
 //! A public module rather than a `test-fixtures` feature (plan §16f): code
 //! behind a feature is neither coverage-measured nor doc-checked, and these
-//! fixtures define what the kill criteria measure. `sim-gpu`'s conformance
+//! fixtures define what the kill criteria measure. The GPU executors'
 //! tests and the benchmarks use them too.
 
+pub mod conformance;
 pub mod golden;
 pub mod grid;
 pub mod partial_slip;

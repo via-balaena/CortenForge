@@ -12,8 +12,8 @@ use sim_soft_explicit::executor::{Executor, Monitors, PhaseOutputs, Snapshot, ri
 use sim_soft_explicit::f64 as shared;
 
 use super::super::GpuExecutor;
-use super::fixtures::{self, Fixture, Margins};
 use super::{context, relative_difference};
+use sim_soft_explicit::fixtures::conformance::{self as fixtures, Fixture, Margins};
 
 /// What one step of a fixture gives an executor.
 struct Step {
@@ -292,7 +292,7 @@ fn every_phase_matches_the_cpu_at_f32_on_every_fixture() {
         return;
     }
     let mut failures = Vec::new();
-    for fixture in fixtures::all() {
+    for fixture in fixtures::all().unwrap() {
         let (record, over) = conform(&fixture);
         for line in record {
             println!("{line}");

@@ -72,7 +72,10 @@ fn every_shared_file_is_compiled_at_both_precisions_and_translated() {
             "{module} includes differ from the translated and emitted lists"
         );
     }
-    for (dir, listed) in [("src/shared", SOURCES.len()), ("src/kernels", KERNEL_SOURCES.len())] {
+    for (dir, listed) in [
+        ("src/shared", SOURCES.len()),
+        ("src/kernels", KERNEL_SOURCES.len()),
+    ] {
         let on_disk = std::fs::read_dir(format!("{}/{dir}", env!("CARGO_MANIFEST_DIR")))
             .unwrap()
             .count();

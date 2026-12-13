@@ -70,8 +70,14 @@ fn every_kernel_passes_the_dialect_and_emits_an_entry() {
     for name in KERNEL_NAMES {
         let k = sim_wgsl_gen::ptx::kernel(&all, name, Options::default())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(k.text.starts_with(&format!(".visible .entry {name}(")), "{name}");
-        assert!(!k.text.contains("fma") && !k.text.contains(".ftz"), "{name}");
+        assert!(
+            k.text.starts_with(&format!(".visible .entry {name}(")),
+            "{name}"
+        );
+        assert!(
+            !k.text.contains("fma") && !k.text.contains(".ftz"),
+            "{name}"
+        );
     }
 }
 
@@ -118,7 +124,10 @@ fn the_element_inlines_into_a_kernel_rounded_as_the_cpu_rounds() {
         let text = e.finish();
         for line in text.lines().map(str::trim) {
             let op = line.split_whitespace().next().unwrap_or("");
-            assert!(!op.starts_with("fma") && !op.contains(".ftz") && !op.contains(".approx"), "{line}");
+            assert!(
+                !op.starts_with("fma") && !op.contains(".ftz") && !op.contains(".approx"),
+                "{line}"
+            );
             if (op.starts_with("add.") || op.starts_with("sub.") || op.starts_with("mul."))
                 && op.rsplit('.').next() == Some("f32")
             {
