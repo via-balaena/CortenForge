@@ -78,7 +78,7 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
 | M3 | The kernel dialect, and the CPU executor on it | The CPU executor's runs bit for bit as before (`tube_release`, `executor`) |
 | M4 | `sim-cuda`'s driver module | Context, module, memory and graph tests pass on the 4070 Ti, and skip cleanly with no driver |
 | M5 | The executor | Every phase bit for bit against the CPU f32 on every `sim-gpu` conformance fixture; the tube's run identical |
-| M6 | Measured | The tube at 10k, 50k and 100k against Leg 0 (§10a): wall time a step, GPU time a step |
+| M6 | Measured, then real time, then drawn | The tube at 10k, 50k and 100k against Leg 0 (§10a); the overheads removed, bit for bit; Leg 0's 10k run drawn live at real time (see "M6, extended") |
 
 ### Status (2026-12-13)
 
@@ -327,6 +327,69 @@ The crate keeps its name for now. A rename (it will emit more than WGSL) is cosm
     - The kernels are emitted plain.
     - Nothing is measured yet. One sign, from the test that checks the tube's run: K2's 19 252 steps took 2.2 s on
       CUDA and 19.5 s on the CPU executor at f32, each with its model and executor built, the JIT included.
+
+### M6, extended: measured, then real time, then drawn (Jon, 2026-12-13)
+
+M6 was the measurement alone. Jon extended it: its end is the tube on its mandrel drawn live, in real time.
+
+- **What real time is here.** Leg 0's run (§10a; plan §15b's case 0, the tube example's defaults) simulates 1.235 s.
+  The 10k tube takes 14 433 steps over it, so real time is at most 85.6 µs a step, wall, every step included. Leg 0's
+  wgpu executor took 120–127 µs: 1.40–1.48 times real time. The 100k tube's 37 993 steps leave 32.5 µs a step, against
+  Leg 0's 209 µs.
+- **M6a, measured.** The CUDA executor on Leg 0's runs at 10k, 50k and 100k:
+  - wall a step;
+  - GPU a step, by events around the step's graph;
+  - each kernel's share, launched kernel by kernel;
+  - the estimate's cost, and what the host does a step.
+  These go beside Leg 0's table, and so do the first two at 10k for the CPU executor here.
+- **M6b, the overheads removed.** Each change below keeps M5's suite bit for bit, and each is measured against M6a.
+  The candidates, in the order M6a ranks them:
+  - The step's values written inside the graph, or several steps as one graph over a ring of values, so the host
+    launches once for many steps. Q4: one graph of 50 steps cost 9.9 µs a step against 11.1.
+  - The estimate run on the device, with no reads until its quotients.
+  - Fewer kernels a step: the copies between records folded into the kernels that write them, and the flags into
+    their counts.
+  - The spike's tuning, value numbering and `.maxnreg`, kernel by kernel; B3′'s bar (§10c of the spike plan) applies.
+  - Why `contact` costs about 20 µs at every size (Leg 0, not measured there).
+- **M6c, drawn live.** A Bevy app (L1; `sim-bevy-soft` replays recorded runs, and keeps its solver out of the frame
+  loop by design, so this is its own):
+  - The CUDA executor steps Leg 0's 10k run on a thread of its own, paced to the wall clock.
+  - Each frame takes the latest snapshot and draws the tube's surface (`ExplicitModel::surface_triangles`), coloured
+    by contact pressure, and the mandrel at its pose.
+  - On screen: simulated time over wall time. Below 1 it runs in slow motion, and says so.
+- **M6a, the first measurement** (2026-12-13; `cargo run --release -p sim-cuda --example tube_timing`). Leg 0's runs
+  as Leg 0 timed them: from the stepping loop's start to the final snapshot, estimates and reads included. The
+  host's time is split by kind: the step estimates, the reads, and queuing and launching the phases. Three runs each:
+
+  | Mesh | Steps | Estimates | Wall a step | Simulated over wall | Host: estimates, reads, phases (µs a step) | Leg 0 (wgpu), wall a step |
+  |---|---|---|---|---|---|---|
+  | 10k | 14 433 | 30 | 91.5–116.9 µs | 0.73–0.94 | 33–57, 44–48, 10–15 | 120.1–126.7 µs |
+  | 50k | 26 053 | 54 | 125.0–142.1 µs | 0.33–0.38 | 34–45, 78–85, 10–12 | 163.9–167.1 µs |
+  | 100k | 37 993 | 77 | 166.0–177.2 µs | 0.18–0.20 | 40–51, 114–123, 10–12 | 209.0–209.6 µs |
+  | 10k, CPU at f32 | 14 433 | 30 | 1 051 µs | 0.08 | 165, 16, 870 | |
+
+  - **Already faster than Leg 0** at every size: 0.72–0.97 of its wall time a step at 10k, 0.75–0.87 at 50k,
+    0.79–0.85 at 100k.
+  - **The estimate is the largest overhead and the noisiest.** It costs 33–57 µs a step at 10k, about 20 ms for each
+    of 30 estimates. It reads two maxima back each of its 100 iterations, so it waits on the host 200 times; its spread
+    across runs is most of the 10k run's.
+  - **The reads are the GPU's step.** A monitor read waits for the steps queued since the last, so the reads' time
+    is close to the GPU's time a step: about 45 µs at 10k, 80 at 50k, 120 at 100k. Leg 0's GPU time was 58, 88 and
+    125 µs.
+  - **Launching costs 10–15 µs a step**, the step's values kernel and graph launch.
+  - **Real time at 10k** needs 85.6 µs. Without the estimate's round trips the step is about 60 µs, so the device-side
+    estimate comes first in M6b. At 100k the GPU alone takes about 120 µs against 32.5, so real time there needs
+    faster kernels, not fewer overheads.
+- **The gate.**
+  - M6a's table, measured.
+  - Every M6b change bit for bit, M5's suite and the tube's run included.
+  - The app shows Leg 0's 10k run from rest to the end of the hold at simulated over wall time of at least 1, on
+    the 4070 Ti, with the frame rate kept. 50k and 100k are reported, not gated.
+- **Risks.**
+  - The window and CUDA share the GPU. Windows time-slices graphics and compute, so a frame may delay steps; M6c
+    measures it.
+  - Real time may need several steps a graph, and then the drawn state lags the newest step by up to that many
+    steps. At 10k that is under a millisecond of simulated time.
 
 ## 6. Not decided here
 
