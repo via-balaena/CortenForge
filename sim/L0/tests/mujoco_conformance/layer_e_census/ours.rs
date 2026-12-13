@@ -281,9 +281,39 @@ pub fn model_json(m: &Model) -> Value {
         "body_bvh_depth": m.bvh_depth.iter().take(body_nodes).collect::<Vec<_>>(),
         "body_bvh_nodeid": opt_ids(m.bvh_nodeid.iter().take(body_nodes).copied()),
     });
+    let flex_ranges: Vec<_> = (0..m.nflex)
+        .filter_map(|f| {
+            let adr = m.flex_bvhadr.get(f).copied().flatten()?;
+            let num = m.flex_bvhnum.get(f).copied().unwrap_or(0);
+            (num > 0).then_some(adr..adr + num)
+        })
+        .collect();
+    let flex_bvh_child: Vec<_> = flex_ranges
+        .iter()
+        .cloned()
+        .flat_map(|r| {
+            m.bvh_child
+                .get(r)
+                .unwrap_or(&[])
+                .iter()
+                .map(|&c| opt_ids(c))
+        })
+        .collect();
+    let flex_bvh_depth: Vec<_> = flex_ranges
+        .iter()
+        .cloned()
+        .flat_map(|r| m.bvh_depth.get(r).unwrap_or(&[]).iter().copied())
+        .collect();
+    let flex_bvh_nodeid = opt_ids(
+        flex_ranges
+            .into_iter()
+            .flat_map(|r| m.bvh_nodeid.get(r).unwrap_or(&[]).iter().copied()),
+    );
     let hierarchies = json!({
         "mesh_bvhadr": opt_ids(m.mesh_bvhadr.iter().copied()), "mesh_bvhnum": m.mesh_bvhnum,
         "flex_bvhadr": opt_ids(m.flex_bvhadr.iter().copied()), "flex_bvhnum": m.flex_bvhnum,
+        "flex_bvh_child": flex_bvh_child, "flex_bvh_depth": flex_bvh_depth,
+        "flex_bvh_nodeid": flex_bvh_nodeid,
         "nbvhdynamic": m.nbvhdynamic, "nbvhstatic": m.nbvhstatic, "nbvh": m.bvh_depth.len(),
     });
     merge([

@@ -592,6 +592,9 @@ pub fn model_diff(ours: &Value, mj: &Value) -> Vec<String> {
         "mesh_bvhnum",
         "flex_bvhadr",
         "flex_bvhnum",
+        "flex_bvh_child",
+        "flex_bvh_depth",
+        "flex_bvh_nodeid",
         "nbvhdynamic",
     ] {
         d.exact(f);
@@ -893,6 +896,33 @@ mod tests {
             let mut ours = mj.clone();
             nudge(&mut ours[f]);
             assert_eq!(model_diff(&ours, &mj), [f]);
+        }
+    }
+
+    /// Each flex's hierarchy nodes (`flex_bvh_child`, `flex_bvh_depth`,
+    /// `flex_bvh_nodeid`) are compared exactly, inner nodes and leaves alike.
+    #[test]
+    fn each_flex_hierarchy_node_field_is_compared() {
+        let mj = json!({
+            "body_quat": [],
+            "geom_quat": [],
+            "nflex": 1,
+            "flex_bvhadr": [0],
+            "flex_bvhnum": [3],
+            "flex_bvh_child": [[1, 2], [-1, -1], [-1, -1]],
+            "flex_bvh_depth": [0, 1, 1],
+            "flex_bvh_nodeid": [-1, 0, 1],
+        });
+        assert_eq!(model_diff(&mj, &mj), Vec::<String>::new());
+        for (field, wrong) in [
+            ("flex_bvh_child", json!([[2, 1], [-1, -1], [-1, -1]])),
+            ("flex_bvh_depth", json!([0, 2, 1])),
+            ("flex_bvh_nodeid", json!([0, 0, 1])),
+            ("flex_bvh_nodeid", json!([-1, 1, 0])),
+        ] {
+            let mut ours = mj.clone();
+            ours[field] = wrong;
+            assert_eq!(model_diff(&ours, &mj), [field]);
         }
     }
 

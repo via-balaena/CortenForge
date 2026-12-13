@@ -3,9 +3,10 @@
 # (assets/census/docs/) and MuJoCo's golden data for it (assets/census/golden/).
 # Both only gain files: a doc's golden is never regenerated or edited to make it
 # agree, and a doc is never edited or removed, so the census can only see more.
-# bounds.json and fields.json (MuJoCo's geom bounds, and the fields the goldens
-# hold since Rigid-loading RL-12e, for the goldens written before they held
-# them) are written once, like a golden. The manifest only gains lines, and
+# bounds.json, fields.json and flex_bvh.json (MuJoCo's geom bounds, the fields
+# the goldens hold since Rigid-loading RL-12e, and each flex's hierarchy nodes
+# since RL-12e2, for the goldens written before they held them) are written
+# once, like a golden. The manifest only gains lines, and
 # names each doc and only docs. The four
 # files the census rewrites by design — golden/meta.json, verdicts.tsv,
 # divergences.tsv and manifest.tsv — are the exceptions to "no modified file".

@@ -199,6 +199,7 @@ def model_json(m):
         'flex_edgenum': ints(m.flex_edgenum), 'flex_elemnum': ints(m.flex_elemnum),
         'flexvert_bodyid': ints(m.flex_vertbodyid),
         **fields_since_rl12e(m),
+        **fields_since_rl12e2(m),
     }
 
 
@@ -213,8 +214,7 @@ def fields_since_rl12e(m):
     site, -1 for none. Of the bounding-volume hierarchies, the counts, each
     body's, mesh's and flex's address and node count, and the bodies' nodes
     whole, which come first. Not the meshes' nodes, which mesh_bvh_parity.rs
-    compares, nor a flex's, which flex_data_parity.rs compares on its own
-    documents.
+    compares; each flex's nodes are in fields_since_rl12e2.
     """
     body_nodes = int(np.sum(m.body_bvhnum))
     heights = []
@@ -248,6 +248,28 @@ def fields_since_rl12e(m):
         'mesh_bvhadr': ints(m.mesh_bvhadr), 'mesh_bvhnum': ints(m.mesh_bvhnum),
         'flex_bvhadr': ints(m.flex_bvhadr), 'flex_bvhnum': ints(m.flex_bvhnum),
         'nbvhdynamic': int(m.nbvhdynamic), 'nbvhstatic': int(m.nbvhstatic), 'nbvh': int(m.nbvh),
+    }
+
+
+def fields_since_rl12e2(m):
+    """Each flex's bounding-volume hierarchy nodes (../flex_bvh.json holds them
+    for the goldens with nflex > 0 written before Rigid-loading RL-12e2,
+    gen_census_flex_bvh.py): its children, depths and element ids, sliced from
+    bvh_* by flex_bvhadr and flex_bvhnum (MuJoCo's model bvh_aabb is zero on
+    every flex node; the boxes live in mjData).
+    """
+    bvh_child = np.asarray(m.bvh_child).reshape(-1, 2)
+    child, depth, nodeid = [], [], []
+    for f in range(m.nflex):
+        adr, num = int(m.flex_bvhadr[f]), int(m.flex_bvhnum[f])
+        if adr >= 0 and num > 0:
+            child.extend(ints(c) for c in bvh_child[adr:adr + num])
+            depth.extend(ints(m.bvh_depth[adr:adr + num]))
+            nodeid.extend(ints(m.bvh_nodeid[adr:adr + num]))
+    return {
+        'flex_bvh_child': child,
+        'flex_bvh_depth': depth,
+        'flex_bvh_nodeid': nodeid,
     }
 
 
