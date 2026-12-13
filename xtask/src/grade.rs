@@ -7927,6 +7927,20 @@ tier_up_features = { sneaky = "App" }
         root
     }
 
+    /// A path under `root` whose children's metadata cannot be read: the
+    /// regular file `afile` that [`walk_fixture`] made, so a child yields
+    /// ENOTDIR. ⚠ Not on Windows, which reports a regular file's child as
+    /// merely not found (os error 3), the honest "absent" `try_exists` must
+    /// keep. There the path is one whose name holds a character Windows
+    /// refuses, `<` (os error 123), whose metadata cannot be read either.
+    fn unstat_able(root: &Path) -> PathBuf {
+        if cfg!(windows) {
+            root.join("a<b")
+        } else {
+            root.join("afile")
+        }
+    }
+
     #[test]
     fn glob_rs_files_collects_nested_sources_and_ignores_other_extensions() {
         let root = walk_fixture(
@@ -7935,9 +7949,16 @@ tier_up_features = { sneaky = "App" }
         );
         let found = glob_rs_files(&root.to_string_lossy()).expect("walk");
         assert_eq!(found.len(), 2, "collected {found:?}");
-        assert!(found.iter().any(|p| p.ends_with("lib.rs")), "{found:?}");
+        // By path components, not by string suffix: on Windows the walk gives
+        // `inner\deep\mod.rs`, which no `/`-separated suffix matches.
         assert!(
-            found.iter().any(|p| p.ends_with("inner/deep/mod.rs")),
+            found.iter().any(|p| Path::new(p).ends_with("lib.rs")),
+            "{found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|p| Path::new(p).ends_with("inner/deep/mod.rs")),
             "{found:?}"
         );
     }
@@ -7960,7 +7981,7 @@ tier_up_features = { sneaky = "App" }
         // has no src/", i.e. from "zero violations". `try_exists` keeps
         // the two apart.
         let root = walk_fixture("not-a-dir", &["afile"]);
-        let src = root.join("afile").join("src");
+        let src = unstat_able(&root).join("src");
         assert!(
             !src.exists(),
             "precondition: the old check answers 'absent'"
@@ -8087,7 +8108,7 @@ tier_up_features = { sneaky = "App" }
         let root = walk_fixture("safety-not-a-dir", &["afile"]);
         grade_safety(
             &sh,
-            &root.join("afile").to_string_lossy(),
+            &unstat_able(&root).to_string_lossy(),
             CrateProfile::Layer0,
         )
         .expect_err("an unstat-able src/ must not vanish into the Manual arm");
