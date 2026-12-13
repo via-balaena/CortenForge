@@ -1129,6 +1129,7 @@ mod tests {
         inner: ShapeSphere,
         nan_on_projected_tip: bool,
         nan_all_distances: bool,
+        no_gradient: bool,
     }
 
     impl PhysicsShape for PatchNanIntervalSphere {
@@ -1152,6 +1153,9 @@ mod tests {
         }
 
         fn gradient(&self, local_point: &Point3<f64>) -> Option<Vector3<f64>> {
+            if self.no_gradient {
+                return None;
+            }
             if self.nan_all_distances && local_point.coords.iter().any(|v| v.is_nan()) {
                 return Some(-Vector3::z());
             }
@@ -1188,6 +1192,7 @@ mod tests {
             inner: ShapeSphere::new(grid_b, 1.0),
             nan_on_projected_tip: true,
             nan_all_distances: false,
+            no_gradient: false,
         };
         let pose_a = Pose::identity();
         let pose_b = Pose::from_position(Point3::new(1.5, 0.0, 0.0));
@@ -1212,10 +1217,14 @@ mod tests {
             ),
             nan_on_projected_tip: false,
             nan_all_distances: true,
+            no_gradient: true,
         };
-        let all_nan_contacts = octree_contact_detect(&a, &pose_a, &b_all_nan, &pose_b, 0.1, 2);
-        assert!(!all_nan_contacts.is_empty());
-        assert!(all_nan_contacts.iter().any(|c| c.penetration.is_nan()));
+        let ab_contacts = octree_contact_detect(&a, &pose_a, &b_all_nan, &pose_b, 0.1, 2);
+        assert!(!ab_contacts.is_empty());
+        assert!(ab_contacts.iter().any(|c| c.penetration.is_nan()));
+        let ba_contacts = octree_contact_detect(&b_all_nan, &pose_b, &a, &pose_a, 0.1, 2);
+        assert!(!ba_contacts.is_empty());
+        assert!(ba_contacts.iter().any(|c| c.penetration.is_nan()));
     }
 
     #[test]
@@ -1225,6 +1234,7 @@ mod tests {
             inner: ShapeSphere::new(grid, 1.0),
             nan_on_projected_tip: false,
             nan_all_distances: true,
+            no_gradient: false,
         };
         let pose = Pose::from_position(Point3::new(0.0, 0.0, 0.8));
         let contacts = octree_plane_detect(&shape, &pose, &Vector3::z(), 0.0, 0.1, 4);

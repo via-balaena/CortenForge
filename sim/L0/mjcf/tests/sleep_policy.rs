@@ -543,7 +543,7 @@ fn init_sleep_is_checked_even_when_try_make_data_refuses_another_check() {
         )
         .replace(
             r#"<body name="b" pos="0 0 0.2985" sleep="init"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body>"#,
-            r#"<body name="b" pos="0 0 2" sleep="init"><joint type="slide" axis="1 0 0" damping="1"/><joint type="slide" axis="1 0 0" damping="1"/><geom type="sphere" size="0.1" mass="1"/></body>"#,
+            r#"<body name="b" pos="0 0 2" sleep="init"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="1 0 0"/><geom type="sphere" size="0.1" mass="1"/></body>"#,
         );
     let coaxial =
         load_model(&coaxial_xml).expect("co-axial simple slides load under implicitspringdamper");

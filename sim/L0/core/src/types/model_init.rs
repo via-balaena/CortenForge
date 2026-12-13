@@ -984,6 +984,10 @@ impl Model {
     ///
     /// # Errors
     /// The first [`TendonError`] found.
+    ///
+    /// # Panics
+    /// Panics if `tendon_adr`, `tendon_num` or `wrap_type` is shorter than the
+    /// model's tendons and wraps.
     pub fn check_tendons(&self) -> Result<(), TendonError> {
         for tendon in 0..self.ntendon {
             let path = self.tendon_adr[tendon]..self.tendon_adr[tendon] + self.tendon_num[tendon];
