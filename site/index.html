@@ -344,7 +344,7 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
         </div>
       </div>
 
-      <p class="stack-note">70 crates outside <code>examples/</code>. Pure Rust with no framework dependencies in the physics and mesh cores; the mold-CSG stage in <code>cf-cast</code> builds a C++ kernel with CMake (fetched at build time), so building it needs CMake and a C++ compiler, and the facade leaves it out for now. Layer-0 core crates are checked against the <code>wasm32-unknown-unknown</code> target as part of the quality gate.</p>
+      <p class="stack-note">70 crates outside <code>examples/</code>. Pure Rust with no framework dependencies in the physics and mesh cores; the mold-CSG stage in <code>cf-cast</code> runs Manifold through <code>manifold-rust</code>, a pure-Rust port, so building it compiles no C or C++; the facade still leaves <code>cf-cast</code> out until it is published. Layer-0 core crates are checked against the <code>wasm32-unknown-unknown</code> target as part of the quality gate.</p>
     </section>
 
     <section>

@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
 
 # Only `release` writes. build-check runs build scripts for ~280 transitive
-# crates plus a C++ kernel fetched at build time, and sbom runs an unpinned
+# crates, and sbom runs an unpinned
 # `cargo install`; both get read-only.
 permissions:
   contents: read
@@ -88,7 +88,7 @@ jobs:
           # The list every other Linux job installs — a divergent list on a
           # BLOCKING leg would fail only at tag time, invisible on every PR.
           # ⚠ NOT the notes' list: this job only COMPILES (no GPU driver), and
-          # the runner preinstalls cmake/g++/pkg-config that users lack.
+          # the runner preinstalls the C compiler and pkg-config that users lack.
           packages: libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - run: cargo build --release --locked -p cf-studio-gui --target ${{ matrix.target }}
 
@@ -245,14 +245,13 @@ jobs:
 
             There is no download; everything here is built from source.
 
-            You need a Rust toolchain (see `rust-toolchain.toml`), **CMake and a
-            C++ compiler** — `manifold-csg-sys` fetches a C++ kernel at build time
-            and builds it through CMake — and a working Vulkan or GL driver for the 3D views.
+            You need a Rust toolchain (see `rust-toolchain.toml`), **a C compiler
+            and linker**, and a working Vulkan or GL driver for the 3D views.
             On Debian/Ubuntu that is:
 
             ```
             sudo apt-get update
-            sudo apt-get install git cmake build-essential pkg-config \
+            sudo apt-get install git build-essential pkg-config \
               libwayland-dev libxkbcommon-dev libasound2-dev \
               libudev-dev mesa-vulkan-drivers
             ```

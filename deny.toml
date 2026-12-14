@@ -40,7 +40,6 @@ allow = [
     "CC0-1.0",
     "MPL-2.0",
     "Unlicense",
-    "bzip2-1.0.6",
     # Font licenses — cover font ASSETS only (not code). Pulled in via
     # `bevy_egui` → `egui` → `epaint` → `epaint_default_fonts`, which
     # ships Hack + Ubuntu fonts. Compatible with the `MIT OR Apache-2.0` workspace
