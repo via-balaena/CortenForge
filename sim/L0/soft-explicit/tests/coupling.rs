@@ -548,7 +548,7 @@ fn a_run_from_a_set_state_is_the_same_on_a_fresh_executor_as_on_one_that_ran_bef
         stepper
     };
     let mut fresh = run(cpu::f32::CpuExecutor::new(&fixture.model, &fixture.obstacle).unwrap());
-    let mut reused = run(first.into_executor());
+    let mut reused = run(first.into_executor().unwrap());
     assert!(
         fresh.body_samples()[0].normal_force > 0.0,
         "the body presses the block from the first step"
@@ -562,6 +562,51 @@ fn a_run_from_a_set_state_is_the_same_on_a_fresh_executor_as_on_one_that_ran_bef
     assert_eq!(a.displacements, b.displacements, "the displacements");
     assert_eq!(a.velocities, b.velocities, "the velocities");
     assert_eq!(a.anchors, b.anchors, "the anchors");
+}
+
+#[test]
+fn an_executor_taken_from_a_coupled_run_holds_the_obstacle_still_without_the_coupling() {
+    // The executor of a coupled run, given to a loop without the coupling,
+    // kept the run's last two step poses: on every step the obstacle jumped
+    // back and moved through that step's motion again, doing work on whatever
+    // it touched. It comes back on a track of one pose, the body's last, and
+    // stays there. Here, struck mid-impact, the free block is still under the
+    // body: the old executor's first uncoupled step did 8 % of the work done
+    // so far again; after it the block was out of reach.
+    let fixture = coupling::strike().unwrap();
+    let mut coupled = fixture
+        .stepper(cpu::f32::CpuExecutor::new(&fixture.model, &fixture.obstacle).unwrap())
+        .unwrap();
+    while coupled
+        .body_samples()
+        .iter()
+        .filter(|s| s.normal_force > 0.0)
+        .count()
+        < 2
+    {
+        coupled.step().unwrap();
+    }
+    let time = coupled.time();
+    // The obstacle's work so far: cumulative, so a still obstacle keeps it.
+    let before = coupled.executor_mut().monitors().obstacle_work;
+    let config = StepperConfig {
+        monitor_every: 1,
+        ..StepperConfig::new(fixture.damping)
+    };
+    let mut free = Stepper::new(coupled.into_executor().unwrap(), config, time);
+    for _ in 0..20 {
+        free.step().unwrap();
+    }
+    let work: Vec<f64> = free
+        .samples()
+        .iter()
+        .map(|s| s.monitors.obstacle_work)
+        .collect();
+    println!("  the obstacle's work at the handoff {before:e}, then at each read {work:?}");
+    assert!(
+        work.iter().all(|&w| w == before),
+        "the obstacle did work after the coupling was dropped: {before:e} at the handoff, then {work:?}"
+    );
 }
 
 /// A bounce on `executor`, run until the body has left the pad and 0.1 s

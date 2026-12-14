@@ -376,9 +376,22 @@ impl<E: Executor> Stepper<E> {
     /// The executor, the loop given up: a run that goes on under another
     /// configuration, as a catch does after its settle, builds a new loop
     /// around it ([`Stepper::new`]).
-    #[must_use]
-    pub fn into_executor(self) -> E {
-        self.executor
+    ///
+    /// A coupled run's executor comes back on a track of one pose, the body's
+    /// last, so the obstacle stays where the body came to. Left posed step by
+    /// step it would keep the last step's two poses, and a loop without the
+    /// coupling would replay that step's motion on every step. A one-pose
+    /// track holds its pose at every time, so its interval is any positive.
+    ///
+    /// # Errors
+    /// An [`ObstacleError`] if the coupled body's last pose is not a unit
+    /// quaternion with a finite translation: the run had already broken.
+    pub fn into_executor(mut self) -> Result<E, ObstacleError> {
+        if let Some(coupling) = &self.coupling {
+            self.executor
+                .set_poses(self.time, 1.0, &[coupling.state.pose])?;
+        }
+        Ok(self.executor)
     }
 
     /// The step size in use.

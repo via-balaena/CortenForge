@@ -512,6 +512,11 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   - **On the 10k pocket the nominal arrival is thrown back.** At 10 m/s the liner's face slips, then sticks to the
     booster and is sheared down, and the shear throws it back up at 2 m/s. The 10k pocket grips far too hard (R3),
     and this is the plan's unsized band; it is the CUDA test of that strike, bit for bit over 371 steps.
+  - **The review** (`/code-review` of R1 to here, before the PR) found one fault. A coupled run's executor, taken by
+    `Stepper::into_executor` into a loop without the coupling, kept the last step's two poses, and on every step the
+    obstacle jumped back and moved through that step's motion again. No caller did that yet: each coupled again. It
+    now comes back on a track of one pose, the body's last. `tests/coupling.rs` checks it: struck mid-impact, the old
+    executor's first uncoupled step did 8 % of the work so far again.
   - **Still to do before stage A:** T5's miss bound on the nominal arrival; T2's, T5's and T6's readings in the sizing
     tool.
 

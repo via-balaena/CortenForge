@@ -125,7 +125,9 @@ fn main() {
             continue;
         }
         // Let go.
-        let executor = stepper.into_executor();
+        let executor = stepper
+            .into_executor()
+            .expect("the held booster's last pose is a sound pose");
         let mut free = Stepper::new(executor, StepperConfig::new(0.0), hold_end);
         let body = RigidBody::new(
             BOOSTER_MASS,

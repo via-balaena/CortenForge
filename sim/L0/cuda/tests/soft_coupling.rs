@@ -278,8 +278,16 @@ fn the_booster_striking_the_10k_pockets_funnel_is_bit_for_bit_coupled() {
     )
     .unwrap();
     let pose = booster.upright(0.0, 0.0, touch + 0.05);
-    let mut cpu = Stepper::new(on_cpu.into_executor(), StepperConfig::new(0.0), start);
-    let mut cuda = Stepper::new(on_cuda.into_executor(), StepperConfig::new(0.0), start);
+    let mut cpu = Stepper::new(
+        on_cpu.into_executor().unwrap(),
+        StepperConfig::new(0.0),
+        start,
+    );
+    let mut cuda = Stepper::new(
+        on_cuda.into_executor().unwrap(),
+        StepperConfig::new(0.0),
+        start,
+    );
     for stepper in [&mut cpu as &mut dyn Couple, &mut cuda] {
         stepper.start(body, pose);
     }
