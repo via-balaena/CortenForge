@@ -39,6 +39,21 @@ Proposed here, for Jon to confirm or change:
 8. **Tet4 throughout.** Tet10 comes after the catch, as decided: the element and the physics do not change in the
    same step.
 
+From Jon, later on 2026-12-13, after §9's estimates were reworked:
+
+9. **A grip band.** The bore grips the booster over a band of length `ℓ`, and below it steps back out to clearance.
+   A bore that grips all the way down brakes harder the deeper the booster goes, so its peak is about twice its mean.
+   A band brakes at a nearly constant force, so a faster arrival goes deeper, not harder (§9).
+10. **Damping.** The settle runs at its own mass damping, chosen to settle fastest (§5). The catch runs with none: all
+    its loss is physical, friction's and the liner's own. The liner's loss is a fixed material property, its
+    viscosity set to 10 % of critical at the booster's rocking frequency in the band, which R3 measures (§9).
+11. **T3 asks that the booster stay caught** (§8), not that it never move up: a small spring-back at the stop is
+    physics.
+12. **The sizing has two stages** (§8): a grid over the band's five variables, as a baseline, then an evolutionary
+    search over a free bore profile. The evolved design must beat the baseline before its held-out run counts.
+13. **The Goodhart rules live in the sizing tool**, not in `goodhart-gate`. Jon owns the held-out file; it runs once,
+    on the frozen design; the result is logged to a file that is only appended to, and committed.
+
 ## 3. The booster
 
 - **Its frame.** The origin is the centre of mass, and `z` runs along the axis toward the nose. The base is at
@@ -67,21 +82,23 @@ Proposed here, for Jon to confirm or change:
 
 ### 4a. Its shape
 
-Starting values. §8's sizing sets the four marked †.
+Starting values. §8's sizing sets the five marked †.
 
 - **A rigid pit**: a concrete silo of radius 3.2 m and depth 7 m. The liner is bonded to its wall and floor, so the
   nodes there are held.
-- **The liner's bore**, from the top:
+- **The liner's bore**, from the top (decision 9):
   - the mouth: radius 2.5 m, 0.65 m of clearance around the booster;
-  - the funnel: narrowing to the throat over 2.5 m, a half-angle of 17° †;
-  - the throat: radius 1.75 m †, 0.10 m (5.4 %) inside the booster, straight down to the floor pad;
+  - the funnel: narrowing to the band over 2.5 m, a half-angle of 17° †;
+  - the grip band: radius 1.75 m †, 0.10 m (5.4 %) inside the booster, 2 m long †;
+  - the relief: below the band the bore steps back out over 0.3 m to radius 2.0 m, 0.15 m of clearance, down to the
+    floor pad;
   - the floor pad: 0.8 m thick, with a vent of radius 0.8 m at its centre (§4c).
 - **The material**: Yeoh at `C₂ = 0` (neo-Hookean), μ = 0.3 MPa †, ν = 0.49 (the tube's case 0), ρ = 1100 kg/m³, and
-  the Kelvin–Voigt viscosity at Ecoflex 00-30's `η/μ` to start. Friction `μ_f` = 0.5 †.
+  the Kelvin–Voigt viscosity at Ecoflex 00-30's `η/μ` until R3 measures the rocking (decision 10). Friction
+  `μ_f` = 0.5 †.
 - **Why those values are plausible.** The tube's case 0, at 10 % interference with free walls, reads a contact
-  pressure of 0.124 μ. The catch needs a mean of about 38 kPa over 3 m of grip (§9), an eighth of 0.3 MPa. A liner
-  bonded to a rigid wall is stiffer than a free tube, and 5 % interference is half of 10 %, so the starting point is in
-  range. The sizing finds where.
+  pressure of 0.124 μ. The band needs a mean of about 85 kPa (§9), 0.28 μ at 0.3 MPa. A nearly incompressible liner
+  bonded to a rigid wall is far stiffer than a free tube, so the starting point is in range. The sizing finds where.
 
 ### 4b. The mesh
 
@@ -89,10 +106,13 @@ Starting values. §8's sizing sets the four marked †.
   `(r, z)` has two blocks, the wall and the floor pad, with the same nodes on the line they share. It is turned
   through `n_θ` cells, and each cell is split into six tetrahedra around one diagonal, as `Tube`'s are, so shared faces
   match. Nodes lie exactly on circles, as the tube's do.
+- **Built from a bore profile.** The bore is a polyline `r(z)` from the mouth to the floor pad, and the mesh is
+  generated from it: at each level the cross-section's nodes run from the bore out to the pit wall. §8's second stage
+  changes the shape with no new meshing code.
 - **The vent keeps the centre open**, so no element meets the axis.
 - **Three sizes**, in the spirit of the tube's 10k, 50k and 100k, fixed before any catch is run.
-- **Checks**: every element positively oriented; the smallest dihedral angle and the largest aspect ratio reported
-  for each size; the held nodes exactly those on the pit.
+- **Checks**, which are also §8's validity rules for any profile: every element positively oriented; the smallest
+  dihedral angle and the largest aspect ratio reported for each size; the held nodes exactly those on the pit.
 - A pocket that is not a solid of revolution could be meshed by `sim-soft`'s isosurface stuffing (`sdf_bridge`). This
   one does not need it.
 
@@ -123,6 +143,9 @@ Starting values. §8's sizing sets the four marked †.
 - **A catch starts from the settled pocket.** A settle run, with the booster held out of reach, ends when the kinetic
   energy is below 10⁻⁶ of the internal energy. Its state is kept (`Executor::snapshot`), and every catch starts from
   it (`Executor::set_state`).
+  - The settle runs at its own mass damping, about twice the liner's slowest angular frequency, which damps that mode
+    critically and settles fastest (decision 10). Damping more slows it again (R1, §7).
+  - The resting shape does not depend on the damping. R3 settles at two values and compares the sag.
 
 ## 6. The coupling
 
@@ -168,8 +191,8 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   - The cost is one read a step, which waits for the step to finish: 13 to 39 µs a step on the tube's three meshes
     (§7, R2).
 - **Real time leaves room for that read.** At full scale the stable step is far longer than the tube's: about 4 ms on a
-  10k-class pocket, by §9's estimate, against the tube's 85.6 µs. The CUDA executor takes about 70 µs a step at 10k,
-  and the read adds at most 39.
+  10k-class pocket by §9's estimate, and about 0.7 ms with the liner's viscosity, against the tube's 85.6 µs. The CUDA
+  executor takes about 70 µs a step at 10k, and the read adds at most 39.
 - **Moving the integration into the step's graph**, as a one-thread kernel, waits until a measurement asks for it.
 
 ### 6c. What the code gains
@@ -185,9 +208,8 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   §6a's four steps.
 - **Monitors.**
   - Gravity's work on the soft body (§5).
-  - The damping loss split into its two parts, mass damping and the material's viscosity. Mass damping is damping to
-    the ground: on the nodes that ride with the booster it acts as a brake that no real pocket has, so §8 caps its
-    share. Left for R4, where T5 reads it.
+  - No split of the damping loss: the catch has no mass damping (decision 10), so its damping loss is the
+    viscosity's alone.
   - The booster's state every step: pose, velocity, acceleration and the pocket's force on it
     (`Stepper::body_samples`).
 
@@ -197,8 +219,8 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 |---|---|---|
 | R1 | Gravity in the soft body (§5) | With `g = 0`, `cpubase` word for word. With `g` on, the CPU and CUDA executors bit for bit. A laterally confined column under its own weight settles to the oracle's top displacement, `ρ g H² / (2 (λ + 2μ))`, within 1 % on the finest mesh, at a strain of at most 1 %. The energy balance closes as before |
 | R2 | The coupling (§6) | The integrator alone: free flight is the exact parabola at the steps, to rounding, and an axisymmetric body's torque-free precession matches the analytic solution. Momentum: a booster striking a free-floating block (no gravity, no damping, nothing held) leaves the total momentum within 10⁻⁵ of the booster's at f32. The bounce: a flat base dropped frictionless on a confined pad (narrower than the base, far lighter than the booster, elastic, no damping; uniaxial strain, at most 1 %) stays in contact for `π √(m_b / k)`, with `k = (λ + 2μ) A / h`, and rebounds at its impact speed, both within 2 %. In the bounce, the booster's books: its change in kinetic and potential energy plus the obstacle work, within 1 % of its kinetic energy at impact. The CPU and CUDA executors bit for bit on a coupled run. The read's cost measured |
-| R3 | The geometry (§3, §4) | The booster's baked field against its exact formula at the grid points. The pocket's mesh checks (§4b). The pocket settles under gravity (§5) at each size with no inverted element; its sag reported. The stable step at each size measured |
-| R4 | The catch, sized (§8) | §8's targets on the nominal arrival, then the held-out arrivals reported once |
+| R3 | The geometry (§3, §4) | The booster's baked field against its exact formula at the grid points. The pocket's mesh, built from a bore profile, and its checks (§4b), at three sizes. The pocket settles under gravity at its own damping (§5) at each size with no inverted element; its sag reported, and the same within 1 % settled at two dampings. The stable step at each size measured. Gravity with the coupling: a light body at rest on a confined pad under gravity, the pad carrying its weight within 0.1 % and compressed within 1 % of `(m g / A + ρ g h / 2) h / (λ + 2μ)`, at a strain of at most 1 %. The booster at rest in the band: its rocking frequency and decay measured |
+| R4 | The catch, sized (§8) | Stage A's grid, then stage B's evolution, scored on the training arrivals; the chosen design's held-out run, once, reported against T1–T5 |
 | R5 | Drawn live | The catch, from engine cut to rest, in a Bevy app beside `tube-live`, at simulated over wall time of at least 1 on the 4070 Ti at the chosen size. The booster's speed, its deceleration in g and its depth are on screen, and the liner is coloured by contact pressure |
 
 ### Status (2026-12-13)
@@ -346,59 +368,93 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 
 ## 8. The sizing (R4)
 
-- **The targets, fixed before the first catch is run.** These are proposals; Jon fixes them.
+- **The targets, fixed before the first catch is run.** Proposals, except where marked as Jon's; Jon fixes them.
   - **T1, it stops**: the booster comes to rest with its base above the floor pad, or reaches the pad at 1 m/s or
     less.
-  - **T2, gently enough**: its deceleration, averaged over 10 ms, peaks at 4 g or less.
-  - **T3, no rebound**: once stopped, it never rises faster than 0.5 m/s, and within 3 s it is at rest (under
-    1 cm/s) inside the pocket.
+  - **T2, gently enough**: its deceleration, averaged over 10 ms, peaks at 4 g or less. The 10 ms is two or three
+    steps on the 10k-class pocket, so T2 counts only once the 50k and 100k-class runs agree.
+  - **T3, it stays caught** (Jon, decision 11): after its lowest point the base never rises more than 0.5 m, and
+    within 5 s of first stopping it is at rest (under 1 cm/s) inside the pocket.
   - **T4, held**: at rest, the pocket's vertical force on it equals its weight within 1 %.
-  - **T5, valid**: no inverted element; the liner's largest principal stretch at most 2; the energy balance closes;
-    and mass damping removes at most 5 % of the booster's 1.25 MJ.
-- **The variables and their bounds, fixed before too**: the funnel's half-angle, 5–25°; the throat's interference,
-  1–8 % of the radius; the liner's μ, 0.1–1 MPa; the friction `μ_f`, 0.3–0.8.
-- **Sized on the nominal arrival only**: 10 m/s, on the axis, upright, on the 10k-class mesh.
-- **Held out**: arrivals the sizing never sees, run once, after the design is fixed, and reported against T1–T5:
-  - 8 and 12 m/s;
-  - 0.3 m off the axis;
-  - tilted 2°;
-  - drifting sideways at 1 m/s;
-  - all three of the last at once.
-
-  This is the Goodhart guard: the sizing can tune itself to the nominal arrival, and cannot see these. Jon owns the
-  set, and can change it before R4 starts.
-- **Then the finer meshes.** The chosen design runs at the 50k and 100k-class sizes, to show its readings converge.
+  - **T5, valid**: no inverted element; the liner's largest principal stretch at most 2; the whole system's energy
+    balance (the booster's and the pocket's, as R2 read it) closes within 1 % of the energy the pocket takes.
+- **Validity is pass or fail, never a score.** A design that breaks T5 or the mesh checks (§4b) is discarded, not
+  traded against its other margins.
+- **The score**: a design's worst margin across T1–T4, each as a fraction of its limit, over the training arrivals.
+  Both stages maximize it.
+- **The training arrivals**, all on the 10k-class mesh: the nominal (10 m/s, on the axis, upright), and four milder
+  than the held-out ones: 9 and 11 m/s, 0.15 m off the axis, tilted 1°.
+- **Stage A, the baseline** (decision 12): a grid over the band's five variables, four values each, 1 024 designs:
+  - the funnel's half-angle, 5–25°;
+  - the band's interference, 1–8 % of the radius;
+  - the band's length `ℓ`, from 0.5 m to the floor pad;
+  - the liner's μ, 0.1–1 MPa;
+  - the friction `μ_f`, 0.3–0.8.
+- **Stage B, evolved** (decision 12): an evolutionary search (CMA-ES, or `sim-rl`'s CEM) over a free bore profile,
+  about ten radii at fixed depths, with the liner's μ and `μ_f` in stage A's bounds.
+  - **Only physical knobs.** The mass damping, the settle's damping, the mesh and the step's safety factor are never
+    in the search.
+  - **A shape the mesh can resolve.** The depths are at least three elements apart on the 10k-class mesh, and the
+    profile is at most 45° from the axis.
+  - **The radii** stay between 1.70 m (8 % interference) and 3.0 m (0.2 m of liner at the pit wall). The mouth stays
+    at 2.5 m, so the search cannot narrow the capture its training arrivals never test.
+  - **It must beat stage A's design on the score** before its held-out run counts. If it wins by a wide margin, it is
+    searched for an exploit first.
+- **Held out** (decision 13): run once, on the frozen design, and reported against T1–T5:
+  - arrivals: 8 and 12 m/s; 0.3 m off the axis; tilted 2°; drifting sideways at 1 m/s; all three of the last at once;
+  - meshes: the 50k and 100k-class pockets, nominal arrival;
+  - physics: friction 20 % lower; the liner's loss halved; nominal arrival.
+  - **Passing** (proposed): T1, T3, T4 and T5 on every case; T2 reported against 4 g.
+  - **Jon owns the held-out file** and can change it before R4 starts. The sizing never runs it before the design is
+    frozen. The run is logged with the design, the file's hash and the result, to a file that is only appended to,
+    and committed.
+  - This is the Goodhart guard: the search can tune itself to the training arrivals, and cannot see these.
 
 ## 9. Estimates, to be replaced by measurements
 
-- **The energy at the mouth**: ½ × 25 t × (10 m/s)² = 1.25 MJ. Braking over a distance `s` needs a mean force of
-  `1.25 MJ / s + m_b g`:
-
-  | Grip | Mean force | Net deceleration |
-  |---|---|---|
-  | 2 m | 870 kN | 2.6 g |
-  | 2.5 m | 745 kN | 2.0 g |
-  | 3 m | 662 kN | 1.7 g |
-
-- **The grip.** At `μ_f` = 0.5, 662 kN of friction needs 1.3 MN of normal force: over 3 m of bore engaged around the
-  booster, a mean contact pressure of 38 kPa.
+- **The energy.** At the mouth, ½ × 25 t × (10 m/s)² = 1.25 MJ. The funnel's bore narrows to the booster's radius
+  about 2.2 m down, and until then the booster falls freely: it first touches the liner at about 11.9 m/s, carrying
+  1.78 MJ. With gravity's work over the stop, the pocket takes about 2.4 MJ in all.
+- **Why a band** (decision 9). A bore that grips all the way down brakes in proportion to how much of the booster is
+  in it, so the force rises about linearly with depth and peaks at about twice its mean.
+  - Under 4 g, a straight throat needs about 4.8 m of grip. The 7 m pit leaves about 4.0 m between first touch and the
+    floor pad; using all of it, the peak is about 4.6 g.
+  - A band of fixed length brakes at a nearly constant force once the base is past it. At 3 g it stops the nominal
+    arrival in about 2.4 m, and a 12 m/s arrival (2.33 MJ at first touch) in about 3.2 m.
+  - The cost: one ring of grip resists tilt less than a long throat. The held-out tilted arrivals test it.
+- **The grip.** 3 g takes about 980 kN of friction: at `μ_f` = 0.5, 1.96 MN of normal force, a mean contact pressure
+  of about 85 kPa over a 2 m band.
+- **The spring-back** (decisions 10 and 11). As the booster slides, friction drags the band's liner down: a 2 m band is
+  a shear spring of about 7 MN/m, displaced about 10 cm at 3 g. When the booster stops and grips, the spring pushes it
+  back up. It rocks on the liner at about 2.6 Hz, rising at up to about 1.8 m/s, and about 20 cm.
+  - Only the liner's own loss damps it. Mass damping barely does, since the rocking mass is mostly the booster's: at
+    α = 0.4 s⁻¹ and Ecoflex's viscosity the rocking is under 1 % of critical, and takes about half a minute to fall
+    under 1 cm/s. At rest in 3 s takes about 10 %.
+  - The cheap way to pass a test of it would be α of about 10 s⁻¹, a brake to the ground that no real pocket has.
+    Hence decision 10.
+  - 10 % of critical at 2.6 Hz is a viscous time of about 12 ms, some 40 times Ecoflex's.
+  - Kelvin–Voigt viscosity over-stiffens fast deformation, so the band's first contact will read stiffer than a real
+    rubber's. R4 measures how much, against one catch at Ecoflex's viscosity.
+- **Mass damping in the catch would cost little anyway.** The liner is bonded to the pit, so it cannot ride with the
+  booster: its face shears about 10 cm and stops. At α = 0.4 s⁻¹ the loss would be about 0.1 % of the energy, not the
+  5–6 % this section first said.
 - **The liner** weighs about 170 t (152 m³). Its own weight is about 75 kPa at the bottom of the pit.
-- **The stable step.** The tube's measured steps, scaled by element size over wave speed at the same ν: about 4 ms
-  on a 10k-class pocket (32 cells around a 1.75 m throat), and about 1.6 ms on a 100k-class one. A catch from engine
-  cut to rest takes about 5 s, so 1 000 to 3 000 steps.
-- **Real time looks easy.** At these steps, the CUDA executor's 70–150 µs a step is a tenth or less of the time
-  allowed, so a finer pocket than the tube's 100k may still run in real time. R3 measures the step, and R5 the rest.
-- **Mass damping.** At the tube's recipe scaled to the pit (ξ = 0.05 at its shear period), α is about 0.4 s⁻¹. On
-  some 20 t of liner riding with the booster at 5 m/s, that is about 40 kN of brake, 5–6 % of the friction's. That is
-  why T5 caps it, and why R4 may lower α.
+- **The stable step.** The tube's measured steps, scaled by element size over wave speed at the same ν: about 4 ms on
+  a 10k-class pocket (32 cells around a 1.75 m band), and about 1.6 ms on a 100k-class one. The liner's viscosity
+  shrinks it about five times, to about 0.7 ms at 10k. A catch from the mouth to rest takes about 5 s, so about
+  7 000 steps.
+- **Real time still looks easy.** The CUDA executor's 70–150 µs a step is a fifth or less of 0.7 ms. R3 measures the
+  step, and R5 the rest.
+- **The sizing's cost.** A catch of 7 000 steps takes under a second on CUDA, and a design's settle about as long. Five
+  training arrivals make about 4 s a design: each stage's thousand designs in about an hour.
 
 ## 10. Not decided here
 
 - **Air**, beyond venting it (§4c).
 - **The coupling inside the CUDA graph** (§6b), if a measurement asks for it.
-- **Whether the sizing runs through `goodhart-gate` itself**, or through the pre-registration above alone. The gate
-  was meant for performance tuning. A design sweep over four variables is small, but it is still an optimizer aimed at
-  the sim's own readings.
+- **`goodhart-gate` itself.** The sizing could move behind it once its open questions are settled (decision 13).
+- **A proper rubber damping law** (a Prony series) in place of Kelvin–Voigt viscosity, which over-stiffens fast
+  deformation (§9).
 - **The booster's structural limit.** T2's 4 g is a proposal, not a figure for any vehicle.
 - **The wgpu executor** (decision 7): whether it follows later.
 - **Tet10**, after the catch.
