@@ -221,7 +221,10 @@ fn compare_meshes(a: &IndexedMesh, b: &IndexedMesh) -> Verdict {
     if same_vertices && same_count && same_volume && same_bounds {
         return Verdict::SameSolid;
     }
-    if same_volume && same_bounds {
+    // Only a differing vertex set can be the same surface. With the same
+    // vertices, a differing triangle count is faces added or lost (a sliver of
+    // coincident faces adds none to the volume), and that is a change.
+    if same_volume && same_bounds && !same_vertices {
         let (ka, kb) = (vertex_keys(a), vertex_keys(b));
         let only = |mine: &IndexedMesh, theirs: &[(i64, i64, i64)]| -> Vec<_> {
             let theirs: BTreeSet<_> = theirs.iter().collect();
@@ -237,17 +240,19 @@ fn compare_meshes(a: &IndexedMesh, b: &IndexedMesh) -> Verdict {
             .map(|p| distance_to_surface(p, b))
             .chain(only(b, &ka).into_iter().map(|p| distance_to_surface(p, a)));
         let (unmatched, max_offset_mm) = offsets.fold((0, 0.0_f64), |(n, m), d| (n + 1, m.max(d)));
-        if max_offset_mm <= ON_SURFACE_MM {
+        if unmatched > 0 && max_offset_mm <= ON_SURFACE_MM {
             return Verdict::SameSurface {
                 unmatched,
                 max_offset_mm,
             };
         }
-        return Verdict::Changed(format!(
-            "same bounds, volume {:+.3e} relative, but {unmatched} unmatched vertices, \
+        if unmatched > 0 {
+            return Verdict::Changed(format!(
+                "same bounds, volume {:+.3e} relative, but {unmatched} unmatched vertices, \
              the farthest {max_offset_mm:.4} mm off the other surface",
-            (vb - va) / va.abs().max(f64::MIN_POSITIVE)
-        ));
+                (vb - va) / va.abs().max(f64::MIN_POSITIVE)
+            ));
+        }
     }
     Verdict::Changed(format!(
         "volume {va:.6} -> {vb:.6} mm3 ({:+.3e} relative); bounds moved up to {bounds_moved:.6} mm; \
@@ -355,6 +360,16 @@ fn a_moved_vertex_is_a_change() {
         compare_meshes(&pyramid(false), &moved),
         Verdict::Changed(_)
     ));
+}
+
+#[test]
+fn faces_added_on_the_same_vertices_are_a_change() {
+    // A sliver: one base triangle again, both windings. The volume, bounds and
+    // vertices stay as they were; only the triangle count tells.
+    let mut sliver = pyramid(false);
+    sliver.faces.extend([[0, 1, 2], [0, 2, 1]]);
+    let verdict = compare_meshes(&pyramid(false), &sliver);
+    assert!(matches!(verdict, Verdict::Changed(_)), "got {verdict:?}");
 }
 
 #[test]
