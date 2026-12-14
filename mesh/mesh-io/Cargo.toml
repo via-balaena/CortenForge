@@ -30,7 +30,7 @@ workspace = true
 
 [features]
 default = []
-# 3MF (3D Manufacturing Format) support — opt-in to keep zip+zstd+cc out
+# 3MF (3D Manufacturing Format) support — opt-in to keep zip out
 # of the default mesh-io graph. Consumers needing 3MF (cf-design, mesh
 # umbrella, sim-mjcf via its own `threemf` passthrough) declare
 # `features = ["threemf"]`. The mesh-io-fuzz harness needs the same

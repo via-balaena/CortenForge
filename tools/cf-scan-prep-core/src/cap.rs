@@ -115,7 +115,7 @@ pub fn auto_cap_open_boundaries(mesh: &mut IndexedMesh) -> usize {
 /// check) emitted overlapping triangles from a degenerate fan anchor
 /// on self-intersecting projected boundaries, producing duplicate
 /// faces + non-manifold edges in the cap region that downstream
-/// manifold3d-based consumers (cf-cast's `apply_mating_transforms`)
+/// Manifold-based consumers (cf-cast's `apply_mating_transforms`)
 /// rejected.
 ///
 /// **Why centroid-fan is always-manifold for our cap-fan inputs**:

@@ -683,7 +683,7 @@ bevy = { version = "0.18", default-features = false, features = ["x11"] }
 # ---------------------------------------------------------------------------
 # Compression
 # ---------------------------------------------------------------------------
-zip = "8.6"
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 
 # ---------------------------------------------------------------------------
 # Mesh I/O Formats
@@ -724,15 +724,14 @@ libloading = "0.8"
 # ---------------------------------------------------------------------------
 # Mesh-CSG
 # ---------------------------------------------------------------------------
-# manifold3d: post-MC mesh-CSG kernel for cf-cast's mating-feature stage
-# (`docs/CF_CAST_MATING_FEATURES_RECON.md` §2 + §11). Pre-1.0; pinned exact
-# patch — manifold3d's API + output bit-pattern are not yet semver-stable,
-# and the cross-piece shared-primitive invariant rests on bit-equal output.
-# First-time builds compile the upstream `elalish/manifold` C++ kernel via
-# manifold-csg-sys's build.rs, which git-clones it and builds it with CMake
-# (manifold's own CMake then fetches Clipper2 and oneTBB); measured ~3 min
-# 14 s on the S1 spike. Subsequent builds use cargo's target cache.
-manifold3d = { version = "=0.1.8", features = ["nalgebra"] }
+# manifold-rust: post-MC mesh-CSG kernel for cf-cast's mating-feature stage
+# (`docs/CF_CAST_MATING_FEATURES_RECON.md` §2 + §11). A pure-Rust port of the
+# Manifold C++ kernel (v3.5.4) that replaced the C++ build through `manifold3d`
+# 0.1.8 on 2026-12-14. Pre-1.0; pinned exact — the cross-piece shared-primitive
+# invariant rests on bit-equal output. `parallel` (rayon) stays bit-identical
+# to the sequential build by the crate's own contract, and the C++ it replaced
+# ran threaded (oneTBB) too.
+manifold-rust = { version = "=0.19.8", features = ["parallel"] }
 
 # ---------------------------------------------------------------------------
 # Testing

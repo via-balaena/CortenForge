@@ -15,7 +15,7 @@
 //!
 //! # Why direct-mesh, not SDF→MC
 //!
-//! Built directly as `manifold3d::Manifold` cylinders via
+//! Built directly as `manifold_rust::manifold::Manifold` cylinders via
 //! [`crate::mesh_csg::build_cylinder_along_axis`] with the same
 //! 32-segment facet count the dowel-HOLE `SubtractCylinder`
 //! primitives use. Going through `Solid::from_sdf` + marching-cubes
@@ -143,7 +143,7 @@ pub fn effective_tip_chamfer_m(spec: &DowelHoleSpec) -> f64 {
 /// Returns `None` if `count == 0`.
 ///
 /// Bypasses `Solid::from_sdf` + marching-cubes entirely — directly
-/// composes `manifold3d::Manifold` cylinders + unions them, then
+/// composes `manifold_rust::manifold::Manifold` cylinders + unions them, then
 /// converts to [`IndexedMesh`] in mm coords. This avoids MC's
 /// low-poly quantization of small-radius cylinders.
 #[must_use]
@@ -160,7 +160,7 @@ pub fn build_dowel_array_mesh(
     let axis = Unit::new_normalize(Vector3::new(0.0, 0.0, 1.0));
 
     // Build cylinders 1..count individually + union into one Manifold.
-    let mut combined: Option<manifold3d::Manifold> = None;
+    let mut combined: Option<manifold_rust::manifold::Manifold> = None;
     for i in 0..count {
         let center_m = Point3::new(f64::from(i).mul_add(pitch, offset_x_m), 0.0, half_length_m);
         let parent = CylinderParent {

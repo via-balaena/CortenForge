@@ -1896,7 +1896,7 @@ mod tests {
 
     #[test]
     fn a_flanged_piece_meshes_cleanly_through_mesh_csg() {
-        // The real risk in this step: manifold3d's boolean carving 18 holes
+        // The real risk in this step: Manifold's boolean carving 18 holes
         // into a genus-1 shell. Asserts component count BEFORE and AFTER the
         // CSG, because that is what caught a shattered mesh the winding
         // counters called clean.

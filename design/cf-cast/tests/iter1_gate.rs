@@ -3,15 +3,17 @@
 //! recon §11 item 1).
 //!
 //! Verifies that each reference STL in `$CF_CAST_ITER1_DIR` is
-//! manifold-clean (accepted by manifold3d's `from_mesh_f64` after a
-//! 1 µm input weld) and that the round-trip through manifold3d
+//! manifold-clean (accepted by `cf_cast::indexed_mesh_to_manifold` after a
+//! 1 µm input weld) and that the round-trip through Manifold
 //! preserves the vertex set and face count. This is the core
 //! invariant S4/S5/S6 rely on when they begin emitting concrete
 //! [`cf_cast::MatingTransform`] variants.
 //!
 //! # Why we do NOT assert triangle-set equivalence
 //!
-//! The cf-cast funnel STL surfaces a real manifold3d behavior:
+//! The cf-cast funnel STL surfaces a real Manifold behavior (measured
+//! on the C++ kernel, before the 2026-12-14 move to `manifold-rust`,
+//! its pure-Rust port):
 //! complex shapes (the funnel's truncated-cone region in iter-1)
 //! get **re-tessellated** under round-trip — same point cloud, same
 //! face count, different triangle set (planar-quad diagonal swap).
@@ -24,9 +26,9 @@
 //! answer that either way. `geometric_equivalence` is
 //! the right tool for S4-S6 before-vs-after feature-migration tests
 //! (where re-tessellation isn't expected because both sides
-//! manifold3d-round-trip the same composition); for "raw STL →
+//! Manifold-round-trip the same composition); for "raw STL →
 //! manifold round-trip" the looser vertex-set + face-count check
-//! is what manifold3d actually guarantees.
+//! is what Manifold actually guarantees.
 //!
 //! The live S3 pipeline pure-pass-through (empty `Vec<MatingTransform>`)
 //! short-circuits the round-trip entirely (see
@@ -83,8 +85,9 @@
 
 use std::path::PathBuf;
 
-use cf_cast::{WELD_TOLERANCE_M, weld_in_place};
-use manifold3d::Manifold;
+use cf_cast::{
+    WELD_TOLERANCE_M, indexed_mesh_to_manifold, manifold_to_indexed_mesh, weld_in_place,
+};
 
 /// The directory actually holding the STLs, given a cast-output path.
 ///
@@ -111,14 +114,14 @@ fn resolve_stl_dir(dir: &std::path::Path) -> PathBuf {
 }
 
 /// Round-trip every `.stl` under `$CF_CAST_ITER1_DIR` through
-/// manifold3d and confirm geometric equivalence is preserved.
+/// Manifold and confirm geometric equivalence is preserved.
 ///
 /// Marked `#[ignore]` because the test depends on an out-of-repo
 /// fixture path (see file-level docs); opt in via `--ignored` when
 /// the env var is set.
 #[test]
 #[ignore = "iter-1 gate: requires CF_CAST_ITER1_DIR=<path-to-cast_iter1_design>; run with --ignored"]
-fn iter1_reference_stls_round_trip_through_manifold3d() {
+fn iter1_reference_stls_round_trip_through_manifold() {
     let Ok(dir_env) = std::env::var("CF_CAST_ITER1_DIR") else {
         panic!("CF_CAST_ITER1_DIR not set — see file-level docs for the manual-run command");
     };
@@ -176,25 +179,26 @@ fn check_reference_stls(given: &std::path::Path) {
         let mut mesh = mesh_io::load_stl(stl).unwrap_or_else(|e| {
             panic!("load_stl({}): {e}", stl.display());
         });
-        // STL is non-indexed — weld at 1 µm so manifold3d accepts
+        // STL is non-indexed — weld at 1 µm so Manifold accepts
         // the shared-index form (recon §11 item 3 + S1 ADR finding 3).
         weld_in_place(&mut mesh, WELD_TOLERANCE_M);
 
-        let manifold = match Manifold::from_vertices_and_faces(&mesh.vertices, &mesh.faces) {
+        let manifold = match indexed_mesh_to_manifold(&mesh) {
             Ok(m) => m,
             Err(e) => {
                 failures.push((
                     stl.clone(),
-                    format!("from_vertices_and_faces: {e} (welded mesh not manifold-clean)"),
+                    format!("indexed_mesh_to_manifold: {e} (welded mesh not manifold-clean)"),
                 ));
                 continue;
             }
         };
 
-        let (round_verts, round_faces) = manifold.to_vertices_and_faces();
+        let round = manifold_to_indexed_mesh(&manifold);
+        let (round_verts, round_faces) = (round.vertices, round.faces);
 
         // Vertex count + face count match — geometry is preserved
-        // under round-trip even if manifold3d re-tessellates planar
+        // under round-trip even if Manifold re-tessellates planar
         // regions (see file-level docs on the funnel observation).
         if round_verts.len() != mesh.vertices.len() {
             failures.push((
@@ -229,7 +233,7 @@ fn check_reference_stls(given: &std::path::Path) {
 
     assert!(
         failures.is_empty(),
-        "iter-1 reference STLs failed the manifold3d round-trip gate ({} of {}):\n{}",
+        "iter-1 reference STLs failed the Manifold round-trip gate ({} of {}):\n{}",
         failures.len(),
         stls.len(),
         failures
@@ -325,7 +329,7 @@ fn fixture(tag: &str) -> PathBuf {
 /// A closed unit tetrahedron in ASCII STL, wound outward.
 ///
 /// Four triangles, four vertices, every edge shared by exactly two faces —
-/// the smallest thing manifold3d will accept, so a failure here is about the
+/// the smallest thing Manifold will accept, so a failure here is about the
 /// GATE and not about the mesh being marginal.
 fn tetrahedron_stl() -> String {
     use std::fmt::Write as _;
@@ -381,7 +385,7 @@ fn the_gate_resolves_into_stls_and_a_sound_mesh_passes() {
 /// fires. Pinned on the summary's own wording so a silent downgrade to
 /// "collect failures and return" cannot pass.
 #[test]
-#[should_panic(expected = "failed the manifold3d round-trip gate")]
+#[should_panic(expected = "failed the Manifold round-trip gate")]
 fn the_gate_rejects_a_mesh_that_is_not_manifold_clean() {
     let root = fixture("gate-bad");
     std::fs::create_dir_all(root.join("stls")).expect("mkdir stls");

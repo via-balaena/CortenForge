@@ -2022,7 +2022,7 @@ fn write_seam_face_edge_v2(md: &mut String, has_plug_lock: bool, seam_is_planar:
             "**Plug-lock socket mouth (cup-piece cap-plane wall):** the \
              `SubtractTruncatedPyramid` mesh-CSG carve of the plug-lock \
              socket recess inherits ~100 µm cap-plane edge chamfer at the \
-             socket mouth perimeter (manifold3d boolean subtract on an \
+             socket mouth perimeter (Manifold boolean subtract on an \
              already-MC-quantized cap-plane face). Workshop user 2026-05-24 \
              night cf-view flagged this as \"matter obstructing the \
              opening\" (Finding C in `docs/CF_CAST_POST_SALVAGE_TRIAGE.md`). \

@@ -16,8 +16,7 @@
 //!
 //! Stock MJCF-backed reaching arms (`reaching_2dof`, `reaching_6dof`,
 //! `obstacle_reaching_6dof`) live in `sim-rl::tasks` so the algorithm
-//! chassis stays free of the `sim-mjcf` → `mesh-io` → `zip` → `zstd-sys`
-//! compile chain. Depend on `sim-rl` to get them.
+//! chassis stays free of the `sim-mjcf` → `mesh-io` compile chain. Depend on `sim-rl` to get them.
 
 use std::sync::Arc;
 

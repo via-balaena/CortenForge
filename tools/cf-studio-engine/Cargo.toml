@@ -38,8 +38,8 @@ cf-studio-core = { workspace = true }
 # The engine needs only the mesh + fabrication domains, so it opts out of the
 # facade's default `sim` feature (no physics/RL spine in the engine's build).
 cortenforge = { workspace = true, default-features = false, features = ["mesh", "fabrication"] }
-# Mold generation + cure data, DIRECTLY: the facade stops re-exporting cf-cast
-# while it builds a C++ kernel (see the facade's `fabrication` feature).
+# Mold generation + cure data, DIRECTLY: the facade does not re-export cf-cast
+# while it is unpublished (see the facade's `fabrication` feature).
 cf-cast = { workspace = true }
 # The scan→cast bridge, directly for the same reason.
 cf-cast-cli = { workspace = true }
