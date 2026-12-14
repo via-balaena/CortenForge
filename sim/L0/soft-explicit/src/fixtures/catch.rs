@@ -31,11 +31,21 @@ pub fn liner(viscous_time: f64) -> Material {
     }
 }
 
-/// The liner as R3 starts it: Ecoflex 00-30's viscous time (plan §4a,
-/// decision 10), until R3's rocking measurement sets its own.
+/// The liner as R3 started it: Ecoflex 00-30's viscous time.
 #[must_use]
 pub fn starting_liner() -> Material {
     liner(ECOFLEX_00_30_VISCOUS_TIME)
+}
+
+/// The liner's viscous time (plan §4a, decision 10): 10 % of critical at the
+/// booster's rocking frequency in the band, 3.03 Hz, for a spring and
+/// dashpot. R3 measured 10.3 % with it, at 50k and at 100k.
+pub const LINER_VISCOUS_TIME: f64 = 10.6e-3;
+
+/// The plan's liner: [`LINER_VISCOUS_TIME`].
+#[must_use]
+pub fn plan_liner() -> Material {
+    liner(LINER_VISCOUS_TIME)
 }
 
 /// The booster's shape (plan §3): a cylinder with a flat base, its edge

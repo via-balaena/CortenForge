@@ -102,7 +102,9 @@ fn every_kernel_the_executor_launches_is_generated_or_written_by_hand() {
             "estimate_begin",
             "estimate_end",
             "contact_partials",
-            "contact_row"
+            "contact_row",
+            "terms_partials",
+            "terms_row"
         ]
     );
     assert!(module.starts_with(ptx::HEADER));

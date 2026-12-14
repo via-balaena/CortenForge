@@ -69,8 +69,8 @@ mod hand;
 use bytemuck::Pod;
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact, TopMode,
-    check_obstacle, check_poses, check_step_poses, rigid_motion,
+    Executor, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact,
+    TopMode, check_obstacle, check_poses, check_step_poses, rigid_motion,
 };
 use sim_soft_explicit::f32 as shared;
 
@@ -89,7 +89,7 @@ use crate::driver::{Arg, Capture, Context, DeviceBuffer, Function, Graph, Grid, 
 pub const GENERATED: &str = include_str!("soft/explicit.ptx.txt");
 
 /// The generated kernels, by entry name, in the order of [`GENERATED`].
-pub const GENERATED_KERNELS: [&str; 22] = [
+pub const GENERATED_KERNELS: [&str; 23] = [
     "element_dilation",
     "element_inverted",
     "node_volume_change",
@@ -101,6 +101,7 @@ pub const GENERATED_KERNELS: [&str; 22] = [
     "node_energy",
     "node_kinetic_energy",
     "surface_contact",
+    "held_mass",
     "surface_maxima",
     "coarse_correction",
     "node_advance",
@@ -131,6 +132,10 @@ const STEP_WORDS: u32 = 14;
 const CONTACT_WORDS: u32 = 10;
 const ADVANCE_WORDS: u32 = 6;
 const BOUNDARY_WORDS: u32 = 10;
+/// Words of a surface node's share of a coupled body's added mass.
+// 27: it fits.
+#[allow(clippy::cast_possible_truncation)]
+const HELD_WORDS: u32 = HeldMass::TERMS as u32;
 
 /// Why a [`CudaExecutor`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -156,6 +161,7 @@ struct Kernels {
     node_energy: Function,
     node_kinetic_energy: Function,
     surface_contact: Function,
+    held_mass: Function,
     surface_maxima: Function,
     coarse_correction: Function,
     node_advance: Function,
@@ -177,6 +183,8 @@ struct Kernels {
     estimate_end: Function,
     contact_partials: Function,
     contact_row: Function,
+    terms_partials: Function,
+    terms_row: Function,
 }
 
 impl Kernels {
@@ -195,6 +203,7 @@ impl Kernels {
             node_energy: f("node_energy")?,
             node_kinetic_energy: f("node_kinetic_energy")?,
             surface_contact: f("surface_contact")?,
+            held_mass: f("held_mass")?,
             surface_maxima: f("surface_maxima")?,
             coarse_correction: f("coarse_correction")?,
             node_advance: f("node_advance")?,
@@ -216,6 +225,8 @@ impl Kernels {
             estimate_end: f("estimate_end")?,
             contact_partials: f("contact_partials")?,
             contact_row: f("contact_row")?,
+            terms_partials: f("terms_partials")?,
+            terms_row: f("terms_row")?,
         })
     }
 }
@@ -392,6 +403,12 @@ struct Buffers {
     obstacle_work: DeviceBuffer<f64>,
     /// The last step's contact sums alone (`Executor::step_contact`).
     step_contact: DeviceBuffer<[f64; hand::CONTACT_TERMS as usize]>,
+    /// Each surface node's share of a coupled body's added mass
+    /// (`kernels::HeldMass`, [`HELD_WORDS`] `f32`s), its trees' partials and
+    /// their sums.
+    held: DeviceBuffer<f32>,
+    held_partials: DeviceBuffer<f64>,
+    held_sums: DeviceBuffer<f64>,
     inverted_count: DeviceBuffer<u64>,
     coarse_count: DeviceBuffer<u64>,
     contact_work: DeviceBuffer<f64>,
@@ -646,6 +663,7 @@ enum Phase {
     Pressures,
     ElementForces,
     GatherForces,
+    HeldMass,
     Contact,
     Integrate,
     BoundaryConditions,
@@ -663,6 +681,47 @@ const STEP: [Phase; 8] = [
     Phase::Integrate,
     Phase::BoundaryConditions,
 ];
+
+/// A coupled step's first part: phases 1–5 and the held mass, which the
+/// host reads before the rest (`Executor::held_mass`).
+const HEAD: [Phase; 6] = [
+    Phase::Dilations,
+    Phase::VolumeChanges,
+    Phase::Pressures,
+    Phase::ElementForces,
+    Phase::GatherForces,
+    Phase::HeldMass,
+];
+
+/// A coupled step's rest: phases 6–8.
+const TAIL: [Phase; 3] = [Phase::Contact, Phase::Integrate, Phase::BoundaryConditions];
+
+/// The phase sequences launched as graphs, each captured at its first
+/// launch: a whole step and a coupled step's two parts, the last two with
+/// the window's sums after them and without.
+const GRAPHED: usize = 5;
+
+/// The graph slot of `phases`, if it is a sequence launched as a graph.
+fn graph_slot(phases: &[Phase]) -> Option<usize> {
+    let windowed = |base: &[Phase]| {
+        phases.len() == base.len() + 1
+            && phases[..base.len()] == *base
+            && phases[base.len()] == Phase::Accumulate
+    };
+    if phases == STEP {
+        Some(0)
+    } else if windowed(&STEP) {
+        Some(1)
+    } else if phases == HEAD {
+        Some(2)
+    } else if phases == TAIL {
+        Some(3)
+    } else if windowed(&TAIL) {
+        Some(4)
+    } else {
+        None
+    }
+}
 
 /// The phases queued since the last launch, and the values they read.
 #[derive(Default)]
@@ -711,9 +770,9 @@ pub struct CudaExecutor {
     shortest_edge: f64,
     viscous: bool,
     pending: Pending,
-    /// A whole step's graph, captured at its first launch: without the
-    /// window's sums, and with them.
-    graphs: [Option<Graph>; 2],
+    /// The graphs of the sequences [`graph_slot`] names, each captured at
+    /// its first launch.
+    graphs: [Option<Graph>; GRAPHED],
     /// One iteration of the step estimate's power iteration, captured at its
     /// first launch: without the viscous term, and with it.
     estimate_graphs: [Option<Graph>; 2],
@@ -887,6 +946,10 @@ impl CudaExecutor {
                 since_read: stream.zeros(1)?,
                 obstacle_work: stream.zeros(1)?,
                 step_contact: stream.zeros(1)?,
+                held: stream.zeros(s * HELD_WORDS as usize)?,
+                held_partials: stream
+                    .zeros(blocks(surface_count) as usize * HELD_WORDS as usize)?,
+                held_sums: stream.zeros(HELD_WORDS as usize)?,
                 inverted_count: stream.zeros(1)?,
                 coarse_count: stream.zeros(1)?,
                 contact_work: stream.zeros(n)?,
@@ -949,7 +1012,7 @@ impl CudaExecutor {
             shortest_edge: model.shortest_edge(),
             viscous: model.materials().iter().any(|m| m.viscosity > 0.0),
             pending: Pending::default(),
-            graphs: [None, None],
+            graphs: [None, None, None, None, None],
             estimate_graphs: [None, None],
             since_read_steps: 0,
             last_step: 0.0,
@@ -963,18 +1026,21 @@ impl CudaExecutor {
         if self.pending.must_launch_before(phase, values.as_ref()) {
             self.launch_pending();
         }
-        // The first phase that carries values sets the batch's. A contact
-        // phase is always that first one (only phases 1–5, which carry none,
-        // can be queued before it), and the phases after it carry only a
-        // step and damping that `must_launch_before` has checked match.
+        // The first phase that carries values sets the batch's. A held
+        // mass or a contact phase is always that first one (only phases 1–5,
+        // which carry none, can be queued before either, and a held mass is
+        // read, so launched, before its step's contact phase), and the phases
+        // after it carry only a step and damping that `must_launch_before`
+        // has checked match.
         if self.pending.values.is_none() {
             self.pending.values = values;
         }
         self.pending.phases.push(phase);
     }
 
-    /// Launch what is queued: a whole step as its graph, anything less
-    /// kernel by kernel, after the step's values.
+    /// Launch what is queued: a whole step, or a coupled step's part, as
+    /// its graph ([`graph_slot`]), anything else kernel by kernel, after the
+    /// step's values.
     fn launch_pending(&mut self) {
         let pending = std::mem::take(&mut self.pending);
         if pending.phases.is_empty() {
@@ -983,13 +1049,9 @@ impl CudaExecutor {
         if let Some(values) = pending.values {
             self.write_values(&values);
         }
-        let whole = pending.phases.len() >= STEP.len() && pending.phases[..STEP.len()] == STEP;
-        let windowed =
-            pending.phases[STEP.len().min(pending.phases.len())..] == [Phase::Accumulate];
-        if whole && (pending.phases.len() == STEP.len() || windowed) {
-            let slot = usize::from(windowed);
+        if let Some(slot) = graph_slot(&pending.phases) {
             if self.graphs[slot].is_none() {
-                self.graphs[slot] = Some(ok(self.capture_step(windowed)));
+                self.graphs[slot] = Some(ok(self.capture(&pending.phases)));
             }
             if let Some(graph) = &self.graphs[slot] {
                 ok(self.stream.launch_graph(graph));
@@ -1011,6 +1073,30 @@ impl CudaExecutor {
         }
     }
 
+    /// The values of a step `dt` from `time` with mass damping `damping`:
+    /// the poses as the CPU executor at f32 takes them, the step's own
+    /// narrowed or the track's interpolated at f32, and the obstacle's
+    /// motion over the step at f64.
+    fn step_values(&self, time: f64, dt: f64, damping: f64) -> Values {
+        let ([pose, next], [from, to]) = match self.step_poses {
+            Some((now, next)) => ([narrow_pose(now), narrow_pose(next)], [now, next]),
+            None => (
+                [self.tracks.at(time), self.tracks.at(time + dt)],
+                [self.tracks.exact.at(time), self.tracks.exact.at(time + dt)],
+            ),
+        };
+        let (moved, turn) = rigid_motion(from, to);
+        Values {
+            pose,
+            next,
+            step: narrow(dt),
+            alpha: narrow(damping),
+            origin: [from.tx, from.ty, from.tz],
+            moved,
+            turn,
+        }
+    }
+
     /// Write the step's values, before the kernels that read them.
     fn write_values(&self, values: &Values) {
         let mut args = vec![self.buffers.values.arg()];
@@ -1023,9 +1109,8 @@ impl CudaExecutor {
         });
     }
 
-    /// Capture a whole step, with the window's sums if `windowed`, as a
-    /// graph.
-    fn capture_step(&mut self, windowed: bool) -> Result<Graph, Error> {
+    /// Capture `phases` as a graph.
+    fn capture(&mut self, phases: &[Phase]) -> Result<Graph, Error> {
         let (kernels, buffers, counts, grids, viscous) = (
             &self.kernels,
             &mut self.buffers,
@@ -1034,7 +1119,6 @@ impl CudaExecutor {
             self.viscous,
         );
         let mut capture = self.stream.capture()?;
-        let phases = STEP.iter().chain(windowed.then_some(&Phase::Accumulate));
         for &phase in phases {
             record_phase(
                 &mut capture,
@@ -1603,6 +1687,7 @@ fn record_phase(
                     )?;
                 }
             }
+            Phase::HeldMass => record_held_mass(queue, k, b, c, grids)?,
             Phase::Contact => record_contact(queue, k, b, c, grids)?,
             Phase::Integrate => {
                 queue.copy(&b.velocities, &mut b.previous_velocities)?;
@@ -1869,6 +1954,79 @@ unsafe fn record_contact(
     }
 }
 
+/// Queue the held mass: each surface node's share (`kernels::held_mass`),
+/// then its sums by `tree_sum`'s tree, into `held_sums`.
+///
+/// # Safety
+///
+/// As [`record_contact`]'s.
+// SAFETY: its callers keep the contract under `# Safety`.
+unsafe fn record_held_mass(
+    queue: &mut impl Queue,
+    k: &Kernels,
+    b: &Buffers,
+    c: Counts,
+    grids: Grids,
+) -> Result<(), Error> {
+    let mut args = vec![
+        b.values.arg(),
+        b.surface_nodes.arg(),
+        b.rest.arg(),
+        b.displacements.arg(),
+        b.velocities.arg(),
+        b.elastic_forces.arg(),
+        b.viscous_forces.arg(),
+        b.gravity_forces.arg(),
+        b.masses.arg(),
+        b.inverse_masses.arg(),
+        b.constraints.arg(),
+        b.anchors.arg(),
+        b.contacts.arg(),
+        grids.friction.into(),
+    ];
+    args.extend(layout_args(grids.grid));
+    args.push(b.grid_values.arg());
+    args.extend(layout_args(grids.fine));
+    args.extend([
+        u32::from(grids.has_fine).into(),
+        b.fine_map.arg(),
+        b.fine_values.arg(),
+        b.held.arg(),
+        c.surface.into(),
+    ]);
+    // SAFETY: the caller's; the kernel's lookups are the contact kernel's,
+    // and each tree reads `HELD_WORDS` words of each of `surface` records
+    // and writes as many of each block's partials, which `held` and
+    // `held_partials` were laid out for.
+    unsafe {
+        queue.launch(&k.held_mass, items(c.surface), &args)?;
+        queue.launch(
+            &k.terms_partials,
+            trees(c.surface),
+            &[
+                b.held.arg(),
+                b.held_partials.arg(),
+                c.surface.into(),
+                HELD_WORDS.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.terms_row,
+            Grid {
+                blocks: [1, 1, 1],
+                threads: [hand::TREE, 1, 1],
+                shared_bytes: 0,
+            },
+            &[
+                b.held_partials.arg(),
+                b.held_sums.arg(),
+                c.surface.into(),
+                HELD_WORDS.into(),
+            ],
+        )
+    }
+}
+
 /// Queue `copy_words`: `words` words of each of `n` records of `src`'s
 /// stride from its word `first`, to `dst`'s records of its stride, unless
 /// the `u32` in `guard` is 0 (`always` holds 1).
@@ -2051,26 +2209,18 @@ impl Executor for CudaExecutor {
         self.append(Phase::GatherForces, None);
     }
 
+    fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass> {
+        let values = self.step_values(time, dt, damping);
+        self.append(Phase::HeldMass, Some(values));
+        self.launch_pending();
+        let sums = ok(self.stream.read(&self.buffers.held_sums));
+        let mut terms = [0.0; HeldMass::TERMS];
+        terms.copy_from_slice(&sums);
+        Some(HeldMass::from_terms(terms))
+    }
+
     fn contact(&mut self, time: f64, dt: f64, damping: f64) {
-        // The poses as the CPU executor at f32 takes them: the step's own,
-        // narrowed, or the track's, interpolated at f32.
-        let ([pose, next], [from, to]) = match self.step_poses {
-            Some((now, next)) => ([narrow_pose(now), narrow_pose(next)], [now, next]),
-            None => (
-                [self.tracks.at(time), self.tracks.at(time + dt)],
-                [self.tracks.exact.at(time), self.tracks.exact.at(time + dt)],
-            ),
-        };
-        let (moved, turn) = rigid_motion(from, to);
-        let values = Values {
-            pose,
-            next,
-            step: narrow(dt),
-            alpha: narrow(damping),
-            origin: [from.tx, from.ty, from.tz],
-            moved,
-            turn,
-        };
+        let values = self.step_values(time, dt, damping);
         self.append(Phase::Contact, Some(values));
         self.since_read_steps += 1;
     }

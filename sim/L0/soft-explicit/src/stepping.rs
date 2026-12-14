@@ -245,14 +245,16 @@ impl<E: Executor> Stepper<E> {
         }
         let (dt, damping) = (self.dt, self.config.damping);
         let e = &mut self.executor;
-        let predicted = if let Some(c) = &self.coupling {
-            let predicted = c.body.step(&c.state, c.force, c.moment, dt).pose;
-            e.set_step_poses(c.state.pose, predicted)
-                .map_err(|_| RunError::NonFinite {
-                    step: self.steps,
-                    time: self.time,
-                })?;
-            Some(predicted)
+        let non_finite = RunError::NonFinite {
+            step: self.steps,
+            time: self.time,
+        };
+        // A coupled body's free pose: a step on with no contact on it.
+        let free = if let Some(c) = &self.coupling {
+            let free = c.body.step(&c.state, [0.0; 3], [0.0; 3], dt).pose;
+            e.set_step_poses(c.state.pose, free)
+                .map_err(|_| non_finite)?;
+            Some(free)
         } else {
             None
         };
@@ -261,6 +263,21 @@ impl<E: Executor> Stepper<E> {
         e.nodal_pressures();
         e.element_forces();
         e.gather_forces();
+        // Its prediction: moving with the nodes it holds there, at their
+        // forces now (plan §6a).
+        let predicted = if let (Some(c), Some(free)) = (&self.coupling, free) {
+            let held = e
+                .held_mass(self.time, dt, damping)
+                .ok_or(RunError::Uncoupled { step: self.steps })?;
+            let predicted = c.body.held_prediction(free, &held);
+            if predicted != free {
+                e.set_step_poses(c.state.pose, predicted)
+                    .map_err(|_| non_finite)?;
+            }
+            Some(predicted)
+        } else {
+            None
+        };
         e.contact(self.time, dt, damping);
         e.integrate(dt, damping);
         e.boundary_conditions(dt, damping);

@@ -23,7 +23,20 @@
 //! It runs at f64 on the host. The poses it gives an executor are a function
 //! of the contact totals alone, so executors that are bit for bit on those
 //! stay bit for bit coupled.
+//!
+//! # The prediction
+//!
+//! The soft body meets the body where it is predicted to end the step, and the
+//! body then moves by the force that took (plan §6a). Predicted from the last
+//! step's force alone, a body under about four times the mass or the turning
+//! inertia of the nodes it holds chatters: the nodes, put where the body was
+//! to be, push it somewhere else, and the error grows each step (R3).
+//! [`RigidBody::held_prediction`] predicts the body moving with the nodes it
+//! holds instead, from their added mass at the step's end
+//! ([`HeldMass`]). The force the body gets is still the contact's, so
+//! momentum is kept to rounding as before.
 
+use crate::executor::HeldMass;
 use crate::f64::{Pose, vec3_add, vec3_cross, vec3_dot, vec3_length, vec3_scale, vec3_sub};
 
 /// A rigid body symmetric about its body `z` axis: its mass, its inertia
@@ -234,6 +247,56 @@ impl RigidBody {
         }
     }
 
+    /// The pose the body ends a step at, moving with the nodes it holds
+    /// (plan §6a, R3).
+    ///
+    /// `free` is the body's pose a step on with no contact on it
+    /// ([`RigidBody::step`] with no force or moment), and `held` the added
+    /// mass of the nodes it holds there. Moved `δ = (Δp, φ)` from `free`, the
+    /// body meets from them the wrench `(gap + M_c δ) / Δt²`, which moves it
+    /// by `δ` when
+    ///
+    /// `(𝕄 + M_c) δ = −gap`,
+    ///
+    /// with `𝕄` its own mass and its inertia as posed at `free`. That is the
+    /// body and the nodes moving as one over the step, by their momenta and
+    /// the nodes' forces this step: their centre of mass. The result is
+    /// `free` moved by `δ`, turned on the world side; `free` itself where
+    /// nothing is held.
+    // Nothing held at all: the free pose itself, to the bit.
+    #[allow(clippy::float_cmp)]
+    #[must_use]
+    pub fn held_prediction(&self, free: Pose, held: &HeldMass) -> Pose {
+        if held.gap == [0.0; 6] {
+            return free;
+        }
+        let mut system = held.matrix();
+        let axis = crate::f64::pose_rotate(free, [0.0, 0.0, 1.0]);
+        for row in 0..3 {
+            system[row][row] += self.mass;
+            for column in 0..3 {
+                let identity = if row == column { 1.0 } else { 0.0 };
+                system[3 + row][3 + column] += self.transverse_inertia * identity
+                    + (self.axial_inertia - self.transverse_inertia) * axis[row] * axis[column];
+            }
+        }
+        let delta = solve(&system, held.gap.map(|g| -g));
+        let q = multiply(
+            turn([delta[3], delta[4], delta[5]]),
+            [free.qw, free.qx, free.qy, free.qz],
+        );
+        let norm = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+        Pose {
+            qw: q[0] / norm,
+            qx: q[1] / norm,
+            qy: q[2] / norm,
+            qz: q[3] / norm,
+            tx: free.tx + delta[0],
+            ty: free.ty + delta[1],
+            tz: free.tz + delta[2],
+        }
+    }
+
     /// The kinetic energy at the half step: `½ m v² + ½ L · ω`. Its
     /// rotational part is constant over a drift, so the pose's end does not
     /// matter.
@@ -271,6 +334,45 @@ impl RigidBody {
         let at = [state.pose.tx, state.pose.ty, state.pose.tz];
         vec3_add(state.angular_momentum, vec3_cross(at, self.momentum(state)))
     }
+}
+
+/// `matrix x = rhs` for a symmetric positive-definite `matrix`, by
+/// Cholesky's factorization. The body's own mass makes every [`HeldMass`]
+/// system so.
+// The factorization and the two substitutions, written as their sums.
+#[allow(clippy::needless_range_loop)]
+fn solve(matrix: &[[f64; 6]; 6], rhs: [f64; 6]) -> [f64; 6] {
+    let mut lower = [[0.0; 6]; 6];
+    for row in 0..6 {
+        for column in 0..=row {
+            let mut sum = matrix[row][column];
+            for k in 0..column {
+                sum -= lower[row][k] * lower[column][k];
+            }
+            lower[row][column] = if row == column {
+                sum.sqrt()
+            } else {
+                sum / lower[column][column]
+            };
+        }
+    }
+    let mut forward = [0.0; 6];
+    for row in 0..6 {
+        let mut sum = rhs[row];
+        for k in 0..row {
+            sum -= lower[row][k] * forward[k];
+        }
+        forward[row] = sum / lower[row][row];
+    }
+    let mut solution = [0.0; 6];
+    for row in (0..6).rev() {
+        let mut sum = forward[row];
+        for k in row + 1..6 {
+            sum -= lower[k][row] * solution[k];
+        }
+        solution[row] = sum / lower[row][row];
+    }
+    solution
 }
 
 /// The unit quaternion of a turn by the rotation vector `r`: by `|r|` about

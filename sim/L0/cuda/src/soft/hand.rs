@@ -67,6 +67,8 @@ pub fn text() -> String {
     }
     ptx.add(contact_partials());
     ptx.add(contact_row());
+    ptx.add(terms_partials());
+    ptx.add(terms_row());
     ptx.finish()
 }
 
@@ -807,6 +809,183 @@ $L_contact_row_done:
     text.finish()
 }
 
+/// One tree level after another over the `f64`s at `%r9`, this lane's
+/// place in a tree of [`TREE`] from `%r7`: for `s` = 128, 64, …, 1, lane
+/// `l < s` adds lane `l + s`'s to its own. Every lane waits at each level.
+fn one_tree(name: &str) -> String {
+    format!(
+        "\tbar.sync 0;\n\tmov.u32 %r10, 128;\n$L_{name}_level:\n\
+         \tsetp.ge.u32 %p3, %r3, %r10;\n\t@%p3 bra $L_{name}_wait;\n\
+         \tshl.b32 %r11, %r10, 3;\n\tadd.u32 %r12, %r9, %r11;\n\
+         \tld.shared.f64 %fd2, [%r9];\n\tld.shared.f64 %fd3, [%r12];\n\
+         \tadd.rn.f64 %fd2, %fd2, %fd3;\n\tst.shared.f64 [%r9], %fd2;\n\
+         $L_{name}_wait:\n\tbar.sync 0;\n\tshr.u32 %r10, %r10, 1;\n\
+         \tsetp.ne.u32 %p3, %r10, 0;\n\t@%p3 bra $L_{name}_level;\n"
+    )
+}
+
+/// `terms_partials`: for each block of 256 items below `n`, the sums of
+/// their `words` `f32` terms widened, each by the fixed tree, at
+/// `partials[block · words + t]` (`f64`s). An item's terms are a record of
+/// `words` `f32`s; a lane past `n` holds zeros. The terms are summed one
+/// after another through one tree of 256, so any number fits in its shared
+/// memory. Launched 256 threads a block.
+fn terms_partials() -> String {
+    let mut text = Text::default();
+    text.add(
+        "\
+.visible .entry terms_partials(
+\t.param .u64 terms_partials_terms,
+\t.param .u64 terms_partials_partials,
+\t.param .u32 terms_partials_n,
+\t.param .u32 terms_partials_words
+)
+{
+\t.reg .pred %p<5>;
+\t.reg .b32 %r<20>;
+\t.reg .f32 %f<2>;
+\t.reg .f64 %fd<4>;
+\t.reg .b64 %rd<8>;
+\t.shared .align 8 .f64 terms_partials_tree[256];
+",
+    );
+    text.add(ITEM);
+    text.add(
+        "\
+\tld.param.u32 %r5, [terms_partials_n];
+\tld.param.u32 %r15, [terms_partials_words];
+",
+    );
+    text.add(BLOCKS);
+    text.add(
+        "\
+\tld.param.u64 %rd1, [terms_partials_terms];
+\tcvta.to.global.u64 %rd1, %rd1;
+\tld.param.u64 %rd2, [terms_partials_partials];
+\tcvta.to.global.u64 %rd2, %rd2;
+\tmov.u32 %r7, terms_partials_tree;
+\tshl.b32 %r8, %r3, 3;
+\tadd.u32 %r9, %r7, %r8;
+\tmul.wide.u32 %rd3, %r4, %r15;
+\tshl.b64 %rd3, %rd3, 2;
+\tadd.s64 %rd3, %rd1, %rd3;
+\tmul.wide.u32 %rd4, %r1, %r15;
+\tshl.b64 %rd4, %rd4, 3;
+\tadd.s64 %rd4, %rd2, %rd4;
+\tsetp.ge.u32 %p1, %r4, %r5;
+\tmov.u32 %r16, 0;
+$L_terms_partials_term:
+\tsetp.ge.u32 %p2, %r16, %r15;
+\t@%p2 bra $L_terms_partials_done;
+\tmov.f64 %fd1, 0d0000000000000000;
+\t@%p1 bra $L_terms_partials_store;
+\tmul.wide.u32 %rd5, %r16, 4;
+\tadd.s64 %rd5, %rd3, %rd5;
+\tld.global.f32 %f1, [%rd5];
+\tcvt.f64.f32 %fd1, %f1;
+$L_terms_partials_store:
+\tst.shared.f64 [%r9], %fd1;
+",
+    );
+    text.add(one_tree("terms_partials"));
+    text.add(
+        "\
+\tsetp.ne.u32 %p3, %r3, 0;
+\t@%p3 bra $L_terms_partials_next;
+\tsetp.ge.u32 %p3, %r1, %r13;
+\t@%p3 bra $L_terms_partials_next;
+\tld.shared.f64 %fd2, [%r7];
+\tmul.wide.u32 %rd6, %r16, 8;
+\tadd.s64 %rd6, %rd4, %rd6;
+\tst.global.f64 [%rd6], %fd2;
+$L_terms_partials_next:
+\tadd.u32 %r16, %r16, 1;
+\tbra $L_terms_partials_term;
+$L_terms_partials_done:
+\tret;
+}
+",
+    );
+    text.finish()
+}
+
+/// `terms_row`: one block of 256. For each of `words` terms, each lane sums
+/// every 256th of the partials of `n` items in order from 0, then a fixed
+/// tree sums the lanes; lane 0 writes the total at `sums[t]`. With
+/// `terms_partials`, `sim_soft_explicit::reduce::tree_sum` of the terms.
+fn terms_row() -> String {
+    let mut text = Text::default();
+    text.add(
+        "\
+.visible .entry terms_row(
+\t.param .u64 terms_row_partials,
+\t.param .u64 terms_row_sums,
+\t.param .u32 terms_row_n,
+\t.param .u32 terms_row_words
+)
+{
+\t.reg .pred %p<5>;
+\t.reg .b32 %r<20>;
+\t.reg .f64 %fd<4>;
+\t.reg .b64 %rd<8>;
+\t.shared .align 8 .f64 terms_row_tree[256];
+\tmov.u32 %r3, %tid.x;
+\tld.param.u32 %r5, [terms_row_n];
+\tld.param.u32 %r15, [terms_row_words];
+",
+    );
+    text.add(BLOCKS);
+    text.add(
+        "\
+\tld.param.u64 %rd1, [terms_row_partials];
+\tcvta.to.global.u64 %rd1, %rd1;
+\tld.param.u64 %rd2, [terms_row_sums];
+\tcvta.to.global.u64 %rd2, %rd2;
+\tmov.u32 %r7, terms_row_tree;
+\tshl.b32 %r8, %r3, 3;
+\tadd.u32 %r9, %r7, %r8;
+\tmov.u32 %r16, 0;
+$L_terms_row_term:
+\tsetp.ge.u32 %p2, %r16, %r15;
+\t@%p2 bra $L_terms_row_done;
+\tmov.f64 %fd1, 0d0000000000000000;
+\tmov.u32 %r6, %r3;
+$L_terms_row_partial:
+\tsetp.ge.u32 %p1, %r6, %r13;
+\t@%p1 bra $L_terms_row_store;
+\tmul.wide.u32 %rd3, %r6, %r15;
+\tcvt.u64.u32 %rd4, %r16;
+\tadd.s64 %rd3, %rd3, %rd4;
+\tshl.b64 %rd3, %rd3, 3;
+\tadd.s64 %rd3, %rd1, %rd3;
+\tld.global.f64 %fd2, [%rd3];
+\tadd.rn.f64 %fd1, %fd1, %fd2;
+\tadd.u32 %r6, %r6, 256;
+\tbra $L_terms_row_partial;
+$L_terms_row_store:
+\tst.shared.f64 [%r9], %fd1;
+",
+    );
+    text.add(one_tree("terms_row"));
+    text.add(
+        "\
+\tsetp.ne.u32 %p3, %r3, 0;
+\t@%p3 bra $L_terms_row_next;
+\tld.shared.f64 %fd2, [%r7];
+\tmul.wide.u32 %rd6, %r16, 8;
+\tadd.s64 %rd6, %rd2, %rd6;
+\tst.global.f64 [%rd6], %fd2;
+$L_terms_row_next:
+\tadd.u32 %r16, %r16, 1;
+\tbra $L_terms_row_term;
+$L_terms_row_done:
+\tret;
+}
+",
+    );
+    text.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -839,7 +1018,9 @@ mod tests {
                 "estimate_begin",
                 "estimate_end",
                 "contact_partials",
-                "contact_row"
+                "contact_row",
+                "terms_partials",
+                "terms_row"
             ]
         );
         assert_eq!(text.matches("\tret;\n}\n").count(), entries.len());

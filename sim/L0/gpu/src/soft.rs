@@ -35,8 +35,8 @@ mod tests;
 use bytemuck::{Pod, Zeroable};
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact, TopMode,
-    check_obstacle, check_poses, rigid_motion,
+    Executor, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact,
+    TopMode, check_obstacle, check_poses, rigid_motion,
 };
 use sim_soft_explicit::f32 as shared;
 use wgpu::util::DeviceExt;
@@ -1650,6 +1650,11 @@ impl Executor for GpuExecutor {
 
     /// `None`: this executor does not read a step's contact totals alone.
     fn step_contact(&mut self) -> Option<StepContact> {
+        None
+    }
+
+    /// `None`: this executor does not carry a coupled body.
+    fn held_mass(&mut self, _time: f64, _dt: f64, _damping: f64) -> Option<HeldMass> {
         None
     }
 

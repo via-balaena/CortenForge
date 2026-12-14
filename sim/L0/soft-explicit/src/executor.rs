@@ -242,6 +242,57 @@ pub struct StepContact {
     pub normal_force: f64,
 }
 
+/// The added mass of the nodes a coupled body holds, at the step's end as
+/// posed (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6a, R3): what lets the body's
+/// prediction move with them.
+///
+/// Rows and columns are the body's six motions about its centre of mass as
+/// posed at the step's end: its move along x, y and z, then its turn about
+/// them, world frame. A body moved `δ` from that pose meets, from those
+/// nodes, the contact wrench `(gap + mass δ) / Δt²`, to first order in `δ`.
+/// The nodes' terms (`kernels::held_mass`, at the executor's precision) are
+/// summed in [`crate::reduce::tree_sum`]'s tree, so executors that are bit
+/// for bit on them are bit for bit here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeldMass {
+    /// `Σ w Jᵀ A J`, its upper triangle row by row: kg, kg m and kg m².
+    pub mass: [f64; 21],
+    /// `Σ w Jᵀ A g`: kg m and kg m².
+    pub gap: [f64; 6],
+}
+
+impl HeldMass {
+    /// Words of a node's terms: the mass's 21, then the gap's 6.
+    pub const TERMS: usize = 27;
+
+    /// The totals from their terms in order.
+    #[must_use]
+    pub fn from_terms(terms: [f64; Self::TERMS]) -> Self {
+        let mut held = Self::default();
+        held.mass.copy_from_slice(&terms[..21]);
+        held.gap.copy_from_slice(&terms[21..]);
+        held
+    }
+
+    /// The whole symmetric matrix.
+    // Each pair of indices picks a row in one triangle and a column in the
+    // other.
+    #[allow(clippy::needless_range_loop)]
+    #[must_use]
+    pub fn matrix(&self) -> [[f64; 6]; 6] {
+        let mut m = [[0.0; 6]; 6];
+        let mut k = 0;
+        for row in 0..6 {
+            for column in row..6 {
+                m[row][column] = self.mass[k];
+                m[column][row] = self.mass[k];
+                k += 1;
+            }
+        }
+        m
+    }
+}
+
 /// The rigid motion from pose `from` to pose `to`: the body origin's move,
 /// and the turn's rotation vector, both in the world frame.
 ///
@@ -411,6 +462,14 @@ pub trait Executor {
     /// The last contact phase's totals: zero before one, and `None` on an
     /// executor that does not read them (the wgpu executor, plan decision 7).
     fn step_contact(&mut self) -> Option<StepContact>;
+
+    /// Phase 5½, for a coupled body only: the added mass of the nodes the
+    /// obstacle held over the last step, at the step's end as posed now
+    /// ([`HeldMass`]), for a step `dt` from `time` with mass damping
+    /// `damping`. It reads the step's internal forces, so it runs after
+    /// [`Executor::gather_forces`] and before [`Executor::contact`]. `None`
+    /// on an executor that does not read it (the wgpu executor).
+    fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass>;
 
     /// Phase 1: each element's dilation `J − 1`, counting inverted elements.
     fn element_dilations(&mut self);

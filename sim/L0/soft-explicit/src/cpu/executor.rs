@@ -27,6 +27,12 @@ const NO_STEP: shared::ContactStep = shared::ContactStep {
     stiffness: 0.0,
 };
 
+/// A surface node's share of a coupled body's added mass before the first.
+const NO_HELD: shared::HeldMass = shared::HeldMass {
+    mass: [0.0; 21],
+    gap: [0.0; 6],
+};
+
 /// A node's update before the first step.
 const NO_ADVANCE: shared::Advance = shared::Advance {
     velocity: [0.0; 3],
@@ -366,6 +372,9 @@ pub struct CpuExecutor {
     /// Each surface node's contact this step, as its kernel gave it: the
     /// response, G2's depths and the stiffness.
     steps: Vec<shared::ContactStep>,
+    /// Each surface node's share of a coupled body's added mass, as its
+    /// kernel gave it this step.
+    held: Vec<shared::HeldMass>,
     /// Each node's update this step (phase 7), and its constraints and energy
     /// terms (phase 8), as their kernels gave them.
     advances: Vec<shared::Advance>,
@@ -534,6 +543,7 @@ impl CpuExecutor {
             contacts: vec![NO_CONTACT; surface_count],
             anchors,
             steps: vec![NO_STEP; surface_count],
+            held: vec![NO_HELD; surface_count],
             advances: vec![NO_ADVANCE; nodes],
             boundaries: vec![NO_BOUNDARY; nodes],
             maxima: vec![[0.0; 2]; surface_count],
@@ -835,6 +845,53 @@ impl Executor for CpuExecutor {
 
     fn step_contact(&mut self) -> Option<StepContact> {
         Some(self.step_contact)
+    }
+
+    fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass> {
+        let ([pose, next], _) = self.step_poses(time, dt);
+        let values = [shared::StepValues {
+            pose,
+            next,
+            step: narrow(dt),
+            alpha: narrow(damping),
+        }];
+        let mut held = std::mem::take(&mut self.held);
+        let (fine, has_fine, fine_map, fine_values) = self.fine_grid();
+        fill(&mut held, |i| {
+            shared::held_mass(
+                item(i),
+                &values,
+                &self.surface_nodes,
+                &self.rest,
+                &self.displacements,
+                &self.velocities,
+                &self.elastic_forces,
+                &self.viscous_forces,
+                &self.gravity_forces,
+                &self.masses,
+                &self.inverse_masses,
+                &self.constraints,
+                &self.anchors,
+                &self.contacts,
+                self.friction,
+                self.grid,
+                &self.grid_values,
+                fine,
+                has_fine,
+                fine_map,
+                fine_values,
+            )
+        });
+        // Each node's terms widened, summed in the tree the contact sums are.
+        let sums = crate::reduce::tree_sum(held.len(), |i| {
+            let mut terms = [0.0; HeldMass::TERMS];
+            for (term, &x) in terms.iter_mut().zip(held[i].mass.iter().chain(&held[i].gap)) {
+                *term = widen(x);
+            }
+            terms
+        });
+        self.held = held;
+        Some(HeldMass::from_terms(sums))
     }
 
     fn element_dilations(&mut self) {

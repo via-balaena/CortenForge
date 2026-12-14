@@ -254,19 +254,13 @@ fn heavy_pad() -> ExplicitModel {
         .unwrap()
 }
 
-#[test]
-fn a_light_body_comes_to_rest_on_a_pad_which_carries_its_weight_and_sags_as_the_oracle_says() {
+/// A body of `mass`, with inertias `transverse` and `axial`, set on the
+/// pad's top under gravity, its centre 0.03 m above its base, and left
+/// 0.3 s: how much of its weight the pad holds up, how far the pad's top and
+/// the body sank against the oracle, the strain at the pad's foot, and
+/// whether an element inverted.
+fn rest_on_the_pad(mass: f64, transverse: f64, axial: f64) -> (f64, f64, f64, f64, bool) {
     let model = heavy_pad();
-    // A body of the pad's own mass, a solid cylinder 0.1 m in radius and
-    // 0.1 m long, its centre 0.03 m above its base, its base on the pad's
-    // top. It outweighs the pad's top nodes 16 times, and their turning
-    // inertia about its centre 30 times: kinematic contact chatters on a
-    // body under about four times the mass, or the inertia, of the nodes it
-    // holds (R3).
-    let mass = PAD.density * PAD_AREA * PAD_HEIGHT;
-    let (radius, length) = (0.1_f64, 0.1_f64);
-    let transverse = mass * (3.0 * radius * radius + length * length) / 12.0;
-    let axial = mass * radius * radius / 2.0;
     let base = 0.03;
     let pose = Pose {
         tx: PAD_CELL,
@@ -276,9 +270,9 @@ fn a_light_body_comes_to_rest_on_a_pad_which_carries_its_weight_and_sags_as_the_
     };
     let obstacle = flat_base(-base, (0.2, 0.05, 0.05), pose, 0.0).unwrap();
     let body = RigidBody::new(mass, transverse, axial, [0.0, 0.0, -GRAVITY]).unwrap();
-    // The pad and the body on it rock at about 255 rad/s, a quarter of
-    // whose kinetic energy is the pad's: mass damping of 1000 s⁻¹ on the
-    // pad damps it at about half of critical.
+    // The pad and a body of its own mass on it rock at about 255 rad/s, a
+    // quarter of whose kinetic energy is the pad's: mass damping of
+    // 1000 s⁻¹ on the pad damps it at about half of critical.
     let executor = cpu::f64::CpuExecutor::new(&model, &obstacle).unwrap();
     let mut stepper = Stepper::new(executor, StepperConfig::new(1000.0), 0.0);
     let state = body.start_state(pose, [0.0; 3], [0.0; 3], stepper.dt());
@@ -304,7 +298,7 @@ fn a_light_body_comes_to_rest_on_a_pad_which_carries_its_weight_and_sags_as_the_
     let body_drop = PAD_HEIGHT + base - state.pose.tz;
     let strain = (weight / PAD_AREA + PAD.density * GRAVITY * PAD_HEIGHT) / stiffness;
     println!(
-        "a body of {mass:.2} kg on the pad: held up by {:.6} of its weight; the pad's top sank \
+        "a body of {mass:.4} kg on the pad: held up by {:.6} of its weight; the pad's top sank \
          {:.4e} m, the body {body_drop:.4e} m, the oracle {oracle:.4e} m ({:+.3e}, {:+.3e}); \
          strain at the foot {:.3} %",
         held_up / weight,
@@ -313,11 +307,61 @@ fn a_light_body_comes_to_rest_on_a_pad_which_carries_its_weight_and_sags_as_the_
         body_drop / oracle - 1.0,
         100.0 * strain,
     );
+    (
+        held_up / weight,
+        -top / oracle - 1.0,
+        body_drop / oracle - 1.0,
+        strain,
+        gates::inverted(stepper.samples()),
+    )
+}
+
+/// The pad's top nodes' mass, and their turning inertia about the body's
+/// centre: they move only along z, at arms of 0 to `PAD_CELL` √2.
+fn top_nodes() -> (f64, f64) {
+    let model = heavy_pad();
+    let masses = model.node_masses();
+    let (mut mass, mut inertia) = (0.0, 0.0);
+    for (p, m) in model.rest_positions().iter().zip(masses) {
+        if p[2] == PAD_HEIGHT {
+            mass += m;
+            inertia += m * ((p[0] - PAD_CELL).powi(2) + (p[1] - PAD_CELL).powi(2)) / 2.0;
+        }
+    }
+    (mass, inertia)
+}
+
+#[test]
+fn a_light_body_comes_to_rest_on_a_pad_which_carries_its_weight_and_sags_as_the_oracle_says() {
+    // A body of the pad's own mass, a solid cylinder 0.1 m in radius and
+    // 0.1 m long.
+    let mass = PAD.density * PAD_AREA * PAD_HEIGHT;
+    let (radius, length) = (0.1_f64, 0.1_f64);
+    let transverse = mass * (3.0 * radius * radius + length * length) / 12.0;
+    let axial = mass * radius * radius / 2.0;
+    let (held_up, top, body, strain, inverted) = rest_on_the_pad(mass, transverse, axial);
     assert!(strain <= 0.01);
-    assert!((held_up / weight - 1.0).abs() < 1e-3);
-    assert!((-top / oracle - 1.0).abs() < 0.01);
-    assert!((body_drop / oracle - 1.0).abs() < 0.01);
-    assert!(!gates::inverted(stepper.samples()));
+    assert!((held_up - 1.0).abs() < 1e-3);
+    assert!(top.abs() < 0.01);
+    assert!(body.abs() < 0.01);
+    assert!(!inverted);
+}
+
+#[test]
+fn a_body_far_lighter_than_the_nodes_it_rests_on_comes_to_rest_on_them_all_the_same() {
+    // Predicted from the last step's force alone, a body under about four
+    // times the mass or the turning inertia of the nodes it holds chatters
+    // (R3). Predicted moving with them, it rests: here a body of a tenth of
+    // the pad's top nodes' mass, and a hundredth of their turning inertia.
+    let (nodes, inertia) = top_nodes();
+    let (held_up, top, body, strain, inverted) =
+        rest_on_the_pad(0.1 * nodes, 0.01 * inertia, 0.01 * inertia);
+    println!("the top nodes: {nodes:.4} kg, turning inertia {inertia:.3e} kg m²");
+    assert!(strain <= 0.01);
+    assert!((held_up - 1.0).abs() < 1e-3);
+    assert!(top.abs() < 0.01);
+    assert!(body.abs() < 0.01);
+    assert!(!inverted);
 }
 
 /// The plan's 10k pocket settled on the CPU at `damping`, the booster held

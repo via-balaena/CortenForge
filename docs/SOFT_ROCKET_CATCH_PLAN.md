@@ -54,6 +54,13 @@ From Jon, later on 2026-12-13, after §9's estimates were reworked:
 13. **The Goodhart rules live in the sizing tool**, not in `goodhart-gate`. Jon owns the held-out file; it runs once,
     on the frozen design; the result is logged to a file that is only appended to, and committed.
 
+From Jon, after R3's findings (2026-12-13):
+
+14. **The coupling predicts the booster moving with the nodes it holds** (§6a). Predicted from the step before's force
+    alone, a booster gripped in the band chattered (§7, R3).
+15. **The sizing runs on the 50k-class pocket** (§8). The 10k-class one grips about 2.5 times harder than the finer
+    two, which agree within 3 %. The held-out meshes are the 100k-class pocket and a finer one.
+
 ## 3. The booster
 
 - **Its frame.** The origin is the centre of mass, and `z` runs along the axis toward the nose. The base is at
@@ -94,8 +101,8 @@ Starting values. §8's sizing sets the five marked †.
     floor pad;
   - the floor pad: 0.8 m thick, with a vent of radius 0.8 m at its centre (§4c).
 - **The material**: Yeoh at `C₂ = 0` (neo-Hookean), μ = 0.3 MPa †, ν = 0.49 (the tube's case 0), ρ = 1100 kg/m³, and
-  the Kelvin–Voigt viscosity at Ecoflex 00-30's `η/μ` until R3 measures the rocking (decision 10). Friction
-  `μ_f` = 0.5 †.
+  a Kelvin–Voigt viscous time `η/μ` of 10.6 ms: 10 % of critical at the booster's rocking frequency in the band,
+  3.03 Hz, as R3 measured both (decision 10). Friction `μ_f` = 0.5 †.
 - **Why those values are plausible.** The tube's case 0, at 10 % interference with free walls, reads a contact
   pressure of 0.124 μ. The band needs a mean of about 85 kPa (§9), 0.28 μ at 0.3 MPa. A nearly incompressible liner
   bonded to a rigid wall is far stiffer than a free tube, so the starting point is in range. The sizing finds where.
@@ -154,45 +161,55 @@ Starting values. §8's sizing sets the five marked †.
 The booster is a rigid body. Its pose (the centre of mass's position and the orientation) is known at whole steps,
 and its velocity and angular momentum at half steps, as the nodes' are. Each step `n`, from `t` to `t + Δt`:
 
-1. **Predict** the booster's pose at the step's end, `P̃ₙ₊₁`, from its velocity, gravity, and the pocket's force on it
-   over the step before, `Fₙ₋₁` (zero before the first contact).
-2. **The soft step**, with the booster at `Pₙ` and `P̃ₙ₊₁`. The contact phase puts each penetrating node back on the
-   booster's surface at `P̃ₙ₊₁`, as it puts them on the mandrel now.
-3. **Read the step's contact totals**: the resultant `Fₙ` on the nodes and its moment `Mₙ` about the centre of mass.
-   Every executor already forms these each step, in the fixed f64 tree (`reduce::tree_sum`, the CUDA plan's
-   decision 4). The booster gets their negatives.
-4. **Advance the booster**: `v_{n+½} = v_{n−½} + Δt (g − Fₙ / m_b)` and `x_{n+1} = x_n + Δt v_{n+½}`. The angular
+1. **The free pose**: the booster's pose at the step's end with no contact on it, `P*`, from its velocity and
+   gravity.
+2. **The soft body's internal forces**, phases 1–5, as in any step.
+3. **The held mass** (decision 14): each surface node that lands inside the booster posed at `P*` would be moved by
+   the contact phase. It adds its mass to the booster's, `w Jᵀ A J` with `w = m (1 + αΔt/2)`, and needs `w Jᵀ A g` of
+   it, `g` the gap from where it lands to where the booster holds it. `A` is every free direction for a node that
+   stuck over the last step, and the normal alone for any other. The sums are a 6 × 6 matrix and a 6-vector about
+   the centre of mass, taken in the fixed f64 tree (`Executor::held_mass`).
+4. **Predict** the pose the step ends at, `P̃ = P* + δ` with `(𝕄 + M_c) δ = −gap`, `𝕄` the booster's own mass and
+   inertia: the booster and the nodes it holds moving as one over the step, by their momenta and the nodes' forces
+   this step (`RigidBody::held_prediction`). With nothing held, `P̃ = P*`.
+5. **The contact phase and the rest of the step**, with the booster at `Pₙ` and `P̃`. The contact phase puts each
+   penetrating node back on the booster's surface at `P̃`, as it puts them on the mandrel.
+6. **Read the step's contact totals**: the resultant `Fₙ` on the nodes and its moment `Mₙ` about the centre of mass,
+   in the same tree. The booster gets their negatives.
+7. **Advance the booster**: `v_{n+½} = v_{n−½} + Δt (g − Fₙ / m_b)` and `x_{n+1} = x_n + Δt v_{n+½}`. The angular
    momentum takes `−Mₙ Δt`, and the orientation turns by the angular velocity over the step, renormalized.
 
-- **Momentum is exact, up to rounding.** Each step the nodes gain `Fₙ Δt` and the booster loses it. This holds where
-  the contacting nodes are free: the force a constraint carries goes to the ground, not the booster. In the pocket,
-  every node the booster can touch is free.
+- **Momentum is exact, up to rounding.** Each step the nodes gain `Fₙ Δt` and the booster loses it, whatever was
+  predicted. This holds where the contacting nodes are free: the force a constraint carries goes to the ground, not
+  the booster. In the pocket, every node the booster can touch is free.
   - The angular momentum about any fixed point is exact too, because the moment is taken with each node where it was
     at the step's start. The central difference keeps `Σ m xₙ × vₙ₊½` up to `Δt Σ xₙ × fₙ`, and the booster loses
     exactly that.
-- **Where it is approximate.** The pocket met the booster at `P̃ₙ₊₁`, but the booster ends at `Pₙ₊₁`, which differs
-  by `Δt² (Fₙ − Fₙ₋₁) / m_b`. Predicting with the step before's force leaves the change in the force over one step,
-  not the force.
-  - Without the prediction the gap would be `Δt² Fₙ / m_b`: at the catch's loads (F ≈ 660 kN, Δt ≈ 4 ms) about
-    0.4 mm a step, between the pocket's surface and the booster's.
-  - **That is a matter of where the surface is, not of energy.** This section first said the pocket would take energy
-    the booster never gave up, some 3 % of the catch's. R2 measured otherwise (§7). Without the prediction, the
-    bounce's energy, its contact time and its rebound are the same to five figures. The nodes meet the booster again
-    at each step's start, so the gap does not build up.
-- **Within a step, the kinematic law treats the booster as infinitely heavy.** Against nodes of about 10 to 90 kg
-  (an estimated 170 t liner over 2 000 to 20 000 nodes), a 25 t booster is close to that, and the gap above is what it
-  costs.
+- **Where it is approximate.** The pocket met the booster at `P̃`, and the booster ends where `Fₙ` takes it. Where the
+  held mass is the whole story, linear and with every node held as counted, the two are the same: the scheme is the
+  merge of the booster and its nodes, exact in one step. What it leaves out is what it misses by:
+  - the friction of a slipping node, which the force on it changes with but the held mass does not count: about
+    5 µm a step while the booster slides in the band, and about 50 nm while the liner sticks (R3);
+  - a node that starts or stops touching within the step, and the turn's second order.
+- **Why the held mass** (R3). §6a first predicted from the step before's force alone: within a step, the kinematic law
+  then treats the booster as infinitely heavy. A body under about four times the mass or the turning inertia of the
+  nodes it holds chatters that way: the nodes, put where the body was to be, push it somewhere else, and the error
+  grows each step. In the band the booster outweighs the nodes it holds only 3–9 times.
+- **The prediction is about where the surface is, not about energy.** Without any prediction, R2's bounce's energy,
+  its contact time and its rebound are the same to five figures. The nodes meet the booster again at each step's
+  start, so the gap does not build up, unless it feeds back, as above.
 
 ### 6b. Where it runs
 
 - **On the host, at f64, after each step** (decision 6).
   - The host code is the same for every executor. Given the same contact totals, the booster's poses come out
     identical, so the CPU and CUDA executors stay bit for bit.
-  - The cost is one read a step, which waits for the step to finish: 13 to 39 µs a step on the tube's three meshes
-    (§7, R2).
-- **Real time leaves room for that read.** At full scale the stable step is far longer than the tube's: about 4 ms on a
-  10k-class pocket by §9's estimate, and about 0.7 ms with the liner's viscosity, against the tube's 85.6 µs. The CUDA
-  executor takes about 70 µs a step at 10k, and the read adds at most 39.
+  - The cost is two reads a step, each waiting for the device: the held mass after phase 5, and the totals after the
+    step. With the held mass's own lookup, a coupled step takes 221 µs on the 50k-class pocket, against 105 µs for
+    the same step uncoupled (R3). The held mass could be read with the step before's totals, at one read a step, if
+    the sizing's cost asks for it.
+- **Real time leaves room for those reads.** At full scale the stable step is far longer than the tube's: 0.74 ms on
+  the 50k-class pocket with the liner's viscosity, against the tube's 85.6 µs, and a coupled step takes 221 µs of it.
 - **Moving the integration into the step's graph**, as a one-thread kernel, waits until a measurement asks for it.
 
 ### 6c. What the code gains
@@ -365,7 +382,7 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **Learned: the prediction is about where the surface is.** §6a first said the pocket would otherwise take some 3 %
   of the catch's energy. Without it, the bounce's energy, contact time and rebound are the same to five figures. What
   the prediction buys is a pocket that meets the booster where it goes: here 1 % of the unpredicted gap.
-- **R3 in progress: the geometry.**
+- **R3 done: the geometry, and the coupling that holds.**
   - **Built.** `fixtures::catch`: the booster's exact distance field, baked at a twentieth of its radius and at half
     that in bricks near its surface; the pit; a bore `Profile` and the plan's `Band` (decision 9); the `Pocket`, its
     liner meshed from any profile as two blocks turned about the axis; the mesh's quality; the settle and its damping.
@@ -382,29 +399,45 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     22.6 and 22.7 mm; the band's face sags 21.7, 21.5 and 21.6 mm, against 31.3 mm for an endless liner. The stable
     step is 1.93, 1.05 and 0.86 ms; CUDA takes 67, 103 and 140 µs a step. The 10k settle is bit for bit on CUDA.
   - **Gravity with the coupling.** A 4.4 kg body at rest on R2's pad under gravity is held up by its weight to 10⁻⁶,
-    and sinks within 0.064 % of the oracle.
-- **Found, and blocking R3's last gate and R4.**
-  - **The coupling chatters when the booster grips.** Kinematic contact treats the body as infinitely heavy within a
-    step (§6a). A body under about four times the mass, or the turning inertia, of the nodes it holds chatters step
-    to step: on R2's pad, three times chatters and four times settles. In the band, the nodes the booster holds weigh
-    7.0, 3.8 and 3.0 t, so it outweighs them 2.8–3.7 times at 10k, roll the tightest, and 5–9 times finer. Let go
-    in the band, it flew out at 29 m/s at 10k. At 50k and 100k its force turned back on 45–49 % of steps, where a
-    smooth motion turns back on under 1 %.
-  - **The 10k pocket is too stiff for the band.** Held in it, the booster meets a normal force of 17.3 MN at 10k,
-    6.9 MN at 50k and 6.7 MN at 100k.
+    and sinks within 0.064 % of the oracle. A body of a tenth of the pad's top nodes' mass and a hundredth of their
+    turning inertia does the same, within 0.028 %.
+  - **The coupling chattered, and the held mass fixes it** (decision 14, §6a).
+    - Found: a body under about four times the mass, or the turning inertia, of the nodes it holds chattered step to
+      step. On R2's pad three times chattered and four settled; in the band, the nodes the booster holds weigh 7.0,
+      3.8 and 3.0 t, so it outweighs them 2.8–3.7 times at 10k and 5–9 times finer. At 50k and 100k its force turned
+      back on 45–49 % of steps, swinging by up to 16 times its weight.
+    - A 1-D model of a body on spring-held nodes put the old scheme's limit at a fifth of the body's mass, as found.
+      Merging with the nodes' last step's forces, a step late, was still unstable where the nodes are stiff. Merging
+      with this step's forces is stable at every ratio tried.
+    - The first held mass took its nodes from the last step's contacts, at a pose a step on under the last force.
+      A light body flew off: the pose amplified the last moment, and a node's first contact went uncounted. Taken
+      about the free pose, with the nodes found by a lookup there, every case tried rests.
+    - With it, the booster in the band: the prediction misses by 2–9 µm rms, under 80 µm at worst; the force is
+      smooth but for about 1 % of it from nodes sticking and slipping one by one. R2's runs are unchanged in their
+      gates, and still bit for bit on CUDA.
+    - The cost: the held-mass kernel, with its own lookup, and a second read a step. A coupled step takes 221 µs at
+      50k and 294 µs at 100k, about twice an uncoupled one.
+  - **The rocking.** The booster, driven 2.4 m into the band, held, and let go. The drive shears the liner down, and
+    the sheared liner throws it up 0.4–0.5 m, after which it bounces on the liner. At 50k and 100k:
+    - **3.03 and 3.02 Hz**, against §9's estimate of 2.6;
+    - with Ecoflex's viscous time, 0.3 ms, damped at 0.8 % of critical, and still moving at 5 s;
+    - with 10.6 ms, 10 % of critical at 3.03 Hz by a spring and dashpot: **10.3 % measured** at both sizes, at rest
+      (under 1 cm/s) 3.07 and 2.93 s after the release, held up by 0.9987 and 1.0009 of its weight. It costs the
+      step 29 % at 50k (1.05 to 0.74 ms), where §9 had feared five times.
+  - **The 10k pocket is too stiff for the band** (decision 15). Held in it, the booster meets a normal force of
+    17.3 MN at 10k, 6.9 MN at 50k and 6.7 MN at 100k, and is thrown out at 29 m/s.
   - **The plan's band grips far too hard.** Held in it, the booster is pushed up by 15–17 times its weight; 3 g
     takes 4. R4's sizing is for that.
-  - **The rocking**, chatter and all: 3.2 and 3.0 Hz at 50k and 100k, damped at 6 % and 4 % of critical.
-  - **How it was found.** The gravity check first used a body with a turning inertia of 10⁻³ kg m², about the
-    nodes' own. It never came to rest.
+  - **How the chatter was found.** The gravity check first used a body with a turning inertia of 10⁻³ kg m², about
+    the nodes' own. It never came to rest.
 
 ## 8. The sizing (R4)
 
 - **The targets, fixed before the first catch is run.** Proposals, except where marked as Jon's; Jon fixes them.
   - **T1, it stops**: the booster comes to rest with its base above the floor pad, or reaches the pad at 1 m/s or
     less.
-  - **T2, gently enough**: its deceleration, averaged over 10 ms, peaks at 4 g or less. The 10 ms is two or three
-    steps on the 10k-class pocket, so T2 counts only once the 50k and 100k-class runs agree.
+  - **T2, gently enough**: its deceleration, averaged over 10 ms, peaks at 4 g or less. The 10 ms is about 13 steps
+    on the 50k-class pocket.
   - **T3, it stays caught** (Jon, decision 11): after its lowest point the base never rises more than 0.5 m, and
     within 5 s of first stopping it is at rest (under 1 cm/s) inside the pocket.
   - **T4, held**: at rest, the pocket's vertical force on it equals its weight within 1 %.
@@ -414,8 +447,8 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   traded against its other margins.
 - **The score**: a design's worst margin across T1–T4, each as a fraction of its limit, over the training arrivals.
   Both stages maximize it.
-- **The training arrivals**, all on the 10k-class mesh: the nominal (10 m/s, on the axis, upright), and four milder
-  than the held-out ones: 9 and 11 m/s, 0.15 m off the axis, tilted 1°.
+- **The training arrivals**, all on the 50k-class mesh (decision 15): the nominal (10 m/s, on the axis, upright),
+  and four milder than the held-out ones: 9 and 11 m/s, 0.15 m off the axis, tilted 1°.
 - **Stage A, the baseline** (decision 12): a grid over the band's five variables, four values each, 1 024 designs:
   - the funnel's half-angle, 5–25°;
   - the band's interference, 1–8 % of the radius;
@@ -426,7 +459,7 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   about ten radii at fixed depths, with the liner's μ and `μ_f` in stage A's bounds.
   - **Only physical knobs.** The mass damping, the settle's damping, the mesh and the step's safety factor are never
     in the search.
-  - **A shape the mesh can resolve.** The depths are at least three elements apart on the 10k-class mesh, and the
+  - **A shape the mesh can resolve.** The depths are at least three elements apart on the 50k-class mesh, and the
     profile is at most 45° from the axis.
   - **The radii** stay between 1.70 m (8 % interference) and 3.0 m (0.2 m of liner at the pit wall). The mouth stays
     at 2.5 m, so the search cannot narrow the capture its training arrivals never test.
@@ -434,7 +467,7 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     searched for an exploit first.
 - **Held out** (decision 13): run once, on the frozen design, and reported against T1–T5:
   - arrivals: 8 and 12 m/s; 0.3 m off the axis; tilted 2°; drifting sideways at 1 m/s; all three of the last at once;
-  - meshes: the 50k and 100k-class pockets, nominal arrival;
+  - meshes: the 100k-class pocket and a finer one, nominal arrival;
   - physics: friction 20 % lower; the liner's loss halved; nominal arrival.
   - **Passing** (proposed): T1, T3, T4 and T5 on every case; T2 reported against 4 g.
   - **Jon owns the held-out file** and can change it before R4 starts. The sizing never runs it before the design is
@@ -458,13 +491,15 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   of about 85 kPa over a 2 m band.
 - **The spring-back** (decisions 10 and 11). As the booster slides, friction drags the band's liner down: a 2 m band is
   a shear spring of about 7 MN/m, displaced about 10 cm at 3 g. When the booster stops and grips, the spring pushes it
-  back up. It rocks on the liner at about 2.6 Hz, rising at up to about 1.8 m/s, and about 20 cm.
+  back up. It rocks on the liner at about 2.6 Hz, rising at up to about 1.8 m/s, and about 20 cm. R3 measured
+  3.03 Hz.
   - Only the liner's own loss damps it. Mass damping barely does, since the rocking mass is mostly the booster's: at
     α = 0.4 s⁻¹ and Ecoflex's viscosity the rocking is under 1 % of critical, and takes about half a minute to fall
     under 1 cm/s. At rest in 3 s takes about 10 %.
   - The cheap way to pass a test of it would be α of about 10 s⁻¹, a brake to the ground that no real pocket has.
     Hence decision 10.
-  - 10 % of critical at 2.6 Hz is a viscous time of about 12 ms, some 40 times Ecoflex's.
+  - 10 % of critical at 2.6 Hz is a viscous time of about 12 ms, some 40 times Ecoflex's. At the measured 3.03 Hz it
+    is 10.6 ms, and R3 measured 10.3 % with it.
   - Kelvin–Voigt viscosity over-stiffens fast deformation, so the band's first contact will read stiffer than a real
     rubber's. R4 measures how much, against one catch at Ecoflex's viscosity.
 - **Mass damping in the catch would cost little anyway.** The liner is bonded to the pit, so it cannot ride with the
@@ -473,12 +508,12 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **The liner** weighs about 170 t (152 m³). Its own weight is about 75 kPa at the bottom of the pit.
 - **The stable step.** The tube's measured steps, scaled by element size over wave speed at the same ν: about 4 ms on
   a 10k-class pocket (32 cells around a 1.75 m band), and about 1.6 ms on a 100k-class one. The liner's viscosity
-  shrinks it about five times, to about 0.7 ms at 10k. A catch from the mouth to rest takes about 5 s, so about
-  7 000 steps.
-- **Real time still looks easy.** The CUDA executor's 70–150 µs a step is a fifth or less of 0.7 ms. R3 measures the
-  step, and R5 the rest.
-- **The sizing's cost.** A catch of 7 000 steps takes under a second on CUDA, and a design's settle about as long. Five
-  training arrivals make about 4 s a design: each stage's thousand designs in about an hour.
+  shrinks it about five times, to about 0.7 ms at 10k. R3 measured 1.93, 1.05 and 0.86 ms: the vent's ring of short
+  edges sets it. The viscosity takes 18 % off at 10k and 29 % at 50k, to 0.74 ms. A catch from the mouth to rest takes
+  about 5 s, so about 7 000 steps at 50k.
+- **Real time still looks easy.** A coupled step at 50k takes 221 µs of its 0.74 ms (R3). R5 measures the rest.
+- **The sizing's cost.** A catch of 7 000 coupled steps at 50k takes about 1.5 s on CUDA, and a design's settle under
+  half a second. Five training arrivals make about 8 s a design: each stage's thousand designs in about 2.5 hours.
 
 ## 10. Not decided here
 

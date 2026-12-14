@@ -5,9 +5,12 @@
 //! track, its speed rising and falling smoothly to a peak of 1 m/s, until
 //! its base is 2.4 m below the band's top, and held there while the liner
 //! settles again. Then it is let go as a free body under gravity, with no
-//! mass damping, and watched for 5 s.
+//! mass damping, and watched for 5 s. The drive shears the liner down, and
+//! the sheared liner pushes the booster back up: let go, it bounces on the
+//! liner at the band's rocking frequency, which is what this reads.
 //!
-//! `cargo run --release -p sim-cuda --example catch_rocking -- [10k] [50k] [100k]`
+//! `cargo run --release -p sim-cuda --example catch_rocking -- [10k] [50k] [100k] [tau=<s>]`,
+//! `tau` the liner's viscous time (Ecoflex 00-30's by default).
 
 #![allow(
     clippy::unwrap_used,
@@ -22,7 +25,7 @@ use std::f64::consts::PI;
 use sim_cuda::soft::CudaExecutor;
 use sim_soft_explicit::executor::Executor;
 use sim_soft_explicit::fixtures::catch::{
-    Band, Booster, GRAVITY, Pit, Pocket, PocketMesh, settle, settle_damping, starting_liner,
+    Band, Booster, GRAVITY, Pit, Pocket, PocketMesh, liner, settle, settle_damping, starting_liner,
 };
 use sim_soft_explicit::fixtures::coupling::{
     BOOSTER_AXIAL_INERTIA, BOOSTER_MASS, BOOSTER_TRANSVERSE_INERTIA,
@@ -36,10 +39,21 @@ const FRICTION: f64 = 0.5;
 const DEPTH_IN_BAND: f64 = 2.4;
 /// How long the booster is watched once let go.
 const WATCH: f64 = 5.0;
+/// The steps after the release the roughness and the misses leave out.
+const SKIP: usize = 50;
+/// The speed under which the booster is at rest (T3, plan §8).
+const MOVING: f64 = 0.01;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let wanted = |name: &str| args.is_empty() || args.iter().any(|a| a == name);
+    // `tau=<s>` sets the liner's viscous time; the starting liner's otherwise.
+    let tau = args
+        .iter()
+        .find_map(|a| a.strip_prefix("tau="))
+        .map(|t| t.parse::<f64>().expect("a viscous time in seconds"));
+    let material = tau.map_or_else(starting_liner, liner);
+    let meshes: Vec<&String> = args.iter().filter(|a| !a.starts_with("tau=")).collect();
+    let wanted = |name: &str| meshes.is_empty() || meshes.iter().any(|a| *a == name);
     let context = sim_cuda::Context::first().expect("a CUDA device");
     let (pit, band, booster) = (Pit::PLAN, Band::PLAN, Booster::PLAN);
     let profile = band.profile(pit).unwrap();
@@ -53,13 +67,13 @@ fn main() {
             continue;
         }
         let pocket = Pocket::new(pit, &profile, mesh).unwrap();
-        let model = pocket.model(starting_liner(), GRAVITY).unwrap();
+        let model = pocket.model(material, GRAVITY).unwrap();
         let from = pit.depth + 0.5;
         let to = band.top(pit) - DEPTH_IN_BAND;
         let obstacle = booster
             .obstacle(booster.upright(0.0, 0.0, from), FRICTION)
             .unwrap();
-        let damping = settle_damping(&pocket, &profile, starting_liner());
+        let damping = settle_damping(&pocket, &profile, material);
         let executor = CudaExecutor::new(&context, &model, &obstacle).unwrap();
         let mut stepper = Stepper::new(executor, StepperConfig::new(damping), 0.0);
         assert!(settle(&mut stepper, 10.0).unwrap(), "the pocket settles");
@@ -108,13 +122,22 @@ fn main() {
         let pose = booster.upright(0.0, 0.0, to);
         let state = body.start_state(pose, [0.0; 3], [0.0; 3], free.dt());
         free.couple(body, state).unwrap();
+        let started = std::time::Instant::now();
         free.run_until(hold_end + WATCH).unwrap();
+        let wall = started.elapsed().as_secs_f64();
+        println!(
+            "  coupled: {} steps of {:.3e} s, {:.0} µs a step",
+            free.steps(),
+            free.dt(),
+            1e6 * wall / free.steps() as f64
+        );
         report(&free, weight, pose.tz);
     }
 }
 
-/// The free booster's motion: its rise, its frequency and decay, and how
-/// much its force swings from one step to the next.
+/// The free booster's motion: its rise, its frequency and decay, how rough
+/// its force is from one step to the next, and how far its predictions
+/// missed.
 fn report<E: Executor>(free: &Stepper<E>, weight: f64, start: f64) {
     let samples = free.body_samples();
     let z: Vec<f64> = samples.iter().map(|s| s.state.pose.tz - start).collect();
@@ -127,53 +150,63 @@ fn report<E: Executor>(free: &Stepper<E>, weight: f64, start: f64) {
         .fold(0.0, f64::max);
     let up = v.iter().copied().fold(0.0, f64::max);
     // Upward zero crossings of the velocity, and the velocity's peaks
-    // between them.
+    // between them, while those peaks are over 1 cm/s: below that, the
+    // crossings are the liner's own small motions, not the rocking.
     let crossings: Vec<usize> = (1..v.len())
         .filter(|&i| v[i - 1] < 0.0 && v[i] >= 0.0)
         .collect();
     let peaks: Vec<f64> = crossings
         .windows(2)
         .map(|w| v[w[0]..w[1]].iter().copied().fold(0.0, f64::max))
+        .take_while(|&peak| peak > MOVING)
         .collect();
-    let period = if crossings.len() > 1 {
-        (samples[*crossings.last().unwrap()].time - samples[crossings[0]].time)
-            / (crossings.len() - 1) as f64
+    let cycles = peaks.len();
+    let period = if cycles > 0 {
+        (samples[crossings[cycles]].time - samples[crossings[0]].time) / cycles as f64
     } else {
         f64::NAN
     };
-    let decay = if peaks.len() > 1 && peaks[0] > 0.0 && *peaks.last().unwrap() > 0.0 {
+    let decay = if cycles > 1 {
         // ξ from the logarithmic decrement per cycle.
-        let delta = (peaks[0] / peaks.last().unwrap()).ln() / (peaks.len() - 1) as f64;
+        let delta = (peaks[0] / peaks[cycles - 1]).ln() / (cycles - 1) as f64;
         delta / (4.0 * PI * PI + delta * delta).sqrt()
     } else {
         f64::NAN
     };
-    // Step to step: the largest second difference of the force, over the
-    // weight. A smooth motion's is small; a chatter's is of the weight.
-    let chatter = samples
+    // When it last moved at 1 cm/s or more: T3 asks for rest within 5 s.
+    let resting = samples
+        .iter()
+        .rposition(|s| s.state.velocity.iter().map(|c| c * c).sum::<f64>().sqrt() >= MOVING)
+        .map_or(0.0, |i| samples[i].time - samples[0].time);
+    // Past the release's first steps: the force's roughness, the rms of its
+    // second difference over the weight (a smooth 3 Hz swing of 7 times the
+    // weight at 1 ms steps has 2e-3; a chatter's is of the weight), and how
+    // far the body ended from where the soft body met it.
+    let settled = &samples[SKIP.min(samples.len())..];
+    let rough = (settled
         .windows(3)
-        .map(|w| (w[2].force[2] - 2.0 * w[1].force[2] + w[0].force[2]).abs() / weight)
-        .fold(0.0, f64::max);
-    // Chatter turns the force back every step: the share of steps whose
-    // change in force turns back from the last step's, both over 1 % of the
-    // weight. A smooth motion turns back twice a period.
-    let turns = samples
-        .windows(3)
-        .filter(|w| {
-            let (a, b) = (w[1].force[2] - w[0].force[2], w[2].force[2] - w[1].force[2]);
-            a * b < 0.0 && a.abs() > 0.01 * weight && b.abs() > 0.01 * weight
+        .map(|w| ((w[2].force[2] - 2.0 * w[1].force[2] + w[0].force[2]) / weight).powi(2))
+        .sum::<f64>()
+        / settled.len().saturating_sub(2).max(1) as f64)
+        .sqrt();
+    let miss: Vec<f64> = settled
+        .iter()
+        .map(|s| {
+            let (p, q) = (s.predicted, s.state.pose);
+            ((p.tx - q.tx).powi(2) + (p.ty - q.ty).powi(2) + (p.tz - q.tz).powi(2)).sqrt()
         })
-        .count() as f64
-        / samples.len() as f64;
+        .collect();
+    let worst = miss.iter().copied().fold(0.0, f64::max);
+    let rms = (miss.iter().map(|m| m * m).sum::<f64>() / miss.len().max(1) as f64).sqrt();
     let last = samples.last().unwrap();
-    println!("  the force turns back on {:.2} % of steps", 100.0 * turns);
     println!(
         "  let go: lowest {lowest:+.4} m, rises up to {rise:.4} m, at up to {up:.3} m/s; \
-         period {period:.3} s ({:.2} Hz), ξ {decay:.4} over {} cycles; \
-         at the end {:+.2e} m/s, held up by {:.4} of its weight; \
-         chatter {chatter:.3e} of the weight",
+         period {period:.3} s ({:.2} Hz), ξ {decay:.4} over {cycles} cycles; \
+         under 1 cm/s from {resting:.2} s on; at the end {:+.2e} m/s, held up by {:.4} of \
+         its weight; \
+         force roughness {rough:.2e} of the weight; prediction missed by {rms:.2e} m rms, \
+         {worst:.2e} m at worst",
         1.0 / period,
-        peaks.len().saturating_sub(1),
         last.state.velocity[2],
         last.force[2] / weight,
     );
