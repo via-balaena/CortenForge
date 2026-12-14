@@ -1769,6 +1769,7 @@ impl Executor for GpuExecutor {
         Monitors {
             kinetic_energy: node_sums[0],
             internal_energy: element_energy + node_sums[2],
+            half_step_internal_energy: element_energy + node_sums[2],
             contact_kinetic_energy: node_sums[1],
             contact_force: totals.resultant.map(|f| f * mean),
             contact_moment: totals.moment.map(|m| m * mean),

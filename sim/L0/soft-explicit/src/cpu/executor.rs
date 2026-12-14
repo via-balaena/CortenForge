@@ -373,6 +373,9 @@ pub struct CpuExecutor {
     contact_work: Vec<f64>,
     damping_losses: Vec<f64>,
     gravity_work: Vec<f64>,
+    /// The last `integrate`'s step, zero before one and after `set_state`:
+    /// the read takes the step's start from it.
+    last_step: R,
     inverted_element_steps: u64,
     displacement_sums: Vec<[f64; 3]>,
     normal_force_sums: Vec<f64>,
@@ -528,6 +531,7 @@ impl CpuExecutor {
             contact_work: vec![0.0; nodes],
             damping_losses: vec![0.0; nodes],
             gravity_work: vec![0.0; nodes],
+            last_step: 0.0,
             inverted_element_steps: 0,
             displacement_sums: vec![[0.0; 3]; nodes],
             normal_force_sums: vec![0.0; surface_count],
@@ -537,6 +541,27 @@ impl CpuExecutor {
             obstacle_work: 0.0,
             rest,
         })
+    }
+
+    /// `Monitors::half_step_internal_energy`: the energy at the last step's
+    /// start, `u − Δt v`, less half the step times the elastic forces'
+    /// power. The CUDA executor takes each the same way.
+    fn half_step_internal_energy(&self) -> f64 {
+        let step = self.last_step;
+        let start: Vec<[R; 3]> = self
+            .displacements
+            .iter()
+            .zip(&self.velocities)
+            .map(|(u, v)| [u[0] - step * v[0], u[1] - step * v[1], u[2] - step * v[2]])
+            .collect();
+        let power: f64 = (0..self.node_count())
+            .map(|a| {
+                let [along, _] =
+                    shared::quotient_terms(item(a), &self.velocities, &self.elastic_forces, &self.masses);
+                widen(along)
+            })
+            .sum();
+        self.elastic().energy(&start) - 0.5 * widen(step) * power
     }
 
     fn elastic(&self) -> Elastic<'_> {
@@ -724,6 +749,7 @@ impl Executor for CpuExecutor {
         let nodes = self.node_count();
         assert_eq!(displacements.len(), nodes, "one displacement per node");
         assert_eq!(velocities.len(), nodes, "one velocity per node");
+        self.last_step = 0.0;
         self.displacements = (0..nodes)
             .map(|a| self.free_part(a, narrow3(displacements[a])))
             .collect();
@@ -896,6 +922,7 @@ impl Executor for CpuExecutor {
     fn integrate(&mut self, dt: f64, damping: f64) {
         let values = [timing(dt, damping)];
         self.previous_velocities.copy_from_slice(&self.velocities);
+        self.last_step = values[0].step;
         let mut advances = std::mem::take(&mut self.advances);
         fill(&mut advances, |a| {
             shared::node_advance(
@@ -977,6 +1004,7 @@ impl Executor for CpuExecutor {
         let monitors = Monitors {
             kinetic_energy: (0..self.node_count()).map(kinetic).sum(),
             internal_energy: self.elastic().energy(&self.displacements),
+            half_step_internal_energy: self.half_step_internal_energy(),
             contact_kinetic_energy: self
                 .surface_nodes
                 .iter()

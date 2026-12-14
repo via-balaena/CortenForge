@@ -140,6 +140,14 @@ pub struct Monitors {
     /// term averaged over nodes, and any part of it taken at each element's
     /// own volume, as the forces are.
     pub internal_energy: f64,
+    /// The internal energy at the latest half step, where the kinetic energy
+    /// and the works are: `U(u_n) − ½ Δt Σ f(u_n) · v_{n+½}`, with
+    /// `u_n = u_{n+1} − Δt v_{n+½}` the last step's start and `f` its elastic
+    /// forces. On a linear body it is `½ u_nᵀ K u_{n+1}`, the energy the
+    /// central difference conserves; `U` at the step's end is `½ Δt |dU/dt|`
+    /// from it. Before a step, and after `Executor::set_state`, it is `U`. The
+    /// wgpu executor reports `U` here.
+    pub half_step_internal_energy: f64,
     /// Kinetic energy of the nodes in contact at the last step: a watch for
     /// friction flutter, which nothing gates (plan §16e).
     pub contact_kinetic_energy: f64,
@@ -197,6 +205,7 @@ impl Monitors {
         [
             self.kinetic_energy,
             self.internal_energy,
+            self.half_step_internal_energy,
             self.contact_kinetic_energy,
             self.normal_force,
             self.contact_work,

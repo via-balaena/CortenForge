@@ -101,8 +101,8 @@ Starting values. §8's sizing sets the four marked †.
 - At 10 m/s the booster sweeps 10.75 m² of air: 108 m³/s.
 - Through a single vent of radius 0.4 m, that air leaves at about 214 m/s, with about 27 kPa under the base: 295 kN,
   more than the booster's weight (245 kN).
-- To keep the air's pressure under 2 kPa (18 kN on the base), the pocket needs about 1.9 m² of vent. The pad's central
-  vent, at a radius of 0.8 m, is 2.0 m², with the pit floor vented below it.
+- To keep the air's pressure under 2 kPa (21.5 kN on the base), the pocket needs about 1.9 m² of vent. The pad's
+  central vent, at a radius of 0.8 m, is 2.0 m², with the pit floor vented below it: 1.7 kPa, 18 kN.
 - So "vented" is a requirement on the design, not a free assumption. With it met, the air is not modelled. Modelling
   it is later work, and it might be worth doing: a controlled air cushion is a brake too.
 
@@ -113,12 +113,13 @@ Starting values. §8's sizing sets the four marked †.
   of μ.
 - **What changes.** A uniform body force per unit mass `g`, a model constant uploaded once
   (`ExplicitModel::with_gravity`).
-  - The integrate phase adds `m g` to each node's force, in its free directions.
+  - The integrate phase adds `m g` to each node's force; phase 8 keeps the node to its free directions, as it does
+    every force.
   - The contact phase's prediction adds it too. Without it, the predicted landing is off by `g Δt²`.
   - A new monitor holds gravity's work on the soft body, so the energy balance still closes:
     `W_contact + W_gravity = U + K + D`.
-- **`g = 0` changes nothing.** The tube's runs stay word for word (`cpubase`). Adding `+0` turns a `−0` into `+0`, so
-  where a zero's sign could change, the term is selected, not added.
+- **`g = 0` changes nothing.** The tube's runs stay word for word (`cpubase`). Each node's weight is `−0` along an axis
+  without gravity: adding `−0` keeps every bit, where adding `+0` turns a `−0` into `+0`.
 - **A catch starts from the settled pocket.** A settle run, with the booster held out of reach, ends when the kinetic
   energy is below 10⁻⁶ of the internal energy. Its state is kept (`Executor::snapshot`), and every catch starts from
   it (`Executor::set_state`).
@@ -152,7 +153,7 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     the 1.25 MJ, or 3 %.
   - R2's gates measure what is left.
 - **Within a step, the kinematic law treats the booster as infinitely heavy.** Against nodes of about 10 to 90 kg
-  (an estimated 180 t liner over 2 000 to 20 000 nodes), a 25 t booster is close to that, and the gap above is what it
+  (an estimated 170 t liner over 2 000 to 20 000 nodes), a 25 t booster is close to that, and the gap above is what it
   costs.
 
 ### 6b. Where it runs
@@ -241,6 +242,36 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   - The CUDA executor given no weights fails both of its gravity tests.
 - **Learned.** Damping a body to rest takes the rate of its slowest mode. Damped at its axial modes' frequency, the
   block's shear mode was overdamped, and after 0.05 s the floor held only 98.6 % of its weight.
+- **The review.** A `/code-review` found nothing. A cold review that ran experiments on the 4070 Ti found no fault in
+  R1's code: every figure above reproduced, and the CPU and CUDA executors stayed bit for bit under every gravity it
+  tried. It found the energy balance unfit for what R2 to R4 ask of it, a fault older than R1.
+  - **The balance had no start.** A catch starts from the settled pocket (§5), whose energy is all there at the first
+    read; counted from none, the balance read 100 % off. `gates::energy_balance_from` counts from the monitors read
+    before the first step.
+  - **It read `U` half a step late.** The works, the damping's loss and the kinetic energy are at `t_{n+½}`, `U` at
+    `t_{n+1}`. The error is of first order in the step: 3.3 % on the undamped column, 13 to 23 % on a block's impact
+    on a floor.
+  - **The fix.** The read also gives `half_step_internal_energy`, `U(u_n) − ½ Δt f_n · v_{n+½}` with
+    `u_n = u_{n+1} − Δt v_{n+½}`. On a linear body this is `½ u_nᵀ K u_{n+1}`, the energy the central difference
+    conserves, and the gate balances it.
+    - The undamped column closes within 6.6 × 10⁻⁶, and the impacts within 4.2 and 6.7 × 10⁻⁴, without and with
+      friction. Both fall with the square of the step.
+    - `U + ½ Δt P`, with `P` the elastic forces' power, was tried first and was worse on impact (39 %). It
+      overcounts the fastest modes, which an impact excites.
+  - **Its limit.** Before the first step there is no step's force, so a start that moves while loaded is off by
+    `½ Δt f · v` (1 % on the column given a 10 mm/s kick). A start at rest, as the catch's is, is exact, and so is a
+    start read after the first step.
+  - **CUDA stays bit for bit.** It rebuilds `u − Δt v` on the host with the CPU's arithmetic and runs the read's
+    energy kernels over it. The random-order fuzz and the extremes test now compare the new monitor and gravity's
+    work, which they did not before.
+  - **Each new check was seen to fail.** The step left unreset by `set_state` fails the random-order fuzz on CUDA,
+    and a new test on the CPU. The power term dropped fails 7 of the 9 phase-and-read tests on CUDA, and the three
+    balance tests on the CPU.
+  - **The balances the suite gates, before and after:** contact with friction and damping, 2.5 × 10⁻³ to 3.1 × 10⁻⁷;
+    the tube's validity, 2.3 × 10⁻⁴ to 3.8 × 10⁻⁶; viscosity, 5.5 × 10⁻⁴ to 2.5 × 10⁻⁶; the settled column, 4.9 × 10⁻⁵
+    to 1.8 × 10⁻⁶.
+  - **Smaller.** `Monitors::finite` is now tested on gravity's work. The CUDA gravity test's assertion says that it
+    reads the CPU's step. §4c, §5 and the liner's mass are corrected.
 
 ## 8. The sizing (R4)
 
@@ -280,7 +311,7 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 
 - **The grip.** At `μ_f` = 0.5, 662 kN of friction needs 1.3 MN of normal force: over 3 m of bore engaged around the
   booster, a mean contact pressure of 38 kPa.
-- **The liner** weighs about 180 t. Its own weight is about 75 kPa at the bottom of the pit.
+- **The liner** weighs about 170 t (152 m³). Its own weight is about 75 kPa at the bottom of the pit.
 - **The stable step.** The tube's measured steps, scaled by element size over wave speed at the same ν: about 4 ms
   on a 10k-class pocket (32 cells around a 1.75 m throat), and about 1.6 ms on a 100k-class one. A catch from engine
   cut to rest takes about 5 s, so 1 000 to 3 000 steps.

@@ -138,6 +138,7 @@ fn monitor_values(m: &Monitors) -> Vec<f64> {
     let mut values = vec![
         m.kinetic_energy,
         m.internal_energy,
+        m.half_step_internal_energy,
         m.contact_kinetic_energy,
         m.normal_force,
         m.contact_work,
@@ -220,9 +221,11 @@ fn every_phase_and_read_matches_the_cpu_bit_for_bit_under_gravity() {
     for f in conformance::all().unwrap().into_iter().map(under_gravity) {
         let (differences, step) = compare(&context, &f);
         failures.extend(differences);
+        // The CPU's step: the compare above holds the CUDA executor's to it,
+        // bit for bit.
         assert!(
             step.monitors.gravity_work != 0.0,
-            "{}: gravity did no work",
+            "{}: gravity did no work on the CPU",
             f.name
         );
         println!("{}: compared under gravity", f.name);

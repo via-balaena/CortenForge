@@ -406,6 +406,8 @@ struct Buffers {
     normal_forces: DeviceBuffer<f32>,
     scratch_dilations: DeviceBuffer<f32>,
     scratch_volume_changes: DeviceBuffer<f32>,
+    /// The last step's start, `u − Δt v`, for the half-step energy.
+    step_start_displacements: DeviceBuffer<[f32; 3]>,
     scratch_pressures: DeviceBuffer<f32>,
     scratch_element_forces: DeviceBuffer<[f32; 12]>,
 
@@ -712,6 +714,9 @@ pub struct CudaExecutor {
     estimate_graphs: [Option<Graph>; 2],
     /// Steps whose contact sums are in `since_read`.
     since_read_steps: u64,
+    /// The last `integrate`'s step, zero before one and after `set_state`,
+    /// as the CPU executor keeps it.
+    last_step: f32,
     /// Steps the window's sums hold.
     accumulated_steps: u64,
 }
@@ -890,6 +895,7 @@ impl CudaExecutor {
                 normal_forces: stream.zeros(s)?,
                 scratch_dilations: stream.zeros(e)?,
                 scratch_volume_changes: stream.zeros(n)?,
+                step_start_displacements: stream.zeros(n)?,
                 scratch_pressures: stream.zeros(n)?,
                 scratch_element_forces: stream.zeros(e)?,
                 start_vector: stream.upload(&start_vector)?,
@@ -939,6 +945,7 @@ impl CudaExecutor {
             graphs: [None, None],
             estimate_graphs: [None, None],
             since_read_steps: 0,
+            last_step: 0.0,
             accumulated_steps: 0,
         })
     }
@@ -1107,6 +1114,20 @@ impl CudaExecutor {
             (n + f64::from(along), d + f64::from(mass))
         });
         numerator / denominator
+    }
+
+    /// The internal energy of the terms `record_energy` left, summed as the
+    /// CPU executor sums them.
+    fn energy_terms(&self) -> f64 {
+        let elements: f64 = ok(self.stream.read(&self.buffers.element_terms))
+            .iter()
+            .map(|&x| f64::from(x))
+            .sum();
+        let nodes: f64 = ok(self.stream.read(&self.buffers.node_terms))
+            .iter()
+            .map(|&x| f64::from(x))
+            .sum();
+        elements + nodes
     }
 }
 
@@ -1434,55 +1455,7 @@ unsafe fn record_read(
                 c.nodes.into(),
             ],
         )?;
-        queue.launch(
-            &k.element_dilation,
-            items(c.elements),
-            &[
-                b.displacements.arg(),
-                b.elements.arg(),
-                b.rest_edge_inverses.arg(),
-                b.scratch_dilations.arg(),
-                c.elements.into(),
-            ],
-        )?;
-        queue.launch(
-            &k.node_volume_change,
-            items(c.nodes),
-            &[
-                b.offsets.arg(),
-                b.entries.arg(),
-                b.rest_volumes.arg(),
-                b.scratch_dilations.arg(),
-                b.scratch_volume_changes.arg(),
-                c.nodes.into(),
-            ],
-        )?;
-        queue.launch(
-            &k.element_energy,
-            items(c.elements),
-            &[
-                b.displacements.arg(),
-                b.elements.arg(),
-                b.rest_edge_inverses.arg(),
-                b.rest_volumes.arg(),
-                b.materials.arg(),
-                b.element_stabilizations.arg(),
-                b.scratch_dilations.arg(),
-                b.element_terms.arg(),
-                c.elements.into(),
-            ],
-        )?;
-        queue.launch(
-            &k.node_energy,
-            items(c.nodes),
-            &[
-                b.scratch_volume_changes.arg(),
-                b.node_rest_volumes.arg(),
-                b.averaged_lambdas.arg(),
-                b.node_terms.arg(),
-                c.nodes.into(),
-            ],
-        )?;
+        record_energy(queue, k, b, c, &b.displacements)?;
         copy_words(
             queue,
             k,
@@ -1984,6 +1957,7 @@ impl Executor for CudaExecutor {
         let nodes = self.node_count();
         assert_eq!(displacements.len(), nodes, "one displacement per node");
         assert_eq!(velocities.len(), nodes, "one velocity per node");
+        self.last_step = 0.0;
         let host = &self.host;
         let projected = |values: &[[f64; 3]]| -> Vec<[f32; 3]> {
             (0..nodes)
@@ -2063,6 +2037,7 @@ impl Executor for CudaExecutor {
     }
 
     fn integrate(&mut self, dt: f64, damping: f64) {
+        self.last_step = narrow(dt);
         self.append(
             Phase::Integrate,
             Some(Values::timing(narrow(dt), narrow(damping))),
@@ -2094,6 +2069,39 @@ impl Executor for CudaExecutor {
     #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
     fn monitors(&mut self) -> Monitors {
         self.launch_pending();
+        // The internal energy at the last step's start, `u − Δt v`, less half
+        // the step times the elastic forces' power, each taken as the CPU
+        // executor takes it.
+        let step = self.last_step;
+        let displacements = ok(self.stream.read(&self.buffers.displacements));
+        let velocities = ok(self.stream.read(&self.buffers.velocities));
+        let start: Vec<[f32; 3]> = displacements
+            .iter()
+            .zip(&velocities)
+            .map(|(u, v)| [u[0] - step * v[0], u[1] - step * v[1], u[2] - step * v[2]])
+            .collect();
+        ok(self
+            .stream
+            .write(&mut self.buffers.step_start_displacements, &start));
+        let mut queue = &self.stream;
+        let b = &self.buffers;
+        // SAFETY: as `record_phase`'s.
+        ok(unsafe {
+            record_energy(
+                &mut queue,
+                &self.kernels,
+                b,
+                self.counts,
+                &b.step_start_displacements,
+            )
+        });
+        let start_energy = self.energy_terms();
+        self.quotient_terms(&self.buffers.velocities, &self.buffers.elastic_forces);
+        let power: f64 = ok(self.stream.read(&self.buffers.quotient_terms))
+            .iter()
+            .map(|&[along, _]| f64::from(along))
+            .sum();
+        let half_step_internal_energy = start_energy - 0.5 * f64::from(step) * power;
         let (b, c) = (&self.buffers, self.counts);
         let stream = &self.stream;
         let mut queue = stream;
@@ -2123,6 +2131,7 @@ impl Executor for CudaExecutor {
         Monitors {
             kinetic_energy: (0..self.node_count()).map(kinetic_energy).sum(),
             internal_energy: elements + nodes,
+            half_step_internal_energy,
             contact_kinetic_energy: self
                 .host
                 .surface_nodes
@@ -2278,6 +2287,74 @@ impl Executor for CudaExecutor {
             omega_squared,
             damping_quotient,
         }
+    }
+}
+
+/// Queue the internal energy's terms at `displacements`: phases 1–2 on the
+/// scratch arrays, and the element and node terms from them.
+///
+/// # Safety
+///
+/// As [`record_phase`]'s launches.
+// SAFETY: its callers keep the contract under `# Safety`.
+unsafe fn record_energy(
+    queue: &mut impl Queue,
+    k: &Kernels,
+    b: &Buffers,
+    c: Counts,
+    displacements: &DeviceBuffer<[f32; 3]>,
+) -> Result<(), Error> {
+    // SAFETY: the caller's.
+    unsafe {
+        queue.launch(
+            &k.element_dilation,
+            items(c.elements),
+            &[
+                displacements.arg(),
+                b.elements.arg(),
+                b.rest_edge_inverses.arg(),
+                b.scratch_dilations.arg(),
+                c.elements.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.node_volume_change,
+            items(c.nodes),
+            &[
+                b.offsets.arg(),
+                b.entries.arg(),
+                b.rest_volumes.arg(),
+                b.scratch_dilations.arg(),
+                b.scratch_volume_changes.arg(),
+                c.nodes.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.element_energy,
+            items(c.elements),
+            &[
+                displacements.arg(),
+                b.elements.arg(),
+                b.rest_edge_inverses.arg(),
+                b.rest_volumes.arg(),
+                b.materials.arg(),
+                b.element_stabilizations.arg(),
+                b.scratch_dilations.arg(),
+                b.element_terms.arg(),
+                c.elements.into(),
+            ],
+        )?;
+        queue.launch(
+            &k.node_energy,
+            items(c.nodes),
+            &[
+                b.scratch_volume_changes.arg(),
+                b.node_rest_volumes.arg(),
+                b.averaged_lambdas.arg(),
+                b.node_terms.arg(),
+                c.nodes.into(),
+            ],
+        )
     }
 }
 

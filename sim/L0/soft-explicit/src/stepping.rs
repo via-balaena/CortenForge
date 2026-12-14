@@ -316,7 +316,7 @@ impl<E: Executor> Stepper<E> {
 /// amended, §16e). Each refuses to judge (`None`) when a read it covers is
 /// not finite.
 pub mod gates {
-    use super::Sample;
+    use super::{Monitors, Sample};
 
     /// Kinetic over internal energy on an interval: the interval's mean
     /// kinetic energy over its mean internal energy.
@@ -342,29 +342,48 @@ pub mod gates {
         (internal > 0.0).then(|| kinetic / internal)
     }
 
-    /// The energy balance's largest error over the run, relative.
-    ///
-    /// It is `|W_contact + W_gravity − (U + K + D)|` at each read, over the
-    /// run's peak internal energy `U`. `None` if a read is not finite, or
-    /// before any internal energy.
+    /// The energy balance's largest error over the run, relative, for a run
+    /// that starts with no energy: [`energy_balance_from`] a zero start.
     #[must_use]
     pub fn energy_balance(samples: &[Sample]) -> Option<f64> {
-        if samples.iter().any(|s| !s.monitors.finite()) {
+        energy_balance_from(&Monitors::default(), samples)
+    }
+
+    /// The energy balance's largest error over the run, relative, counted
+    /// from `start`: the monitors read before the run's first step, such as
+    /// just after `Executor::set_state`.
+    ///
+    /// At each read it is the change in `W_contact + W_gravity` from `start`,
+    /// less the change in `U + K + D`, over the run's peak internal energy
+    /// `U`. The works, the damping's loss and the kinetic energy are at the
+    /// latest half step, so `U` is read there too
+    /// (`Monitors::half_step_internal_energy`). Read at the step's end
+    /// instead, it is off by `½ Δt |dU/dt|`, an error of first order in the
+    /// step that an impact makes large.
+    ///
+    /// The start's internal energy is its `U`: before a step there is no
+    /// step's force to take it to the half step. That is exact for a start at
+    /// rest, such as a settled body. A start that moves while loaded is off by
+    /// `½ Δt f · v`; a read after the run's first step, given as `start`,
+    /// is not.
+    ///
+    /// `None` if a read is not finite, or before any internal energy.
+    #[must_use]
+    pub fn energy_balance_from(start: &Monitors, samples: &[Sample]) -> Option<f64> {
+        if !start.finite() || samples.iter().any(|s| !s.monitors.finite()) {
             return None;
         }
+        let stored = |m: &Monitors| m.half_step_internal_energy + m.kinetic_energy + m.damping_loss;
+        let supplied = |m: &Monitors| m.contact_work + m.gravity_work;
+        let at_start = stored(start) - supplied(start);
         let peak = samples
             .iter()
             .map(|s| s.monitors.internal_energy)
-            .fold(0.0, f64::max);
+            .fold(start.internal_energy, f64::max);
         (peak > 0.0).then(|| {
             samples
                 .iter()
-                .map(|s| {
-                    let m = s.monitors;
-                    (m.contact_work + m.gravity_work
-                        - (m.internal_energy + m.kinetic_energy + m.damping_loss))
-                        .abs()
-                })
+                .map(|s| (stored(&s.monitors) - supplied(&s.monitors) - at_start).abs())
                 .fold(0.0, f64::max)
                 / peak
         })

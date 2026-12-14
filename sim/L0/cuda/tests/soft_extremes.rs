@@ -63,9 +63,11 @@ fn mon_values(m: &Monitors) -> Vec<f64> {
     let mut values = vec![
         m.kinetic_energy,
         m.internal_energy,
+        m.half_step_internal_energy,
         m.contact_kinetic_energy,
         m.normal_force,
         m.contact_work,
+        m.gravity_work,
         m.obstacle_work,
         m.damping_loss,
         m.max_penetration,
