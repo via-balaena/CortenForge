@@ -289,11 +289,14 @@ pub enum MatingTransform {
 ///
 /// # Errors
 ///
-/// Returns [`CastError::MeshCsg`] if the input mesh fails Manifold's
-/// manifoldness validation on entry. The transform-apply ops (union,
-/// difference, trim) are infallible at Manifold's API surface and
-/// produce a (possibly empty) `Manifold`; downstream F4 will flag any
-/// pathology in the geometric result.
+/// Returns [`CastError::MeshCsg`] if:
+/// - the input mesh fails Manifold's manifoldness validation on entry;
+/// - a transform's cutter or added shape builds no solid
+///   ([`CsgError::EmptyOperand`]) or carries an error status;
+/// - the result carries an error status.
+///
+/// A result that is empty but sound (a seam trim past the whole mesh)
+/// is returned as an empty mesh: downstream F4 flags that geometry.
 pub fn apply_mating_transforms(
     mesh: IndexedMesh,
     transforms: &[MatingTransform],
@@ -307,16 +310,46 @@ pub fn apply_mating_transforms(
         context: "mesh→manifold conversion".to_string(),
         source,
     })?;
-    for transform in transforms {
-        manifold = apply_one(&manifold, transform);
+    for (i, transform) in transforms.iter().enumerate() {
+        manifold = apply_one(&manifold, transform).map_err(|source| CastError::MeshCsg {
+            target,
+            context: format!("mating transform {} of {}", i + 1, transforms.len()),
+            source,
+        })?;
     }
-    Ok(manifold_to_indexed_mesh(&manifold))
+    match manifold.status() {
+        ManifoldStatus::NoError => Ok(manifold_to_indexed_mesh(&manifold)),
+        status => Err(CastError::MeshCsg {
+            target,
+            context: "mating-transform result".to_string(),
+            source: CsgError::Status(status),
+        }),
+    }
 }
 
-/// Apply one transform to a manifold, returning the result. All S3
-/// variants are infallible at Manifold's API surface; a fallible
-/// S4+ variant would change this signature to `Result`.
-fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
+/// Below this volume (mm³) a cutter or added shape built nothing: a hull of
+/// points on one plane comes back from Manifold as a flat sheet, not as
+/// empty. 1e-6 mm³ is a cube 10 µm on a side, far below any real feature.
+const MIN_OPERAND_VOLUME_MM3: f64 = 1e-6;
+
+/// A cutter or added shape, checked before its boolean. Manifold takes an
+/// operand that built nothing as empty geometry, whether it failed (a
+/// zero-length cylinder is `InvalidConstruction`) or came out flat (a hull
+/// of points on one plane), so the boolean would leave the piece unchanged
+/// and the missing feature would reach the printer unseen.
+fn operand(m: Manifold, what: &'static str) -> Result<Manifold, CsgError> {
+    match m.status() {
+        ManifoldStatus::NoError if m.is_empty() || m.volume() < MIN_OPERAND_VOLUME_MM3 => {
+            Err(CsgError::EmptyOperand(what))
+        }
+        ManifoldStatus::NoError => Ok(m),
+        status => Err(CsgError::Status(status)),
+    }
+}
+
+/// Apply one transform to a manifold, returning the result, or the reason
+/// its cutter or added shape could not be built (see [`operand`]).
+fn apply_one(m: &Manifold, t: &MatingTransform) -> Result<Manifold, CsgError> {
     match t {
         MatingTransform::SeamTrim { normal, offset_m } => {
             // Mesh is in mm world coords; offset_m is in meters.
@@ -324,23 +357,35 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
             // the half-space `n · p > offset`, which is also our
             // "keep" direction.
             let offset_mm = offset_m * METERS_TO_MM;
-            m.trim_by_plane(vec3(&normal.into_inner()), offset_mm)
+            Ok(m.trim_by_plane(vec3(&normal.into_inner()), offset_mm))
         }
         MatingTransform::UnionCylinder { params } => {
-            let cyl = build_cylinder_along_axis(&params.parent, params.radius_m, params.segments);
-            m.union(&cyl)
+            let cyl = operand(
+                build_cylinder_along_axis(&params.parent, params.radius_m, params.segments),
+                "cylinder",
+            )?;
+            Ok(m.union(&cyl))
         }
         MatingTransform::SubtractCylinder { params } => {
-            let cyl = build_cylinder_along_axis(&params.parent, params.radius_m, params.segments);
-            m.difference(&cyl)
+            let cyl = operand(
+                build_cylinder_along_axis(&params.parent, params.radius_m, params.segments),
+                "cylinder",
+            )?;
+            Ok(m.difference(&cyl))
         }
         MatingTransform::UnionTruncatedPyramid { params } => {
-            let pyramid = build_truncated_pyramid_via_hull_pts(params);
-            m.union(&pyramid)
+            let pyramid = operand(
+                build_truncated_pyramid_via_hull_pts(params),
+                "truncated pyramid",
+            )?;
+            Ok(m.union(&pyramid))
         }
         MatingTransform::SubtractTruncatedPyramid { params } => {
-            let pyramid = build_truncated_pyramid_via_hull_pts(params);
-            m.difference(&pyramid)
+            let pyramid = operand(
+                build_truncated_pyramid_via_hull_pts(params),
+                "truncated pyramid",
+            )?;
+            Ok(m.difference(&pyramid))
         }
         MatingTransform::UnionFloorSlab { params } => {
             // Flat-topped prism whose footprint follows the cavity
@@ -359,11 +404,11 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
                     ]
                 })
                 .collect();
-            let slab = hull_mm(&pts_mm);
+            let slab = operand(hull_mm(&pts_mm), "floor slab")?;
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
             let clipped =
                 slab.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
-            m.union(&clipped)
+            Ok(m.union(&clipped))
         }
         MatingTransform::SubtractFloorCap { params } => {
             // Same hull-prism build as UnionFloorSlab, but DIFFERENCED:
@@ -379,11 +424,11 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
                     ]
                 })
                 .collect();
-            let prism = hull_mm(&pts_mm);
+            let prism = operand(hull_mm(&pts_mm), "floor cap")?;
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
             let clipped =
                 prism.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
-            m.difference(&clipped)
+            Ok(m.difference(&clipped))
         }
     }
 }
@@ -1350,6 +1395,69 @@ mod tests {
         assert!(
             any_at_cap,
             "trim must cap the cut with new vertices at z = 0.5",
+        );
+    }
+
+    /// A cutter that fails to build (here a zero-length cylinder, which
+    /// Manifold marks `InvalidConstruction`) is refused rather than
+    /// subtracted: the boolean would take it as empty and leave the piece
+    /// without its feature.
+    #[test]
+    fn a_cylinder_that_builds_nothing_is_refused() {
+        let cut = MatingTransform::SubtractCylinder {
+            params: CylinderParams {
+                parent: CylinderParent {
+                    center_m: Point3::origin(),
+                    axis: Vector3::z_axis(),
+                    half_length_m: 0.0,
+                },
+                radius_m: 0.0002,
+                segments: 16,
+            },
+        };
+        let err =
+            apply_mating_transforms(unit_cube_mesh(), &[cut], CastTarget::Funnel).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CastError::MeshCsg {
+                    source: CsgError::Status(ManifoldStatus::InvalidConstruction),
+                    ..
+                }
+            ),
+            "got {err:?}"
+        );
+    }
+
+    /// A floor slab whose hull points all lie on one plane has no volume,
+    /// and is refused before the union.
+    #[test]
+    fn a_flat_floor_slab_is_refused() {
+        let params = FloorSlabParams {
+            hull_points_m: vec![
+                [0.0, 0.0, 0.0],
+                [0.001, 0.0, 0.0],
+                [0.0, 0.001, 0.0],
+                [0.001, 0.001, 0.0],
+            ],
+            seam_keep_normal: Vector3::z_axis(),
+            seam_offset_m: -1.0,
+        };
+        let err = apply_mating_transforms(
+            unit_cube_mesh(),
+            &[MatingTransform::UnionFloorSlab { params }],
+            CastTarget::Funnel,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CastError::MeshCsg {
+                    source: CsgError::EmptyOperand("floor slab"),
+                    ..
+                }
+            ),
+            "got {err:?}"
         );
     }
 
