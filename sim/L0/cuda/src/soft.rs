@@ -130,7 +130,7 @@ const THREADS: u32 = 128;
 const STEP_WORDS: u32 = 14;
 const CONTACT_WORDS: u32 = 10;
 const ADVANCE_WORDS: u32 = 6;
-const BOUNDARY_WORDS: u32 = 9;
+const BOUNDARY_WORDS: u32 = 10;
 
 /// Why a [`CudaExecutor`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -348,6 +348,9 @@ struct Buffers {
     rest_volumes: DeviceBuffer<f32>,
     masses: DeviceBuffer<f32>,
     inverse_masses: DeviceBuffer<f32>,
+    /// Each node's weight, `−0` along an axis without gravity
+    /// (`ExplicitModel::node_gravity_forces`).
+    gravity_forces: DeviceBuffer<[f32; 3]>,
     node_rest_volumes: DeviceBuffer<f32>,
     averaged_lambdas: DeviceBuffer<f32>,
     element_stabilizations: DeviceBuffer<f32>,
@@ -391,6 +394,7 @@ struct Buffers {
     coarse_count: DeviceBuffer<u64>,
     contact_work: DeviceBuffer<f64>,
     damping_losses: DeviceBuffer<f64>,
+    gravity_work: DeviceBuffer<f64>,
     displacement_sums: DeviceBuffer<[f64; 3]>,
     normal_force_sums: DeviceBuffer<f64>,
     friction_sums: DeviceBuffer<[f64; 3]>,
@@ -819,6 +823,13 @@ impl CudaExecutor {
                 rest_volumes: stream.upload(&narrowed(model.rest_volumes()))?,
                 masses: stream.upload(&narrowed(model.node_masses()))?,
                 inverse_masses: stream.upload(&host.inverse_masses)?,
+                gravity_forces: stream.upload(
+                    &model
+                        .node_gravity_forces()
+                        .iter()
+                        .map(|&f| narrow3(f))
+                        .collect::<Vec<_>>(),
+                )?,
                 node_rest_volumes: stream.upload(&narrowed(model.node_rest_volumes()))?,
                 averaged_lambdas: stream.upload(
                     &model
@@ -869,6 +880,7 @@ impl CudaExecutor {
                 coarse_count: stream.zeros(1)?,
                 contact_work: stream.zeros(n)?,
                 damping_losses: stream.zeros(n)?,
+                gravity_work: stream.zeros(n)?,
                 displacement_sums: stream.zeros(n)?,
                 normal_force_sums: stream.zeros(s)?,
                 friction_sums: stream.zeros(s)?,
@@ -1623,6 +1635,7 @@ fn record_phase(
                         b.displacements.arg(),
                         b.elastic_forces.arg(),
                         b.viscous_forces.arg(),
+                        b.gravity_forces.arg(),
                         b.inverse_masses.arg(),
                         b.surface_index.arg(),
                         b.contacts.arg(),
@@ -1659,6 +1672,7 @@ fn record_phase(
                         b.displacements.arg(),
                         b.previous_velocities.arg(),
                         b.viscous_forces.arg(),
+                        b.gravity_forces.arg(),
                         b.masses.arg(),
                         b.inverse_masses.arg(),
                         b.constraints.arg(),
@@ -1687,12 +1701,22 @@ fn record_phase(
                     3,
                     c.nodes,
                 )?;
-                // `contact_work[a] + w`, then `loss + damping_loss − viscous_work`.
+                // `contact_work[a] + w`, `gravity_work[a] + w`, then
+                // `loss + damping_loss − viscous_work`.
                 accumulate(
                     queue,
                     k,
                     (boundaries.0, boundaries.1, 6),
                     &b.contact_work,
+                    1,
+                    false,
+                    c.nodes,
+                )?;
+                accumulate(
+                    queue,
+                    k,
+                    (boundaries.0, boundaries.1, 9),
+                    &b.gravity_work,
                     1,
                     false,
                     c.nodes,
@@ -1773,6 +1797,7 @@ unsafe fn record_contact(
         b.velocities.arg(),
         b.elastic_forces.arg(),
         b.viscous_forces.arg(),
+        b.gravity_forces.arg(),
         b.masses.arg(),
         b.inverse_masses.arg(),
         b.constraints.arg(),
@@ -2079,6 +2104,7 @@ impl Executor for CudaExecutor {
         let node_terms = ok(stream.read(&b.node_terms));
         let normal_forces = ok(stream.read(&b.normal_forces));
         let contact_work = ok(stream.read(&b.contact_work));
+        let gravity_work = ok(stream.read(&b.gravity_work));
         let damping_losses = ok(stream.read(&b.damping_losses));
         let maxima = ok(stream.read(&b.maxima));
         // Each is a buffer of one.
@@ -2111,6 +2137,7 @@ impl Executor for CudaExecutor {
             steps,
             inverted_element_steps: inverted,
             contact_work: contact_work.iter().sum(),
+            gravity_work: gravity_work.iter().sum(),
             obstacle_work,
             damping_loss: damping_losses.iter().sum(),
             max_penetration: maxima.iter().fold(0.0, |m: f64, p| m.max(f64::from(p[0]))),
@@ -2339,7 +2366,7 @@ mod tests {
         assert!(module.ends_with(&hand::text()));
         assert_eq!(
             [STEP_WORDS, CONTACT_WORDS, ADVANCE_WORDS, BOUNDARY_WORDS],
-            [14, 10, 6, 9]
+            [14, 10, 6, 10]
         );
     }
 }

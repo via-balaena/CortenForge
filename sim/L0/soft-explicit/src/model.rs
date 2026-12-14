@@ -31,6 +31,7 @@ pub struct ExplicitModel {
     surface: Vec<[u32; 3]>,
     element_incidence: Incidence,
     surface_incidence: Incidence,
+    gravity: [f64; 3],
 }
 
 /// For each node, the slots that refer to it: a compressed list, node `n`'s
@@ -187,6 +188,12 @@ pub enum ModelError {
         /// The stabilization given, in pascals.
         value: f64,
     },
+    /// A component of the gravity given is not finite.
+    #[error("the gravity {gravity:?} is not finite")]
+    InvalidGravity {
+        /// The gravity given, in metres per second squared.
+        gravity: [f64; 3],
+    },
 }
 
 impl ExplicitModel {
@@ -272,7 +279,57 @@ impl ExplicitModel {
             surface,
             element_incidence,
             surface_incidence,
+            gravity: [0.0; 3],
         })
+    }
+
+    /// Give the soft body weight: a uniform body force of `gravity` per unit
+    /// mass, in metres per second squared, world frame
+    /// (`docs/SOFT_ROCKET_CATCH_PLAN.md` §5). Each node's share is its lumped
+    /// mass times it ([`ExplicitModel::node_gravity_forces`]), which for a
+    /// uniform body force is exactly the four-node tetrahedron's consistent
+    /// load. Zero, the default, is no gravity.
+    ///
+    /// # Errors
+    /// [`ModelError::InvalidGravity`] if a component is not finite.
+    pub fn with_gravity(mut self, gravity: [f64; 3]) -> Result<Self, ModelError> {
+        if !gravity.iter().all(|g| g.is_finite()) {
+            return Err(ModelError::InvalidGravity { gravity });
+        }
+        self.gravity = gravity;
+        Ok(self)
+    }
+
+    /// The body force per unit mass ([`ExplicitModel::with_gravity`]).
+    #[must_use]
+    pub const fn gravity(&self) -> [f64; 3] {
+        self.gravity
+    }
+
+    /// Whether the model has gravity: a component of
+    /// [`ExplicitModel::gravity`] that is not zero.
+    #[must_use]
+    pub fn has_gravity(&self) -> bool {
+        self.gravity.iter().any(|&g| g != 0.0)
+    }
+
+    /// Each node's weight, `m_a g`, with every zero component `−0`.
+    ///
+    /// An executor adds it to the node's force. `x + (−0)` is `x` for every
+    /// `x`, where `x + (+0)` turns a `−0` into `+0`, so where there is no
+    /// gravity, or none along an axis, the force keeps every bit it had
+    /// before gravity existed: the runs recorded without it stay word for
+    /// word (`docs/SOFT_ROCKET_CATCH_PLAN.md` §5).
+    #[must_use]
+    pub fn node_gravity_forces(&self) -> Vec<[f64; 3]> {
+        let weight = |mass: f64, g: f64| {
+            let force = mass * g;
+            if force == 0.0 { -0.0 } else { force }
+        };
+        self.node_masses
+            .iter()
+            .map(|&mass| self.gravity.map(|g| weight(mass, g)))
+            .collect()
     }
 
     /// Sample part of the λ term at each element's own volume (plan §16y):

@@ -340,7 +340,8 @@ pub struct ContactStep {
 ///
 /// The step's values give the obstacle's pose at the step's start and at its
 /// end, the step, and the mass damping. The kinematic law predicts where the
-/// node lands without contact, so it reads the node's internal force.
+/// node lands without contact, so it reads the node's internal force and its
+/// weight (`ExplicitModel::node_gravity_forces`).
 // A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
@@ -353,6 +354,7 @@ pub fn surface_contact(
     velocities: &[[R; 3]],
     elastic_forces: &[[R; 3]],
     viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
     masses: &[R],
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
@@ -383,13 +385,17 @@ pub fn surface_contact(
         fine_values,
     );
     let stiffness = kinematic_stiffness(masses[a as usize], inverse_mass, alpha, step);
-    // Where the node lands without contact, its constraints applied.
+    // Where the node lands without contact, its constraints applied. Its
+    // weight is `−0` along an axis without gravity, which adds nothing.
     let velocity = free_part(
         inverse_mass,
         held,
         advance_velocity(
             velocities[a as usize],
-            vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+            vec3_add(
+                vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+                gravity_forces[a as usize],
+            ),
             inverse_mass,
             alpha,
             step,
@@ -483,7 +489,7 @@ pub struct Advance {
 }
 
 /// Phase 7: node `a`'s central-difference update, with the step's mass
-/// damping, under its internal and contact forces.
+/// damping, under its internal and contact forces and its weight.
 // A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
@@ -494,6 +500,7 @@ pub fn node_advance(
     displacements: &[[R; 3]],
     elastic_forces: &[[R; 3]],
     viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
     inverse_masses: &[R],
     surface_index: &[u32],
     contacts: &[ContactResponse],
@@ -501,9 +508,13 @@ pub fn node_advance(
     let step_values = values[0_u32 as usize];
     let step = step_values.step;
     let alpha = step_values.alpha;
+    // The weight last: `−0` along an axis without gravity, which adds nothing.
     let force = vec3_add(
-        vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
-        contact_force(a, surface_index, contacts),
+        vec3_add(
+            vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+            contact_force(a, surface_index, contacts),
+        ),
+        gravity_forces[a as usize],
     );
     let velocity = advance_velocity(
         velocities[a as usize],
@@ -519,7 +530,7 @@ pub fn node_advance(
 }
 
 /// A node's constraints applied, and its terms for the step's energy:
-/// contact work, mass damping's loss and the viscous forces' work.
+/// contact work, mass damping's loss, the viscous forces' work and gravity's.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Boundary {
@@ -533,6 +544,8 @@ pub struct Boundary {
     pub damping_loss: R,
     /// The viscous forces' work over the step.
     pub viscous_work: R,
+    /// The node's weight's work over the step.
+    pub gravity_work: R,
 }
 
 /// Phase 8: node `a`'s constraints, and its energy terms for the step.
@@ -546,6 +559,7 @@ pub fn node_boundary(
     displacements: &[[R; 3]],
     previous_velocities: &[[R; 3]],
     viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
     masses: &[R],
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
@@ -565,6 +579,7 @@ pub fn node_boundary(
         contact_work: step_work(contact_force(a, surface_index, contacts), previous, velocity, step),
         damping_loss: damping_loss(masses[a as usize], alpha, previous, velocity, step),
         viscous_work: step_work(viscous_forces[a as usize], previous, velocity, step),
+        gravity_work: step_work(gravity_forces[a as usize], previous, velocity, step),
     }
 }
 

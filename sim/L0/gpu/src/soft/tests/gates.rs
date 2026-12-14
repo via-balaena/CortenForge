@@ -671,3 +671,26 @@ fn sum_and_largest(
     );
     recorder.read(&rows, 2)
 }
+
+/// Gravity runs on the CPU and CUDA executors only
+/// (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7): this one refuses a model
+/// that has it, by name, before it lays out anything.
+#[test]
+fn a_model_with_gravity_is_refused_by_name() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let model = block_model((1, 1, 1), |_| SILICONE, |_| false)
+        .unwrap()
+        .with_gravity([0.0, 0.0, -9.81])
+        .unwrap();
+    let built = GpuExecutor::new(&ctx, &model, &nowhere());
+    let outcome = built
+        .as_ref()
+        .err()
+        .map_or_else(|| "accepted".to_owned(), ToString::to_string);
+    assert!(
+        matches!(built, Err(super::super::SoftError::Gravity)),
+        "a model with gravity must be refused by name; it was {outcome}"
+    );
+}

@@ -342,9 +342,11 @@ pub mod gates {
         (internal > 0.0).then(|| kinetic / internal)
     }
 
-    /// The energy balance's largest error over the run: `|W_contact −
-    /// (U + K + D)|` at each read, over the run's peak internal energy `U`.
-    /// `None` if a read is not finite, or before any internal energy.
+    /// The energy balance's largest error over the run, relative.
+    ///
+    /// It is `|W_contact + W_gravity − (U + K + D)|` at each read, over the
+    /// run's peak internal energy `U`. `None` if a read is not finite, or
+    /// before any internal energy.
     #[must_use]
     pub fn energy_balance(samples: &[Sample]) -> Option<f64> {
         if samples.iter().any(|s| !s.monitors.finite()) {
@@ -359,7 +361,9 @@ pub mod gates {
                 .iter()
                 .map(|s| {
                     let m = s.monitors;
-                    (m.contact_work - (m.internal_energy + m.kinetic_energy + m.damping_loss)).abs()
+                    (m.contact_work + m.gravity_work
+                        - (m.internal_energy + m.kinetic_energy + m.damping_loss))
+                        .abs()
                 })
                 .fold(0.0, f64::max)
                 / peak

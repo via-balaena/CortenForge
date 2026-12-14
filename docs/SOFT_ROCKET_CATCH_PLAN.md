@@ -194,6 +194,54 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 | R4 | The catch, sized (§8) | §8's targets on the nominal arrival, then the held-out arrivals reported once |
 | R5 | Drawn live | The catch, from engine cut to rest, in a Bevy app beside `tube-live`, at simulated over wall time of at least 1 on the 4070 Ti at the chosen size. The booster's speed, its deceleration in g and its depth are on screen, and the liner is coloured by contact pressure |
 
+### Status (2026-12-13)
+
+- **R1 done: gravity in the soft body.**
+  - **The model.** `ExplicitModel::with_gravity` takes the body force per unit mass, refusing one that is not
+    finite. `node_gravity_forces` gives each node's weight, `m_a g`: for a uniform body force on the four-node
+    tetrahedron, the lumped load is the consistent one. Every zero component is `−0`, because `x + (−0)` is `x` for
+    every `x`, where `x + (+0)` turns a `−0` into `+0`.
+  - **The kernels.**
+    - `surface_contact`'s prediction and `node_advance` add each node's weight to its force, last.
+    - `node_boundary` records the weight's work over the step (`Boundary::gravity_work`), as it records the
+      contact's.
+    - The monitors carry `gravity_work`, and `gates::energy_balance` counts it.
+  - **The executors.**
+    - The CPU and CUDA executors upload the weights once, and sum gravity's work per node in f64, as they sum the
+      contact's. The boundary record is now 10 words. The PTX module is regenerated.
+    - The wgpu executor refuses a model with gravity, by name (`SoftError::Gravity`; decision 7).
+- **The gate held.**
+  - **`g = 0`: `cpubase` word for word**, all four runs (683 034 words).
+    - With `+0` weights in place of `−0`, these four runs are identical too, so `−0` is not what keeps them.
+    - It keeps the claim for every run: a zero force or velocity keeps its sign.
+  - **The CUDA suite** (48 tests) passes unchanged at `g = 0`.
+  - **Under gravity, bit for bit.** At `g = (17, −23, −98.1)` m/s², about ten g and along no axis, CUDA matches the
+    CPU at f32:
+    - on every conformance fixture, every phase and every read;
+    - through the stepping loop, the frictional tube over 1 200 steps and the viscous block over 600.
+  - **The column** (`tests/gravity.rs`): 0.5 m of the silicone, held at its foot and moving only along its axis.
+    - **The oracle.** The gate named the small-strain sag. The test uses the exact one-dimensional solution in the
+      solver's own law, at finite strain, a closer reference. The two are 0.43 % apart at this column's 0.45 % strain.
+    - **The sag** is within 0.0015 %, 0.0004 % and 0.0001 % of the exact solution at 8, 16 and 32 layers: second
+      order, against a gate of 1 %.
+    - **f32** settles within 2.9 × 10⁻⁸ of f64.
+  - **The energy.**
+    - The balance closes within 4.9 × 10⁻⁵, gravity's work included.
+    - Gravity's work equals the drop in potential energy to 2 × 10⁻¹⁶.
+    - It is 2.003 times the internal energy, as settling from rest under a load gives to first order: half is
+      stored, half damped.
+- **Beyond the gate: a block resting on a floor.**
+  - A free block on a frictional floor: the floor holds its weight to 1.4 × 10⁻¹², and no node starts a step inside it
+    (8.9 × 10⁻¹⁹ m).
+  - Without its weight in the contact's prediction, nodes start steps 4.1 × 10⁻⁷ m inside, close to `g Δt²`
+    (4.4 × 10⁻⁷ m), and the test fails.
+  - The column cannot see that term: nothing touches it.
+- **Each new check was seen to fail.**
+  - The weight taken out of the prediction fails the resting block.
+  - The CUDA executor given no weights fails both of its gravity tests.
+- **Learned.** Damping a body to rest takes the rate of its slowest mode. Damped at its axial modes' frequency, the
+  block's shear mode was overdamped, and after 0.05 s the floor held only 98.6 % of its weight.
+
 ## 8. The sizing (R4)
 
 - **The targets, fixed before the first catch is run.** These are proposals; Jon fixes them.

@@ -163,6 +163,9 @@ pub struct Monitors {
     /// Cumulative: the work the contact forces have done on the soft body's
     /// nodes.
     pub contact_work: f64,
+    /// Cumulative: the work gravity has done on the soft body's nodes
+    /// (`ExplicitModel::with_gravity`); zero without gravity.
+    pub gravity_work: f64,
     /// Cumulative: the work the obstacle's motion has done against the
     /// contact forces on the soft body's nodes. Over each step it is
     /// `F · Δp + M · φ`, with `F` and `M` that step's resultant and moment
@@ -197,6 +200,7 @@ impl Monitors {
             self.contact_kinetic_energy,
             self.normal_force,
             self.contact_work,
+            self.gravity_work,
             self.obstacle_work,
             self.damping_loss,
             self.max_penetration,

@@ -141,6 +141,7 @@ fn monitor_values(m: &Monitors) -> Vec<f64> {
         m.contact_kinetic_energy,
         m.normal_force,
         m.contact_work,
+        m.gravity_work,
         m.obstacle_work,
         m.damping_loss,
         m.max_penetration,
@@ -193,6 +194,69 @@ fn every_phase_and_read_matches_the_cpu_bit_for_bit_on_every_fixture() {
             }
         }
         println!("{}: {values} values compared", f.name);
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Gravity for the bit-for-bit runs under it (`docs/SOFT_ROCKET_CATCH_PLAN.md`
+/// R1): about ten times Earth's, and along no axis, so every component of
+/// every node's weight is a value the kernels add.
+const GRAVITY: [f64; 3] = [17.0, -23.0, -98.1];
+
+/// `f` with gravity.
+fn under_gravity(f: Fixture) -> Fixture {
+    Fixture {
+        model: f.model.with_gravity(GRAVITY).unwrap(),
+        ..f
+    }
+}
+
+#[test]
+fn every_phase_and_read_matches_the_cpu_bit_for_bit_under_gravity() {
+    let Some(context) = context_or_skip("the CUDA soft executor") else {
+        return;
+    };
+    let mut failures = Vec::new();
+    for f in conformance::all().unwrap().into_iter().map(under_gravity) {
+        let (differences, step) = compare(&context, &f);
+        failures.extend(differences);
+        assert!(
+            step.monitors.gravity_work != 0.0,
+            "{}: gravity did no work",
+            f.name
+        );
+        println!("{}: compared under gravity", f.name);
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn a_run_under_gravity_through_the_stepping_loop_matches_the_cpu_bit_for_bit() {
+    let Some(context) = context_or_skip("the CUDA soft executor") else {
+        return;
+    };
+    let mut failures = Vec::new();
+    for (f, steps) in [
+        (under_gravity(conformance::tube().unwrap()), 1200),
+        (under_gravity(conformance::viscous().unwrap()), 600),
+    ] {
+        let cpu = cpu::f32::CpuExecutor::new(&f.model, &f.obstacle).unwrap();
+        let cuda = CudaExecutor::new(&context, &f.model, &f.obstacle).unwrap();
+        let (a, b) = (
+            run(cpu, &f, steps, f.damping),
+            run(cuda, &f, steps, f.damping),
+        );
+        assert_eq!(a.len(), b.len(), "{}: reads", f.name);
+        for ((name, x), (_, y)) in a.iter().zip(&b) {
+            if let Some(difference) = first_difference(x, y) {
+                failures.push(format!("{}, {name}: {difference}", f.name));
+            }
+        }
+        println!(
+            "{}: {steps} steps under gravity, {} reads compared",
+            f.name,
+            a.len() - 7
+        );
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }

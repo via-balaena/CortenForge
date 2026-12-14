@@ -227,6 +227,10 @@ pub enum SoftError {
         /// The largest the device binds.
         limit: u64,
     },
+    /// The model has gravity (`ExplicitModel::with_gravity`), which this
+    /// executor does not carry: the rocket catch runs on the CPU and CUDA
+    /// executors (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7).
+    Gravity,
 }
 
 impl std::fmt::Display for SoftError {
@@ -236,6 +240,11 @@ impl std::fmt::Display for SoftError {
             Self::TooLarge { what, bytes, limit } => write!(
                 f,
                 "the {what} take {bytes} bytes; the device binds at most {limit}"
+            ),
+            Self::Gravity => write!(
+                f,
+                "the model has gravity, which the wgpu executor does not carry; \
+                 use the CPU or CUDA executor"
             ),
         }
     }
@@ -542,8 +551,9 @@ impl GpuExecutor {
     /// An executor for `model` against `obstacle` on `ctx`'s device, at rest.
     ///
     /// # Errors
-    /// [`SoftError::Obstacle`] naming the first problem with `obstacle`, or
-    /// [`SoftError::TooLarge`] for an array larger than the device binds.
+    /// [`SoftError::Obstacle`] naming the first problem with `obstacle`,
+    /// [`SoftError::TooLarge`] for an array larger than the device binds, or
+    /// [`SoftError::Gravity`] for a model with gravity.
     // One constructor lays out every buffer and dispatch; split, each piece
     // would take most of the others as arguments.
     #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
@@ -553,6 +563,9 @@ impl GpuExecutor {
         obstacle: &Obstacle,
     ) -> Result<Self, SoftError> {
         check_obstacle(obstacle)?;
+        if model.has_gravity() {
+            return Err(SoftError::Gravity);
+        }
         let device = &ctx.device;
         let limits = device.limits();
         let make = Maker {
@@ -1763,6 +1776,7 @@ impl Executor for GpuExecutor {
             steps: totals.steps,
             inverted_element_steps: counts[0],
             contact_work: totals.contact_work,
+            gravity_work: 0.0,
             obstacle_work: totals.obstacle_work,
             damping_loss: totals.damping_loss,
             max_penetration: maxima[0],
