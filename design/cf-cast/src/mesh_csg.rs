@@ -406,10 +406,9 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Result<Manifold, CsgError> {
                 .collect();
             let slab = operand(hull_mm(&pts_mm), "floor slab")?;
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
-            // NOT checked after the clip. The slab is a convex hull, so the
-            // clip leaves nothing only when none of it lies on this piece's
-            // side of the seam: the piece has no floor there, and the union
-            // is rightly a no-op
+            // NOT checked after the clip. The clip leaves nothing only when
+            // none of the slab lies on this piece's side of the seam: the
+            // piece has no floor there, and the union is rightly a no-op
             // (`a_floor_slab_or_cap_the_seam_clips_away_leaves_the_piece_as_it_was`).
             let clipped =
                 slab.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
@@ -1470,7 +1469,7 @@ mod tests {
     /// A floor slab or cap that lies wholly on the far side of the seam it
     /// is clipped to is this piece's no-op, not an error: the piece has no
     /// floor there to flatten. The same slab kept by the seam does change
-    /// the piece, by exactly its overlap.
+    /// the piece.
     #[test]
     fn a_floor_slab_or_cap_the_seam_clips_away_leaves_the_piece_as_it_was() {
         // A 2 mm cube with a corner at the centre of the 2 mm host cube
