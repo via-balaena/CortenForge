@@ -1625,6 +1625,10 @@ impl Executor for GpuExecutor {
             self.recorder
                 .write(buffer, 0, bytemuck::cast_slice(data.as_slice()));
         }
+        // The state starts a run: no node touched the body the step before.
+        self.recorder
+            .commands()
+            .clear_buffer(&self.buffers.contacts, 0, None);
     }
 
     fn set_poses(

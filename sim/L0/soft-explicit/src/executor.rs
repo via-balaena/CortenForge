@@ -464,9 +464,9 @@ pub trait Executor {
     fn step_contact(&mut self) -> Option<StepContact>;
 
     /// Phase 5½, for a coupled body only: the added mass of the nodes the
-    /// obstacle held over the last step, at the step's end as posed now
-    /// ([`HeldMass`]), for a step `dt` from `time` with mass damping
-    /// `damping`. It reads the step's internal forces, so it runs after
+    /// contact phase would move were the obstacle at the step's end as posed
+    /// now, and the steps it would give them ([`HeldMass`]), for a step `dt`
+    /// from `time` with mass damping `damping`. It reads the step's internal forces, so it runs after
     /// [`Executor::gather_forces`] and before [`Executor::contact`]. `None`
     /// on an executor that does not read it (the wgpu executor).
     fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass>;

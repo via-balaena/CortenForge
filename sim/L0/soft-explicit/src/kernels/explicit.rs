@@ -469,10 +469,6 @@ pub fn coarse_correction(i: u32, steps: &[ContactStep]) -> u32 {
     if contact.response.normal_force > 0.0 && contact.fine == 0 { 1 } else { 0 }
 }
 
-/// Below this share of its friction limit a node's friction held it: it
-/// stuck. At the limit, which rounding may put just under it, it slipped.
-pub const STICKING: R = 0.999;
-
 /// A surface node's share of a coupled body's added mass at a step's end
 /// (plan §6a): what the body's prediction needs to move with the nodes it
 /// holds.
@@ -480,36 +476,38 @@ pub const STICKING: R = 0.999;
 /// Rows and columns are the body's six motions about its centre of mass as
 /// posed at the step's end: its move along x, y and z, then its turn about
 /// them. Summed over the nodes, `mass` is the upper triangle of `Σ w Jᵀ A J`
-/// row by row, and `gap` is `Σ w Jᵀ A g` ([`held_mass`]).
+/// row by row, and `gap` is `Σ w Jᵀ g` ([`held_mass`]).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeldMass {
     /// The node's mass matrix, its upper triangle row by row: kg, kg m and
     /// kg m².
     pub mass: [R; 21],
-    /// The node's mass times its gap, the move from where it lands without
-    /// contact to where the body so posed holds it: kg m and kg m².
+    /// The node's mass times its gap, the step the contact phase would give
+    /// it with the body so posed: kg m and kg m².
     pub gap: [R; 6],
 }
 
 /// Phase 5½, for a coupled body only: surface node `i`'s share of the
 /// body's added mass at the step's end, as posed (plan §6a).
 ///
-/// The kinematic law gives a node in contact the force that puts it where
-/// the body holds it, `w g / Δt²` along the directions `A` it holds it in,
-/// with `w = m (1 + αΔt/2)` and `g` the gap from where the node lands
-/// without contact, `x*`. A body moved `δ = (Δp, φ)` from its pose moves the
+/// The kinematic law gives a node in contact the force `w g / Δt²` that
+/// moves it by `g` from where it lands without contact, with
+/// `w = m (1 + αΔt/2)`. A body moved `δ = (Δp, φ)` from its pose moves the
 /// node's target by `J δ = Δp + φ × r`, `r` the node's arm from the body's
-/// centre of mass, and the node's force by `w A J δ / Δt²`: the node adds
-/// `w Jᵀ A J` to the body's mass, and needs `w Jᵀ A g / Δt²` of it as posed.
+/// centre of mass, and its step by about `A J δ`: the node adds `w Jᵀ A J` to
+/// the body's mass, and needs `w Jᵀ g` of it as posed.
 ///
-/// - **The nodes** counted are those whose `x*` lies inside the obstacle so
-///   posed: those the contact phase would move, were the body there.
-/// - **A node that stuck** over the last step, its friction under
-///   [`STICKING`] of its limit, is held at its anchor in every free
-///   direction: `g` runs from `x*` to the anchor carried by the pose.
-/// - **Any other** is held along the normal alone: `g` is the normal times
-///   the depth, and `r` runs to `x*`.
+/// - **`g` is the law's own step**: this runs the contact phase's law on the
+///   node, with the same inputs, at the pose given for the step's end, so
+///   it counts the nodes that phase would move, with its normal, its reach
+///   and its friction.
+/// - **A node the law holds sticking** is held at its anchor, which moves
+///   with the body: `A` is every free direction.
+/// - **Any other** is held along the normal, its friction a step of fixed
+///   length: `A` is the normal made free, over its reach as the law
+///   lengthens it, and symmetric.
+/// - **`r` runs to where the law puts the node.**
 ///
 /// `x*` is the contact phase's, from the same forces, so this runs after
 /// phase 5 and before phase 6.
@@ -530,7 +528,6 @@ pub fn held_mass(
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
     anchors: &[[R; 3]],
-    contacts: &[ContactResponse],
     friction: R,
     grid: SdfGridLayout,
     grid_values: &[R],
@@ -540,15 +537,26 @@ pub fn held_mass(
     fine_values: &[R],
 ) -> HeldMass {
     let step_values = values[0_u32 as usize];
+    let pose = step_values.pose;
     let next = step_values.next;
     let step = step_values.step;
     let alpha = step_values.alpha;
     let a = surface_nodes[i as usize];
     let inverse_mass = inverse_masses[a as usize];
     let held = constraints[a as usize];
-    let last = contacts[i as usize];
-    let stiffness = kinematic_stiffness(masses[a as usize], inverse_mass, alpha, step);
-    // Where the node lands without contact, as the contact phase finds it.
+    let anchor = anchors[i as usize];
+    // The contact phase's inputs, as `surface_contact` makes them.
+    let here = sample_obstacle(
+        pose_to_body(pose, vec3_add(rest[a as usize], displacements[a as usize])),
+        grid,
+        grid_values,
+        fine,
+        has_fine,
+        fine_map,
+        fine_values,
+    );
+    let mass = masses[a as usize];
+    let stiffness = kinematic_stiffness(mass, inverse_mass, alpha, step);
     let velocity = free_part(
         inverse_mass,
         held,
@@ -574,32 +582,43 @@ pub fn held_mass(
         fine_map,
         fine_values,
     );
-    let depth = penetration_depth(landing.sample.distance);
-    let normal = pose_rotate(next, landing.sample.normal);
-    let pressed = stiffness > 0.0 && depth > 0.0;
-    let sticking = last.normal_force > 0.0
-        && vec3_length(last.friction) < STICKING * friction * last.normal_force;
-    // The arm and the gap: to the anchor where the node stuck, else along
-    // the normal from `x*`.
-    let origin = [next.tx, next.ty, next.tz];
-    let anchored = pose_rotate(next, anchors[i as usize]);
-    let arm = vec3_select(sticking, anchored, vec3_sub(point, origin));
-    let gap = vec3_select(
-        sticking,
-        vec3_sub(vec3_add(anchored, origin), point),
-        vec3_scale(normal, depth),
+    let carried = pose_unrotate(next, pose_rotate(pose, here.sample.normal));
+    let response = kinematic_contact(
+        next,
+        point,
+        SdfSample {
+            distance: landing.sample.distance,
+            normal: carried,
+        },
+        anchor,
+        stiffness,
+        friction,
+        held,
     );
+    let pressed = response.normal_force > 0.0;
+    // The law keeps a sticking node's anchor as it was, to the bit, and
+    // moves a slipping one's with it.
+    let kept = response.anchor;
+    // Equal to the bit, not near: the law copies the anchor or replaces it.
+    #[allow(clippy::float_cmp)]
+    let sticking = pressed && kept[0] == anchor[0] && kept[1] == anchor[1] && kept[2] == anchor[2];
+    let normal = pose_rotate(next, carried);
+    let free = free_part(inverse_mass, held, normal);
+    let reach = vec3_dot(free, normal);
+    let guarded_stiffness = if pressed { stiffness } else { 1.0 };
+    let guarded_reach = if pressed { reach } else { 1.0 };
+    // The law's step, and the node's arm to where it takes it.
+    let moved = vec3_scale(response.force, 1.0 / guarded_stiffness);
+    let arm = vec3_sub(vec3_add(point, moved), [next.tx, next.ty, next.tz]);
     let zero: [R; 3] = [0.0, 0.0, 0.0];
-    let first = vec3_select(
-        sticking,
-        free_part(inverse_mass, held, [1.0, 0.0, 0.0]),
-        free_part(inverse_mass, held, normal),
-    );
+    let first = vec3_select(sticking, free_part(inverse_mass, held, [1.0, 0.0, 0.0]), free);
     let second = vec3_select(sticking, free_part(inverse_mass, held, [0.0, 1.0, 0.0]), zero);
     let third = vec3_select(sticking, free_part(inverse_mass, held, [0.0, 0.0, 1.0]), zero);
-    let mass = masses[a as usize];
-    let w = if pressed {
-        mass * (1.0 + 0.5 * alpha * step)
+    let damped = mass * (1.0 + 0.5 * alpha * step);
+    let w = if sticking {
+        damped
+    } else if pressed {
+        damped / guarded_reach
     } else {
         0.0
     };
@@ -613,11 +632,10 @@ pub fn held_mass(
     let c3 = [turn_first[0], turn_second[0], turn_third[0]];
     let c4 = [turn_first[1], turn_second[1], turn_third[1]];
     let c5 = [turn_first[2], turn_second[2], turn_third[2]];
-    let along = [
-        vec3_dot(first, gap),
-        vec3_dot(second, gap),
-        vec3_dot(third, gap),
-    ];
+    // `w g`, the force's impulse over the step times the step: zero where
+    // the node is not pressed.
+    let impulse = vec3_scale(response.force, step * step);
+    let turn = vec3_cross(arm, impulse);
     HeldMass {
         mass: [
             w * vec3_dot(c0, c0),
@@ -642,14 +660,7 @@ pub fn held_mass(
             w * vec3_dot(c4, c5),
             w * vec3_dot(c5, c5),
         ],
-        gap: [
-            w * vec3_dot(c0, along),
-            w * vec3_dot(c1, along),
-            w * vec3_dot(c2, along),
-            w * vec3_dot(c3, along),
-            w * vec3_dot(c4, along),
-            w * vec3_dot(c5, along),
-        ],
+        gap: [impulse[0], impulse[1], impulse[2], turn[0], turn[1], turn[2]],
     }
 }
 

@@ -66,7 +66,8 @@ use sim_soft::{Mesh, SdfMeshedTetMesh, VertexId, Yeoh};
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact, TopMode,
+    Executor, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact,
+    TopMode,
 };
 use sim_soft_explicit::f64::{Material, Pose, pose_to_body};
 use sim_soft_explicit::fixtures::tube::ECOFLEX_00_30_VISCOUS_TIME;
@@ -4242,6 +4243,10 @@ impl<E: Executor> Executor for Timed<E> {
 
     fn step_contact(&mut self) -> Option<StepContact> {
         self.time(CallKind::Other, E::step_contact)
+    }
+
+    fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass> {
+        self.time(CallKind::Other, |e| e.held_mass(time, dt, damping))
     }
 
     fn element_dilations(&mut self) {

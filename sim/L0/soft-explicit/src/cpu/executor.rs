@@ -794,6 +794,8 @@ impl Executor for CpuExecutor {
         assert_eq!(displacements.len(), nodes, "one displacement per node");
         assert_eq!(velocities.len(), nodes, "one velocity per node");
         self.last_step = 0.0;
+        // The state starts a run: no node touched the body the step before.
+        self.contacts.fill(NO_CONTACT);
         self.displacements = (0..nodes)
             .map(|a| self.free_part(a, narrow3(displacements[a])))
             .collect();
@@ -872,7 +874,6 @@ impl Executor for CpuExecutor {
                 &self.inverse_masses,
                 &self.constraints,
                 &self.anchors,
-                &self.contacts,
                 self.friction,
                 self.grid,
                 &self.grid_values,

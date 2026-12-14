@@ -1981,7 +1981,6 @@ unsafe fn record_held_mass(
         b.inverse_masses.arg(),
         b.constraints.arg(),
         b.anchors.arg(),
-        b.contacts.arg(),
         grids.friction.into(),
     ];
     args.extend(layout_args(grids.grid));
@@ -2155,6 +2154,8 @@ impl Executor for CudaExecutor {
         ok(self.stream.write(&mut b.displacements, &displacements));
         ok(self.stream.write(&mut b.velocities, &velocities));
         ok(self.stream.write(&mut b.anchors, &anchors));
+        // The state starts a run: no node touched the body the step before.
+        ok(self.stream.zero(&mut b.contacts));
     }
 
     fn set_poses(

@@ -161,11 +161,15 @@ fn report<E: Executor>(free: &Stepper<E>, weight: f64, start: f64) {
         .take_while(|&peak| peak > MOVING)
         .collect();
     let cycles = peaks.len();
-    let period = if cycles > 0 {
-        (samples[crossings[cycles]].time - samples[crossings[0]].time) / cycles as f64
-    } else {
-        f64::NAN
-    };
+    // The median cycle: near rest, the liner's own motions can cut one
+    // short with a crossing of their own.
+    let mut lengths: Vec<f64> = crossings
+        .windows(2)
+        .take(cycles)
+        .map(|w| samples[w[1]].time - samples[w[0]].time)
+        .collect();
+    lengths.sort_by(f64::total_cmp);
+    let period = lengths.get(cycles / 2).copied().unwrap_or(f64::NAN);
     let decay = if cycles > 1 {
         // ξ from the logarithmic decrement per cycle.
         let delta = (peaks[0] / peaks[cycles - 1]).ln() / (cycles - 1) as f64;
@@ -199,15 +203,21 @@ fn report<E: Executor>(free: &Stepper<E>, weight: f64, start: f64) {
     let worst = miss.iter().copied().fold(0.0, f64::max);
     let rms = (miss.iter().map(|m| m * m).sum::<f64>() / miss.len().max(1) as f64).sqrt();
     let last = samples.last().unwrap();
+    // The force over the last 0.1 s, against its step-to-step roughness.
+    let tail: Vec<f64> = samples
+        .iter()
+        .filter(|s| s.time > last.time - 0.1)
+        .map(|s| s.force[2] / weight)
+        .collect();
+    let held = tail.iter().sum::<f64>() / tail.len() as f64;
     println!(
         "  let go: lowest {lowest:+.4} m, rises up to {rise:.4} m, at up to {up:.3} m/s; \
          period {period:.3} s ({:.2} Hz), ξ {decay:.4} over {cycles} cycles; \
-         under 1 cm/s from {resting:.2} s on; at the end {:+.2e} m/s, held up by {:.4} of \
-         its weight; \
+         under 1 cm/s from {resting:.2} s on; at the end {:+.2e} m/s, held up by {held:.4} of \
+         its weight over its last 0.1 s; \
          force roughness {rough:.2e} of the weight; prediction missed by {rms:.2e} m rms, \
          {worst:.2e} m at worst",
         1.0 / period,
         last.state.velocity[2],
-        last.force[2] / weight,
     );
 }

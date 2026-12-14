@@ -9,6 +9,8 @@
 //!   of one step; a free body coupled flies as the integrator alone.
 //! - **Momentum**: a body striking a free-floating block keeps the total
 //!   linear and angular momentum.
+//! - **A run from a set state** is the same on a fresh executor as on one
+//!   that ran before.
 //! - **The bounce**: a heavy body dropped on a confined pad stays in contact
 //!   for half the period of the pad's spring and leaves at the speed it came.
 
@@ -492,6 +494,74 @@ fn a_body_striking_a_free_block_keeps_the_total_momentum() {
             "{name}: the angular momentum moved by {angular:e}"
         );
     }
+}
+
+#[test]
+fn a_run_from_a_set_state_is_the_same_on_a_fresh_executor_as_on_one_that_ran_before() {
+    // The sizing (R4) runs catch after catch on one executor, each from the
+    // settled pocket: nothing of one run may reach the next. Here the strike,
+    // set to a state just after the impact on a fresh executor, and on the
+    // one whose run gave the state after it ran on a step, its nodes then
+    // sticking and slipping.
+    let fixture = coupling::strike().unwrap();
+    let mut first = fixture
+        .stepper(cpu::f32::CpuExecutor::new(&fixture.model, &fixture.obstacle).unwrap())
+        .unwrap();
+    while first
+        .body_samples()
+        .iter()
+        .filter(|s| s.normal_force > 0.0)
+        .count()
+        < 2
+    {
+        first.step().unwrap();
+    }
+    let time = first.time();
+    let state = first.executor_mut().snapshot();
+    let (body, at) = first.body().map(|(b, s)| (*b, *s)).unwrap();
+    first.step().unwrap();
+    // Nodes stuck on the step before the reused run's: their friction under
+    // its limit.
+    let outputs = first.executor_mut().phase_outputs();
+    let friction = fixture.obstacle.friction;
+    let stuck = outputs
+        .contact_forces
+        .iter()
+        .zip(&outputs.normal_forces)
+        .filter(|&(f, &n)| {
+            n > 0.0 && (vec3_dot(*f, *f) - n * n).max(0.0).sqrt() < 0.99 * friction * n
+        })
+        .count();
+    assert!(stuck > 0, "no node stuck on the step before");
+    let run = |mut executor: cpu::f32::CpuExecutor| {
+        executor.set_state(
+            time,
+            &state.displacements,
+            &state.velocities,
+            Some(&state.anchors),
+        );
+        let mut stepper = Stepper::new(executor, StepperConfig::new(fixture.damping), time);
+        stepper.couple(body, at).unwrap();
+        for _ in 0..20 {
+            stepper.step().unwrap();
+        }
+        stepper
+    };
+    let mut fresh = run(cpu::f32::CpuExecutor::new(&fixture.model, &fixture.obstacle).unwrap());
+    let mut reused = run(first.into_executor());
+    assert!(
+        fresh.body_samples()[0].normal_force > 0.0,
+        "the body presses the block from the first step"
+    );
+    assert_eq!(fresh.body_samples(), reused.body_samples(), "the body");
+    assert_eq!(fresh.samples(), reused.samples(), "the reads");
+    let (a, b) = (
+        fresh.executor_mut().snapshot(),
+        reused.executor_mut().snapshot(),
+    );
+    assert_eq!(a.displacements, b.displacements, "the displacements");
+    assert_eq!(a.velocities, b.velocities, "the velocities");
+    assert_eq!(a.anchors, b.anchors, "the anchors");
 }
 
 /// A bounce on `executor`, run until the body has left the pad and 0.1 s

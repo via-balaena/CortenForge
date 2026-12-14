@@ -164,11 +164,12 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 1. **The free pose**: the booster's pose at the step's end with no contact on it, `P*`, from its velocity and
    gravity.
 2. **The soft body's internal forces**, phases 1–5, as in any step.
-3. **The held mass** (decision 14): each surface node that lands inside the booster posed at `P*` would be moved by
-   the contact phase. It adds its mass to the booster's, `w Jᵀ A J` with `w = m (1 + αΔt/2)`, and needs `w Jᵀ A g` of
-   it, `g` the gap from where it lands to where the booster holds it. `A` is every free direction for a node that
-   stuck over the last step, and the normal alone for any other. The sums are a 6 × 6 matrix and a 6-vector about
-   the centre of mass, taken in the fixed f64 tree (`Executor::held_mass`).
+3. **The held mass** (decision 14): each surface node runs the contact phase's own law, with the same inputs, as if
+   the booster were at `P*`. A node the law moves by `g` adds its mass to the booster's, `w Jᵀ A J` with
+   `w = m (1 + αΔt/2)`, and needs `w Jᵀ g` of it: `g` is the law's whole step, friction included. `A` is every free
+   direction for a node the law holds sticking, and the normal alone, over the law's reach, for any other. The sums
+   are a 6 × 6 matrix and a 6-vector about the centre of mass, taken in the fixed f64 tree (`Executor::held_mass`).
+   Nothing in it is read from the step before, so a run started from a set state is the same on any executor.
 4. **Predict** the pose the step ends at, `P̃ = P* + δ` with `(𝕄 + M_c) δ = −gap`, `𝕄` the booster's own mass and
    inertia: the booster and the nodes it holds moving as one over the step, by their momenta and the nodes' forces
    this step (`RigidBody::held_prediction`). With nothing held, `P̃ = P*`.
@@ -188,9 +189,10 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **Where it is approximate.** The pocket met the booster at `P̃`, and the booster ends where `Fₙ` takes it. Where the
   held mass is the whole story, linear and with every node held as counted, the two are the same: the scheme is the
   merge of the booster and its nodes, exact in one step. What it leaves out is what it misses by:
-  - the friction of a slipping node, which the force on it changes with but the held mass does not count: about
-    5 µm a step while the booster slides in the band, and about 50 nm while the liner sticks (R3);
+  - how a slipping node's friction changes with the booster's move: it grows with the normal force and turns with
+    the slip, where the held mass counts it as fixed;
   - a node that starts or stops touching within the step, and the turn's second order.
+  - In the band they come to 0.05–1 µm a step, rms, and under 8 µm at worst (R3).
 - **Why the held mass** (R3). §6a first predicted from the step before's force alone: within a step, the kinematic law
   then treats the booster as infinitely heavy. A body under about four times the mass or the turning inertia of the
   nodes it holds chatters that way: the nodes, put where the body was to be, push it somewhere else, and the error
@@ -205,11 +207,11 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   - The host code is the same for every executor. Given the same contact totals, the booster's poses come out
     identical, so the CPU and CUDA executors stay bit for bit.
   - The cost is two reads a step, each waiting for the device: the held mass after phase 5, and the totals after the
-    step. With the held mass's own lookup, a coupled step takes 221 µs on the 50k-class pocket, against 105 µs for
+    step. With the held mass's own lookup, a coupled step takes 210 µs on the 50k-class pocket, against 105 µs for
     the same step uncoupled (R3). The held mass could be read with the step before's totals, at one read a step, if
     the sizing's cost asks for it.
 - **Real time leaves room for those reads.** At full scale the stable step is far longer than the tube's: 0.74 ms on
-  the 50k-class pocket with the liner's viscosity, against the tube's 85.6 µs, and a coupled step takes 221 µs of it.
+  the 50k-class pocket with the liner's viscosity, against the tube's 85.6 µs, and a coupled step takes 210 µs of it.
 - **Moving the integration into the step's graph**, as a one-thread kernel, waits until a measurement asks for it.
 
 ### 6c. What the code gains
@@ -412,18 +414,25 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     - The first held mass took its nodes from the last step's contacts, at a pose a step on under the last force.
       A light body flew off: the pose amplified the last moment, and a node's first contact went uncounted. Taken
       about the free pose, with the nodes found by a lookup there, every case tried rests.
-    - With it, the booster in the band: the prediction misses by 2–9 µm rms, under 80 µm at worst; the force is
-      smooth but for about 1 % of it from nodes sticking and slipping one by one. R2's runs are unchanged in their
-      gates, and still bit for bit on CUDA.
-    - The cost: the held-mass kernel, with its own lookup, and a second read a step. A coupled step takes 221 µs at
-      50k and 294 µs at 100k, about twice an uncoupled one.
+    - R3's review found it predicting a law not quite the contact phase's: the normal where the node lands, not
+      where it is; a stuck node's anchor off the surface, which the law does not use along the normal; no reach;
+      and stuck or slipping read from the last step's contacts, which a state set after another run kept. It now
+      runs the law itself at the free pose, and nothing in it comes from the step before. A run from a set state
+      is the same to the bit on a fresh executor as on one that ran before; on the code before, it was not.
+    - With it, the booster in the band: the prediction misses by 0.05–1 µm rms, under 8 µm at worst. The force's
+      roughness step to step is 3–10 % of the booster's weight, from nodes sticking and slipping one by one. R2's
+      runs are unchanged in their gates.
+    - **Bit for bit on CUDA**, in R2's runs and in the 10k pocket: the booster let go above the funnel at 1 m/s,
+      gripped there over 381 steps, 277 touching, with 4 087 node-steps stuck and 10 057 slipping.
+    - The cost: the held-mass kernel, with its own lookups, and a second read a step. A coupled step takes 210 µs
+      at 50k and 275 µs at 100k, about twice an uncoupled one.
   - **The rocking.** The booster, driven 2.4 m into the band, held, and let go. The drive shears the liner down, and
     the sheared liner throws it up 0.4–0.5 m, after which it bounces on the liner. At 50k and 100k:
     - **3.03 and 3.02 Hz**, against §9's estimate of 2.6;
     - with Ecoflex's viscous time, 0.3 ms, damped at 0.8 % of critical, and still moving at 5 s;
     - with 10.6 ms, 10 % of critical at 3.03 Hz by a spring and dashpot: **10.3 % measured** at both sizes, at rest
-      (under 1 cm/s) 3.07 and 2.93 s after the release, held up by 0.9987 and 1.0009 of its weight. It costs the
-      step 29 % at 50k (1.05 to 0.74 ms), where §9 had feared five times.
+      (under 1 cm/s) 3.07 and 2.93 s after the release, held up by its weight within 0.05 % over the last 0.1 s.
+      It costs the step 29 % at 50k (1.05 to 0.74 ms), where §9 had feared five times.
   - **The 10k pocket is too stiff for the band** (decision 15). Held in it, the booster meets a normal force of
     17.3 MN at 10k, 6.9 MN at 50k and 6.7 MN at 100k, and is thrown out at 29 m/s.
   - **The plan's band grips far too hard.** Held in it, the booster is pushed up by 15–17 times its weight; 3 g
@@ -511,7 +520,7 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
   shrinks it about five times, to about 0.7 ms at 10k. R3 measured 1.93, 1.05 and 0.86 ms: the vent's ring of short
   edges sets it. The viscosity takes 18 % off at 10k and 29 % at 50k, to 0.74 ms. A catch from the mouth to rest takes
   about 5 s, so about 7 000 steps at 50k.
-- **Real time still looks easy.** A coupled step at 50k takes 221 µs of its 0.74 ms (R3). R5 measures the rest.
+- **Real time still looks easy.** A coupled step at 50k takes 210 µs of its 0.74 ms (R3). R5 measures the rest.
 - **The sizing's cost.** A catch of 7 000 coupled steps at 50k takes about 1.5 s on CUDA, and a design's settle under
   half a second. Five training arrivals make about 8 s a design: each stage's thousand designs in about 2.5 hours.
 

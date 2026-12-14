@@ -1,6 +1,7 @@
-//! The coupling on CUDA (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6, R2): a free
-//! body coupled to the soft body as its obstacle, bit for bit with the CPU
-//! executor at f32.
+//! The coupling on CUDA (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6, R2 and R3): a
+//! free body coupled to the soft body as its obstacle, bit for bit with the
+//! CPU executor at f32: striking a block, bouncing on a pad, and the booster
+//! sliding into the 10k pocket's funnel and gripped there.
 //!
 //! The body is integrated on the host at f64 from each step's contact totals
 //! (`Executor::step_contact`), the same code for both executors. So if the
@@ -16,8 +17,14 @@ use sim_cuda::soft::CudaExecutor;
 use sim_cuda::test_support::context_or_skip;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{Executor, Monitors};
-use sim_soft_explicit::fixtures::coupling::{self, Coupled};
-use sim_soft_explicit::rigid::BodySample;
+use sim_soft_explicit::fixtures::catch::{
+    Band, Booster, GRAVITY, Pit, Pocket, PocketMesh, plan_liner, settle, settle_damping,
+};
+use sim_soft_explicit::fixtures::coupling::{
+    self, BOOSTER_AXIAL_INERTIA, BOOSTER_MASS, BOOSTER_TRANSVERSE_INERTIA, Coupled,
+};
+use sim_soft_explicit::rigid::{BodySample, RigidBody};
+use sim_soft_explicit::stepping::{Stepper, StepperConfig};
 
 /// Every value of a body's step, as bits.
 fn body_bits(s: &BodySample) -> Vec<u64> {
@@ -191,4 +198,143 @@ fn the_step_contact_reads_the_cpus_and_set_poses_returns_to_the_track() {
     step(&mut cuda, 0.0);
     assert_eq!(cpu.step_contact(), cuda.step_contact());
     assert_eq!(cpu.monitors(), cuda.monitors());
+}
+
+/// The two executors' coupled runs, bit for bit: every body step, every
+/// read and the final state.
+fn agree<A: Executor, B: Executor>(name: &str, cpu: &mut Stepper<A>, cuda: &mut Stepper<B>) {
+    assert_eq!(cpu.steps(), cuda.steps(), "{name}: the steps");
+    let (a, b) = (cpu.body_samples(), cuda.body_samples());
+    assert_eq!(a.len(), b.len(), "{name}: the body's steps");
+    for (x, y) in a.iter().zip(b) {
+        assert_eq!(
+            body_bits(x),
+            body_bits(y),
+            "{name}: the body at step {}",
+            x.step
+        );
+    }
+    assert_eq!(
+        cpu.samples().len(),
+        cuda.samples().len(),
+        "{name}: the reads"
+    );
+    for (x, y) in cpu.samples().iter().zip(cuda.samples()) {
+        assert_eq!(
+            monitor_bits(&x.monitors),
+            monitor_bits(&y.monitors),
+            "{name}: the read at step {}",
+            x.step
+        );
+    }
+    assert_eq!(
+        cpu.executor_mut().snapshot(),
+        cuda.executor_mut().snapshot(),
+        "{name}: the final state"
+    );
+}
+
+#[test]
+fn the_booster_gripped_in_the_10k_pocket_is_bit_for_bit_coupled() {
+    // The catch's own geometry, which the strike and the bounce do not have:
+    // the booster's curved field with its finer bricks, many nodes held at
+    // once, sticking and slipping. The settled pocket, then the booster let
+    // go 5 cm above where the funnel narrows to its radius, falling at 1 m/s;
+    // it slides into the funnel and is gripped there.
+    let Some(context) = context_or_skip("the booster gripped") else {
+        return;
+    };
+    let (pit, band, booster) = (Pit::PLAN, Band::PLAN, Booster::PLAN);
+    let profile = band.profile(pit).unwrap();
+    let pocket = Pocket::new(pit, &profile, PocketMesh::TenK).unwrap();
+    let model = pocket.model(plan_liner(), GRAVITY).unwrap();
+    let friction = 0.5;
+    let obstacle = booster
+        .obstacle(booster.upright(0.0, 0.0, pit.depth + 5.0), friction)
+        .unwrap();
+    let damping = settle_damping(&pocket, &profile, plan_liner());
+    let mut on_cpu = Stepper::new(
+        cpu::f32::CpuExecutor::new(&model, &obstacle).unwrap(),
+        StepperConfig::new(damping),
+        0.0,
+    );
+    let mut on_cuda = Stepper::new(
+        CudaExecutor::new(&context, &model, &obstacle).unwrap(),
+        StepperConfig::new(damping),
+        0.0,
+    );
+    assert!(settle(&mut on_cpu, 10.0).unwrap());
+    let start = on_cpu.time();
+    on_cuda.run_until(start).unwrap();
+
+    let touch = band.top(pit) + (booster.radius - band.radius) / band.half_angle.tan();
+    let body = RigidBody::new(
+        BOOSTER_MASS,
+        BOOSTER_TRANSVERSE_INERTIA,
+        BOOSTER_AXIAL_INERTIA,
+        [0.0, 0.0, -GRAVITY],
+    )
+    .unwrap();
+    let pose = booster.upright(0.0, 0.0, touch + 0.05);
+    let mut cpu = Stepper::new(on_cpu.into_executor(), StepperConfig::new(0.0), start);
+    let mut cuda = Stepper::new(on_cuda.into_executor(), StepperConfig::new(0.0), start);
+    for stepper in [&mut cpu as &mut dyn Couple, &mut cuda] {
+        stepper.start(body, pose);
+    }
+    // The CPU's run step by step, its nodes' contacts counted.
+    let end = start + 0.6;
+    let (mut stuck, mut slipped) = (0_usize, 0_usize);
+    loop {
+        cpu.step().unwrap();
+        let outputs = cpu.executor_mut().phase_outputs();
+        for (f, &n) in outputs.contact_forces.iter().zip(&outputs.normal_forces) {
+            if n > 0.0 {
+                let along = (f.iter().map(|c| c * c).sum::<f64>() - n * n)
+                    .max(0.0)
+                    .sqrt();
+                if along < 0.99 * friction * n {
+                    stuck += 1;
+                } else {
+                    slipped += 1;
+                }
+            }
+        }
+        if cpu.time() >= end {
+            break;
+        }
+    }
+    while cuda.steps() < cpu.steps() {
+        cuda.step().unwrap();
+    }
+    agree("gripped", &mut cpu, &mut cuda);
+    let touching = cpu
+        .body_samples()
+        .iter()
+        .filter(|s| s.normal_force > 0.0)
+        .count();
+    let last = cpu.body_samples().last().unwrap();
+    println!(
+        "gripped: bit for bit over {} steps, {touching} touching; node-steps stuck {stuck}, \
+         slipping {slipped}; at the end {:+.3} m/s, held up by {:.3} of its weight",
+        cpu.steps(),
+        last.state.velocity[2],
+        -last.force[2] / (BOOSTER_MASS * GRAVITY),
+    );
+    assert!(touching > 100, "the booster touched on {touching} steps");
+    assert!(
+        stuck > 1000 && slipped > 1000,
+        "node-steps stuck {stuck}, slipping {slipped}"
+    );
+}
+
+/// A stepper the booster can be coupled to at rest at a pose.
+trait Couple {
+    fn start(&mut self, body: RigidBody, pose: sim_soft_explicit::f64::Pose);
+}
+
+impl<E: Executor> Couple for Stepper<E> {
+    fn start(&mut self, body: RigidBody, pose: sim_soft_explicit::f64::Pose) {
+        let state = body.start_state(pose, [0.0, 0.0, -1.0], [0.0; 3], self.dt());
+        self.couple(body, state).unwrap();
+    }
 }
