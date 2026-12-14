@@ -566,7 +566,7 @@ fn parse(text: &str) -> Result<Tree> {
     Ok(tree)
 }
 
-/// `cortenforge → mesh-io → zip → zstd-sys`, walking first parents.
+/// A package's path from a root, `root → … → package`, walking first parents.
 fn chain(tree: &Tree, node: &Node) -> String {
     let mut links = vec![node.0.clone()];
     let mut at = node;

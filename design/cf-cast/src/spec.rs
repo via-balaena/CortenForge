@@ -2311,7 +2311,7 @@ fn mold_piece_filename(layer_index: usize, piece_side: PieceSide) -> String {
 ///   ~100 self-intersecting regions on any closed cuboid surface
 ///   (verified by `baseline_cuboid_self_intersection_noise_floor`
 ///   in this crate's test module). Doesn't reliably indicate a real
-///   defect at cf-cast's cell sizes. Manifold3d's mesh-CSG bridge
+///   defect at cf-cast's cell sizes. Manifold's mesh import
 ///   already rejects truly broken topology upstream.
 /// - `Other`: catch-all bucket; never blocks.
 ///

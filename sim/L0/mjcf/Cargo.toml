@@ -64,7 +64,7 @@ serde = ["dep:serde", "sim-core/serde"]
 # Unit-tested in mjb.rs. Run: cargo test -p cortenforge-sim-mjcf --features mjb
 mjb = ["serde", "dep:bincode"]
 # threemf: opt-in 3MF asset support for `<mesh file="..."/>` tags. Forwards
-# to mesh-io's own `threemf` feature. Off by default to keep zip+zstd+cc
+# to mesh-io's own `threemf` feature. Off by default to keep zip
 # out of sim-mjcf's default graph.
 threemf = ["mesh-io/threemf"]
 # hfields: PNG-source height fields for `<asset><hfield file="..."/>` tags.

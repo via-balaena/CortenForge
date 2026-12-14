@@ -1,7 +1,7 @@
 //! 3MF round-trip tests for cf-design's mesh output.
 //!
 //! Held in `cf-design-tests` (L0-integration tier) so the
-//! `mesh-io[threemf]` chain (zip + zstd + image) stays out of cf-design's
+//! `mesh-io[threemf]` chain stays out of cf-design's
 //! L0 dev-graph.
 
 #![allow(clippy::expect_used)]

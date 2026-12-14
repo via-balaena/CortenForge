@@ -287,7 +287,7 @@ use cortenforge::mesh;         // load / repair / measure / print meshes
 use cortenforge::cf_design;    // implicit-surface design kernel
 use cortenforge::cf_scan_prep_core; // headless scan cleanup</code></pre>
 
-      <p>Simulation lives under <code>sim</code>, mesh work under <code>mesh</code>, and the design and fabrication crates are re-exported individually. The facade is headless by construction, so anything built against it runs without a window or a graphics driver &mdash; on a build server, or inside a training loop. Left out: the Bevy, GUI, and GPU crates, and most of the research and application code under <code>tools/</code>, of which it re-exports only the headless scan-prep crate. Mold generation (<code>cf-cast</code>) and its command-line bridge are left out for now too, because <code>cf-cast</code> builds a C++ kernel. Everything excluded is still in the repository; you can depend on it directly.</p>
+      <p>Simulation lives under <code>sim</code>, mesh work under <code>mesh</code>, and the design and fabrication crates are re-exported individually. The facade is headless by construction, so anything built against it runs without a window or a graphics driver &mdash; on a build server, or inside a training loop. Left out: the Bevy, GUI, and GPU crates, and most of the research and application code under <code>tools/</code>, of which it re-exports only the headless scan-prep crate. Mold generation (<code>cf-cast</code>) and its command-line bridge are left out for now too, until they are published. Everything excluded is still in the repository; you can depend on it directly.</p>
 
       <p>To work on the SDK itself rather than depend on it:</p>
 
