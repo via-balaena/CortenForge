@@ -54,6 +54,12 @@
 //! element arrays, a material per element (bonded layers need it), and the
 //! rest-state quantities computed once, in `f64`.
 //!
+//! ## A free body
+//!
+//! [`rigid`] holds a rigid body coupled to the soft body as its obstacle, the
+//! rocket catch's booster: its state, and its kick–drift integrator at `f64`,
+//! which [`stepping::Stepper::couple`] runs after each step.
+//!
 //! ## Readings
 //!
 //! [`readings`] holds the readings taken from a run's monitors and its
@@ -68,6 +74,7 @@ pub mod fixtures;
 mod model;
 pub mod readings;
 pub mod reduce;
+pub mod rigid;
 pub mod stepping;
 
 pub use model::{ExplicitModel, Incidence, ModelError};

@@ -4,7 +4,8 @@
 //! It holds the order of a step's phases, the stable time step, the
 //! monitors, the stop on a non-finite read, and the generic validity gates.
 
-use crate::executor::{Executor, Monitors};
+use crate::executor::{Executor, Monitors, ObstacleError};
+use crate::rigid::{BodySample, BodyState, RigidBody};
 
 /// How the loop steps. [`StepperConfig::new`] gives the plan's values.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +94,25 @@ pub enum RunError {
         /// Its time.
         time: f64,
     },
+    /// The executor does not read a step's contact totals, so it cannot
+    /// carry a free body.
+    #[error("the executor does not read step {step}'s contact totals; it cannot carry a free body")]
+    Uncoupled {
+        /// The step.
+        step: u64,
+    },
+}
+
+/// A free body coupled to the run as its obstacle (plan §6a).
+#[derive(Clone, Debug)]
+struct Coupling {
+    body: RigidBody,
+    state: BodyState,
+    /// The pocket's force and moment on the body over the last step, from
+    /// which the next step's end is predicted; zero before the first.
+    force: [f64; 3],
+    moment: [f64; 3],
+    samples: Vec<BodySample>,
 }
 
 /// The loop over an executor.
@@ -108,6 +128,7 @@ pub struct Stepper<E> {
     estimates: u64,
     window: bool,
     samples: Vec<Sample>,
+    coupling: Option<Coupling>,
 }
 
 impl<E: Executor> Stepper<E> {
@@ -128,6 +149,7 @@ impl<E: Executor> Stepper<E> {
             estimates: 0,
             window: false,
             samples: Vec::new(),
+            coupling: None,
         };
         stepper.dt = stepper.estimate().unwrap_or(f64::NAN);
         assert!(
@@ -170,12 +192,49 @@ impl<E: Executor> Stepper<E> {
         (dt.is_finite() && dt > 0.0).then_some(dt)
     }
 
-    /// One step: the phases in plan §15f's order, then the window sums and
-    /// the monitors when due.
+    /// Couple a free body to the run as its obstacle, from the next step on
+    /// (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6a). `state` is the body's pose
+    /// now, and its velocity and angular momentum over the step before, at
+    /// the half step, as the nodes' are ([`RigidBody::start_state`] gives
+    /// them for a body with no contact on it). The pocket's force on it over
+    /// the step before is taken as zero.
+    ///
+    /// Each step then runs §6a's four steps:
+    ///
+    /// 1. **Predict** the body's pose at the step's end from its velocity,
+    ///    gravity, and the pocket's force and moment over the step before.
+    /// 2. **The soft step**, with the obstacle posed at the body's pose and
+    ///    the prediction (`Executor::set_step_poses`).
+    /// 3. **Read the step's contact totals** (`Executor::step_contact`); the
+    ///    body gets their negatives.
+    /// 4. **Advance the body** with them ([`RigidBody::step`]).
+    ///
+    /// The body's every step is recorded ([`Stepper::body_samples`]).
     ///
     /// # Errors
-    /// [`RunError::NonFinite`] if a monitor read, or a re-estimate of the
-    /// stable step, is not finite.
+    /// An [`ObstacleError`] if the executor does not take step poses, or the
+    /// pose is not a unit quaternion with a finite translation.
+    pub fn couple(&mut self, body: RigidBody, state: BodyState) -> Result<(), ObstacleError> {
+        self.executor.set_step_poses(state.pose, state.pose)?;
+        self.coupling = Some(Coupling {
+            body,
+            state,
+            force: [0.0; 3],
+            moment: [0.0; 3],
+            samples: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// One step: the phases in plan §15f's order, then the window sums and
+    /// the monitors when due. With a body coupled, the body is predicted
+    /// before the phases and advanced after them ([`Stepper::couple`]).
+    ///
+    /// # Errors
+    /// [`RunError::NonFinite`] if a monitor read, a re-estimate of the
+    /// stable step, or a coupled body's predicted pose is not finite;
+    /// [`RunError::Uncoupled`] if the executor does not read the step's
+    /// contact totals for a coupled body.
     pub fn step(&mut self) -> Result<(), RunError> {
         if self.steps > 0 && self.steps.is_multiple_of(self.config.reestimate_every) {
             let limit = self.estimate().ok_or(RunError::NonFinite {
@@ -186,16 +245,64 @@ impl<E: Executor> Stepper<E> {
         }
         let (dt, damping) = (self.dt, self.config.damping);
         let e = &mut self.executor;
+        let non_finite = RunError::NonFinite {
+            step: self.steps,
+            time: self.time,
+        };
+        // A coupled body's free pose: a step on with no contact on it.
+        let free = if let Some(c) = &self.coupling {
+            let free = c.body.step(&c.state, [0.0; 3], [0.0; 3], dt).pose;
+            e.set_step_poses(c.state.pose, free)
+                .map_err(|_| non_finite)?;
+            Some(free)
+        } else {
+            None
+        };
         e.element_dilations();
         e.gather_volume_changes();
         e.nodal_pressures();
         e.element_forces();
         e.gather_forces();
+        // Its prediction: moving with the nodes it holds there, at their
+        // forces now (plan §6a).
+        let predicted = if let (Some(c), Some(free)) = (&self.coupling, free) {
+            let held = e
+                .held_mass(self.time, dt, damping)
+                .ok_or(RunError::Uncoupled { step: self.steps })?;
+            let predicted = c.body.held_prediction(free, &held);
+            if predicted != free {
+                e.set_step_poses(c.state.pose, predicted)
+                    .map_err(|_| non_finite)?;
+            }
+            Some(predicted)
+        } else {
+            None
+        };
         e.contact(self.time, dt, damping);
         e.integrate(dt, damping);
         e.boundary_conditions(dt, damping);
         if self.window {
             e.accumulate();
+        }
+        if let (Some(c), Some(predicted)) = (&mut self.coupling, predicted) {
+            let contact = e
+                .step_contact()
+                .ok_or(RunError::Uncoupled { step: self.steps })?;
+            let force = contact.force.map(|f| -f);
+            let moment = contact.moment.map(|m| -m);
+            c.state = c.body.step(&c.state, force, moment, dt);
+            (c.force, c.moment) = (force, moment);
+            c.samples.push(BodySample {
+                time: self.time + dt,
+                step: self.steps + 1,
+                dt,
+                state: c.state,
+                predicted,
+                force,
+                moment,
+                normal_force: contact.normal_force,
+                acceleration: c.body.acceleration(force),
+            });
         }
         self.time += dt;
         self.steps += 1;
@@ -266,6 +373,27 @@ impl<E: Executor> Stepper<E> {
         &mut self.executor
     }
 
+    /// The executor, the loop given up: a run that goes on under another
+    /// configuration, as a catch does after its settle, builds a new loop
+    /// around it ([`Stepper::new`]).
+    ///
+    /// A coupled run's executor comes back on a track of one pose, the body's
+    /// last, so the obstacle stays where the body came to. Left posed step by
+    /// step it would keep the last step's two poses, and a loop without the
+    /// coupling would replay that step's motion on every step. A one-pose
+    /// track holds its pose at every time, so its interval is any positive.
+    ///
+    /// # Errors
+    /// An [`ObstacleError`] if the coupled body's last pose is not a unit
+    /// quaternion with a finite translation: the run had already broken.
+    pub fn into_executor(mut self) -> Result<E, ObstacleError> {
+        if let Some(coupling) = &self.coupling {
+            self.executor
+                .set_poses(self.time, 1.0, &[coupling.state.pose])?;
+        }
+        Ok(self.executor)
+    }
+
     /// The step size in use.
     #[must_use]
     pub const fn dt(&self) -> f64 {
@@ -310,13 +438,25 @@ impl<E: Executor> Stepper<E> {
     pub fn samples(&self) -> &[Sample] {
         &self.samples
     }
+
+    /// The coupled body and its state now, if one is coupled.
+    #[must_use]
+    pub fn body(&self) -> Option<(&RigidBody, &BodyState)> {
+        self.coupling.as_ref().map(|c| (&c.body, &c.state))
+    }
+
+    /// The coupled body's every step so far; empty without one.
+    #[must_use]
+    pub fn body_samples(&self) -> &[BodySample] {
+        self.coupling.as_ref().map_or(&[], |c| &c.samples)
+    }
 }
 
 /// The generic validity gates over a run's monitor reads (plan §15a as
 /// amended, §16e). Each refuses to judge (`None`) when a read it covers is
 /// not finite.
 pub mod gates {
-    use super::Sample;
+    use super::{Monitors, Sample};
 
     /// Kinetic over internal energy on an interval: the interval's mean
     /// kinetic energy over its mean internal energy.
@@ -342,25 +482,48 @@ pub mod gates {
         (internal > 0.0).then(|| kinetic / internal)
     }
 
-    /// The energy balance's largest error over the run: `|W_contact −
-    /// (U + K + D)|` at each read, over the run's peak internal energy `U`.
-    /// `None` if a read is not finite, or before any internal energy.
+    /// The energy balance's largest error over the run, relative, for a run
+    /// that starts with no energy: [`energy_balance_from`] a zero start.
     #[must_use]
     pub fn energy_balance(samples: &[Sample]) -> Option<f64> {
-        if samples.iter().any(|s| !s.monitors.finite()) {
+        energy_balance_from(&Monitors::default(), samples)
+    }
+
+    /// The energy balance's largest error over the run, relative, counted
+    /// from `start`: the monitors read before the run's first step, such as
+    /// just after `Executor::set_state`.
+    ///
+    /// At each read it is the change in `W_contact + W_gravity` from `start`,
+    /// less the change in `U + K + D`, over the run's peak internal energy
+    /// `U`. The works, the damping's loss and the kinetic energy are at the
+    /// latest half step, so `U` is read there too
+    /// (`Monitors::half_step_internal_energy`). Read at the step's end
+    /// instead, it is off by `½ Δt |dU/dt|`, an error of first order in the
+    /// step that an impact makes large.
+    ///
+    /// The start's internal energy is its `U`: before a step there is no
+    /// step's force to take it to the half step. That is exact for a start at
+    /// rest, such as a settled body. A start that moves while loaded is off by
+    /// `½ Δt f · v`; a read after the run's first step, given as `start`,
+    /// is not.
+    ///
+    /// `None` if a read is not finite, or before any internal energy.
+    #[must_use]
+    pub fn energy_balance_from(start: &Monitors, samples: &[Sample]) -> Option<f64> {
+        if !start.finite() || samples.iter().any(|s| !s.monitors.finite()) {
             return None;
         }
+        let stored = |m: &Monitors| m.half_step_internal_energy + m.kinetic_energy + m.damping_loss;
+        let supplied = |m: &Monitors| m.contact_work + m.gravity_work;
+        let at_start = stored(start) - supplied(start);
         let peak = samples
             .iter()
             .map(|s| s.monitors.internal_energy)
-            .fold(0.0, f64::max);
+            .fold(start.internal_energy, f64::max);
         (peak > 0.0).then(|| {
             samples
                 .iter()
-                .map(|s| {
-                    let m = s.monitors;
-                    (m.contact_work - (m.internal_energy + m.kinetic_energy + m.damping_loss)).abs()
-                })
+                .map(|s| (stored(&s.monitors) - supplied(&s.monitors) - at_start).abs())
                 .fold(0.0, f64::max)
                 / peak
         })

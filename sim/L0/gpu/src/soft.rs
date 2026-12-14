@@ -35,8 +35,8 @@ mod tests;
 use bytemuck::{Pod, Zeroable};
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, TopMode, check_obstacle,
-    check_poses, rigid_motion,
+    Executor, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact,
+    TopMode, check_obstacle, check_poses, rigid_motion,
 };
 use sim_soft_explicit::f32 as shared;
 use wgpu::util::DeviceExt;
@@ -227,6 +227,10 @@ pub enum SoftError {
         /// The largest the device binds.
         limit: u64,
     },
+    /// The model has gravity (`ExplicitModel::with_gravity`), which this
+    /// executor does not carry: the rocket catch runs on the CPU and CUDA
+    /// executors (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7).
+    Gravity,
 }
 
 impl std::fmt::Display for SoftError {
@@ -236,6 +240,11 @@ impl std::fmt::Display for SoftError {
             Self::TooLarge { what, bytes, limit } => write!(
                 f,
                 "the {what} take {bytes} bytes; the device binds at most {limit}"
+            ),
+            Self::Gravity => write!(
+                f,
+                "the model has gravity, which the wgpu executor does not carry; \
+                 use the CPU or CUDA executor"
             ),
         }
     }
@@ -542,8 +551,9 @@ impl GpuExecutor {
     /// An executor for `model` against `obstacle` on `ctx`'s device, at rest.
     ///
     /// # Errors
-    /// [`SoftError::Obstacle`] naming the first problem with `obstacle`, or
-    /// [`SoftError::TooLarge`] for an array larger than the device binds.
+    /// [`SoftError::Obstacle`] naming the first problem with `obstacle`,
+    /// [`SoftError::TooLarge`] for an array larger than the device binds, or
+    /// [`SoftError::Gravity`] for a model with gravity.
     // One constructor lays out every buffer and dispatch; split, each piece
     // would take most of the others as arguments.
     #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
@@ -553,6 +563,9 @@ impl GpuExecutor {
         obstacle: &Obstacle,
     ) -> Result<Self, SoftError> {
         check_obstacle(obstacle)?;
+        if model.has_gravity() {
+            return Err(SoftError::Gravity);
+        }
         let device = &ctx.device;
         let limits = device.limits();
         let make = Maker {
@@ -1612,6 +1625,10 @@ impl Executor for GpuExecutor {
             self.recorder
                 .write(buffer, 0, bytemuck::cast_slice(data.as_slice()));
         }
+        // The state starts a run: no node touched the body the step before.
+        self.recorder
+            .commands()
+            .clear_buffer(&self.buffers.contacts, 0, None);
     }
 
     fn set_poses(
@@ -1623,6 +1640,26 @@ impl Executor for GpuExecutor {
         check_poses(start, interval, poses)?;
         self.tracks = Tracks::of(start, interval, poses);
         Ok(())
+    }
+
+    /// Refused: this executor does not carry a free body
+    /// (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7).
+    fn set_step_poses(
+        &mut self,
+        _now: sim_soft_explicit::f64::Pose,
+        _next: sim_soft_explicit::f64::Pose,
+    ) -> Result<(), ObstacleError> {
+        Err(ObstacleError::StepPoses { executor: "wgpu" })
+    }
+
+    /// `None`: this executor does not read a step's contact totals alone.
+    fn step_contact(&mut self) -> Option<StepContact> {
+        None
+    }
+
+    /// `None`: this executor does not carry a coupled body.
+    fn held_mass(&mut self, _time: f64, _dt: f64, _damping: f64) -> Option<HeldMass> {
+        None
     }
 
     fn element_dilations(&mut self) {
@@ -1756,6 +1793,7 @@ impl Executor for GpuExecutor {
         Monitors {
             kinetic_energy: node_sums[0],
             internal_energy: element_energy + node_sums[2],
+            half_step_internal_energy: element_energy + node_sums[2],
             contact_kinetic_energy: node_sums[1],
             contact_force: totals.resultant.map(|f| f * mean),
             contact_moment: totals.moment.map(|m| m * mean),
@@ -1763,6 +1801,7 @@ impl Executor for GpuExecutor {
             steps: totals.steps,
             inverted_element_steps: counts[0],
             contact_work: totals.contact_work,
+            gravity_work: 0.0,
             obstacle_work: totals.obstacle_work,
             damping_loss: totals.damping_loss,
             max_penetration: maxima[0],

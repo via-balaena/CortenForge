@@ -27,6 +27,12 @@ const NO_STEP: shared::ContactStep = shared::ContactStep {
     stiffness: 0.0,
 };
 
+/// A surface node's share of a coupled body's added mass before the first.
+const NO_HELD: shared::HeldMass = shared::HeldMass {
+    mass: [0.0; 21],
+    gap: [0.0; 6],
+};
+
 /// A node's update before the first step.
 const NO_ADVANCE: shared::Advance = shared::Advance {
     velocity: [0.0; 3],
@@ -40,6 +46,7 @@ const NO_BOUNDARY: shared::Boundary = shared::Boundary {
     contact_work: 0.0,
     damping_loss: 0.0,
     viscous_work: 0.0,
+    gravity_work: 0.0,
 };
 
 /// The fine grid's layout where the obstacle has none: never read, since the
@@ -311,6 +318,9 @@ pub struct CpuExecutor {
     rest_volumes: Vec<R>,
     masses: Vec<R>,
     inverse_masses: Vec<R>,
+    /// Each node's weight, `m_a g`, `−0` along an axis without gravity
+    /// (`ExplicitModel::node_gravity_forces`).
+    gravity_forces: Vec<[R; 3]>,
     node_rest_volumes: Vec<R>,
     /// Each node's `λ_a − κ_a` ([`averaged_lambdas`]).
     averaged_lambdas: Vec<R>,
@@ -340,6 +350,11 @@ pub struct CpuExecutor {
     /// The pose track as given, at f64: the obstacle's move over a step, for
     /// its work, is read from it at both precisions.
     track: Track,
+    /// The step's two poses at f64, given in place of the track
+    /// (`Executor::set_step_poses`); `None` on the track.
+    step_poses: Option<(crate::f64::Pose, crate::f64::Pose)>,
+    /// The last contact phase's totals.
+    step_contact: StepContact,
     friction: R,
 
     displacements: Vec<[R; 3]>,
@@ -357,6 +372,9 @@ pub struct CpuExecutor {
     /// Each surface node's contact this step, as its kernel gave it: the
     /// response, G2's depths and the stiffness.
     steps: Vec<shared::ContactStep>,
+    /// Each surface node's share of a coupled body's added mass, as its
+    /// kernel gave it this step.
+    held: Vec<shared::HeldMass>,
     /// Each node's update this step (phase 7), and its constraints and energy
     /// terms (phase 8), as their kernels gave them.
     advances: Vec<shared::Advance>,
@@ -368,6 +386,10 @@ pub struct CpuExecutor {
     coarse_corrections: u64,
     contact_work: Vec<f64>,
     damping_losses: Vec<f64>,
+    gravity_work: Vec<f64>,
+    /// The last `integrate`'s step, zero before one and after `set_state`:
+    /// the read takes the step's start from it.
+    last_step: R,
     inverted_element_steps: u64,
     displacement_sums: Vec<[f64; 3]>,
     normal_force_sums: Vec<f64>,
@@ -427,6 +449,9 @@ impl CpuExecutor {
     ///
     /// # Errors
     /// An [`ObstacleError`] naming the first problem with `obstacle`.
+    // One constructor lays out every array, as the CUDA executor's does;
+    // split, each piece would take most of the others as arguments.
+    #[allow(clippy::too_many_lines)]
     pub fn new(model: &ExplicitModel, obstacle: &Obstacle) -> Result<Self, ObstacleError> {
         check_obstacle(obstacle)?;
         let nodes = model.node_count();
@@ -470,6 +495,11 @@ impl CpuExecutor {
                 .zip(model.held())
                 .map(|(&m, &held)| shared::inverse_mass(narrow(m), held))
                 .collect(),
+            gravity_forces: model
+                .node_gravity_forces()
+                .iter()
+                .map(|&f| narrow3(f))
+                .collect(),
             node_rest_volumes: model.node_rest_volumes().iter().map(|&v| narrow(v)).collect(),
             averaged_lambdas: averaged_lambdas(model),
             element_stabilizations: model.element_stabilizations().iter().map(|&k| narrow(k)).collect(),
@@ -497,6 +527,8 @@ impl CpuExecutor {
             pose_interval: narrow(obstacle.interval),
             poses: obstacle.poses.iter().map(|&p| narrow_pose(p)).collect(),
             track: Track::of(obstacle.start, obstacle.interval, &obstacle.poses),
+            step_poses: None,
+            step_contact: StepContact::default(),
             friction: narrow(obstacle.friction),
             displacements: vec![[0.0; 3]; nodes],
             velocities: vec![[0.0; 3]; nodes],
@@ -511,12 +543,15 @@ impl CpuExecutor {
             contacts: vec![NO_CONTACT; surface_count],
             anchors,
             steps: vec![NO_STEP; surface_count],
+            held: vec![NO_HELD; surface_count],
             advances: vec![NO_ADVANCE; nodes],
             boundaries: vec![NO_BOUNDARY; nodes],
             maxima: vec![[0.0; 2]; surface_count],
             coarse_corrections: 0,
             contact_work: vec![0.0; nodes],
             damping_losses: vec![0.0; nodes],
+            gravity_work: vec![0.0; nodes],
+            last_step: 0.0,
             inverted_element_steps: 0,
             displacement_sums: vec![[0.0; 3]; nodes],
             normal_force_sums: vec![0.0; surface_count],
@@ -526,6 +561,27 @@ impl CpuExecutor {
             obstacle_work: 0.0,
             rest,
         })
+    }
+
+    /// `Monitors::half_step_internal_energy`: the energy at the last step's
+    /// start, `u − Δt v`, less half the step times the elastic forces'
+    /// power. The CUDA executor takes each the same way.
+    fn half_step_internal_energy(&self) -> f64 {
+        let step = self.last_step;
+        let start: Vec<[R; 3]> = self
+            .displacements
+            .iter()
+            .zip(&self.velocities)
+            .map(|(u, v)| [u[0] - step * v[0], u[1] - step * v[1], u[2] - step * v[2]])
+            .collect();
+        let power: f64 = (0..self.node_count())
+            .map(|a| {
+                let [along, _] =
+                    shared::quotient_terms(item(a), &self.velocities, &self.elastic_forces, &self.masses);
+                widen(along)
+            })
+            .sum();
+        self.elastic().energy(&start) - 0.5 * widen(step) * power
     }
 
     fn elastic(&self) -> Elastic<'_> {
@@ -557,6 +613,30 @@ impl CpuExecutor {
             self.poses[span.upper as usize],
             span.fraction,
         )
+    }
+
+    /// The obstacle's pose at a step's start, `time`: the step's `now` where
+    /// it is posed step by step, the track's otherwise.
+    fn pose_now(&self, time: f64) -> shared::Pose {
+        self.step_poses
+            .map_or_else(|| self.pose_at(time), |(now, _)| narrow_pose(now))
+    }
+
+    /// A step's two poses from `time` to `time + dt`: at this precision, as
+    /// the contact phase reads them, and at f64, as the obstacle's motion is
+    /// read from them.
+    fn step_poses(
+        &self,
+        time: f64,
+        dt: f64,
+    ) -> ([shared::Pose; 2], [crate::f64::Pose; 2]) {
+        match self.step_poses {
+            Some((now, next)) => ([narrow_pose(now), narrow_pose(next)], [now, next]),
+            None => (
+                [self.pose_at(time), self.pose_at(time + dt)],
+                [self.track.at(time), self.track.at(time + dt)],
+            ),
+        }
     }
 
     /// Remove a node's held and constrained directions from `v`.
@@ -713,6 +793,9 @@ impl Executor for CpuExecutor {
         let nodes = self.node_count();
         assert_eq!(displacements.len(), nodes, "one displacement per node");
         assert_eq!(velocities.len(), nodes, "one velocity per node");
+        self.last_step = 0.0;
+        // The state starts a run: no node touched the body the step before.
+        self.contacts.fill(NO_CONTACT);
         self.displacements = (0..nodes)
             .map(|a| self.free_part(a, narrow3(displacements[a])))
             .collect();
@@ -726,7 +809,7 @@ impl Executor for CpuExecutor {
                 .map(|&a| narrow3(given[a as usize]))
                 .collect()
         } else {
-            let pose = self.pose_at(time);
+            let pose = self.pose_now(time);
             self.surface_nodes
                 .iter()
                 .map(|&a| {
@@ -748,7 +831,68 @@ impl Executor for CpuExecutor {
         self.pose_interval = narrow(interval);
         self.poses = poses.iter().map(|&p| narrow_pose(p)).collect();
         self.track = Track::of(start, interval, poses);
+        self.step_poses = None;
         Ok(())
+    }
+
+    fn set_step_poses(
+        &mut self,
+        now: crate::f64::Pose,
+        next: crate::f64::Pose,
+    ) -> Result<(), ObstacleError> {
+        check_step_poses(now, next)?;
+        self.step_poses = Some((now, next));
+        Ok(())
+    }
+
+    fn step_contact(&mut self) -> Option<StepContact> {
+        Some(self.step_contact)
+    }
+
+    fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass> {
+        let ([pose, next], _) = self.step_poses(time, dt);
+        let values = [shared::StepValues {
+            pose,
+            next,
+            step: narrow(dt),
+            alpha: narrow(damping),
+        }];
+        let mut held = std::mem::take(&mut self.held);
+        let (fine, has_fine, fine_map, fine_values) = self.fine_grid();
+        fill(&mut held, |i| {
+            shared::held_mass(
+                item(i),
+                &values,
+                &self.surface_nodes,
+                &self.rest,
+                &self.displacements,
+                &self.velocities,
+                &self.elastic_forces,
+                &self.viscous_forces,
+                &self.gravity_forces,
+                &self.masses,
+                &self.inverse_masses,
+                &self.constraints,
+                &self.anchors,
+                self.friction,
+                self.grid,
+                &self.grid_values,
+                fine,
+                has_fine,
+                fine_map,
+                fine_values,
+            )
+        });
+        // Each node's terms widened, summed in the tree the contact sums are.
+        let sums = crate::reduce::tree_sum(held.len(), |i| {
+            let mut terms = [0.0; HeldMass::TERMS];
+            for (term, &x) in terms.iter_mut().zip(held[i].mass.iter().chain(&held[i].gap)) {
+                *term = widen(x);
+            }
+            terms
+        });
+        self.held = held;
+        Some(HeldMass::from_terms(sums))
     }
 
     fn element_dilations(&mut self) {
@@ -803,9 +947,10 @@ impl Executor for CpuExecutor {
     }
 
     fn contact(&mut self, time: f64, dt: f64, damping: f64) {
+        let ([pose, next], [from, to]) = self.step_poses(time, dt);
         let values = [shared::StepValues {
-            pose: self.pose_at(time),
-            next: self.pose_at(time + dt),
+            pose,
+            next,
             step: narrow(dt),
             alpha: narrow(damping),
         }];
@@ -821,6 +966,7 @@ impl Executor for CpuExecutor {
                 &self.velocities,
                 &self.elastic_forces,
                 &self.viscous_forces,
+                &self.gravity_forces,
                 &self.masses,
                 &self.inverse_masses,
                 &self.constraints,
@@ -841,7 +987,6 @@ impl Executor for CpuExecutor {
         // The step's resultant, its moment about the obstacle's body origin, where each node is at the start of
         // the step, and its normal force, each summed in the tree every executor sums them in
         // (`crate::reduce::tree_sum`); and the work the obstacle's move over the step does against them.
-        let (from, to) = (self.track.at(time), self.track.at(time + dt));
         let origin = [from.tx, from.ty, from.tz];
         let sums = crate::reduce::tree_sum(contacts.len(), |i| {
             let a = self.surface_nodes[i] as usize;
@@ -860,6 +1005,11 @@ impl Executor for CpuExecutor {
         });
         let resultant = [sums[0], sums[1], sums[2]];
         let moment = [sums[3], sums[4], sums[5]];
+        self.step_contact = StepContact {
+            force: resultant,
+            moment,
+            normal_force: sums[6],
+        };
         let (moved, turn) = rigid_motion(from, to);
         self.obstacle_work +=
             crate::f64::vec3_dot(resultant, moved) + crate::f64::vec3_dot(moment, turn);
@@ -884,6 +1034,7 @@ impl Executor for CpuExecutor {
     fn integrate(&mut self, dt: f64, damping: f64) {
         let values = [timing(dt, damping)];
         self.previous_velocities.copy_from_slice(&self.velocities);
+        self.last_step = values[0].step;
         let mut advances = std::mem::take(&mut self.advances);
         fill(&mut advances, |a| {
             shared::node_advance(
@@ -893,6 +1044,7 @@ impl Executor for CpuExecutor {
                 &self.displacements,
                 &self.elastic_forces,
                 &self.viscous_forces,
+                &self.gravity_forces,
                 &self.inverse_masses,
                 &self.surface_index,
                 &self.contacts,
@@ -914,6 +1066,7 @@ impl Executor for CpuExecutor {
                 &self.displacements,
                 &self.previous_velocities,
                 &self.viscous_forces,
+                &self.gravity_forces,
                 &self.masses,
                 &self.inverse_masses,
                 &self.constraints,
@@ -924,6 +1077,7 @@ impl Executor for CpuExecutor {
         update(&mut self.velocities, |a, _| boundaries[a].velocity);
         update(&mut self.displacements, |a, _| boundaries[a].displacement);
         update(&mut self.contact_work, |a, w| w + widen(boundaries[a].contact_work));
+        update(&mut self.gravity_work, |a, w| w + widen(boundaries[a].gravity_work));
         update(&mut self.damping_losses, |a, loss| {
             loss + widen(boundaries[a].damping_loss) - widen(boundaries[a].viscous_work)
         });
@@ -962,6 +1116,7 @@ impl Executor for CpuExecutor {
         let monitors = Monitors {
             kinetic_energy: (0..self.node_count()).map(kinetic).sum(),
             internal_energy: self.elastic().energy(&self.displacements),
+            half_step_internal_energy: self.half_step_internal_energy(),
             contact_kinetic_energy: self
                 .surface_nodes
                 .iter()
@@ -975,6 +1130,7 @@ impl Executor for CpuExecutor {
             steps,
             inverted_element_steps: self.inverted_element_steps,
             contact_work: self.contact_work.iter().sum(),
+            gravity_work: self.gravity_work.iter().sum(),
             obstacle_work: self.obstacle_work,
             damping_loss: self.damping_losses.iter().sum(),
             max_penetration: self

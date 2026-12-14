@@ -140,6 +140,14 @@ pub struct Monitors {
     /// term averaged over nodes, and any part of it taken at each element's
     /// own volume, as the forces are.
     pub internal_energy: f64,
+    /// The internal energy at the latest half step, where the kinetic energy
+    /// and the works are: `U(u_n) − ½ Δt Σ f(u_n) · v_{n+½}`, with
+    /// `u_n = u_{n+1} − Δt v_{n+½}` the last step's start and `f` its elastic
+    /// forces. On a linear body it is `½ u_nᵀ K u_{n+1}`, the energy the
+    /// central difference conserves; `U` at the step's end is `½ Δt |dU/dt|`
+    /// from it. Before a step, and after `Executor::set_state`, it is `U`. The
+    /// wgpu executor reports `U` here.
+    pub half_step_internal_energy: f64,
     /// Kinetic energy of the nodes in contact at the last step: a watch for
     /// friction flutter, which nothing gates (plan §16e).
     pub contact_kinetic_energy: f64,
@@ -163,6 +171,9 @@ pub struct Monitors {
     /// Cumulative: the work the contact forces have done on the soft body's
     /// nodes.
     pub contact_work: f64,
+    /// Cumulative: the work gravity has done on the soft body's nodes
+    /// (`ExplicitModel::with_gravity`); zero without gravity.
+    pub gravity_work: f64,
     /// Cumulative: the work the obstacle's motion has done against the
     /// contact forces on the soft body's nodes. Over each step it is
     /// `F · Δp + M · φ`, with `F` and `M` that step's resultant and moment
@@ -194,9 +205,11 @@ impl Monitors {
         [
             self.kinetic_energy,
             self.internal_energy,
+            self.half_step_internal_energy,
             self.contact_kinetic_energy,
             self.normal_force,
             self.contact_work,
+            self.gravity_work,
             self.obstacle_work,
             self.damping_loss,
             self.max_penetration,
@@ -206,6 +219,77 @@ impl Monitors {
         .chain(&self.contact_force)
         .chain(&self.contact_moment)
         .all(|v| v.is_finite())
+    }
+}
+
+/// The contact totals of one step: what a free body coupled to the soft body
+/// is pushed by (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6a).
+///
+/// They are the terms [`Monitors::contact_force`], [`Monitors::contact_moment`]
+/// and [`Monitors::normal_force`] average, for the last step alone, summed in
+/// the same fixed tree (`crate::reduce::tree_sum`), so every executor that
+/// is bit for bit on the monitors is bit for bit here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StepContact {
+    /// The resultant of the contact forces on the soft body's nodes, world
+    /// frame. The obstacle's reaction is its negative.
+    pub force: [f64; 3],
+    /// Their moment about the obstacle's body origin as posed at the step's
+    /// start, `Σ (xᵢ − p) × fᵢ` with `xᵢ` each node's position at the step's
+    /// start, world frame. The twist on the obstacle is its negative.
+    pub moment: [f64; 3],
+    /// The sum of the nodes' contact normal-force magnitudes.
+    pub normal_force: f64,
+}
+
+/// The added mass of the nodes a coupled body holds, at the step's end as
+/// posed (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6a, R3): what lets the body's
+/// prediction move with them.
+///
+/// Rows and columns are the body's six motions about its centre of mass as
+/// posed at the step's end: its move along x, y and z, then its turn about
+/// them, world frame. A body moved `δ` from that pose meets, from those
+/// nodes, the contact wrench `(gap + mass δ) / Δt²`, to first order in `δ`.
+/// The nodes' terms (`kernels::held_mass`, at the executor's precision) are
+/// summed in [`crate::reduce::tree_sum`]'s tree, so executors that are bit
+/// for bit on them are bit for bit here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeldMass {
+    /// `Σ w Jᵀ A J`, its upper triangle row by row: kg, kg m and kg m².
+    pub mass: [f64; 21],
+    /// `Σ w Jᵀ A g`: kg m and kg m².
+    pub gap: [f64; 6],
+}
+
+impl HeldMass {
+    /// Words of a node's terms: the mass's 21, then the gap's 6.
+    pub const TERMS: usize = 27;
+
+    /// The totals from their terms in order.
+    #[must_use]
+    pub fn from_terms(terms: [f64; Self::TERMS]) -> Self {
+        let mut held = Self::default();
+        held.mass.copy_from_slice(&terms[..21]);
+        held.gap.copy_from_slice(&terms[21..]);
+        held
+    }
+
+    /// The whole symmetric matrix.
+    // Each pair of indices picks a row in one triangle and a column in the
+    // other.
+    #[allow(clippy::needless_range_loop)]
+    #[must_use]
+    pub fn matrix(&self) -> [[f64; 6]; 6] {
+        let mut m = [[0.0; 6]; 6];
+        let mut k = 0;
+        for row in 0..6 {
+            for column in row..6 {
+                m[row][column] = self.mass[k];
+                m[column][row] = self.mass[k];
+                k += 1;
+            }
+        }
+        m
     }
 }
 
@@ -359,6 +443,34 @@ pub trait Executor {
     fn set_poses(&mut self, start: f64, interval: f64, poses: &[Pose])
     -> Result<(), ObstacleError>;
 
+    /// Pose the obstacle for the next steps directly, in place of its track:
+    /// at each step's start `now`, at its end `next`. A free body coupled to
+    /// the soft body sets both every step (plan §6a), and the contact phase
+    /// reads them as it reads the track's two poses. Its time is then
+    /// ignored, and [`Executor::set_state`] anchors to `now`.
+    /// [`Executor::set_poses`] returns to a track.
+    ///
+    /// Two samples of a track would do the same, except that a track
+    /// interpolates at `((t + Δt) − t) / Δt`, which rounds.
+    ///
+    /// # Errors
+    /// [`ObstacleError::Invalid`] if a pose is not a unit quaternion with a
+    /// finite translation; [`ObstacleError::StepPoses`] on an executor that
+    /// does not take them.
+    fn set_step_poses(&mut self, now: Pose, next: Pose) -> Result<(), ObstacleError>;
+
+    /// The last contact phase's totals: zero before one, and `None` on an
+    /// executor that does not read them (the wgpu executor, plan decision 7).
+    fn step_contact(&mut self) -> Option<StepContact>;
+
+    /// Phase 5½, for a coupled body only: the added mass of the nodes the
+    /// contact phase would move were the obstacle at the step's end as posed
+    /// now, and the steps it would give them ([`HeldMass`]), for a step `dt`
+    /// from `time` with mass damping `damping`. It reads the step's internal forces, so it runs after
+    /// [`Executor::gather_forces`] and before [`Executor::contact`]. `None`
+    /// on an executor that does not read it (the wgpu executor).
+    fn held_mass(&mut self, time: f64, dt: f64, damping: f64) -> Option<HeldMass>;
+
     /// Phase 1: each element's dilation `J − 1`, counting inverted elements.
     fn element_dilations(&mut self);
 
@@ -453,6 +565,16 @@ pub enum ObstacleError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// The executor does not take an obstacle's poses step by step, so it
+    /// cannot carry a free body (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision
+    /// 7).
+    #[error(
+        "the {executor} executor does not take step poses; a free body runs on the CPU or CUDA executor"
+    )]
+    StepPoses {
+        /// Which executor.
+        executor: &'static str,
+    },
 }
 
 /// Check an obstacle before an executor uploads it.
@@ -545,6 +667,15 @@ fn check_fine(fine: &FineGrid) -> Result<(), ObstacleError> {
         None
     };
     reason.map_or(Ok(()), |reason| Err(ObstacleError::Invalid { reason }))
+}
+
+/// Check a step's two poses ([`Executor::set_step_poses`]): unit quaternions
+/// with finite translations.
+///
+/// # Errors
+/// [`ObstacleError::Invalid`] naming the problem.
+pub fn check_step_poses(now: Pose, next: Pose) -> Result<(), ObstacleError> {
+    check_poses(0.0, 1.0, &[now, next])
 }
 
 /// Check a pose track: samples, a finite start, a positive interval, and unit

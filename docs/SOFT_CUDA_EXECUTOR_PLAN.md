@@ -481,4 +481,4 @@ M6 was the measurement alone. Jon extended it: its end is the tube on its mandre
 
 - Whether the wgpu executor's hand-written WGSL kernels move onto the dialect too, which would make all three executors
   single-sourced.
-- The rocket's coupling design: §1's "then".
+- The rocket's coupling design: §1's "then". Its plan is `SOFT_ROCKET_CATCH_PLAN.md` (2026-12-13).

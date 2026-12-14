@@ -340,7 +340,8 @@ pub struct ContactStep {
 ///
 /// The step's values give the obstacle's pose at the step's start and at its
 /// end, the step, and the mass damping. The kinematic law predicts where the
-/// node lands without contact, so it reads the node's internal force.
+/// node lands without contact, so it reads the node's internal force and its
+/// weight (`ExplicitModel::node_gravity_forces`).
 // A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
@@ -353,6 +354,7 @@ pub fn surface_contact(
     velocities: &[[R; 3]],
     elastic_forces: &[[R; 3]],
     viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
     masses: &[R],
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
@@ -383,13 +385,17 @@ pub fn surface_contact(
         fine_values,
     );
     let stiffness = kinematic_stiffness(masses[a as usize], inverse_mass, alpha, step);
-    // Where the node lands without contact, its constraints applied.
+    // Where the node lands without contact, its constraints applied. Its
+    // weight is `−0` along an axis without gravity, which adds nothing.
     let velocity = free_part(
         inverse_mass,
         held,
         advance_velocity(
             velocities[a as usize],
-            vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+            vec3_add(
+                vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+                gravity_forces[a as usize],
+            ),
             inverse_mass,
             alpha,
             step,
@@ -463,6 +469,201 @@ pub fn coarse_correction(i: u32, steps: &[ContactStep]) -> u32 {
     if contact.response.normal_force > 0.0 && contact.fine == 0 { 1 } else { 0 }
 }
 
+/// A surface node's share of a coupled body's added mass at a step's end
+/// (plan §6a): what the body's prediction needs to move with the nodes it
+/// holds.
+///
+/// Rows and columns are the body's six motions about its centre of mass as
+/// posed at the step's end: its move along x, y and z, then its turn about
+/// them. Summed over the nodes, `mass` is the upper triangle of `Σ w Jᵀ A J`
+/// row by row, and `gap` is `Σ w Jᵀ g` ([`held_mass`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldMass {
+    /// The node's mass matrix, its upper triangle row by row: kg, kg m and
+    /// kg m².
+    pub mass: [R; 21],
+    /// The node's mass times its gap, the step the contact phase would give
+    /// it with the body so posed: kg m and kg m².
+    pub gap: [R; 6],
+}
+
+/// Phase 5½, for a coupled body only: surface node `i`'s share of the
+/// body's added mass at the step's end, as posed (plan §6a).
+///
+/// The kinematic law gives a node in contact the force `w g / Δt²` that
+/// moves it by `g` from where it lands without contact, with
+/// `w = m (1 + αΔt/2)`. A body moved `δ = (Δp, φ)` from its pose moves the
+/// node's target by `J δ = Δp + φ × r`, `r` the node's arm from the body's
+/// centre of mass, and its step by about `A J δ`: the node adds `w Jᵀ A J` to
+/// the body's mass, and needs `w Jᵀ g` of it as posed.
+///
+/// - **`g` is the law's own step**: this runs the contact phase's law on the
+///   node, with the same inputs, at the pose given for the step's end, so
+///   it counts the nodes that phase would move, with its normal, its reach
+///   and its friction.
+/// - **A node the law holds sticking** is held at its anchor, which moves
+///   with the body: `A` is every free direction.
+/// - **Any other** is held along the normal, its friction a step of fixed
+///   length: `A` is the normal made free, over its reach as the law
+///   lengthens it, and symmetric.
+/// - **`r` runs to where the law puts the node.**
+///
+/// `x*` is the contact phase's, from the same forces, so this runs after
+/// phase 5 and before phase 6.
+// A kernel takes each array it reads as a slice of its own, as a GPU binds it.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[must_use]
+pub fn held_mass(
+    i: u32,
+    values: &[StepValues],
+    surface_nodes: &[u32],
+    rest: &[[R; 3]],
+    displacements: &[[R; 3]],
+    velocities: &[[R; 3]],
+    elastic_forces: &[[R; 3]],
+    viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
+    masses: &[R],
+    inverse_masses: &[R],
+    constraints: &[[[R; 3]; 2]],
+    anchors: &[[R; 3]],
+    friction: R,
+    grid: SdfGridLayout,
+    grid_values: &[R],
+    fine: SdfGridLayout,
+    has_fine: bool,
+    fine_map: &[u32],
+    fine_values: &[R],
+) -> HeldMass {
+    let step_values = values[0_u32 as usize];
+    let pose = step_values.pose;
+    let next = step_values.next;
+    let step = step_values.step;
+    let alpha = step_values.alpha;
+    let a = surface_nodes[i as usize];
+    let inverse_mass = inverse_masses[a as usize];
+    let held = constraints[a as usize];
+    let anchor = anchors[i as usize];
+    // The contact phase's inputs, as `surface_contact` makes them.
+    let here = sample_obstacle(
+        pose_to_body(pose, vec3_add(rest[a as usize], displacements[a as usize])),
+        grid,
+        grid_values,
+        fine,
+        has_fine,
+        fine_map,
+        fine_values,
+    );
+    let mass = masses[a as usize];
+    let stiffness = kinematic_stiffness(mass, inverse_mass, alpha, step);
+    let velocity = free_part(
+        inverse_mass,
+        held,
+        advance_velocity(
+            velocities[a as usize],
+            vec3_add(
+                vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+                gravity_forces[a as usize],
+            ),
+            inverse_mass,
+            alpha,
+            step,
+        ),
+    );
+    let displacement = advance_displacement(displacements[a as usize], velocity, step);
+    let point = vec3_add(rest[a as usize], free_part(inverse_mass, held, displacement));
+    let landing = sample_obstacle(
+        pose_to_body(next, point),
+        grid,
+        grid_values,
+        fine,
+        has_fine,
+        fine_map,
+        fine_values,
+    );
+    let carried = pose_unrotate(next, pose_rotate(pose, here.sample.normal));
+    let response = kinematic_contact(
+        next,
+        point,
+        SdfSample {
+            distance: landing.sample.distance,
+            normal: carried,
+        },
+        anchor,
+        stiffness,
+        friction,
+        held,
+    );
+    let pressed = response.normal_force > 0.0;
+    // The law keeps a sticking node's anchor as it was, to the bit, and
+    // moves a slipping one's with it.
+    let kept = response.anchor;
+    // Equal to the bit, not near: the law copies the anchor or replaces it.
+    #[allow(clippy::float_cmp)]
+    let sticking = pressed && kept[0] == anchor[0] && kept[1] == anchor[1] && kept[2] == anchor[2];
+    let normal = pose_rotate(next, carried);
+    let free = free_part(inverse_mass, held, normal);
+    let reach = vec3_dot(free, normal);
+    let guarded_stiffness = if pressed { stiffness } else { 1.0 };
+    let guarded_reach = if pressed { reach } else { 1.0 };
+    // The law's step, and the node's arm to where it takes it.
+    let moved = vec3_scale(response.force, 1.0 / guarded_stiffness);
+    let arm = vec3_sub(vec3_add(point, moved), [next.tx, next.ty, next.tz]);
+    let zero: [R; 3] = [0.0, 0.0, 0.0];
+    let first = vec3_select(sticking, free_part(inverse_mass, held, [1.0, 0.0, 0.0]), free);
+    let second = vec3_select(sticking, free_part(inverse_mass, held, [0.0, 1.0, 0.0]), zero);
+    let third = vec3_select(sticking, free_part(inverse_mass, held, [0.0, 0.0, 1.0]), zero);
+    let damped = mass * (1.0 + 0.5 * alpha * step);
+    let w = if sticking {
+        damped
+    } else if pressed {
+        damped / guarded_reach
+    } else {
+        0.0
+    };
+    // Each direction's motion of the body, `(d, r × d)`, by component.
+    let turn_first = vec3_cross(arm, first);
+    let turn_second = vec3_cross(arm, second);
+    let turn_third = vec3_cross(arm, third);
+    let c0 = [first[0], second[0], third[0]];
+    let c1 = [first[1], second[1], third[1]];
+    let c2 = [first[2], second[2], third[2]];
+    let c3 = [turn_first[0], turn_second[0], turn_third[0]];
+    let c4 = [turn_first[1], turn_second[1], turn_third[1]];
+    let c5 = [turn_first[2], turn_second[2], turn_third[2]];
+    // `w g`, the force's impulse over the step times the step: zero where
+    // the node is not pressed.
+    let impulse = vec3_scale(response.force, step * step);
+    let turn = vec3_cross(arm, impulse);
+    HeldMass {
+        mass: [
+            w * vec3_dot(c0, c0),
+            w * vec3_dot(c0, c1),
+            w * vec3_dot(c0, c2),
+            w * vec3_dot(c0, c3),
+            w * vec3_dot(c0, c4),
+            w * vec3_dot(c0, c5),
+            w * vec3_dot(c1, c1),
+            w * vec3_dot(c1, c2),
+            w * vec3_dot(c1, c3),
+            w * vec3_dot(c1, c4),
+            w * vec3_dot(c1, c5),
+            w * vec3_dot(c2, c2),
+            w * vec3_dot(c2, c3),
+            w * vec3_dot(c2, c4),
+            w * vec3_dot(c2, c5),
+            w * vec3_dot(c3, c3),
+            w * vec3_dot(c3, c4),
+            w * vec3_dot(c3, c5),
+            w * vec3_dot(c4, c4),
+            w * vec3_dot(c4, c5),
+            w * vec3_dot(c5, c5),
+        ],
+        gap: [impulse[0], impulse[1], impulse[2], turn[0], turn[1], turn[2]],
+    }
+}
+
 /// 1 where element `e` is inverted, `J ≤ 0` (K4); else 0.
 // The kernel dialect has no `u32::from`; it emits the `if` as a select.
 #[allow(clippy::bool_to_int_with_if)]
@@ -483,7 +684,7 @@ pub struct Advance {
 }
 
 /// Phase 7: node `a`'s central-difference update, with the step's mass
-/// damping, under its internal and contact forces.
+/// damping, under its internal and contact forces and its weight.
 // A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
@@ -494,6 +695,7 @@ pub fn node_advance(
     displacements: &[[R; 3]],
     elastic_forces: &[[R; 3]],
     viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
     inverse_masses: &[R],
     surface_index: &[u32],
     contacts: &[ContactResponse],
@@ -501,9 +703,13 @@ pub fn node_advance(
     let step_values = values[0_u32 as usize];
     let step = step_values.step;
     let alpha = step_values.alpha;
+    // The weight last: `−0` along an axis without gravity, which adds nothing.
     let force = vec3_add(
-        vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
-        contact_force(a, surface_index, contacts),
+        vec3_add(
+            vec3_add(elastic_forces[a as usize], viscous_forces[a as usize]),
+            contact_force(a, surface_index, contacts),
+        ),
+        gravity_forces[a as usize],
     );
     let velocity = advance_velocity(
         velocities[a as usize],
@@ -519,7 +725,7 @@ pub fn node_advance(
 }
 
 /// A node's constraints applied, and its terms for the step's energy:
-/// contact work, mass damping's loss and the viscous forces' work.
+/// contact work, mass damping's loss, the viscous forces' work and gravity's.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Boundary {
@@ -533,6 +739,8 @@ pub struct Boundary {
     pub damping_loss: R,
     /// The viscous forces' work over the step.
     pub viscous_work: R,
+    /// The node's weight's work over the step.
+    pub gravity_work: R,
 }
 
 /// Phase 8: node `a`'s constraints, and its energy terms for the step.
@@ -546,6 +754,7 @@ pub fn node_boundary(
     displacements: &[[R; 3]],
     previous_velocities: &[[R; 3]],
     viscous_forces: &[[R; 3]],
+    gravity_forces: &[[R; 3]],
     masses: &[R],
     inverse_masses: &[R],
     constraints: &[[[R; 3]; 2]],
@@ -565,6 +774,7 @@ pub fn node_boundary(
         contact_work: step_work(contact_force(a, surface_index, contacts), previous, velocity, step),
         damping_loss: damping_loss(masses[a as usize], alpha, previous, velocity, step),
         viscous_work: step_work(viscous_forces[a as usize], previous, velocity, step),
+        gravity_work: step_work(gravity_forces[a as usize], previous, velocity, step),
     }
 }
 

@@ -824,6 +824,7 @@ fn the_gates_refuse_a_non_finite_read() {
     let good = Monitors {
         kinetic_energy: 1.0,
         internal_energy: 10.0,
+        half_step_internal_energy: 10.0,
         contact_work: 11.0,
         ..Monitors::default()
     };
@@ -848,6 +849,12 @@ fn the_gates_refuse_a_non_finite_read() {
         ..good
     };
     assert!(!moment.finite() && !work.finite());
+    // And gravity's work.
+    let gravity = Monitors {
+        gravity_work: f64::NAN,
+        ..good
+    };
+    assert!(!gravity.finite());
     let fine = [sample(good, 1), sample(good, 2)];
     let broken = [sample(good, 1), sample(bad, 2)];
     assert_eq!(gates::energy_balance(&fine), Some(0.0));

@@ -19,7 +19,7 @@ use super::{context, monitor_bits, outputs_bits, snapshot_bits};
 use crate::context::GpuContext;
 use crate::submit::Recorder;
 use sim_soft_explicit::fixtures::conformance::{
-    self as fixtures, Fixture, SILICONE, block_model, nowhere, turning_floor,
+    self as fixtures, Fixture, IDENTITY, SILICONE, block_model, nowhere, turning_floor,
 };
 
 /// One step of `f`'s fixed `dt` from time `time`.
@@ -670,4 +670,56 @@ fn sum_and_largest(
         false,
     );
     recorder.read(&rows, 2)
+}
+
+/// Gravity runs on the CPU and CUDA executors only
+/// (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7): this one refuses a model
+/// that has it, by name, before it lays out anything.
+#[test]
+fn a_model_with_gravity_is_refused_by_name() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let model = block_model((1, 1, 1), |_| SILICONE, |_| false)
+        .unwrap()
+        .with_gravity([0.0, 0.0, -9.81])
+        .unwrap();
+    let built = GpuExecutor::new(&ctx, &model, &nowhere());
+    let outcome = built
+        .as_ref()
+        .err()
+        .map_or_else(|| "accepted".to_owned(), ToString::to_string);
+    assert!(
+        matches!(built, Err(super::super::SoftError::Gravity)),
+        "a model with gravity must be refused by name; it was {outcome}"
+    );
+}
+
+/// A free body runs on the CPU and CUDA executors only
+/// (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7): this one refuses step
+/// poses by name, reads no step's totals, and so cannot be coupled.
+#[test]
+fn step_poses_are_refused_by_name() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let model = block_model((1, 1, 1), |_| SILICONE, |_| false).unwrap();
+    let mut executor = GpuExecutor::new(&ctx, &model, &nowhere()).unwrap();
+    let refused = executor.set_step_poses(IDENTITY, IDENTITY);
+    assert!(
+        matches!(
+            refused,
+            Err(sim_soft_explicit::executor::ObstacleError::StepPoses { executor: "wgpu" })
+        ),
+        "step poses must be refused by name; it was {refused:?}"
+    );
+    assert_eq!(executor.step_contact(), None);
+    let body = sim_soft_explicit::rigid::RigidBody::new(1.0, 1.0, 1.0, [0.0; 3]).unwrap();
+    let state = body.start_state(IDENTITY, [0.0; 3], [0.0; 3], 1e-3);
+    let mut stepper = Stepper::new(executor, StepperConfig::new(0.0), 0.0);
+    assert!(
+        stepper.couple(body, state).is_err(),
+        "a coupled body must be refused"
+    );
+    assert!(stepper.body().is_none());
 }

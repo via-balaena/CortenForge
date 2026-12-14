@@ -37,7 +37,7 @@ fn shared() -> Shared {
 const KERNELS: &str = "src/kernels/explicit.rs";
 
 /// Every kernel the CPU executor calls item by item.
-const KERNEL_NAMES: [&str; 22] = [
+const KERNEL_NAMES: [&str; 23] = [
     "element_dilation",
     "element_inverted",
     "node_volume_change",
@@ -49,6 +49,7 @@ const KERNEL_NAMES: [&str; 22] = [
     "node_energy",
     "node_kinetic_energy",
     "surface_contact",
+    "held_mass",
     "surface_maxima",
     "coarse_correction",
     "node_advance",

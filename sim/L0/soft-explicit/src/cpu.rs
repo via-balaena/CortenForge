@@ -7,15 +7,16 @@
 
 use crate::ExplicitModel;
 use crate::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, TopMode, check_obstacle,
-    check_poses, rigid_motion,
+    Executor, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact,
+    TopMode, check_obstacle, check_poses, check_step_poses, rigid_motion,
 };
 
 /// The CPU executor at `f32`.
 pub mod f32 {
     use super::{
-        Executor, ExplicitModel, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot,
-        TopMode, check_obstacle, check_poses, fill, rigid_motion, update,
+        Executor, ExplicitModel, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs,
+        Snapshot, StepContact, TopMode, check_obstacle, check_poses, check_step_poses, fill,
+        rigid_motion, update,
     };
     use crate::f32 as shared;
 
@@ -28,8 +29,9 @@ pub mod f32 {
 /// The CPU executor at `f64`.
 pub mod f64 {
     use super::{
-        Executor, ExplicitModel, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot,
-        TopMode, check_obstacle, check_poses, fill, rigid_motion, update,
+        Executor, ExplicitModel, HeldMass, Monitors, Obstacle, ObstacleError, PhaseOutputs,
+        Snapshot, StepContact, TopMode, check_obstacle, check_poses, check_step_poses, fill,
+        rigid_motion, update,
     };
     use crate::f64 as shared;
 
