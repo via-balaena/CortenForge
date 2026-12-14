@@ -75,6 +75,15 @@ license-files = [{ path = "LICENSE", hash = 0x001c7e6c }]
 name = "cortenforge-sim-qhull"
 allow = ["Qhull"]
 
+# clipper2-rust is a Rust port of Clipper2 and keeps Clipper2's Boost Software
+# License 1.0: permissive, notices kept, nothing to disclose. It comes in
+# through manifold-rust, cf-cast's mesh-CSG kernel. The C++ Manifold that
+# kernel replaced built the same Clipper2 at build time, out of cargo-deny's
+# sight, so the licence is not new to the workspace, only visible.
+[[licenses.exceptions]]
+name = "clipper2-rust"
+allow = ["BSL-1.0"]
+
 # ============================================================================
 # SOURCES - Control where dependencies can come from
 # ============================================================================

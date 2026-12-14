@@ -268,7 +268,7 @@ fn s0b_vertex_displacement_sweep() {
 
         // Manifoldness: same vertex/face count as input means topology
         // is preserved (displacement doesn't change topology). A real
-        // manifoldness check is via mesh-repair or manifold3d; for the
+        // manifoldness check is via mesh-repair or Manifold; for the
         // S0 spike, topology preservation + self-intersection-free
         // is the load-bearing signal.
         let manifold_ok = displaced.vertices.len() == mesh.vertices.len()

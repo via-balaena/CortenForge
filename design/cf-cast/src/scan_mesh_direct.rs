@@ -70,12 +70,12 @@ const SCAN_MESH_WELD_EPSILON_MM: f64 = 0.01;
 /// scaled by `METERS_TO_MM`. Winding direction is inherited from the
 /// input scan. **Manifoldness is NOT guaranteed by this helper** —
 /// cf-scan-prep's cleaned scan mesh is watertight enough for STL
-/// distribution but does not satisfy manifold3d's stricter "every edge
+/// distribution but does not satisfy Manifold's stricter "every edge
 /// shared by exactly two faces" precondition (workshop regen
 /// 2026-05-26 confirmed `manifold3d status: NotManifold` on the
 /// scan's raw `mesh_to_manifold` conversion). Callers that hand the
 /// returned mesh to [`crate::apply_mating_transforms`] (which calls
-/// manifold3d) MUST run [`repair_scan_mesh_for_mesh_csg`] first.
+/// Manifold) MUST run [`repair_scan_mesh_for_mesh_csg`] first.
 ///
 /// **Cap-plane geometry note**: the cleaned scan mesh is a **CLOSED,
 /// watertight** mesh — cf-scan-prep's `auto_cap_open_boundaries` adds
@@ -121,7 +121,7 @@ pub struct ScanMeshRepairSummary {
     /// Stats from the inline weld-then-strip-unreferenced-then-
     /// dedupe pass. `vertices_welded` is the load-bearing count
     /// (turns the STL vertex-soup back into shared-index topology
-    /// that manifold3d will accept).
+    /// that Manifold will accept).
     pub base: RepairSummary,
     /// Held at 0; field retained for backward-compat with the
     /// production-regen log line. Future S2-style expansions might
@@ -131,11 +131,11 @@ pub struct ScanMeshRepairSummary {
 }
 
 /// Re-weld the cf-scan-prep cleaned-scan STL back to shared-index
-/// topology so it satisfies manifold3d's preconditions.
+/// topology so it satisfies Manifold's preconditions.
 ///
 /// **Required upstream of [`crate::apply_mating_transforms`] on the
 /// scan-mesh-direct path** — `mesh_io::load_stl` produces a vertex
-/// soup (3 unique vertex slots per triangle), where manifold3d sees
+/// soup (3 unique vertex slots per triangle), where Manifold sees
 /// every edge as a boundary edge. The weld merges coincident vertex
 /// slots back into shared indices, restoring the topology
 /// cf-scan-prep emitted before STL serialization.
@@ -282,7 +282,7 @@ mod tests {
     fn repair_scan_mesh_for_mesh_csg_welds_sub_epsilon_duplicate_vertices() {
         // Two coincident triangles sharing a hypothetical edge that
         // sits 1 µm apart via two duplicate vertex slots — exactly the
-        // shape of failure manifold3d's `NotManifold` flags (the edge
+        // shape of failure Manifold's `NotManifold` flags (the edge
         // is technically a boundary edge because each "side" sees a
         // different vertex index). The 10 µm weld closes the gap.
         let mut mesh = IndexedMesh::new();

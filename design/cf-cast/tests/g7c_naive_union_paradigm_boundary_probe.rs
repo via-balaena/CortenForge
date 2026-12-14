@@ -29,7 +29,7 @@
 //! The control's CONCLUSION survives and is even strengthened: the
 //! symptoms were never shape-specific. They were not a naive-union
 //! paradigm boundary either — they were inside-out MC winding
-//! corrupting manifold3d's boolean. On a correctly-wound host the
+//! corrupting Manifold's boolean. On a correctly-wound host the
 //! cylinder unions cleanly, exactly as the pyramid does.
 //!
 //! # What "naive" means here
@@ -66,8 +66,10 @@
     dead_code
 )]
 
+use cf_cast::{indexed_mesh_to_manifold, manifold_to_indexed_mesh};
 use cf_design::Solid;
-use manifold3d::Manifold;
+use manifold_rust::linalg::Vec3;
+use manifold_rust::manifold::Manifold;
 use mesh_offset::{MarchingCubesConfig, ScalarGrid, marching_cubes};
 use mesh_printability::{IssueSeverity, PrintIssueType, PrinterConfig, validate_for_printing};
 use mesh_repair::components::find_connected_components;
@@ -113,17 +115,7 @@ fn build_synthetic_shell_host_manifold(cell_size_m: f64) -> Manifold {
         v.y *= METERS_TO_MM;
         v.z *= METERS_TO_MM;
     }
-    Manifold::from_vertices_and_faces(&mesh.vertices, &mesh.faces)
-        .expect("synth shell MC output is manifold-clean")
-}
-
-fn manifold_to_indexed_mesh(m: &Manifold) -> IndexedMesh {
-    let (verts, faces) = m.to_vertices_and_faces();
-    let vertices: Vec<mesh_types::Point3<f64>> = verts
-        .into_iter()
-        .map(|p| mesh_types::Point3::new(p.x, p.y, p.z))
-        .collect();
-    IndexedMesh::from_parts(vertices, faces)
+    indexed_mesh_to_manifold(&mesh).expect("synth shell MC output is manifold-clean")
 }
 
 fn critical_issue_types(mesh: &IndexedMesh) -> Vec<PrintIssueType> {
@@ -165,14 +157,14 @@ fn g7c_cylinder_naive_union_on_synth_shell_is_clean_same_as_hull_pts() {
         "synthetic half-shell baseline regression — should be 1 component per §G-7",
     );
 
-    let cyl = Manifold::cylinder(
+    let cyl = Manifold::cylinder_centered(
         2.0 * CYL_HALF_LENGTH_MM,
         CYL_RADIUS_MM,
         CYL_RADIUS_MM,
         CYL_SEGMENTS,
         true,
     );
-    let positioned = cyl.translate(PIN_RADIUS_OFFSET_MM, 0.0, PIN_Z_EQUATOR_MM);
+    let positioned = cyl.translate(Vec3::new(PIN_RADIUS_OFFSET_MM, 0.0, PIN_Z_EQUATOR_MM));
     let result = host.union(&positioned);
     let result_mesh = manifold_to_indexed_mesh(&result);
     let post_components = find_connected_components(&result_mesh).component_count;
@@ -198,7 +190,7 @@ fn g7c_cylinder_naive_union_on_synth_shell_is_clean_same_as_hull_pts() {
     // and reverting that swap makes the old assertions pass again.
     //
     // ⇒ what BRANCH B+C actually described was inside-out winding corrupting
-    // manifold3d's boolean, not a naive-union paradigm boundary. A correctly-wound
+    // Manifold's boolean, not a naive-union paradigm boundary. A correctly-wound
     // host unions cleanly, cylinder as well as pyramid — which is the property
     // asserted here, rather than a pinned count.
     assert_eq!(

@@ -106,7 +106,7 @@ pub use canal::{
 pub use cast_mode::CastMode;
 pub use cup_core::CupCoreKind;
 pub use cure::CureProtocol;
-pub use error::{CastError, CastTarget};
+pub use error::{CastError, CastTarget, CsgError};
 pub use flange::{DemandFlangeSpec, FlangeKind, FlangeSpec};
 pub use funnel::build_funnel_solid;
 pub use gasket_mold::{
@@ -116,7 +116,7 @@ pub use material::MoldingMaterial;
 pub use mesh_csg::{
     CylinderParams, CylinderParent, MatingTransform, WELD_TOLERANCE_M, apply_mating_transforms,
     build_cylinder_along_axis, build_half_space_slab, build_truncated_pyramid_via_hull_pts,
-    geometric_equivalence, weld_in_place,
+    geometric_equivalence, indexed_mesh_to_manifold, manifold_to_indexed_mesh, weld_in_place,
 };
 pub use part_selection::{PartId, PartSelection};
 pub use piece::compose_piece_solid;

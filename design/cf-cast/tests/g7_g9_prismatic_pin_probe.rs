@@ -4,7 +4,7 @@
 //! Per [[feedback-implement-measure-revert-pattern]] this probe lands
 //! before any S2 `PrismaticPin` primitive code so the recon's
 //! BRANCH A / BRANCH B / BRANCH C decision tree settles against
-//! empirical manifold3d behaviour, not against intuition. Survives or
+//! empirical Manifold behaviour, not against intuition. Survives or
 //! gets pruned at the S2 implementation session.
 //!
 //! # ⚠ THE ORIGINAL EMPIRICAL OUTCOME WAS NEVER REPRODUCIBLE (re-measured 2026-08-15)
@@ -22,9 +22,9 @@
 //! rewritten tests below it does the opposite — it fails four of nine, which is
 //! how they are negative-controlled.)
 //!
-//! ⇒ **The §G-7 defect was inside-out MC winding corrupting manifold3d's boolean**,
+//! ⇒ **The §G-7 defect was inside-out MC winding corrupting Manifold's boolean**,
 //! not a "mesh-CSG on MC-tessellated curved host" robustness boundary. Feed
-//! manifold3d a correctly-wound host and:
+//! Manifold a correctly-wound host and:
 //!
 //! - **Union is clean** at 3 mm and 1 mm and across the whole §G-9 chamfer sweep:
 //!   one component, no new critical types.
@@ -91,10 +91,10 @@
 //!
 //! Cell-size sweep: 1 mm (over-resolved control) + 3 mm (cf-cast-cli
 //! `default_mesh_cell_size_m()`). Comparing the two distinguishes
-//! "manifold3d boolean mechanics broken" (fails at both) from "MC
+//! "Manifold boolean mechanics broken" (fails at both) from "MC
 //! quantization × mesh-CSG interaction" (fails at 3 mm, passes at
 //! 1 mm). The empirical outcome above says BOTH fail — pointing
-//! at manifold3d's mesh-CSG-on-MC-curved-shell robustness, not pure
+//! at Manifold's mesh-CSG-on-MC-curved-shell robustness, not pure
 //! MC quantization.
 
 // Integration tests use `unwrap()` and `expect()` to surface failure
@@ -119,9 +119,12 @@
     dead_code
 )]
 
-use cf_cast::{PrismaticPinPose, PrismaticPinSpec, build_prismatic_pin_sdf};
+use cf_cast::{
+    PrismaticPinPose, PrismaticPinSpec, build_prismatic_pin_sdf, manifold_to_indexed_mesh,
+};
 use cf_design::Solid;
-use manifold3d::Manifold;
+use manifold_rust::linalg::Vec3;
+use manifold_rust::manifold::Manifold;
 use mesh_offset::{MarchingCubesConfig, ScalarGrid, marching_cubes};
 use mesh_printability::{IssueSeverity, PrintIssueType, PrinterConfig, validate_for_printing};
 use mesh_repair::components::find_connected_components;
@@ -244,40 +247,11 @@ fn solid_to_mm_mesh(solid: &Solid, cell_size_m: f64) -> IndexedMesh {
     mesh
 }
 
-/// Local re-implementation of `cf_cast::mesh_csg::indexed_mesh_to_manifold`
-/// (private). Widens face indices to `u64` and feeds manifold3d's
-/// `from_mesh_f64`.
+/// cf-cast's `indexed_mesh_to_manifold`, unwrapped: the probe means
+/// nothing on a mesh Manifold refuses.
 fn indexed_mesh_to_manifold(mesh: &IndexedMesh) -> Manifold {
-    let vert_props: Vec<f64> = mesh.vertices.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
-    let tri_indices: Vec<u64> = mesh
-        .faces
-        .iter()
-        .flat_map(|&[i0, i1, i2]| [u64::from(i0), u64::from(i1), u64::from(i2)])
-        .collect();
-    Manifold::from_mesh_f64(&vert_props, 3, &tri_indices)
+    cf_cast::indexed_mesh_to_manifold(mesh)
         .expect("MC output must be manifold-clean for the probe to be meaningful")
-}
-
-/// Convert a `Manifold` back into `IndexedMesh` (mm coords) for the
-/// F4 gate and connectivity inspector.
-fn manifold_to_indexed_mesh(m: &Manifold) -> IndexedMesh {
-    let (vp, n_props, tri) = m.to_mesh_f64();
-    assert_eq!(n_props, 3, "manifold3d should emit 3 props per vertex");
-    let vertices: Vec<mesh_types::Point3<f64>> = vp
-        .chunks_exact(n_props)
-        .map(|c| mesh_types::Point3::new(c[0], c[1], c[2]))
-        .collect();
-    let faces: Vec<[u32; 3]> = tri
-        .chunks_exact(3)
-        .map(|c| {
-            [
-                u32::try_from(c[0]).unwrap(),
-                u32::try_from(c[1]).unwrap(),
-                u32::try_from(c[2]).unwrap(),
-            ]
-        })
-        .collect();
-    IndexedMesh::from_parts(vertices, faces)
 }
 
 // ── PrismaticPin primitive (probe-local) ─────────────────────────────
@@ -340,7 +314,11 @@ fn build_prismatic_pin_manifold(
             pts.push([sx * tip_half_mm, half_length_mm, sz * tip_half_mm]);
         }
     }
-    Manifold::hull_pts(&pts)
+    Manifold::hull(
+        &pts.iter()
+            .map(|p| Vec3::new(p[0], p[1], p[2]))
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// Pin centre position (mm) for the §G-7 default layout — wall
@@ -419,7 +397,7 @@ fn run_union_probe(cell_size_m: f64) -> ProbeRun {
     );
     assert!(!pin.is_empty(), "PrismaticPin Manifold non-empty");
     let (px, py, pz) = pin_center_for_default_layout_mm();
-    let positioned_pin = pin.translate(px, py, pz);
+    let positioned_pin = pin.translate(Vec3::new(px, py, pz));
 
     let result = host.union(&positioned_pin);
     let result_mesh = manifold_to_indexed_mesh(&result);
@@ -448,7 +426,7 @@ fn run_subtract_probe(cell_size_m: f64) -> ProbeRun {
     );
     assert!(!socket.is_empty(), "PrismaticPin socket Manifold non-empty");
     let (px, py, pz) = pin_center_for_default_layout_mm();
-    let positioned_socket = socket.translate(px, py, pz);
+    let positioned_socket = socket.translate(Vec3::new(px, py, pz));
 
     let result = host.difference(&positioned_socket);
     let result_mesh = manifold_to_indexed_mesh(&result);
@@ -657,7 +635,8 @@ fn g7_subtract_extra_component_is_an_inward_wound_internal_cavity() {
             PIN_DEFAULT_CHAMFER_MM,
         );
         let (px, py, pz) = pin_center_for_default_layout_mm();
-        let result_mesh = manifold_to_indexed_mesh(&host.difference(&socket.translate(px, py, pz)));
+        let result_mesh =
+            manifold_to_indexed_mesh(&host.difference(&socket.translate(Vec3::new(px, py, pz))));
         let analysis = find_connected_components(&result_mesh);
 
         assert_eq!(
@@ -877,7 +856,7 @@ fn g9_chamfer_sweep_is_clean_and_chamfer_independent() {
         );
 
         let (px, py, pz) = pin_center_for_default_layout_mm();
-        let positioned_pin = pin.translate(px, py, pz);
+        let positioned_pin = pin.translate(Vec3::new(px, py, pz));
         let result = host.union(&positioned_pin);
         let result_mesh = manifold_to_indexed_mesh(&result);
 
@@ -977,9 +956,12 @@ fn prismatic_pin_probe_local_hull_construction_vertex_count_and_extents_hold() {
         chamfered.num_vert(),
     );
 
-    let bb = plain
-        .bounding_box_nalgebra()
-        .expect("plain truncated pyramid has a finite bounding box");
+    assert!(
+        !plain.is_empty(),
+        "plain truncated pyramid has a finite bounding box"
+    );
+    let b = plain.bounding_box();
+    let bb = (b.min, b.max);
     assert!(
         (bb.0.y + PIN_HALF_LENGTH_MM).abs() < 1.0e-9,
         "plain pin base y should be -{PIN_HALF_LENGTH_MM} mm; got {}",

@@ -35,7 +35,7 @@
 //!    with inside-out marching-cubes winding and locked *after* the
 //!    §Q-5 fix that corrected it, so they never described the tree
 //!    they shipped with. The defect was bad winding corrupting
-//!    manifold3d's boolean — not a "mesh-CSG on an MC-tessellated
+//!    Manifold's boolean — not a "mesh-CSG on an MC-tessellated
 //!    curved host" robustness boundary. Fed a correctly-wound host,
 //!    union is clean at 3 mm and 1 mm and across the whole §G-9
 //!    chamfer sweep. The re-characterised probe carries the full

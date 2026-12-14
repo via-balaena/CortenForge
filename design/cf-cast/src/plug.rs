@@ -187,9 +187,9 @@ use crate::ribbon::Ribbon;
 /// Magnitude rationale (1 µm = `1e-6` m):
 /// - Below FDM print resolution (Bambu A1 ≈ 200 µm) by 200× —
 ///   workshop-invisible at the slicer-quantization layer.
-/// - Above mesh-CSG numerical noise (manifold3d f64 internal
+/// - Above mesh-CSG numerical noise (Manifold f64 internal
 ///   precision ≈ 1 nm) by 6+ orders of magnitude — empirically
-///   safe from manifold3d ambiguity.
+///   safe from Manifold ambiguity.
 /// - Same magnitude as the §G-7 plug-shaft `extend_near_end`
 ///   inward overlap-bias (same paradigm-boundary pattern).
 pub const PLUG_CAP_TRIM_BIAS_M: f64 = 1.0e-6;
@@ -364,7 +364,7 @@ fn pour_anchor(ribbon: &Ribbon) -> Option<(Point3<f64>, Vector3<f64>)> {
 /// POST-MC via [`crate::apply_mating_transforms`] to union the
 /// truncated-pyramid geometry into the plug mesh: the `-axis_unit`
 /// half lives inside the plug body (CONTAINED in the mesh-CSG
-/// boolean sense — manifold3d absorbs the inside half cleanly), and
+/// boolean sense — Manifold absorbs the inside half cleanly), and
 /// the `+axis_unit` half PROTRUDES past the plug's cap-plane face
 /// as the workshop-visible pyramid lock that seats into the
 /// cup-piece floor socket. See [`add_plug_pins`] for the production

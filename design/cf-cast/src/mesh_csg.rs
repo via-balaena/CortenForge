@@ -59,11 +59,13 @@
 
 use std::collections::HashMap;
 
-use manifold3d::Manifold;
+use manifold_rust::linalg::{Mat3x4, Vec3};
+use manifold_rust::manifold::Manifold;
+use manifold_rust::types::{Error as ManifoldStatus, MeshGLP};
 use mesh_types::IndexedMesh;
 use nalgebra::{Isometry3, Point3, Rotation3, Translation3, UnitVector3, Vector3};
 
-use crate::error::{CastError, CastTarget};
+use crate::error::{CastError, CastTarget, CsgError};
 use crate::mesher::METERS_TO_MM;
 use crate::prismatic_pin::{PrismaticPinParams, PrismaticPinPose};
 
@@ -287,9 +289,9 @@ pub enum MatingTransform {
 ///
 /// # Errors
 ///
-/// Returns [`CastError::MeshCsg`] if the input mesh fails manifold3d's
+/// Returns [`CastError::MeshCsg`] if the input mesh fails Manifold's
 /// manifoldness validation on entry. The transform-apply ops (union,
-/// difference, trim) are infallible at manifold3d's API surface and
+/// difference, trim) are infallible at Manifold's API surface and
 /// produce a (possibly empty) `Manifold`; downstream F4 will flag any
 /// pathology in the geometric result.
 pub fn apply_mating_transforms(
@@ -312,17 +314,17 @@ pub fn apply_mating_transforms(
 }
 
 /// Apply one transform to a manifold, returning the result. All S3
-/// variants are infallible at manifold3d's API surface; a fallible
+/// variants are infallible at Manifold's API surface; a fallible
 /// S4+ variant would change this signature to `Result`.
 fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
     match t {
         MatingTransform::SeamTrim { normal, offset_m } => {
             // Mesh is in mm world coords; offset_m is in meters.
-            // Convention match: manifold3d's `trim_by_plane` keeps
+            // Convention match: Manifold's `trim_by_plane` keeps
             // the half-space `n · p > offset`, which is also our
             // "keep" direction.
             let offset_mm = offset_m * METERS_TO_MM;
-            m.trim_by_plane_nalgebra(&normal.into_inner(), offset_mm)
+            m.trim_by_plane(vec3(&normal.into_inner()), offset_mm)
         }
         MatingTransform::UnionCylinder { params } => {
             let cyl = build_cylinder_along_axis(&params.parent, params.radius_m, params.segments);
@@ -357,10 +359,10 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
                     ]
                 })
                 .collect();
-            let slab = Manifold::hull_pts(&pts_mm);
+            let slab = hull_mm(&pts_mm);
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
             let clipped =
-                slab.trim_by_plane_nalgebra(&params.seam_keep_normal.into_inner(), seam_offset_mm);
+                slab.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
             m.union(&clipped)
         }
         MatingTransform::SubtractFloorCap { params } => {
@@ -377,10 +379,10 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Manifold {
                     ]
                 })
                 .collect();
-            let prism = Manifold::hull_pts(&pts_mm);
+            let prism = hull_mm(&pts_mm);
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
             let clipped =
-                prism.trim_by_plane_nalgebra(&params.seam_keep_normal.into_inner(), seam_offset_mm);
+                prism.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
             m.difference(&clipped)
         }
     }
@@ -409,9 +411,10 @@ pub fn build_cylinder_along_axis(
     // Manifold would be unusable either way.
     let segments_i32 = i32::try_from(segments).unwrap_or(i32::MAX);
 
-    // manifold3d's `cylinder` primitive is Z-axis-aligned centred at
+    // Manifold's `cylinder` primitive is Z-axis-aligned centred at
     // origin when `center=true`.
-    let z_aligned = Manifold::cylinder(length_mm, radius_mm, radius_mm, segments_i32, true);
+    let z_aligned =
+        Manifold::cylinder_centered(length_mm, radius_mm, radius_mm, segments_i32, true);
 
     let center_mm = Point3::new(
         parent.center_m.x * METERS_TO_MM,
@@ -419,7 +422,7 @@ pub fn build_cylinder_along_axis(
         parent.center_m.z * METERS_TO_MM,
     );
     let iso = pose_from_z_axis(parent.axis, center_mm);
-    z_aligned.transform(&affine_12_from_isometry(&iso))
+    z_aligned.transform(&mat3x4_from_isometry(&iso))
 }
 
 /// The tip chamfer [`build_chamfered_cylinder_along_axis`] will ACTUALLY cut,
@@ -511,7 +514,7 @@ pub fn build_chamfered_cylinder_along_axis(
             pts_mm.push([ring_r_mm * theta.cos(), ring_r_mm * theta.sin(), z_mm]);
         }
     }
-    let z_aligned = Manifold::hull_pts(&pts_mm);
+    let z_aligned = hull_mm(&pts_mm);
 
     let center_mm = Point3::new(
         parent.center_m.x * METERS_TO_MM,
@@ -519,7 +522,7 @@ pub fn build_chamfered_cylinder_along_axis(
         parent.center_m.z * METERS_TO_MM,
     );
     let iso = pose_from_z_axis(parent.axis, center_mm);
-    z_aligned.transform(&affine_12_from_isometry(&iso))
+    z_aligned.transform(&mat3x4_from_isometry(&iso))
 }
 
 /// Build a [`Manifold`] truncated-pyramid (with optional chamfer
@@ -619,9 +622,9 @@ pub fn build_truncated_pyramid_via_hull_pts(params: &PrismaticPinParams) -> Mani
         }
     }
 
-    let local_pyramid = Manifold::hull_pts(&pts);
+    let local_pyramid = hull_mm(&pts);
 
-    local_pyramid.transform(&affine_12_from_isometry(&pose_to_world_mm(&params.pose)))
+    local_pyramid.transform(&mat3x4_from_isometry(&pose_to_world_mm(&params.pose)))
 }
 
 /// The pin-local → world-mm isometry for a [`PrismaticPinPose`].
@@ -675,7 +678,10 @@ pub fn build_half_space_slab(
     const SLAB_SIDE_MM: f64 = 1000.0;
 
     let depth_mm = 2.0 * slab_half_thickness_m * METERS_TO_MM;
-    let slab_z = Manifold::cube(SLAB_SIDE_MM, SLAB_SIDE_MM, depth_mm, /*center=*/ true);
+    let slab_z = Manifold::cube(
+        Vec3::new(SLAB_SIDE_MM, SLAB_SIDE_MM, depth_mm),
+        /*center=*/ true,
+    );
 
     // Slab centre sits half-thickness back along `-normal` from
     // `plane_point`, so the +normal face of the slab lies on the
@@ -688,7 +694,7 @@ pub fn build_half_space_slab(
         plane_point.z.mul_add(METERS_TO_MM, -(n.z * offset_mm)),
     );
     let iso = pose_from_z_axis(normal, center_mm);
-    slab_z.transform(&affine_12_from_isometry(&iso))
+    slab_z.transform(&mat3x4_from_isometry(&iso))
 }
 
 /// Weld coincident vertices in `mesh` to within `tolerance_m`.
@@ -702,8 +708,8 @@ pub fn build_half_space_slab(
 /// emits shared-index meshes by construction (recon §10 S2-C). This
 /// helper exists for the S3 [`geometric_equivalence`] test helper
 /// and any future STL-round-trip fixtures where a non-indexed STL
-/// loader produces duplicated vertices that manifold3d rejects with
-/// [`manifold3d::CsgError::ManifoldStatus`] (recon §11 item 3).
+/// loader produces duplicated vertices that Manifold rejects with
+/// [`CsgError::Status`] (recon §11 item 3).
 pub fn weld_in_place(mesh: &mut IndexedMesh, tolerance_m: f64) {
     // Mesh vertices are in mm; tolerance arrives in meters.
     let tolerance_mm = tolerance_m * METERS_TO_MM;
@@ -774,88 +780,83 @@ fn pose_from_z_axis(axis: UnitVector3<f64>, center_mm: Point3<f64>) -> Isometry3
     Isometry3::from_parts(Translation3::from(center_mm.coords), rotation.into())
 }
 
-/// Pack a [`nalgebra::Isometry3<f64>`] into manifold3d's column-major
-/// 4×3 affine `[f64; 12]` (recon §10 S2-B).
-///
-/// Layout per `manifold-csg-0.1.8/src/manifold.rs:561`:
-///
-/// ```text
-/// | m[0] m[3] m[6] m[9]  |   col1 = X basis
-/// | m[1] m[4] m[7] m[10] |   col2 = Y basis
-/// | m[2] m[5] m[8] m[11] |   col3 = Z basis
-///                              col4 = translation
-/// ```
+/// Pack a [`nalgebra::Isometry3<f64>`] into Manifold's column-major 3×4
+/// affine [`Mat3x4`]: the three rotation columns (the images of X, Y and
+/// Z), then the translation.
 #[must_use]
-pub(crate) fn affine_12_from_isometry(iso: &Isometry3<f64>) -> [f64; 12] {
+pub(crate) fn mat3x4_from_isometry(iso: &Isometry3<f64>) -> Mat3x4 {
     let r = iso.rotation.to_rotation_matrix();
     let t = iso.translation.vector;
-    [
-        r[(0, 0)],
-        r[(1, 0)],
-        r[(2, 0)], // X basis column
-        r[(0, 1)],
-        r[(1, 1)],
-        r[(2, 1)], // Y basis column
-        r[(0, 2)],
-        r[(1, 2)],
-        r[(2, 2)], // Z basis column
-        t.x,
-        t.y,
-        t.z, // translation
-    ]
+    Mat3x4::from_cols(
+        Vec3::new(r[(0, 0)], r[(1, 0)], r[(2, 0)]),
+        Vec3::new(r[(0, 1)], r[(1, 1)], r[(2, 1)]),
+        Vec3::new(r[(0, 2)], r[(1, 2)], r[(2, 2)]),
+        Vec3::new(t.x, t.y, t.z),
+    )
+}
+
+/// A nalgebra vector as Manifold's [`Vec3`].
+fn vec3(v: &Vector3<f64>) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+/// The convex hull of points given in millimetres.
+fn hull_mm(points: &[[f64; 3]]) -> Manifold {
+    let points: Vec<Vec3> = points.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+    Manifold::hull(&points)
 }
 
 /// Convert an [`IndexedMesh`] (mm world coords) into a [`Manifold`].
 ///
-/// Widens `Vec<[u32; 3]>` faces into the flat `Vec<u64>` shape
-/// manifold3d's `from_mesh_f64` expects. Returns
-/// [`manifold3d::CsgError`] if the input is not manifold-clean
-/// (recon §11 item 3; live pipeline is safe because
-/// `solid_to_mm_mesh` emits shared-index meshes by construction).
-fn indexed_mesh_to_manifold(mesh: &IndexedMesh) -> Result<Manifold, manifold3d::CsgError> {
-    let vert_props: Vec<f64> = mesh.vertices.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
-    let tri_indices: Vec<u64> = mesh
-        .faces
-        .iter()
-        .flat_map(|&[i0, i1, i2]| [u64::from(i0), u64::from(i1), u64::from(i2)])
-        .collect();
-    Manifold::from_mesh_f64(&vert_props, 3, &tri_indices)
+/// The import is strict: vertices are taken as indexed, never merged, so a
+/// mesh that is not manifold-clean is refused rather than repaired.
+///
+/// # Errors
+///
+/// [`CsgError::EmptyMesh`] for a mesh with no triangles, and
+/// [`CsgError::Status`] when Manifold refuses the mesh (recon §11 item 3;
+/// the live pipeline is safe because `solid_to_mm_mesh` emits shared-index
+/// meshes by construction).
+pub fn indexed_mesh_to_manifold(mesh: &IndexedMesh) -> Result<Manifold, CsgError> {
+    if mesh.faces.is_empty() {
+        return Err(CsgError::EmptyMesh);
+    }
+    let input = MeshGLP::<f64, u32> {
+        num_prop: 3,
+        vert_properties: mesh.vertices.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
+        tri_verts: mesh.faces.iter().flatten().copied().collect(),
+        ..MeshGLP::default()
+    };
+    let manifold = Manifold::from_mesh_glp(&input);
+    match manifold.status() {
+        ManifoldStatus::NoError => Ok(manifold),
+        status => Err(CsgError::Status(status)),
+    }
 }
 
 /// Convert a [`Manifold`] back into an [`IndexedMesh`].
 ///
-/// manifold3d's `to_mesh_f64` returns shared-index data verbatim from
-/// its internal `MeshGL64` form (recon §10 S2-C); no re-weld is
-/// needed. Narrows `Vec<u64>` indices back to `Vec<[u32; 3]>` with a
-/// `debug_assert!` on the u32 ceiling — iter-1 cup pieces are
-/// ~50k verts, comfortably under `u32::MAX`.
-pub(crate) fn manifold_to_indexed_mesh(manifold: &Manifold) -> IndexedMesh {
-    let (vp, n_props, tri) = manifold.to_mesh_f64();
+/// Manifold exports shared-index data from its internal form (recon §10
+/// S2-C), so no re-weld is needed. With three properties a vertex (position
+/// only) no vertex is split, and the indices come back as `u32` directly.
+#[must_use]
+pub fn manifold_to_indexed_mesh(manifold: &Manifold) -> IndexedMesh {
+    // No normal channel: -1, as Manifold's own default.
+    let out: MeshGLP<f64, u32> = manifold.get_mesh_glp(-1);
+    let n_props = out.num_prop as usize;
     debug_assert_eq!(
         n_props, 3,
-        "we feed manifold3d 3 props per vertex; expected 3 back"
+        "we feed Manifold 3 props per vertex; expected 3 back"
     );
-    let vertices: Vec<Point3<f64>> = vp
+    let vertices: Vec<Point3<f64>> = out
+        .vert_properties
         .chunks_exact(n_props)
         .map(|c| Point3::new(c[0], c[1], c[2]))
         .collect();
-    debug_assert!(
-        vertices.len() < u32::MAX as usize,
-        "vertex count exceeds u32; iter-1 cup is ~50k, this is a runaway CSG"
-    );
-    // The debug_assert above guards the realistic ceiling; the
-    // `unwrap_or(u32::MAX)` keeps the lib panic-free under any
-    // hypothetical runaway and lets the resulting (broken) mesh
-    // fail downstream F4 visibly instead of via a process crash.
-    let faces: Vec<[u32; 3]> = tri
+    let faces: Vec<[u32; 3]> = out
+        .tri_verts
         .chunks_exact(3)
-        .map(|c| {
-            [
-                u32::try_from(c[0]).unwrap_or(u32::MAX),
-                u32::try_from(c[1]).unwrap_or(u32::MAX),
-                u32::try_from(c[2]).unwrap_or(u32::MAX),
-            ]
-        })
+        .map(|c| [c[0], c[1], c[2]])
         .collect();
     IndexedMesh::from_parts(vertices, faces)
 }
@@ -881,7 +882,7 @@ pub const WELD_TOLERANCE_M: f64 = 1.0e-6;
 /// is too strict.
 ///
 /// **Winding agnostic.** A face `[a, b, c]` matches `[a, c, b]` —
-/// manifold3d's `MeshGL64` output may renumber triangle cycles
+/// Manifold's exported mesh may renumber triangle cycles
 /// (observed on iter-1 `funnel.stl` round-trip), and STL writers
 /// can flip individual triangle windings depending on outward-
 /// normal computation. The helper compares triangle *sets*; tests
@@ -1000,9 +1001,22 @@ mod tests {
 
     use super::*;
 
+    /// The manifold's bounding box as `(min, max)`, or `None` when it
+    /// is empty.
+    fn bbox(m: &Manifold) -> Option<(Point3<f64>, Point3<f64>)> {
+        if m.is_empty() {
+            return None;
+        }
+        let b = m.bounding_box();
+        Some((
+            Point3::new(b.min.x, b.min.y, b.min.z),
+            Point3::new(b.max.x, b.max.y, b.max.z),
+        ))
+    }
+
     fn unit_cube_mesh() -> IndexedMesh {
         // Axis-aligned cube spanning [-1, 1] mm. 8 verts, 12 tris,
-        // shared-index (so manifold3d accepts it without welding).
+        // shared-index (so Manifold accepts it without welding).
         let v = |x, y, z| Point3::new(x, y, z);
         let vertices = vec![
             v(-1.0, -1.0, -1.0), // 0
@@ -1062,22 +1076,22 @@ mod tests {
     }
 
     #[test]
-    fn manifold3d_roundtrip_preserves_outward_winding() {
+    fn manifold_roundtrip_preserves_outward_winding() {
         // §Q-5 root-cause diagnostic (per
         // CF_CAST_GEOMETRY_CRISPNESS_RECON.md): if cf-design's MC
         // produces correct outward winding (verified at
         // `cf-design::mesher::tests::sphere_mesh_valid`) BUT cf-cast
         // STL output has 100% systematically inverted winding (per
         // [[project-cf-cast-geometry-crispness-s0]]), the inversion
-        // must enter the pipeline at manifold3d's conversion path.
+        // must enter the pipeline at Manifold's conversion path.
         //
         // Test: take an explicitly-CCW-outward-winding `unit_cube_mesh`
         // (signed_volume > 0 by construction; verified manually:
         // face [0,2,1] = bottom → normal -Z = outward) → pass it
         // through `indexed_mesh_to_manifold` + `manifold_to_indexed_mesh`
         // round-trip. If signed_volume of the OUTPUT is positive,
-        // manifold3d preserves winding (root cause is elsewhere). If
-        // negative, manifold3d (or its conversion helpers) inverts
+        // Manifold preserves winding (root cause is elsewhere). If
+        // negative, Manifold (or its conversion helpers) inverts
         // winding (root cause confirmed at this layer).
         let input = unit_cube_mesh();
         let input_signed_volume = input.signed_volume();
@@ -1091,15 +1105,15 @@ mod tests {
         let output = manifold_to_indexed_mesh(&manifold);
         let output_signed_volume = output.signed_volume();
 
-        // Positive = winding preserved (manifold3d output is outward).
-        // Negative = manifold3d's output is inside-out → root cause at
+        // Positive = winding preserved (Manifold output is outward).
+        // Negative = Manifold's output is inside-out → root cause at
         // this layer; the §Q-5 fix lives in
         // `manifold_to_indexed_mesh` (swap face indices on emission).
         assert!(
             output_signed_volume > 0.0,
-            "manifold3d roundtrip inverted winding: input signed_volume = \
+            "Manifold roundtrip inverted winding: input signed_volume = \
              {input_signed_volume}, output signed_volume = {output_signed_volume}. \
-             §Q-5 root cause CONFIRMED at the manifold3d conversion layer."
+             §Q-5 root cause CONFIRMED at the Manifold conversion layer."
         );
     }
 
@@ -1168,7 +1182,7 @@ mod tests {
             half_length_m: 0.005, // 5 mm half-length
         };
         let m = build_cylinder_along_axis(&parent, 0.0015, 32);
-        let bb = m.bounding_box_nalgebra().unwrap();
+        let bb = bbox(&m).unwrap();
         // Cylinder of r=1.5mm, length=10mm at origin: bb roughly
         // [-1.5, -1.5, -5] → [1.5, 1.5, 5] mm.
         assert!((bb.0.x - -1.5).abs() < 0.1);
@@ -1188,7 +1202,7 @@ mod tests {
             half_length_m: 0.005,
         };
         let m = build_cylinder_along_axis(&parent, 0.0015, 32);
-        let bb = m.bounding_box_nalgebra().unwrap();
+        let bb = bbox(&m).unwrap();
         // Centred at (30, 10, 0) mm; radius 1.5 mm in XZ; half-length
         // 5 mm in Y. Expect:
         //  x ∈ [28.5, 31.5], y ∈ [5, 15], z ∈ [-1.5, 1.5].
@@ -1210,7 +1224,7 @@ mod tests {
             half_length_m: 0.005,
         };
         let m = build_cylinder_along_axis(&parent, 0.0015, 32);
-        let bb = m.bounding_box_nalgebra().unwrap();
+        let bb = bbox(&m).unwrap();
         // Same expected bb as +Z (cylinder is centred and symmetric).
         assert!((bb.0.x - -1.5).abs() < 0.1);
         assert!((bb.0.y - -1.5).abs() < 0.1);
@@ -1221,25 +1235,43 @@ mod tests {
     }
 
     #[test]
-    fn affine_12_identity_iso_round_trips() {
+    fn mat3x4_identity_iso_round_trips() {
         let iso = Isometry3::<f64>::identity();
-        let a = affine_12_from_isometry(&iso);
+        let a = mat3x4_from_isometry(&iso);
         // X basis column = (1, 0, 0); Y = (0, 1, 0); Z = (0, 0, 1);
         // translation = (0, 0, 0). Identity rotation is exact in
         // f64 so bit-equality holds, but compare elementwise to
         // silence the float_cmp lint.
+        let got = [a.x, a.y, a.z, a.w].map(|c| [c.x, c.y, c.z]);
         let expected = [
-            1.0_f64, 0.0, 0.0, // X basis
-            0.0, 1.0, 0.0, // Y basis
-            0.0, 0.0, 1.0, // Z basis
-            0.0, 0.0, 0.0, // translation
+            [1.0_f64, 0.0, 0.0], // X basis
+            [0.0, 1.0, 0.0],     // Y basis
+            [0.0, 0.0, 1.0],     // Z basis
+            [0.0, 0.0, 0.0],     // translation
         ];
-        for (i, (got, want)) in a.iter().zip(&expected).enumerate() {
+        for (i, (got, want)) in got
+            .iter()
+            .flatten()
+            .zip(expected.iter().flatten())
+            .enumerate()
+        {
             assert!(
                 (got - want).abs() < f64::EPSILON,
                 "slot {i}: {got} vs {want}"
             );
         }
+    }
+
+    #[test]
+    fn mat3x4_carries_a_turn_and_a_shift() {
+        // +Z turned onto +X, shifted to (1, 2, 3): the third column is the
+        // image of Z, the fourth the translation.
+        let iso = pose_from_z_axis(Vector3::x_axis(), Point3::new(1.0, 2.0, 3.0));
+        let a = mat3x4_from_isometry(&iso);
+        assert!((a.z.x - 1.0).abs() < 1e-12 && a.z.y.abs() < 1e-12 && a.z.z.abs() < 1e-12);
+        assert!((a.w.x - 1.0).abs() < 1e-12);
+        assert!((a.w.y - 2.0).abs() < 1e-12);
+        assert!((a.w.z - 3.0).abs() < 1e-12);
     }
 
     #[test]
@@ -1300,7 +1332,7 @@ mod tests {
             "trimmed mesh must retain the +Z half"
         );
         // Geometric proxies for "trim worked" (vertex/face counts
-        // can coincide with the input cube's 8/12 by manifold3d's
+        // can coincide with the input cube's 8/12 by Manifold's
         // particular triangulation choice, so structural assertions
         // on the cut plane are the load-bearing checks here).
         // No vertices below the cut plane (within 1 µm of f64 noise).
@@ -1322,7 +1354,7 @@ mod tests {
     }
 
     /// `SeamTrim` with an offset large enough to remove the entire
-    /// input mesh produces an empty output (manifold3d's trim
+    /// input mesh produces an empty output (Manifold's trim
     /// returns an empty manifold; downstream F4 surfaces the empty
     /// geometry).
     #[test]
@@ -1351,7 +1383,7 @@ mod tests {
     /// S5 cross-piece determinism contract (recon §2): two
     /// independent calls to [`build_cylinder_along_axis`] with the
     /// same [`CylinderParent`] + same radius + same `segments` MUST
-    /// produce bit-equal `to_mesh_f64` output (both vertex array
+    /// produce bit-equal exported-mesh output (both vertex array
     /// and triangle index array). This is the load-bearing invariant
     /// the architectural fix rests on — pin and socket of a
     /// registration pair share the same parent triple, so their
@@ -1375,8 +1407,10 @@ mod tests {
         // Two independent builds → bit-equal output.
         let m_a = build_cylinder_along_axis(&parent, r_pin, segments);
         let m_b = build_cylinder_along_axis(&parent, r_pin, segments);
-        let (verts_a, props_a, tris_a) = m_a.to_mesh_f64();
-        let (verts_b, props_b, tris_b) = m_b.to_mesh_f64();
+        let a: MeshGLP<f64, u32> = m_a.get_mesh_glp(-1);
+        let b: MeshGLP<f64, u32> = m_b.get_mesh_glp(-1);
+        let (verts_a, props_a, tris_a) = (a.vert_properties, a.num_prop, a.tri_verts);
+        let (verts_b, props_b, tris_b) = (b.vert_properties, b.num_prop, b.tri_verts);
 
         assert_eq!(props_a, props_b);
         assert_eq!(
@@ -1395,7 +1429,7 @@ mod tests {
     /// `half_length` and `radius_m` differ. With the same `segments`:
     /// - Socket radius = pin radius + `diametral_clearance_m / 2`
     ///   → socket diameter exceeds pin diameter by exactly
-    ///   `diametral_clearance_m` (manifold3d cylinder primitive's
+    ///   `diametral_clearance_m` (Manifold cylinder primitive's
     ///   radial AABB extent scales linearly with the radius input;
     ///   the per-side radial gap equals `diametral_clearance / 2`).
     /// - Socket parent `half_length` = pin parent `half_length` +
@@ -1410,7 +1444,7 @@ mod tests {
     ///
     /// Locks the clearance arithmetic at engine precision rather
     /// than via cf-view smoke per
-    /// `feedback_math_verify_geometric_contracts`: manifold3d's
+    /// `feedback_math_verify_geometric_contracts`: Manifold's
     /// cylinder bounding-box is bit-precise on f64, so the fit
     /// invariant should hold to ≤ 1 µm.
     #[test]
@@ -1437,14 +1471,14 @@ mod tests {
         let pin = build_cylinder_along_axis(&parent_pin, r_pin_m, segments);
         let socket = build_cylinder_along_axis(&parent_socket, r_socket_m, segments);
 
-        let (pin_min, pin_max) = pin.bounding_box_nalgebra().unwrap();
-        let (sock_min, sock_max) = socket.bounding_box_nalgebra().unwrap();
+        let (pin_min, pin_max) = bbox(&pin).unwrap();
+        let (sock_min, sock_max) = bbox(&socket).unwrap();
 
         // Radial extent (X, Y): socket bigger than pin by exactly
         // diametral_clearance / 2 on each side (= diametral_clearance
         // across the diameter).
         let half_diametral_mm = (diametral_clearance_m / 2.0) * METERS_TO_MM;
-        let tol_mm = 1.0e-3; // 1 µm — manifold3d f64 precision
+        let tol_mm = 1.0e-3; // 1 µm — Manifold f64 precision
         let radial_gaps = [
             ("+X", sock_max.x - pin_max.x),
             ("-X", pin_min.x - sock_min.x),
@@ -1513,7 +1547,7 @@ mod tests {
 
         // 20×20×20 mm centered cube — surrogate for a cup-piece
         // solid that the mating cylinders attach to. Tiny enough to
-        // run fast (12 starter faces; manifold3d's boolean op
+        // run fast (12 starter faces; Manifold's boolean op
         // re-tessellates as needed); large enough that the
         // protrusion cylinders' overlap regions resolve cleanly.
         let cube = unit_cube_mesh();
@@ -1559,7 +1593,7 @@ mod tests {
         };
         // SeamTrim: bisect at Z=0 keeping the +Z half-space (the
         // half-space normal must point INTO the kept side per
-        // manifold3d's trim_by_plane contract).
+        // Manifold's trim_by_plane contract).
         let trim = MatingTransform::SeamTrim {
             normal: Vector3::z_axis(),
             offset_m: 0.0,
@@ -1656,10 +1690,10 @@ mod tests {
         );
     }
 
-    /// Documents the manifold3d boolean-union behavior for a cylinder
+    /// Documents the Manifold boolean-union behavior for a cylinder
     /// FULLY CONTAINED inside the host mesh's volume — the case
     /// where the cylinder's surface doesn't touch the host's
-    /// surface. Empirically manifold3d ABSORBS the contained
+    /// surface. Empirically Manifold ABSORBS the contained
     /// cylinder into the host; the result is one component. The
     /// shell-host counterpart
     /// `apply_mating_transforms_absorbs_contained_cylinder_into_shell_host`
@@ -1713,24 +1747,24 @@ mod tests {
         let analysis = find_connected_components(&out);
         assert_eq!(
             analysis.component_count, 1,
-            "manifold3d MUST absorb a fully-contained cylinder into the host's volume; \
+            "Manifold MUST absorb a fully-contained cylinder into the host's volume; \
              result should be one connected manifold (the post-recon-2 pin fix relies \
              on this for cup-wall pins that stay inside the annulus).",
         );
     }
 
     /// Build a multi-surface **shell host** mesh directly via
-    /// manifold3d API ops (skipping the cf-cast MC pipeline). 20 mm
+    /// Manifold API ops (skipping the cf-cast MC pipeline). 20 mm
     /// outer cube minus 10 mm inner cube → 5 mm wall thickness on
     /// every face. The bare shell has **two topologically disjoint
     /// surface components** (outer + inner cube faces) by definition,
-    /// even though manifold3d represents it as a single valid
+    /// even though Manifold represents it as a single valid
     /// `Manifold` — face-adjacency-based connected-component
     /// analysis (`mesh_repair::components::find_connected_components`)
     /// surfaces both.
     ///
     /// This fixture lets the recon-3 §R3-3 shell-host tests
-    /// characterise manifold3d's union behavior on a host whose
+    /// characterise Manifold's union behavior on a host whose
     /// outer and inner surfaces are NOT bridged by a tunnel (the
     /// "pre-pour-gate-carve" topology the registration-pin union
     /// composes against in the cf-cast pipeline, before S7 ops
@@ -1738,19 +1772,19 @@ mod tests {
     /// solid-cube fixture used by
     /// [`apply_mating_transforms_keeps_cup_mesh_in_one_component`].
     fn build_shell_host_mesh_mm() -> IndexedMesh {
-        let outer = Manifold::cube(20.0, 20.0, 20.0, true);
-        let inner = Manifold::cube(10.0, 10.0, 10.0, true);
+        let outer = Manifold::cube(Vec3::new(20.0, 20.0, 20.0), true);
+        let inner = Manifold::cube(Vec3::new(10.0, 10.0, 10.0), true);
         let shell = outer.difference(&inner);
         manifold_to_indexed_mesh(&shell)
     }
 
     /// Recon-3 §R3-3 experiment 1 / Branch B characterisation:
-    /// documents that manifold3d ABSORBS a fully-contained cylinder
+    /// documents that Manifold ABSORBS a fully-contained cylinder
     /// into a multi-surface shell host volumetrically — the bare
     /// shell's 2-component topology (outer + inner cube faces) is
     /// preserved, no extra component appears for the cylinder.
     ///
-    /// This refutes the recon-3 bookmark's "manifold3d boolean
+    /// This refutes the recon-3 bookmark's "Manifold boolean
     /// disconnects contained cylinders on multi-surface shell hosts"
     /// framing as a generic claim. On synthetic clean shell geometry
     /// the union ABSORBS the cylinder volume into the wall material
@@ -1759,7 +1793,7 @@ mod tests {
     /// iter-1 STL set's disconnection therefore lives at a different
     /// layer of the cf-cast pipeline — likely the multi-op + complex
     /// curved-geometry interaction with MC-quantized surfaces, not
-    /// in manifold3d's shell-host union itself.
+    /// in Manifold's shell-host union itself.
     ///
     /// Recon-4 (P) supersedes the recon-3 (α) protrusion fix —
     /// reverting S4 to the SDF half-space seam produces a clean
@@ -1810,11 +1844,11 @@ mod tests {
         );
     }
 
-    /// Recon-3 §R3-3 experiment 2 — manifold3d characterisation
+    /// Recon-3 §R3-3 experiment 2 — Manifold characterisation
     /// for the protruding-cylinder mode. Pin centered so its `+axis`
     /// tip extends 0.5 mm past the outer cube face (x = 10.5 mm) —
     /// lateral cylindrical surface physically intersects the outer
-    /// surface at a circular cross-section. manifold3d's boolean
+    /// surface at a circular cross-section. Manifold's boolean
     /// union merges the cylinder into the host's outer surface;
     /// component count stays at the bare baseline (cylinder folded
     /// into outer, no extra component).
@@ -1864,7 +1898,7 @@ mod tests {
              the outer surface (component count = bare baseline \
              {bare_components}); got {after} — positive control for the recon-3 \
              §R3-3 characterisation (superseded by recon-4 (P) but retained as a \
-             manifold3d-behavior regression guard for any future migration that \
+             Manifold-behavior regression guard for any future migration that \
              reintroduces a protruding-cylinder pin variant)",
         );
     }
@@ -1879,7 +1913,7 @@ mod tests {
             Vector3::z_axis(),
             0.001, // 1 mm half-thickness
         );
-        let bb = slab.bounding_box_nalgebra().unwrap();
+        let bb = bbox(&slab).unwrap();
         assert!(
             (bb.1.z - 0.0).abs() < 0.01,
             "max.z should be ~0: {}",

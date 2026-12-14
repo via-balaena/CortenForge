@@ -36,10 +36,10 @@ sim = ["dep:sim", "dep:cf-geometry", "dep:cf-spatial"]
 mesh = ["dep:mesh"]
 # The design → fabrication path (`cf_design` / scan-prep / device types / …).
 # Also activates the shared geometry kernels the design kernel builds on.
-# ⚠ `cf-cast` and `cf-cast-cli` are NOT here for now: cf-cast builds a C++
-# kernel (`manifold3d`, see its manifest), and the SDK's published crates stay
-# free of C++. They rejoin this feature once that kernel is replaced; until then an
-# app depends on them directly.
+# ⚠ `cf-cast` and `cf-cast-cli` are NOT here for now. They were held out because
+# cf-cast built a C++ kernel; that kernel is now pure Rust (`manifold-rust`, see
+# cf-cast's manifest), so they rejoin this feature once they are published.
+# Until then an app depends on them directly.
 fabrication = [
     "dep:cf-design",
     "dep:cf-cap-planes",
