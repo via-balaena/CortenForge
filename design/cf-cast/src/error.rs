@@ -104,6 +104,26 @@ impl fmt::Display for CastTarget {
     }
 }
 
+/// Why a mesh-CSG step (Manifold) failed.
+#[derive(thiserror::Error, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CsgError {
+    /// The mesh has no triangles.
+    #[error("the mesh has no triangles")]
+    EmptyMesh,
+    /// Manifold reported an error status: on import most often
+    /// `NotManifold`, an edge not shared by exactly two triangles; on
+    /// a cutter, `InvalidConstruction`.
+    #[error("Manifold reported an error: {0}")]
+    Status(manifold_rust::types::Error),
+    /// A mating feature's cutter or added shape built no solid: empty,
+    /// or flat (a hull of points on one plane).
+    /// Manifold takes an empty operand without complaint, so the boolean
+    /// would leave the piece as it was, the feature missing and nothing
+    /// downstream to notice.
+    #[error("the {0} built no solid")]
+    EmptyOperand(&'static str),
+}
+
 /// Errors that can occur during a cf-cast pipeline run.
 #[derive(thiserror::Error, Debug)]
 pub enum CastError {
@@ -189,15 +209,14 @@ pub enum CastError {
 
     /// Post-MC mesh-CSG operation (mating-features stage) failed.
     ///
-    /// The S3 plumbing surface raises this only when the input mesh
-    /// fails manifold3d's shared-index manifoldness requirement at
-    /// `IndexedMesh → Manifold` conversion (recon §11 item 3); the
-    /// live pipeline's `solid_to_mm_mesh` output is shared-index by
-    /// construction and the empty-`Vec<MatingTransform>` case
-    /// short-circuits before the conversion, so this variant
-    /// typically fires only when S4-S6 emit concrete transforms
-    /// against an unexpected mesh shape. `context` names the
-    /// failing step, `source` carries the manifold3d error chain.
+    /// Raised when the input mesh fails Manifold's shared-index
+    /// manifoldness requirement at `IndexedMesh → Manifold` conversion
+    /// (recon §11 item 3), when a transform's cutter or added shape
+    /// builds no solid or carries an error status, or when the
+    /// result carries one. The live pipeline's `solid_to_mm_mesh`
+    /// output is shared-index by construction and the
+    /// empty-`Vec<MatingTransform>` case short-circuits before the
+    /// conversion. `context` names the failing step, `source` says why.
     #[error("mesh-CSG operation failed for {target} ({context}): {source}")]
     MeshCsg {
         /// Which output failed.
@@ -205,9 +224,9 @@ pub enum CastError {
         /// Short description of the failing step
         /// (e.g., `"mesh→manifold conversion"`).
         context: String,
-        /// Underlying manifold3d error.
+        /// Why the step failed.
         #[source]
-        source: manifold3d::CsgError,
+        source: CsgError,
     },
 
     /// Scan-mesh-direct repair pass (S1.1 of

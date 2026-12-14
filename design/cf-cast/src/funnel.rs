@@ -696,7 +696,7 @@ mod tests {
     /// class that hid in this crate for ~472 commits.
     ///
     /// #764 established that inside-out marching-cubes winding was what
-    /// corrupted manifold3d's boolean on the §G-7 probe fixture, producing
+    /// corrupted Manifold's boolean on the §G-7 probe fixture, producing
     /// phantom components and a `SelfIntersecting` critical that were then
     /// mis-attributed to a "mesh-CSG on an MC-tessellated host" robustness
     /// boundary. The funnel is a production path that feeds MC output

@@ -29,7 +29,7 @@ CortenForge — including the **Cendrillon** application — is general-purpose 
 | **Mesh** | mesh-io, mesh-repair, mesh-sdf + 8 more | STL/OBJ/PLY/3MF I/O, repair, offset, shell, lattice, print validation |
 | **Scan → fabrication** | cf-scan-prep-core, cf-cast, mesh-printability | Scan cleanup, multi-material mold generation, printability gating |
 
-Pure Rust with no framework dependencies in the physics and mesh cores. The mold-CSG stage in `cf-cast` builds a C++ kernel with CMake (fetched at build time), so building `cf-cast` needs CMake and a C++ compiler; the facade leaves it out for now. Layer-0 crates are checked against `wasm32-unknown-unknown` by the quality gate.
+Pure Rust with no framework dependencies in the physics and mesh cores. The mold-CSG stage in `cf-cast` runs Manifold through `manifold-rust`, a pure-Rust port, so building it compiles no C or C++; the facade still leaves `cf-cast` out until it is published. Layer-0 crates are checked against `wasm32-unknown-unknown` by the quality gate.
 
 ## Quick start
 

@@ -44,9 +44,8 @@
 //! - [`cf_scan_prep_core`] — headless scan-prep (repair / cap / centerline / trim).
 //!
 //! Mold generation (`cf-cast`) and the scan→cast bridge (`cf-cast-cli`) are not
-//! re-exported for now: cf-cast builds a C++ kernel, and this facade stays free
-//! of C++. Depend on them from the repository until they rejoin the
-//! `fabrication` feature.
+//! re-exported for now: they are not published yet. Depend on them from the
+//! repository until they rejoin the `fabrication` feature.
 
 // =============================================================================
 // Simulation & co-design

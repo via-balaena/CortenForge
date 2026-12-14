@@ -9,8 +9,9 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
-# Not published while it builds a C++ kernel (`manifold3d` below); the SDK's
-# published crates stay free of C++. See the facade's `fabrication` feature.
+# Not published yet. It was held back because it built a C++ kernel; its
+# mesh-CSG kernel is now pure Rust (`manifold-rust` below), so what remains is
+# the decision to publish it and rejoin the facade's `fabrication` feature.
 publish = false
 
 # `L0-io` (not bare `L0`) because the public `CastSpec::export_molds` API
@@ -38,11 +39,11 @@ mesh-printability = { workspace = true }
 nalgebra = { workspace = true }
 # Custom error type derive
 thiserror = { workspace = true }
-# Post-MC mesh-CSG kernel for the mating-features stage. See
-# workspace dep comment for the cold-build cost. The architectural
-# fix (`docs/CF_CAST_MATING_FEATURES_PLAN.md`) hinges on this being
-# bit-deterministic + manifold-clean, both confirmed by the S1 ADR.
-manifold3d = { workspace = true }
+# Post-MC mesh-CSG kernel for the mating-features stage: Manifold,
+# ported to pure Rust. The architectural fix
+# (`docs/CF_CAST_MATING_FEATURES_PLAN.md`) hinges on this being
+# bit-deterministic + manifold-clean; see the workspace dep comment.
+manifold-rust = { workspace = true }
 # Parallel meshing of per-unit compose+mesh+F4-gate tasks per
 # `docs/CF_CAST_PARALLEL_MESHING_RECON.md` §P-9 S1. Used by the
 # `mesh_and_gate_v2_*` family in `spec.rs` to drop iter-1 regen
@@ -51,7 +52,7 @@ manifold3d = { workspace = true }
 rayon = { workspace = true }
 # Mesh-repair pass on the scan-mesh-direct path
 # (`scan_mesh_direct::repair_scan_mesh_for_mesh_csg`) — the
-# cf-scan-prep cleaned scan mesh fails manifold3d's
+# cf-scan-prep cleaned scan mesh fails Manifold's
 # `indexed_mesh_to_manifold` precondition without a vertex-weld pass.
 # Also re-used by the §R1 connectivity inspector integration test +
 # the iter_connectivity_inspector tool below.

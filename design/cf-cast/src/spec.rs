@@ -1606,10 +1606,10 @@ fn compose_plug_mesh(
     };
     // S1.1 of CF_CAST_SCAN_MESH_DIRECT_RECON.md (recon §SMD-7
     // follow-up #1): the cf-scan-prep cleaned scan mesh fails
-    // manifold3d's `indexed_mesh_to_manifold` precondition
+    // Manifold's `indexed_mesh_to_manifold` precondition
     // ("every edge shared by exactly two faces") even after
     // cf-scan-prep's STL serialization. Welds the soup back
-    // into shared-index topology so manifold3d's
+    // into shared-index topology so Manifold's
     // `indexed_mesh_to_manifold` accepts the mesh. See
     // `repair_scan_mesh_for_mesh_csg`'s docstring for the
     // full S1.1 history (baby_shark + centroid-fan upstream
@@ -2311,7 +2311,7 @@ fn mold_piece_filename(layer_index: usize, piece_side: PieceSide) -> String {
 ///   ~100 self-intersecting regions on any closed cuboid surface
 ///   (verified by `baseline_cuboid_self_intersection_noise_floor`
 ///   in this crate's test module). Doesn't reliably indicate a real
-///   defect at cf-cast's cell sizes. Manifold3d's mesh-CSG bridge
+///   defect at cf-cast's cell sizes. Manifold's mesh import
 ///   already rejects truly broken topology upstream.
 /// - `Other`: catch-all bucket; never blocks.
 ///

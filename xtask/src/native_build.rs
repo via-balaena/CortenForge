@@ -220,11 +220,6 @@ const ALLOWED: &[Allowed] = &[
         signals: &[Tool("pkg-config")],
         why: "asks pkg-config where X11 is, and loads it at run time",
     },
-    Allowed {
-        name: "zstd-sys",
-        signals: &[Links, Tool("cc"), Tool("pkg-config")],
-        why: "builds the zstd C library with cc, and one assembly file outside Windows",
-    },
 ];
 
 /// A package as `cargo tree` prints it: name and version.
@@ -571,7 +566,7 @@ fn parse(text: &str) -> Result<Tree> {
     Ok(tree)
 }
 
-/// `cortenforge → mesh-io → zip → zstd-sys`, walking first parents.
+/// A package's path from a root, `root → … → package`, walking first parents.
 fn chain(tree: &Tree, node: &Node) -> String {
     let mut links = vec![node.0.clone()];
     let mut at = node;
