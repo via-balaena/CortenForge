@@ -29,7 +29,7 @@ From Jon:
    speed is left. Friction turns the energy into heat where a cushion would store it, so the booster does not bounce
    out.
 
-Proposed here, for Jon to confirm or change:
+Proposed here, and confirmed by Jon (decision 16):
 
 5. **Vented.** The air is not modelled, and the pocket is built so that it need not be (§4c).
 6. **The coupling runs on the host, at f64, after each step** (§6b). It moves into the step's CUDA graph only if a
@@ -61,6 +61,29 @@ From Jon, after R3's findings (2026-12-13):
 15. **The sizing runs on the 50k-class pocket** (§8). The 10k-class one grips about 2.5 times harder than the finer
     two, which agree within 3 %. The held-out meshes are the 100k-class pocket and a finer one.
 
+From Jon, on Claude's proposals, and after they asked that the pocket last many landings with little upkeep
+(2026-12-14):
+
+16. **Decisions 5–7 stand**: vented, the coupling on the host, the CPU and CUDA executors.
+17. **T2 is the net deceleration** (§8): the pocket's force along the booster's axis, less its weight, over its mass,
+    at most 4 g averaged over 10 ms, so the pocket pushes with at most five times the weight. The sideways force and
+    the bending moment are reported, not gated: there is no vehicle figure for them.
+18. **T5 gains two checks** (§8): the energy the contact loses is never negative, and the prediction never misses by
+    a millimetre.
+19. **The held-out pass rule** (§8): T1, T3, T4, T5 and T6 on every case; T2 on every case but the three-at-once one;
+    the finer meshes agreeing with the 50k-class one. A failure spends the held-out file.
+20. **The finer held-out mesh has about 200k elements**: the 100k-class one's cell counts, each 1.25 times.
+21. **Built for many landings** (§4d). A steel shell, bolted to its foundation, holds the liner bonded inside it,
+    as the model's held nodes are. The band's liner is in pads that can be replaced. Nothing lubricates the catch:
+    friction is its brake.
+22. **The vent runs through a steel collar** the liner is bonded to (§4c): no hole in the rubber has a free edge to
+    tear. It drains rain too.
+23. **A wet catch** (§8): rain on the band cuts the friction. Training has it 30 % lower, the held-out set halved.
+24. **T6, durable** (§8): no crack the liner carries grows, so landing after landing does not wear it out. It is
+    scored, as T1–T4 are.
+25. **The booster leaves by the shell opening, then a lift** (§4d), not by tipping the pocket. R4 does not simulate
+    it.
+
 ## 3. The booster
 
 - **Its frame.** The origin is the centre of mass, and `z` runs along the axis toward the nose. The base is at
@@ -91,15 +114,15 @@ From Jon, after R3's findings (2026-12-13):
 
 Starting values. §8's sizing sets the five marked †.
 
-- **A rigid pit**: a concrete silo of radius 3.2 m and depth 7 m. The liner is bonded to its wall and floor, so the
-  nodes there are held.
+- **A rigid pit**: a steel shell of radius 3.2 m and depth 7 m, bolted to its foundation (decision 21). The liner is
+  bonded to its wall and floor and to the vent's collar, so the nodes there are held.
 - **The liner's bore**, from the top (decision 9):
   - the mouth: radius 2.5 m, 0.65 m of clearance around the booster;
   - the funnel: narrowing to the band over 2.5 m, a half-angle of 17° †;
   - the grip band: radius 1.75 m †, 0.10 m (5.4 %) inside the booster, 2 m long †;
   - the relief: below the band the bore steps back out over 0.3 m to radius 2.0 m, 0.15 m of clearance, down to the
     floor pad;
-  - the floor pad: 0.8 m thick, with a vent of radius 0.8 m at its centre (§4c).
+  - the floor pad: 0.8 m thick, with a vent of radius 0.8 m at its centre, through a steel collar (§4c).
 - **The material**: Yeoh at `C₂ = 0` (neo-Hookean), μ = 0.3 MPa †, ν = 0.49 (the tube's case 0), ρ = 1100 kg/m³, and
   a Kelvin–Voigt viscous time `η/μ` of 10.6 ms: 10 % of critical at the booster's rocking frequency in the band,
   3.03 Hz, as R3 measured both (decision 10). Friction `μ_f` = 0.5 †.
@@ -116,10 +139,16 @@ Starting values. §8's sizing sets the five marked †.
 - **Built from a bore profile.** The bore is a polyline `r(z)` from the mouth to the floor pad, and the mesh is
   generated from it: at each level the cross-section's nodes run from the bore out to the pit wall. §8's second stage
   changes the shape with no new meshing code.
+- **A level on every corner of the bore**, so every size meshes the same bore. With levels evenly spaced, each size
+  cut the band's corners at its own heights: its nodes at the band's radius ran over 1.86, 1.80 and 1.94 m at
+  50k, 100k and 200k, of the plan's 2 m (R4). Between corners the levels are even, each stretch given at least one
+  cell and the rest going where the cells are longest.
 - **The vent keeps the centre open**, so no element meets the axis.
-- **Three sizes**, in the spirit of the tube's 10k, 50k and 100k, fixed before any catch is run.
+- **Four sizes**, fixed before any catch is run: 10k, 50k and 100k, in the spirit of the tube's, and a 200k held
+  out (decision 20).
 - **Checks**, which are also §8's validity rules for any profile: every element positively oriented; the smallest
-  dihedral angle and the largest aspect ratio reported for each size; the held nodes exactly those on the pit.
+  dihedral angle and the largest aspect ratio reported for each size; the held nodes exactly those on the pit and on
+  the vent's collar.
 - A pocket that is not a solid of revolution could be meshed by `sim-soft`'s isosurface stuffing (`sdf_bridge`). This
   one does not need it.
 
@@ -132,6 +161,28 @@ Starting values. §8's sizing sets the five marked †.
   central vent, at a radius of 0.8 m, is 2.0 m², with the pit floor vented below it: 1.7 kPa, 18 kN.
 - So "vented" is a requirement on the design, not a free assumption. With it met, the air is not modelled. Modelling
   it is later work, and it might be worth doing: a controlled air cushion is a brake too.
+- **The vent is lined by a steel collar** the liner is bonded to (decision 22). A hole cut in the rubber would leave a
+  free edge for a tear to start from, at the pad's most strained ring; bonded to steel, the rubber has none. The
+  collar is the pocket's drain too. The vent's radius stays out of the sizing, so every design keeps the 2 kPa.
+
+### 4d. Many landings
+
+- **A steel shell** of the pit's size, bolted to a foundation, with the liner bonded inside it (decision 21). The
+  foundation carries the liner's weight, about 1.7 MN, and the catch's peak, about 1.2 MN at T2's limit.
+- **The band's liner in pads**, bonded to shell segments, so the part the booster slides on is the part replaced.
+- **No lubricant in the catch.** Friction is the brake (decision 4): halving `μ_f` takes about twice the normal
+  force for the same stop, so more interference, more strain and less life. Rain does it anyway, so the design must
+  meet its targets wet (decision 23).
+- **The release** (decision 25). The band that stops the booster at T2's 4 g grips it with about five times its
+  weight at rest, and gravity pulls with at most once its weight, even upside down: tipping the pocket cannot let
+  it slide out. It would also swing about 200 t of pocket, and put about 2.6 MN m through the booster's tail, which
+  is not built to be held as a cantilever. Instead the shell's band segments open outward by about the band's
+  interference, 0.1 m, the grip falls to near nothing, and the booster is lifted out, as boosters are handled. A
+  pneumatic backing behind the band, let down to release, is the lighter choice, but it makes the band far softer,
+  which changes the catch (§10).
+- **The friction's heat** goes almost all into the booster's metal skin: aluminium's thermal effusivity is about
+  40 times silicone's, so the liner takes about 2 % of the catch's 2.4 MJ and warms a few kelvin at its face. Wear
+  and fatigue limit the liner, not heat (§9, T6).
 
 ## 5. Gravity in the soft body
 
@@ -239,10 +290,10 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 | R1 | Gravity in the soft body (§5) | With `g = 0`, `cpubase` word for word. With `g` on, the CPU and CUDA executors bit for bit. A laterally confined column under its own weight settles to the oracle's top displacement, `ρ g H² / (2 (λ + 2μ))`, within 1 % on the finest mesh, at a strain of at most 1 %. The energy balance closes as before |
 | R2 | The coupling (§6) | The integrator alone: free flight is the exact parabola at the steps, to rounding, and an axisymmetric body's torque-free precession matches the analytic solution. Momentum: a booster striking a free-floating block (no gravity, no damping, nothing held) leaves the total momentum within 10⁻⁵ of the booster's at f32. The bounce: a flat base dropped frictionless on a confined pad (narrower than the base, far lighter than the booster, elastic, no damping; uniaxial strain, at most 1 %) stays in contact for `π √(m_b / k)`, with `k = (λ + 2μ) A / h`, and rebounds at its impact speed, both within 2 %. In the bounce, the booster's books: its change in kinetic and potential energy plus the obstacle work, within 1 % of its kinetic energy at impact. The CPU and CUDA executors bit for bit on a coupled run. The read's cost measured |
 | R3 | The geometry (§3, §4) | The booster's baked field against its exact formula at the grid points. The pocket's mesh, built from a bore profile, and its checks (§4b), at three sizes. The pocket settles under gravity at its own damping (§5) at each size with no inverted element; its sag reported, and the same within 1 % settled at two dampings. The stable step at each size measured. Gravity with the coupling: a light body at rest on a confined pad under gravity, the pad carrying its weight within 0.1 % and compressed within 1 % of `(m g / A + ρ g h / 2) h / (λ + 2μ)`, at a strain of at most 1 %. The booster at rest in the band: its rocking frequency and decay measured |
-| R4 | The catch, sized (§8) | Stage A's grid, then stage B's evolution, scored on the training arrivals; the chosen design's held-out run, once, reported against T1–T5 |
+| R4 | The catch, sized (§8) | Before the first catch: the 200k pocket built and checked (§4b), the vent's collar held, and T5's miss bound confirmed on the nominal arrival. Stage A's grid, then stage B's evolution, scored on the training arrivals; the chosen design's held-out run, once, reported against T1–T6 and passed by decision 19's rule |
 | R5 | Drawn live | The catch, from engine cut to rest, in a Bevy app beside `tube-live`, at simulated over wall time of at least 1 on the 4070 Ti at the chosen size. The booster's speed, its deceleration in g and its depth are on screen, and the liner is coloured by contact pressure |
 
-### Status (2026-12-13)
+### Status (2026-12-14)
 
 - **R1 done: gravity in the soft body.**
   - **The model.** `ExplicitModel::with_gravity` takes the body force per unit mass, refusing one that is not
@@ -439,25 +490,71 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     takes 4. R4's sizing is for that.
   - **How the chatter was found.** The gravity check first used a body with a turning inertia of 10⁻³ kg m², about
     the nodes' own. It never came to rest.
+- **R4 in progress: before the first catch.** Decisions 16–25 fixed the targets, the pass rule and the pocket's
+  build.
+  - **The vent's collar** (decision 22): the nodes on the vent's bore are held. Every size settles as before: steps
+    of 1.98, 1.05, 0.86 and 0.65 ms, sags of 22.4–22.6 mm, the band's face 21.3–21.6 mm. The 10k settle is still bit
+    for bit on CUDA.
+  - **The 200k pocket** (decision 20): 41 280 nodes and 215 520 elements; dihedral angles 14.5–123.8°, aspect ratios
+    at most 2.30, the shortest edge 0.063 m. It settles in 600 steps at 301 µs a step. With the plan's liner its step
+    is 0.36 ms, 35 % under the 100k's where the elastic step alone would lose 20 %: the viscous limit goes with the
+    cell's square. A coupled step takes 434 µs, 1.2 times slower than real time; a held-out catch takes seconds.
+  - **A level on every corner of the bore** (§4b). With levels evenly spaced, each size had its own band.
+  - **The grip after the drive in does not converge with the mesh.** Driven 2.4 m into the band and held, the
+    booster meets a normal force of 7.51, 7.18 and 8.04 MN at 50k, 100k and 200k. With friction off it is 6.55,
+    5.96, 5.88 and 5.77 MN at 10k to 200k: the mesh converges, and what differs is the shear the sliding locks into
+    the liner, 22–39 % of the grip. The rocking agrees all the same: 3.05, 3.04 and 2.97 Hz, 10.3, 10.3 and 10.0 %
+    of critical, at rest in 3.1–3.2 s.
+    - **So R4 starts with the nominal catch at 50k, 100k and 200k**, against decision 19's 5 % on the stopping
+      depth and the peak deceleration. If the catch disagrees as the hold does, the choice is Jon's: a friction law
+      with some rate dependence, which is the usual regularization of sliding with Coulomb friction, or training on
+      a finer mesh.
+  - **On the 10k pocket the nominal arrival is thrown back.** At 10 m/s the liner's face slips, then sticks to the
+    booster and is sheared down, and the shear throws it back up at 2 m/s. The 10k pocket grips far too hard (R3),
+    and this is the plan's unsized band; it is the CUDA test of that strike, bit for bit over 371 steps.
+  - **Still to do before stage A:** T5's miss bound on the nominal arrival; T2's, T5's and T6's readings in the sizing
+    tool.
 
 ## 8. The sizing (R4)
 
 - **The targets, fixed before the first catch is run.** Proposals, except where marked as Jon's; Jon fixes them.
   - **T1, it stops**: the booster comes to rest with its base above the floor pad, or reaches the pad at 1 m/s or
     less.
-  - **T2, gently enough**: its deceleration, averaged over 10 ms, peaks at 4 g or less. The 10 ms is about 13 steps
-    on the 50k-class pocket.
+  - **T2, gently enough** (decision 17): its net deceleration along its axis, the pocket's axial force less its
+    weight over its mass, averaged over 10 ms, peaks at 4 g or less: the pocket pushes with at most five times its
+    weight. The 10 ms is about 13 steps on the 50k-class pocket: it smooths the force's step-to-step roughness and
+    the stiff first contact Kelvin–Voigt viscosity reads (§9), and not a real load, which lasts far longer. The
+    peak sideways force and bending moment are reported beside it.
   - **T3, it stays caught** (Jon, decision 11): after its lowest point the base never rises more than 0.5 m, and
     within 5 s of first stopping it is at rest (under 1 cm/s) inside the pocket.
   - **T4, held**: at rest, the pocket's vertical force on it equals its weight within 1 %.
-  - **T5, valid**: no inverted element; the liner's largest principal stretch at most 2; the whole system's energy
-    balance (the booster's and the pocket's, as R2 read it) closes within 1 % of the energy the pocket takes.
+  - **T5, valid**: no inverted element; the liner's largest principal stretch at most 2, the neo-Hookean's range;
+    the booster's energy books and the pocket's, as R2 read them, each closing within 1 % of the energy the pocket
+    takes. And (decision 18):
+    - **No energy made.** The gap between the two books, the friction's heat and the contact's loss, is never
+      negative beyond rounding: a design that draws energy out of the contact is using the numerics.
+    - **The coupling in its tested range.** The prediction misses by under 1 mm, the booster field's own gate; it
+      misses by about 1 µm in the band (§7, R3). The bound is confirmed on the nominal arrival before stage A.
+  - **T6, durable** (decision 24): no crack the liner carries grows, so landing after landing does not wear it out
+    by fatigue.
+    - Below a tearing energy `T₀` a crack in rubber does not grow at all (Lake and Lindley, 1965: about 50 J/m² for
+      vulcanized rubbers). PDMS cracks were still seen creeping at 35 J/m², so `T₀` = 30 J/m² here.
+    - A flaw of depth `c` where the strain energy density is `W` meets a tearing energy `T = 2 k W c`, with
+      `k ≈ π / √λ`. So the liner's isochoric strain energy density, `W̄ = μ/2 (Ī₁ − 3)`, stays under `T₀ / (2 k c)`.
+    - With `c` = 0.5 mm, a flaw the band may carry between inspections, that is about 10 kJ/m³: a stretch of about
+      1.16 in tension at μ = 0.3 MPa. At 0.1 mm it would be about 55 kJ/m³, a stretch of about 1.38.
+    - **Taken over the bore's elements**, where the booster's sliding makes the flaws. The bonded edges (the pit's
+      corners and the vent's collar) are reported apart: their corners are singular in any elastic solution, so a
+      peak there only grows with the mesh.
+    - These are estimates from other rubbers (§10); a real liner's compound would be measured.
 - **Validity is pass or fail, never a score.** A design that breaks T5 or the mesh checks (§4b) is discarded, not
   traded against its other margins.
-- **The score**: a design's worst margin across T1–T4, each as a fraction of its limit, over the training arrivals.
+- **The score**: a design's worst margin across T1–T4 and T6, each as a fraction of its limit, over the training
+  arrivals.
   Both stages maximize it.
 - **The training arrivals**, all on the 50k-class mesh (decision 15): the nominal (10 m/s, on the axis, upright),
-  and four milder than the held-out ones: 9 and 11 m/s, 0.15 m off the axis, tilted 1°.
+  four milder than the held-out ones: 9 and 11 m/s, 0.15 m off the axis, tilted 1°, and the nominal wet, its friction
+  30 % lower (decision 23).
 - **Stage A, the baseline** (decision 12): a grid over the band's five variables, four values each, 1 024 designs:
   - the funnel's half-angle, 5–25°;
   - the band's interference, 1–8 % of the radius;
@@ -474,11 +571,19 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     at 2.5 m, so the search cannot narrow the capture its training arrivals never test.
   - **It must beat stage A's design on the score** before its held-out run counts. If it wins by a wide margin, it is
     searched for an exploit first.
-- **Held out** (decision 13): run once, on the frozen design, and reported against T1–T5:
+- **Held out** (decision 13): run once, on the frozen design, and reported against T1–T6:
   - arrivals: 8 and 12 m/s; 0.3 m off the axis; tilted 2°; drifting sideways at 1 m/s; all three of the last at once;
-  - meshes: the 100k-class pocket and a finer one, nominal arrival;
-  - physics: friction 20 % lower; the liner's loss halved; nominal arrival.
-  - **Passing** (proposed): T1, T3, T4 and T5 on every case; T2 reported against 4 g.
+  - meshes: the 100k and 200k pockets, nominal arrival;
+  - physics: wet, its friction halved; the liner's loss halved; nominal arrival.
+  - **Passing** (decision 19):
+    - T1, T3, T4, T5 and T6 on every case.
+    - T2 on every case but the three at once, where it is reported. A band brakes at a nearly constant force, so a
+      faster arrival goes deeper, not harder; a design that keeps 4 g only on its training arrivals is the overfit
+      this run is for.
+    - On the 100k and 200k pockets, the nominal's stopping depth and peak deceleration within 5 % of the 50k's, and
+      T6's peak within 10 %. Passing T1–T6 alone would not show that the design is not tuned to the 50k's
+      discretisation.
+    - A failure is logged, and it spends the file: its cases are known now, so a redesign needs a new file from Jon.
   - **Jon owns the held-out file** and can change it before R4 starts. The sizing never runs it before the design is
     frozen. The run is logged with the design, the file's hash and the result, to a file that is only appended to,
     and committed.
@@ -518,8 +623,8 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **The stable step.** The tube's measured steps, scaled by element size over wave speed at the same ν: about 4 ms on
   a 10k-class pocket (32 cells around a 1.75 m band), and about 1.6 ms on a 100k-class one. The liner's viscosity
   shrinks it about five times, to about 0.7 ms at 10k. R3 measured 1.93, 1.05 and 0.86 ms: the vent's ring of short
-  edges sets it. The viscosity takes 18 % off at 10k and 29 % at 50k, to 0.74 ms. A catch from the mouth to rest takes
-  about 5 s, so about 7 000 steps at 50k.
+  edges sets it. The viscosity takes 18 % off at 10k and 29 % at 50k, to 0.74 ms, and 44 % at 200k, to 0.36 ms
+  (R4). A catch from the mouth to rest takes about 5 s, so about 7 000 steps at 50k.
 - **Real time still looks easy.** A coupled step at 50k takes 210 µs of its 0.74 ms (R3). R5 measures the rest.
 - **The sizing's cost.** A catch of 7 000 coupled steps at 50k takes about 1.5 s on CUDA, and a design's settle under
   half a second. Five training arrivals make about 8 s a design: each stage's thousand designs in about 2.5 hours.
@@ -534,3 +639,8 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **The booster's structural limit.** T2's 4 g is a proposal, not a figure for any vehicle.
 - **The wgpu executor** (decision 7): whether it follows later.
 - **Tet10**, after the catch.
+- **The release, simulated** (decision 25): the band's shell segments opening, then the lift. A milestone after R4.
+- **A pneumatic backing** behind the band, in place of the opening shell (§4d): lighter, softer, and a different
+  catch.
+- **The liner's own fatigue data.** T6's threshold and flaw size are estimates from other rubbers; the compound
+  chosen would be measured, and its `T₀` would set T6.

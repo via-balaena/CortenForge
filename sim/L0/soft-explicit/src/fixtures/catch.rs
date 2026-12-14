@@ -164,8 +164,9 @@ impl Booster {
     }
 }
 
-/// The pit the liner is bonded into (plan §4a): a concrete silo, its floor
-/// vented at the centre.
+/// The pit the liner is bonded into (plan §4a): a steel shell, its floor
+/// vented at the centre through a steel collar the liner is bonded to too
+/// (decision 22).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pit {
     /// The silo's inner radius, where the liner's outer face is bonded.
@@ -174,7 +175,7 @@ pub struct Pit {
     pub depth: f64,
     /// The floor pad's thickness.
     pub pad: f64,
-    /// The radius of the vent through the floor pad.
+    /// The radius of the vent through the floor pad: its collar's.
     pub vent: f64,
 }
 
@@ -225,6 +226,17 @@ pub enum PocketError {
     /// A mesh with no cells in some direction, or too few around.
     #[error("a pocket mesh needs a cell through the wall, the pad and along, and three around")]
     Cells,
+    /// Fewer cells along the wall than the bore has stretches between its
+    /// corners.
+    #[error(
+        "the bore has {stretches} stretches between its corners, and the wall {cells} cells along it"
+    )]
+    Levels {
+        /// The bore's stretches.
+        stretches: usize,
+        /// The wall's cells along it.
+        cells: usize,
+    },
     /// The nodes do not fit a `u32` index.
     #[error("the pocket's nodes do not fit a u32 index")]
     TooLarge,
@@ -368,7 +380,7 @@ impl Band {
     }
 }
 
-/// One of the pocket's three sizes (plan §4b), or any other cell counts.
+/// One of the pocket's four sizes (plan §4b), or any other cell counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PocketMesh {
     /// 32 around; 3 through the wall and 14 along it; the pad 2 thick with 2
@@ -380,6 +392,10 @@ pub enum PocketMesh {
     /// 64 around; 6 through the wall and 38 along it; the pad 4 thick with
     /// 4 inside the bore: 102 912 elements.
     HundredK,
+    /// 80 around; 8 through the wall and 48 along it; the pad 5 thick with
+    /// 5 inside the bore: 215 520 elements. Held out (decision 20): the
+    /// 100k's counts each 1.25 times, near enough.
+    TwoHundredK,
     /// Any cell counts.
     Cells {
         /// Cells around.
@@ -402,6 +418,7 @@ impl PocketMesh {
             Self::TenK => (32, 3, 14, 2, 2),
             Self::FiftyK => (48, 5, 30, 3, 3),
             Self::HundredK => (64, 6, 38, 4, 4),
+            Self::TwoHundredK => (80, 8, 48, 5, 5),
             Self::Cells {
                 circumferential,
                 radial,
@@ -413,12 +430,53 @@ impl PocketMesh {
     }
 }
 
+/// The wall's `cells + 1` level heights, from the floor pad's top to the
+/// mouth, with one on each of the bore's corners (`Pocket::new`).
+// Cell counts are small; `usize → f64` is exact for them.
+#[allow(clippy::cast_precision_loss)]
+fn wall_levels(pit: Pit, profile: &Profile, cells: usize) -> Result<Vec<f64>, PocketError> {
+    let mut corners: Vec<f64> = profile
+        .points()
+        .iter()
+        .map(|p| p[0])
+        .filter(|&z| z > pit.pad && z < pit.depth)
+        .collect();
+    corners.push(pit.pad);
+    corners.push(pit.depth);
+    corners.sort_by(f64::total_cmp);
+    corners.dedup();
+    let lengths: Vec<f64> = corners.windows(2).map(|w| w[1] - w[0]).collect();
+    let stretches = lengths.len();
+    if cells < stretches {
+        return Err(PocketError::Levels { stretches, cells });
+    }
+    // One cell to each stretch, then each next to the stretch whose cells
+    // are longest; ties to the higher.
+    let mut counts = vec![1_usize; stretches];
+    for _ in stretches..cells {
+        let longest = (0..stretches)
+            .max_by(|&a, &b| {
+                (lengths[a] / counts[a] as f64).total_cmp(&(lengths[b] / counts[b] as f64))
+            })
+            .unwrap_or(0);
+        counts[longest] += 1;
+    }
+    let mut levels = vec![pit.pad];
+    for (s, w) in corners.windows(2).enumerate() {
+        for c in 1..counts[s] {
+            levels.push(w[0] + (w[1] - w[0]) * c as f64 / counts[s] as f64);
+        }
+        levels.push(w[1]);
+    }
+    Ok(levels)
+}
+
 /// A node of the pocket's cross-section in `(r, z)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SectionNode {
     r: f64,
     z: f64,
-    /// On the pit's wall or floor: bonded.
+    /// On the pit's wall or floor, or the vent's collar: bonded.
     held: bool,
     /// On the bore.
     bore: bool,
@@ -444,13 +502,17 @@ pub struct Pocket {
 impl Pocket {
     /// The liner of `pit` around the bore `profile`, meshed as `mesh` says.
     ///
-    /// At each of the wall's levels its nodes run evenly from the bore out
-    /// to the pit's wall. The floor pad's run evenly from the vent to the
+    /// The wall's levels put a node on each of the bore's corners, so every
+    /// size meshes the same bore: between corners they are even, the cells
+    /// shared out so that each stretch has at least one and the longest
+    /// cell is as short as can be. At each level the nodes run evenly from
+    /// the bore out to the pit's wall. The floor pad's run evenly from the vent to the
     /// bore's foot, then on as the wall's lowest level does.
     ///
     /// # Errors
     /// [`PocketError::Cells`] for a mesh with no cells in some direction or
-    /// fewer than three around, and [`PocketError::TooLarge`] if the nodes do
+    /// fewer than three around, [`PocketError::Levels`] for fewer cells along
+    /// the wall than the bore has stretches between its corners, and [`PocketError::TooLarge`] if the nodes do
     /// not fit a `u32` index.
     // Level counts are small; `usize → f64` is exact for them.
     #[allow(clippy::cast_precision_loss)]
@@ -464,9 +526,9 @@ impl Pocket {
         let mut quads = Vec::new();
 
         // The wall: level k from the pad's top (k = 0) to the mouth.
+        let levels = wall_levels(pit, profile, wall_axial)?;
         let wall = |i: usize, k: usize| k * (radial + 1) + i;
-        for k in 0..=wall_axial {
-            let z = pit.pad + (pit.depth - pit.pad) * k as f64 / wall_axial as f64;
+        for &z in &levels {
             let bore = profile.radius_at(z);
             for i in 0..=radial {
                 section.push(SectionNode {
@@ -519,7 +581,7 @@ impl Pocket {
                 section.push(SectionNode {
                     r,
                     z,
-                    held: m == 0 || i == across,
+                    held: m == 0 || i == 0 || i == across,
                     bore: false,
                 });
             }
@@ -615,7 +677,8 @@ impl Pocket {
         elements
     }
 
-    /// Whether each node is held: those bonded to the pit's wall and floor.
+    /// Whether each node is held: those bonded to the pit's wall and floor,
+    /// and to the vent's collar.
     #[must_use]
     pub fn held(&self) -> Vec<bool> {
         self.section

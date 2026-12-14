@@ -1,7 +1,7 @@
 //! The coupling on CUDA (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6, R2 and R3): a
 //! free body coupled to the soft body as its obstacle, bit for bit with the
 //! CPU executor at f32: striking a block, bouncing on a pad, and the booster
-//! sliding into the 10k pocket's funnel and gripped there.
+//! striking the 10k pocket's funnel at the nominal arrival's speed.
 //!
 //! The body is integrated on the host at f64 from each step's contact totals
 //! (`Executor::step_contact`), the same code for both executors. So if the
@@ -235,13 +235,15 @@ fn agree<A: Executor, B: Executor>(name: &str, cpu: &mut Stepper<A>, cuda: &mut 
 }
 
 #[test]
-fn the_booster_gripped_in_the_10k_pocket_is_bit_for_bit_coupled() {
+fn the_booster_striking_the_10k_pockets_funnel_is_bit_for_bit_coupled() {
     // The catch's own geometry, which the strike and the bounce do not have:
     // the booster's curved field with its finer bricks, many nodes held at
     // once, sticking and slipping. The settled pocket, then the booster let
-    // go 5 cm above where the funnel narrows to its radius, falling at 1 m/s;
-    // it slides into the funnel and is gripped there.
-    let Some(context) = context_or_skip("the booster gripped") else {
+    // go 5 cm above where the funnel narrows to its radius, at the nominal
+    // arrival's 10 m/s. The liner's face slips, then sticks to it and is
+    // sheared down, and on the 10k pocket, which grips far too hard (plan
+    // §7, R3), the shear throws the booster back up.
+    let Some(context) = context_or_skip("the booster striking the funnel") else {
         return;
     };
     let (pit, band, booster) = (Pit::PLAN, Band::PLAN, Booster::PLAN);
@@ -306,7 +308,7 @@ fn the_booster_gripped_in_the_10k_pocket_is_bit_for_bit_coupled() {
     while cuda.steps() < cpu.steps() {
         cuda.step().unwrap();
     }
-    agree("gripped", &mut cpu, &mut cuda);
+    agree("funnel", &mut cpu, &mut cuda);
     let touching = cpu
         .body_samples()
         .iter()
@@ -314,7 +316,7 @@ fn the_booster_gripped_in_the_10k_pocket_is_bit_for_bit_coupled() {
         .count();
     let last = cpu.body_samples().last().unwrap();
     println!(
-        "gripped: bit for bit over {} steps, {touching} touching; node-steps stuck {stuck}, \
+        "funnel: bit for bit over {} steps, {touching} touching; node-steps stuck {stuck}, \
          slipping {slipped}; at the end {:+.3} m/s, held up by {:.3} of its weight",
         cpu.steps(),
         last.state.velocity[2],
@@ -322,7 +324,7 @@ fn the_booster_gripped_in_the_10k_pocket_is_bit_for_bit_coupled() {
     );
     assert!(touching > 100, "the booster touched on {touching} steps");
     assert!(
-        stuck > 1000 && slipped > 1000,
+        stuck > 1000 && slipped > 100,
         "node-steps stuck {stuck}, slipping {slipped}"
     );
 }
@@ -334,7 +336,7 @@ trait Couple {
 
 impl<E: Executor> Couple for Stepper<E> {
     fn start(&mut self, body: RigidBody, pose: sim_soft_explicit::f64::Pose) {
-        let state = body.start_state(pose, [0.0, 0.0, -1.0], [0.0; 3], self.dt());
+        let state = body.start_state(pose, [0.0, 0.0, -10.0], [0.0; 3], self.dt());
         self.couple(body, state).unwrap();
     }
 }

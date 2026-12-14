@@ -1,5 +1,5 @@
 //! R3 on CUDA (`docs/SOFT_ROCKET_CATCH_PLAN.md` §7): the pocket settling
-//! under its own weight at each of its three sizes, and bit for bit with the
+//! under its own weight at each of its four sizes, and bit for bit with the
 //! CPU executor at f32 on the 10k pocket.
 //!
 //! Skips without a CUDA device, unless `CF_REQUIRE_CUDA` is set.
@@ -72,7 +72,12 @@ fn each_pocket_settles_to_one_shape_at_two_dampings_with_no_element_inverted() {
     let Some(context) = context_or_skip("the pockets' settles") else {
         return;
     };
-    for mesh in [PocketMesh::TenK, PocketMesh::FiftyK, PocketMesh::HundredK] {
+    for mesh in [
+        PocketMesh::TenK,
+        PocketMesh::FiftyK,
+        PocketMesh::HundredK,
+        PocketMesh::TwoHundredK,
+    ] {
         let (pocket, model, obstacle, critical) = plan_pocket(mesh);
         let top = Band::PLAN.top(Pit::PLAN);
         let mut shapes = Vec::new();

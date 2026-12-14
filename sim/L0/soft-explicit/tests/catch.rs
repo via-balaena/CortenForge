@@ -194,11 +194,12 @@ fn plan_pocket(mesh: PocketMesh) -> (Pocket, Profile) {
 }
 
 #[test]
-fn the_pockets_three_meshes_are_conforming_positive_and_held_on_the_pit() {
+fn the_pockets_meshes_are_conforming_positive_and_held_on_the_pit_and_the_vents_collar() {
     for (mesh, elements, cells) in [
         (PocketMesh::TenK, 9_984, (32, 3, 14, 2, 2)),
         (PocketMesh::FiftyK, 50_112, (48, 5, 30, 3, 3)),
         (PocketMesh::HundredK, 102_912, (64, 6, 38, 4, 4)),
+        (PocketMesh::TwoHundredK, 215_520, (80, 8, 48, 5, 5)),
     ] {
         let (pocket, _) = plan_pocket(mesh);
         assert_eq!(pocket.element_count(), elements);
@@ -224,10 +225,13 @@ fn the_pockets_three_meshes_are_conforming_positive_and_held_on_the_pit() {
             quality.shortest_edge,
         );
 
-        // Held: exactly the nodes on the pit's wall and floor.
+        // Held: exactly the nodes on the pit's wall and floor, and on the
+        // vent's collar, through the floor pad.
         for (p, &held) in model.rest_positions().iter().zip(model.held()) {
-            let on_pit = (p[0].hypot(p[1]) - 3.2).abs() < 1e-12 || p[2] == 0.0;
-            assert_eq!(held, on_pit, "node at {p:?}");
+            let r = p[0].hypot(p[1]);
+            let on_pit = (r - 3.2).abs() < 1e-12 || p[2] == 0.0;
+            let on_collar = (r - 0.8).abs() < 1e-12 && p[2] <= 0.8;
+            assert_eq!(held, on_pit || on_collar, "node at {p:?}");
         }
         // Nodes on circles: the bore's at the profile's radius.
         let profile = Band::PLAN.profile(Pit::PLAN).unwrap();

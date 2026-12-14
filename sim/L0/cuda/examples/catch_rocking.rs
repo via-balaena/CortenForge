@@ -9,7 +9,7 @@
 //! the sheared liner pushes the booster back up: let go, it bounces on the
 //! liner at the band's rocking frequency, which is what this reads.
 //!
-//! `cargo run --release -p sim-cuda --example catch_rocking -- [10k] [50k] [100k] [tau=<s>]`,
+//! `cargo run --release -p sim-cuda --example catch_rocking -- [10k] [50k] [100k] [200k] [tau=<s>] [mu=<f>] [hold]`,
 //! `tau` the liner's viscous time (Ecoflex 00-30's by default).
 
 #![allow(
@@ -52,7 +52,18 @@ fn main() {
         .find_map(|a| a.strip_prefix("tau="))
         .map(|t| t.parse::<f64>().expect("a viscous time in seconds"));
     let material = tau.map_or_else(starting_liner, liner);
-    let meshes: Vec<&String> = args.iter().filter(|a| !a.starts_with("tau=")).collect();
+    // `mu=<f>` sets the friction; `hold` stops at the hold, with no release.
+    let friction = args
+        .iter()
+        .find_map(|a| a.strip_prefix("mu="))
+        .map_or(FRICTION, |m| {
+            m.parse::<f64>().expect("a friction coefficient")
+        });
+    let hold_only = args.iter().any(|a| a == "hold");
+    let meshes: Vec<&String> = args
+        .iter()
+        .filter(|a| !a.starts_with("tau=") && !a.starts_with("mu=") && *a != "hold")
+        .collect();
     let wanted = |name: &str| meshes.is_empty() || meshes.iter().any(|a| *a == name);
     let context = sim_cuda::Context::first().expect("a CUDA device");
     let (pit, band, booster) = (Pit::PLAN, Band::PLAN, Booster::PLAN);
@@ -62,6 +73,7 @@ fn main() {
         ("10k", PocketMesh::TenK),
         ("50k", PocketMesh::FiftyK),
         ("100k", PocketMesh::HundredK),
+        ("200k", PocketMesh::TwoHundredK),
     ] {
         if !wanted(name) {
             continue;
@@ -71,7 +83,7 @@ fn main() {
         let from = pit.depth + 0.5;
         let to = band.top(pit) - DEPTH_IN_BAND;
         let obstacle = booster
-            .obstacle(booster.upright(0.0, 0.0, from), FRICTION)
+            .obstacle(booster.upright(0.0, 0.0, from), friction)
             .unwrap();
         let damping = settle_damping(&pocket, &profile, material);
         let executor = CudaExecutor::new(&context, &model, &obstacle).unwrap();
@@ -109,6 +121,9 @@ fn main() {
             gates::inverted(stepper.samples()),
         );
 
+        if hold_only {
+            continue;
+        }
         // Let go.
         let executor = stepper.into_executor();
         let mut free = Stepper::new(executor, StepperConfig::new(0.0), hold_end);
