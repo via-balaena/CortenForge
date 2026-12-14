@@ -7,6 +7,7 @@
 //! fixtures define what the kill criteria measure. The GPU executors'
 //! tests and the benchmarks use them too.
 
+pub mod catch;
 pub mod conformance;
 pub mod coupling;
 pub mod golden;

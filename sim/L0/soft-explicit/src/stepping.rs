@@ -356,6 +356,14 @@ impl<E: Executor> Stepper<E> {
         &mut self.executor
     }
 
+    /// The executor, the loop given up: a run that goes on under another
+    /// configuration, as a catch does after its settle, builds a new loop
+    /// around it ([`Stepper::new`]).
+    #[must_use]
+    pub fn into_executor(self) -> E {
+        self.executor
+    }
+
     /// The step size in use.
     #[must_use]
     pub const fn dt(&self) -> f64 {

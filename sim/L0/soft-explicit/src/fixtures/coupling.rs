@@ -185,10 +185,10 @@ pub const BOUNCE_SPEED: f64 = 0.008;
 /// The bounce's fixture (R2): the booster falls on a confined pad.
 ///
 /// Its base is flat and wider than the pad, which is of the liner, 0.1 m
-/// square and 0.4 m tall: 4.4 kg against its 25 t. The pad's foot is held and every node moves only along
-/// z, as between frictionless walls: uniaxial strain, a spring of stiffness
-/// `(λ + 2μ) A / h`. No gravity, no damping, no friction. The base starts
-/// 0.5 mm above the pad, centred on it.
+/// square and 0.4 m tall: 4.4 kg against its 25 t. The pad's foot is held
+/// and every node moves only along z, as between frictionless walls:
+/// uniaxial strain, a spring of stiffness `(λ + 2μ) A / h`. No gravity, no
+/// damping, no friction. The base starts 0.5 mm above the pad, centred on it.
 ///
 /// # Errors
 /// A [`FixtureError`] if its model, field or body is rejected.

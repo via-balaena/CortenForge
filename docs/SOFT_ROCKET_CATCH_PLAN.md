@@ -365,6 +365,38 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **Learned: the prediction is about where the surface is.** §6a first said the pocket would otherwise take some 3 %
   of the catch's energy. Without it, the bounce's energy, contact time and rebound are the same to five figures. What
   the prediction buys is a pocket that meets the booster where it goes: here 1 % of the unpredicted gap.
+- **R3 in progress: the geometry.**
+  - **Built.** `fixtures::catch`: the booster's exact distance field, baked at a twentieth of its radius and at half
+    that in bricks near its surface; the pit; a bore `Profile` and the plan's `Band` (decision 9); the `Pocket`, its
+    liner meshed from any profile as two blocks turned about the axis; the mesh's quality; the settle and its damping.
+    `Stepper::into_executor`, so a run can go on under another damping. `sim-cuda`'s `catch_rocking` example.
+  - **The booster's field.** Exact at its grid points. Between them, within 0.52 mm outside and 0.39 mm to half a
+    cell inside, against a gate of 1 mm. The coarse grid alone read 1.3 and 1.6 mm off where the base meets its
+    rounded edge, whose curvature jumps there; hence the finer bricks. Deeper inside, toward the edge's centre of
+    curvature, 1.1 mm: contact never takes a node there.
+  - **The mesh.** 9 984, 50 112 and 102 912 elements. Conforming: its boundary triangles are exactly the section's
+    boundary turned. Dihedral angles 14–122°, aspect ratios at most 2.35, the shortest edges 0.157, 0.105 and
+    0.079 m, on the vent's ring. The held nodes are exactly those on the pit.
+  - **The settle.** Every size settles with no inverted element, in 200 to 500 steps. Settled at twice and at once the
+    liner's estimated slowest frequency, the shapes agree within 0.13 %, 0.02 % and 0.29 %. The largest sag is 22.4,
+    22.6 and 22.7 mm; the band's face sags 21.7, 21.5 and 21.6 mm, against 31.3 mm for an endless liner. The stable
+    step is 1.93, 1.05 and 0.86 ms; CUDA takes 67, 103 and 140 µs a step. The 10k settle is bit for bit on CUDA.
+  - **Gravity with the coupling.** A 4.4 kg body at rest on R2's pad under gravity is held up by its weight to 10⁻⁶,
+    and sinks within 0.064 % of the oracle.
+- **Found, and blocking R3's last gate and R4.**
+  - **The coupling chatters when the booster grips.** Kinematic contact treats the body as infinitely heavy within a
+    step (§6a). A body under about four times the mass, or the turning inertia, of the nodes it holds chatters step
+    to step: on R2's pad, three times chatters and four times settles. In the band, the nodes the booster holds weigh
+    7.0, 3.8 and 3.0 t, so it outweighs them 2.8–3.7 times at 10k, roll the tightest, and 5–9 times finer. Let go
+    in the band, it flew out at 29 m/s at 10k. At 50k and 100k its force turned back on 45–49 % of steps, where a
+    smooth motion turns back on under 1 %.
+  - **The 10k pocket is too stiff for the band.** Held in it, the booster meets a normal force of 17.3 MN at 10k,
+    6.9 MN at 50k and 6.7 MN at 100k.
+  - **The plan's band grips far too hard.** Held in it, the booster is pushed up by 15–17 times its weight; 3 g
+    takes 4. R4's sizing is for that.
+  - **The rocking**, chatter and all: 3.2 and 3.0 Hz at 50k and 100k, damped at 6 % and 4 % of critical.
+  - **How it was found.** The gravity check first used a body with a turning inertia of 10⁻³ kg m², about the
+    nodes' own. It never came to rest.
 
 ## 8. The sizing (R4)
 
