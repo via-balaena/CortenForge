@@ -678,9 +678,9 @@ $L_contact_partials_store:
 
 /// `contact_row`: one block of 256. Each lane sums every 256th of the
 /// partials of `n` surface nodes in order from 0, then a fixed tree sums the
-/// lanes: the step's resultant, moment and normal force. Lane 0 adds them to
-/// the sums since the last read, and the obstacle's work over the step,
-/// `F · Δp + M · φ`, to its total.
+/// lanes: the step's resultant, moment and normal force. Lane 0 writes them
+/// as the step's own, adds them to the sums since the last read, and adds
+/// the obstacle's work over the step, `F · Δp + M · φ`, to its total.
 // One kernel's PTX, in the order it runs.
 #[allow(clippy::too_many_lines)]
 fn contact_row() -> String {
@@ -692,6 +692,7 @@ fn contact_row() -> String {
 \t.param .u64 contact_row_partials,
 \t.param .u64 contact_row_since_read,
 \t.param .u64 contact_row_obstacle_work,
+\t.param .u64 contact_row_step,
 \t.param .u32 contact_row_n
 )
 {
@@ -760,6 +761,11 @@ $L_contact_row_store:
             r = c + 1,
             at = c * 8
         ));
+    }
+    // The step's own: what a free body coupled to the soft body reads.
+    text.add("\tld.param.u64 %rd6, [contact_row_step];\n\tcvta.to.global.u64 %rd6, %rd6;\n");
+    for c in 0..CONTACT_TERMS {
+        text.add(format!("\tst.global.f64 [%rd6+{}], %fd{};\n", c * 8, c + 1));
     }
     // `vec3_dot(resultant, moved) + vec3_dot(moment, turn)`, as written.
     text.add("\tld.param.u64 %rd4, [contact_row_values];\n\tcvta.to.global.u64 %rd4, %rd4;\n");

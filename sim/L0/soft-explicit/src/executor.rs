@@ -222,6 +222,26 @@ impl Monitors {
     }
 }
 
+/// The contact totals of one step: what a free body coupled to the soft body
+/// is pushed by (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6a).
+///
+/// They are the terms [`Monitors::contact_force`], [`Monitors::contact_moment`]
+/// and [`Monitors::normal_force`] average, for the last step alone, summed in
+/// the same fixed tree (`crate::reduce::tree_sum`), so every executor that
+/// is bit for bit on the monitors is bit for bit here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StepContact {
+    /// The resultant of the contact forces on the soft body's nodes, world
+    /// frame. The obstacle's reaction is its negative.
+    pub force: [f64; 3],
+    /// Their moment about the obstacle's body origin as posed at the step's
+    /// start, `Σ (xᵢ − p) × fᵢ` with `xᵢ` each node's position at the step's
+    /// start, world frame. The twist on the obstacle is its negative.
+    pub moment: [f64; 3],
+    /// The sum of the nodes' contact normal-force magnitudes.
+    pub normal_force: f64,
+}
+
 /// The rigid motion from pose `from` to pose `to`: the body origin's move,
 /// and the turn's rotation vector, both in the world frame.
 ///
@@ -372,6 +392,26 @@ pub trait Executor {
     fn set_poses(&mut self, start: f64, interval: f64, poses: &[Pose])
     -> Result<(), ObstacleError>;
 
+    /// Pose the obstacle for the next steps directly, in place of its track:
+    /// at each step's start `now`, at its end `next`. A free body coupled to
+    /// the soft body sets both every step (plan §6a), and the contact phase
+    /// reads them as it reads the track's two poses. Its time is then
+    /// ignored, and [`Executor::set_state`] anchors to `now`.
+    /// [`Executor::set_poses`] returns to a track.
+    ///
+    /// Two samples of a track would do the same, except that a track
+    /// interpolates at `((t + Δt) − t) / Δt`, which rounds.
+    ///
+    /// # Errors
+    /// [`ObstacleError::Invalid`] if a pose is not a unit quaternion with a
+    /// finite translation; [`ObstacleError::StepPoses`] on an executor that
+    /// does not take them.
+    fn set_step_poses(&mut self, now: Pose, next: Pose) -> Result<(), ObstacleError>;
+
+    /// The last contact phase's totals: zero before one, and `None` on an
+    /// executor that does not read them (the wgpu executor, plan decision 7).
+    fn step_contact(&mut self) -> Option<StepContact>;
+
     /// Phase 1: each element's dilation `J − 1`, counting inverted elements.
     fn element_dilations(&mut self);
 
@@ -466,6 +506,16 @@ pub enum ObstacleError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// The executor does not take an obstacle's poses step by step, so it
+    /// cannot carry a free body (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision
+    /// 7).
+    #[error(
+        "the {executor} executor does not take step poses; a free body runs on the CPU or CUDA executor"
+    )]
+    StepPoses {
+        /// Which executor.
+        executor: &'static str,
+    },
 }
 
 /// Check an obstacle before an executor uploads it.
@@ -558,6 +608,15 @@ fn check_fine(fine: &FineGrid) -> Result<(), ObstacleError> {
         None
     };
     reason.map_or(Ok(()), |reason| Err(ObstacleError::Invalid { reason }))
+}
+
+/// Check a step's two poses ([`Executor::set_step_poses`]): unit quaternions
+/// with finite translations.
+///
+/// # Errors
+/// [`ObstacleError::Invalid`] naming the problem.
+pub fn check_step_poses(now: Pose, next: Pose) -> Result<(), ObstacleError> {
+    check_poses(0.0, 1.0, &[now, next])
 }
 
 /// Check a pose track: samples, a finite start, a positive interval, and unit

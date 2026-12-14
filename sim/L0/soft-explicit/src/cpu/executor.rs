@@ -344,6 +344,11 @@ pub struct CpuExecutor {
     /// The pose track as given, at f64: the obstacle's move over a step, for
     /// its work, is read from it at both precisions.
     track: Track,
+    /// The step's two poses at f64, given in place of the track
+    /// (`Executor::set_step_poses`); `None` on the track.
+    step_poses: Option<(crate::f64::Pose, crate::f64::Pose)>,
+    /// The last contact phase's totals.
+    step_contact: StepContact,
     friction: R,
 
     displacements: Vec<[R; 3]>,
@@ -435,6 +440,9 @@ impl CpuExecutor {
     ///
     /// # Errors
     /// An [`ObstacleError`] naming the first problem with `obstacle`.
+    // One constructor lays out every array, as the CUDA executor's does;
+    // split, each piece would take most of the others as arguments.
+    #[allow(clippy::too_many_lines)]
     pub fn new(model: &ExplicitModel, obstacle: &Obstacle) -> Result<Self, ObstacleError> {
         check_obstacle(obstacle)?;
         let nodes = model.node_count();
@@ -510,6 +518,8 @@ impl CpuExecutor {
             pose_interval: narrow(obstacle.interval),
             poses: obstacle.poses.iter().map(|&p| narrow_pose(p)).collect(),
             track: Track::of(obstacle.start, obstacle.interval, &obstacle.poses),
+            step_poses: None,
+            step_contact: StepContact::default(),
             friction: narrow(obstacle.friction),
             displacements: vec![[0.0; 3]; nodes],
             velocities: vec![[0.0; 3]; nodes],
@@ -593,6 +603,30 @@ impl CpuExecutor {
             self.poses[span.upper as usize],
             span.fraction,
         )
+    }
+
+    /// The obstacle's pose at a step's start, `time`: the step's `now` where
+    /// it is posed step by step, the track's otherwise.
+    fn pose_now(&self, time: f64) -> shared::Pose {
+        self.step_poses
+            .map_or_else(|| self.pose_at(time), |(now, _)| narrow_pose(now))
+    }
+
+    /// A step's two poses from `time` to `time + dt`: at this precision, as
+    /// the contact phase reads them, and at f64, as the obstacle's motion is
+    /// read from them.
+    fn step_poses(
+        &self,
+        time: f64,
+        dt: f64,
+    ) -> ([shared::Pose; 2], [crate::f64::Pose; 2]) {
+        match self.step_poses {
+            Some((now, next)) => ([narrow_pose(now), narrow_pose(next)], [now, next]),
+            None => (
+                [self.pose_at(time), self.pose_at(time + dt)],
+                [self.track.at(time), self.track.at(time + dt)],
+            ),
+        }
     }
 
     /// Remove a node's held and constrained directions from `v`.
@@ -763,7 +797,7 @@ impl Executor for CpuExecutor {
                 .map(|&a| narrow3(given[a as usize]))
                 .collect()
         } else {
-            let pose = self.pose_at(time);
+            let pose = self.pose_now(time);
             self.surface_nodes
                 .iter()
                 .map(|&a| {
@@ -785,7 +819,22 @@ impl Executor for CpuExecutor {
         self.pose_interval = narrow(interval);
         self.poses = poses.iter().map(|&p| narrow_pose(p)).collect();
         self.track = Track::of(start, interval, poses);
+        self.step_poses = None;
         Ok(())
+    }
+
+    fn set_step_poses(
+        &mut self,
+        now: crate::f64::Pose,
+        next: crate::f64::Pose,
+    ) -> Result<(), ObstacleError> {
+        check_step_poses(now, next)?;
+        self.step_poses = Some((now, next));
+        Ok(())
+    }
+
+    fn step_contact(&mut self) -> Option<StepContact> {
+        Some(self.step_contact)
     }
 
     fn element_dilations(&mut self) {
@@ -840,9 +889,10 @@ impl Executor for CpuExecutor {
     }
 
     fn contact(&mut self, time: f64, dt: f64, damping: f64) {
+        let ([pose, next], [from, to]) = self.step_poses(time, dt);
         let values = [shared::StepValues {
-            pose: self.pose_at(time),
-            next: self.pose_at(time + dt),
+            pose,
+            next,
             step: narrow(dt),
             alpha: narrow(damping),
         }];
@@ -879,7 +929,6 @@ impl Executor for CpuExecutor {
         // The step's resultant, its moment about the obstacle's body origin, where each node is at the start of
         // the step, and its normal force, each summed in the tree every executor sums them in
         // (`crate::reduce::tree_sum`); and the work the obstacle's move over the step does against them.
-        let (from, to) = (self.track.at(time), self.track.at(time + dt));
         let origin = [from.tx, from.ty, from.tz];
         let sums = crate::reduce::tree_sum(contacts.len(), |i| {
             let a = self.surface_nodes[i] as usize;
@@ -898,6 +947,11 @@ impl Executor for CpuExecutor {
         });
         let resultant = [sums[0], sums[1], sums[2]];
         let moment = [sums[3], sums[4], sums[5]];
+        self.step_contact = StepContact {
+            force: resultant,
+            moment,
+            normal_force: sums[6],
+        };
         let (moved, turn) = rigid_motion(from, to);
         self.obstacle_work +=
             crate::f64::vec3_dot(resultant, moved) + crate::f64::vec3_dot(moment, turn);

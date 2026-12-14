@@ -144,14 +144,18 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **Momentum is exact, up to rounding.** Each step the nodes gain `Fₙ Δt` and the booster loses it. This holds where
   the contacting nodes are free: the force a constraint carries goes to the ground, not the booster. In the pocket,
   every node the booster can touch is free.
+  - The angular momentum about any fixed point is exact too, because the moment is taken with each node where it was
+    at the step's start. The central difference keeps `Σ m xₙ × vₙ₊½` up to `Δt Σ xₙ × fₙ`, and the booster loses
+    exactly that.
 - **Where it is approximate.** The pocket met the booster at `P̃ₙ₊₁`, but the booster ends at `Pₙ₊₁`, which differs
   by `Δt² (Fₙ − Fₙ₋₁) / m_b`. Predicting with the step before's force leaves the change in the force over one step,
   not the force.
-  - Without that, the gap would be `Δt² Fₙ / m_b` every step, and the pocket would take energy the booster never gave
-    up.
-  - At the catch's loads that comes to about `T Δt F² / m_b`: with F ≈ 660 kN, Δt ≈ 4 ms and T ≈ 0.5 s, about 35 kJ of
-    the 1.25 MJ, or 3 %.
-  - R2's gates measure what is left.
+  - Without the prediction the gap would be `Δt² Fₙ / m_b`: at the catch's loads (F ≈ 660 kN, Δt ≈ 4 ms) about
+    0.4 mm a step, between the pocket's surface and the booster's.
+  - **That is a matter of where the surface is, not of energy.** This section first said the pocket would take energy
+    the booster never gave up, some 3 % of the catch's. R2 measured otherwise (§7). Without the prediction, the
+    bounce's energy, its contact time and its rebound are the same to five figures. The nodes meet the booster again
+    at each step's start, so the gap does not build up.
 - **Within a step, the kinematic law treats the booster as infinitely heavy.** Against nodes of about 10 to 90 kg
   (an estimated 170 t liner over 2 000 to 20 000 nodes), a 25 t booster is close to that, and the gap above is what it
   costs.
@@ -161,29 +165,31 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
 - **On the host, at f64, after each step** (decision 6).
   - The host code is the same for every executor. Given the same contact totals, the booster's poses come out
     identical, so the CPU and CUDA executors stay bit for bit.
-  - The cost is one read a step, which waits for the step to finish.
+  - The cost is one read a step, which waits for the step to finish: 13 to 39 µs a step on the tube's three meshes
+    (§7, R2).
 - **Real time leaves room for that read.** At full scale the stable step is far longer than the tube's: about 4 ms on a
-  10k-class pocket, by §9's estimate, against the tube's 85.6 µs. The CUDA executor takes about 70 µs a step at 10k.
-  R2 measures the read.
+  10k-class pocket, by §9's estimate, against the tube's 85.6 µs. The CUDA executor takes about 70 µs a step at 10k,
+  and the read adds at most 39.
 - **Moving the integration into the step's graph**, as a one-thread kernel, waits until a measurement asks for it.
 
 ### 6c. What the code gains
 
 - **`Executor::step_contact()`**: the last step's resultant, moment and normal force, the tree totals each executor
-  already forms. It is a read, not new physics.
+  already forms. It is a read, not new physics. It is `None` on the wgpu executor.
 - **`Executor::set_step_poses(now, next)`**: the step's two poses, given directly in place of the track. The track
   stays for prescribed runs, and `set_poses` returns to it.
   - A two-sample track through `set_poses` would do the same job, except that it interpolates at
     `((t + Δt) − t) / Δt`, which rounds.
 - **`ExplicitModel::with_gravity`** (§5).
-- **A module, `rigid`**: the booster's state and its integrator, at f64. `Stepper` takes an optional body and runs
+- **A module, `rigid`**: the booster's state and its integrator, at f64. `Stepper::couple` takes a body and runs
   §6a's four steps.
 - **Monitors.**
   - Gravity's work on the soft body (§5).
   - The damping loss split into its two parts, mass damping and the material's viscosity. Mass damping is damping to
     the ground: on the nodes that ride with the booster it acts as a brake that no real pocket has, so §8 caps its
-    share.
-  - The booster's state every step: pose, velocity, acceleration and the pocket's force on it.
+    share. Left for R4, where T5 reads it.
+  - The booster's state every step: pose, velocity, acceleration and the pocket's force on it
+    (`Stepper::body_samples`).
 
 ## 7. Milestones and their gates
 
@@ -272,6 +278,71 @@ and its velocity and angular momentum at half steps, as the nodes' are. Each ste
     to 1.8 × 10⁻⁶.
   - **Smaller.** `Monitors::finite` is now tested on gravity's work. The CUDA gravity test's assertion says that it
     reads the CPU's step. §4c, §5 and the liner's mass are corrected.
+- **R2 done: the coupling.**
+  - **The executors.**
+    - `Executor::set_step_poses(now, next)` poses the obstacle for a step directly, in place of its track. The contact
+      phase reads the two poses as it reads a track's. A state set without anchors is anchored to `now`, and
+      `set_poses` returns to the track.
+    - `Executor::step_contact()` reads the last step's totals. The CPU executor keeps them. CUDA's `contact_row`
+      kernel also writes them to a buffer of their own, read once a step.
+    - The wgpu executor refuses step poses by name (`ObstacleError::StepPoses`) and reads no totals, so
+      `Stepper::couple` refuses it (decision 7).
+    - The kernels did not change: the contact phase already took a start pose and an end pose.
+  - **The body.** `rigid::RigidBody` is symmetric about its axis, with a transverse and an axial inertia, under its own
+    gravity. A step is a kick, `v += Δt (g + F / m)` and `L += Δt M`, then a drift.
+    - In the drift the centre of mass moves by `Δt v`. The rotation follows the body's torque-free motion, which for
+      an axisymmetric body is exact in closed form: a turn about `L` by `Δt |L| / I_t`, then about the body's own
+      axis by `Δt σ`, with `σ = (L · e₃)(1/I_a − 1/I_t)`. The two commute.
+    - So a free body precesses exactly at any step, and a body under a moment is second order, as the nodes are.
+  - **The loop.** `Stepper::couple(body, state)` runs §6a's four steps, at f64 on the host, and records the body every
+    step: its state, the predicted pose, the pocket's force and moment on it, and its acceleration.
+  - **The fixtures** (`fixtures::coupling`): a body with a flat base, whose distance field is a half-space and so
+    exact in the tricubic lookup. It strikes a free block, or falls on a confined pad.
+- **The gate held.**
+  - **The integrator alone**:
+    - Free flight is on its parabola to 2.0 × 10⁻¹² m over 235 m and 2 000 steps. Its kinetic and potential energy,
+      both read at the half step, hold within 5 × 10⁻¹³.
+    - A free booster's angular velocity in its own frame follows Euler's equations within 9 × 10⁻¹⁴ of itself, at
+      steps of 1 ms, 50 ms and 0.7 s alike. Its axis precesses about `L` at `|L| / I_t` within 4.5 × 10⁻¹⁵.
+    - A constant moment turns a body through `½ (M / I_t) t²` within 5 × 10⁻¹⁶ rad.
+  - **Momentum.** A body twice the block's mass strikes a free block of 3 × 3 × 2 cubes off its centre, falling
+    across it and turning, with friction 0.5. The block takes 43 % of the momentum.
+    - The total momentum holds within 3.3 × 10⁻⁸ of the body's at f32, against a gate of 10⁻⁵, and within
+      1.7 × 10⁻¹⁶ at f64.
+    - The angular momentum about the origin holds within 3.8 × 10⁻⁸ at f32 and 4.0 × 10⁻¹⁶ at f64.
+  - **The bounce.** The booster, 25 t, falls at 8 mm/s onto a confined pad of the liner, 0.1 m square and 0.4 m
+    tall. It weighs 4.4 kg, a spring of 3.825 × 10⁵ N/m. The peak strain is 0.51 %.
+    - **Contact time.** It lasts 0.80135 s, 0.23 % under `π √(m_b / k)`, against a gate of 2 %.
+    - **A closer oracle.** The pad's own law at finite strain stiffens as it is pressed, and gives 0.80062 s. The run
+      is within 0.09 % of that, and 0.14 % at half the step.
+    - **Rebound.** The booster leaves at 0.99997 of the speed it came.
+    - **The booster's books.** Its change in kinetic energy plus the obstacle work is off by 2.7 × 10⁻³ of its
+      kinetic energy at impact, against a gate of 1 %.
+      - The whole of that is the offset of reading `½ m v²` at the half step against the obstacle's move over the
+        step: `Σ ½ m Δt² |a|²`, which is `(π² / 2) / N` for a bounce of `N` steps.
+      - It falls at first order in the step. The two agree within 1 %, and their difference is at most
+        3 × 10⁻⁶.
+    - **The whole system's energy** holds within 1.6 × 10⁻⁵ of the impact energy: the booster's kinetic energy and
+      the pad's `U + K + D`, all read at the half step.
+    - **The prediction.** The pad met the booster within 5.7 × 10⁻¹¹ m of where it went, against 5.9 × 10⁻⁹ m
+      without the prediction.
+  - **The CPU and CUDA executors stay bit for bit, coupled.** Every body step, every read and the final state match on
+    the strike, and on the bounce over its 1 850 steps of contact. K2's tube run is still bit for bit, and so are the
+    CUDA suite's other tests.
+  - **Uncoupled runs are unchanged**: `cpubase` word for word, all four runs.
+  - **The read's cost** (`sim-cuda`'s `coupled_timing` example). A coupled step costs 13 to 39 µs more than a held
+    one, over three runs on the tube's 10k, 50k and 100k meshes. Against a catch's step of about 4 ms that is 1 % at
+    most, so the integration stays on the host (decision 6).
+- **Each new check was seen to fail.**
+  - CUDA's step totals left unwritten fails all three of its coupled tests.
+  - Step poses ignored on the CPU fails four tests, the strike's momentum among them.
+  - The moment's sign kept, not flipped, fails the momentum and the step's-totals tests.
+  - The prediction made without the step before's force fails the bounce's gap.
+  - The drift without the spin term fails Euler's equations.
+  - CUDA's state anchored to the track, not to `now`, fails its step-poses test.
+- **Learned: the prediction is about where the surface is.** §6a first said the pocket would otherwise take some 3 %
+  of the catch's energy. Without it, the bounce's energy, contact time and rebound are the same to five figures. What
+  the prediction buys is a pocket that meets the booster where it goes: here 1 % of the unpredicted gap.
 
 ## 8. The sizing (R4)
 

@@ -35,8 +35,8 @@ mod tests;
 use bytemuck::{Pod, Zeroable};
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, TopMode, check_obstacle,
-    check_poses, rigid_motion,
+    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact, TopMode,
+    check_obstacle, check_poses, rigid_motion,
 };
 use sim_soft_explicit::f32 as shared;
 use wgpu::util::DeviceExt;
@@ -1636,6 +1636,21 @@ impl Executor for GpuExecutor {
         check_poses(start, interval, poses)?;
         self.tracks = Tracks::of(start, interval, poses);
         Ok(())
+    }
+
+    /// Refused: this executor does not carry a free body
+    /// (`docs/SOFT_ROCKET_CATCH_PLAN.md`, decision 7).
+    fn set_step_poses(
+        &mut self,
+        _now: sim_soft_explicit::f64::Pose,
+        _next: sim_soft_explicit::f64::Pose,
+    ) -> Result<(), ObstacleError> {
+        Err(ObstacleError::StepPoses { executor: "wgpu" })
+    }
+
+    /// `None`: this executor does not read a step's contact totals alone.
+    fn step_contact(&mut self) -> Option<StepContact> {
+        None
     }
 
     fn element_dilations(&mut self) {

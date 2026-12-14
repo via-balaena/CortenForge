@@ -8,6 +8,7 @@
 //! tests and the benchmarks use them too.
 
 pub mod conformance;
+pub mod coupling;
 pub mod golden;
 pub mod grid;
 pub mod partial_slip;

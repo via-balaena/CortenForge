@@ -69,8 +69,8 @@ mod hand;
 use bytemuck::Pod;
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, TopMode, check_obstacle,
-    check_poses, rigid_motion,
+    Executor, Monitors, Obstacle, ObstacleError, PhaseOutputs, Snapshot, StepContact, TopMode,
+    check_obstacle, check_poses, check_step_poses, rigid_motion,
 };
 use sim_soft_explicit::f32 as shared;
 
@@ -390,6 +390,8 @@ struct Buffers {
     /// moment and the normal force.
     since_read: DeviceBuffer<[f64; hand::CONTACT_TERMS as usize]>,
     obstacle_work: DeviceBuffer<f64>,
+    /// The last step's contact sums alone (`Executor::step_contact`).
+    step_contact: DeviceBuffer<[f64; hand::CONTACT_TERMS as usize]>,
     inverted_count: DeviceBuffer<u64>,
     coarse_count: DeviceBuffer<u64>,
     contact_work: DeviceBuffer<f64>,
@@ -701,6 +703,9 @@ pub struct CudaExecutor {
     buffers: Buffers,
     host: Host,
     tracks: Tracks,
+    /// The step's two poses at f64, given in place of the track
+    /// (`Executor::set_step_poses`); `None` on the track.
+    step_poses: Option<(sim_soft_explicit::f64::Pose, sim_soft_explicit::f64::Pose)>,
     counts: Counts,
     grids: Grids,
     shortest_edge: f64,
@@ -881,6 +886,7 @@ impl CudaExecutor {
                 contact_partials: stream.zeros(blocks(surface_count) as usize)?,
                 since_read: stream.zeros(1)?,
                 obstacle_work: stream.zeros(1)?,
+                step_contact: stream.zeros(1)?,
                 inverted_count: stream.zeros(1)?,
                 coarse_count: stream.zeros(1)?,
                 contact_work: stream.zeros(n)?,
@@ -925,6 +931,7 @@ impl CudaExecutor {
             buffers,
             host,
             tracks,
+            step_poses: None,
             counts: Counts {
                 nodes,
                 elements,
@@ -1855,6 +1862,7 @@ unsafe fn record_contact(
                 b.contact_partials.arg(),
                 b.since_read.arg(),
                 b.obstacle_work.arg(),
+                b.step_contact.arg(),
                 c.surface.into(),
             ],
         )
@@ -1973,7 +1981,9 @@ impl Executor for CudaExecutor {
                 .map(|&a| narrow3(given[a as usize]))
                 .collect()
         } else {
-            let pose = self.tracks.at(time);
+            let pose = self
+                .step_poses
+                .map_or_else(|| self.tracks.at(time), |(now, _)| narrow_pose(now));
             host.surface_nodes
                 .iter()
                 .map(|&a| {
@@ -1997,7 +2007,28 @@ impl Executor for CudaExecutor {
     ) -> Result<(), ObstacleError> {
         check_poses(start, interval, poses)?;
         self.tracks = Tracks::of(start, interval, poses);
+        self.step_poses = None;
         Ok(())
+    }
+
+    fn set_step_poses(
+        &mut self,
+        now: sim_soft_explicit::f64::Pose,
+        next: sim_soft_explicit::f64::Pose,
+    ) -> Result<(), ObstacleError> {
+        check_step_poses(now, next)?;
+        self.step_poses = Some((now, next));
+        Ok(())
+    }
+
+    fn step_contact(&mut self) -> Option<StepContact> {
+        self.launch_pending();
+        let sums = ok(self.stream.read(&self.buffers.step_contact))[0];
+        Some(StepContact {
+            force: [sums[0], sums[1], sums[2]],
+            moment: [sums[3], sums[4], sums[5]],
+            normal_force: sums[6],
+        })
     }
 
     fn element_dilations(&mut self) {
@@ -2021,11 +2052,19 @@ impl Executor for CudaExecutor {
     }
 
     fn contact(&mut self, time: f64, dt: f64, damping: f64) {
-        let (from, to) = (self.tracks.exact.at(time), self.tracks.exact.at(time + dt));
+        // The poses as the CPU executor at f32 takes them: the step's own,
+        // narrowed, or the track's, interpolated at f32.
+        let ([pose, next], [from, to]) = match self.step_poses {
+            Some((now, next)) => ([narrow_pose(now), narrow_pose(next)], [now, next]),
+            None => (
+                [self.tracks.at(time), self.tracks.at(time + dt)],
+                [self.tracks.exact.at(time), self.tracks.exact.at(time + dt)],
+            ),
+        };
         let (moved, turn) = rigid_motion(from, to);
         let values = Values {
-            pose: self.tracks.at(time),
-            next: self.tracks.at(time + dt),
+            pose,
+            next,
             step: narrow(dt),
             alpha: narrow(damping),
             origin: [from.tx, from.ty, from.tz],

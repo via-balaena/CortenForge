@@ -4,7 +4,8 @@
 //! It holds the order of a step's phases, the stable time step, the
 //! monitors, the stop on a non-finite read, and the generic validity gates.
 
-use crate::executor::{Executor, Monitors};
+use crate::executor::{Executor, Monitors, ObstacleError};
+use crate::rigid::{BodySample, BodyState, RigidBody};
 
 /// How the loop steps. [`StepperConfig::new`] gives the plan's values.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +94,25 @@ pub enum RunError {
         /// Its time.
         time: f64,
     },
+    /// The executor does not read a step's contact totals, so it cannot
+    /// carry a free body.
+    #[error("the executor does not read step {step}'s contact totals; it cannot carry a free body")]
+    Uncoupled {
+        /// The step.
+        step: u64,
+    },
+}
+
+/// A free body coupled to the run as its obstacle (plan §6a).
+#[derive(Clone, Debug)]
+struct Coupling {
+    body: RigidBody,
+    state: BodyState,
+    /// The pocket's force and moment on the body over the last step, from
+    /// which the next step's end is predicted; zero before the first.
+    force: [f64; 3],
+    moment: [f64; 3],
+    samples: Vec<BodySample>,
 }
 
 /// The loop over an executor.
@@ -108,6 +128,7 @@ pub struct Stepper<E> {
     estimates: u64,
     window: bool,
     samples: Vec<Sample>,
+    coupling: Option<Coupling>,
 }
 
 impl<E: Executor> Stepper<E> {
@@ -128,6 +149,7 @@ impl<E: Executor> Stepper<E> {
             estimates: 0,
             window: false,
             samples: Vec::new(),
+            coupling: None,
         };
         stepper.dt = stepper.estimate().unwrap_or(f64::NAN);
         assert!(
@@ -170,12 +192,49 @@ impl<E: Executor> Stepper<E> {
         (dt.is_finite() && dt > 0.0).then_some(dt)
     }
 
-    /// One step: the phases in plan §15f's order, then the window sums and
-    /// the monitors when due.
+    /// Couple a free body to the run as its obstacle, from the next step on
+    /// (`docs/SOFT_ROCKET_CATCH_PLAN.md` §6a). `state` is the body's pose
+    /// now, and its velocity and angular momentum over the step before, at
+    /// the half step, as the nodes' are ([`RigidBody::start_state`] gives
+    /// them for a body with no contact on it). The pocket's force on it over
+    /// the step before is taken as zero.
+    ///
+    /// Each step then runs §6a's four steps:
+    ///
+    /// 1. **Predict** the body's pose at the step's end from its velocity,
+    ///    gravity, and the pocket's force and moment over the step before.
+    /// 2. **The soft step**, with the obstacle posed at the body's pose and
+    ///    the prediction (`Executor::set_step_poses`).
+    /// 3. **Read the step's contact totals** (`Executor::step_contact`); the
+    ///    body gets their negatives.
+    /// 4. **Advance the body** with them ([`RigidBody::step`]).
+    ///
+    /// The body's every step is recorded ([`Stepper::body_samples`]).
     ///
     /// # Errors
-    /// [`RunError::NonFinite`] if a monitor read, or a re-estimate of the
-    /// stable step, is not finite.
+    /// An [`ObstacleError`] if the executor does not take step poses, or the
+    /// pose is not a unit quaternion with a finite translation.
+    pub fn couple(&mut self, body: RigidBody, state: BodyState) -> Result<(), ObstacleError> {
+        self.executor.set_step_poses(state.pose, state.pose)?;
+        self.coupling = Some(Coupling {
+            body,
+            state,
+            force: [0.0; 3],
+            moment: [0.0; 3],
+            samples: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// One step: the phases in plan §15f's order, then the window sums and
+    /// the monitors when due. With a body coupled, the body is predicted
+    /// before the phases and advanced after them ([`Stepper::couple`]).
+    ///
+    /// # Errors
+    /// [`RunError::NonFinite`] if a monitor read, a re-estimate of the
+    /// stable step, or a coupled body's predicted pose is not finite;
+    /// [`RunError::Uncoupled`] if the executor does not read the step's
+    /// contact totals for a coupled body.
     pub fn step(&mut self) -> Result<(), RunError> {
         if self.steps > 0 && self.steps.is_multiple_of(self.config.reestimate_every) {
             let limit = self.estimate().ok_or(RunError::NonFinite {
@@ -186,6 +245,17 @@ impl<E: Executor> Stepper<E> {
         }
         let (dt, damping) = (self.dt, self.config.damping);
         let e = &mut self.executor;
+        let predicted = if let Some(c) = &self.coupling {
+            let predicted = c.body.step(&c.state, c.force, c.moment, dt).pose;
+            e.set_step_poses(c.state.pose, predicted)
+                .map_err(|_| RunError::NonFinite {
+                    step: self.steps,
+                    time: self.time,
+                })?;
+            Some(predicted)
+        } else {
+            None
+        };
         e.element_dilations();
         e.gather_volume_changes();
         e.nodal_pressures();
@@ -196,6 +266,26 @@ impl<E: Executor> Stepper<E> {
         e.boundary_conditions(dt, damping);
         if self.window {
             e.accumulate();
+        }
+        if let (Some(c), Some(predicted)) = (&mut self.coupling, predicted) {
+            let contact = e
+                .step_contact()
+                .ok_or(RunError::Uncoupled { step: self.steps })?;
+            let force = contact.force.map(|f| -f);
+            let moment = contact.moment.map(|m| -m);
+            c.state = c.body.step(&c.state, force, moment, dt);
+            (c.force, c.moment) = (force, moment);
+            c.samples.push(BodySample {
+                time: self.time + dt,
+                step: self.steps + 1,
+                dt,
+                state: c.state,
+                predicted,
+                force,
+                moment,
+                normal_force: contact.normal_force,
+                acceleration: c.body.acceleration(force),
+            });
         }
         self.time += dt;
         self.steps += 1;
@@ -309,6 +399,18 @@ impl<E: Executor> Stepper<E> {
     #[must_use]
     pub fn samples(&self) -> &[Sample] {
         &self.samples
+    }
+
+    /// The coupled body and its state now, if one is coupled.
+    #[must_use]
+    pub fn body(&self) -> Option<(&RigidBody, &BodyState)> {
+        self.coupling.as_ref().map(|c| (&c.body, &c.state))
+    }
+
+    /// The coupled body's every step so far; empty without one.
+    #[must_use]
+    pub fn body_samples(&self) -> &[BodySample] {
+        self.coupling.as_ref().map_or(&[], |c| &c.samples)
     }
 }
 

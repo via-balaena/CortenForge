@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use sim_cuda::soft::CudaExecutor;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{
-    Executor, Monitors, ObstacleError, PhaseOutputs, Snapshot, TopMode,
+    Executor, Monitors, ObstacleError, PhaseOutputs, Snapshot, StepContact, TopMode,
 };
 use sim_soft_explicit::f64::Pose;
 use sim_soft_explicit::fixtures::golden::THICK_TUBE;
@@ -96,6 +96,12 @@ impl<E: Executor> Executor for Timed<E> {
         poses: &[Pose],
     ) -> Result<(), ObstacleError> {
         self.inner.set_poses(start, interval, poses)
+    }
+    fn set_step_poses(&mut self, now: Pose, next: Pose) -> Result<(), ObstacleError> {
+        self.inner.set_step_poses(now, next)
+    }
+    fn step_contact(&mut self) -> Option<StepContact> {
+        Self::time(&mut self.rest, || self.inner.step_contact())
     }
     fn element_dilations(&mut self) {
         Self::time(&mut self.rest, || self.inner.element_dilations());
