@@ -406,8 +406,13 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Result<Manifold, CsgError> {
                 .collect();
             let slab = operand(hull_mm(&pts_mm), "floor slab")?;
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
-            let clipped =
-                slab.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
+            // The clipped slab is what the union takes, so it is checked
+            // too: a seam clip that leaves nothing would drop the feature
+            // as silently as a slab that never built.
+            let clipped = operand(
+                slab.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm),
+                "floor slab on this piece's side of the seam",
+            )?;
             Ok(m.union(&clipped))
         }
         MatingTransform::SubtractFloorCap { params } => {
@@ -426,8 +431,11 @@ fn apply_one(m: &Manifold, t: &MatingTransform) -> Result<Manifold, CsgError> {
                 .collect();
             let prism = operand(hull_mm(&pts_mm), "floor cap")?;
             let seam_offset_mm = params.seam_offset_m * METERS_TO_MM;
-            let clipped =
-                prism.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm);
+            // Checked after the clip, as in UnionFloorSlab.
+            let clipped = operand(
+                prism.trim_by_plane(vec3(&params.seam_keep_normal.into_inner()), seam_offset_mm),
+                "floor cap on this piece's side of the seam",
+            )?;
             Ok(m.difference(&clipped))
         }
     }
@@ -1459,6 +1467,68 @@ mod tests {
             ),
             "got {err:?}"
         );
+    }
+
+    /// A floor slab or cap that builds, but lies wholly on the far side of
+    /// the seam it is clipped to, is refused: the clipped shape is what the
+    /// boolean takes, and an empty one would leave the floor as it was. The
+    /// same slab kept by the seam goes through.
+    #[test]
+    fn a_floor_slab_or_cap_the_seam_clips_away_is_refused() {
+        // A 1 mm cube in the corner of the 2 mm unit cube, so a kept slab
+        // overlaps the host.
+        let box_1mm = |seam_offset_m: f64| FloorSlabParams {
+            hull_points_m: (0..8)
+                .map(|i| {
+                    let bit = |k: u32| if i & (1 << k) == 0 { 0.0 } else { 0.001 };
+                    [bit(0), bit(1), bit(2)]
+                })
+                .collect(),
+            seam_keep_normal: Vector3::z_axis(),
+            seam_offset_m,
+        };
+        // Keep z > 1 m: nothing of the slab is on that side.
+        let away = 1.0;
+        for (transform, what) in [
+            (
+                MatingTransform::UnionFloorSlab {
+                    params: box_1mm(away),
+                },
+                "floor slab on this piece's side of the seam",
+            ),
+            (
+                MatingTransform::SubtractFloorCap {
+                    params: box_1mm(away),
+                },
+                "floor cap on this piece's side of the seam",
+            ),
+        ] {
+            let err = apply_mating_transforms(unit_cube_mesh(), &[transform], CastTarget::Funnel)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    CastError::MeshCsg {
+                        source: CsgError::EmptyOperand(w),
+                        ..
+                    } if w == what
+                ),
+                "got {err:?}"
+            );
+        }
+        // Keep z > -1 m: the whole slab is kept, and both booleans go through.
+        let kept = -1.0;
+        for transform in [
+            MatingTransform::UnionFloorSlab {
+                params: box_1mm(kept),
+            },
+            MatingTransform::SubtractFloorCap {
+                params: box_1mm(kept),
+            },
+        ] {
+            let out = apply_mating_transforms(unit_cube_mesh(), &[transform], CastTarget::Funnel);
+            assert!(out.is_ok(), "got {out:?}");
+        }
     }
 
     /// `SeamTrim` with an offset large enough to remove the entire

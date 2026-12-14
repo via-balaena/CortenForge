@@ -116,7 +116,8 @@ pub enum CsgError {
     #[error("Manifold reported an error: {0}")]
     Status(manifold_rust::types::Error),
     /// A mating feature's cutter or added shape built no solid: empty,
-    /// or flat (a hull of points on one plane).
+    /// flat (a hull of points on one plane), or wholly on the far side
+    /// of the seam it is clipped to.
     /// Manifold takes an empty operand without complaint, so the boolean
     /// would leave the piece as it was, the feature missing and nothing
     /// downstream to notice.
