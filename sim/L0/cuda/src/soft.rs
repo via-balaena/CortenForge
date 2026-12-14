@@ -1993,10 +1993,9 @@ unsafe fn record_held_mass(
         b.held.arg(),
         c.surface.into(),
     ]);
-    // SAFETY: the caller's; the kernel's lookups are the contact kernel's,
-    // and each tree reads `HELD_WORDS` words of each of `surface` records
-    // and writes as many of each block's partials, which `held` and
-    // `held_partials` were laid out for.
+    // SAFETY: the caller's; the kernel's lookups are the contact kernel's, and each
+    // tree reads `HELD_WORDS` words of each of `surface` records and writes as many
+    // of each block's partials, which `held` and `held_partials` were laid out for.
     unsafe {
         queue.launch(&k.held_mass, items(c.surface), &args)?;
         queue.launch(
