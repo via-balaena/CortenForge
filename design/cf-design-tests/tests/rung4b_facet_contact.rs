@@ -61,10 +61,10 @@
 use std::sync::Arc;
 
 use cf_fsu_geometry::{MeshOracle, body_center, load_from_env, oracle};
-use cf_geometry::{Aabb, IndexedMesh};
+use cf_geometry::{Aabb, IndexedMesh, convex_hull};
 use nalgebra::{Point3, UnitQuaternion, Vector3};
-use sim_core::sdf::compute_shape_contact;
-use sim_core::{Pose, SdfContact, SdfGrid, ShapeConcave, convex_hull};
+use sim_bridge::{SdfContact, SdfGrid, ShapeConcave, compute_shape_contact};
+use sim_types::Pose;
 
 /// Grid cell size (mm). The facet clearance is sub-mm and the joint band is a
 /// few mm; 1 mm resolves it and localizes the contact tightly. Coordinates are

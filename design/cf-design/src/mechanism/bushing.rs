@@ -238,22 +238,20 @@ mod tests {
         // arithmetic 0.00858, i.e. this gate began measuring contact stiffness
         // instead of the bushing. Disabled explicitly rather than left to a
         // filter bug.
-        m.disableflags |= sim_core::DISABLE_CONTACT;
+        m.opt.disableflags |= mujoco::DisableFlags::CONTACT.bits().cast_signed();
 
-        let arm = m
-            .body_name
-            .iter()
-            .position(|b| b.as_deref() == Some("arm"))
-            .unwrap();
+        let arm = sim_bridge::body_id(&m, "arm").unwrap();
         let mass = m.body_mass[arm];
 
-        let mut data = m.make_data();
-        data.forward(&m).unwrap();
+        let mut data = mujoco::make_data(&m);
+        sim_bridge::forward_checked(&m, &mut data).unwrap();
         // Lever arm: horizontal distance from the hinge to the arm's centre
         // of mass, read off the model rather than assumed from the cuboid.
-        let lever = (data.xipos[arm] - data.xpos[arm]).x.abs();
+        let lever = (sim_bridge::body_xipos(&data, arm) - sim_bridge::body_xpos(&data, arm))
+            .x
+            .abs();
         for _ in 0..4000 {
-            data.step(&m).unwrap();
+            sim_bridge::step_checked(&m, &mut data).unwrap();
         }
         (data.qpos[data.qpos.len() - 1].abs(), mass, lever)
     }

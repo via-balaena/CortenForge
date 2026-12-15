@@ -18,13 +18,12 @@ workspace = true
 [dependencies]
 # Crate under test — exercises cf-design's pub API end-to-end.
 cf-design = { workspace = true }
-# MJCF integration tests use sim-mjcf::load_model on cf-design's to_mjcf output
-# and the SDF-sphere diagnostic compares cf-design's to_model against an MJCF model.
-sim-mjcf = { workspace = true }
+# Pure-Rust MuJoCo 4.1+ engine and Layer-0 bridge adapter.
+mujoco = { workspace = true }
+sim-bridge = { workspace = true }
+sim-types = { workspace = true }
 # 3MF round-trip tests use mesh-io's threemf save/load on cf-design's mesh output.
 mesh-io = { workspace = true, features = ["threemf"] }
-# SdfGrid + ShapeSphere + ConstraintType + GeomType used by the integration tests.
-sim-core = { workspace = true }
 # Vector / Point primitives.
 nalgebra = { workspace = true }
 # Shared FSU geometry recipes (load + oracle + body-centre) for the rung 4b facet

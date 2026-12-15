@@ -45,12 +45,16 @@ nalgebra = { workspace = true }
 # available. L0-tier consumers near the dep-count cap drop the
 # feature via `default-features = false`.
 rayon = { workspace = true, optional = true }
-# Core physics (workspace)
-sim-core = { workspace = true }
+# Pure-Rust MuJoCo 4.1+ physics engine and spec compiler
+mujoco = { workspace = true }
+# Layer-0 adapter (PhysicsShape, CsgSdfPlugin, nalgebra views)
+sim-bridge = { workspace = true }
 
 [dev-dependencies]
 # Approximate equality for numeric tests
 approx = { workspace = true }
+# Pose type used by standalone SDF contact unit tests
+sim-types = { workspace = true }
 # mesh-sdf metrics (`surface_deviation_to_sdf` + `DeviationReport` +
 # `SampleOptions`) for the test-only mesher-fidelity harness
 # (`mesher_fidelity`, a `#[cfg(test)]` module), plus `Signed` /

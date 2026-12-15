@@ -21,7 +21,8 @@
 
 use approx::assert_relative_eq;
 use cf_osim::{joint_id, moment_arm_finite_diff, moment_arm_sweep, tendon_id};
-use sim_mjcf::load_model;
+use mujoco::MjData;
+use sim_bridge::{dim, forward_checked, load_xml, tendon_jacobian_row};
 
 /// Hinge about +z at the origin; a radius-0.05 wrap cylinder (its long axis is
 /// local +z, i.e. coincident with the hinge axis) centered on the joint; the
@@ -61,30 +62,31 @@ const WRAP_ANGLES: &[f64] = &[0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40];
 
 #[test]
 fn loop_closes_model_loads_and_forward_populates_tendon() {
-    let model = load_model(PULLEY_KNEE).expect("minimal knee MJCF should load");
+    let model = load_xml(PULLEY_KNEE).expect("minimal knee MJCF should load");
     assert_eq!(model.ntendon, 1, "one spatial tendon");
     assert_eq!(model.nv, 1, "one hinge DOF");
 
     let t = tendon_id(&model, "quad");
-    let mut data = model.make_data();
+    let mut data = MjData::new(&model);
     data.qpos[0] = 0.25;
-    data.forward(&model).expect("forward pass failed");
+    forward_checked(&model, &mut data).expect("forward pass failed");
 
     assert!(
         data.ten_length[t].is_finite() && data.ten_length[t] > 0.0,
         "tendon length must be finite and positive, got {}",
         data.ten_length[t]
     );
-    assert_eq!(data.ten_J[t].len(), model.nv, "Jacobian spans all DOFs");
+    let jac = tendon_jacobian_row(&model, &data, t);
+    assert_eq!(jac.len(), dim(model.nv), "Jacobian spans all DOFs");
     assert!(
-        data.ten_J[t][0].abs() > 1e-6,
+        jac[0].abs() > 1e-6,
         "wrapping tendon must have a non-zero moment arm about the knee"
     );
 }
 
 #[test]
 fn moment_arm_matches_finite_difference_of_length() {
-    let model = load_model(PULLEY_KNEE).expect("load");
+    let model = load_xml(PULLEY_KNEE).expect("load");
     let knee = joint_id(&model, "knee");
     let t = tendon_id(&model, "quad");
 
@@ -100,7 +102,7 @@ fn moment_arm_matches_finite_difference_of_length() {
 
 #[test]
 fn moment_arm_equals_cylinder_radius() {
-    let model = load_model(PULLEY_KNEE).expect("load");
+    let model = load_xml(PULLEY_KNEE).expect("load");
     let knee = joint_id(&model, "knee");
     let t = tendon_id(&model, "quad");
 
@@ -117,7 +119,7 @@ fn moment_arm_equals_cylinder_radius() {
 /// trivially always returned `r` would pass the in-regime radius check above.
 #[test]
 fn moment_arm_unpins_when_wrap_disengages() {
-    let model = load_model(PULLEY_KNEE).expect("load");
+    let model = load_xml(PULLEY_KNEE).expect("load");
     let knee = joint_id(&model, "knee");
     let t = tendon_id(&model, "quad");
 

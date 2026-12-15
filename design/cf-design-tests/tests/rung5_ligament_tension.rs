@@ -60,8 +60,9 @@
 
 use cf_fsu_geometry::{body_center, load_from_env, oracle};
 use cf_geometry::IndexedMesh;
+use mujoco::MjData;
 use nalgebra::{Point3, Vector3};
-use sim_mjcf::load_model;
+use sim_bridge::{forward_checked, load_xml, site_id, site_xpos, tendon_id};
 
 /// Tendon stiffness (N/mm). Model is kept in native millimetres, so tension is in
 /// newtons and moment in N·mm — self-consistent with the hand oracle.
@@ -272,19 +273,11 @@ fn l4_l5_ligament_tension_is_pull_only_and_restoring() {
         az = axis.z,
         dc = site(disc),
     );
-    let model = load_model(&mjcf).expect("build L4-L5 ligament model");
+    let model = load_xml(&mjcf).expect("build L4-L5 ligament model");
     assert_eq!(model.ntendon, 2, "expected ALL + ISP tendons");
     let (t_all, t_isp) = (
-        model
-            .tendon_name_to_id
-            .get("ALL")
-            .copied()
-            .expect("ALL tendon registered"),
-        model
-            .tendon_name_to_id
-            .get("ISP")
-            .copied()
-            .expect("ISP tendon registered"),
+        tendon_id(&model, "ALL").expect("ALL tendon registered"),
+        tendon_id(&model, "ISP").expect("ISP tendon registered"),
     );
 
     // ── Sweep flexion/extension; one static evaluation per angle ────────────
@@ -294,12 +287,20 @@ fn l4_l5_ligament_tension_is_pull_only_and_restoring() {
     // recomputed from the world site positions.
     let deg2rad = std::f64::consts::PI / 180.0;
     let measure = |deg: f64| -> Sample {
-        let mut data = model.make_data();
+        let mut data = MjData::new(&model);
         data.qpos[0] = deg * deg2rad;
-        data.forward(&model).expect("forward");
-        // Tension magnitude = max(0, −ten_force) (deadband spring: force<0 in tension).
-        let tension = |t: usize| (-data.ten_force[t]).max(0.0);
-        let world = |name: &str| Point3::from(data.site_xpos[model.site_name_to_id[name]]);
+        forward_checked(&model, &mut data).expect("forward");
+        // Deadband tendon spring tension magnitude: k * max(0, L - L_slack).
+        let tension = |t: usize| {
+            let len = data.ten_length[t];
+            let hi = model.tendon_lengthspring[2 * t + 1];
+            let k = model.tendon_stiffness[t];
+            (k * (len - hi)).max(0.0)
+        };
+        let world = |name: &str| {
+            let sid = site_id(&model, name).expect("site registered");
+            Point3::from(site_xpos(&data, sid))
+        };
         // Moment of one tendon about the hinge axis through `disc`: the L4 site is
         // pulled toward the L5 site, with moment arm (site_L4 − disc).
         let moment = |l4s: &str, l5s: &str, t: usize| {

@@ -21,7 +21,8 @@ pub mod xml;
 
 pub use osim::parse_leg_chain;
 
-use sim_core::{MjJointType, Model};
+use mujoco::{JointType, MjData, MjModel};
+use sim_bridge::{forward_checked, tendon_jacobian_entry};
 
 /// One moment-arm sample at a single joint angle.
 ///
@@ -40,21 +41,15 @@ pub struct MomentArmSample {
 }
 
 /// Resolve a joint name to its `jnt_id`. Spike-grade: panics if absent.
-pub fn joint_id(model: &Model, name: &str) -> usize {
-    model
-        .jnt_name
-        .iter()
-        .position(|n| n.as_deref() == Some(name))
+pub fn joint_id(model: &MjModel, name: &str) -> usize {
+    sim_bridge::joint_id(model, name)
         // gait2392 always defines this joint; absence = a corrupt asset.
         .unwrap_or_else(|| panic!("joint '{name}' not found in model"))
 }
 
 /// Resolve a tendon name to its `tendon_id`. Spike-grade: panics if absent.
-pub fn tendon_id(model: &Model, name: &str) -> usize {
-    model
-        .tendon_name
-        .iter()
-        .position(|n| n.as_deref() == Some(name))
+pub fn tendon_id(model: &MjModel, name: &str) -> usize {
+    sim_bridge::tendon_id(model, name)
         // gait2392 always defines this tendon; absence = a corrupt asset.
         .unwrap_or_else(|| panic!("tendon '{name}' not found in model"))
 }
@@ -62,37 +57,33 @@ pub fn tendon_id(model: &Model, name: &str) -> usize {
 /// Sweep a 1-DOF (hinge or slide) joint through `angles`, returning the moment
 /// arm of `tendon_idx` about that joint at each configuration.
 ///
-/// Each sample runs a fresh forward pass (`Data::forward`) from a clean state
+/// Each sample runs a fresh forward pass (`forward_checked`) from a clean state
 /// with only the swept coordinate set, so samples are independent and order
 /// does not matter. The moment arm is read from `ten_J`, the analytic tendon
-/// Jacobian the engine already validates against MuJoCo 3.4.0 + finite
-/// difference (see `sim/L0/tests/integration/spatial_tendons.rs`).
+/// Jacobian.
 pub fn moment_arm_sweep(
-    model: &Model,
+    model: &MjModel,
     tendon_idx: usize,
     jnt_id: usize,
     angles: &[f64],
 ) -> Vec<MomentArmSample> {
+    let jtype = model.jnt_type[jnt_id];
     assert!(
-        matches!(
-            model.jnt_type[jnt_id],
-            MjJointType::Hinge | MjJointType::Slide
-        ),
-        "moment_arm_sweep expects a 1-DOF hinge/slide joint, got {:?}",
-        model.jnt_type[jnt_id]
+        jtype == JointType::Hinge as i32 || jtype == JointType::Slide as i32,
+        "moment_arm_sweep expects a 1-DOF hinge/slide joint, got {jtype}"
     );
-    let qadr = model.jnt_qpos_adr[jnt_id];
-    let dof = model.jnt_dof_adr[jnt_id];
+    let qadr = usize::try_from(model.jnt_qposadr[jnt_id]).expect("valid jnt_qposadr");
+    let dof = usize::try_from(model.jnt_dofadr[jnt_id]).expect("valid jnt_dofadr");
     angles
         .iter()
         .map(|&angle| {
-            let mut data = model.make_data();
+            let mut data = MjData::new(model);
             data.qpos[qadr] = angle;
-            data.forward(model).expect("forward pass failed");
+            forward_checked(model, &mut data).expect("forward pass failed");
             MomentArmSample {
                 angle,
                 length: data.ten_length[tendon_idx],
-                moment_arm: -data.ten_J[tendon_idx][dof],
+                moment_arm: -tendon_jacobian_entry(model, &data, tendon_idx, dof),
             }
         })
         .collect()
@@ -103,17 +94,17 @@ pub fn moment_arm_sweep(
 /// cross-check that the `ten_J`-derived moment arm is self-consistent with the
 /// engine's own length curve — i.e. that the extraction + sign are correct.
 pub fn moment_arm_finite_diff(
-    model: &Model,
+    model: &MjModel,
     tendon_idx: usize,
     jnt_id: usize,
     angle: f64,
     eps: f64,
 ) -> f64 {
-    let qadr = model.jnt_qpos_adr[jnt_id];
+    let qadr = usize::try_from(model.jnt_qposadr[jnt_id]).expect("valid jnt_qposadr");
     let len_at = |a: f64| {
-        let mut data = model.make_data();
+        let mut data = MjData::new(model);
         data.qpos[qadr] = a;
-        data.forward(model).expect("forward pass failed");
+        forward_checked(model, &mut data).expect("forward pass failed");
         data.ten_length[tendon_idx]
     };
     -(len_at(angle + eps) - len_at(angle - eps)) / (2.0 * eps)
@@ -124,14 +115,14 @@ pub fn moment_arm_finite_diff(
 /// patella DOFs). This drives the coupled-knee model directly rather than via
 /// the constraint solver, so the pose is exact at every angle.
 pub fn coupled_length(
-    model: &Model,
+    model: &MjModel,
     tendon_idx: usize,
     theta: f64,
     set_qpos: &dyn Fn(f64, &mut [f64]),
 ) -> f64 {
-    let mut data = model.make_data();
+    let mut data = MjData::new(model);
     set_qpos(theta, data.qpos.as_mut_slice());
-    data.forward(model).expect("forward pass failed");
+    forward_checked(model, &mut data).expect("forward pass failed");
     data.ten_length[tendon_idx]
 }
 
@@ -141,7 +132,7 @@ pub fn coupled_length(
 /// This is the correct moment arm when extra DOFs are coupled to the flexion
 /// angle — `-ten_J[knee]` alone would give only the partial derivative.
 pub fn coupled_moment_arm(
-    model: &Model,
+    model: &MjModel,
     tendon_idx: usize,
     theta: f64,
     eps: f64,

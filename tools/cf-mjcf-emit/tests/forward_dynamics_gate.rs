@@ -26,10 +26,14 @@
 
 use cf_mjcf_emit::emit;
 use cf_osim::parse_leg_chain;
+use mujoco::types::MJ_NEQDATA;
+use mujoco::{EqualityType, MjData, MjModel};
 use nalgebra::{Quaternion, UnitQuaternion, Vector3};
 use serde_json::Value;
-use sim_core::EqualityType;
-use sim_mjcf::load_model;
+use sim_bridge::{
+    actuator_id, attach_millard_muscle_from_gainprm, attach_millard_muscles_from_gainprm, body_id,
+    body_inertia, body_ipos, body_iquat, dim, forward_checked, joint_id, load_xml,
+};
 use std::collections::HashMap;
 
 fn asset(name: &str) -> String {
@@ -60,7 +64,7 @@ fn v3(a: &Value) -> Vector3<f64> {
 fn forward_dynamics_matches_opensim() {
     let template = parse_leg_chain(&std::fs::read_to_string(asset("gait2392.osim")).unwrap());
     let emitted = emit(&template);
-    let mut model = load_model(&emitted.mjcf).expect("twin loads");
+    let mut base_model = load_xml(&emitted.mjcf).expect("twin loads");
     let d: Value = serde_json::from_str(
         &std::fs::read_to_string(asset("forward_dynamics_opensim.json")).unwrap(),
     )
@@ -72,7 +76,9 @@ fn forward_dynamics_matches_opensim() {
     // carries its own mass matrix. This gate now validates the SHIPPED twin's forward
     // dynamics end-to-end, anthropometry included — the injection it used to need is
     // gone. (Cross-check that the emitted inertias match the oracle's: below.)
-    model.gravity = Vector3::zeros();
+    base_model.opt.gravity = [0.0, 0.0, 0.0];
+    let mut model = base_model.clone();
+    attach_millard_muscles_from_gainprm(&mut model, &emitted.muscles);
 
     // The emitted twin's segment inertias must equal the gait2392 values the OpenSim
     // oracle was computed with — otherwise the udot match below would be a coincidence
@@ -80,9 +86,7 @@ fn forward_dynamics_matches_opensim() {
     // talus to the locked-foot composite. (Loaded as principal diag + iquat; compare
     // in the body frame via the inertia matrix R·diag·Rᵀ to stay representation-agnostic.)
     for (name, iner) in d["inertias"].as_object().unwrap() {
-        let b = *model
-            .body_name_to_id
-            .get(name)
+        let b = body_id(&model, name)
             .unwrap_or_else(|| panic!("oracle inertia body '{name}' is not in the emitted twin"));
         assert!(
             (model.body_mass[b] - iner["mass"].as_f64().unwrap()).abs() < 1e-6,
@@ -91,15 +95,15 @@ fn forward_dynamics_matches_opensim() {
             iner["mass"]
         );
         assert!(
-            (model.body_ipos[b] - v3(&iner["com"])).norm() < 1e-6,
+            (body_ipos(&model, b) - v3(&iner["com"])).norm() < 1e-6,
             "emitted {name} CoM != oracle"
         );
         // Reconstruct the inertia tensor in the body frame (R·diag·Rᵀ) on both sides:
         // the principal diag + iquat are eigendecomposition-order/sign ambiguous, the
         // full tensor is not.
-        let r = model.body_iquat[b].to_rotation_matrix();
+        let r = body_iquat(&model, b).to_rotation_matrix();
         let got = r.matrix()
-            * nalgebra::Matrix3::from_diagonal(&model.body_inertia[b])
+            * nalgebra::Matrix3::from_diagonal(&body_inertia(&model, b))
             * r.matrix().transpose();
         let oq = iner["iquat"].as_array().unwrap();
         let orq = UnitQuaternion::from_quaternion(Quaternion::new(
@@ -126,40 +130,41 @@ fn forward_dynamics_matches_opensim() {
         .driven
         .iter()
         .map(|j| {
-            let jid = model
-                .jnt_name
-                .iter()
-                .position(|n| n.as_deref() == Some(&j.joint))
-                .unwrap();
-            (j.joint.clone(), model.jnt_qpos_adr[jid])
+            let jid = joint_id(&model, &j.joint).unwrap();
+            (
+                j.joint.clone(),
+                usize::try_from(model.jnt_qposadr[jid]).unwrap(),
+            )
         })
         .collect();
     let knee_dof = {
-        let jid = model
-            .jnt_name
-            .iter()
-            .position(|n| n.as_deref() == Some("knee_angle_r"))
-            .unwrap();
-        model.jnt_dof_adr[jid]
+        let jid = joint_id(&model, "knee_angle_r").unwrap();
+        usize::try_from(model.jnt_dofadr[jid]).unwrap()
     };
     // Coupled slides (slide qpos adr, knee qpos adr, polycoef) — to pose on-manifold.
-    let couplings: Vec<(usize, usize, [f64; 11])> = (0..model.neq)
-        .filter(|&e| model.eq_type[e] == EqualityType::Joint && model.eq_obj2id[e] < model.njnt)
+    let njnt_i32 = i32::try_from(model.njnt).unwrap();
+    let couplings: Vec<(usize, usize, [f64; 11])> = (0..dim(model.neq))
+        .filter(|&e| {
+            model.eq_type[e] == EqualityType::Joint as i32
+                && model.eq_obj2id[e] >= 0
+                && model.eq_obj2id[e] < njnt_i32
+        })
         .map(|e| {
+            let j1 = usize::try_from(model.eq_obj1id[e]).unwrap();
+            let j2 = usize::try_from(model.eq_obj2id[e]).unwrap();
+            let mut coef = [0.0_f64; 11];
+            let base = MJ_NEQDATA * e;
+            coef.copy_from_slice(&model.eq_data[base..base + 11]);
             (
-                model.jnt_qpos_adr[model.eq_obj1id[e]],
-                model.jnt_qpos_adr[model.eq_obj2id[e]],
-                model.eq_data[e],
+                usize::try_from(model.jnt_qposadr[j1]).unwrap(),
+                usize::try_from(model.jnt_qposadr[j2]).unwrap(),
+                coef,
             )
         })
         .collect();
     let act_adr = |m: &str| {
-        let aid = model
-            .actuator_name
-            .iter()
-            .position(|n| n.as_deref() == Some(m))
-            .unwrap();
-        model.actuator_act_adr[aid].expect("a muscle has an activation")
+        let aid = actuator_id(&model, m).unwrap();
+        usize::try_from(model.actuator_actadr[aid]).expect("a muscle has an activation")
     };
     let muscles: Vec<String> = d["muscles"]
         .as_array()
@@ -169,8 +174,8 @@ fn forward_dynamics_matches_opensim() {
         .collect();
 
     // Pose at `knee` on the constraint manifold and set the given activations.
-    let pose = |model: &sim_core::Model, knee: f64, acts: &[(&str, f64)]| {
-        let mut data = model.make_data();
+    let pose = |model: &MjModel, knee: f64, acts: &[(&str, f64)]| {
+        let mut data = MjData::new(model);
         let coords = HashMap::from([("knee_angle_r".to_string(), knee)]);
         for (joint, val) in emitted.qpos_targets(&coords) {
             data.qpos[adr[&joint]] = val;
@@ -181,7 +186,7 @@ fn forward_dynamics_matches_opensim() {
         for &(m, a) in acts {
             data.act[act_adr(m)] = a;
         }
-        data.forward(model).expect("forward");
+        forward_checked(model, &mut data).expect("forward");
         data
     };
 
@@ -202,16 +207,14 @@ fn forward_dynamics_matches_opensim() {
         } else {
             worst_deep = worst_deep.max(rel);
         }
-        // Per-muscle (reported): others fully off (gainprm F0 -> 0 isolates this muscle).
+        // Per-muscle (reported): attach Millard plugin only to this muscle;
+        // unattached actuators have gainprm[0] = 0 so they exert zero force.
         let mut solo = String::new();
         for m in &muscles {
             let os = case["solo_knee_udot"][m].as_f64().unwrap();
-            let mut m_only = model.clone();
-            for aid in 0..m_only.actuator_gainprm.len() {
-                if m_only.actuator_name[aid].as_deref() != Some(m) {
-                    m_only.actuator_gainprm[aid][2] = 0.0;
-                }
-            }
+            let mut m_only = base_model.clone();
+            let aid = actuator_id(&m_only, m).unwrap();
+            attach_millard_muscle_from_gainprm(&mut m_only, aid).expect("attach solo muscle");
             let twin = pose(&m_only, knee, &[(m, 1.0)]).qacc[knee_dof];
             solo.push_str(&format!(" {}:{:+.0}/{:+.0}", &m[..4], twin, os));
         }

@@ -35,13 +35,13 @@
 
 use std::sync::Arc;
 
-use cf_geometry::{Aabb, IndexedMesh};
+use cf_geometry::{Aabb, IndexedMesh, convex_hull};
 use mesh_io::load_stl;
 use mesh_repair::{RepairParams, repair_mesh};
 use mesh_sdf::{PseudoNormalSign, Signed, TriMeshDistance};
 use nalgebra::{Point3, UnitQuaternion, Vector3};
-use sim_core::sdf::compute_shape_contact;
-use sim_core::{Pose, SdfContact, SdfGrid, ShapeConcave, convex_hull};
+use sim_bridge::{SdfContact, SdfGrid, ShapeConcave, compute_shape_contact};
+use sim_types::Pose;
 
 const CELL: f64 = 2.0; // mm
 

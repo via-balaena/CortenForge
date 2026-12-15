@@ -626,5 +626,20 @@ mod tests {
             -1200.0,
             epsilon = 1e-9
         );
+
+        // Gainprm helper attaches and downcasts cleanly.
+        let mut from_gp = mujoco::load_model_xml_str(MILLARD_XML, None).expect("compile");
+        from_gp.actuator_gainprm[2] = 1200.0;
+        from_gp.actuator_gainprm[4] = 0.1;
+        from_gp.actuator_gainprm[5] = 0.2;
+        from_gp.actuator_gainprm[6] = 10.0;
+        from_gp.actuator_gainprm[7] = 0.0;
+        let names = ["m", "missing"];
+        assert_eq!(
+            crate::muscle::attach_millard_muscles_from_gainprm(&mut from_gp, &names),
+            1
+        );
+        let attached = crate::muscle::millard_muscle_plugin(&from_gp, 0).expect("downcast");
+        assert_relative_eq!(attached.params.f0, 1200.0, epsilon = 1e-12);
     }
 }

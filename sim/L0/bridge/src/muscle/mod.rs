@@ -21,7 +21,7 @@ pub use millard::{
 
 use std::sync::Arc;
 
-use mujoco::types::MJ_NDYN;
+use mujoco::types::{MJ_NDYN, MJ_NGAIN};
 use mujoco::{MJ_MINVAL, MjModel, Real};
 
 /// Default Millard et al. (2013) activation dynamics parameters:
@@ -80,4 +80,53 @@ pub fn attach_millard_muscle(
     plugin: MillardMusclePlugin,
 ) -> Option<usize> {
     model.attach_actuator_plugin(actuator_id, Arc::new(plugin))
+}
+
+/// Extract `[_, _, f0, _, l0, lts, vmax, penn0, _]` from `model.actuator_gainprm`
+/// for `actuator_id` and attach a [`MillardMusclePlugin`] to that actuator.
+///
+/// Matches the `gainprm` parameter layout emitted by `cf-mjcf-emit`.
+#[must_use]
+pub fn attach_millard_muscle_from_gainprm(
+    model: &mut MjModel,
+    actuator_id: usize,
+) -> Option<usize> {
+    let base = MJ_NGAIN * actuator_id;
+    let gp = model.actuator_gainprm.get(base..base + 8)?;
+    let params = MillardMuscleParams {
+        f0: gp[2],
+        l0: gp[4],
+        lts: gp[5],
+        vmax: gp[6],
+        penn0: gp[7],
+    };
+    attach_millard_muscle(model, actuator_id, MillardMusclePlugin::new(params))
+}
+
+/// Attach a [`MillardMusclePlugin`] to every named actuator in `names`, reading
+/// each actuator's `[_, _, f0, _, l0, lts, vmax, penn0, _]` parameters from
+/// `model.actuator_gainprm`.
+///
+/// Returns the number of actuators successfully attached.
+pub fn attach_millard_muscles_from_gainprm<S: AsRef<str>>(
+    model: &mut MjModel,
+    names: &[S],
+) -> usize {
+    let mut attached = 0;
+    for name in names {
+        if let Some(aid) = crate::views::actuator_id(model, name.as_ref())
+            && attach_millard_muscle_from_gainprm(model, aid).is_some()
+        {
+            attached += 1;
+        }
+    }
+    attached
+}
+
+/// Borrow the [`MillardMusclePlugin`] attached to `actuator_id`, if any.
+#[must_use]
+pub fn millard_muscle_plugin(model: &MjModel, actuator_id: usize) -> Option<&MillardMusclePlugin> {
+    model
+        .actuator_plugin_for(actuator_id)?
+        .downcast_ref::<MillardMusclePlugin>()
 }

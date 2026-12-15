@@ -131,15 +131,44 @@ pub fn attach_physics_shape(
     geom_id: usize,
     shape: Arc<dyn PhysicsShape>,
 ) -> Option<usize> {
+    let inst = attach_physics_shape_raw(model, geom_id, shape)?;
+    let mut data = mujoco::make_data(model);
+    mujoco::set_const_groups(model, &mut data, mujoco::SCGROUP_FIXED);
+    Some(inst)
+}
+
+/// Attach multiple `(geom_id, shape)` pairs via [`CsgSdfPlugin`] and run
+/// `mujoco::set_const_groups` once at the end.
+#[must_use]
+pub fn attach_physics_shapes(
+    model: &mut MjModel,
+    pairs: Vec<(usize, Arc<dyn PhysicsShape>)>,
+) -> Vec<Option<usize>> {
+    let mut instances = Vec::with_capacity(pairs.len());
+    let mut attached_any = false;
+    for (geom_id, shape) in pairs {
+        let inst = attach_physics_shape_raw(model, geom_id, shape);
+        attached_any |= inst.is_some();
+        instances.push(inst);
+    }
+    if attached_any {
+        let mut data = mujoco::make_data(model);
+        mujoco::set_const_groups(model, &mut data, mujoco::SCGROUP_FIXED);
+    }
+    instances
+}
+
+fn attach_physics_shape_raw(
+    model: &mut MjModel,
+    geom_id: usize,
+    shape: Arc<dyn PhysicsShape>,
+) -> Option<usize> {
     if geom_id >= model.geom_type.len() {
         return None;
     }
     model.geom_type[geom_id] = mujoco::GeomType::Sdf as i32;
     model.geom_dataid[geom_id] = -1;
-    let inst = model.attach_sdf_plugin(geom_id, Arc::new(CsgSdfPlugin::new(shape)))?;
-    let mut data = mujoco::make_data(model);
-    mujoco::set_const_groups(model, &mut data, mujoco::SCGROUP_FIXED);
-    Some(inst)
+    model.attach_sdf_plugin(geom_id, Arc::new(CsgSdfPlugin::new(shape)))
 }
 
 /// Retrieve the [`PhysicsShape`] attached to `geom_id` on `model`, if that geom

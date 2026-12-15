@@ -2054,8 +2054,9 @@ dependencies = [
  "cortenforge-mesh-io",
  "cortenforge-mesh-repair",
  "cortenforge-mesh-sdf",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
+ "cortenforge-sim-types",
  "nalgebra 0.34.2",
  "tempfile",
 ]
@@ -2156,8 +2157,8 @@ version = "0.9.0"
 dependencies = [
  "cf-msk-lib",
  "cf-osim",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "serde_json",
 ]
@@ -2173,8 +2174,8 @@ dependencies = [
  "cortenforge-mesh-io",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "serde_json",
 ]
@@ -2207,8 +2208,8 @@ version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
  "cf-msk-lib",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "quick-xml",
  "serde_json",
@@ -2725,7 +2726,9 @@ dependencies = [
  "cortenforge-geometry",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
+ "cortenforge-sim-types",
  "nalgebra 0.34.2",
  "rayon",
 ]

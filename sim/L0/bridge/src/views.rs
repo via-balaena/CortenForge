@@ -1,7 +1,7 @@
 //! Ergonomic `nalgebra` and [`sim_types::Pose`] views over flat `SoA`
 //! [`mujoco::MjModel`] and [`mujoco::MjData`] arrays.
 
-use mujoco::{MjData, MjModel, MjSize, ObjType};
+use mujoco::{GeomType, MjData, MjModel, MjSize, ObjType, SameFrame};
 use nalgebra::{
     DMatrix, DVectorView, DVectorViewMut, Matrix3, Point3, Quaternion, Rotation3, UnitQuaternion,
     Vector3,
@@ -127,6 +127,116 @@ pub fn body_xquat(data: &MjData, body: usize) -> UnitQuaternion<f64> {
 #[must_use]
 pub fn xmat_mat3(data: &MjData, body: usize) -> Matrix3<f64> {
     mat3_from_flat(&data.xmat, body)
+}
+
+/// World 3×3 rotation matrix of `body`'s inertial frame (`data.ximat[9*body..9*body+9]`).
+///
+/// # Panics
+/// Panics if `9 * body + 8 >= data.ximat.len()`.
+#[inline]
+#[must_use]
+pub fn body_ximat(data: &MjData, body: usize) -> Matrix3<f64> {
+    mat3_from_flat(&data.ximat, body)
+}
+
+/// Model-local position of `body` relative to its parent (`model.body_pos`).
+///
+/// # Panics
+/// Panics if `3 * body + 2 >= model.body_pos.len()`.
+#[inline]
+#[must_use]
+pub fn body_pos(model: &MjModel, body: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.body_pos, body)
+}
+
+/// Model-local orientation of `body` relative to its parent (`model.body_quat`).
+///
+/// # Panics
+/// Panics if `4 * body + 3 >= model.body_quat.len()`.
+#[inline]
+#[must_use]
+pub fn body_quat(model: &MjModel, body: usize) -> UnitQuaternion<f64> {
+    quat_from_flat(&model.body_quat, body)
+}
+
+/// Model-local inertial `CoM` offset of `body` (`model.body_ipos`).
+///
+/// # Panics
+/// Panics if `3 * body + 2 >= model.body_ipos.len()`.
+#[inline]
+#[must_use]
+pub fn body_ipos(model: &MjModel, body: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.body_ipos, body)
+}
+
+/// Model-local principal inertia orientation of `body` (`model.body_iquat`).
+///
+/// # Panics
+/// Panics if `4 * body + 3 >= model.body_iquat.len()`.
+#[inline]
+#[must_use]
+pub fn body_iquat(model: &MjModel, body: usize) -> UnitQuaternion<f64> {
+    quat_from_flat(&model.body_iquat, body)
+}
+
+/// Principal inertia diagonal of `body` (`model.body_inertia`).
+///
+/// # Panics
+/// Panics if `3 * body + 2 >= model.body_inertia.len()`.
+#[inline]
+#[must_use]
+pub fn body_inertia(model: &MjModel, body: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.body_inertia, body)
+}
+
+/// Model-local position offset of `geom` relative to its body (`model.geom_pos`).
+///
+/// # Panics
+/// Panics if `3 * geom + 2 >= model.geom_pos.len()`.
+#[inline]
+#[must_use]
+pub fn geom_pos(model: &MjModel, geom: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.geom_pos, geom)
+}
+
+/// Friction coefficients `[slide, spin, roll]` of `geom` (`model.geom_friction`).
+///
+/// # Panics
+/// Panics if `3 * geom + 2 >= model.geom_friction.len()`.
+#[inline]
+#[must_use]
+pub fn geom_friction(model: &MjModel, geom: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.geom_friction, geom)
+}
+
+/// Set friction coefficients `[slide, spin, roll]` on `geom`.
+///
+/// # Panics
+/// Panics if `3 * geom + 2 >= model.geom_friction.len()`.
+#[inline]
+pub fn set_geom_friction(model: &mut MjModel, geom: usize, friction: Vector3<f64>) {
+    let base = 3 * geom;
+    model.geom_friction[base] = friction.x;
+    model.geom_friction[base + 1] = friction.y;
+    model.geom_friction[base + 2] = friction.z;
+}
+
+/// World-frame `(angular, linear)` velocity of `body`'s center of mass (`xipos`).
+///
+/// Wraps `mujoco::core_util::object_velocity(model, data, ObjType::Body, body, false)`.
+#[inline]
+#[must_use]
+pub fn body_com_velocity(
+    model: &MjModel,
+    data: &MjData,
+    body: usize,
+) -> (Vector3<f64>, Vector3<f64>) {
+    let vel = mujoco::core_util::object_velocity(model, data, ObjType::Body, body, false)
+        .unwrap_or([0.0; 6]);
+    (
+        Vector3::new(vel[0], vel[1], vel[2]),
+        Vector3::new(vel[3], vel[4], vel[5]),
+    )
 }
 
 /// World [`Pose`] of `body` (`xpos` + `xquat`).
@@ -355,6 +465,58 @@ pub fn dense_mass_matrix(model: &MjModel, data: &MjData) -> DMatrix<f64> {
     DMatrix::from_row_slice(nv, nv, &flat)
 }
 
+/// Read entry `(tendon, dof)` from the sparse CSR tendon Jacobian `data.ten_J`.
+///
+/// Returns `0.0` when `(tendon, dof)` is structurally absent from the row or out
+/// of bounds.
+#[must_use]
+pub fn tendon_jacobian_entry(model: &MjModel, data: &MjData, tendon: usize, dof: usize) -> f64 {
+    let Some(&nnz_i32) = model.ten_J_rownnz.get(tendon) else {
+        return 0.0;
+    };
+    let Some(&adr_i32) = model.ten_J_rowadr.get(tendon) else {
+        return 0.0;
+    };
+    let (Ok(nnz), Ok(adr)) = (usize::try_from(nnz_i32), usize::try_from(adr_i32)) else {
+        return 0.0;
+    };
+    let Ok(target_dof) = i32::try_from(dof) else {
+        return 0.0;
+    };
+    for k in 0..nnz {
+        if model.ten_J_colind.get(adr + k) == Some(&target_dof) {
+            return data.ten_J.get(adr + k).copied().unwrap_or(0.0);
+        }
+    }
+    0.0
+}
+
+/// Expand row `tendon` of the sparse CSR tendon Jacobian `data.ten_J` into a
+/// dense vector of length `model.nv`.
+#[must_use]
+pub fn tendon_jacobian_row(model: &MjModel, data: &MjData, tendon: usize) -> Vec<f64> {
+    let nv = dim(model.nv);
+    let mut row = vec![0.0; nv];
+    let Some(&nnz_i32) = model.ten_J_rownnz.get(tendon) else {
+        return row;
+    };
+    let Some(&adr_i32) = model.ten_J_rowadr.get(tendon) else {
+        return row;
+    };
+    let (Ok(nnz), Ok(adr)) = (usize::try_from(nnz_i32), usize::try_from(adr_i32)) else {
+        return row;
+    };
+    for k in 0..nnz {
+        if let Some(&col_i32) = model.ten_J_colind.get(adr + k)
+            && let Ok(col) = usize::try_from(col_i32)
+            && col < nv
+        {
+            row[col] = data.ten_J.get(adr + k).copied().unwrap_or(0.0);
+        }
+    }
+    row
+}
+
 /// Total mechanical energy (`potential + kinetic`, `data.energy[0] + data.energy[1]`).
 #[inline]
 #[must_use]
@@ -473,6 +635,200 @@ pub fn actuator_name(model: &MjModel, id: usize) -> Option<&str> {
 #[must_use]
 pub fn sensor_name(model: &MjModel, id: usize) -> Option<&str> {
     model.id2name(ObjType::Sensor, id)
+}
+
+/// Look up an equality constraint's name by index.
+#[inline]
+#[must_use]
+pub fn eq_name(model: &MjModel, id: usize) -> Option<&str> {
+    model.id2name(ObjType::Equality, id)
+}
+
+/// Look up a tendon's name by index.
+#[inline]
+#[must_use]
+pub fn tendon_name(model: &MjModel, id: usize) -> Option<&str> {
+    model.id2name(ObjType::Tendon, id)
+}
+
+// ── Ground Plane Helper ─────────────────────────────────────────────────────
+
+/// Add an infinite ground plane geom at `z = 0` on the world body (`body 0`).
+///
+/// Updates `ngeom`, all `geom_*` arrays, world geom tracking, name tables, and
+/// recomputes `SCGROUP_FIXED` derived bounds.
+pub fn add_ground_plane(model: &mut MjModel) {
+    add_ground_plane_at(model, 0.0);
+}
+
+/// Add an infinite ground plane geom at height `z` on the world body (`body 0`).
+///
+/// Returns the new geom index.
+pub fn add_ground_plane_at(model: &mut MjModel, z: f64) -> usize {
+    let old_ngeom = dim(model.ngeom);
+    let world_num = usize::try_from(model.body_geomnum[0].max(0)).unwrap_or(0);
+    let insert_idx = if world_num == 0 {
+        old_ngeom
+    } else {
+        usize::try_from(model.body_geomadr[0].max(0)).unwrap_or(0) + world_num
+    };
+
+    let insert_slice = |vec: &mut Vec<f64>, stride: usize, vals: &[f64]| {
+        let pos = insert_idx * stride;
+        vec.splice(pos..pos, vals.iter().copied());
+    };
+    let insert_f32_slice = |vec: &mut Vec<f32>, stride: usize, vals: &[f32]| {
+        let pos = insert_idx * stride;
+        vec.splice(pos..pos, vals.iter().copied());
+    };
+
+    model.ngeom += 1;
+    model.geom_type.insert(insert_idx, GeomType::Plane as i32);
+    model.geom_contype.insert(insert_idx, 1);
+    model.geom_conaffinity.insert(insert_idx, 1);
+    model.geom_condim.insert(insert_idx, 3);
+    model.geom_bodyid.insert(insert_idx, 0);
+    model.geom_dataid.insert(insert_idx, -1);
+    model.geom_matid.insert(insert_idx, -1);
+    model.geom_group.insert(insert_idx, 0);
+    model.geom_priority.insert(insert_idx, 0);
+    model.geom_plugin.insert(insert_idx, -1);
+    model
+        .geom_sameframe
+        .insert(insert_idx, SameFrame::Body as u8);
+    model.geom_castshadow.insert(insert_idx, true);
+    insert_slice(&mut model.geom_solref, 2, &mujoco::default_solref());
+    insert_slice(&mut model.geom_solimp, 5, &mujoco::default_solimp());
+    insert_slice(&mut model.geom_size, 3, &[40.0, 40.0, 0.1]);
+    insert_slice(&mut model.geom_aabb, 6, &[0.0; 6]);
+    model.geom_rbound.insert(insert_idx, 0.0);
+    insert_slice(&mut model.geom_pos, 3, &[0.0, 0.0, z]);
+    insert_slice(&mut model.geom_quat, 4, &[1.0, 0.0, 0.0, 0.0]);
+    insert_slice(&mut model.geom_friction, 3, &[1.0, 0.005, 0.0001]);
+    model.geom_margin.insert(insert_idx, 0.0);
+    model.geom_gap.insert(insert_idx, 0.0);
+    insert_slice(&mut model.geom_surfacevel, 6, &[0.0; 6]);
+    model.geom_adhesion.insert(insert_idx, 0.0);
+    insert_slice(&mut model.geom_fluid, 12, &[0.0; 12]);
+    let nuser = dim(model.nuser_geom);
+    if nuser > 0 {
+        let zeros = vec![0.0; nuser];
+        insert_slice(&mut model.geom_user, nuser, &zeros);
+    }
+    insert_f32_slice(&mut model.geom_rgba, 4, &[0.5, 0.5, 0.5, 0.3]);
+
+    let insert_i32 = i32::try_from(insert_idx).unwrap_or(i32::MAX);
+    // Shift geom index references for geoms at or after `insert_idx`.
+    if insert_idx < old_ngeom {
+        for b in 1..dim(model.nbody) {
+            if model.body_geomnum[b] > 0 && model.body_geomadr[b] >= insert_i32 {
+                model.body_geomadr[b] += 1;
+            }
+        }
+        for p in 0..dim(model.npair) {
+            if model.pair_geom1[p] >= insert_i32 {
+                model.pair_geom1[p] += 1;
+            }
+            if model.pair_geom2[p] >= insert_i32 {
+                model.pair_geom2[p] += 1;
+            }
+        }
+        // Shift geom-leaf node ids inside static body BVHs (bodies 1..nbody).
+        for b in 1..dim(model.nbody) {
+            let bvh_num = usize::try_from(model.body_bvhnum[b].max(0)).unwrap_or(0);
+            if bvh_num > 0 {
+                let bvh_adr = usize::try_from(model.body_bvhadr[b].max(0)).unwrap_or(0);
+                for node in bvh_adr..bvh_adr + bvh_num {
+                    if model.bvh_nodeid[node] >= insert_i32 {
+                        model.bvh_nodeid[node] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if world_num == 0 {
+        model.body_geomadr[0] = insert_i32;
+    }
+    model.body_geomnum[0] += 1;
+    // Invalidate world BVH so broadphase/midphase checks all world geoms directly.
+    model.body_bvhadr[0] = -1;
+    model.body_bvhnum[0] = 0;
+
+    // Register "ground" (or empty if already taken) in the name buffer & hash map.
+    let name_bytes: &[u8] = if model.name2id(ObjType::Geom, "ground").is_none() {
+        b"ground\0"
+    } else {
+        b"\0"
+    };
+    let name_adr = i32::try_from(model.names.len()).unwrap_or(0);
+    model.names.extend_from_slice(name_bytes);
+    model.nnames = MjSize::try_from(model.names.len()).unwrap_or(0);
+    model.name_geomadr.insert(insert_idx, name_adr);
+    rebuild_names_map(model);
+
+    let mut data = mujoco::make_data(model);
+    mujoco::set_const_groups(model, &mut data, mujoco::SCGROUP_FIXED);
+    insert_idx
+}
+
+/// Rebuild `model.names_map` and `model.nnames_map` after mutating a `name_*adr` table.
+fn rebuild_names_map(model: &mut MjModel) {
+    let tables: [&[i32]; 23] = [
+        &model.name_bodyadr,
+        &model.name_jntadr,
+        &model.name_geomadr,
+        &model.name_siteadr,
+        &model.name_camadr,
+        &model.name_lightadr,
+        &model.name_flexadr,
+        &model.name_meshadr,
+        &model.name_skinadr,
+        &model.name_hfieldadr,
+        &model.name_texadr,
+        &model.name_matadr,
+        &model.name_pairadr,
+        &model.name_excludeadr,
+        &model.name_eqadr,
+        &model.name_tendonadr,
+        &model.name_actuatoradr,
+        &model.name_sensoradr,
+        &model.name_numericadr,
+        &model.name_textadr,
+        &model.name_tupleadr,
+        &model.name_keyadr,
+        &model.name_pluginadr,
+    ];
+    let total_slots: usize = tables.iter().map(|t| 2 * t.len()).sum();
+    let mut map = vec![-1_i32; total_slots];
+    let mut map_adr = 0_usize;
+    for table in tables {
+        let num_slots = 2 * table.len();
+        if num_slots > 0 {
+            for (idx, &adr) in table.iter().enumerate() {
+                let Ok(start) = usize::try_from(adr) else {
+                    continue;
+                };
+                let Some(tail) = model.names.get(start..) else {
+                    continue;
+                };
+                let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+                let name = &tail[..end];
+                if name.is_empty() {
+                    continue;
+                }
+                let slot_u64 = mujoco::types::hash_string(name, num_slots as u64);
+                let mut slot = usize::try_from(slot_u64).unwrap_or(0) % num_slots;
+                while map[map_adr + slot] >= 0 {
+                    slot = (slot + 1) % num_slots;
+                }
+                map[map_adr + slot] = i32::try_from(idx).unwrap_or(-1);
+            }
+            map_adr += num_slots;
+        }
+    }
+    model.nnames_map = MjSize::try_from(map.len()).unwrap_or(0);
+    model.names_map = map;
 }
 
 #[cfg(test)]
@@ -614,5 +970,57 @@ mod tests {
         assert_relative_eq!(total_mass(&model), 2.0, epsilon = 1e-12);
         assert_eq!(dim(-5), 0);
         assert_eq!(dim(model.nv), 1);
+    }
+
+    #[test]
+    fn ground_plane_and_tendon_jacobian_views() {
+        let mut model = mujoco::load_model_xml_str(SAMPLE_XML, None).expect("compile sample xml");
+        let mut data = mujoco::make_data(&model);
+        let b_link = body_id(&model, "link").expect("link body");
+        let g_rod = geom_id(&model, "rod").expect("rod geom");
+        let t_0 = tendon_id(&model, "t0").expect("t0 tendon");
+
+        qpos_vec_mut(&mut data)[0] = 0.3;
+        qvel_vec_mut(&mut data)[0] = -0.2;
+        mujoco::forward(&model, &mut data);
+
+        let before = model.ngeom;
+        add_ground_plane(&mut model);
+        assert_eq!(model.ngeom, before + 1);
+        let gid = geom_id(&model, "ground").expect("ground plane registered in name map");
+        assert_eq!(model.geom_type[gid], GeomType::Plane as i32);
+        let (ang, lin) = body_com_velocity(&model, &data, b_link);
+        assert!(ang.norm() > 0.0 && lin.norm() > 0.0);
+        assert_relative_eq!(body_pos(&model, b_link), Vector3::new(0.0, 0.0, 1.0));
+        assert_relative_eq!(body_quat(&model, b_link).angle(), 0.0, epsilon = 1e-12);
+        assert_relative_eq!(body_inertia(&model, b_link), Vector3::new(0.05, 0.05, 0.01));
+        assert_relative_eq!(
+            body_ximat(&data, b_link).determinant(),
+            1.0,
+            epsilon = 1e-12
+        );
+        assert_eq!(tendon_name(&model, t_0), Some("t0"));
+        assert!(eq_name(&model, 0).is_none());
+        let j_row = tendon_jacobian_row(&model, &data, t_0);
+        assert_eq!(j_row.len(), 1);
+        assert_relative_eq!(
+            tendon_jacobian_entry(&model, &data, t_0, 0),
+            j_row[0],
+            epsilon = 1e-12
+        );
+        assert_relative_eq!(
+            tendon_jacobian_entry(&model, &data, 99, 0),
+            0.0,
+            epsilon = 1e-12
+        );
+        assert_relative_eq!(body_ipos(&model, b_link), Vector3::new(0.0, 0.0, -0.25));
+        assert_relative_eq!(body_iquat(&model, b_link).angle(), 0.0, epsilon = 1e-12);
+        assert!(geom_pos(&model, g_rod).z <= 0.0);
+        set_geom_friction(&mut model, g_rod, Vector3::new(0.2, 0.01, 0.001));
+        assert_relative_eq!(
+            geom_friction(&model, g_rod),
+            Vector3::new(0.2, 0.01, 0.001),
+            epsilon = 1e-12
+        );
     }
 }

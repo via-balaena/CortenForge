@@ -25,8 +25,8 @@
 use cf_geometry::Aabb;
 use mesh_io::{load_stl, save_stl};
 use mesh_repair::{RepairParams, repair_mesh};
-use sim_core::ConstraintType;
-use sim_mjcf::load_model;
+use mujoco::{ConstraintType, MjData};
+use sim_bridge::{body_inertia, body_xipos, forward_checked, load_xml, step_checked};
 
 /// mm → m: `BodyParts3D` anatomy is in millimetres; the rigid engine is SI.
 const MM_TO_M: f64 = 0.001;
@@ -39,17 +39,16 @@ const DENSITY: f64 = 1900.0;
 
 /// Total normal+friction contact-constraint force magnitude — at rest this
 /// balances the body's weight (Newton's third law).
-fn contact_force(data: &sim_core::Data) -> f64 {
+fn contact_force(data: &MjData) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
     data.efc_type
         .iter()
+        .take(nefc)
         .enumerate()
-        .filter(|(_, ct)| {
-            matches!(
-                ct,
-                ConstraintType::ContactFrictionless
-                    | ConstraintType::ContactPyramidal
-                    | ConstraintType::ContactElliptic
-            )
+        .filter(|&(_, &ct)| {
+            ct == ConstraintType::ContactFrictionless as i32
+                || ct == ConstraintType::ContactPyramidal as i32
+                || ct == ConstraintType::ContactElliptic as i32
         })
         .map(|(i, _)| data.efc_force[i].abs())
         .sum()
@@ -57,7 +56,7 @@ fn contact_force(data: &sim_core::Data) -> f64 {
 
 /// L2 speed over a DOF sub-range (keeps linear m/s and angular rad/s separate
 /// rather than norming mixed units together).
-fn speed(data: &sim_core::Data, skip: usize) -> f64 {
+fn speed(data: &MjData, skip: usize) -> f64 {
     data.qvel
         .iter()
         .skip(skip)
@@ -125,9 +124,9 @@ fn l4_settles_on_a_plane_as_a_rigid_body() {
     // 2. Compile the exact-concave-inertia model, and a convex-hull one purely
     //    to PROVE exact mode is active: a vertebra has a large foramen + gaps
     //    between processes, so the true concave mass MUST be well below the hull.
-    let model = load_model(&scene_mjcf(stl_path, "exact")).expect("exact model");
-    let hull = load_model(&scene_mjcf(stl_path, "convex")).expect("convex model");
-    let (mass, inertia) = (model.body_mass[1], model.body_inertia[1]);
+    let model = load_xml(&scene_mjcf(stl_path, "exact")).expect("exact model");
+    let hull = load_xml(&scene_mjcf(stl_path, "convex")).expect("convex model");
+    let (mass, inertia) = (model.body_mass[1], body_inertia(&model, 1));
     let hull_mass = hull.body_mass[1];
     println!(
         "[inertia] exact mass={:.2} g  hull mass={:.2} g  (exact/hull={:.2})",
@@ -155,33 +154,35 @@ fn l4_settles_on_a_plane_as_a_rigid_body() {
 
     // 3. Drop the (correct) exact-inertia body and watch it settle.
     let weight = mass * 9.81;
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward"); // populate xipos at release
-    let initial_com_z = data.xipos[1].z;
+    let mut data = MjData::new(&model);
+    forward_checked(&model, &mut data).expect("initial forward"); // populate xipos at release
+    let initial_com_z = body_xipos(&data, 1).z;
 
     let n_steps = 1500;
     for step in 0..n_steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if step % 300 == 0 || step == n_steps - 1 {
             println!(
                 "  t={:.2}s  com_z={:.4}  lin={:.5} ang={:.5}  ncon={}  Fc/mg={:.3}",
                 data.time,
-                data.xipos[1].z,
+                body_xipos(&data, 1).z,
                 speed(&data, 0),
                 speed(&data, 3),
-                data.contacts.len(),
+                data.ncon,
                 contact_force(&data) / weight
             );
         }
     }
 
     let (lin, ang) = (speed(&data, 0), speed(&data, 3));
-    let final_com_z = data.xipos[1].z;
+    let final_com_z = body_xipos(&data, 1).z;
     let force_ratio = contact_force(&data) / weight;
+    let ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
     let max_pen = data
-        .contacts
+        .contact
         .iter()
-        .map(|c| c.depth)
+        .take(ncon)
+        .map(|c| -c.dist)
         .fold(0.0_f64, f64::max);
     let any_nan = data.qpos.iter().any(|q| q.is_nan());
     println!(

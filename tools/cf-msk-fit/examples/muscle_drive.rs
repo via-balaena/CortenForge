@@ -28,7 +28,8 @@ use cf_msk_fit::{Fitter, Placement};
 use cf_osim::{joint_id, parse_leg_chain};
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3, VertexColor};
-use sim_mjcf::load_model;
+use mujoco::MjData;
+use sim_bridge::{actuator_id, attach_millard_muscles_from_gainprm, forward_checked, load_xml};
 use std::collections::HashMap;
 
 const MUSCLES: [&str; 4] = ["rect_fem_r", "vas_int_r", "bifemlh_r", "semimem_r"];
@@ -137,44 +138,42 @@ fn main() {
 
     // Forces: the emitted muscle-driven engine twin (Millard actuators).
     let emitted = emit(&sub);
-    let model = load_model(&emitted.mjcf).expect("emitted muscle-driven MJCF must load");
+    let mut model = load_xml(&emitted.mjcf).expect("emitted muscle-driven MJCF must load");
+    attach_millard_muscles_from_gainprm(&mut model, &emitted.muscles);
     let adr: HashMap<String, usize> = emitted
         .driven
         .iter()
         .map(|j| {
             (
                 j.joint.clone(),
-                model.jnt_qpos_adr[joint_id(&model, &j.joint)],
+                usize::try_from(model.jnt_qposadr[joint_id(&model, &j.joint)]).unwrap(),
             )
         })
         .collect();
     let aid: HashMap<&str, usize> = MUSCLES
         .iter()
-        .map(|&m| {
-            (
-                m,
-                model
-                    .actuator_name
-                    .iter()
-                    .position(|n| n.as_deref() == Some(m))
-                    .unwrap(),
-            )
-        })
+        .map(|&m| (m, actuator_id(&model, m).unwrap()))
         .collect();
 
     // Drive every muscle at full activation; read the force at each knee angle.
     let drive_forces = |th: f64| -> HashMap<String, f64> {
-        let mut data = model.make_data();
+        let mut data = MjData::new(&model);
         let coords = HashMap::from([("knee_angle_r".to_string(), th)]);
         for (joint, val) in emitted.qpos_targets(&coords) {
             data.qpos[adr[&joint]] = val;
         }
         for &m in &MUSCLES {
-            for act in model.actuator_act_range(aid[m]) {
-                data.act[act] = 1.0;
+            let a = aid[m];
+            if let (Ok(start), Ok(num)) = (
+                usize::try_from(model.actuator_actadr[a]),
+                usize::try_from(model.actuator_actnum[a]),
+            ) {
+                for act in start..start + num {
+                    data.act[act] = 1.0;
+                }
             }
         }
-        data.forward(&model).expect("forward failed");
+        forward_checked(&model, &mut data).expect("forward failed");
         MUSCLES
             .iter()
             .map(|&m| (m.to_string(), data.actuator_force[aid[m]].abs()))
