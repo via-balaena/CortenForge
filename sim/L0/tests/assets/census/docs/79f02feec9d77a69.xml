@@ -1,1 +1,0 @@
-<mujoco><default><default><joint/></default></default><worldbody><body><joint name="j" type="hinge"/><geom size=".1"/></body></worldbody></mujoco>

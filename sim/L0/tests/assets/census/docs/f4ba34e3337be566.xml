@@ -1,9 +1,0 @@
-<mujoco>
-                <worldbody>
-                    <body name="b">
-                        <frame>
-                            <freejoint/>
-                        </frame>
-                    </body>
-                </worldbody>
-            </mujoco>

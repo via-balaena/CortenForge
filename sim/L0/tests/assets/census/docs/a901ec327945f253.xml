@@ -1,1 +1,0 @@
-<mujoco><include file="inc/world_part.xml"/><include file="nest/outer_main_name.xml"/></mujoco>

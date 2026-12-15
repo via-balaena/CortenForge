@@ -1,6 +1,0 @@
-<mujoco>
-<worldbody>
-<geom class="nope" size=".1"/>
-<geom size="x"/>
-</worldbody>
-</mujoco>

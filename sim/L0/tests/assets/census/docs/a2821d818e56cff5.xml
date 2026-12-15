@@ -1,3 +1,0 @@
-<mujoco><worldbody>
-            <body><joint name="j" type="planar"/><geom size="0.1"/></body>
-        </worldbody></mujoco>

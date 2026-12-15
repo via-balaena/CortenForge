@@ -1,8 +1,0 @@
-<mujoco>
-<!-- a
-b
-c -->
-<worldbody>
-<geom size="x"/>
-</worldbody>
-</mujoco>

@@ -1,5 +1,0 @@
-<mujoco><worldbody>
-  <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 2 3"/>
-    <body name="mid" axisangle="0 0 1 90"><body name="cap"/></body>
-  </body>
-</worldbody></mujoco>

@@ -1,1 +1,0 @@
-<mujoco><compiler fusestatic="true"/><worldbody><geom type="box" size="1 1 .1"/><body pos="0 0 1"><geom size="0.1"/></body><body pos="2 0 1"><joint type="hinge"/><geom size="0.1"/></body><flexcomp name="f" type="grid" count="2 2 1" spacing=".1 .1 .1" pos="0 0 .5" dim="2" radius=".01"/></worldbody></mujoco>

@@ -1,7 +1,0 @@
-<mujoco model="sphere">
-                <worldbody>
-                    <body name="ball" pos="0 0 1">
-                        <geom type="sphere" size="0.1" mass="1.0"/>
-                    </body>
-                </worldbody>
-            </mujoco>

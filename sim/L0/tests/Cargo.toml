@@ -1,66 +1,46 @@
 [package]
 name = "sim-conformance-tests"
-description = "MuJoCo conformance tests and integration tests for CortenForge simulation crates"
+description = "Domain integration tests for CortenForge simulation crates (bridge, thermostat, plugins, extensions, batch)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 # Coverage criterion N/A: this crate has no src/ at all — only [[test]]
-# integration targets (mujoco_conformance, integration). --lib errors
-# with "no library targets found".
+# integration targets. --lib errors with "no library targets found".
 [package.metadata.cortenforge]
 tier = "L0-integration"
 grading_profile = "integration-only"
 
 [dependencies]
-# MJCF loader under test in the conformance suite
-sim-mjcf = { workspace = true }
-# URDF loader under test in the conformance suite
-sim-urdf = { workspace = true }
-# Physics Model / Data being stepped and compared against MuJoCo; its test
-# fixtures' structural checks run over the census documents
-sim-core = { workspace = true, features = ["test-fixtures"] }
-# BodyId / Pose primitives shared by fixtures and assertions
-sim-types = { workspace = true }
+# Float-tolerance assertions for domain checks
+approx = { workspace = true }
+# Geometry primitives and SDF grids for CSG SDF integration tests
+cf-geometry = { workspace = true }
+# Pure-Rust MuJoCo 4.1+ physics engine (with CortenForge extensions)
+mujoco = { workspace = true }
 # Matrix / vector primitives for state comparison and fixture construction
 nalgebra = { workspace = true }
-# Float-tolerance assertions for conformance deltas vs MuJoCo reference
-approx = { workspace = true }
+# Layer-0 bridge: BatchSim, CsgSdfPlugin, Hill/Millard muscles, param_fd, validation, fixtures
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
+# BodyId / Pose primitives shared by fixtures and assertions
+sim-types = { workspace = true }
 
 [dev-dependencies]
-# PR 1b regression test — parallel_matches_sequential_with_langevin
-# exercises BatchSim::new_per_env with a LangevinThermostat stack.
+# Reads OpenSim reference JSON curves for Millard2012 cross-checks
+serde_json = { workspace = true }
+# Exercises BatchSim::new_per_env with LangevinThermostat and mixed joint layouts
 sim-thermostat = { workspace = true }
-# The parity census (mujoco_conformance/layer_e_census) reads MuJoCo's golden
-# JSON. `float_roundtrip` parses each number to the f64 Python wrote, not to a
-# neighbour; the feature unifies into every crate built with serde_json in the
-# same build.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
-
-[[test]]
-name = "mujoco_conformance"
-path = "mujoco_conformance/mod.rs"
 
 [[test]]
 name = "integration"
 path = "integration/mod.rs"
 
-# The storage EPA takes, counted by a global allocator: a binary of its own, so that
-# the allocator counts no other test's work.
-[[test]]
-name = "epa_storage"
-path = "epa_storage.rs"
-
-# The corpus harness of the Rigid verification protocol (scripts/corpus_harness.rs
-# says how it is run). An example, so it is built and linted with the crate.
-[[example]]
-name = "corpus_harness"
-path = "scripts/corpus_harness.rs"
-
 [features]
 default = []
-# Forwards to sim-core's parallel feature so the PR 1b regression
-# test can exercise both the rayon par_iter_mut step_all path and
-# the sequential fallback from a single test-crate invocation.
-parallel = ["sim-core/parallel"]
+# Forwards to sim-bridge's parallel feature so the Langevin scheduler-independence
+# regression exercises both the rayon parallel path and the sequential path.
+parallel = ["sim-bridge/parallel"]
+
+[lints]
+workspace = true

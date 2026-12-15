@@ -1,5 +1,0 @@
-<mujoco>
-<include file="inc.xml"/>
-<sensor><framepos objtype="body" objname="a>
-b"/></sensor>
-</mujoco>

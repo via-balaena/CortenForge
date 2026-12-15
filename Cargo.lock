@@ -10141,11 +10141,11 @@ name = "sim-conformance-tests"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-thermostat",
  "cortenforge-sim-types",
- "cortenforge-sim-urdf",
  "nalgebra 0.34.2",
  "serde_json",
 ]
@@ -10154,7 +10154,9 @@ dependencies = [
 name = "sim-core-benches"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "criterion",
  "nalgebra 0.34.2",
  "rand 0.9.2",
