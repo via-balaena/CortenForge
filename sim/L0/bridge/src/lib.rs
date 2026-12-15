@@ -12,6 +12,7 @@
 #![warn(missing_docs)]
 
 pub use mujoco;
+pub use nalgebra;
 pub use sim_types::Pose;
 
 /// Compile an MJCF XML string with no virtual filesystem (`mujoco::load_model_xml_str(xml, None)`).
@@ -20,6 +21,14 @@ pub use sim_types::Pose;
 /// Returns [`mujoco::SpecError`] if the XML is malformed or fails compilation.
 pub fn load_xml(xml: &str) -> Result<mujoco::MjModel, mujoco::SpecError> {
     mujoco::load_model_xml_str(xml, None)
+}
+
+/// Compile a URDF XML string with no virtual filesystem (`mujoco::load_model_urdf_str(xml, None)`).
+///
+/// # Errors
+/// Returns [`mujoco::SpecError`] if the URDF XML is malformed or fails compilation.
+pub fn load_urdf(xml: &str) -> Result<mujoco::MjModel, mujoco::SpecError> {
+    mujoco::load_model_urdf_str(xml, None)
 }
 
 pub mod batch;
@@ -68,17 +77,18 @@ pub use validation::{
 };
 pub use views::{
     actuator_id, actuator_name, add_ground_plane, add_ground_plane_at, add_sdf_geom_on_body,
-    body_ancestor_joints, body_com_velocity, body_id, body_inertia, body_ipos, body_iquat,
-    body_jnt_range, body_name, body_pos, body_pose, body_quat, body_xfrc, body_ximat, body_xipos,
-    body_xpos, body_xquat, ctrl_vec, dense_mass_matrix, dim, efc_jacobian_row, eq_name,
-    eulerdamp_applies, geom_friction, geom_id, geom_name, geom_pos, geom_pose, geom_xmat,
-    geom_xpos, geom_xquat, id2name, is_ancestor_joint, jac_point, joint_axis, joint_id, joint_name,
-    joint_pos, mat3_from_mj, mocap_pos, mocap_quat, name2id, qacc_vec, qfrc_applied_vec,
-    qfrc_passive_vec, qpos_vec, qpos_vec_mut, quat_from_mat3, quat_from_mj, quat_to_mj, qvel_vec,
-    qvel_vec_mut, refresh_model_const, sensor_id, sensor_name, sensor_slice, sensordata_vec,
-    set_body_xfrc, set_geom_friction, set_mocap_pose, site_id, site_name, site_pose, site_xmat,
-    site_xpos, tendon_id, tendon_jacobian_entry, tendon_jacobian_row, tendon_name, total_energy,
-    total_mass, xmat_mat3,
+    body_ancestor_joints, body_com_velocity, body_geom_range, body_id, body_inertia, body_ipos,
+    body_iquat, body_jnt_range, body_name, body_pos, body_pose, body_quat, body_xfrc, body_ximat,
+    body_xipos, body_xmat, body_xpos, body_xquat, ctrl_vec, dense_mass_matrix, dim,
+    efc_jacobian_row, eq_name, eulerdamp_applies, geom_friction, geom_id, geom_name, geom_pos,
+    geom_pose, geom_size, geom_xmat, geom_xpos, geom_xquat, id2name, is_ancestor_joint, jac_point,
+    joint_axis, joint_id, joint_name, joint_pos, mat3_from_mj, mesh_indexed, mocap_pos, mocap_quat,
+    muscle_f0, name2id, qacc_vec, qfrc_applied_vec, qfrc_passive_vec, qpos_vec, qpos_vec_mut,
+    quat_from_mat3, quat_from_mj, quat_to_mj, qvel_vec, qvel_vec_mut, refresh_model_const,
+    sensor_id, sensor_name, sensor_slice, sensordata_vec, set_body_xfrc, set_geom_friction,
+    set_mocap_pose, site_id, site_name, site_pose, site_xmat, site_xpos, subtree_com, tendon_id,
+    tendon_jacobian_entry, tendon_jacobian_row, tendon_name, total_energy, total_mass, wrap_xpos,
+    xmat_mat3,
 };
 
 #[cfg(test)]

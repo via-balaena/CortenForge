@@ -8,40 +8,38 @@
 //! a domain umbrella) verbatim. It adds no logic of its own, and it is
 //! deliberately **headless** — no Bevy, GUI, or GPU crate is pulled in, so
 //! every app compiling against it stays headless too.
-//!
-//! ```
-//! // The two domain umbrellas give you the whole toolkit through one dep:
-//! use cortenforge::sim;   // rigid + soft physics, coupling, RL/opt
-//! use cortenforge::mesh;  // load/repair/measure/print meshes
-//! ```
+#![cfg_attr(
+    all(feature = "sim", feature = "mesh"),
+    doc = "\n```rust\n// The two domain umbrellas give you the whole toolkit through one dep:\nuse cortenforge::sim;   // rigid + soft physics, coupling, RL/opt\nuse cortenforge::mesh;  // load/repair/measure/print meshes\n```\n"
+)]
 //!
 //! ## Capability map — start here
 //!
-//! ### Simulation & co-design — [`sim`]
+//! ### Simulation & co-design (`feature = "sim"`, on by default)
 //! The flagship headless spine, one umbrella (`cortenforge::sim`):
-//! - [`sim::core`] — rigid-body dynamics (MuJoCo-compatible).
-//! - [`sim::soft`] — backward-Euler soft-body FEM with IFT gradients.
-//! - [`sim::coupling`] — differentiable soft↔rigid coupling.
-//! - [`sim::mjcf`] / [`sim::urdf`] — model I/O.
-//! - [`sim::ml_chassis`] / [`sim::rl`] / [`sim::opt`] — the learning + optimization stack.
-//! - [`sim::thermostat`] / [`sim::therm_env`] — thermodynamic computing.
+//! - `sim::mujoco` — pure-Rust MuJoCo 4.1+ physics engine and MJCF/URDF compiler.
+//! - `sim::bridge` — Layer-0 adapter (`nalgebra` views, SDF/muscle plugins, parameter Jacobians).
+//! - `sim::soft` — backward-Euler soft-body FEM with IFT gradients.
+//! - `sim::coupling` — differentiable soft↔rigid coupling.
+//! - `sim::ml_chassis` / `sim::rl` / `sim::opt` — the learning + optimization stack.
+//! - `sim::thermostat` / `sim::therm_env` — thermodynamic computing.
 //!
-//! ### Mesh processing — [`mesh`]
+//! ### Mesh processing (`feature = "mesh"`, on by default)
 //! The full mesh toolkit, one umbrella (`cortenforge::mesh`):
-//! - [`mesh::types`] — core mesh types (`IndexedMesh`, `Triangle`, `Aabb`).
-//! - [`mesh::io`] — mesh I/O (STL/OBJ/PLY/3MF; `threemf` enabled).
-//! - [`mesh::repair`] / [`mesh::sdf`] / [`mesh::offset`] / [`mesh::shell`] — core operations.
-//! - [`mesh::measure`] / [`mesh::printability`] / [`mesh::lattice`] — analysis + 3D-printing.
+//! - `mesh::types` — core mesh types (`IndexedMesh`, `Triangle`, `Aabb`).
+//! - `mesh::io` — mesh I/O (STL/OBJ/PLY/3MF; `threemf` enabled).
+//! - `mesh::repair` / `mesh::sdf` / `mesh::offset` / `mesh::shell` — core operations.
+//! - `mesh::measure` / `mesh::printability` / `mesh::lattice` — analysis + 3D-printing.
 //!
-//! ### Foundation kernels
-//! - [`cf_geometry`] — geometry primitives (`Aabb`, `Shape`, `Sdf`).
-//! - [`cf_spatial`] — spatial-math primitives.
+//! ### Foundation kernels (`feature = "sim"` or `feature = "fabrication"`)
+//! - `cf_geometry` — geometry primitives (`Aabb`, `Shape`, `Sdf`).
+//! - `cf_spatial` — spatial-math primitives.
 //!
-//! ### Design & fabrication
-//! - [`cf_design`] — implicit-surface design kernel.
-//! - [`cf_cap_planes`] — cap-plane parsing.
-//! - [`cf_device_types`] — shared device-design domain types.
-//! - [`cf_scan_prep_core`] — headless scan-prep (repair / cap / centerline / trim).
+//! ### Design & fabrication (`feature = "fabrication"`, on by default)
+//! - `cf_design` — implicit-surface design kernel.
+//! - `cf_cap_planes` — cap-plane parsing.
+//! - `cf_device_types` — shared device-design domain types.
+//! - `cf_scan_prep_core` — headless scan-prep (repair / cap / centerline / trim).
 //!
 //! Mold generation (`cf-cast`) and the scan→cast bridge (`cf-cast-cli`) are not
 //! re-exported for now: they are not published yet. Depend on them from the
@@ -51,8 +49,8 @@
 // Simulation & co-design
 // =============================================================================
 
-/// Headless simulation & co-design umbrella — `sim::core`, `sim::soft`,
-/// `sim::coupling`, `sim::rl`, and the rest of the headless spine.
+/// Headless simulation & co-design umbrella — `sim::mujoco`, `sim::bridge`,
+/// `sim::soft`, `sim::coupling`, `sim::rl`, and the rest of the headless spine.
 ///
 /// Requires the `sim` feature (on by default).
 #[cfg(feature = "sim")]
@@ -105,8 +103,9 @@ pub use cf_device_types;
 #[cfg(feature = "fabrication")]
 pub use cf_scan_prep_core;
 
-// The README's Rust block runs as a doctest, so the paths it shows stay real.
-#[cfg(doctest)]
+// The README's Rust block runs as a doctest when all default domains are enabled,
+// so the paths it shows stay real while `--no-default-features --doc` still passes.
+#[cfg(all(doctest, feature = "sim", feature = "mesh", feature = "fabrication"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 

@@ -3,7 +3,7 @@
 //! This example demonstrates loading an MJCF model and simulating it using
 //! the unified Model/Data physics pipeline. It showcases:
 //!
-//! 1. `sim_mjcf::load_model()` to parse MJCF directly into a `Model`
+//! 1. `sim_bevy::prelude::load_model()` to parse MJCF directly into an `MjModel`
 //! 2. `PhysicsModel` and `PhysicsData` Bevy resources
 //! 3. `ModelBodyIndex` components linking entities to bodies
 //! 4. Forward kinematics computing all body poses from joint state
@@ -26,11 +26,12 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use bevy::prelude::*;
+use mujoco::EnableFlags;
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::vec3_from_vector;
 use sim_bevy::model_data::{ModelBodyIndex, PhysicsData, PhysicsModel, sync_model_data_to_bevy};
-use sim_core::ENABLE_ENERGY;
-use sim_mjcf::load_model;
+use sim_bevy::prelude::load_model;
+use sim_bridge::{body_xpos, dim, forward_checked, step_checked, total_energy};
 
 // ============================================================================
 // MJCF Model Definition
@@ -200,17 +201,17 @@ fn setup_physics_and_scene(
             return;
         }
     };
-    model.enableflags |= ENABLE_ENERGY;
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
 
     // Create data and run forward kinematics
-    let mut data = model.make_data();
-    if let Err(e) = data.forward(&model) {
+    let mut data = mujoco::make_data(&model);
+    if let Err(e) = forward_checked(&model, &mut data) {
         eprintln!("Forward kinematics failed: {e}");
         return;
     }
 
     // Store initial energy
-    let initial_energy = data.energy_kinetic + data.energy_potential;
+    let initial_energy = total_energy(&data);
 
     // Print model information
     println!("=============================================");
@@ -229,7 +230,7 @@ fn setup_physics_and_scene(
     println!("---------------------------------------------");
     println!("Initial state:");
     println!("  E₀ = {:.4} J", initial_energy);
-    println!("  dt = {:.5} s", model.timestep);
+    println!("  dt = {:.5} s", model.opt.timestep);
     println!("=============================================");
     println!("Key invariants:");
     println!("  - MJCF parsed directly to Model (no World)");
@@ -295,8 +296,8 @@ fn setup_physics_and_scene(
     ];
 
     // Spawn visual representations for each body (skip world body 0)
-    for body_id in 1..model.nbody {
-        let bob_pos = vec3_from_vector(&data.xpos[body_id]);
+    for body_id in 1..dim(model.nbody) {
+        let bob_pos = vec3_from_vector(&body_xpos(&data, body_id));
         let color_idx = (body_id - 1) % body_colors.len();
 
         commands.spawn((
@@ -325,7 +326,7 @@ fn setup_physics_and_scene(
 /// `step_model_data` from the module which does a single step per frame.
 fn step_physics_with_substeps(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>) {
     for _ in 0..SUBSTEPS {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -343,7 +344,7 @@ fn debug_info(
     if data.time - state.last_print_time > interval {
         state.last_print_time = data.time;
 
-        let energy = data.energy_kinetic + data.energy_potential;
+        let energy = total_energy(&data);
         let energy_error = if initial.0.abs() > 1e-10 {
             (energy - initial.0).abs() / initial.0.abs() * 100.0
         } else {
@@ -351,7 +352,7 @@ fn debug_info(
         };
 
         // Get torso position (body 1)
-        let torso_pos = &data.xpos[1];
+        let torso_pos = body_xpos(&data, 1);
 
         println!(
             "t={:.1}s  Torso=[{:+.2}, {:+.2}, {:+.2}]  E={:.2}J  ΔE={:.2}%  nq={}  nv={}",

@@ -26,12 +26,10 @@ cf-bevy-common = { workspace = true }
 
 # BodyId / Pose primitives threaded from Layer 0 into Bevy ECS components
 sim-types = { workspace = true }
-# Physics Model / Data stepped by the Bevy app's simulation system
-sim-core = { workspace = true }
-# MJCF scene loader that seeds the Bevy scene tree
-sim-mjcf = { workspace = true }
-# URDF scene loader reused alongside sim-mjcf for robot description files
-sim-urdf = { workspace = true }
+# Pure-Rust MuJoCo physics Model / Data stepped by the Bevy app's simulation system
+mujoco = { workspace = true }
+# Layer-0 MuJoCo bridge (MJCF/URDF loading, nalgebra views, BatchSim, validation)
+sim-bridge = { workspace = true }
 
 # Matrix / vector / rotation primitives converted into Bevy Transform
 nalgebra = { workspace = true }
@@ -60,6 +58,10 @@ bevy = { workspace = true, default-features = false, features = [
 # Note: For faster local iteration, run with:
 #   cargo run --features bevy/dynamic_linking
 # Do NOT add dynamic_linking to dev-dependencies - it causes Windows linker failures in CI
+
+[dev-dependencies]
+# Canonical model fixtures (pendulums, etc.) used by sim-bevy example apps.
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
 
 [features]
 default = []

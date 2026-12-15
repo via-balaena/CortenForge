@@ -1,7 +1,7 @@
 //! Bevy visualization for CortenForge physics simulation.
 //!
 //! This crate is **Layer 1** - it depends on Bevy and provides visualization
-//! for the Layer 0 simulation crates (`sim-core`, `sim-types`, etc.).
+//! for the Layer 0 simulation crates (`mujoco`, `sim-bridge`, `sim-types`).
 //!
 //! # Architecture
 //!
@@ -121,8 +121,8 @@ pub mod prelude {
     };
     pub use crate::plugin::SimViewerPlugin;
     pub use crate::resources::{
-        BodyEntityMap, CachedContacts, DebugColors, MuscleVisualData, MuscleVisualization,
-        TendonVisualData, TendonVisualization, ViewerConfig,
+        BodyEntityMap, CachedContacts, ContactPoint, DebugColors, MuscleVisualData,
+        MuscleVisualization, TendonVisualData, TendonVisualization, ViewerConfig,
     };
     pub use crate::scene::ExampleScene;
     pub use crate::sensor_viz::{
@@ -131,10 +131,10 @@ pub mod prelude {
     };
     pub use crate::systems::update_cached_contacts;
 
-    // Re-export Model/Data types from sim-core for convenience
-    pub use sim_core::{Data, Model};
-    // Re-export MJCF loader for convenient Model creation
-    pub use sim_mjcf::load_model;
-    // Re-export URDF loader
-    pub use sim_urdf::load_urdf_model;
+    // Re-export Model/Data types from mujoco for convenience
+    pub use mujoco::{MjData, MjModel};
+    // Re-export MJCF and URDF loaders
+    pub use sim_bridge::{
+        load_urdf, load_urdf as load_urdf_model, load_xml, load_xml as load_model,
+    };
 }

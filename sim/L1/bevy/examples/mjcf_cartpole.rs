@@ -17,11 +17,14 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
+use mujoco::{EnableFlags, JointType};
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::{quat_from_unit_quaternion, vec3_from_vector};
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
 use sim_bevy::prelude::{load_model, spawn_model_geoms};
-use sim_core::{ENABLE_ENERGY, MjJointType};
+use sim_bridge::{
+    body_xpos, body_xquat, dim, forward_checked, joint_axis, step_checked, total_energy,
+};
 
 // ============================================================================
 // MJCF Model Definition
@@ -159,16 +162,16 @@ fn setup(
 ) {
     // Load MJCF and enable energy tracking
     let mut model = load_model(CARTPOLE_MJCF).expect("Failed to load MJCF");
-    model.enableflags |= ENABLE_ENERGY;
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Start with pole slightly tilted — unstable, will fall
     data.qpos[1] = INITIAL_TILT;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Initial energy
-    let e0 = data.energy_kinetic + data.energy_potential;
+    let e0 = total_energy(&data);
 
     // Auto-spawn visual entities for all geoms (rail, cart box, pole capsule)
     spawn_model_geoms(
@@ -252,10 +255,10 @@ fn restart(
     data.ctrl.fill(0.0);
     data.time = 0.0;
     data.qpos[1] = INITIAL_TILT;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Reset energy baseline
-    initial.0 = data.energy_kinetic + data.energy_potential;
+    initial.0 = total_energy(&data);
 
     // Reset game timer (keep high score)
     game.balance_start = Some(0.0);
@@ -271,9 +274,9 @@ fn restart(
 /// Step physics in sync with wall-clock time.
 fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -313,13 +316,15 @@ fn draw_joint_axes(
         return;
     }
 
-    for jnt_id in 0..model.njnt {
-        let body_id = model.jnt_body[jnt_id];
-        let axis_local = &model.jnt_axis[jnt_id];
+    for jnt_id in 0..dim(model.njnt) {
+        let Ok(body_id) = usize::try_from(model.jnt_bodyid[jnt_id]) else {
+            continue;
+        };
+        let axis_local = joint_axis(&model, jnt_id);
 
-        let body_pos = vec3_from_vector(&data.xpos[body_id]);
-        let body_quat = quat_from_unit_quaternion(&data.xquat[body_id]);
-        let axis_world = body_quat * vec3_from_vector(axis_local);
+        let body_pos = vec3_from_vector(&body_xpos(&data, body_id));
+        let body_quat = quat_from_unit_quaternion(&body_xquat(&data, body_id));
+        let axis_world = body_quat * vec3_from_vector(&axis_local);
 
         let half_len = 0.4;
         let start = body_pos - axis_world * half_len;
@@ -354,27 +359,31 @@ fn draw_joint_limits(
 
     let limit_color = Color::srgb(1.0, 0.5, 0.0);
 
-    for jnt_id in 0..model.njnt {
+    for jnt_id in 0..dim(model.njnt) {
         if !model.jnt_limited[jnt_id] {
             continue;
         }
 
         // Only draw limit gizmos for slide joints
-        if model.jnt_type[jnt_id] != MjJointType::Slide {
+        if JointType::try_from(model.jnt_type[jnt_id]).ok() != Some(JointType::Slide) {
             continue;
         }
 
-        let body_id = model.jnt_body[jnt_id];
-        let (lo, hi) = model.jnt_range[jnt_id];
-        let axis_local = &model.jnt_axis[jnt_id];
+        let Ok(body_id) = usize::try_from(model.jnt_bodyid[jnt_id]) else {
+            continue;
+        };
+        let (lo, hi) = (model.jnt_range[2 * jnt_id], model.jnt_range[2 * jnt_id + 1]);
+        let axis_local = joint_axis(&model, jnt_id);
 
-        let body_quat = quat_from_unit_quaternion(&data.xquat[body_id]);
-        let axis_world = body_quat * vec3_from_vector(axis_local);
+        let body_quat = quat_from_unit_quaternion(&body_xquat(&data, body_id));
+        let axis_world = body_quat * vec3_from_vector(&axis_local);
 
         // Slide limits are positions along the axis from the joint origin.
         // Parent body position is the reference for the slider.
-        let parent_id = model.body_parent[body_id];
-        let parent_pos = vec3_from_vector(&data.xpos[parent_id]);
+        let Ok(parent_id) = usize::try_from(model.body_parentid[body_id]) else {
+            continue;
+        };
+        let parent_pos = vec3_from_vector(&body_xpos(&data, parent_id));
 
         let lo_pos = parent_pos + axis_world * lo as f32;
         let hi_pos = parent_pos + axis_world * hi as f32;
@@ -398,7 +407,9 @@ fn draw_joint_limits(
         gizmos.sphere(Isometry3d::from_translation(hi_pos), 0.03, limit_color);
 
         // Current position marker (green)
-        let qpos_adr = model.jnt_qpos_adr[jnt_id];
+        let Ok(qpos_adr) = usize::try_from(model.jnt_qposadr[jnt_id]) else {
+            continue;
+        };
         let current = data.qpos[qpos_adr];
         let cur_pos = parent_pos + axis_world * current as f32;
         gizmos.sphere(

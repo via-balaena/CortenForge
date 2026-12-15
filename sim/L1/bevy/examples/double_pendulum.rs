@@ -27,10 +27,11 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use bevy::prelude::*;
+use mujoco::{EnableFlags, Integrator};
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::vec3_from_vector;
 use sim_bevy::model_data::{ModelBodyIndex, PhysicsData, PhysicsModel, step_model_data};
-use sim_core::{ENABLE_ENERGY, Integrator, Model};
+use sim_bridge::{body_xipos, fixtures::n_link_pendulum, forward_checked};
 use std::f64::consts::PI;
 
 // ============================================================================
@@ -84,31 +85,28 @@ fn setup_physics_and_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Create the physics model using factory method
-    let mut model = Model::double_pendulum(LINK_LENGTH, LINK_MASS);
-    model.enableflags |= ENABLE_ENERGY;
+    let mut model = n_link_pendulum(2, LINK_LENGTH, LINK_MASS);
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
 
     // RK4 for better energy conservation on chaotic systems
-    model.integrator = Integrator::RungeKutta4;
+    model.opt.integrator = Integrator::Rk4 as i32;
 
     // Light damping for realism (air resistance)
-    for d in model.jnt_damping.iter_mut() {
-        *d = 0.01;
-    }
-    for d in model.dof_damping.iter_mut() {
+    for d in &mut model.dof_damping {
         *d = 0.01;
     }
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Set initial angles
     data.qpos[0] = INITIAL_THETA1;
     data.qpos[1] = INITIAL_THETA2;
 
     // Compute initial body poses via forward kinematics
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Store initial energy for validation
-    let initial_energy = data.energy_kinetic + data.energy_potential;
+    let initial_energy = data.energy[0] + data.energy[1];
 
     // Print system info
     println!("=============================================");
@@ -130,7 +128,7 @@ fn setup_physics_and_scene(
         INITIAL_THETA2.to_degrees()
     );
     println!("  E₀ = {:.4} J (initial energy)", initial_energy);
-    println!("  dt = {:.5} s (timestep)", model.timestep);
+    println!("  dt = {:.5} s (timestep)", model.opt.timestep);
     println!("=============================================");
     println!("Key invariants to observe:");
     println!("  - qpos/qvel hold the joints' state");
@@ -141,8 +139,8 @@ fn setup_physics_and_scene(
     println!();
 
     // Get initial COM positions for entity spawning (xipos, not xpos)
-    let bob1_pos = vec3_from_vector(&data.xipos[1]);
-    let bob2_pos = vec3_from_vector(&data.xipos[2]);
+    let bob1_pos = vec3_from_vector(&body_xipos(&data, 1));
+    let bob2_pos = vec3_from_vector(&body_xipos(&data, 2));
 
     // Camera with orbit controls
     let orbit = OrbitCamera::new()
@@ -266,16 +264,17 @@ fn sync_rods_and_debug(
     initial_energy: Res<InitialEnergy>,
 ) {
     // Sync bob positions from xipos (COM), not xpos (joint frame)
+    let nbody = data.xipos.len() / 3;
     for (body_idx, mut transform) in &mut bobs {
         let idx = body_idx.0;
-        if idx < data.xipos.len() {
-            transform.translation = vec3_from_vector(&data.xipos[idx]);
+        if idx < nbody {
+            transform.translation = vec3_from_vector(&body_xipos(&data, idx));
         }
     }
 
     let pivot = Vec3::ZERO;
-    let bob1_pos = vec3_from_vector(&data.xipos[1]);
-    let bob2_pos = vec3_from_vector(&data.xipos[2]);
+    let bob1_pos = vec3_from_vector(&body_xipos(&data, 1));
+    let bob2_pos = vec3_from_vector(&body_xipos(&data, 2));
 
     // Update first rod (pivot to bob1)
     for mut transform in rod1_query.iter_mut() {
@@ -292,7 +291,7 @@ fn sync_rods_and_debug(
     if data.time - state.last_print_time > interval {
         state.last_print_time = data.time;
 
-        let energy = data.energy_kinetic + data.energy_potential;
+        let energy = data.energy[0] + data.energy[1];
         let energy_error = (energy - initial_energy.0).abs() / initial_energy.0 * 100.0;
 
         let theta1 = data.qpos[0];

@@ -3,9 +3,9 @@
 //! This module provides resources and systems for the new Model/Data physics
 //! pipeline, which follows `MuJoCo`'s architecture:
 //!
-//! - [`Model`] holds what stepping reads and does not write (its fields may be
-//!   edited between steps; see sim-core's `Model::recompute_derived`)
-//! - [`Data`] is dynamic: the state and what the forward pass computes from it
+//! - [`MjModel`] holds what stepping reads and does not write (its fields may be
+//!   edited between steps; see [`sim_bridge::refresh_model_const`])
+//! - [`MjData`] is dynamic: the state and what the forward pass computes from it
 //! - Body poses (xpos/xquat) are computed via forward kinematics
 //!
 //! # Architecture
@@ -46,11 +46,13 @@
 //! }
 //! ```
 
-use std::sync::Arc;
-
 use bevy::prelude::*;
 use cf_geometry::Shape;
-use sim_core::{Data, GeomType, Model};
+use mujoco::{GeomType, MjData, MjModel};
+use sim_bridge::{
+    body_geom_range, body_xmat, body_xpos, body_xquat, dim, forward_checked, geom_id, geom_name,
+    geom_size, geom_xmat, geom_xpos, mesh_indexed, muscle_f0, site_xmat, site_xpos, step_checked,
+};
 
 use crate::convert::{quat_from_physics_matrix, quat_from_unit_quaternion, vec3_from_vector};
 use crate::mesh::{mesh_from_shape, triangle_mesh_from_indexed};
@@ -75,24 +77,24 @@ use crate::mesh::{mesh_from_shape, triangle_mesh_from_indexed};
 /// }
 /// ```
 #[derive(Resource)]
-pub struct PhysicsModel(pub Model);
+pub struct PhysicsModel(pub MjModel);
 
 impl PhysicsModel {
     /// Create a new physics model resource.
     #[must_use]
-    pub fn new(model: Model) -> Self {
+    pub fn new(model: MjModel) -> Self {
         Self(model)
     }
 
     /// Get a reference to the underlying model.
     #[must_use]
-    pub fn model(&self) -> &Model {
+    pub fn model(&self) -> &MjModel {
         &self.0
     }
 }
 
 impl std::ops::Deref for PhysicsModel {
-    type Target = Model;
+    type Target = MjModel;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -101,46 +103,46 @@ impl std::ops::Deref for PhysicsModel {
 
 /// Bevy resource wrapping the dynamic physics data.
 ///
-/// The data contains the current simulation state (sim-core's `Data` doc
-/// lists it: `qpos` and `qvel` among it) and what the forward pass computes
-/// from it (body poses, forces, contacts).
+/// The data contains the current simulation state (`qpos`, `qvel`, `act`,
+/// controls) and what the forward pass computes from it (body poses, forces,
+/// contacts).
 ///
 /// # Example
 ///
 /// ```ignore
 /// fn setup(model: Res<PhysicsModel>, mut commands: Commands) {
-///     let data = model.make_data();
+///     let data = mujoco::make_data(&model);
 ///     commands.insert_resource(PhysicsData(data));
 /// }
 ///
 /// fn step(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>) {
-///     data.step(&model).expect("step failed");
+///     sim_bridge::step_checked(&model, &mut data).expect("step failed");
 /// }
 /// ```
 #[derive(Resource)]
-pub struct PhysicsData(pub Data);
+pub struct PhysicsData(pub MjData);
 
 impl PhysicsData {
     /// Create a new physics data resource.
     #[must_use]
-    pub fn new(data: Data) -> Self {
+    pub fn new(data: MjData) -> Self {
         Self(data)
     }
 
     /// Get a reference to the underlying data.
     #[must_use]
-    pub fn data(&self) -> &Data {
+    pub fn data(&self) -> &MjData {
         &self.0
     }
 
     /// Get a mutable reference to the underlying data.
-    pub fn data_mut(&mut self) -> &mut Data {
+    pub fn data_mut(&mut self) -> &mut MjData {
         &mut self.0
     }
 }
 
 impl std::ops::Deref for PhysicsData {
-    type Target = Data;
+    type Target = MjData;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -254,14 +256,14 @@ pub struct ModelDataRoot;
 /// ```
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters
 pub fn step_model_data(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>) {
-    if let Err(e) = data.0.step(&model.0) {
+    if let Err(e) = step_checked(&model.0, &mut data.0) {
         eprintln!("Physics step failed: {e}");
         return;
     }
     // Refresh derived quantities (sensors, geom/body poses, energy) so they
     // match the post-integration qpos/qvel. Without this, these fields lag
     // by one timestep — the MuJoCo pipeline computes them BEFORE integration.
-    if let Err(e) = data.0.forward(&model.0) {
+    if let Err(e) = forward_checked(&model.0, &mut data.0) {
         eprintln!("Post-step forward failed: {e}");
     }
 }
@@ -303,10 +305,10 @@ pub fn step_physics_realtime(
     mut acc: ResMut<PhysicsAccumulator>,
 ) {
     acc.0 += time.delta_secs_f64();
-    let dt_sim = model.0.timestep;
+    let dt_sim = model.0.opt.timestep;
     let mut steps = 0;
     while acc.0 >= dt_sim && steps < 200 {
-        if let Err(e) = data.0.step(&model.0) {
+        if let Err(e) = step_checked(&model.0, &mut data.0) {
             eprintln!("Physics step failed: {e}");
             break;
         }
@@ -317,27 +319,27 @@ pub fn step_physics_realtime(
     // match the post-integration qpos/qvel. Without this, these fields lag
     // by one timestep — the MuJoCo pipeline computes them BEFORE integration.
     if steps > 0 {
-        if let Err(e) = data.0.forward(&model.0) {
+        if let Err(e) = forward_checked(&model.0, &mut data.0) {
             eprintln!("Post-step forward failed: {e}");
         }
     } else if data.0.time == 0.0 {
         // First frame: no steps taken (Bevy delta_t = 0), but ensure derived
         // quantities (actuator_moment, site_xpos, etc.) are populated so
         // PostUpdate systems don't see stale zeros.
-        let _ = data.0.forward(&model.0);
+        let _ = forward_checked(&model.0, &mut data.0);
     }
 }
 
-/// Copy only the fields needed for rendering and HUD from one [`Data`] to another.
+/// Copy only the fields needed for rendering and HUD from one [`MjData`] to another.
 ///
-/// This is a lighter alternative to `Data::clone()` for "Pattern B" examples
-/// where a `SimEnv` owns the authoritative `Data` and [`PhysicsData`] is used
+/// This is a lighter alternative to `MjData::clone()` for "Pattern B" examples
+/// where a `SimEnv` owns the authoritative `MjData` and [`PhysicsData`] is used
 /// only for rendering.  In steady state (same model, same geom count) every
 /// `clone_from` reuses existing allocations — zero heap alloc per frame.
 ///
 /// Fields copied: `geom_xpos`, `geom_xmat`, `site_xpos`, `site_xmat`,
 /// `time`, `qpos`, `qvel`, `ctrl`, `sensordata`.
-pub fn sync_rendering_data(src: &Data, dst: &mut Data) {
+pub fn sync_rendering_data(src: &MjData, dst: &mut MjData) {
     // Required for sync_geom_transforms:
     dst.geom_xpos.clone_from(&src.geom_xpos);
     dst.geom_xmat.clone_from(&src.geom_xmat);
@@ -374,15 +376,16 @@ pub fn sync_model_data_to_bevy(
     data: Res<PhysicsData>,
     mut bodies: Query<(&ModelBodyIndex, &mut Transform)>,
 ) {
+    let nbody = data.0.xpos.len() / 3;
     for (body_idx, mut transform) in &mut bodies {
         let idx = body_idx.0;
-        if idx < data.0.xpos.len() {
-            let pos = &data.0.xpos[idx];
-            let quat = &data.0.xquat[idx];
+        if idx < nbody {
+            let pos = body_xpos(&data.0, idx);
+            let quat = body_xquat(&data.0, idx);
 
             // Convert Z-up (physics) to Y-up (Bevy)
-            transform.translation = vec3_from_vector(pos);
-            transform.rotation = quat_from_unit_quaternion(quat);
+            transform.translation = vec3_from_vector(&pos);
+            transform.rotation = quat_from_unit_quaternion(&quat);
         }
     }
 }
@@ -395,17 +398,18 @@ pub fn sync_geom_transforms(
     data: Res<PhysicsData>,
     mut geoms: Query<(&ModelGeomIndex, &mut Transform)>,
 ) {
+    let ngeom = data.0.geom_xpos.len() / 3;
     for (geom_idx, mut transform) in &mut geoms {
         let idx = geom_idx.0;
-        if idx < data.0.geom_xpos.len() {
-            let pos = &data.0.geom_xpos[idx];
-            let mat = &data.0.geom_xmat[idx];
+        if idx < ngeom {
+            let pos = geom_xpos(&data.0, idx);
+            let mat = geom_xmat(&data.0, idx);
 
             // Convert position
-            transform.translation = vec3_from_vector(pos);
+            transform.translation = vec3_from_vector(&pos);
 
             // Convert rotation matrix directly (avoids double quaternion extraction)
-            transform.rotation = quat_from_physics_matrix(mat);
+            transform.rotation = quat_from_physics_matrix(&mat);
         }
     }
 }
@@ -416,17 +420,18 @@ pub fn sync_site_transforms(
     data: Res<PhysicsData>,
     mut sites: Query<(&ModelSiteIndex, &mut Transform)>,
 ) {
+    let nsite = data.0.site_xpos.len() / 3;
     for (site_idx, mut transform) in &mut sites {
         let idx = site_idx.0;
-        if idx < data.0.site_xpos.len() {
-            let pos = &data.0.site_xpos[idx];
-            let mat = &data.0.site_xmat[idx];
+        if idx < nsite {
+            let pos = site_xpos(&data.0, idx);
+            let mat = site_xmat(&data.0, idx);
 
             // Convert position
-            transform.translation = vec3_from_vector(pos);
+            transform.translation = vec3_from_vector(&pos);
 
             // Convert rotation matrix directly (avoids double quaternion extraction)
-            transform.rotation = quat_from_physics_matrix(mat);
+            transform.rotation = quat_from_physics_matrix(&mat);
         }
     }
 }
@@ -540,17 +545,18 @@ impl Plugin for ModelDataPlugin {
 ///
 /// Returns a mapping from body index to entity.
 #[allow(clippy::needless_range_loop)] // Range loop is clearer here for indexing multiple arrays
-pub fn spawn_model_bodies(commands: &mut Commands, model: &Model, data: &Data) -> Vec<Entity> {
-    let mut entities = vec![Entity::PLACEHOLDER; model.nbody];
+pub fn spawn_model_bodies(commands: &mut Commands, model: &MjModel, data: &MjData) -> Vec<Entity> {
+    let nbody = dim(model.nbody);
+    let mut entities = vec![Entity::PLACEHOLDER; nbody];
 
     // Skip body 0 (world)
-    for body_id in 1..model.nbody {
-        let pos = &data.xpos[body_id];
-        let quat = &data.xquat[body_id];
+    for body_id in 1..nbody {
+        let pos = body_xpos(data, body_id);
+        let quat = body_xquat(data, body_id);
 
         let transform = Transform {
-            translation: vec3_from_vector(pos),
-            rotation: quat_from_unit_quaternion(quat),
+            translation: vec3_from_vector(&pos),
+            rotation: quat_from_unit_quaternion(&quat),
             scale: Vec3::ONE,
         };
 
@@ -597,8 +603,8 @@ pub fn spawn_model_geoms(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
     overrides: &[GeomMaterialOverride<'_>],
 ) {
     spawn_model_geoms_inner(
@@ -623,8 +629,8 @@ pub fn spawn_model_geoms_with<F>(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
     overrides: &[GeomMaterialOverride<'_>],
     per_entity: F,
 ) where
@@ -648,8 +654,8 @@ fn spawn_model_geoms_inner<F>(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
     overrides: &[GeomMaterialOverride<'_>],
     mut per_entity: Option<F>,
 ) where
@@ -658,44 +664,37 @@ fn spawn_model_geoms_inner<F>(
     // Build override map: geom_id → material handle
     let override_map: std::collections::HashMap<usize, Handle<StandardMaterial>> = overrides
         .iter()
-        .filter_map(|(name, mat)| {
-            model
-                .geom_name_to_id
-                .get(*name)
-                .map(|&idx| (idx, mat.clone()))
-        })
+        .filter_map(|(name, mat)| geom_id(model, name).map(|idx| (idx, mat.clone())))
         .collect();
 
-    for geom_id in 0..model.ngeom {
-        let geom_type = model.geom_type[geom_id];
-        let size = model.geom_size[geom_id];
+    for g_id in 0..dim(model.ngeom) {
+        let gtype = GeomType::try_from(model.geom_type[g_id]).ok();
+        let size = geom_size(model, g_id);
 
         // Produce a Bevy mesh for this geom
-        let mesh: Option<Mesh> = if geom_type == GeomType::Mesh {
-            // Look up mesh asset: geom_mesh[geom_id] → mesh_data[mesh_id]
-            model.geom_mesh[geom_id].map(|mesh_id| {
-                let tri_data = &model.mesh_data[mesh_id];
-                let indexed = Arc::new(tri_data.indexed_mesh().clone());
-                triangle_mesh_from_indexed(&indexed)
-            })
+        let mesh: Option<Mesh> = if gtype == Some(GeomType::Mesh) {
+            usize::try_from(model.geom_dataid[g_id])
+                .ok()
+                .and_then(|mesh_id| mesh_indexed(model, mesh_id))
+                .map(|indexed| triangle_mesh_from_indexed(&indexed))
         } else {
             // Primitive shapes go through Shape → mesh_from_shape
-            let shape = match geom_type {
-                GeomType::Plane => Some(Shape::Plane {
+            let shape = match gtype {
+                Some(GeomType::Plane) => Some(Shape::Plane {
                     normal: nalgebra::Vector3::z(),
                     distance: 0.0,
                 }),
-                GeomType::Sphere => Some(Shape::Sphere { radius: size.x }),
-                GeomType::Box => Some(Shape::Box { half_extents: size }),
-                GeomType::Capsule => Some(Shape::Capsule {
+                Some(GeomType::Sphere) => Some(Shape::Sphere { radius: size.x }),
+                Some(GeomType::Box) => Some(Shape::Box { half_extents: size }),
+                Some(GeomType::Capsule) => Some(Shape::Capsule {
                     radius: size.x,
                     half_length: size.y,
                 }),
-                GeomType::Cylinder => Some(Shape::Cylinder {
+                Some(GeomType::Cylinder) => Some(Shape::Cylinder {
                     radius: size.x,
                     half_length: size.y,
                 }),
-                GeomType::Ellipsoid => Some(Shape::Ellipsoid { radii: size }),
+                Some(GeomType::Ellipsoid) => Some(Shape::Ellipsoid { radii: size }),
                 _ => None,
             };
             shape.and_then(|s| mesh_from_shape(&s))
@@ -704,19 +703,12 @@ fn spawn_model_geoms_inner<F>(
         let Some(mesh) = mesh else { continue };
 
         // Material: override by name, or fall back to MJCF rgba
-        let material = if let Some(ovr) = override_map.get(&geom_id) {
+        let material = if let Some(ovr) = override_map.get(&g_id) {
             ovr.clone()
         } else {
-            let rgba = model.geom_rgba[geom_id];
-            // Index/count conversion bounded by domain (size well below 2^32).
-            #[allow(clippy::cast_possible_truncation)]
+            let rgba = &model.geom_rgba[4 * g_id..4 * g_id + 4];
             materials.add(StandardMaterial {
-                base_color: Color::srgba(
-                    rgba[0] as f32,
-                    rgba[1] as f32,
-                    rgba[2] as f32,
-                    rgba[3] as f32,
-                ),
+                base_color: Color::srgba(rgba[0], rgba[1], rgba[2], rgba[3]),
                 alpha_mode: if rgba[3] < 1.0 {
                     AlphaMode::Blend
                 } else {
@@ -727,51 +719,41 @@ fn spawn_model_geoms_inner<F>(
         };
 
         // Initial transform from computed world-frame geom pose
-        let pos = &data.geom_xpos[geom_id];
-        let mat = &data.geom_xmat[geom_id];
+        let pos = geom_xpos(data, g_id);
+        let mat = geom_xmat(data, g_id);
 
         let transform = Transform {
-            translation: vec3_from_vector(pos),
-            rotation: quat_from_physics_matrix(mat),
+            translation: vec3_from_vector(&pos),
+            rotation: quat_from_physics_matrix(&mat),
             scale: Vec3::ONE,
         };
 
         let mut entity_cmds = commands.spawn((
-            ModelGeomIndex(geom_id),
+            ModelGeomIndex(g_id),
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(material),
             transform,
         ));
 
         if let Some(ref mut cb) = per_entity {
-            let geom_name = model
-                .geom_name
-                .get(geom_id)
-                .and_then(|n| n.as_deref())
-                .unwrap_or("");
-            cb(&mut entity_cmds, geom_id, geom_name);
+            let gname = geom_name(model, g_id).unwrap_or("");
+            cb(&mut entity_cmds, g_id, gname);
         }
     }
 }
 
 /// Get the body name from the model, or a default name.
 #[must_use]
-pub fn body_name(model: &Model, body_id: usize) -> String {
-    model
-        .body_name
-        .get(body_id)
-        .and_then(Clone::clone)
-        .unwrap_or_else(|| format!("body_{body_id}"))
+pub fn body_name(model: &MjModel, body_id: usize) -> String {
+    sim_bridge::body_name(model, body_id)
+        .map_or_else(|| format!("body_{body_id}"), ToOwned::to_owned)
 }
 
 /// Get the joint name from the model, or a default name.
 #[must_use]
-pub fn joint_name(model: &Model, joint_id: usize) -> String {
-    model
-        .jnt_name
-        .get(joint_id)
-        .and_then(Clone::clone)
-        .unwrap_or_else(|| format!("joint_{joint_id}"))
+pub fn joint_name(model: &MjModel, joint_id: usize) -> String {
+    sim_bridge::joint_name(model, joint_id)
+        .map_or_else(|| format!("joint_{joint_id}"), ToOwned::to_owned)
 }
 
 // ============================================================================
@@ -809,10 +791,10 @@ impl MuscleAttachment {
     /// insertion partway down the child body, offset from center by the
     /// body's first geom radius.
     #[must_use]
-    pub fn from_actuator(model: &Model, actuator_idx: usize, x_side: f64) -> Self {
-        let jnt_id = model.actuator_trnid[actuator_idx][0];
-        let child_body = model.jnt_body[jnt_id];
-        let parent_body = model.body_parent[child_body];
+    pub fn from_actuator(model: &MjModel, actuator_idx: usize, x_side: f64) -> Self {
+        let jnt_id = usize::try_from(model.actuator_trnid[2 * actuator_idx]).unwrap_or(0);
+        let child_body = usize::try_from(model.jnt_bodyid[jnt_id]).unwrap_or(0);
+        let parent_body = usize::try_from(model.body_parentid[child_body]).unwrap_or(0);
 
         let parent_radius = Self::first_geom_radius(model, parent_body);
         let child_radius = Self::first_geom_radius(model, child_body);
@@ -827,25 +809,24 @@ impl MuscleAttachment {
 
     /// Compute world-space attachment points in Bevy coordinates (Y-up).
     #[must_use]
-    pub fn world_points_bevy(&self, data: &Data) -> (bevy::prelude::Vec3, bevy::prelude::Vec3) {
+    pub fn world_points_bevy(&self, data: &MjData) -> (bevy::prelude::Vec3, bevy::prelude::Vec3) {
         let origin = crate::convert::body_local_to_bevy(
-            &data.xpos[self.parent_body],
-            &data.xmat[self.parent_body],
+            &body_xpos(data, self.parent_body),
+            &body_xmat(data, self.parent_body),
             &self.parent_local,
         );
         let insertion = crate::convert::body_local_to_bevy(
-            &data.xpos[self.child_body],
-            &data.xmat[self.child_body],
+            &body_xpos(data, self.child_body),
+            &body_xmat(data, self.child_body),
             &self.child_local,
         );
         (origin, insertion)
     }
 
-    fn first_geom_radius(model: &Model, body: usize) -> f64 {
-        model
-            .body_geom_range(body)
+    fn first_geom_radius(model: &MjModel, body: usize) -> f64 {
+        body_geom_range(model, body)
             .next()
-            .map_or(0.02, |geom| model.geom_size[geom][0])
+            .map_or(0.02, |geom| geom_size(model, geom).x)
     }
 }
 
@@ -887,8 +868,8 @@ pub fn spawn_muscle_meshes(
 /// (peak tension, normalized against F0).
 #[allow(clippy::cast_possible_truncation)] // f64→f32 is intentional for Bevy colors
 pub fn update_muscle_meshes(
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
     attachments: &[MuscleAttachment],
     query: &mut bevy::prelude::Query<(
         &MuscleMeshIndex,
@@ -897,6 +878,7 @@ pub fn update_muscle_meshes(
     )>,
     materials: &mut bevy::prelude::ResMut<bevy::prelude::Assets<bevy::prelude::StandardMaterial>>,
 ) {
+    let nu = dim(model.nu);
     for (idx, mut transform, mat_handle) in query {
         let i = idx.0;
         if i >= attachments.len() {
@@ -919,10 +901,9 @@ pub fn update_muscle_meshes(
         transform.scale = bevy::prelude::Vec3::new(muscle_radius, length, muscle_radius);
 
         // Tension-driven color: blue (rest) → red (peak force)
-        if i < model.nu {
-            let f0 =
-                sim_core::forward::muscle_f0(&model.actuator_gainprm[i], model.actuator_acc0[i])
-                    .max(1.0);
+        if i < nu {
+            let prm = &model.actuator_gainprm[10 * i..10 * i + 10];
+            let f0 = muscle_f0(prm, model.actuator_acc0[i]).max(1.0);
             let tension = (data.actuator_force[i].abs() / f0).clamp(0.0, 1.0) as f32;
             if let Some(mat) = materials.get_mut(&mat_handle.0) {
                 mat.base_color = bevy::prelude::Color::srgb(
@@ -959,8 +940,9 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn physics_model_deref() {
-        let model = Model::empty();
+        let model = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("empty xml");
         let physics_model = PhysicsModel::new(model);
 
         // Should be able to access Model fields through deref
@@ -968,9 +950,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn physics_data_deref_mut() {
-        let model = Model::empty();
-        let data = model.make_data();
+        let model = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("empty xml");
+        let data = mujoco::make_data(&model);
         let mut physics_data = PhysicsData::new(data);
 
         // Should be able to mutate Data through deref
@@ -981,17 +964,18 @@ mod tests {
     /// A muscle's attachment sits off a body by its first geom's radius, and
     /// off one with no geom by 0.02: the world here, with no geom, does not
     /// take the 0.3 of the geom that follows it, the next body's; nor does a
-    /// third body with no geom whose address is the model's geom count, which
-    /// MuJoCo 3.5.0 admits with a count of 0.
+    /// third body with no geom whose address is the model's geom count.
     #[test]
+    #[allow(clippy::expect_used)]
     fn a_body_with_no_geom_takes_the_default_radius() {
-        let mut model = Model::empty();
-        model.nbody = 3;
-        model.body_geom_adr.extend([Some(0), Some(1)]);
-        model.body_geom_num.extend([1, 0]);
-        model.ngeom = 1;
-        model.geom_size = vec![nalgebra::Vector3::new(0.3, 0.0, 0.0)];
-        assert_eq!(model.body_geom_adr[0], None);
+        let model = sim_bridge::load_xml(
+            r#"<mujoco><worldbody>
+                <body name="with_geom"><geom type="sphere" size="0.3"/></body>
+                <body name="empty_body"/>
+            </worldbody></mujoco>"#,
+        )
+        .expect("xml");
+        assert_eq!(model.body_geomnum[0], 0);
         let radius = |body| MuscleAttachment::first_geom_radius(&model, body);
         assert_eq!(radius(0).to_bits(), 0.02_f64.to_bits());
         assert_eq!(radius(1).to_bits(), 0.3_f64.to_bits());
@@ -999,40 +983,26 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn spawn_model_geoms_handles_mesh_geom_type() {
         use bevy::ecs::world::CommandQueue;
-        use sim_core::mesh::TriangleMeshData;
 
-        // Build a Model with 2 geoms: one Sphere, one Mesh
-        let mut model = Model::empty();
-        model.ngeom = 2;
-        model.geom_type = vec![GeomType::Sphere, GeomType::Mesh];
-        model.geom_size = vec![
-            nalgebra::Vector3::new(1.0, 0.0, 0.0),
-            nalgebra::Vector3::zeros(),
-        ];
-        model.geom_rgba = vec![[0.8, 0.2, 0.2, 1.0], [0.2, 0.8, 0.2, 1.0]];
-        model.geom_body = vec![0, 0];
-        model.geom_pos = vec![nalgebra::Vector3::zeros(); 2];
-        model.geom_quat = vec![nalgebra::UnitQuaternion::identity(); 2];
-        model.geom_mesh = vec![None, Some(0)];
-        model.geom_hfield = vec![None, None];
-        model.geom_shape = vec![None, None];
-
-        // Provide a simple triangle mesh asset
-        let vertices = vec![
-            nalgebra::Point3::new(0.0, 0.0, 0.0),
-            nalgebra::Point3::new(1.0, 0.0, 0.0),
-            nalgebra::Point3::new(0.0, 1.0, 0.0),
-            nalgebra::Point3::new(0.0, 0.0, 1.0),
-        ];
-        let indices = vec![0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3];
-        let tri_data = TriangleMeshData::new(vertices, indices);
-        model.nmesh = 1;
-        model.mesh_name = vec!["test_mesh".to_string()];
-        model.mesh_data = vec![Arc::new(tri_data)];
-
-        let data = model.make_data();
+        let model = sim_bridge::load_xml(
+            r#"<mujoco>
+                <asset>
+                    <mesh name="test_mesh"
+                          vertex="0 0 0  1 0 0  0 1 0  0 0 1"
+                          face="0 1 2  0 1 3  1 2 3  2 0 3"/>
+                </asset>
+                <worldbody>
+                    <geom type="sphere" size="1.0" rgba="0.8 0.2 0.2 1"/>
+                    <geom type="mesh" mesh="test_mesh" rgba="0.2 0.8 0.2 1"/>
+                </worldbody>
+            </mujoco>"#,
+        )
+        .expect("mesh xml");
+        let mut data = mujoco::make_data(&model);
+        mujoco::forward(&model, &mut data);
 
         // Spawn into a Bevy world
         let mut world = World::new();

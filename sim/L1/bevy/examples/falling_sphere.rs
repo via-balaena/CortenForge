@@ -43,8 +43,8 @@ fn setup(
     "#;
 
     let model = load_model(mjcf).expect("Failed to load MJCF model");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let mut data = mujoco::make_data(&model);
+    let _ = sim_bridge::forward_checked(&model, &mut data);
 
     // Auto-spawn visual entities for all geoms
     spawn_model_geoms(

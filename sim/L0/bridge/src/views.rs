@@ -134,6 +134,16 @@ pub fn xmat_mat3(data: &MjData, body: usize) -> Matrix3<f64> {
     mat3_from_flat(&data.xmat, body)
 }
 
+/// Alias for [`xmat_mat3`]: world 3×3 rotation matrix of `body`.
+///
+/// # Panics
+/// Panics if `9 * body + 8 >= data.xmat.len()`.
+#[inline]
+#[must_use]
+pub fn body_xmat(data: &MjData, body: usize) -> Matrix3<f64> {
+    mat3_from_flat(&data.xmat, body)
+}
+
 /// World 3×3 rotation matrix of `body`'s inertial frame (`data.ximat[9*body..9*body+9]`).
 ///
 /// # Panics
@@ -1056,6 +1066,98 @@ pub fn eulerdamp_applies(model: &MjModel, data: &MjData) -> bool {
 pub fn refresh_model_const(model: &mut MjModel) {
     let mut scratch = mujoco::make_data(model);
     mujoco::set_const(model, &mut scratch);
+}
+
+/// Contiguous range of geom indices owned by `body`.
+#[inline]
+#[must_use]
+pub fn body_geom_range(model: &MjModel, body: usize) -> Range<usize> {
+    let Some(&adr) = model.body_geomadr.get(body) else {
+        return 0..0;
+    };
+    let Some(&num) = model.body_geomnum.get(body) else {
+        return 0..0;
+    };
+    if adr < 0 || num <= 0 {
+        return 0..0;
+    }
+    let start = usize::try_from(adr).unwrap_or(0);
+    let len = usize::try_from(num).unwrap_or(0);
+    start..start + len
+}
+
+/// Geom size parameters (`model.geom_size[3*geom..3*geom+3]`) as a `Vector3<f64>`.
+#[inline]
+#[must_use]
+pub fn geom_size(model: &MjModel, geom: usize) -> Vector3<f64> {
+    model
+        .geom_size
+        .get(3 * geom..3 * geom + 3)
+        .map_or_else(Vector3::zeros, |s| Vector3::new(s[0], s[1], s[2]))
+}
+
+/// Subtree center of mass of `body` (`data.subtree_com[3*body..3*body+3]`).
+#[inline]
+#[must_use]
+pub fn subtree_com(data: &MjData, body: usize) -> Vector3<f64> {
+    data.subtree_com
+        .get(3 * body..3 * body + 3)
+        .map_or_else(Vector3::zeros, |s| Vector3::new(s[0], s[1], s[2]))
+}
+
+/// World-frame spatial tendon wrap point (`data.wrap_xpos[3*idx..3*idx+3]`).
+#[inline]
+#[must_use]
+pub fn wrap_xpos(data: &MjData, idx: usize) -> Vector3<f64> {
+    data.wrap_xpos
+        .get(3 * idx..3 * idx + 3)
+        .map_or_else(Vector3::zeros, |s| Vector3::new(s[0], s[1], s[2]))
+}
+
+/// Extract a compiled MuJoCo mesh asset (`mesh_id`) into a [`cf_geometry::IndexedMesh`].
+///
+/// Returns `None` if `mesh_id` is out of bounds or has invalid address tables.
+#[must_use]
+pub fn mesh_indexed(model: &MjModel, mesh_id: usize) -> Option<cf_geometry::IndexedMesh> {
+    let vadr = usize::try_from(*model.mesh_vertadr.get(mesh_id)?).ok()?;
+    let vnum = usize::try_from(*model.mesh_vertnum.get(mesh_id)?).ok()?;
+    let fadr = usize::try_from(*model.mesh_faceadr.get(mesh_id)?).ok()?;
+    let fnum = usize::try_from(*model.mesh_facenum.get(mesh_id)?).ok()?;
+
+    let v_slice = model.mesh_vert.get(3 * vadr..3 * (vadr + vnum))?;
+    let f_slice = model.mesh_face.get(3 * fadr..3 * (fadr + fnum))?;
+
+    let vertices = v_slice
+        .chunks_exact(3)
+        .map(|c| nalgebra::Point3::new(f64::from(c[0]), f64::from(c[1]), f64::from(c[2])))
+        .collect();
+    let faces = f_slice
+        .chunks_exact(3)
+        .filter_map(|c| {
+            let a = u32::try_from(c[0]).ok()?;
+            let b = u32::try_from(c[1]).ok()?;
+            let d = u32::try_from(c[2]).ok()?;
+            Some([a, b, d])
+        })
+        .collect();
+
+    Some(cf_geometry::IndexedMesh { vertices, faces })
+}
+
+/// Peak isometric force `F0` of a MuJoCo muscle actuator (`mju_muscleGain` convention).
+///
+/// Uses `gainprm[2]` when non-negative, or scales `gainprm[3] / acc0.max(1e-15)`
+/// when `gainprm[2] < 0` (auto-scaled muscle force).
+#[inline]
+#[must_use]
+pub fn muscle_f0(gainprm: &[f64], acc0: f64) -> f64 {
+    let force = gainprm.get(2).copied().unwrap_or(0.0);
+    if force < 0.0 {
+        let scale = gainprm.get(3).copied().unwrap_or(0.0);
+        scale / acc0.max(1e-15)
+    } else {
+        force
+    }
 }
 
 /// Rebuild `model.names_map` and `model.nnames_map` after mutating a `name_*adr` table.

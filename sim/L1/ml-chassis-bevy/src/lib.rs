@@ -81,7 +81,7 @@ mod tests {
     use std::sync::Arc;
 
     use bevy_ecs::prelude::Resource;
-    use sim_core::test_fixtures;
+    use sim_bridge::fixtures;
     use sim_ml_chassis::{
         ActionSpace as ChassisActionSpace, Environment,
         ObservationSpace as ChassisObservationSpace, SimEnv as ChassisSimEnv,
@@ -100,7 +100,7 @@ mod tests {
     }
 
     fn build_env() -> ChassisSimEnv {
-        let model = Arc::new(test_fixtures::pendulums::pendulum_basic());
+        let model = Arc::new(fixtures::pendulum_basic());
         let obs = ChassisObservationSpace::builder()
             .all_qpos()
             .all_qvel()
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn observation_space_wrapper_derefs_to_chassis_methods() {
-        let model = Arc::new(test_fixtures::pendulums::pendulum_basic());
+        let model = Arc::new(fixtures::pendulum_basic());
         let inner = ChassisObservationSpace::builder()
             .all_qpos()
             .all_qvel()
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn action_space_wrapper_derefs_to_chassis_methods() {
-        let model = Arc::new(test_fixtures::pendulums::pendulum_basic());
+        let model = Arc::new(fixtures::pendulum_basic());
         let inner = ChassisActionSpace::builder()
             .all_ctrl()
             .build(&model)

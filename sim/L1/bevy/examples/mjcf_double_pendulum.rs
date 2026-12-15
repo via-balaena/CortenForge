@@ -15,11 +15,14 @@
 #![allow(clippy::cast_precision_loss)]
 
 use bevy::prelude::*;
+use mujoco::EnableFlags;
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::{quat_from_unit_quaternion, vec3_from_vector};
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
 use sim_bevy::prelude::{load_model, spawn_model_geoms};
-use sim_core::ENABLE_ENERGY;
+use sim_bridge::{
+    body_xpos, body_xquat, dim, forward_checked, joint_axis, step_checked, total_energy,
+};
 
 // ============================================================================
 // MJCF Model Definition
@@ -116,16 +119,16 @@ fn setup(
 ) {
     // Load MJCF and enable energy tracking
     let mut model = load_model(DOUBLE_PENDULUM_MJCF).expect("Failed to load MJCF");
-    model.enableflags |= ENABLE_ENERGY;
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Start with upper link at π/3 (60°) — dramatic swing without excessive energy
     data.qpos[0] = std::f64::consts::FRAC_PI_3;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Initial energy
-    let e0 = data.energy_kinetic + data.energy_potential;
+    let e0 = total_energy(&data);
 
     // Auto-spawn visual entities for all geoms (upper + lower capsules)
     spawn_model_geoms(
@@ -194,9 +197,9 @@ fn setup(
 /// Step physics in sync with wall-clock time.
 fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -222,13 +225,15 @@ fn draw_joint_axes(
         return;
     }
 
-    for jnt_id in 0..model.njnt {
-        let body_id = model.jnt_body[jnt_id];
-        let axis_local = &model.jnt_axis[jnt_id];
+    for jnt_id in 0..dim(model.njnt) {
+        let Ok(body_id) = usize::try_from(model.jnt_bodyid[jnt_id]) else {
+            continue;
+        };
+        let axis_local = joint_axis(&model, jnt_id);
 
-        let body_pos = vec3_from_vector(&data.xpos[body_id]);
-        let body_quat = quat_from_unit_quaternion(&data.xquat[body_id]);
-        let axis_world = body_quat * vec3_from_vector(axis_local);
+        let body_pos = vec3_from_vector(&body_xpos(&data, body_id));
+        let body_quat = quat_from_unit_quaternion(&body_xquat(&data, body_id));
+        let axis_world = body_quat * vec3_from_vector(&axis_local);
 
         let half_len = 0.4;
         let start = body_pos - axis_world * half_len;
@@ -256,7 +261,7 @@ fn window_hud(
 ) {
     let theta1 = data.qpos[0];
     let theta2 = data.qpos[1];
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     let drift = if initial.0.abs() > 1e-10 {
         (energy - initial.0) / initial.0.abs() * 100.0
     } else {
@@ -289,7 +294,7 @@ fn console_hud(
 
     let theta1 = data.qpos[0];
     let theta2 = data.qpos[1];
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     let drift = if initial.0.abs() > 1e-10 {
         (energy - initial.0) / initial.0.abs() * 100.0
     } else {

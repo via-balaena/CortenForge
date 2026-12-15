@@ -69,8 +69,8 @@ fn setup_scene(
     let model = load_model(mjcf).expect("Failed to load MJCF model");
 
     // Create data and run initial forward pass
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let mut data = mujoco::make_data(&model);
+    let _ = sim_bridge::forward_checked(&model, &mut data);
 
     // Spawn visual entities for all geoms
     spawn_model_geoms(

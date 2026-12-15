@@ -2978,9 +2978,9 @@ dependencies = [
 name = "cortenforge-sim"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-opt",
  "cortenforge-sim-rl",
@@ -2988,7 +2988,6 @@ dependencies = [
  "cortenforge-sim-therm-env",
  "cortenforge-sim-thermostat",
  "cortenforge-sim-types",
- "cortenforge-sim-urdf",
 ]
 
 [[package]]
@@ -10108,10 +10107,9 @@ dependencies = [
  "cf-bevy-common",
  "cortenforge-geometry",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-types",
- "cortenforge-sim-urdf",
  "nalgebra 0.34.2",
 ]
 
@@ -10130,8 +10128,9 @@ dependencies = [
  "cortenforge-mesh-loft",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-soft",
  "nalgebra 0.34.2",
@@ -10214,7 +10213,7 @@ name = "sim-ml-chassis-bevy"
 version = "0.9.0"
 dependencies = [
  "bevy_ecs",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
 ]
 
