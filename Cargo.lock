@@ -10179,8 +10179,8 @@ version = "0.9.0"
 dependencies = [
  "bytemuck",
  "cortenforge-geometry",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-soft-explicit",
  "log",
  "nalgebra 0.34.2",
@@ -10192,7 +10192,9 @@ dependencies = [
 name = "sim-gpu-benches"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "criterion",
  "nalgebra 0.34.2",
  "sim-gpu",

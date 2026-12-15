@@ -30,11 +30,11 @@ const UNIFORM_ALIGN: u64 = 256;
 /// device's 16 storage buffers per stage), and pre-allocated bind groups +
 /// uniform buffer.
 ///
-/// It validates nothing: it turns a ball joint about its body's origin, not
-/// about its `jnt_pos` as sim-core does, and it anchors a free joint at its
-/// position even where the joint shares its body (a model MuJoCo refuses,
-/// which sim-core anchors in the frame before the joint).
-/// [`GpuPhysicsPipeline`] refuses every joint but a free one.
+/// This low-level sub-pipeline does not perform full model validation;
+/// [`GpuPhysicsPipeline`] validates all supported subsystems, flags, and joint
+/// types (requiring free joints for constraint assembly). [`GpuFkPipeline`]
+/// itself supports free, ball (including offset `jnt_pos`), hinge, and slide
+/// joints.
 ///
 /// [`GpuPhysicsPipeline`]: crate::pipeline::GpuPhysicsPipeline
 pub struct GpuFkPipeline {

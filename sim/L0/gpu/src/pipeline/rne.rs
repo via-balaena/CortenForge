@@ -14,7 +14,7 @@
     clippy::too_many_lines
 )]
 
-use sim_core::types::Model;
+use mujoco::MjModel;
 
 use super::model_buffers::GpuModelBuffers;
 use super::state_buffers::GpuStateBuffers;
@@ -52,7 +52,7 @@ impl GpuRnePipeline {
         ctx: &GpuContext,
         gpu_model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        model: &Model,
+        model: &MjModel,
     ) -> Self {
         let shader_source = include_str!("../shaders/rne.wgsl");
         let shader_module = ctx
@@ -224,17 +224,17 @@ impl GpuRnePipeline {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
     ) {
         // ── Build base PhysicsParams ──────────────────────────────────
         let base_params = PhysicsParams {
             gravity: [
-                cpu_model.gravity.x as f32,
-                cpu_model.gravity.y as f32,
-                cpu_model.gravity.z as f32,
+                cpu_model.opt.gravity[0] as f32,
+                cpu_model.opt.gravity[1] as f32,
+                cpu_model.opt.gravity[2] as f32,
                 0.0,
             ],
-            timestep: cpu_model.timestep as f32,
+            timestep: cpu_model.opt.timestep as f32,
             nbody: model.nbody,
             njnt: model.njnt,
             nv: model.nv,
@@ -351,7 +351,7 @@ impl GpuRnePipeline {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.write_params(ctx, model, state, cpu_model);

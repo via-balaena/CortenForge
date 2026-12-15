@@ -1,6 +1,6 @@
 // eulerdamp.wgsl — implicit joint-damping velocity solve (MuJoCo mj_Euler).
 //
-// CPU reference (sim-core integrate::Data::integrate, Euler + eulerdamp):
+// CPU reference (MuJoCo Euler + eulerdamp):
 //   solve (M + h·D)·qacc = qfrc_smooth + qfrc_constraint   then   qvel += h·qacc
 // where qfrc_smooth already includes the explicit passive damper force −D·q̇.
 // The GPU folds that damper into qfrc_smooth in `smooth_assemble` (so the

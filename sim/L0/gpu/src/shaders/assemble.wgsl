@@ -142,12 +142,10 @@ fn quat_to_mat3(q: vec4<f32>) -> mat3x3<f32> {
 /// Compute orthonormal tangent vectors from a contact normal.
 /// Returns [t1, t2] such that {normal, t1, t2} form a right-handed frame.
 ///
-/// Not the CPU's frame: the CPU completes a contact's frame as MuJoCo's
-/// `mju_makeFrame` (sim-core's `make_frame`: the first tangent (0, 1, 0) or
-/// (0, 0, 1) by the normal's y, less its part along the normal; the second
-/// the normal × the first). The two differ for most normals (35° apart about
-/// (0.5, 0.5, 0.71)), and the pyramid's facets follow the frame (ledger
-/// L180).
+/// GPU tangent-frame convention: picks `(1, 0, 0)` (or `(0, 1, 0)` when
+/// `|normal.x| > 0.9`) as reference axis. This agrees with MuJoCo's
+/// `mju_makeFrame` on axis-aligned normals (such as a Z-up plane) and differs
+/// by an in-plane rotation on oblique normals.
 fn compute_tangent_frame(normal: vec3<f32>) -> array<vec3<f32>, 2> {
     // Choose reference axis that is not nearly parallel to the normal.
     let ref_axis = select(vec3<f32>(1.0, 0.0, 0.0),
@@ -407,9 +405,9 @@ fn assemble_constraints(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // 1. Bounds check: only process existing contacts in THIS env. Both the
-    //    contact counter and the contact buffer are per-env (stride max_contacts).
-    let n_contacts = atomicLoad(&contact_count_buf[env_id]);
+    // 1. Bounds check: clamp atomic count to per-env capacity so overflow in
+    //    collision never reads past this env's contact slice into another env.
+    let n_contacts = min(atomicLoad(&contact_count_buf[env_id]), params.max_contacts);
     if ci >= n_contacts {
         return;
     }
@@ -435,9 +433,10 @@ fn assemble_constraints(@builtin(global_invocation_id) gid: vec3<u32>) {
     // body). The normal stays unchanged because it already points from
     // the lower-index body toward the higher-index body.
     //
-    // The CPU lists such a contact with the plane first (MuJoCo's type
-    // order, a plane's `mjtGeom` the lowest), its normal from the plane;
-    // the GPU keeps (SDF, plane) (ledger L180).
+    // GPU SDF-plane narrowphase emits (geom1 = SDF, geom2 = plane) with the
+    // upward plane normal; swapping body indices puts the lower body first
+    // without negating the normal. SDF-SDF pairs are pre-ordered by body index
+    // in `build_pair_plan` so `body1 <= body2` already holds.
     var normal = contact.normal;
     var body1 = g1.body_id;
     var body2 = g2.body_id;

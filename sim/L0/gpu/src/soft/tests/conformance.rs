@@ -6,7 +6,7 @@
 
 #![cfg(test)]
 
-use sim_core::validation::max_or_nan;
+use sim_bridge::max_or_nan;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{Executor, Monitors, PhaseOutputs, Snapshot, rigid_motion};
 use sim_soft_explicit::f64 as shared;

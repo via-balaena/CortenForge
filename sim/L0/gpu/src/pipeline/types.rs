@@ -19,7 +19,7 @@
 )]
 
 use bytemuck::{Pod, Zeroable};
-use sim_core::types::{GeomType, MjJointType};
+use mujoco::{GeomType, JointType};
 
 // ── Joint type enum (GPU mapping) ─────────────────────────────────────
 
@@ -29,13 +29,16 @@ pub const GPU_JNT_HINGE: u32 = 2;
 pub const GPU_JNT_SLIDE: u32 = 3;
 
 /// Convert CPU joint type to GPU enum value.
+///
+/// Note: MuJoCo encodes `Slide = 2, Hinge = 3`, whereas the WGSL shaders encode
+/// `JNT_HINGE = 2, JNT_SLIDE = 3`. Always convert through this helper.
 #[must_use]
-pub const fn jnt_type_to_gpu(jtype: MjJointType) -> u32 {
+pub const fn jnt_type_to_gpu(jtype: JointType) -> u32 {
     match jtype {
-        MjJointType::Free => GPU_JNT_FREE,
-        MjJointType::Ball => GPU_JNT_BALL,
-        MjJointType::Hinge => GPU_JNT_HINGE,
-        MjJointType::Slide => GPU_JNT_SLIDE,
+        JointType::Free => GPU_JNT_FREE,
+        JointType::Ball => GPU_JNT_BALL,
+        JointType::Hinge => GPU_JNT_HINGE,
+        JointType::Slide => GPU_JNT_SLIDE,
     }
 }
 
@@ -52,6 +55,9 @@ pub const GPU_GEOM_HFIELD: u32 = 7;
 pub const GPU_GEOM_SDF: u32 = 8;
 
 /// Convert CPU geom type to GPU enum value.
+///
+/// Non-collision/decorative geom variants map conservatively to `GPU_GEOM_MESH`
+/// (which falls through to `geom_size` AABB handling in `aabb.wgsl`).
 #[must_use]
 pub const fn geom_type_to_gpu(gtype: GeomType) -> u32 {
     match gtype {
@@ -61,9 +67,9 @@ pub const fn geom_type_to_gpu(gtype: GeomType) -> u32 {
         GeomType::Cylinder => GPU_GEOM_CYLINDER,
         GeomType::Box => GPU_GEOM_BOX,
         GeomType::Ellipsoid => GPU_GEOM_ELLIPSOID,
-        GeomType::Mesh => GPU_GEOM_MESH,
         GeomType::Hfield => GPU_GEOM_HFIELD,
         GeomType::Sdf => GPU_GEOM_SDF,
+        _ => GPU_GEOM_MESH,
     }
 }
 

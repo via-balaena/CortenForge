@@ -23,6 +23,8 @@ pub fn load_xml(xml: &str) -> Result<mujoco::MjModel, mujoco::SpecError> {
 
 pub mod batch;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod conformance;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
 pub mod muscle;
 pub mod param_fd;
@@ -62,15 +64,16 @@ pub use validation::{
     quat_rotation_angle,
 };
 pub use views::{
-    actuator_id, actuator_name, add_ground_plane, add_ground_plane_at, body_com_velocity, body_id,
-    body_inertia, body_ipos, body_iquat, body_name, body_pos, body_pose, body_quat, body_ximat,
-    body_xipos, body_xpos, body_xquat, ctrl_vec, dense_mass_matrix, dim, eq_name, geom_friction,
-    geom_id, geom_name, geom_pos, geom_pose, geom_xmat, geom_xpos, geom_xquat, id2name, joint_id,
-    joint_name, mat3_from_mj, mocap_pos, mocap_quat, name2id, qacc_vec, qfrc_applied_vec,
-    qfrc_passive_vec, qpos_vec, qpos_vec_mut, quat_from_mat3, quat_from_mj, quat_to_mj, qvel_vec,
-    qvel_vec_mut, sensor_id, sensor_name, sensor_slice, sensordata_vec, set_geom_friction,
-    set_mocap_pose, site_id, site_name, site_pose, site_xmat, site_xpos, tendon_id,
-    tendon_jacobian_entry, tendon_jacobian_row, tendon_name, total_energy, total_mass, xmat_mat3,
+    actuator_id, actuator_name, add_ground_plane, add_ground_plane_at, add_sdf_geom_on_body,
+    body_com_velocity, body_id, body_inertia, body_ipos, body_iquat, body_name, body_pos,
+    body_pose, body_quat, body_ximat, body_xipos, body_xpos, body_xquat, ctrl_vec,
+    dense_mass_matrix, dim, efc_jacobian_row, eq_name, geom_friction, geom_id, geom_name, geom_pos,
+    geom_pose, geom_xmat, geom_xpos, geom_xquat, id2name, joint_id, joint_name, mat3_from_mj,
+    mocap_pos, mocap_quat, name2id, qacc_vec, qfrc_applied_vec, qfrc_passive_vec, qpos_vec,
+    qpos_vec_mut, quat_from_mat3, quat_from_mj, quat_to_mj, qvel_vec, qvel_vec_mut, sensor_id,
+    sensor_name, sensor_slice, sensordata_vec, set_geom_friction, set_mocap_pose, site_id,
+    site_name, site_pose, site_xmat, site_xpos, tendon_id, tendon_jacobian_entry,
+    tendon_jacobian_row, tendon_name, total_energy, total_mass, xmat_mat3,
 };
 
 #[cfg(test)]

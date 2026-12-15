@@ -1,12 +1,16 @@
 //! Ergonomic `nalgebra` and [`sim_types::Pose`] views over flat `SoA`
 //! [`mujoco::MjModel`] and [`mujoco::MjData`] arrays.
 
+use std::sync::Arc;
+
 use mujoco::{GeomType, MjData, MjModel, MjSize, ObjType, SameFrame};
 use nalgebra::{
     DMatrix, DVectorView, DVectorViewMut, Matrix3, Point3, Quaternion, Rotation3, UnitQuaternion,
     Vector3,
 };
 use sim_types::Pose;
+
+use crate::sdf::{PhysicsShape, attach_physics_shape};
 
 /// Convert a non-negative [`MjSize`] (`i64`) dimension to `usize`, saturating
 /// negative values to `0`.
@@ -653,6 +657,46 @@ pub fn tendon_name(model: &MjModel, id: usize) -> Option<&str> {
 
 // ── Ground Plane Helper ─────────────────────────────────────────────────────
 
+/// Dense constraint Jacobian row `row` (length `model.nv`), handling both
+/// MuJoCo's dense layout (`!is_sparse(model)`) and sparse CSR layout
+/// (`is_sparse(model)`).
+///
+/// Returns an all-zero vector of length `model.nv` if `row` is out of bounds.
+#[must_use]
+pub fn efc_jacobian_row(model: &MjModel, data: &MjData, row: usize) -> Vec<f64> {
+    let nv = dim(model.nv);
+    let mut dense = vec![0.0; nv];
+    if !mujoco::core_util::is_sparse(model) {
+        let start = row.saturating_mul(nv);
+        if let Some(slice) = data.efc_J.get(start..start.saturating_add(nv)) {
+            dense.copy_from_slice(slice);
+        }
+        return dense;
+    }
+    let Some(&nnz_i32) = data.efc_J_rownnz.get(row) else {
+        return dense;
+    };
+    let Some(&adr_i32) = data.efc_J_rowadr.get(row) else {
+        return dense;
+    };
+    let Ok(nnz) = usize::try_from(nnz_i32) else {
+        return dense;
+    };
+    let Ok(adr) = usize::try_from(adr_i32) else {
+        return dense;
+    };
+    for k in 0..nnz {
+        if let (Some(&col_i32), Some(&val)) =
+            (data.efc_J_colind.get(adr + k), data.efc_J.get(adr + k))
+            && let Ok(col) = usize::try_from(col_i32)
+            && col < nv
+        {
+            dense[col] = val;
+        }
+    }
+    dense
+}
+
 /// Add an infinite ground plane geom at `z = 0` on the world body (`body 0`).
 ///
 /// Updates `ngeom`, all `geom_*` arrays, world geom tracking, name tables, and
@@ -665,47 +709,125 @@ pub fn add_ground_plane(model: &mut MjModel) {
 ///
 /// Returns the new geom index.
 pub fn add_ground_plane_at(model: &mut MjModel, z: f64) -> usize {
+    let name: &[u8] = if model.name2id(ObjType::Geom, "ground").is_none() {
+        b"ground\0"
+    } else {
+        b"\0"
+    };
+    let idx = insert_geom_on_body(
+        model,
+        0,
+        GeomType::Plane,
+        [0.0, 0.0, z],
+        [1.0, 0.0, 0.0, 0.0],
+        [40.0, 40.0, 0.1],
+        0.0,
+        [0.5, 0.5, 0.5, 0.3],
+        name,
+    );
+    let mut data = mujoco::make_data(model);
+    mujoco::set_const_groups(model, &mut data, mujoco::SCGROUP_FIXED);
+    idx
+}
+
+/// Append an SDF geom carrying a [`PhysicsShape`] onto `body_id` of an already
+/// compiled [`MjModel`].
+///
+/// Sets conservative `geom_size` from `shape.bounds()`, registers a
+/// [`crate::sdf::CsgSdfPlugin`], and refreshes `SCGROUP_FIXED` bounds.
+/// Returns `None` if `body_id >= model.nbody`.
+#[must_use]
+pub fn add_sdf_geom_on_body(
+    model: &mut MjModel,
+    body_id: usize,
+    pos: [f64; 3],
+    quat: [f64; 4],
+    shape: Arc<dyn PhysicsShape>,
+    margin: f64,
+) -> Option<usize> {
+    if body_id >= dim(model.nbody) {
+        return None;
+    }
+    let bounds = shape.bounds();
+    let size = [
+        bounds.min.x.abs().max(bounds.max.x.abs()),
+        bounds.min.y.abs().max(bounds.max.y.abs()),
+        bounds.min.z.abs().max(bounds.max.z.abs()),
+    ];
+    let idx = insert_geom_on_body(
+        model,
+        body_id,
+        GeomType::Sdf,
+        pos,
+        quat,
+        size,
+        margin,
+        [0.7, 0.3, 0.3, 1.0],
+        b"\0",
+    );
+    attach_physics_shape(model, idx, shape)?;
+    Some(idx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_geom_on_body(
+    model: &mut MjModel,
+    body_id: usize,
+    geom_type: GeomType,
+    pos: [f64; 3],
+    quat: [f64; 4],
+    size: [f64; 3],
+    margin: f64,
+    rgba: [f32; 4],
+    name_bytes: &[u8],
+) -> usize {
     let old_ngeom = dim(model.ngeom);
-    let world_num = usize::try_from(model.body_geomnum[0].max(0)).unwrap_or(0);
-    let insert_idx = if world_num == 0 {
+    let body_num = usize::try_from(model.body_geomnum[body_id].max(0)).unwrap_or(0);
+    let insert_idx = if body_num == 0 {
         old_ngeom
     } else {
-        usize::try_from(model.body_geomadr[0].max(0)).unwrap_or(0) + world_num
+        usize::try_from(model.body_geomadr[body_id].max(0)).unwrap_or(0) + body_num
     };
 
     let insert_slice = |vec: &mut Vec<f64>, stride: usize, vals: &[f64]| {
-        let pos = insert_idx * stride;
-        vec.splice(pos..pos, vals.iter().copied());
+        let p = insert_idx * stride;
+        vec.splice(p..p, vals.iter().copied());
     };
     let insert_f32_slice = |vec: &mut Vec<f32>, stride: usize, vals: &[f32]| {
-        let pos = insert_idx * stride;
-        vec.splice(pos..pos, vals.iter().copied());
+        let p = insert_idx * stride;
+        vec.splice(p..p, vals.iter().copied());
     };
 
     model.ngeom += 1;
-    model.geom_type.insert(insert_idx, GeomType::Plane as i32);
+    model.geom_type.insert(insert_idx, geom_type as i32);
     model.geom_contype.insert(insert_idx, 1);
     model.geom_conaffinity.insert(insert_idx, 1);
     model.geom_condim.insert(insert_idx, 3);
-    model.geom_bodyid.insert(insert_idx, 0);
+    let body_i32 = i32::try_from(body_id).unwrap_or(0);
+    model.geom_bodyid.insert(insert_idx, body_i32);
     model.geom_dataid.insert(insert_idx, -1);
     model.geom_matid.insert(insert_idx, -1);
     model.geom_group.insert(insert_idx, 0);
     model.geom_priority.insert(insert_idx, 0);
     model.geom_plugin.insert(insert_idx, -1);
-    model
-        .geom_sameframe
-        .insert(insert_idx, SameFrame::Body as u8);
+    let is_identity_pose =
+        pos.map(f64::to_bits) == [0; 3] && quat.map(f64::to_bits) == [1.0_f64.to_bits(), 0, 0, 0];
+    let same_frame = if is_identity_pose {
+        SameFrame::Body as u8
+    } else {
+        SameFrame::None as u8
+    };
+    model.geom_sameframe.insert(insert_idx, same_frame);
     model.geom_castshadow.insert(insert_idx, true);
     insert_slice(&mut model.geom_solref, 2, &mujoco::default_solref());
     insert_slice(&mut model.geom_solimp, 5, &mujoco::default_solimp());
-    insert_slice(&mut model.geom_size, 3, &[40.0, 40.0, 0.1]);
+    insert_slice(&mut model.geom_size, 3, &size);
     insert_slice(&mut model.geom_aabb, 6, &[0.0; 6]);
     model.geom_rbound.insert(insert_idx, 0.0);
-    insert_slice(&mut model.geom_pos, 3, &[0.0, 0.0, z]);
-    insert_slice(&mut model.geom_quat, 4, &[1.0, 0.0, 0.0, 0.0]);
+    insert_slice(&mut model.geom_pos, 3, &pos);
+    insert_slice(&mut model.geom_quat, 4, &quat);
     insert_slice(&mut model.geom_friction, 3, &[1.0, 0.005, 0.0001]);
-    model.geom_margin.insert(insert_idx, 0.0);
+    model.geom_margin.insert(insert_idx, margin);
     model.geom_gap.insert(insert_idx, 0.0);
     insert_slice(&mut model.geom_surfacevel, 6, &[0.0; 6]);
     model.geom_adhesion.insert(insert_idx, 0.0);
@@ -715,13 +837,12 @@ pub fn add_ground_plane_at(model: &mut MjModel, z: f64) -> usize {
         let zeros = vec![0.0; nuser];
         insert_slice(&mut model.geom_user, nuser, &zeros);
     }
-    insert_f32_slice(&mut model.geom_rgba, 4, &[0.5, 0.5, 0.5, 0.3]);
+    insert_f32_slice(&mut model.geom_rgba, 4, &rgba);
 
     let insert_i32 = i32::try_from(insert_idx).unwrap_or(i32::MAX);
-    // Shift geom index references for geoms at or after `insert_idx`.
     if insert_idx < old_ngeom {
-        for b in 1..dim(model.nbody) {
-            if model.body_geomnum[b] > 0 && model.body_geomadr[b] >= insert_i32 {
+        for b in 0..dim(model.nbody) {
+            if b != body_id && model.body_geomnum[b] > 0 && model.body_geomadr[b] >= insert_i32 {
                 model.body_geomadr[b] += 1;
             }
         }
@@ -733,8 +854,10 @@ pub fn add_ground_plane_at(model: &mut MjModel, z: f64) -> usize {
                 model.pair_geom2[p] += 1;
             }
         }
-        // Shift geom-leaf node ids inside static body BVHs (bodies 1..nbody).
-        for b in 1..dim(model.nbody) {
+        for b in 0..dim(model.nbody) {
+            if b == body_id {
+                continue;
+            }
             let bvh_num = usize::try_from(model.body_bvhnum[b].max(0)).unwrap_or(0);
             if bvh_num > 0 {
                 let bvh_adr = usize::try_from(model.body_bvhadr[b].max(0)).unwrap_or(0);
@@ -747,28 +870,19 @@ pub fn add_ground_plane_at(model: &mut MjModel, z: f64) -> usize {
         }
     }
 
-    if world_num == 0 {
-        model.body_geomadr[0] = insert_i32;
+    if body_num == 0 {
+        model.body_geomadr[body_id] = insert_i32;
     }
-    model.body_geomnum[0] += 1;
-    // Invalidate world BVH so broadphase/midphase checks all world geoms directly.
-    model.body_bvhadr[0] = -1;
-    model.body_bvhnum[0] = 0;
+    model.body_geomnum[body_id] += 1;
+    // Invalidate this body's BVH so broadphase/midphase checks all its geoms directly.
+    model.body_bvhadr[body_id] = -1;
+    model.body_bvhnum[body_id] = 0;
 
-    // Register "ground" (or empty if already taken) in the name buffer & hash map.
-    let name_bytes: &[u8] = if model.name2id(ObjType::Geom, "ground").is_none() {
-        b"ground\0"
-    } else {
-        b"\0"
-    };
     let name_adr = i32::try_from(model.names.len()).unwrap_or(0);
     model.names.extend_from_slice(name_bytes);
     model.nnames = MjSize::try_from(model.names.len()).unwrap_or(0);
     model.name_geomadr.insert(insert_idx, name_adr);
     rebuild_names_map(model);
-
-    let mut data = mujoco::make_data(model);
-    mujoco::set_const_groups(model, &mut data, mujoco::SCGROUP_FIXED);
     insert_idx
 }
 

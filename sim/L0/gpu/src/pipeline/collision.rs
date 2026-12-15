@@ -20,13 +20,14 @@
     clippy::too_many_lines,
 )]
 
-use sim_core::types::Model;
+use mujoco::{DisableFlags, GeomType, MjModel};
+use sim_bridge::dim;
 use wgpu::util::DeviceExt;
 
 use super::model_buffers::GpuModelBuffers;
 use super::state_buffers::GpuStateBuffers;
 use super::types::{
-    GPU_GEOM_PLANE, GPU_GEOM_SDF, NarrowphaseParams, SDF_META_NONE, SdfMetaGpu, geom_type_to_gpu,
+    GPU_GEOM_PLANE, GPU_GEOM_SDF, NarrowphaseParams, SDF_META_NONE, geom_type_to_gpu,
 };
 use crate::context::GpuContext;
 use crate::submit::Recording;
@@ -117,33 +118,13 @@ impl GpuCollisionPipeline {
     #[must_use]
     pub fn new(
         ctx: &GpuContext,
-        model: &Model,
+        model: &MjModel,
         model_bufs: &GpuModelBuffers,
         state_bufs: &GpuStateBuffers,
     ) -> Self {
         // ── Build pair plan ───────────────────────────────────────────
-        let pairs = build_pair_plan(model);
-
-        // ── Cache SDF metadata for narrowphase param building ─────────
-        let sdf_metas_cpu: Vec<SdfMetaGpu> = model
-            .shape_data
-            .iter()
-            .map(|shape| {
-                let grid = shape.sdf_grid();
-                SdfMetaGpu {
-                    width: grid.width() as u32,
-                    height: grid.height() as u32,
-                    depth: grid.depth() as u32,
-                    cell_size: grid.cell_size() as f32,
-                    origin: [
-                        grid.origin().x as f32,
-                        grid.origin().y as f32,
-                        grid.origin().z as f32,
-                    ],
-                    values_offset: 0, // not needed on CPU side
-                }
-            })
-            .collect();
+        let pairs = build_pair_plan(model, &model_bufs.geom_sdf_meta_idx);
+        let sdf_metas_cpu = &model_bufs.sdf_metas_cpu;
 
         // ── AABB shader ───────────────────────────────────────────────
         let aabb_source = include_str!("../shaders/aabb.wgsl");
@@ -537,41 +518,26 @@ fn make_dispatch(
 
 // ── Pair plan builder ──────────────────────────────────────────────────
 
-/// ⛔⛔ **This does NOT implement the CPU's collision filter, and the gap has
-/// widened.**
+/// Pre-compute the GPU narrowphase collision pair plan for `model`.
 ///
-/// The CPU's geom-pair filters, `sim_core::collision::bodies_allow` and then
-/// the bitmask (which a user's contact filter replaces), can reject a pair SIX
-/// ways. This function implements two of them, and the count is enumerated
-/// rather than asserted so a reader can check it against those functions
-/// directly:
+/// Applies MuJoCo's geom-pair filter rules:
+/// 1. `exclude_signature` (`<contact><exclude>`)
+/// 2. Same body exclusion
+/// 3. Same weld-group exclusion (`body_weldid[b1] == body_weldid[b2]`)
+/// 4. Parent-child weld-group exclusion (for non-world welds when
+///    [`DisableFlags::FILTERPARENT`] is not set)
+/// 5. `contype` / `conaffinity` bitmask test
 ///
-/// | | rule | here? |
-/// |---|---|---|
-/// | 1 | `contact_excludes` (`<contact><exclude>`) | ⛔ no |
-/// | 2 | `contact_pair_set` (explicit `<pair>` entries) | ⛔ no |
-/// | 3 | same body | ✅ yes |
-/// | 4 | same WELD GROUP | ⛔ no |
-/// | 5 | parent weld group (unless FILTERPARENT is off) | ⛔ no |
-/// | 6 | contype/conaffinity bitmask | ✅ yes |
-/// | | a user's contact filter, where set, in place of rule 6 | ⛔ no: never called; rule 6 holds |
+/// Explicit `<pair>` entries and custom `contact_filter` callbacks are refused
+/// by [`super::GpuPhysicsPipeline`] validation.
 ///
-/// Rule 4 is the newest and the largest: on cf-trike, same-weld pairs alone are
-/// 113 of 183 step-0 contacts.
-///
-/// ⚠ **This is not caught by the GPU conformance suite, by design.**
-/// `contact_conformance_tests` INJECTS an identical hand-built contact set into
-/// both engines and skips collision entirely, because "the two engines never
-/// agree on the contact SET for the same geometry" — GPU emits one contact per
-/// penetrating SDF cell where the CPU emits one analytic contact. Collision
-/// conformance is called out there as "a separate later slice". So nothing
-/// fails when this drifts; it has to be read.
-///
-/// ⚠ Recorded here rather than only in a PR description, because a PR body is
-/// read once and a comment at the divergence is read by whoever next touches
-/// it.
-fn build_pair_plan(model: &Model) -> Vec<NarrowphasePair> {
-    let ngeom = model.ngeom;
+/// For SDF–SDF pairs, `(geom_a, geom_b)` is ordered so
+/// `body(geom_a) <= body(geom_b)`, matching `assemble.wgsl`'s normal sign
+/// convention (`geom1 → geom2` from lower body index to higher body index).
+fn build_pair_plan(model: &MjModel, geom_sdf_meta_idx: &[u32]) -> Vec<NarrowphasePair> {
+    let ngeom = dim(model.ngeom);
+    let filter_parent =
+        (model.opt.disableflags & DisableFlags::FILTERPARENT.bits().cast_signed()) == 0;
     let mut pairs = Vec::new();
 
     for i in 0..ngeom {
@@ -581,67 +547,131 @@ fn build_pair_plan(model: &Model) -> Vec<NarrowphasePair> {
             let ct_j = model.geom_contype[j];
             let ca_j = model.geom_conaffinity[j];
 
-            // Bitmask check (the CPU's `bitmask_allows`)
+            // Bitmask check
             if (ct_i & ca_j) == 0 && (ct_j & ca_i) == 0 {
                 continue;
             }
 
+            let b1 = usize::try_from(model.geom_bodyid[i].max(0)).unwrap_or(0);
+            let b2 = usize::try_from(model.geom_bodyid[j].max(0)).unwrap_or(0);
+
             // Same-body exclusion
-            if model.geom_body[i] == model.geom_body[j] {
+            if b1 == b2 {
                 continue;
             }
 
-            let type_i = geom_type_to_gpu(model.geom_type[i]);
-            let type_j = geom_type_to_gpu(model.geom_type[j]);
+            // Explicit <exclude> check
+            if !model.exclude_signature.is_empty() {
+                let lo = i32::try_from(b1.min(b2)).unwrap_or(0);
+                let hi = i32::try_from(b1.max(b2)).unwrap_or(0);
+                let sig = (lo << 16) | hi;
+                if model.exclude_signature.contains(&sig) {
+                    continue;
+                }
+            }
+
+            // Same weld-group exclusion
+            let w1 = usize::try_from(model.body_weldid[b1].max(0)).unwrap_or(0);
+            let w2 = usize::try_from(model.body_weldid[b2].max(0)).unwrap_or(0);
+            if w1 == w2 {
+                continue;
+            }
+
+            // Parent-child weld-group exclusion (world welds are never filtered)
+            if filter_parent && w1 != 0 && w2 != 0 {
+                let pw1 = usize::try_from(
+                    model.body_weldid[usize::try_from(model.body_parentid[w1].max(0)).unwrap_or(0)]
+                        .max(0),
+                )
+                .unwrap_or(0);
+                let pw2 = usize::try_from(
+                    model.body_weldid[usize::try_from(model.body_parentid[w2].max(0)).unwrap_or(0)]
+                        .max(0),
+                )
+                .unwrap_or(0);
+                if pw1 == w2 || pw2 == w1 {
+                    continue;
+                }
+            }
+
+            let type_i =
+                geom_type_to_gpu(GeomType::try_from(model.geom_type[i]).unwrap_or(GeomType::None));
+            let type_j =
+                geom_type_to_gpu(GeomType::try_from(model.geom_type[j]).unwrap_or(GeomType::None));
 
             // Combine friction: element-wise max
-            let fi = &model.geom_friction[i];
-            let fj = &model.geom_friction[j];
+            let fi = &model.geom_friction[3 * i..3 * i + 3];
+            let fj = &model.geom_friction[3 * j..3 * j + 3];
             let friction = [
-                fi.x.max(fj.x) as f32,
-                fi.y.max(fj.y) as f32,
-                fi.z.max(fj.z) as f32,
+                fi[0].max(fj[0]) as f32,
+                fi[1].max(fj[1]) as f32,
+                fi[2].max(fj[2]) as f32,
             ];
 
-            // Combine margin: max. The CPU sums the two, as MuJoCo's
-            // (ledger L180).
+            // GPU contact margin rule: element-wise max of the two geom margins.
             let margin = model.geom_margin[i].max(model.geom_margin[j]) as f32;
 
-            let sdf_meta_i = model.geom_shape.get(i).and_then(|o| *o).map(|s| s as u32);
-            let sdf_meta_j = model.geom_shape.get(j).and_then(|o| *o).map(|s| s as u32);
+            let sdf_meta_i = geom_sdf_meta_idx
+                .get(i)
+                .copied()
+                .filter(|&idx| idx != SDF_META_NONE);
+            let sdf_meta_j = geom_sdf_meta_idx
+                .get(j)
+                .copied()
+                .filter(|&idx| idx != SDF_META_NONE);
 
-            let pair_type = match (type_i, type_j) {
+            match (type_i, type_j) {
                 (GPU_GEOM_SDF, GPU_GEOM_SDF) => {
                     if let (Some(a), Some(b)) = (sdf_meta_i, sdf_meta_j) {
-                        Some(PairType::SdfSdf {
-                            sdf_meta_a: a,
-                            sdf_meta_b: b,
-                        })
-                    } else {
-                        None
+                        // Order SDF-SDF pair so body(geom_a) <= body(geom_b).
+                        let (geom_a, geom_b, sdf_meta_a, sdf_meta_b) = if b1 <= b2 {
+                            (i as u32, j as u32, a, b)
+                        } else {
+                            (j as u32, i as u32, b, a)
+                        };
+                        pairs.push(NarrowphasePair {
+                            geom_a,
+                            geom_b,
+                            pair_type: PairType::SdfSdf {
+                                sdf_meta_a,
+                                sdf_meta_b,
+                            },
+                            friction,
+                            margin,
+                        });
                     }
                 }
-                (GPU_GEOM_SDF, GPU_GEOM_PLANE) => sdf_meta_i.map(|idx| PairType::SdfPlane {
-                    sdf_geom: i as u32,
-                    plane_geom: j as u32,
-                    sdf_meta_idx: idx,
-                }),
-                (GPU_GEOM_PLANE, GPU_GEOM_SDF) => sdf_meta_j.map(|idx| PairType::SdfPlane {
-                    sdf_geom: j as u32,
-                    plane_geom: i as u32,
-                    sdf_meta_idx: idx,
-                }),
-                _ => None, // Non-SDF pairs: CPU-only
-            };
-
-            if let Some(pt) = pair_type {
-                pairs.push(NarrowphasePair {
-                    geom_a: i as u32,
-                    geom_b: j as u32,
-                    pair_type: pt,
-                    friction,
-                    margin,
-                });
+                (GPU_GEOM_SDF, GPU_GEOM_PLANE) => {
+                    if let Some(idx) = sdf_meta_i {
+                        pairs.push(NarrowphasePair {
+                            geom_a: i as u32,
+                            geom_b: j as u32,
+                            pair_type: PairType::SdfPlane {
+                                sdf_geom: i as u32,
+                                plane_geom: j as u32,
+                                sdf_meta_idx: idx,
+                            },
+                            friction,
+                            margin,
+                        });
+                    }
+                }
+                (GPU_GEOM_PLANE, GPU_GEOM_SDF) => {
+                    if let Some(idx) = sdf_meta_j {
+                        pairs.push(NarrowphasePair {
+                            geom_a: i as u32,
+                            geom_b: j as u32,
+                            pair_type: PairType::SdfPlane {
+                                sdf_geom: j as u32,
+                                plane_geom: i as u32,
+                                sdf_meta_idx: idx,
+                            },
+                            friction,
+                            margin,
+                        });
+                    }
+                }
+                _ => {} // Non-SDF pairs are rejected by GpuPhysicsPipeline validation
             }
         }
     }

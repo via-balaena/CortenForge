@@ -9,6 +9,8 @@ use std::fmt::Write as _;
 use mujoco::MjModel;
 use nalgebra::Vector3;
 
+pub use crate::conformance;
+
 /// Compile a static canonical MJCF fixture string.
 ///
 /// Only valid compile-time-verified fixture XML strings pass through this helper.
@@ -458,7 +460,8 @@ pub fn n_link_pendulum(n: usize, length: f64, mass: f64) -> MjModel {
 
 // ── Free-Body, Cart-Pole & Misc Fixtures ────────────────────────────────────
 
-/// 6-DOF free-floating box body with explicit mass and diagonal inertia.
+/// 6-DOF free-floating box body with explicit mass and diagonal inertia
+/// (`gravity = 0`, `timestep = 0.001`).
 #[must_use]
 pub fn free_body_diag(mass: f64, diag_inertia: Vector3<f64>) -> MjModel {
     compile_fixture(&format!(
@@ -473,6 +476,70 @@ pub fn free_body_diag(mass: f64, diag_inertia: Vector3<f64>) -> MjModel {
   </worldbody>
 </mujoco>"#,
         diag_inertia.x, diag_inertia.y, diag_inertia.z
+    ))
+}
+
+/// 6-DOF free-floating rigid body with zero geoms, gravity `[0, 0, -9.81]`,
+/// and `timestep = 1/240` (canonical GPU/CPU dynamics fixture).
+#[must_use]
+pub fn free_body(mass: f64, diag_inertia: Vector3<f64>) -> MjModel {
+    let dt = 1.0 / 240.0;
+    compile_fixture(&format!(
+        r#"<mujoco model="free_body">
+  <option timestep="{dt}" gravity="0 0 -9.81" integrator="Euler" solver="Newton" iterations="10" tolerance="1e-8"/>
+  <worldbody>
+    <body name="free_body" pos="0 0 0">
+      <freejoint name="free"/>
+      <inertial pos="0 0 0" mass="{mass}" diaginertia="{} {} {}"/>
+    </body>
+  </worldbody>
+</mujoco>"#,
+        diag_inertia.x, diag_inertia.y, diag_inertia.z
+    ))
+}
+
+/// Single body on a 3-DOF ball joint at the origin with `CoM` at `(0, 0, -length)`.
+#[must_use]
+pub fn spherical_pendulum(length: f64, mass: f64) -> MjModel {
+    let dt = 1.0 / 240.0;
+    let i_t = (mass * length * length / 12.0).max(1e-6);
+    let i_a = (0.01 * i_t).max(1e-8);
+    compile_fixture(&format!(
+        r#"<mujoco model="spherical_pendulum">
+  <option timestep="{dt}" gravity="0 0 -9.81" integrator="Euler" solver="Newton" iterations="10" tolerance="1e-8"/>
+  <worldbody>
+    <body name="bob" pos="0 0 0">
+      <joint name="ball" type="ball"/>
+      <inertial pos="0 0 {}" mass="{mass}" diaginertia="{i_t} {i_t} {i_a}"/>
+    </body>
+  </worldbody>
+</mujoco>"#,
+        -length
+    ))
+}
+
+/// Single off-CoM body carrying three scalar joints (`hinge → slide → hinge`)
+/// with non-parallel axes at offset pivots (`nq = nv = 3`).
+#[must_use]
+pub fn multi_joint_body() -> MjModel {
+    let dt = 1.0 / 240.0;
+    let a0 = Vector3::new(1.0, 0.3, 0.0).normalize();
+    let a1 = Vector3::new(0.2, 1.0, 0.1).normalize();
+    let a2 = Vector3::new(0.0, 0.2, 1.0).normalize();
+    compile_fixture(&format!(
+        r#"<mujoco model="multi_joint_body">
+  <compiler angle="radian"/>
+  <option timestep="{dt}" gravity="0 0 -9.81" integrator="Euler" solver="Newton" iterations="10" tolerance="1e-8"/>
+  <worldbody>
+    <body name="multi" pos="0.1 -0.05 0.2">
+      <joint name="h0" type="hinge" pos="0 0.02 -0.03" axis="{} {} {}"/>
+      <joint name="s1" type="slide" pos="0.01 0 0.04" axis="{} {} {}"/>
+      <joint name="h2" type="hinge" pos="-0.02 0.03 0" axis="{} {} {}"/>
+      <inertial pos="0.05 0.1 -0.15" mass="1.3" diaginertia="0.02 0.03 0.04"/>
+    </body>
+  </worldbody>
+</mujoco>"#,
+        a0.x, a0.y, a0.z, a1.x, a1.y, a1.z, a2.x, a2.y, a2.z
     ))
 }
 

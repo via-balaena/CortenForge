@@ -21,10 +21,11 @@ wgpu = { workspace = true }
 bytemuck = { workspace = true }
 # block_on executor so CPU-side code can await wgpu futures synchronously
 pollster = { workspace = true }
-# Engine-side model/state source (Model / Data) for building GPU buffers
-sim-core = { workspace = true }
+# Pure-Rust physics engine (MjModel / MjData) for building GPU buffers
+mujoco = { workspace = true }
+# Layer-0 bridge for CSG SDF shape downcasting and views
+sim-bridge = { workspace = true }
 # The soft executor's model, obstacle, executor trait and shared WGSL math
-# (recon §17b)
 sim-soft-explicit = { workspace = true }
 # Log facade used by wgpu and adapter / device selection diagnostics
 log = "0.4"
@@ -34,13 +35,8 @@ log = "0.4"
 nalgebra = { workspace = true }
 # SDF primitives for building SDF-collision test fixtures
 cf-geometry = { workspace = true }
-# Shared joint×topology conformance fixtures (dynamics_conformance_matrix) so the
-# GPU-vs-CPU dynamics suite draws from the SAME model list as sim-core's CPU
-# transition harness — no drift. Feature-unions with the normal sim-core dep.
-sim-core = { workspace = true, features = ["test-fixtures"] }
-# MJCF loading for the tests whose subject is a LOADED model: the loader's own
-# field writes (a joint's armature into both armature arrays) reach the GPU
-sim-mjcf = { workspace = true }
+# Shared joint×topology and contact conformance fixtures
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
 
 [lints]
 workspace = true
