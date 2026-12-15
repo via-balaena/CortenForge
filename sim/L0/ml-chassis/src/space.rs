@@ -1,16 +1,17 @@
 //! Observation and action space definitions.
 //!
-//! [`ObservationSpace`] maps selected slices of [`Data`] to a flat
-//! [`Tensor`].  [`ActionSpace`] maps a flat [`Tensor`] back into [`Data`]
+//! [`ObservationSpace`] maps selected slices of [`MjData`] to a flat
+//! [`Tensor`].  [`ActionSpace`] maps a flat [`Tensor`] back into [`MjData`]
 //! fields.
 //!
 //! Both spaces are built via builder APIs that validate ranges against
-//! the [`Model`] at `build()` time — invalid ranges produce [`SpaceError`],
+//! the [`MjModel`] at `build()` time — invalid ranges produce [`SpaceError`],
 //! never runtime panics during extraction/injection.
 
 use std::ops::Range;
 
-use sim_core::{BodyWrench, Data, Model};
+use mujoco::{MjData, MjModel};
+use sim_bridge::{dim, sensor_id};
 
 use crate::error::SpaceError;
 use crate::tensor::{Tensor, TensorSpec};
@@ -71,60 +72,60 @@ impl Extractor {
     /// Extract values from `data` into `buf`, which must have length == `self.dim()`.
     // f64 → f32 at the sim/ML boundary — the sim is f64, ML tensors are f32.
     #[allow(clippy::cast_possible_truncation)]
-    fn extract(&self, data: &Data, buf: &mut [f32]) {
+    fn extract(&self, data: &MjData, buf: &mut [f32]) {
         match self {
-            Self::Qpos(r) => copy_dvec(data.qpos.as_slice(), r, buf),
-            Self::Qvel(r) => copy_dvec(data.qvel.as_slice(), r, buf),
-            Self::Qacc(r) => copy_dvec(data.qacc.as_slice(), r, buf),
-            Self::Ctrl(r) => copy_dvec(data.ctrl.as_slice(), r, buf),
-            Self::Sensordata(r) => copy_dvec(data.sensordata.as_slice(), r, buf),
-            Self::ActuatorForce(r) => copy_vec_f64(&data.actuator_force, r, buf),
-            Self::QfrcConstraint(r) => copy_dvec(data.qfrc_constraint.as_slice(), r, buf),
+            Self::Qpos(r) => copy_slice(&data.qpos, r, buf),
+            Self::Qvel(r) => copy_slice(&data.qvel, r, buf),
+            Self::Qacc(r) => copy_slice(&data.qacc, r, buf),
+            Self::Ctrl(r) => copy_slice(&data.ctrl, r, buf),
+            Self::Sensordata(r) => copy_slice(&data.sensordata, r, buf),
+            Self::ActuatorForce(r) => copy_slice(&data.actuator_force, r, buf),
+            Self::QfrcConstraint(r) => copy_slice(&data.qfrc_constraint, r, buf),
 
             Self::Xpos(r) => {
                 let mut offset = 0;
                 for body in r.clone() {
-                    let v = &data.xpos[body];
-                    buf[offset] = v[0] as f32;
-                    buf[offset + 1] = v[1] as f32;
-                    buf[offset + 2] = v[2] as f32;
+                    let base = 3 * body;
+                    buf[offset] = data.xpos[base] as f32;
+                    buf[offset + 1] = data.xpos[base + 1] as f32;
+                    buf[offset + 2] = data.xpos[base + 2] as f32;
                     offset += 3;
                 }
             }
             Self::SiteXpos(r) => {
                 let mut offset = 0;
                 for site in r.clone() {
-                    let v = &data.site_xpos[site];
-                    buf[offset] = v[0] as f32;
-                    buf[offset + 1] = v[1] as f32;
-                    buf[offset + 2] = v[2] as f32;
+                    let base = 3 * site;
+                    buf[offset] = data.site_xpos[base] as f32;
+                    buf[offset + 1] = data.site_xpos[base + 1] as f32;
+                    buf[offset + 2] = data.site_xpos[base + 2] as f32;
                     offset += 3;
                 }
             }
             Self::Xquat(r) => {
                 let mut offset = 0;
                 for body in r.clone() {
-                    let q = &data.xquat[body];
-                    buf[offset] = q.w as f32;
-                    buf[offset + 1] = q.i as f32;
-                    buf[offset + 2] = q.j as f32;
-                    buf[offset + 3] = q.k as f32;
+                    let base = 4 * body;
+                    buf[offset] = data.xquat[base] as f32;
+                    buf[offset + 1] = data.xquat[base + 1] as f32;
+                    buf[offset + 2] = data.xquat[base + 2] as f32;
+                    buf[offset + 3] = data.xquat[base + 3] as f32;
                     offset += 4;
                 }
             }
             Self::Cvel(r) => {
                 let mut offset = 0;
                 for body in r.clone() {
-                    let sv = &data.cvel[body];
+                    let base = 6 * body;
                     for i in 0..6 {
-                        buf[offset + i] = sv[i] as f32;
+                        buf[offset + i] = data.cvel[base + i] as f32;
                     }
                     offset += 6;
                 }
             }
 
             Self::ContactCount => {
-                // ncon is a small usize (bounded by contact capacity, ~hundreds).
+                // ncon is a small i32 (bounded by contact capacity, ~hundreds).
                 #[allow(clippy::cast_precision_loss)]
                 {
                     buf[0] = data.ncon as f32;
@@ -134,26 +135,19 @@ impl Extractor {
                 buf[0] = data.time as f32;
             }
             Self::Energy => {
-                buf[0] = data.energy_kinetic as f32;
-                buf[1] = data.energy_potential as f32;
+                // MuJoCo stores energy = [potential, kinetic]; observation contract
+                // is [kinetic_energy, potential_energy].
+                buf[0] = data.energy[1] as f32;
+                buf[1] = data.energy[0] as f32;
             }
         }
     }
 }
 
-/// Copy a range from a flat `f64` slice (`DVector` backing) to `f32` buf.
+/// Copy a range from a flat `f64` slice to `f32` buf.
 // f64 → f32 at the sim/ML boundary.
 #[allow(clippy::cast_possible_truncation)]
-fn copy_dvec(src: &[f64], range: &Range<usize>, dst: &mut [f32]) {
-    for (d, &s) in dst.iter_mut().zip(&src[range.clone()]) {
-        *d = s as f32;
-    }
-}
-
-/// Copy a range from a `Vec<f64>` to `f32` buf.
-// f64 → f32 at the sim/ML boundary.
-#[allow(clippy::cast_possible_truncation)]
-fn copy_vec_f64(src: &[f64], range: &Range<usize>, dst: &mut [f32]) {
+fn copy_slice(src: &[f64], range: &Range<usize>, dst: &mut [f32]) {
     for (d, &s) in dst.iter_mut().zip(&src[range.clone()]) {
         *d = s as f32;
     }
@@ -223,9 +217,9 @@ impl ObservationSpace {
         }
     }
 
-    /// Extract an observation from a single `Data` instance.
+    /// Extract an observation from a single `MjData` instance.
     #[must_use]
-    pub fn extract(&self, data: &Data) -> Tensor {
+    pub fn extract(&self, data: &MjData) -> Tensor {
         let mut buf = vec![0.0_f32; self.dim];
         let mut offset = 0;
         for ext in &self.extractors {
@@ -236,12 +230,12 @@ impl ObservationSpace {
         Tensor::from_slice(&buf, &[self.dim])
     }
 
-    /// Extract observations from `N` `Data` instances into a batched tensor.
+    /// Extract observations from `N` `MjData` instances into a batched tensor.
     ///
     /// Returns shape `[n, dim]`.  Writes directly into a contiguous buffer —
     /// no intermediate per-env tensors.
     #[must_use]
-    pub fn extract_batch<'a>(&self, envs: impl ExactSizeIterator<Item = &'a Data>) -> Tensor {
+    pub fn extract_batch<'a>(&self, envs: impl ExactSizeIterator<Item = &'a MjData>) -> Tensor {
         let n = envs.len();
         let mut buf = vec![0.0_f32; n * self.dim];
         for (i, data) in envs.enumerate() {
@@ -447,10 +441,13 @@ impl ObservationSpaceBuilder {
     ///
     /// Returns [`SpaceError`] if any range is out of bounds or a sensor
     /// name is not found.
-    pub fn build(self, model: &Model) -> Result<ObservationSpace, SpaceError> {
+    pub fn build(self, model: &MjModel) -> Result<ObservationSpace, SpaceError> {
         let mut extractors = Vec::with_capacity(self.entries.len());
         let mut segments = Vec::with_capacity(self.entries.len());
         let mut offset = 0;
+        let nq = dim(model.nq);
+        let nv = dim(model.nv);
+        let nsensordata = dim(model.nsensordata);
 
         for entry in self.entries {
             let (ext, label) = match entry {
@@ -465,16 +462,16 @@ impl ObservationSpaceBuilder {
                     (ext, label)
                 }
                 BuilderEntry::AllQpos => {
-                    let ext = Extractor::Qpos(0..model.nq);
-                    (ext, format!("qpos(0..{})", model.nq))
+                    let ext = Extractor::Qpos(0..nq);
+                    (ext, format!("qpos(0..{nq})"))
                 }
                 BuilderEntry::AllQvel => {
-                    let ext = Extractor::Qvel(0..model.nv);
-                    (ext, format!("qvel(0..{})", model.nv))
+                    let ext = Extractor::Qvel(0..nv);
+                    (ext, format!("qvel(0..{nv})"))
                 }
                 BuilderEntry::AllSensordata => {
-                    let ext = Extractor::Sensordata(0..model.nsensordata);
-                    (ext, format!("sensordata(0..{})", model.nsensordata))
+                    let ext = Extractor::Sensordata(0..nsensordata);
+                    (ext, format!("sensordata(0..{nsensordata})"))
                 }
             };
             let dim = ext.dim();
@@ -516,9 +513,9 @@ fn extractor_label(ext: &Extractor) -> String {
 }
 
 /// Validate that an extractor's range fits the model's dimensions.
-fn validate_extractor(ext: &Extractor, model: &Model) -> Result<(), SpaceError> {
+fn validate_extractor(ext: &Extractor, model: &MjModel) -> Result<(), SpaceError> {
     match ext {
-        Extractor::Qpos(r) => check_flat("qpos", r, model.nq),
+        Extractor::Qpos(r) => check_flat("qpos", r, dim(model.nq)),
         Extractor::Qvel(r) | Extractor::Qacc(r) | Extractor::QfrcConstraint(r) => check_flat(
             match ext {
                 Extractor::Qvel(_) => "qvel",
@@ -526,7 +523,7 @@ fn validate_extractor(ext: &Extractor, model: &Model) -> Result<(), SpaceError> 
                 _ => "qfrc_constraint",
             },
             r,
-            model.nv,
+            dim(model.nv),
         ),
         Extractor::Ctrl(r) | Extractor::ActuatorForce(r) => check_flat(
             if matches!(ext, Extractor::Ctrl(_)) {
@@ -535,14 +532,14 @@ fn validate_extractor(ext: &Extractor, model: &Model) -> Result<(), SpaceError> 
                 "actuator_force"
             },
             r,
-            model.nu,
+            dim(model.nu),
         ),
-        Extractor::Sensordata(r) => check_flat("sensordata", r, model.nsensordata),
+        Extractor::Sensordata(r) => check_flat("sensordata", r, dim(model.nsensordata)),
 
-        Extractor::Xpos(r) => check_body("xpos", r, model.nbody),
-        Extractor::SiteXpos(r) => check_site("site_xpos", r, model.nsite),
-        Extractor::Xquat(r) => check_body("xquat", r, model.nbody),
-        Extractor::Cvel(r) => check_body("cvel", r, model.nbody),
+        Extractor::Xpos(r) => check_body("xpos", r, dim(model.nbody)),
+        Extractor::SiteXpos(r) => check_site("site_xpos", r, dim(model.nsite)),
+        Extractor::Xquat(r) => check_body("xquat", r, dim(model.nbody)),
+        Extractor::Cvel(r) => check_body("cvel", r, dim(model.nbody)),
 
         // Scalars — always valid.
         Extractor::ContactCount | Extractor::Time | Extractor::Energy => Ok(()),
@@ -590,16 +587,29 @@ fn check_site(field: &'static str, range: &Range<usize>, nsite: usize) -> Result
 }
 
 /// Resolve a sensor name to a `Sensordata` extractor.
-fn resolve_sensor(name: &str, model: &Model) -> Result<Extractor, SpaceError> {
-    let id = model
-        .sensor_name_to_id
-        .get(name)
-        .ok_or_else(|| SpaceError::SensorNotFound {
-            name: name.to_owned(),
-        })?;
-    let adr = model.sensor_adr[*id];
-    let dim = model.sensor_dim[*id];
-    Ok(Extractor::Sensordata(adr..adr + dim))
+fn resolve_sensor(name: &str, model: &MjModel) -> Result<Extractor, SpaceError> {
+    let id = sensor_id(model, name).ok_or_else(|| SpaceError::SensorNotFound {
+        name: name.to_owned(),
+    })?;
+    let adr = usize::try_from(model.sensor_adr[id]).unwrap_or(0);
+    let sdim = usize::try_from(model.sensor_dim[id]).unwrap_or(0);
+    Ok(Extractor::Sensordata(adr..adr + sdim))
+}
+
+/// Control range `(lo, hi)` for actuator `idx`, or `(-inf, +inf)` when unlimited.
+fn actuator_ctrl_bounds(model: &MjModel, idx: usize) -> (f64, f64) {
+    if model
+        .actuator_ctrllimited
+        .get(idx)
+        .copied()
+        .unwrap_or(false)
+    {
+        let lo = model.actuator_ctrlrange[2 * idx];
+        let hi = model.actuator_ctrlrange[2 * idx + 1];
+        if lo <= hi { (lo, hi) } else { (hi, lo) }
+    } else {
+        (f64::NEG_INFINITY, f64::INFINITY)
+    }
 }
 
 // ─── Injector ───────────────────────────────────────────────────────────────
@@ -612,7 +622,7 @@ fn resolve_sensor(name: &str, model: &Model) -> Result<Extractor, SpaceError> {
 #[derive(Debug, Clone)]
 enum Injector {
     /// `action[offset..]` → `data.ctrl[range]`.  Clamped to each actuator's
-    /// control bounds ([`Model::actuator_ctrl_bounds`]).
+    /// control bounds (`MjModel::actuator_ctrlrange`).
     Ctrl(Range<usize>),
     /// `action[offset..]` → `data.qfrc_applied[range]`.
     QfrcApplied(Range<usize>),
@@ -639,12 +649,12 @@ impl Injector {
     /// Inject values from `action_slice` (f32) into `data`, clamping Ctrl.
     // f32 → f64 on the inbound action path; ctrl-range comparisons then narrow back.
     #[allow(clippy::cast_possible_truncation)]
-    fn inject(&self, action_slice: &[f32], data: &mut Data, model: &Model) {
+    fn inject(&self, action_slice: &[f32], data: &mut MjData, model: &MjModel) {
         match self {
             Self::Ctrl(r) => {
                 for (i, &val) in r.clone().zip(action_slice.iter()) {
                     let v = f64::from(val);
-                    let (lo, hi) = model.actuator_ctrl_bounds(i);
+                    let (lo, hi) = actuator_ctrl_bounds(model, i);
                     data.ctrl[i] = v.clamp(lo, hi);
                 }
             }
@@ -656,19 +666,20 @@ impl Injector {
             Self::BodyWrench(r) => {
                 let mut offset = 0;
                 for body in r.clone() {
-                    let row = std::array::from_fn(|k| f64::from(action_slice[offset + k]));
-                    data.xfrc_applied[body] = BodyWrench::from_mujoco_row(row);
+                    let base = 6 * body;
+                    for k in 0..6 {
+                        data.xfrc_applied[base + k] = f64::from(action_slice[offset + k]);
+                    }
                     offset += 6;
                 }
             }
             Self::MocapPos(r) => {
                 let mut offset = 0;
                 for body in r.clone() {
-                    data.mocap_pos[body] = nalgebra::Vector3::new(
-                        f64::from(action_slice[offset]),
-                        f64::from(action_slice[offset + 1]),
-                        f64::from(action_slice[offset + 2]),
-                    );
+                    let base = 3 * body;
+                    data.mocap_pos[base] = f64::from(action_slice[offset]);
+                    data.mocap_pos[base + 1] = f64::from(action_slice[offset + 1]);
+                    data.mocap_pos[base + 2] = f64::from(action_slice[offset + 2]);
                     offset += 3;
                 }
             }
@@ -682,7 +693,12 @@ impl Injector {
                         f64::from(action_slice[offset + 3]), // k
                     );
                     // Normalize to unit quaternion (policies output noisy values).
-                    data.mocap_quat[body] = nalgebra::UnitQuaternion::new_normalize(q);
+                    let uq = nalgebra::UnitQuaternion::new_normalize(q);
+                    let base = 4 * body;
+                    data.mocap_quat[base] = uq.w;
+                    data.mocap_quat[base + 1] = uq.i;
+                    data.mocap_quat[base + 2] = uq.j;
+                    data.mocap_quat[base + 3] = uq.k;
                     offset += 4;
                 }
             }
@@ -697,7 +713,7 @@ impl Injector {
 /// The action tensor is a flat `f32` vector.  Each injector consumes a
 /// contiguous slice of that vector and writes it to the corresponding
 /// `Data` field, casting `f32→f64`.  `Ctrl` injectors additionally clamp
-/// to each actuator's control bounds ([`Model::actuator_ctrl_bounds`]).
+/// to each actuator's control bounds (`MjModel::actuator_ctrlrange`).
 ///
 /// Constructed via [`ActionSpace::builder()`].
 #[derive(Debug, Clone)]
@@ -724,18 +740,18 @@ impl ActionSpace {
     /// A [`TensorSpec`] describing this action space.
     ///
     /// For `Ctrl` injectors the bounds are each actuator's control bounds
-    /// ([`Model::actuator_ctrl_bounds`]).
+    /// (`actuator_ctrlrange` when `actuator_ctrllimited`).
     /// Other injectors are unbounded (`-inf..inf`).
     // f64 ctrl ranges → f32 TensorSpec bounds at the sim/ML boundary.
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn spec(&self, model: &Model) -> TensorSpec {
+    pub fn spec(&self, model: &MjModel) -> TensorSpec {
         let mut low = vec![f32::NEG_INFINITY; self.dim];
         let mut high = vec![f32::INFINITY; self.dim];
         for (offset, inj) in &self.injectors {
             if let Injector::Ctrl(r) = inj {
                 for (k, i) in r.clone().enumerate() {
-                    let (lo, hi) = model.actuator_ctrl_bounds(i);
+                    let (lo, hi) = actuator_ctrl_bounds(model, i);
                     low[offset + k] = lo as f32;
                     high[offset + k] = hi as f32;
                 }
@@ -748,31 +764,31 @@ impl ActionSpace {
         }
     }
 
-    /// Apply an action tensor to a single `Data` instance.
-    ///
-    /// Casts `f32→f64`.  Clamps `Ctrl` injectors to each actuator's control
-    /// bounds ([`Model::actuator_ctrl_bounds`]).
-    pub fn apply(&self, action: &Tensor, data: &mut Data, model: &Model) {
-        let slice = action.as_slice();
+    /// Apply a flat `f32` action slice to a single `MjData` instance.
+    pub(crate) fn apply_row(&self, row: &[f32], data: &mut MjData, model: &MjModel) {
         for (offset, inj) in &self.injectors {
             let n = inj.dim();
-            inj.inject(&slice[*offset..*offset + n], data, model);
+            inj.inject(&row[*offset..*offset + n], data, model);
         }
     }
 
-    /// Apply batched actions `[n, dim]` to `N` `Data` instances.
+    /// Apply an action tensor to a single `MjData` instance.
+    ///
+    /// Casts `f32→f64`.  Clamps `Ctrl` injectors to each actuator's control
+    /// bounds.
+    pub fn apply(&self, action: &Tensor, data: &mut MjData, model: &MjModel) {
+        self.apply_row(action.as_slice(), data, model);
+    }
+
+    /// Apply batched actions `[n, dim]` to `N` `MjData` instances.
     pub fn apply_batch<'a>(
         &self,
         actions: &Tensor,
-        envs: impl ExactSizeIterator<Item = &'a mut Data>,
-        model: &Model,
+        envs: impl ExactSizeIterator<Item = &'a mut MjData>,
+        model: &MjModel,
     ) {
         for (i, data) in envs.enumerate() {
-            let row = actions.row(i);
-            for (offset, inj) in &self.injectors {
-                let n = inj.dim();
-                inj.inject(&row[*offset..*offset + n], data, model);
-            }
+            self.apply_row(actions.row(i), data, model);
         }
     }
 }
@@ -859,7 +875,7 @@ impl ActionSpaceBuilder {
     /// # Errors
     ///
     /// Returns [`SpaceError`] if any range is out of bounds.
-    pub fn build(self, model: &Model) -> Result<ActionSpace, SpaceError> {
+    pub fn build(self, model: &MjModel) -> Result<ActionSpace, SpaceError> {
         let mut injectors = Vec::with_capacity(self.entries.len());
         let mut offset = 0;
 
@@ -869,7 +885,7 @@ impl ActionSpaceBuilder {
                     validate_injector(&inj, model)?;
                     inj
                 }
-                ActionBuilderEntry::AllCtrl => Injector::Ctrl(0..model.nu),
+                ActionBuilderEntry::AllCtrl => Injector::Ctrl(0..dim(model.nu)),
             };
             let d = inj.dim();
             injectors.push((offset, inj));
@@ -884,13 +900,13 @@ impl ActionSpaceBuilder {
 }
 
 /// Validate that an injector's range fits the model's dimensions.
-fn validate_injector(inj: &Injector, model: &Model) -> Result<(), SpaceError> {
+fn validate_injector(inj: &Injector, model: &MjModel) -> Result<(), SpaceError> {
     match inj {
-        Injector::Ctrl(r) => check_flat("ctrl", r, model.nu),
-        Injector::QfrcApplied(r) => check_flat("qfrc_applied", r, model.nv),
-        Injector::BodyWrench(r) => check_body("xfrc_applied", r, model.nbody),
-        Injector::MocapPos(r) => check_mocap("mocap_pos", r, model.nmocap),
-        Injector::MocapQuat(r) => check_mocap("mocap_quat", r, model.nmocap),
+        Injector::Ctrl(r) => check_flat("ctrl", r, dim(model.nu)),
+        Injector::QfrcApplied(r) => check_flat("qfrc_applied", r, dim(model.nv)),
+        Injector::BodyWrench(r) => check_body("xfrc_applied", r, dim(model.nbody)),
+        Injector::MocapPos(r) => check_mocap("mocap_pos", r, dim(model.nmocap)),
+        Injector::MocapQuat(r) => check_mocap("mocap_quat", r, dim(model.nmocap)),
     }
 }
 
@@ -923,9 +939,9 @@ mod tests {
     ///
     /// One hinge joint (nq=1, nv=1), one actuator, one sensor ("angle",
     /// dim=1 at sensordata[0]), two bodies (world + pendulum).
-    fn pendulum() -> (Model, Data) {
-        let model = sim_core::test_fixtures::pendulum_with_tip_site();
-        let data = model.make_data();
+    fn pendulum() -> (MjModel, MjData) {
+        let model = sim_bridge::fixtures::pendulum_with_tip_site();
+        let data = mujoco::make_data(&model);
         (model, data)
     }
 
@@ -1104,8 +1120,7 @@ mod tests {
     #[test]
     fn extract_energy() {
         let (model, mut data) = pendulum();
-        data.energy_kinetic = 1.5;
-        data.energy_potential = -9.81;
+        data.energy = [-9.81, 1.5]; // [potential, kinetic]
         let space = ObservationSpace::builder().energy().build(&model).unwrap();
         let obs = space.extract(&data);
         assert_eq!(obs.shape(), &[2]);
@@ -1147,7 +1162,7 @@ mod tests {
             .all_qpos()
             .build(&model)
             .unwrap();
-        assert_eq!(space.dim(), model.nq);
+        assert_eq!(space.dim(), dim(model.nq));
     }
 
     #[test]
@@ -1157,7 +1172,7 @@ mod tests {
             .all_qvel()
             .build(&model)
             .unwrap();
-        assert_eq!(space.dim(), model.nv);
+        assert_eq!(space.dim(), dim(model.nv));
     }
 
     #[test]
@@ -1167,7 +1182,7 @@ mod tests {
             .all_sensordata()
             .build(&model)
             .unwrap();
-        assert_eq!(space.dim(), model.nsensordata);
+        assert_eq!(space.dim(), dim(model.nsensordata));
     }
 
     // ── concatenation + dim ──────────────────────────────────────────────
@@ -1196,8 +1211,8 @@ mod tests {
         // Cart-pole with 2 sensors. The cart_pole fixture mirrors the
         // original MJCF's structure but doesn't enable energy tracking;
         // the .energy() segment below needs ENABLE_ENERGY set explicitly.
-        let mut model = sim_core::test_fixtures::cart_pole();
-        model.enableflags |= sim_core::ENABLE_ENERGY;
+        let mut model = sim_bridge::fixtures::cart_pole();
+        model.opt.enableflags |= mujoco::EnableFlags::ENERGY.bits().cast_signed();
 
         let space = ObservationSpace::builder()
             .all_qpos()                     // 1: qpos(0..2)
@@ -1265,7 +1280,7 @@ mod tests {
     fn extract_batch_shape_and_values() {
         let (model, mut d1) = pendulum();
         d1.qpos[0] = 1.0;
-        let mut d2 = model.make_data();
+        let mut d2 = mujoco::make_data(&model);
         d2.qpos[0] = 2.0;
 
         let space = ObservationSpace::builder()
@@ -1284,7 +1299,7 @@ mod tests {
         let (model, mut d1) = pendulum();
         d1.qpos[0] = 0.5;
         d1.qvel[0] = -1.0;
-        let mut d2 = model.make_data();
+        let mut d2 = mujoco::make_data(&model);
         d2.qpos[0] = -0.3;
         d2.qvel[0] = 2.0;
 
@@ -1451,9 +1466,9 @@ mod tests {
     // ══════════════════════════════════════════════════════════════════════
 
     /// Build a pendulum with ctrllimited motor for clamping tests.
-    fn pendulum_clamped() -> (Model, Data) {
-        let model = sim_core::test_fixtures::pendulum_clamped();
-        let data = model.make_data();
+    fn pendulum_clamped() -> (MjModel, MjData) {
+        let model = sim_bridge::fixtures::pendulum_clamped();
+        let data = mujoco::make_data(&model);
         (model, data)
     }
 
@@ -1519,21 +1534,15 @@ mod tests {
         let vals = [1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0];
         let action = Tensor::from_slice(&vals, &[6]);
         space.apply(&action, &mut data, &model);
-        assert_eq!(
-            data.xfrc_applied[1].force,
-            nalgebra::Vector3::new(1.0, 2.0, 3.0)
-        );
-        assert_eq!(
-            data.xfrc_applied[1].torque,
-            nalgebra::Vector3::new(4.0, 5.0, 6.0)
-        );
+        assert_eq!(&data.xfrc_applied[6..9], &[1.0, 2.0, 3.0]);
+        assert_eq!(&data.xfrc_applied[9..12], &[4.0, 5.0, 6.0]);
     }
 
     // ── mocap_pos injection ─────────────────────────────────────────────��
 
-    fn pendulum_mocap() -> (Model, Data) {
-        let model = sim_core::test_fixtures::pendulum_mocap();
-        let data = model.make_data();
+    fn pendulum_mocap() -> (MjModel, MjData) {
+        let model = sim_bridge::fixtures::pendulum_mocap();
+        let data = mujoco::make_data(&model);
         (model, data)
     }
 
@@ -1548,9 +1557,9 @@ mod tests {
         assert_eq!(space.dim(), 3);
         let action = Tensor::from_slice(&[1.0_f32, 2.0, 3.0], &[3]);
         space.apply(&action, &mut data, &model);
-        assert_eq!(data.mocap_pos[0][0], f64::from(1.0_f32));
-        assert_eq!(data.mocap_pos[0][1], f64::from(2.0_f32));
-        assert_eq!(data.mocap_pos[0][2], f64::from(3.0_f32));
+        assert_eq!(data.mocap_pos[0], f64::from(1.0_f32));
+        assert_eq!(data.mocap_pos[1], f64::from(2.0_f32));
+        assert_eq!(data.mocap_pos[2], f64::from(3.0_f32));
     }
 
     // ── mocap_quat injection ─────────────────────────────────────────────
@@ -1566,11 +1575,11 @@ mod tests {
         // Approximate identity quaternion (will be normalized)
         let action = Tensor::from_slice(&[1.0_f32, 0.0, 0.0, 0.0], &[4]);
         space.apply(&action, &mut data, &model);
-        let q = &data.mocap_quat[0];
-        assert!((q.w - 1.0).abs() < 1e-6);
-        assert!(q.i.abs() < 1e-6);
-        assert!(q.j.abs() < 1e-6);
-        assert!(q.k.abs() < 1e-6);
+        let q = &data.mocap_quat[0..4];
+        assert!((q[0] - 1.0).abs() < 1e-6);
+        assert!(q[1].abs() < 1e-6);
+        assert!(q[2].abs() < 1e-6);
+        assert!(q[3].abs() < 1e-6);
     }
 
     #[test]
@@ -1583,8 +1592,8 @@ mod tests {
         // Non-unit quaternion — should be normalized
         let action = Tensor::from_slice(&[2.0_f32, 0.0, 0.0, 0.0], &[4]);
         space.apply(&action, &mut data, &model);
-        let q = &data.mocap_quat[0];
-        let norm = q.quaternion().norm();
+        let q = &data.mocap_quat[0..4];
+        let norm = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
         assert!((norm - 1.0).abs() < 1e-10);
     }
 
@@ -1594,7 +1603,7 @@ mod tests {
     fn all_ctrl_expands_to_full_range() {
         let (model, _data) = pendulum();
         let space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
-        assert_eq!(space.dim(), model.nu);
+        assert_eq!(space.dim(), dim(model.nu));
     }
 
     // ── dim + spec ───────────────────────────────────────────────────────
@@ -1655,7 +1664,7 @@ mod tests {
     #[test]
     fn apply_batch_matches_individual_applies() {
         let (model, mut d1) = pendulum();
-        let mut d2 = model.make_data();
+        let mut d2 = mujoco::make_data(&model);
 
         let space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
 
@@ -1670,7 +1679,7 @@ mod tests {
     #[test]
     fn apply_batch_clamps_ctrl() {
         let (model, mut d1) = pendulum_clamped();
-        let mut d2 = model.make_data();
+        let mut d2 = mujoco::make_data(&model);
 
         let space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
 

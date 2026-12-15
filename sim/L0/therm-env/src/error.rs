@@ -2,7 +2,9 @@
 
 use sim_ml_chassis::{EnvError, SpaceError};
 
-/// Errors from [`ThermCircuitEnvBuilder::build`](crate::ThermCircuitEnvBuilder::build).
+/// Errors from [`ThermCircuitEnvBuilder::build`](crate::ThermCircuitEnvBuilder::build)
+/// and [`ThermCircuitEnvBuilder::build_vec`](crate::ThermCircuitEnvBuilder::build_vec).
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ThermCircuitError {
     /// A required builder field was not set.
@@ -15,6 +17,10 @@ pub enum ThermCircuitError {
     /// `n_particles` was zero.
     #[error("n_particles must be >= 1")]
     ZeroParticles,
+
+    /// `n_envs` was zero in [`ThermCircuitEnvBuilder::build_vec`](crate::ThermCircuitEnvBuilder::build_vec).
+    #[error("n_envs must be >= 1")]
+    ZeroEnvs,
 
     /// `n_particles` was above the thermostat's limit,
     /// [`LangevinThermostat::MAX_DOFS`](sim_thermostat::LangevinThermostat::MAX_DOFS).
@@ -40,7 +46,7 @@ pub enum ThermCircuitError {
     #[error(transparent)]
     Thermostat(#[from] sim_thermostat::ThermostatError),
 
-    /// Propagated from `SimEnv::builder().build()`.
+    /// Propagated from `SimEnv::builder().build()` or `VecEnv::builder_from_batch().build()`.
     #[error(transparent)]
     Env(#[from] EnvError),
 
@@ -48,7 +54,11 @@ pub enum ThermCircuitError {
     #[error(transparent)]
     Space(#[from] SpaceError),
 
-    /// Propagated from `sim_mjcf::load_model`.
+    /// Propagated from `mujoco::load_model_xml_str`.
     #[error(transparent)]
-    Mjcf(#[from] sim_mjcf::MjcfError),
+    Spec(#[from] mujoco::SpecError),
+
+    /// Unexpected per-environment batch construction failure.
+    #[error(transparent)]
+    PerEnv(sim_bridge::PerEnvError<sim_thermostat::ThermostatError>),
 }

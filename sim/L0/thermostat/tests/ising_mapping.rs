@@ -29,7 +29,8 @@
     clippy::float_cmp
 )]
 
-use sim_core::test_fixtures::bistable_chain;
+use sim_bridge::fixtures::bistable_chain;
+use sim_bridge::forward_checked;
 use sim_thermostat::{
     DoubleWellPotential, ExternalField, IsingProblem, PairwiseCoupling, PassiveStack,
 };
@@ -175,15 +176,15 @@ fn the_test_energy_is_the_components_and_the_installed_force_its_gradient() {
     .build()
     .try_install(&mut model)
     .unwrap();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     for x in [
         [1.4, -1.6, 0.2, -2.9],
         [-0.7, 0.0, 3.1, 1.5],
         [0.05, -0.4, -1.1, 2.2],
     ] {
-        data.qpos.as_mut_slice().copy_from_slice(&x);
-        data.forward(&model).unwrap();
+        data.qpos.copy_from_slice(&x);
+        forward_checked(&model, &mut data).unwrap();
         let components = (0..problem.n).map(|i| well(i).potential(x[i])).sum::<f64>()
             + coupling().coupling_energy(&model, &data).unwrap()
             + field().field_energy(&model, &data).unwrap();

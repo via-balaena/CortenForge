@@ -25,8 +25,9 @@
     clippy::uninlined_format_args
 )]
 
-use sim_core::DVector;
-use sim_core::test_fixtures::{bistable_chain, single_slide};
+use nalgebra::DVector;
+use sim_bridge::fixtures::{bistable_chain, single_slide};
+use sim_bridge::{forward_checked, step_checked};
 use sim_thermostat::WellState;
 use sim_thermostat::{
     DoubleWellPotential, ExternalField, IsingLearner, IsingTarget, LangevinThermostat,
@@ -225,10 +226,10 @@ fn external_field_breaks_symmetry() {
         .try_install(&mut model)
         .unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = X_0;
     data.qvel[0] = 0.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let n_steps = 2_000_000;
     let n_burn_in = 20_000;
@@ -236,7 +237,7 @@ fn external_field_breaks_symmetry() {
     let mut well_count = 0_usize;
 
     for step in 0..n_steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if step >= n_burn_in {
             let state = WellState::from_position(data.qpos[0], X_THRESH);
             if state.is_in_well() {

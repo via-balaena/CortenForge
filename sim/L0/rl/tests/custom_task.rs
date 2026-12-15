@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use sim_core::test_fixtures::reaching_2dof;
+use sim_bridge::fixtures::reaching_2dof;
 use sim_ml_chassis::{
     ActionSpace, Algorithm, LinearPolicy, ObservationSpace, TaskConfig, TrainingBudget,
 };

@@ -15,8 +15,10 @@
 
 use std::f64::consts::PI;
 
-use sim_core::DVector;
-use sim_core::test_fixtures::stochastic_resonance;
+use nalgebra::DVector;
+use sim_bridge::fixtures::stochastic_resonance;
+use sim_bridge::validation::{max_or_nan, min_or_nan};
+use sim_bridge::{dim, step_checked};
 use sim_thermostat::{DoubleWellPotential, LangevinThermostat, OscillatingField, PassiveStack};
 
 // ─── Central parameters (spec §9) ─────────────────────────────────────────
@@ -43,9 +45,13 @@ fn signal_omega() -> f64 {
 fn three_component_stack_installs() {
     let mut model = stochastic_resonance();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, SEED, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        SEED,
+        0,
+    )
+    .with_ctrl_temperature(0);
 
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let signal = OscillatingField::new(A_0, signal_omega(), 0.0, 0);
@@ -57,12 +63,12 @@ fn three_component_stack_installs() {
         .build();
     stack.try_install(&mut model).unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     // Set ctrl to 1.0 (kT_eff = kT_base × 1.0 = 1.0)
     data.ctrl[0] = 1.0;
 
     // Step once to verify no panics
-    data.step(&model).unwrap();
+    step_checked(&model, &mut data).unwrap();
 }
 
 /// With ctrl=1.0 (`kT_eff`=1), the particle stays bounded and visits
@@ -71,9 +77,13 @@ fn three_component_stack_installs() {
 fn bounded_bistable_motion_with_signal() {
     let mut model = stochastic_resonance();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, SEED, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        SEED,
+        0,
+    )
+    .with_ctrl_temperature(0);
 
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let signal = OscillatingField::new(A_0, signal_omega(), 0.0, 0);
@@ -86,7 +96,7 @@ fn bounded_bistable_motion_with_signal() {
         .try_install(&mut model)
         .unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.ctrl[0] = 1.0;
 
     let n_steps = 10_000;
@@ -94,21 +104,18 @@ fn bounded_bistable_motion_with_signal() {
     let mut max_x = f64::NEG_INFINITY;
 
     for _ in 0..n_steps {
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
         let x = data.qpos[0];
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
+        min_x = min_or_nan(min_x, x);
+        max_x = max_or_nan(max_x, x);
     }
 
-    // Bounded: particle should stay within a few well separations.
-    // The double-well has minima at ±1; with kT=1 and ΔV=3, excursions
-    // beyond ±3 are extremely unlikely.
     assert!(
-        max_x < 5.0,
+        max_x.is_finite() && max_x < 5.0,
         "particle escaped too far right: max_x = {max_x}",
     );
     assert!(
-        min_x > -5.0,
+        min_x.is_finite() && min_x > -5.0,
         "particle escaped too far left: min_x = {min_x}",
     );
 
@@ -134,9 +141,13 @@ fn bounded_bistable_motion_with_signal() {
 fn signal_force_present_in_stack() {
     let mut model = stochastic_resonance();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, SEED, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        SEED,
+        0,
+    )
+    .with_ctrl_temperature(0);
 
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let omega = signal_omega();
@@ -150,11 +161,11 @@ fn signal_force_present_in_stack() {
         .try_install(&mut model)
         .unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.ctrl[0] = 1.0;
 
     // Step to t=0.001 (one timestep)
-    data.step(&model).unwrap();
+    step_checked(&model, &mut data).unwrap();
 
     // At t ≈ 0.001 with x ≈ 0, the signal force is approximately
     // A₀ · cos(ω·0.001) ≈ 0.3 (ω is tiny, so cos ≈ 1).
@@ -179,9 +190,13 @@ fn signal_force_present_in_stack() {
 fn ctrl_zero_is_deterministic() {
     let mut model = stochastic_resonance();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, SEED, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        SEED,
+        0,
+    )
+    .with_ctrl_temperature(0);
 
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let signal = OscillatingField::new(A_0, signal_omega(), 0.0, 0);
@@ -194,22 +209,22 @@ fn ctrl_zero_is_deterministic() {
         .try_install(&mut model)
         .unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.ctrl[0] = 0.0; // zero noise
 
     // Run two trajectories with the same setup — should be identical
     // (deterministic when ctrl=0, sigma=0).
     let n_steps = 100;
     for _ in 0..n_steps {
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
     }
     let x1 = data.qpos[0];
 
     // Reset and run again
-    data.reset(&model);
+    mujoco::reset_data(&model, &mut data);
     data.ctrl[0] = 0.0;
     for _ in 0..n_steps {
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
     }
     let x2 = data.qpos[0];
 

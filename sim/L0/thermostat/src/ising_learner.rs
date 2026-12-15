@@ -10,7 +10,9 @@
 
 use std::sync::Arc;
 
-use sim_core::{DVector, Model};
+use mujoco::MjModel;
+use nalgebra::DVector;
+use sim_bridge::{dim, forward_checked, step_checked};
 
 use crate::component::qpos_index;
 use crate::error::ThermostatError;
@@ -178,9 +180,9 @@ pub struct LearningRecord {
 
 /// Boltzmann machine learning loop on a physical Ising sampler.
 ///
-/// The learner owns the [`Model`]. At each iteration it rebuilds and
+/// The learner owns the [`MjModel`]. At each iteration it rebuilds and
 /// re-installs the [`PassiveStack`] with updated parameters, then creates
-/// fresh [`Data`](sim_core::Data) via `model.make_data()`.
+/// fresh [`MjData`](mujoco::MjData) via `mujoco::make_data(&model)`.
 ///
 /// # The model
 ///
@@ -195,7 +197,7 @@ pub struct LearningRecord {
 pub struct IsingLearner {
     config: LearnerConfig,
     target: IsingTarget,
-    model: Model,
+    model: MjModel,
     coupling_j: Vec<f64>,
     field_h: Vec<f64>,
     iteration: usize,
@@ -208,7 +210,7 @@ impl IsingLearner {
     /// If [`Self::try_new`] refuses the configuration, target or model.
     #[must_use]
     #[track_caller]
-    pub fn new(config: LearnerConfig, target: IsingTarget, model: Model) -> Self {
+    pub fn new(config: LearnerConfig, target: IsingTarget, model: MjModel) -> Self {
         or_panic(Self::try_new(config, target, model))
     }
 
@@ -242,20 +244,21 @@ impl IsingLearner {
     pub fn try_new(
         config: LearnerConfig,
         target: IsingTarget,
-        model: Model,
+        model: MjModel,
     ) -> Result<Self, ThermostatError> {
         let n = config.n;
         let n_edges = config.edges.len();
-        if model.cb_passive.is_some() {
+        if model.callbacks.passive.is_some() {
             // The learner installs its own stack for every trajectory.
             return Err(ThermostatError::PassiveCallbackInstalled);
         }
         check_problem_shape(COMPONENT, n, &config.edges)?;
-        if model.nv < n {
+        let nv = dim(model.nv);
+        if nv < n {
             return Err(ThermostatError::DofOutOfRange {
                 component: COMPONENT,
                 dof: n - 1,
-                nv: model.nv,
+                nv,
             });
         }
         check_target(&target, n, n_edges)?;
@@ -309,7 +312,7 @@ impl IsingLearner {
     pub fn with_initial_params(
         config: LearnerConfig,
         target: IsingTarget,
-        model: Model,
+        model: MjModel,
         initial_j: Vec<f64>,
         initial_h: Vec<f64>,
     ) -> Self {
@@ -327,7 +330,7 @@ impl IsingLearner {
     pub fn try_with_initial_params(
         config: LearnerConfig,
         target: IsingTarget,
-        model: Model,
+        model: MjModel,
         initial_j: Vec<f64>,
         initial_h: Vec<f64>,
     ) -> Result<Self, ThermostatError> {
@@ -350,7 +353,7 @@ impl IsingLearner {
     /// Replace the model's passive stack with one for the current parameters.
     fn install_stack(&mut self, seed: u64, traj_id: u64) {
         let stack = self.build_stack(seed, traj_id);
-        self.model.clear_passive_callback();
+        self.model.callbacks.passive = None;
         // `try_new` validated this stack's components on the model; learning changes only
         // `coupling_j` and `field_h`, which no component's `validate` reads.
         or_panic(stack.try_install(&mut self.model));
@@ -409,7 +412,7 @@ impl IsingLearner {
         let n_measure = self.config.n_steps - self.config.n_burn_in;
 
         self.install_stack(seed, traj_id);
-        let mut data = self.model.make_data();
+        let mut data = mujoco::make_data(&self.model);
         // Each element's position coordinate; `new` checked that DOFs 0..n each have one.
         let x_index: Vec<usize> = (0..n).map(|i| qpos_index(&self.model, i)).collect();
 
@@ -419,13 +422,13 @@ impl IsingLearner {
             data.qvel[i] = 0.0;
         }
         // Infallible with valid MJCF — panic is an intentional safety net.
-        if let Err(e) = data.forward(&self.model) {
+        if let Err(e) = forward_checked(&self.model, &mut data) {
             panic!("forward failed: {e}");
         }
 
         // Burn-in.
         for _ in 0..self.config.n_burn_in {
-            if let Err(e) = data.step(&self.model) {
+            if let Err(e) = step_checked(&self.model, &mut data) {
                 panic!("burn-in step failed: {e}");
             }
         }
@@ -438,7 +441,7 @@ impl IsingLearner {
 
         for _ in 0..n_measure {
             // Infallible with valid MJCF — panic is an intentional safety net.
-            if let Err(e) = data.step(&self.model) {
+            if let Err(e) = step_checked(&self.model, &mut data) {
                 panic!("measure step failed: {e}");
             }
 
@@ -656,8 +659,8 @@ mod tests {
         IsingTarget::from_ising_params(2, &[(0, 1)], &[0.5], &[0.0, 0.0], 1.0)
     }
 
-    fn load_model() -> Model {
-        sim_core::test_fixtures::ising_pair()
+    fn load_model() -> MjModel {
+        sim_bridge::fixtures::ising_pair()
     }
 
     // ── IsingTarget ────────────────────────────────────────────────────
@@ -704,7 +707,7 @@ mod tests {
         // 1-DOF model with n=2 config → should panic. Body name on the
         // fixture is `p0` rather than `e0`; the test only asserts the
         // "model has" panic message which is name-agnostic.
-        let model = sim_core::test_fixtures::single_slide();
+        let model = sim_bridge::fixtures::single_slide();
         let _ = IsingLearner::new(minimal_config(), minimal_target(), model);
     }
 
@@ -793,6 +796,16 @@ mod tests {
         learner.step();
         // After one step, at least one parameter should have moved
         // (target is non-trivial and initial params are all zero).
+        assert!(
+            learner.coupling_j().iter().all(|v| v.is_finite()),
+            "coupling_j must be finite: {:?}",
+            learner.coupling_j()
+        );
+        assert!(
+            learner.field_h().iter().all(|v| v.is_finite()),
+            "field_h must be finite: {:?}",
+            learner.field_h()
+        );
         let j_moved = learner.coupling_j()[0] != j_before[0];
         let h_moved = learner.field_h().iter().zip(&h_before).any(|(a, b)| a != b);
         assert!(
@@ -874,7 +887,7 @@ mod tests {
         let ising = |j: &[f64], h: &[f64]| {
             let model = load_model();
             let at = |x: [f64; 2]| {
-                let mut data = model.make_data();
+                let mut data = mujoco::make_data(&model);
                 data.qpos[0] = x[0];
                 data.qpos[1] = x[1];
                 data
@@ -921,10 +934,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "LangevinThermostat does not support the RungeKutta4 integrator")]
+    #[should_panic(expected = "LangevinThermostat does not support the Rk4 integrator")]
     fn new_refuses_an_rk4_model() {
         let mut model = load_model();
-        model.integrator = sim_core::Integrator::RungeKutta4;
+        model.opt.integrator = mujoco::Integrator::Rk4 as i32;
         let _learner = IsingLearner::new(minimal_config(), minimal_target(), model);
     }
 
@@ -933,7 +946,7 @@ mod tests {
     #[test]
     fn try_new_refuses_a_model_that_already_has_a_passive_callback() {
         let mut model = load_model();
-        model.set_passive_callback(|_, _| {});
+        model.callbacks.passive = Some(Arc::new(|_, _, _| {}));
         assert_eq!(
             IsingLearner::try_new(minimal_config(), minimal_target(), model).err(),
             Some(ThermostatError::PassiveCallbackInstalled)

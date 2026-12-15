@@ -6,7 +6,8 @@
 
 use std::sync::Arc;
 
-use sim_core::{Data, Model, StepError};
+use mujoco::{MjData, MjModel};
+use sim_bridge::{StepError, refresh_kinematics_and_sensors, step_checked};
 
 use crate::error::{EnvError, ResetError};
 use crate::space::{ActionSpace, ObservationSpace};
@@ -54,9 +55,9 @@ pub trait Environment {
     /// Returns [`ResetError`] if `forward()` fails after reset.
     fn reset(&mut self) -> Result<Tensor, ResetError>;
     /// Access the shared model.
-    fn model(&self) -> &Model;
+    fn model(&self) -> &MjModel;
     /// Access the current data.
-    fn data(&self) -> &Data;
+    fn data(&self) -> &MjData;
 }
 
 // ─── SimEnv ─────────────────────────────────────────────────────────────────
@@ -77,14 +78,14 @@ pub trait Environment {
 ///
 /// Constructed via [`SimEnv::builder()`].
 pub struct SimEnv {
-    model: Arc<Model>,
-    data: Data,
+    model: Arc<MjModel>,
+    data: MjData,
     obs_space: ObservationSpace,
     act_space: ActionSpace,
-    reward_fn: Box<dyn Fn(&Model, &Data) -> f64 + Send + Sync>,
-    done_fn: Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>,
-    truncated_fn: Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>,
-    on_reset_fn: Option<Box<dyn FnMut(&Model, &mut Data) + Send + Sync>>,
+    reward_fn: Box<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>,
+    done_fn: Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>,
+    truncated_fn: Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>,
+    on_reset_fn: Option<Box<dyn FnMut(&MjModel, &mut MjData) + Send + Sync>>,
     sub_steps: usize,
 }
 
@@ -102,7 +103,7 @@ impl std::fmt::Debug for SimEnv {
 impl SimEnv {
     /// Start building a `SimEnv`.
     #[must_use]
-    pub fn builder(model: Arc<Model>) -> SimEnvBuilder {
+    pub fn builder(model: Arc<MjModel>) -> SimEnvBuilder {
         SimEnvBuilder {
             model,
             obs_space: None,
@@ -135,14 +136,15 @@ impl Environment for SimEnv {
 
         // 2. Sub-step with early termination
         for _ in 0..self.sub_steps {
-            self.data.step(&self.model)?;
+            step_checked(&self.model, &mut self.data)?;
             if (self.done_fn)(&self.model, &self.data) {
                 break;
             }
         }
 
-        // 3. Recompute kinematics so geom poses, sensors, etc. are fresh.
-        self.data.forward(&self.model)?;
+        // 3. Recompute kinematics & sensors without invoking passive callbacks
+        //    so stochastic thermostats do not draw an extra noise sample.
+        refresh_kinematics_and_sensors(&self.model, &mut self.data)?;
 
         // 4–6. Evaluate reward, done, truncated
         let reward = (self.reward_fn)(&self.model, &self.data);
@@ -162,32 +164,32 @@ impl Environment for SimEnv {
     }
 
     fn reset(&mut self) -> Result<Tensor, ResetError> {
-        // 1. Standard Data reset
-        self.data.reset(&self.model);
+        // 1. Standard MjData reset
+        mujoco::reset_data(&self.model, &mut self.data);
 
         // 2. Domain randomization hook
         if let Some(ref mut hook) = self.on_reset_fn {
             hook(&self.model, &mut self.data);
         }
 
-        // 3. Recompute derived quantities
-        self.data.forward(&self.model)?;
+        // 3. Recompute kinematics & sensors without invoking passive callbacks
+        refresh_kinematics_and_sensors(&self.model, &mut self.data)?;
 
         // 4. Extract and return initial observation
         Ok(self.obs_space.extract(&self.data))
     }
 
-    fn model(&self) -> &Model {
+    fn model(&self) -> &MjModel {
         &self.model
     }
 
-    fn data(&self) -> &Data {
+    fn data(&self) -> &MjData {
         &self.data
     }
 }
 
 impl SimEnv {
-    /// Mutable access to the underlying `Data`.
+    /// Mutable access to the underlying `MjData`.
     ///
     /// Prefer [`on_reset`](SimEnvBuilder::on_reset) for initial conditions
     /// and [`ActionSpace::apply`] for control inputs.  This escape hatch is
@@ -195,9 +197,9 @@ impl SimEnv {
     /// (e.g., force injection between sub-steps) where you need direct
     /// state access.
     ///
-    /// If you modify `qpos`, call `data.forward(model)` afterwards to
-    /// recompute derived quantities (`xpos`, `xquat`, `sensordata`, etc.).
-    pub const fn data_mut(&mut self) -> &mut Data {
+    /// If you modify `qpos`, call `sim_bridge::refresh_kinematics_and_sensors`
+    /// or `mujoco::forward` afterwards to recompute derived quantities.
+    pub const fn data_mut(&mut self) -> &mut MjData {
         &mut self.data
     }
 }
@@ -206,13 +208,13 @@ impl SimEnv {
 
 /// Builder for [`SimEnv`].
 pub struct SimEnvBuilder {
-    model: Arc<Model>,
+    model: Arc<MjModel>,
     obs_space: Option<ObservationSpace>,
     act_space: Option<ActionSpace>,
-    reward_fn: Option<Box<dyn Fn(&Model, &Data) -> f64 + Send + Sync>>,
-    done_fn: Option<Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    truncated_fn: Option<Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    on_reset_fn: Option<Box<dyn FnMut(&Model, &mut Data) + Send + Sync>>,
+    reward_fn: Option<Box<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>>,
+    done_fn: Option<Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    truncated_fn: Option<Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    on_reset_fn: Option<Box<dyn FnMut(&MjModel, &mut MjData) + Send + Sync>>,
     sub_steps: usize,
 }
 
@@ -233,21 +235,24 @@ impl SimEnvBuilder {
 
     /// Set the reward function.
     #[must_use]
-    pub fn reward(mut self, f: impl Fn(&Model, &Data) -> f64 + Send + Sync + 'static) -> Self {
+    pub fn reward(mut self, f: impl Fn(&MjModel, &MjData) -> f64 + Send + Sync + 'static) -> Self {
         self.reward_fn = Some(Box::new(f));
         self
     }
 
     /// Set the done (terminal) function.
     #[must_use]
-    pub fn done(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn done(mut self, f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static) -> Self {
         self.done_fn = Some(Box::new(f));
         self
     }
 
     /// Set the truncated function.
     #[must_use]
-    pub fn truncated(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn truncated(
+        mut self,
+        f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static,
+    ) -> Self {
         self.truncated_fn = Some(Box::new(f));
         self
     }
@@ -261,13 +266,16 @@ impl SimEnvBuilder {
         self
     }
 
-    /// Hook called after `Data::reset()`.
+    /// Hook called after `mujoco::reset_data`.
     ///
     /// Use for domain randomization: randomize initial joint angles, object
     /// positions, etc.  The closure is `FnMut` so it can own and advance
     /// its own RNG.
     #[must_use]
-    pub fn on_reset(mut self, f: impl FnMut(&Model, &mut Data) + Send + Sync + 'static) -> Self {
+    pub fn on_reset(
+        mut self,
+        f: impl FnMut(&MjModel, &mut MjData) + Send + Sync + 'static,
+    ) -> Self {
         self.on_reset_fn = Some(Box::new(f));
         self
     }
@@ -277,7 +285,7 @@ impl SimEnvBuilder {
     /// # Errors
     ///
     /// Returns [`EnvError`] if a required field is missing, `sub_steps` is 0,
-    /// or the model's `Data` cannot be made ([`EnvError::MakeData`]).
+    /// or the model's `MjData` cannot be made ([`EnvError::MakeData`]).
     pub fn build(self) -> Result<SimEnv, EnvError> {
         let obs_space = self.obs_space.ok_or(EnvError::MissingField {
             field: "observation_space",
@@ -298,7 +306,7 @@ impl SimEnvBuilder {
             return Err(EnvError::ZeroSubSteps);
         }
 
-        let data = self.model.try_make_data()?;
+        let data = mujoco::try_make_data(&self.model)?;
 
         Ok(SimEnv {
             model: self.model,
@@ -329,7 +337,7 @@ mod tests {
 
     /// Build a pendulum `SimEnv` with standard reward/done/truncated.
     fn make_pendulum_env(sub_steps: usize) -> SimEnv {
-        let model = Arc::new(sim_core::test_fixtures::pendulum_with_angle_sensor());
+        let model = Arc::new(sim_bridge::fixtures::pendulum_with_angle_sensor());
 
         let obs_space = ObservationSpace::builder()
             .all_qpos()
@@ -490,7 +498,7 @@ mod tests {
 
     #[test]
     fn on_reset_hook_modifies_state() {
-        let model = Arc::new(sim_core::test_fixtures::pendulum_basic());
+        let model = Arc::new(sim_bridge::fixtures::pendulum_basic());
 
         let obs_space = ObservationSpace::builder()
             .all_qpos()
@@ -518,7 +526,7 @@ mod tests {
 
     #[test]
     fn on_reset_forward_recomputes_derived() {
-        let model = Arc::new(sim_core::test_fixtures::pendulum_with_angle_sensor());
+        let model = Arc::new(sim_bridge::fixtures::pendulum_with_angle_sensor());
 
         // Observe sensordata (a derived quantity computed by forward())
         let obs_space = ObservationSpace::builder()
@@ -565,9 +573,7 @@ mod tests {
 
     #[test]
     fn step_recomputes_sensordata() {
-        // forward() inside step() should refresh sensordata so that
-        // sensor readings match the post-step qpos.
-        let model = Arc::new(sim_core::test_fixtures::pendulum_with_angle_sensor());
+        let model = Arc::new(sim_bridge::fixtures::pendulum_with_angle_sensor());
 
         let obs_space = ObservationSpace::builder()
             .all_qpos()
@@ -613,7 +619,7 @@ mod tests {
 
     #[test]
     fn builder_missing_obs_space() {
-        let model = Arc::new(sim_core::test_fixtures::builder_test_minimal());
+        let model = Arc::new(sim_bridge::fixtures::builder_test_minimal());
         let act_space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
 
         let err = SimEnv::builder(model)
@@ -633,7 +639,7 @@ mod tests {
 
     #[test]
     fn builder_missing_action_space() {
-        let model = Arc::new(sim_core::test_fixtures::builder_test_minimal());
+        let model = Arc::new(sim_bridge::fixtures::builder_test_minimal());
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .build(&model)
@@ -656,7 +662,7 @@ mod tests {
 
     #[test]
     fn builder_missing_reward() {
-        let model = Arc::new(sim_core::test_fixtures::builder_test_minimal());
+        let model = Arc::new(sim_bridge::fixtures::builder_test_minimal());
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .build(&model)
@@ -675,7 +681,7 @@ mod tests {
 
     #[test]
     fn builder_missing_done() {
-        let model = Arc::new(sim_core::test_fixtures::builder_test_minimal());
+        let model = Arc::new(sim_bridge::fixtures::builder_test_minimal());
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .build(&model)
@@ -694,7 +700,7 @@ mod tests {
 
     #[test]
     fn builder_missing_truncated() {
-        let model = Arc::new(sim_core::test_fixtures::builder_test_minimal());
+        let model = Arc::new(sim_bridge::fixtures::builder_test_minimal());
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .build(&model)
@@ -713,7 +719,7 @@ mod tests {
 
     #[test]
     fn builder_zero_sub_steps() {
-        let model = Arc::new(sim_core::test_fixtures::builder_test_minimal());
+        let model = Arc::new(sim_bridge::fixtures::builder_test_minimal());
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .build(&model)
@@ -735,15 +741,14 @@ mod tests {
     /// A model `try_make_data` refuses is an error, not a panic.
     #[test]
     fn build_returns_the_make_data_refusal() {
-        let mut model = sim_core::test_fixtures::pendulum_with_angle_sensor();
-        model.actuator_ctrllimited[0] = true;
-        model.actuator_ctrlrange[0] = (1.0, -1.0);
-        let model = Arc::new(model);
+        let mut model = sim_bridge::fixtures::pendulum_with_angle_sensor();
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .build(&model)
             .unwrap();
         let act_space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
+        model.nq = -1;
+        let model = Arc::new(model);
         let err = SimEnv::builder(model)
             .observation_space(obs_space)
             .action_space(act_space)
@@ -753,9 +758,51 @@ mod tests {
             .sub_steps(1)
             .build()
             .unwrap_err();
-        assert!(matches!(
-            err,
-            EnvError::MakeData(sim_core::MakeDataError::Range(_))
-        ));
+        assert!(matches!(err, EnvError::MakeData(_)));
+    }
+
+    #[test]
+    fn step_and_reset_do_not_invoke_extra_passive_callbacks() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut model = sim_bridge::fixtures::pendulum_with_angle_sensor();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_cb = Arc::clone(&calls);
+        model.callbacks.passive = Some(Arc::new(move |_m, _d, _qfrc| {
+            calls_cb.fetch_add(1, Ordering::Relaxed);
+        }));
+        let model = Arc::new(model);
+        let obs_space = ObservationSpace::builder()
+            .sensor("angle")
+            .build(&model)
+            .unwrap();
+        let act_space = ActionSpace::builder().all_ctrl().build(&model).unwrap();
+
+        let mut env = SimEnv::builder(model)
+            .observation_space(obs_space)
+            .action_space(act_space)
+            .reward(|_m, _d| 0.0)
+            .done(|_m, _d| false)
+            .truncated(|_m, _d| false)
+            .sub_steps(3)
+            .build()
+            .unwrap();
+
+        env.reset().unwrap();
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            0,
+            "reset must not draw from passive callback"
+        );
+
+        let action = Tensor::from_slice(&[2.0_f32], &[1]);
+        let res = env.step(&action).unwrap();
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            3,
+            "step with sub_steps=3 must invoke passive callback exactly 3 times"
+        );
+        // Sensor readout must still be refreshed to the post-step qpos.
+        assert!((f64::from(res.observation.as_slice()[0]) - env.data().qpos[0]).abs() < 1e-5);
     }
 }

@@ -21,6 +21,7 @@ pub fn load_xml(xml: &str) -> Result<mujoco::MjModel, mujoco::SpecError> {
     mujoco::load_model_xml_str(xml, None)
 }
 
+pub mod batch;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
 pub mod muscle;
@@ -29,6 +30,10 @@ pub mod sdf;
 pub mod validation;
 pub mod views;
 
+pub use batch::{
+    BatchSim, PerEnvError, PerEnvStack, StepError, check_data_shape, data_diverged,
+    forward_checked, is_bad, refresh_kinematics_and_sensors, step_checked,
+};
 pub use muscle::{
     HillMuscleParams, HillMusclePlugin, MillardCurves, MillardMuscleParams, MillardMusclePlugin,
     SmoothSegmentedFunction, attach_hill_muscle, attach_millard_muscle, default_millard_curves,

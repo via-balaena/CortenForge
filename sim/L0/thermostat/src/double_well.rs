@@ -13,9 +13,9 @@
 //! [`LangevinThermostat`]: crate::LangevinThermostat
 //! [`PassiveStack`]: crate::PassiveStack
 
-use sim_core::{DVector, Data, Model};
+use mujoco::{MjData, MjModel};
 
-use crate::component::{PassiveComponent, check_position_dof, qpos_index};
+use crate::component::{PassiveComponent, check_position_dof, position_index, qpos_index};
 use crate::diagnose::Diagnose;
 use crate::error::ThermostatError;
 use crate::params::{Domain, or_panic};
@@ -60,21 +60,21 @@ use crate::params::{Domain, or_panic};
 /// # Example
 ///
 /// ```
-/// use sim_core::DVector;
+/// use nalgebra::DVector;
 /// use sim_thermostat::{DoubleWellPotential, LangevinThermostat, PassiveStack};
 ///
-/// // One slide particle of mass 1. This fixture needs sim-core's `test-fixtures`
+/// // One slide particle of mass 1. This fixture needs sim-bridge's `test-fixtures`
 /// // feature; `sim_therm_env::generate_mjcf` writes such a model as MJCF.
-/// let mut model = sim_core::test_fixtures::bistable_chain(1);
+/// let mut model = sim_bridge::fixtures::bistable_chain(1);
 /// PassiveStack::builder()
 ///     .with(DoubleWellPotential::new(3.0, 1.0, 0))
 ///     .with(LangevinThermostat::new(DVector::from_element(1, 10.0), 1.0, 42, 0))
 ///     .build()
 ///     .try_install(&mut model)?;
-/// let mut data = model.make_data();
+/// let mut data = mujoco::make_data(&model);
 /// data.qpos[0] = 1.0; // start in the right well
 /// for _ in 0..1_000 {
-///     data.step(&model)?;
+///     sim_bridge::step_checked(&model, &mut data)?;
 /// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -289,15 +289,20 @@ fn rate_inputs(gamma: f64, mass: f64, k_b_t: f64) -> Result<(), ThermostatError>
 }
 
 impl PassiveComponent for DoubleWellPotential {
-    fn apply(&self, model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
         qfrc_out[self.dof] += self.force(data.qpos[qpos_index(model, self.dof)]);
+    }
+
+    fn potential_energy(&self, model: &MjModel, data: &MjData) -> Option<f64> {
+        let idx = position_index(model, self.dof)?;
+        data.qpos.get(idx).map(|&x| self.potential(x))
     }
 
     fn as_diagnose(&self) -> Option<&dyn Diagnose> {
         Some(self)
     }
 
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         check_position_dof(model, self.dof, "DoubleWellPotential")
     }
 }

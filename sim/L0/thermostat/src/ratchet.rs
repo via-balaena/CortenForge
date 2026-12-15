@@ -18,10 +18,10 @@
 
 use std::f64::consts::PI;
 
-use sim_core::{DVector, Data, Model};
+use mujoco::{MjData, MjModel};
 
 use crate::component::{
-    PassiveComponent, check_ctrl, check_position_dof, clamped_ctrl, qpos_index,
+    PassiveComponent, check_ctrl, check_position_dof, clamped_ctrl, position_index, qpos_index,
 };
 use crate::diagnose::Diagnose;
 use crate::error::ThermostatError;
@@ -161,18 +161,25 @@ impl RatchetPotential {
 }
 
 impl PassiveComponent for RatchetPotential {
-    fn apply(&self, model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
         let x = data.qpos[qpos_index(model, self.dof)];
         let alpha = clamped_ctrl(data.ctrl[self.ctrl_idx], 1.0);
 
         qfrc_out[self.dof] += self.force(x, alpha);
     }
 
+    fn potential_energy(&self, model: &MjModel, data: &MjData) -> Option<f64> {
+        let idx = position_index(model, self.dof)?;
+        let &x = data.qpos.get(idx)?;
+        let &ctrl = data.ctrl.get(self.ctrl_idx)?;
+        Some(self.potential(x, clamped_ctrl(ctrl, 1.0)))
+    }
+
     fn as_diagnose(&self) -> Option<&dyn Diagnose> {
         Some(self)
     }
 
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         check_position_dof(model, self.dof, "RatchetPotential")?;
         check_ctrl(model, self.ctrl_idx, "RatchetPotential")
     }
@@ -291,9 +298,9 @@ mod tests {
 
     #[test]
     fn apply_clamps_the_amplitude_and_reads_a_bad_control_as_zero() {
-        let model = sim_core::test_fixtures::ratchet();
+        let model = sim_bridge::fixtures::ratchet();
         let r = RatchetPotential::new(1.0, 0.25, PI / 4.0, 1.0, 0, 0);
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         data.qpos[0] = 0.1;
         for (ctrl, alpha) in [
             (0.5, 0.5),
@@ -305,7 +312,7 @@ mod tests {
             (2e10, 0.0),
         ] {
             data.ctrl[0] = ctrl;
-            let mut qfrc_out: DVector<f64> = DVector::zeros(model.nv);
+            let mut qfrc_out = vec![0.0; sim_bridge::dim(model.nv)];
             r.apply(&model, &data, &mut qfrc_out);
             assert_eq!(qfrc_out[0], r.force(0.1, alpha), "ctrl {ctrl}");
         }
@@ -325,6 +332,7 @@ mod tests {
         for i in 0..n {
             let x = (i as f64) / (n as f64);
             let v = r.potential(x, 1.0);
+            assert!(v.is_finite(), "potential at x={x} must be finite, got {v}");
             if v < min_v {
                 min_v = v;
                 min_x = x;
@@ -334,7 +342,10 @@ mod tests {
             }
         }
         // The potential has both a minimum and a maximum within [0, L)
-        assert!(max_v > min_v, "potential should have variation");
+        assert!(
+            min_v.is_finite() && max_v.is_finite() && max_v > min_v,
+            "potential should have finite variation: min={min_v}, max={max_v}"
+        );
         // The minimum is not at the midpoint (asymmetric)
         assert!(
             (min_x - 0.5).abs() > 0.01,

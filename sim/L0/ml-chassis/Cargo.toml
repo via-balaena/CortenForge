@@ -17,6 +17,8 @@ tier = "L0"
 name = "sim_ml_chassis"
 
 [dependencies]
+# Core sim engine — MjModel, MjData
+mujoco      = { workspace = true }
 # Linear algebra — DVector / DMatrix used throughout policy forward passes
 nalgebra    = { workspace = true }
 # Generic numeric traits (Float, Zero, One, NumCast) — used by Tensor<T>
@@ -27,23 +29,18 @@ rand        = { workspace = true }
 serde       = { workspace = true }
 # JSON format for checkpoint/artifact persistence round-trips
 serde_json  = { workspace = true }
-# Core sim types — BatchSim, Model, Data bridged into SimEnv / VecEnv
-sim-core    = { workspace = true }
+# L0 sim adapter — BatchSim, StepError, dim, sensor lookup, refresh helpers
+sim-bridge  = { workspace = true }
 # Error types for env / space / tensor / artifact error enums
 thiserror   = { workspace = true }
 
 [dev-dependencies]
 # Float tolerance assertions in tests (assert_relative_eq!)
 approx      = { workspace = true }
-# Enables sim-core's `test-fixtures` feature for cfg(test) Model factories
+# Enables sim-bridge's `test-fixtures` feature for cfg(test) MjModel factories
 # (pendulums, reaching arms, hinge chain, cart-pole, builder-test minimal)
 # used across env/vec_env/rollout/space/task/competition tests.
-# Replaces the prior sim-mjcf dev-dep per L0 plan §3.2 — keeps chassis's
-# dev-graph free of the sim-mjcf → mesh-io → zip chain so `sim-soft`'s
-# transitive graph stays pure-Rust. (Cargo unions features from regular
-# and dev deps, so the regular sim-core dep above without the feature is
-# still pulled in for release builds.)
-sim-core    = { workspace = true, features = ["test-fixtures"] }
+sim-bridge  = { workspace = true, features = ["test-fixtures"] }
 
 # criterion benches live in the sibling `sim-ml-chassis-benches` crate
 # (L0 plan §4.2: keeps criterion + plotters out of chassis's dev-graph).
@@ -51,22 +48,15 @@ sim-core    = { workspace = true, features = ["test-fixtures"] }
 [features]
 # Exposes the `test_stock_tasks` reaching-arm `TaskConfig` fixtures to
 # downstream test-only crates (e.g. sim-opt's internal unit tests) without a
-# backwards dev-dep on the higher-tier sim-rl. Forwards to sim-core's
-# `test-fixtures` so the underlying Model factories compile. Mirrors
-# sim-core's own `test-fixtures` feature. No effect on release builds that
-# don't opt in.
-test-fixtures = ["sim-core/test-fixtures"]
+# backwards dev-dep on the higher-tier sim-rl. Forwards to sim-bridge's
+# `test-fixtures` so the underlying MjModel factories compile. No effect on
+# release builds that don't opt in.
+test-fixtures = ["sim-bridge/test-fixtures"]
 
-# Opt-in per-env physics parallelism: forwards to sim-core's `parallel`
+# Opt-in per-env physics parallelism: forwards to sim-bridge's `parallel`
 # feature so `BatchSim::step_all` (and thus `VecEnv::step`) steps the N envs
-# across a rayon pool. OFF by default. Enable it for a SINGLE training run
-# (one policy, many envs) where there is no across-run parallelism to saturate
-# the cores — measured ~3x on a 12-core M-series. Leave it OFF for the
-# `Competition` suite, which parallelizes ACROSS runs (std::thread::scope);
-# turning both on nests the two rayon/thread axes and oversubscribes. Default-
-# off is also what keeps rayon out of downstream L0 crates' isolated dep graphs
-# (e.g. sim-soft, which sits exactly at the L0 100-dep cap).
-parallel = ["sim-core/parallel"]
+# across threads via std::thread::scope. OFF by default.
+parallel = ["sim-bridge/parallel"]
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # wasm_js backend opt-in for getrandom (transitively pulled via

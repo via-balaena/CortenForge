@@ -46,6 +46,8 @@ serde = [
 ]
 # Canonical test-model fixtures built via MjSpec/MJCF for L0 crates
 test-fixtures = []
+# Enable std::thread::scope multi-threaded BatchSim::step_all on native targets
+parallel = []
 
 [lints]
 workspace = true

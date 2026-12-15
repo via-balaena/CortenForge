@@ -59,7 +59,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use sim_core::{DVector, Data, Integrator, Model};
+use mujoco::{Integrator, MjData, MjModel};
+use nalgebra::DVector;
 
 use crate::component::{PassiveComponent, Stochastic, check_ctrl, check_dof, clamped_ctrl};
 use crate::diagnose::Diagnose;
@@ -213,11 +214,11 @@ impl LangevinThermostat {
 }
 
 impl PassiveComponent for LangevinThermostat {
-    fn apply(&self, model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
         // Read h fresh per step (recon log part 8): cost is one f64
         // load + one sqrt per DOF, robust to mid-simulation timestep
         // mutation.
-        let h = model.timestep;
+        let h = model.opt.timestep;
         let n_dofs = self.gamma.len();
 
         // Effective temperature: base kT scaled by ctrl multiplier
@@ -234,8 +235,8 @@ impl PassiveComponent for LangevinThermostat {
         // stochastic-inactive states. Per Decision 7 §spec 4.2:
         // "When inactive, apply produces only the deterministic
         // part (-γ·v for the Langevin thermostat)."
-        for i in 0..n_dofs {
-            qfrc_out[i] += -self.gamma[i] * data.qvel[i];
+        for (i, slot) in qfrc_out.iter_mut().enumerate().take(n_dofs) {
+            *slot += -self.gamma[i] * data.qvel[i];
         }
 
         // Gating early-return BEFORE the counter advance. Load-bearing
@@ -281,8 +282,8 @@ impl PassiveComponent for LangevinThermostat {
     /// Accepts a `gamma` shorter than the model's DOF count: the thermostat acts on the
     /// first DOFs only. Refuses a timestep that is not positive and finite, then a noise
     /// variance that is not finite at the model's timestep.
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
-        let h = model.timestep;
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
+        let h = model.opt.timestep;
         if h <= 0.0 || !h.is_finite() {
             return Err(ThermostatError::InvalidTimestep {
                 component: "LangevinThermostat",
@@ -305,10 +306,10 @@ impl PassiveComponent for LangevinThermostat {
                 timestep: h,
             });
         }
-        if model.integrator == Integrator::RungeKutta4 {
+        if model.opt.integrator == Integrator::Rk4 as i32 {
             return Err(ThermostatError::UnsupportedIntegrator {
                 component: "LangevinThermostat",
-                integrator: model.integrator,
+                integrator: Integrator::Rk4,
                 reason: "RK4 calls the passive callback four times per step, and the thermostat \
                          draws fresh noise at each call",
             });
@@ -408,15 +409,16 @@ mod tests {
 
     #[test]
     fn apply_writes_pure_damping_when_stochastic_inactive() {
-        // Build a real 1-DOF SHO model so model.timestep is set.
-        let model = sim_core::test_fixtures::sho_1d();
-        let mut data = model.make_data();
+        // Build a real 1-DOF SHO model so model.opt.timestep is set.
+        let model = sim_bridge::fixtures::sho_1d();
+        let mut data = mujoco::make_data(&model);
         data.qvel[0] = 1.0;
 
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0);
+        let nv = sim_bridge::dim(model.nv);
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0);
         t.set_stochastic_active(false);
 
-        let mut qfrc_out: DVector<f64> = DVector::zeros(model.nv);
+        let mut qfrc_out = vec![0.0; nv];
         t.apply(&model, &data, &mut qfrc_out);
 
         // Pure damping at qvel=1, gamma=0.1: qfrc_out[0] = -0.1
@@ -435,19 +437,20 @@ mod tests {
         // running apply twice must NOT advance the underlying ChaCha
         // stream. This is the Phase 5 finite-difference invariant
         // (Decision 7).
-        let model = sim_core::test_fixtures::sho_1d();
-        let mut data = model.make_data();
+        let model = sim_bridge::fixtures::sho_1d();
+        let mut data = mujoco::make_data(&model);
         data.qvel[0] = 0.5;
 
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0);
+        let nv = sim_bridge::dim(model.nv);
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0);
         t.set_stochastic_active(false);
 
         // Two passes — both should hit the early-return before the
         // RNG lock. Re-enable stochastic and the RNG should still be
         // at its seeded initial state.
-        let mut q1: DVector<f64> = DVector::zeros(model.nv);
+        let mut q1 = vec![0.0; nv];
         t.apply(&model, &data, &mut q1);
-        let mut q2: DVector<f64> = DVector::zeros(model.nv);
+        let mut q2 = vec![0.0; nv];
         t.apply(&model, &data, &mut q2);
         assert_eq!(q1[0], q2[0]);
 
@@ -456,11 +459,11 @@ mod tests {
         // first noise sample directly. They must be equal — proving
         // the inactive applies did not advance the RNG.
         t.set_stochastic_active(true);
-        let mut q_active: DVector<f64> = DVector::zeros(model.nv);
+        let mut q_active = vec![0.0; nv];
         t.apply(&model, &data, &mut q_active);
 
-        let t_fresh = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0);
-        let mut q_fresh: DVector<f64> = DVector::zeros(model.nv);
+        let t_fresh = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0);
+        let mut q_fresh = vec![0.0; nv];
         t_fresh.apply(&model, &data, &mut q_fresh);
 
         assert_eq!(
@@ -477,15 +480,16 @@ mod tests {
         // qfrc_out already has a value (e.g. from mj_passive's
         // spring/damper aggregation, or from an earlier component
         // in the stack), apply must ADD to it, not overwrite.
-        let model = sim_core::test_fixtures::sho_1d();
-        let mut data = model.make_data();
+        let model = sim_bridge::fixtures::sho_1d();
+        let mut data = mujoco::make_data(&model);
         data.qvel[0] = 1.0;
 
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0);
+        let nv = sim_bridge::dim(model.nv);
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0);
         t.set_stochastic_active(false);
 
         // Pre-load qfrc_out with a sentinel value.
-        let mut qfrc_out: DVector<f64> = DVector::from_element(model.nv, 7.0);
+        let mut qfrc_out = vec![7.0; nv];
         t.apply(&model, &data, &mut qfrc_out);
 
         // Expected: 7.0 + (-0.1) = 6.9
@@ -524,16 +528,17 @@ mod tests {
         // Damping (-γ·v) must NOT depend on the ctrl temperature
         // multiplier — damping is a bath-coupling property, not a
         // temperature property.
-        let model = sim_core::test_fixtures::stochastic_resonance();
-        let mut data = model.make_data();
+        let model = sim_bridge::fixtures::stochastic_resonance();
+        let mut data = mujoco::make_data(&model);
         data.qvel[0] = 1.0;
         data.ctrl[0] = 5.0; // 5× multiplier
 
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+        let nv = sim_bridge::dim(model.nv);
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
             .with_ctrl_temperature(0);
         t.set_stochastic_active(false);
 
-        let mut qfrc_out: DVector<f64> = DVector::zeros(model.nv);
+        let mut qfrc_out = vec![0.0; nv];
         t.apply(&model, &data, &mut qfrc_out);
 
         // Damping = -γ·v = -0.1·1.0 = -0.1, independent of ctrl
@@ -549,24 +554,25 @@ mod tests {
         // Two thermostats, same seed: one with kT=2.0 (no ctrl),
         // one with kT=1.0 + ctrl=2.0. Both should produce identical
         // noise because effective kT is 2.0 in both cases.
-        let model = sim_core::test_fixtures::stochastic_resonance();
+        let model = sim_bridge::fixtures::stochastic_resonance();
+        let nv = sim_bridge::dim(model.nv);
 
         // Thermostat A: kT=2.0, no ctrl
-        let t_a = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 2.0, 42, 0);
-        let data_a = model.make_data();
+        let t_a = LangevinThermostat::new(DVector::from_element(nv, 0.1), 2.0, 42, 0);
+        let data_a = mujoco::make_data(&model);
         // qvel already 0 from make_data → zero damping
 
-        let mut q_a: DVector<f64> = DVector::zeros(model.nv);
+        let mut q_a = vec![0.0; nv];
         t_a.apply(&model, &data_a, &mut q_a);
 
         // Thermostat B: kT=1.0, ctrl=2.0 → effective kT=2.0
-        let t_b = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+        let t_b = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
             .with_ctrl_temperature(0);
-        let mut data_b = model.make_data();
+        let mut data_b = mujoco::make_data(&model);
         data_b.qvel[0] = 0.0;
         data_b.ctrl[0] = 2.0;
 
-        let mut q_b: DVector<f64> = DVector::zeros(model.nv);
+        let mut q_b = vec![0.0; nv];
         t_b.apply(&model, &data_b, &mut q_b);
 
         assert_eq!(
@@ -583,14 +589,15 @@ mod tests {
         // The fixture's actuator has ctrlrange (0, 10) but apply() reads
         // data.ctrl[0] directly, bypassing actuator-level clamping —
         // the clamping under test lives in LangevinThermostat itself.
-        let model = sim_core::test_fixtures::stochastic_resonance();
-        let mut data = model.make_data();
+        let model = sim_bridge::fixtures::stochastic_resonance();
+        let nv = sim_bridge::dim(model.nv);
+        let mut data = mujoco::make_data(&model);
         data.ctrl[0] = -5.0; // negative → clamped to 0
 
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
             .with_ctrl_temperature(0);
 
-        let mut qfrc_out: DVector<f64> = DVector::zeros(model.nv);
+        let mut qfrc_out = vec![0.0; nv];
         t.apply(&model, &data, &mut qfrc_out);
 
         // kT_eff = 0 → σ = 0 → noise = 0. Damping also 0 (qvel=0).
@@ -608,20 +615,21 @@ mod tests {
         // ctrlrange (0, 10) but apply() reads data.ctrl[0] directly,
         // bypassing actuator-level clamping — the clamping under test
         // lives in LangevinThermostat itself.
-        let model = sim_core::test_fixtures::stochastic_resonance();
+        let model = sim_bridge::fixtures::stochastic_resonance();
+        let nv = sim_bridge::dim(model.nv);
 
         // Thermostat A: kT=10, no ctrl
-        let t_a = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 10.0, 42, 0);
-        let data_a = model.make_data();
-        let mut q_a: DVector<f64> = DVector::zeros(model.nv);
+        let t_a = LangevinThermostat::new(DVector::from_element(nv, 0.1), 10.0, 42, 0);
+        let data_a = mujoco::make_data(&model);
+        let mut q_a = vec![0.0; nv];
         t_a.apply(&model, &data_a, &mut q_a);
 
         // Thermostat B: kT=1.0, ctrl=20 → clamped to 10 → effective kT=10
-        let t_b = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+        let t_b = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
             .with_ctrl_temperature(0);
-        let mut data_b = model.make_data();
+        let mut data_b = mujoco::make_data(&model);
         data_b.ctrl[0] = 20.0;
-        let mut q_b: DVector<f64> = DVector::zeros(model.nv);
+        let mut q_b = vec![0.0; nv];
         t_b.apply(&model, &data_b, &mut q_b);
 
         assert_eq!(
@@ -635,14 +643,15 @@ mod tests {
     #[test]
     fn ctrl_temperature_reads_a_bad_control_as_zero() {
         // A bad control (NaN, ±∞, beyond ±1e10) → multiplier 0 → damping only.
-        let model = sim_core::test_fixtures::stochastic_resonance();
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+        let model = sim_bridge::fixtures::stochastic_resonance();
+        let nv = sim_bridge::dim(model.nv);
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
             .with_ctrl_temperature(0);
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2e10, -2e10] {
-            let mut data = model.make_data();
+            let mut data = mujoco::make_data(&model);
             data.qvel[0] = 1.0;
             data.ctrl[0] = bad;
-            let mut qfrc_out: DVector<f64> = DVector::zeros(model.nv);
+            let mut qfrc_out = vec![0.0; nv];
             t.apply(&model, &data, &mut qfrc_out);
             assert_eq!(qfrc_out[0], -0.1, "ctrl {bad}: expected damping only");
         }
@@ -653,31 +662,29 @@ mod tests {
     #[test]
     fn a_bad_control_is_read_as_zero_with_actuation_on_or_off() {
         for disable_actuation in [false, true] {
-            let mut model = sim_core::test_fixtures::stochastic_resonance();
+            let mut model = sim_bridge::fixtures::stochastic_resonance();
+            let nv = sim_bridge::dim(model.nv);
             if disable_actuation {
-                model.disableflags |= sim_core::DISABLE_ACTUATION;
+                model.opt.disableflags |= mujoco::DisableFlags::ACTUATION.bits().cast_signed();
             }
             crate::PassiveStack::builder()
                 .with(
-                    LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+                    LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
                         .with_ctrl_temperature(0),
                 )
                 .build()
                 .try_install(&mut model)
                 .unwrap();
-            let mut data = model.make_data();
+            let mut data = mujoco::make_data(&model);
             data.qvel[0] = 1.0;
             data.ctrl[0] = f64::NAN;
-            data.forward(&model).unwrap();
-            assert!(data.ctrl[0].is_nan(), "sim-core leaves ctrl as written");
+            sim_bridge::forward_checked(&model, &mut data).unwrap();
             assert_eq!(
                 data.qfrc_passive[0], -0.1,
                 "actuation disabled: {disable_actuation}"
             );
-            // MuJoCo returns before its bad-ctrl check with actuation
-            // disabled (`engine_forward.c:288-292`).
             assert_eq!(
-                data.warnings[sim_core::Warning::BadCtrl as usize].count,
+                data.warning[mujoco::WarningType::BadCtrl as usize].number,
                 i32::from(!disable_actuation),
                 "actuation disabled: {disable_actuation}"
             );
@@ -731,7 +738,7 @@ mod tests {
     #[test]
     fn install_refuses_a_noise_variance_that_overflows() {
         let verdict = |gamma: f64, ctrl: bool| {
-            let mut model = sim_core::test_fixtures::stochastic_resonance();
+            let mut model = sim_bridge::fixtures::stochastic_resonance();
             let mut thermostat =
                 LangevinThermostat::new(DVector::from_element(1, gamma), 1.0, 0, 0);
             if ctrl {
@@ -758,8 +765,8 @@ mod tests {
     /// passed and `apply` took the square root of a negative number.
     #[test]
     fn thermostat_install_refuses_a_negative_timestep() {
-        let mut model = sim_core::test_fixtures::stochastic_resonance();
-        model.timestep = -1e-3;
+        let mut model = sim_bridge::fixtures::stochastic_resonance();
+        model.opt.timestep = -1e-3;
         let installed = crate::PassiveStack::builder()
             .with(LangevinThermostat::new(
                 DVector::from_element(1, 1.0),
@@ -777,8 +784,8 @@ mod tests {
     #[test]
     fn thermostat_names_the_timestep() {
         for timestep in [0.0, -1e-3, f64::NAN, f64::INFINITY] {
-            let mut model = sim_core::test_fixtures::stochastic_resonance();
-            model.timestep = timestep;
+            let mut model = sim_bridge::fixtures::stochastic_resonance();
+            model.opt.timestep = timestep;
             let installed = crate::PassiveStack::builder()
                 .with(LangevinThermostat::new(
                     DVector::from_element(1, 1.0),
@@ -827,15 +834,16 @@ mod tests {
     #[test]
     fn ctrl_zero_produces_zero_noise() {
         // ctrl=0 → kT_eff=0 → σ=0 → pure damping (+ RNG advances)
-        let model = sim_core::test_fixtures::stochastic_resonance();
-        let mut data = model.make_data();
+        let model = sim_bridge::fixtures::stochastic_resonance();
+        let nv = sim_bridge::dim(model.nv);
+        let mut data = mujoco::make_data(&model);
         data.qvel[0] = 1.0;
         data.ctrl[0] = 0.0;
 
-        let t = LangevinThermostat::new(DVector::from_element(model.nv, 0.1), 1.0, 42, 0)
+        let t = LangevinThermostat::new(DVector::from_element(nv, 0.1), 1.0, 42, 0)
             .with_ctrl_temperature(0);
 
-        let mut qfrc_out: DVector<f64> = DVector::zeros(model.nv);
+        let mut qfrc_out = vec![0.0; nv];
         t.apply(&model, &data, &mut qfrc_out);
 
         // Pure damping: -γ·v = -0.1·1.0 = -0.1, no noise
@@ -849,13 +857,13 @@ mod tests {
     /// The noise force on each of `n` DOFs at step `step` of trajectory `traj_id`: one
     /// `apply` on an `n`-slide chain at rest, so the damping term is zero.
     fn noise_forces(n: usize, traj_id: u64, step: u64) -> Vec<f64> {
-        let model = sim_core::test_fixtures::bistable_chain(n);
-        let data = model.make_data();
+        let model = sim_bridge::fixtures::bistable_chain(n);
+        let data = mujoco::make_data(&model);
         let t = LangevinThermostat::new(DVector::from_element(n, 0.5), 1.0, 42, traj_id);
         t.counter.store(step, Ordering::Relaxed);
-        let mut qfrc_out: DVector<f64> = DVector::zeros(n);
+        let mut qfrc_out = vec![0.0; n];
         t.apply(&model, &data, &mut qfrc_out);
-        qfrc_out.iter().copied().collect()
+        qfrc_out
     }
 
     /// No two DOF groups share noise at any step. Before each group had its own stream,
@@ -938,16 +946,22 @@ mod tests {
     #[test]
     fn noise_differs_across_the_32_bit_boundaries() {
         let base = noise_forces(8, 0, 0);
-        assert_ne!(
-            noise_forces(8, 1 << 32, 0),
-            base,
-            "traj_id 2^32 shares traj 0's noise"
+        let hi_traj = noise_forces(8, 1 << 32, 0);
+        let hi_step = noise_forces(8, 0, 1 << 32);
+        assert!(
+            base.iter().all(|v| v.is_finite()),
+            "base noise non-finite: {base:?}"
         );
-        assert_ne!(
-            noise_forces(8, 0, 1 << 32),
-            base,
-            "step 2^32 shares step 0's noise"
+        assert!(
+            hi_traj.iter().all(|v| v.is_finite()),
+            "hi_traj noise non-finite: {hi_traj:?}"
         );
+        assert!(
+            hi_step.iter().all(|v| v.is_finite()),
+            "hi_step noise non-finite: {hi_step:?}"
+        );
+        assert_ne!(hi_traj, base, "traj_id 2^32 shares traj 0's noise");
+        assert_ne!(hi_step, base, "step 2^32 shares step 0's noise");
     }
 
     #[test]

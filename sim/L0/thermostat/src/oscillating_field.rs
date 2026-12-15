@@ -21,9 +21,9 @@
 
 use std::f64::consts::PI;
 
-use sim_core::{DVector, Data, Model};
+use mujoco::{MjData, MjModel};
 
-use crate::component::{PassiveComponent, check_dof};
+use crate::component::{PassiveComponent, check_dof, position_index};
 use crate::diagnose::Diagnose;
 use crate::error::ThermostatError;
 use crate::params::{Domain, or_panic};
@@ -139,15 +139,22 @@ impl OscillatingField {
 }
 
 impl PassiveComponent for OscillatingField {
-    fn apply(&self, _model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, _model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
         qfrc_out[self.dof] += self.signal_value(data.time);
+    }
+
+    fn potential_energy(&self, model: &MjModel, data: &MjData) -> Option<f64> {
+        let idx = position_index(model, self.dof)?;
+        data.qpos
+            .get(idx)
+            .map(|&x| -self.signal_value(data.time) * x)
     }
 
     fn as_diagnose(&self) -> Option<&dyn Diagnose> {
         Some(self)
     }
 
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         check_dof(model, self.dof, "OscillatingField")
     }
 }

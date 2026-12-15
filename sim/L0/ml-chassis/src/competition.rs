@@ -794,7 +794,7 @@ mod tests {
 
             // Do one real step per epoch to prove the env works.
             let _ = env.reset_all();
-            let act_dim = env.model().nu;
+            let act_dim = sim_bridge::dim(env.model().nu);
             let n_envs = env.n_envs();
 
             let mut metrics = Vec::with_capacity(n_epochs);

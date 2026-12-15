@@ -1,7 +1,7 @@
 //! An Ising problem, a QUBO's conversion to one, the components that put it on a coupled
 //! bistable array, and a latch for the lowest-energy configuration a trajectory reads.
 
-use sim_core::{Data, Model};
+use mujoco::{MjData, MjModel};
 
 use crate::component::{check_position_dof, qpos_index};
 use crate::error::ThermostatError;
@@ -339,7 +339,7 @@ impl SpinLatch {
     /// # Errors
     /// [`ThermostatError::DofOutOfRange`] or [`ThermostatError::NoPositionCoordinate`] if one
     /// of DOFs `0..n` is missing from `model` or has no position coordinate of its own.
-    pub fn observe(&mut self, model: &Model, data: &Data) -> Result<bool, ThermostatError> {
+    pub fn observe(&mut self, model: &MjModel, data: &MjData) -> Result<bool, ThermostatError> {
         for dof in 0..self.problem.n {
             check_position_dof(model, dof, "SpinLatch")?;
         }
@@ -568,19 +568,19 @@ mod tests {
             vec![0.2, 0.0, -0.1],
         );
         let x_0 = 1.5;
-        let mut model = sim_core::test_fixtures::bistable_chain(3);
+        let mut model = sim_bridge::fixtures::bistable_chain(3);
         problem
             .add_components(PassiveStack::builder(), 2.0, x_0)
             .build()
             .try_install(&mut model)
             .unwrap();
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         for c in 0..8 {
             let s = spins(c, 3);
             for (i, &si) in s.iter().enumerate() {
                 data.qpos[i] = si * x_0;
             }
-            data.forward(&model).unwrap();
+            sim_bridge::forward_checked(&model, &mut data).unwrap();
             let local = [0.8 * s[1] + 0.2, 0.8 * s[0] - 0.3 * s[2], -0.3 * s[1] - 0.1];
             for (i, field) in local.into_iter().enumerate() {
                 let pushed = data.qfrc_passive[i] * x_0;
@@ -604,8 +604,8 @@ mod tests {
         // Ferromagnetic pair with a field on spin 0: H(++) = -1.5, H(--) = -0.5, H(+-) = 0.5,
         // H(-+) = 1.5.
         let problem = IsingProblem::new(2, vec![(0, 1)], vec![1.0], vec![0.5, 0.0]);
-        let model = sim_core::test_fixtures::bistable_chain(2);
-        let mut data = model.make_data();
+        let model = sim_bridge::fixtures::bistable_chain(2);
+        let mut data = mujoco::make_data(&model);
         let mut latch = SpinLatch::new(problem, 0.5);
         let mut read = |x: [f64; 2]| {
             data.qpos[0] = x[0];
@@ -640,8 +640,8 @@ mod tests {
     #[test]
     fn spin_latch_refuses_a_model_without_the_dofs_and_a_bad_threshold() {
         let problem = IsingProblem::new(2, vec![], vec![], vec![0.0; 2]);
-        let model = sim_core::test_fixtures::bistable_chain(1);
-        let data = model.make_data();
+        let model = sim_bridge::fixtures::bistable_chain(1);
+        let data = mujoco::make_data(&model);
         assert_eq!(
             SpinLatch::new(problem.clone(), 0.5).observe(&model, &data),
             Err(ThermostatError::DofOutOfRange {
@@ -657,11 +657,10 @@ mod tests {
             );
         }
         // A free body: DOFs 0..3 translate (positions of their own), DOF 3 rotates.
-        let free =
-            sim_core::test_fixtures::free_body_diag(1.0, sim_core::Vector3::new(1.0, 1.0, 1.0));
+        let free = sim_bridge::fixtures::free_body_diag(1.0, nalgebra::Vector3::new(1.0, 1.0, 1.0));
         let spins4 = IsingProblem::new(4, vec![], vec![], vec![0.0; 4]);
         assert_eq!(
-            SpinLatch::new(spins4, 0.5).observe(&free, &free.make_data()),
+            SpinLatch::new(spins4, 0.5).observe(&free, &mujoco::make_data(&free)),
             Err(ThermostatError::NoPositionCoordinate {
                 component: "SpinLatch",
                 dof: 3,

@@ -1,64 +1,35 @@
 //! `PassiveStack` — composition layer for passive-force components.
 //!
-//! `PassiveStack` is the bridge between the spec's clean
-//! `(&Model, &Data, &mut DVector<f64>)` trait shape ([`PassiveComponent`])
-//! and the underlying `Fn(&Model, &mut Data)` shape that
-//! `Model::cb_passive` actually uses. The stack:
+//! `PassiveStack` composes an ordered list of [`PassiveComponent`]s into a
+//! single `model.callbacks.passive` callback on [`MjModel`]:
 //!
 //! 1. Holds an ordered list of `Arc<dyn PassiveComponent>`s assembled
 //!    via [`PassiveStackBuilder`].
-//! 2. On [`PassiveStack::try_install`], registers a single `cb_passive` callback that
-//!    iterates the components in order, performing the split-borrow
-//!    dance once per step so component authors never see the mutable
-//!    `Data` borrow.
+//! 2. On [`PassiveStack::try_install`], registers a single `passive` callback
+//!    that iterates the components in order, forwarding the per-DOF
+//!    `qfrc_passive` slice (`&mut [f64]`) directly from the engine's
+//!    split-borrow into each component's [`PassiveComponent::apply`].
 //! 3. Exposes per-component stochastic gating via [`crate::Stochastic`] and
 //!    the [`StochasticGuard`] RAII helper, so finite-difference and
 //!    autograd contexts can wrap a block of code in
 //!    [`PassiveStack::disable_stochastic`] and have every stochastic
 //!    component in the stack temporarily produce only its
 //!    deterministic forces.
-//! 4. Supports parallel-environment construction: `PassiveStack`
-//!    implements `sim_core::batch::PerEnvStack`, so
+//! 4. Exposes [`PassiveStack::potential_energy`] summing conservative
+//!    component potentials for replica-exchange / parallel-tempering acceptance
+//!    ratios.
+//! 5. Supports parallel-environment construction: `PassiveStack`
+//!    implements [`sim_bridge::PerEnvStack`], so
 //!    `BatchSim::try_new_per_env` builds N independent
-//!    `(Model, PassiveStack)` pairs from a user-supplied factory.
+//!    `(MjModel, PassiveStack)` pairs from a user-supplied factory.
 //!    Each env needs its own stack, so a thermostat's step counter is
 //!    not shared; a stack returned for two envs is refused, and so is a
 //!    model that already has a passive callback.
-//!
-//! ## The split-borrow dance
-//!
-//! The core difficulty: `cb_passive` hands the closure
-//! `&mut Data`, but the trait wants `&Data + &mut DVector<f64>`. We
-//! resolve it with `std::mem::replace`:
-//!
-//! ```text
-//! let mut qfrc_out = std::mem::replace(
-//!     &mut data_inner.qfrc_passive,
-//!     DVector::zeros(0),
-//! );
-//! {
-//!     let data_ref: &Data = data_inner;
-//!     for component in &stack_ref.components {
-//!         component.apply(model_inner, data_ref, &mut qfrc_out);
-//!     }
-//! }
-//! data_inner.qfrc_passive = qfrc_out;
-//! ```
-//!
-//! `mem::replace` takes ownership of `qfrc_passive` (an O(1) `DVector`
-//! pointer-swap, since `DVector::zeros(0)` allocates nothing), then
-//! `data_inner` is no longer mutably borrowed and can be reborrowed
-//! immutably as `&Data` for the trait calls. After the inner block
-//! drops the immutable reborrow, the owned `qfrc_out` (now containing
-//! the components' accumulated contributions on top of whatever
-//! `mj_passive` had aggregated before `cb_passive` fired) is moved
-//! back into `data_inner.qfrc_passive`. Total cost per step:
-//! two `DVector` pointer swaps. No `unsafe`.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sim_core::batch::PerEnvStack;
-use sim_core::{DVector, Data, Model};
+use mujoco::{MjData, MjModel};
+use sim_bridge::PerEnvStack;
 
 use crate::component::{PassiveComponent, Stochastic};
 use crate::error::ThermostatError;
@@ -136,14 +107,14 @@ impl PassiveStack {
         }
     }
 
-    /// Install this stack onto `model` as its passive callback (`Model::cb_passive`), if
+    /// Install this stack onto `model` as its passive callback (`model.callbacks.passive`), if
     /// `model` has none yet and every component accepts it.
     ///
     /// The callback captures a clone of `self`, and the caller keeps its own handle, so it
     /// can call [`PassiveStack::disable_stochastic`] or read the stack afterwards.
     ///
     /// A model holds one passive callback. To replace one on purpose (another stack, or a
-    /// callback of your own), call `model.clear_passive_callback()` first.
+    /// callback of your own), clear `model.callbacks.passive = None` first.
     ///
     /// # Errors
     ///
@@ -151,8 +122,8 @@ impl PassiveStack {
     /// - [`ThermostatError::PassiveCallbackInstalled`] if `model` already has a passive
     ///   callback.
     /// - Otherwise, the first error from [`Self::validate`].
-    pub fn try_install(self: &Arc<Self>, model: &mut Model) -> Result<(), ThermostatError> {
-        if model.cb_passive.is_some() {
+    pub fn try_install(self: &Arc<Self>, model: &mut MjModel) -> Result<(), ThermostatError> {
+        if model.callbacks.passive.is_some() {
             return Err(ThermostatError::PassiveCallbackInstalled);
         }
         self.validate(model)?;
@@ -166,28 +137,32 @@ impl PassiveStack {
     /// # Errors
     ///
     /// Returns the first component's error.
-    pub fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    pub fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         self.components
             .iter()
             .try_for_each(|component| component.validate(model))
     }
 
-    fn install_unchecked(self: &Arc<Self>, model: &mut Model) {
+    fn install_unchecked(self: &Arc<Self>, model: &mut MjModel) {
         let stack_ref = Arc::clone(self);
-        model.set_passive_callback(move |model_inner, data_inner| {
-            // Take qfrc_passive out of data via O(1) DVector pointer
-            // swap so we can hand &Data + &mut DVector to components
-            // without aliasing. See the module-level "split-borrow
-            // dance" doc for the full reasoning.
-            let mut qfrc_out = std::mem::replace(&mut data_inner.qfrc_passive, DVector::zeros(0));
-            {
-                let data_ref: &Data = data_inner;
-                for component in &stack_ref.components {
-                    component.apply(model_inner, data_ref, &mut qfrc_out);
-                }
+        model.callbacks.passive = Some(Arc::new(move |model_inner, data_inner, qfrc_out| {
+            for component in &stack_ref.components {
+                component.apply(model_inner, data_inner, qfrc_out);
             }
-            data_inner.qfrc_passive = qfrc_out;
-        });
+        }));
+    }
+
+    /// Sum of [`PassiveComponent::potential_energy`] across all conservative
+    /// components in this stack at `data`'s current state.
+    ///
+    /// Non-conservative components (such as [`crate::LangevinThermostat`])
+    /// return `None` and contribute `0.0`.
+    #[must_use]
+    pub fn potential_energy(&self, model: &MjModel, data: &MjData) -> f64 {
+        self.components
+            .iter()
+            .filter_map(|component| component.potential_energy(model, data))
+            .sum()
     }
 
     /// Set every stochastic component's active flag to `active`.
@@ -270,7 +245,7 @@ impl PassiveStack {
     }
 }
 
-/// `PassiveStack` implements sim-core's per-env batch construction:
+/// `PassiveStack` implements `sim-bridge`'s per-env batch construction:
 /// `BatchSim::try_new_per_env` calls [`PassiveStack::try_install`] on each
 /// env's model with the stack its factory returned, and refuses a stack
 /// returned for two envs.
@@ -281,7 +256,7 @@ impl PerEnvStack for PassiveStack {
     type Error = ThermostatError;
 
     /// [`PassiveStack::try_install`].
-    fn install_on(self: &Arc<Self>, model: &mut Model) -> Result<(), ThermostatError> {
+    fn install_on(self: &Arc<Self>, model: &mut MjModel) -> Result<(), ThermostatError> {
         self.try_install(model)
     }
 }
@@ -328,7 +303,7 @@ mod tests {
     /// A no-op deterministic component used for builder/order tests.
     struct DummyDeterministic;
     impl PassiveComponent for DummyDeterministic {
-        fn apply(&self, _model: &Model, _data: &Data, _qfrc_out: &mut DVector<f64>) {}
+        fn apply(&self, _model: &MjModel, _data: &MjData, _qfrc_out: &mut [f64]) {}
     }
 
     /// A counting deterministic component used for callback-firing
@@ -337,7 +312,7 @@ mod tests {
         count: Arc<AtomicUsize>,
     }
     impl PassiveComponent for CountingComponent {
-        fn apply(&self, _model: &Model, _data: &Data, _qfrc_out: &mut DVector<f64>) {
+        fn apply(&self, _model: &MjModel, _data: &MjData, _qfrc_out: &mut [f64]) {
             self.count.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -348,7 +323,7 @@ mod tests {
         active: AtomicBool,
     }
     impl PassiveComponent for DummyStochastic {
-        fn apply(&self, _model: &Model, _data: &Data, _qfrc_out: &mut DVector<f64>) {}
+        fn apply(&self, _model: &MjModel, _data: &MjData, _qfrc_out: &mut [f64]) {}
         fn as_stochastic(&self) -> Option<&dyn Stochastic> {
             Some(self)
         }
@@ -502,27 +477,19 @@ mod tests {
 
     #[test]
     fn install_registers_a_callback_on_the_model() {
-        // The full install path (cb_passive fires on data.step) is
-        // covered by the §8 integration test. This unit test only
-        // verifies that install registers SOMETHING — that the
-        // model.cb_passive Option transitions from None to Some.
-        let mut model = sim_core::test_fixtures::sho_1d();
-        assert!(model.cb_passive.is_none());
+        let mut model = sim_bridge::fixtures::sho_1d();
+        assert!(model.callbacks.passive.is_none());
 
         let stack = PassiveStack::builder().with(DummyDeterministic).build();
         stack.try_install(&mut model).unwrap();
 
-        assert!(model.cb_passive.is_some());
+        assert!(model.callbacks.passive.is_some());
     }
 
     #[test]
     fn install_callback_actually_invokes_each_component_per_forward() {
-        // A counting component installed via stack.try_install — verify
-        // that calling data.forward(&model) once causes the counter
-        // to advance. cb_passive is documented as firing once per
-        // mj_fwd_passive call, which forward() invokes once.
-        let mut model = sim_core::test_fixtures::sho_1d();
-        let mut data = model.make_data();
+        let mut model = sim_bridge::fixtures::sho_1d();
+        let mut data = mujoco::make_data(&model);
 
         let counter = Arc::new(AtomicUsize::new(0));
         let stack = PassiveStack::builder()
@@ -533,16 +500,16 @@ mod tests {
         stack.try_install(&mut model).unwrap();
 
         assert_eq!(counter.load(Ordering::SeqCst), 0);
-        data.forward(&model).unwrap();
+        sim_bridge::forward_checked(&model, &mut data).unwrap();
         assert_eq!(counter.load(Ordering::SeqCst), 1);
-        data.forward(&model).unwrap();
+        sim_bridge::forward_checked(&model, &mut data).unwrap();
         assert_eq!(counter.load(Ordering::SeqCst), 2);
     }
 
     #[test]
     fn new_per_env_builds_n_envs_with_callbacks_set() {
-        let batch = sim_core::BatchSim::new_per_env(3, |_i| {
-            let model = sim_core::test_fixtures::sho_1d();
+        let batch = BatchSim::new_per_env(3, |_i| {
+            let model = sim_bridge::fixtures::sho_1d();
             let stack = PassiveStack::builder().with(DummyDeterministic).build();
             (model, stack)
         });
@@ -550,8 +517,8 @@ mod tests {
         assert_eq!(batch.len(), 3);
         for i in 0..3 {
             assert!(
-                batch.model_of(i).unwrap().cb_passive.is_some(),
-                "env {i} should have cb_passive set by new_per_env",
+                batch.model_of(i).unwrap().callbacks.passive.is_some(),
+                "env {i} should have passive callback set by new_per_env",
             );
         }
     }
@@ -562,25 +529,28 @@ mod tests {
         Diagnose, DoubleWellPotential, ExternalField, LangevinThermostat, OscillatingField,
         PairwiseCoupling, RatchetPotential,
     };
-    use sim_core::BatchSim;
-    use sim_core::batch::PerEnvError;
+    use nalgebra::{DVector, Vector3};
+    use sim_bridge::{BatchSim, PerEnvError};
 
     fn one(component: impl PassiveComponent) -> Arc<PassiveStack> {
         PassiveStack::builder().with(component).build()
     }
 
     /// What `try_install` says about `component` on `model`.
-    fn verdict(component: impl PassiveComponent, mut model: Model) -> Result<(), ThermostatError> {
+    fn verdict(
+        component: impl PassiveComponent,
+        mut model: MjModel,
+    ) -> Result<(), ThermostatError> {
         one(component).try_install(&mut model)
     }
 
-    fn chain(n: usize) -> Model {
-        sim_core::test_fixtures::bistable_chain(n)
+    fn chain(n: usize) -> MjModel {
+        sim_bridge::fixtures::bistable_chain(n)
     }
 
     /// A model whose DOFs 0–5 belong to one free joint.
-    fn free_body() -> Model {
-        sim_core::test_fixtures::free_body_diag(1.0, sim_core::Vector3::new(0.1, 0.1, 0.1))
+    fn free_body() -> MjModel {
+        sim_bridge::fixtures::free_body_diag(1.0, Vector3::new(0.1, 0.1, 0.1))
     }
 
     #[test]
@@ -691,7 +661,7 @@ mod tests {
     #[test]
     fn energy_helpers_refuse_dofs_without_a_position_coordinate() {
         let model = free_body();
-        let data = model.make_data();
+        let data = mujoco::make_data(&model);
         assert_eq!(
             ExternalField::new(vec![0.1; 4]).field_energy(&model, &data),
             Err(ThermostatError::NoPositionCoordinate {
@@ -707,7 +677,7 @@ mod tests {
             })
         );
         let model = chain(2);
-        let data = model.make_data();
+        let data = mujoco::make_data(&model);
         assert_eq!(
             ExternalField::new(vec![0.1; 3]).field_energy(&model, &data),
             Err(ThermostatError::DofOutOfRange {
@@ -728,7 +698,7 @@ mod tests {
                 .is_err()
         );
         assert!(
-            refused.cb_passive.is_none(),
+            refused.callbacks.passive.is_none(),
             "a refused model got a callback"
         );
     }
@@ -777,7 +747,7 @@ mod tests {
     fn try_new_per_env_refuses_a_model_that_already_has_a_callback() {
         let err = BatchSim::try_new_per_env(1, |_| {
             let mut model = chain(1);
-            model.set_passive_callback(|_, _| {});
+            model.callbacks.passive = Some(Arc::new(|_, _, _| {}));
             (model, one(DummyDeterministic))
         });
         assert_eq!(
@@ -861,10 +831,10 @@ mod tests {
     #[test]
     fn reset_stochastic_replays_the_noise() {
         let model = chain(1);
-        let data = model.make_data();
+        let data = mujoco::make_data(&model);
         let stack = thermostat_stack();
         let draw = || {
-            let mut qfrc = DVector::zeros(1);
+            let mut qfrc = [0.0];
             stack.components()[0].apply(&model, &data, &mut qfrc);
             qfrc[0]
         };
@@ -913,7 +883,7 @@ mod tests {
     fn the_thermostat_refuses_rk4() {
         let rk4 = || {
             let mut model = chain(1);
-            model.integrator = sim_core::Integrator::RungeKutta4;
+            model.opt.integrator = mujoco::Integrator::Rk4 as i32;
             model
         };
         assert!(matches!(
@@ -975,7 +945,8 @@ mod tests {
     }
 
     /// `try_install` refuses a model that already has a passive callback, from a stack or set
-    /// directly, and leaves that callback running; after `clear_passive_callback` it installs.
+    /// directly, and leaves that callback running; after clearing `model.callbacks.passive`,
+    /// it installs.
     #[test]
     fn try_install_refuses_a_model_that_already_has_a_passive_callback() {
         let count = |counter: &Arc<AtomicUsize>| {
@@ -983,8 +954,9 @@ mod tests {
                 count: Arc::clone(counter),
             })
         };
-        let runs = |model: &Model| {
-            model.make_data().forward(model).unwrap();
+        let runs = |model: &MjModel| {
+            let mut data = mujoco::make_data(model);
+            sim_bridge::forward_checked(model, &mut data).unwrap();
         };
         let (first, second) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let mut model = chain(1);
@@ -1003,7 +975,7 @@ mod tests {
             "the refusal replaced the installed stack"
         );
 
-        model.clear_passive_callback();
+        model.callbacks.passive = None;
         count(&second).try_install(&mut model).unwrap();
         runs(&model);
         assert!(
@@ -1012,10 +984,45 @@ mod tests {
         );
 
         let mut own = chain(1);
-        own.set_passive_callback(|_, _| {});
+        own.callbacks.passive = Some(Arc::new(|_, _, _| {}));
         assert_eq!(
             count(&second).try_install(&mut own),
             Err(ThermostatError::PassiveCallbackInstalled)
+        );
+    }
+
+    #[test]
+    fn stack_potential_energy_sums_conservative_components_and_skips_thermostat() {
+        let model = chain(2);
+        let mut data = mujoco::make_data(&model);
+        data.qpos[0] = 0.0; // DoubleWell barrier = 3.0
+        data.qpos[1] = 1.0; // DoubleWell minimum = 0.0
+
+        let dw0 = DoubleWellPotential::new(3.0, 1.0, 0);
+        let dw1 = DoubleWellPotential::new(3.0, 1.0, 1);
+        let coupling = PairwiseCoupling::chain(2, 0.5);
+        let field = ExternalField::new(vec![0.2, -0.4]);
+        let expected = dw0.potential(0.0)
+            + dw1.potential(1.0)
+            + coupling.coupling_energy(&model, &data).unwrap()
+            + field.field_energy(&model, &data).unwrap();
+
+        let stack = PassiveStack::builder()
+            .with(dw0)
+            .with(dw1)
+            .with(coupling)
+            .with(field)
+            .with(LangevinThermostat::new(
+                DVector::from_element(2, 1.0),
+                1.0,
+                7,
+                0,
+            ))
+            .build();
+        let got = stack.potential_energy(&model, &data);
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "got {got}, expected {expected}"
         );
     }
 }

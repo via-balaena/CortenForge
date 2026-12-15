@@ -24,8 +24,9 @@
     clippy::uninlined_format_args
 )]
 
-use sim_core::DVector;
-use sim_core::test_fixtures::bistable_chain;
+use nalgebra::DVector;
+use sim_bridge::fixtures::bistable_chain;
+use sim_bridge::{forward_checked, step_checked};
 use sim_thermostat::WellState;
 use sim_thermostat::ising::{exact_distribution, kl_divergence, tv_distance};
 use sim_thermostat::{
@@ -74,7 +75,7 @@ enum Topology {
 /// (counts per 2^N bin).
 fn langevin_trajectory_histogram(topology: &Topology, seed: u64) -> [usize; N_CONFIGS] {
     let mut model = bistable_chain(N);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let mut builder = PassiveStack::builder();
     for i in 0..N {
@@ -102,18 +103,18 @@ fn langevin_trajectory_histogram(topology: &Topology, seed: u64) -> [usize; N_CO
         data.qpos[i] = X_0;
         data.qvel[i] = 0.0;
     }
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Burn-in
     for _ in 0..LANGEVIN_N_BURN_IN {
-        data.step(&model).expect("burn-in step");
+        step_checked(&model, &mut data).expect("burn-in step");
     }
 
     // Measure
     let mut histogram = [0_usize; N_CONFIGS];
     let n_measure = LANGEVIN_N_STEPS - LANGEVIN_N_BURN_IN;
     for _ in 0..n_measure {
-        data.step(&model).expect("measure step");
+        step_checked(&model, &mut data).expect("measure step");
 
         let states: [WellState; N] =
             core::array::from_fn(|i| WellState::from_position(data.qpos[i], X_THRESH));

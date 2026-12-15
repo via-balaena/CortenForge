@@ -20,11 +20,13 @@
 
 use std::sync::Arc;
 
+use nalgebra::DVector;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, Uniform};
-use sim_core::DVector;
-use sim_core::test_fixtures::ratchet;
+use sim_bridge::dim;
+use sim_bridge::fixtures::ratchet;
+use sim_bridge::validation::max_or_nan;
 use sim_rl::{
     ActionSpace, Algorithm, Cem, CemHyperparams, Environment, LinearPolicy, ObservationSpace,
     Policy, SimEnv, Tensor, TrainingBudget, VecEnv,
@@ -66,7 +68,7 @@ fn make_training_vecenv(seed: u64) -> VecEnv {
     let mut model = ratchet();
 
     let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T, seed, 0);
+        LangevinThermostat::new(DVector::from_element(dim(model.nv), GAMMA), K_B_T, seed, 0);
     let ratchet = RatchetPotential::new(V1, V2, PHI, PERIOD, 0, 0);
 
     let stack = PassiveStack::builder()
@@ -102,7 +104,7 @@ fn make_eval_env(seed: u64) -> SimEnv {
     let mut model = ratchet();
 
     let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T, seed, 0);
+        LangevinThermostat::new(DVector::from_element(dim(model.nv), GAMMA), K_B_T, seed, 0);
     let ratchet = RatchetPotential::new(V1, V2, PHI, PERIOD, 0, 0);
 
     let stack = PassiveStack::builder()
@@ -238,12 +240,16 @@ fn cem_discovers_ratchet_flashing() {
         .iter()
         .map(|m| m.mean_reward)
         .collect();
-    let best_last_10 = last_10.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        first_fitness.is_finite() && last_10.iter().all(|v| v.is_finite()),
+        "Gate B FAIL: non-finite fitness observed"
+    );
+    let best_last_10 = last_10.iter().copied().fold(f64::NEG_INFINITY, max_or_nan);
 
     eprintln!("\nGate B: first_fitness = {first_fitness:.4}, best_last_10 = {best_last_10:.4}");
 
     assert!(
-        best_last_10 > first_fitness,
+        best_last_10.is_finite() && best_last_10 > first_fitness,
         "Gate B FAIL: fitness did not improve. \
          first = {first_fitness:.4}, best_last_10 = {best_last_10:.4}",
     );

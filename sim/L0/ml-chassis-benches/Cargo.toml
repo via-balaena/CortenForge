@@ -15,9 +15,11 @@ tier = "L1"
 [dependencies]
 # Criterion harness for bridge_benchmarks
 criterion = { workspace = true }
-# Pendulum + hinge-chain bench fixtures (test_fixtures::pendulum_bench, hinge_chain),
-# plus BatchSim / Model used directly in bench setup
-sim-core = { workspace = true, features = ["test-fixtures"] }
+# Core MuJoCo engine types
+mujoco = { workspace = true }
+# Pendulum + hinge-chain bench fixtures (fixtures::pendulum_bench, hinge_chain),
+# plus BatchSim used directly in bench setup
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
 # Crate under bench: ActionSpace, Environment, ObservationSpace, SimEnv,
 # Tensor, VecEnv, plus the Competition runner and the reaching-6dof stock
 # task fixture (test-fixtures) used by competition_benchmarks.

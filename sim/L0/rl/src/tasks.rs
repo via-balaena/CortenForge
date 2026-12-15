@@ -1,12 +1,8 @@
 //! Stock task factories — fixture-backed reaching arms used across the RL
 //! baselines and the `sim-ml` example suite.
 //!
-//! Models are constructed in pure Rust via `sim_core::test_fixtures`
-//! (enabled here through the `test-fixtures` feature on `sim-core`). This
-//! keeps `sim-rl`'s release graph free of the `sim-mjcf` → `mesh-io` →
-//! `zip` chain, which in turn keeps every downstream consumer that
-//! dev-deps `sim-rl` (sim-thermostat, sim-opt, examples) free of the
-//! same chain. See L0 plan §3.2.
+//! Models are constructed in pure Rust via `sim_bridge::fixtures`
+//! (enabled here through the `test-fixtures` feature on `sim-bridge`).
 //!
 //! ## Stock tasks
 //!
@@ -18,13 +14,13 @@
 //!
 //! Use [`TaskConfig::builder()`](sim_ml_chassis::TaskConfig::builder) (re-exported
 //! through `sim_ml_chassis` / `sim_rl`) to define new tasks from a pre-parsed
-//! `Model`.
+//! `MjModel`.
 
 use std::sync::Arc;
 
-use sim_core::BatchSim;
-use sim_core::test_fixtures::reaching_6dof_obstacle as fixture_6dof_obstacle;
-use sim_core::test_fixtures::{reaching_2dof as fixture_2dof, reaching_6dof as fixture_6dof};
+use sim_bridge::fixtures::reaching_6dof_obstacle as fixture_6dof_obstacle;
+use sim_bridge::fixtures::{reaching_2dof as fixture_2dof, reaching_6dof as fixture_6dof};
+use sim_bridge::{BatchSim, body_xpos, forward_checked, site_xpos};
 use sim_ml_chassis::{ActionSpace, EnvError, ObservationSpace, TaskConfig, VecEnv};
 
 // ── Stock task factories ────────────────────────────────────────────────────
@@ -90,7 +86,7 @@ pub fn reaching_2dof() -> TaskConfig {
                 -e0.mul_add(e0, e1 * e1)
             })
             .done(move |_m, d| {
-                let tip = d.site_xpos[0];
+                let tip = site_xpos(d, 0);
                 let dist = (tip.x - gp[0]).hypot(tip.z - gp[2]);
                 let vel = d.qvel[0].hypot(d.qvel[1]);
                 dist < 0.05 && vel < 0.5
@@ -163,13 +159,12 @@ pub fn reaching_6dof() -> TaskConfig {
             for (i, &q) in target_joints.iter().enumerate() {
                 data.qpos[i] = q;
             }
-            data.forward(&model)
-                .unwrap_or_else(|e| panic!("6-DOF FK failed: {e}"));
+            forward_checked(&model, data).unwrap_or_else(|e| panic!("6-DOF FK failed: {e}"));
         }
-        let tip = batch
-            .env(0)
-            .unwrap_or_else(|| panic!("6-DOF FK: no env 0"))
-            .site_xpos[0];
+        let tip = site_xpos(
+            batch.env(0).unwrap_or_else(|| panic!("6-DOF FK: no env 0")),
+            0,
+        );
         [tip.x, tip.y, tip.z]
     };
 
@@ -190,7 +185,7 @@ pub fn reaching_6dof() -> TaskConfig {
                 -err_sq
             })
             .done(move |_m, d| {
-                let tip = d.site_xpos[0];
+                let tip = site_xpos(d, 0);
                 let dx = tip.x - gp[0];
                 let dy = tip.y - gp[1];
                 let dz = tip.z - gp[2];
@@ -284,13 +279,15 @@ pub fn obstacle_reaching_6dof() -> TaskConfig {
             for (i, &q) in target_joints.iter().enumerate() {
                 data.qpos[i] = q;
             }
-            data.forward(&model)
+            forward_checked(&model, data)
                 .unwrap_or_else(|e| panic!("obstacle 6-DOF FK failed: {e}"));
         }
-        batch
-            .env(0)
-            .unwrap_or_else(|| panic!("obstacle 6-DOF FK: no env 0"))
-            .site_xpos[1] // fingertip is site 1 in obstacle MJCF
+        site_xpos(
+            batch
+                .env(0)
+                .unwrap_or_else(|| panic!("obstacle 6-DOF FK: no env 0")),
+            1, // fingertip is site 1 in obstacle MJCF
+        )
     };
 
     // Obstacle penalty parameters.
@@ -307,15 +304,15 @@ pub fn obstacle_reaching_6dof() -> TaskConfig {
             .observation_space(obs_space.clone())
             .action_space(act_space.clone())
             .reward(move |_m, d| {
-                let fingertip = d.site_xpos[1];
-                let obstacle = d.xpos[4];
+                let fingertip = site_xpos(d, 1);
+                let obstacle = body_xpos(d, 4);
                 let dist_target = (fingertip - target).norm();
                 let dist_obstacle = (fingertip - obstacle).norm();
                 let penalty = lam * (rs - dist_obstacle).max(0.0);
                 -dist_target - penalty
             })
             .done(move |_m, d| {
-                let fingertip = d.site_xpos[1];
+                let fingertip = site_xpos(d, 1);
                 let dist = (fingertip - target).norm();
                 let mut vel_sq = 0.0;
                 for j in 0..6 {
@@ -477,11 +474,11 @@ mod tests {
         let mut batch = BatchSim::new(Arc::clone(&model), 1);
         {
             let data = batch.env_mut(0).unwrap();
-            data.forward(&model).unwrap();
+            forward_checked(&model, data).unwrap();
         }
         let data = batch.env(0).unwrap();
-        let fingertip = data.site_xpos[1];
-        let obstacle = data.xpos[4];
+        let fingertip = site_xpos(data, 1);
+        let obstacle = body_xpos(data, 4);
         let dist = (fingertip - obstacle).norm();
         assert!(
             dist < 0.12,
@@ -489,7 +486,7 @@ mod tests {
         );
 
         // Reward should include penalty (more negative than just -dist_target).
-        let target = data.site_xpos[0]; // target site
+        let target = site_xpos(data, 0); // target site
         let dist_target = (fingertip - target).norm();
         let penalty = 10.0 * (0.12 - dist).max(0.0);
         let expected_reward = -dist_target - penalty;
@@ -516,11 +513,11 @@ mod tests {
             for (i, &q) in target_joints.iter().enumerate() {
                 data.qpos[i] = q;
             }
-            data.forward(&model).unwrap();
+            forward_checked(&model, data).unwrap();
         }
         let data = batch.env(0).unwrap();
-        let fingertip = data.site_xpos[1];
-        let obstacle = data.xpos[4];
+        let fingertip = site_xpos(data, 1);
+        let obstacle = body_xpos(data, 4);
         let dist = (fingertip - obstacle).norm();
         let penalty = 10.0_f64 * (0.12 - dist).max(0.0);
         assert!(
@@ -536,18 +533,18 @@ mod tests {
         let mut batch = BatchSim::new(Arc::clone(&model), 1);
         {
             let data = batch.env_mut(0).unwrap();
-            data.forward(&model).unwrap();
+            forward_checked(&model, data).unwrap();
         }
         let data = batch.env(0).unwrap();
 
         // Target site should be at the fixed position from the MJCF.
-        let target = data.site_xpos[0];
+        let target = site_xpos(data, 0);
         assert!((target.x - 0.681_474).abs() < 0.001);
         assert!((target.y - 0.154_033).abs() < 0.001);
         assert!((target.z - 0.101_028).abs() < 0.001);
 
         // Fingertip at rest should be at (0.75, 0, 0).
-        let fingertip = data.site_xpos[1];
+        let fingertip = site_xpos(data, 1);
         assert!((fingertip.x - 0.75).abs() < 0.001);
         assert!(fingertip.y.abs() < 0.001);
         assert!(fingertip.z.abs() < 0.001);

@@ -30,8 +30,10 @@
     clippy::inconsistent_digit_grouping
 )]
 
-use sim_core::DVector;
-use sim_core::test_fixtures::bistable_chain;
+use mujoco::{Integrator, MjData, MjModel};
+use nalgebra::DVector;
+use sim_bridge::fixtures::bistable_chain;
+use sim_bridge::{dim, forward_checked, step_checked};
 use sim_thermostat::WellState;
 use sim_thermostat::test_utils::WelfordOnline;
 use sim_thermostat::{DoubleWellPotential, LangevinThermostat, PairwiseCoupling, PassiveStack};
@@ -61,9 +63,9 @@ const X_THRESH: f64 = X_0 / 2.0;
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
 /// Build model + data with the coupled bistable array installed.
-fn setup(coupling_j: f64, seed: u64) -> (sim_core::Model, sim_core::Data) {
+fn setup(coupling_j: f64, seed: u64) -> (MjModel, MjData) {
     let mut model = bistable_chain(N);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let mut builder = PassiveStack::builder();
     for i in 0..N {
@@ -83,7 +85,7 @@ fn setup(coupling_j: f64, seed: u64) -> (sim_core::Model, sim_core::Data) {
         data.qpos[i] = X_0;
         data.qvel[i] = 0.0;
     }
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     (model, data)
 }
@@ -110,7 +112,7 @@ fn run_trajectory(coupling_j: f64, seed: u64) -> TrajectoryResult {
 
     // Burn-in
     for _ in 0..N_BURN_IN {
-        data.step(&model).expect("burn-in step");
+        step_checked(&model, &mut data).expect("burn-in step");
     }
 
     // Per-pair correlation accumulators (NN: 3, NNN: 2, long: 1)
@@ -133,7 +135,7 @@ fn run_trajectory(coupling_j: f64, seed: u64) -> TrajectoryResult {
     let mut config_histogram = [0usize; 16];
 
     for _ in 0..N_MEASURE {
-        data.step(&model).expect("measure step");
+        step_checked(&model, &mut data).expect("measure step");
 
         // Classify all elements
         let states: [WellState; N] =
@@ -210,13 +212,11 @@ fn ising_correlation(beta_j: f64, distance: usize) -> f64 {
 
 #[test]
 fn test_chain_model_invariants() {
-    use sim_core::Integrator;
-
     let model = bistable_chain(N);
-    assert_eq!(model.nv, N, "chain model must have {N} velocity DOFs");
-    assert_eq!(model.nq, N, "slide joints: nq = nv = {N}");
-    assert_eq!(model.timestep, 0.001);
-    assert!(matches!(model.integrator, Integrator::Euler));
+    assert_eq!(dim(model.nv), N, "chain model must have {N} velocity DOFs");
+    assert_eq!(dim(model.nq), N, "slide joints: nq = nv = {N}");
+    assert_eq!(model.opt.timestep, 0.001);
+    assert_eq!(model.opt.integrator, Integrator::Euler as i32);
     for i in 0..N {
         assert_eq!(
             model.dof_damping[i], 0.0,
@@ -447,7 +447,7 @@ fn supporting_reproducibility() {
     let run = |s: u64| -> ([f64; N], [f64; N]) {
         let (model, mut data) = setup(COUPLING_J, s);
         for _ in 0..n_steps {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
         }
         let pos = core::array::from_fn(|i| data.qpos[i]);
         let vel = core::array::from_fn(|i| data.qvel[i]);

@@ -15,8 +15,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::float_cmp)]
 
-use sim_core::test_fixtures::{free_body_diag, hinge_chain_2dof_inertial};
-use sim_core::{DVector, ENABLE_ENERGY, Integrator, Model, Vector3};
+use mujoco::{EnableFlags, Integrator, MjModel};
+use nalgebra::{DVector, Vector3};
+use sim_bridge::fixtures::{free_body_diag, hinge_chain_2dof_inertial};
+use sim_bridge::{dense_mass_matrix, dim, forward_checked, step_checked};
 use sim_thermostat::test_utils::{WelfordOnline, assert_within_n_sigma};
 use sim_thermostat::{LangevinThermostat, PassiveStack};
 
@@ -28,11 +30,11 @@ use sim_thermostat::{LangevinThermostat, PassiveStack};
 // variances. A sphere (uniform `I`) would pass even if the thermostat
 // treated all DOFs identically; the asymmetric box is the informative
 // test. No gravity, no springs — pure thermal motion.
-fn free_body_model() -> Model {
+fn free_body_model() -> MjModel {
     free_body_diag(1.0, Vector3::new(0.5, 1.0, 1.5))
 }
 
-fn hinge_chain_model() -> Model {
+fn hinge_chain_model() -> MjModel {
     hinge_chain_2dof_inertial()
 }
 
@@ -61,11 +63,12 @@ fn test_free_body_model_invariants() {
         model.nq, 7,
         "free body should have 7 position DOFs (3 pos + 4 quat)"
     );
-    assert_eq!(model.timestep, 0.001, "timestep must be 0.001");
-    assert!(
-        matches!(model.integrator, Integrator::Euler),
-        "integrator must be Euler, got {:?}",
-        model.integrator,
+    assert_eq!(model.opt.timestep, 0.001, "timestep must be 0.001");
+    assert_eq!(
+        model.opt.integrator,
+        Integrator::Euler as i32,
+        "integrator must be Euler, got {}",
+        model.opt.integrator,
     );
     assert_eq!(model.body_mass[1], 1.0, "body mass must be 1.0");
 
@@ -88,11 +91,12 @@ fn test_hinge_chain_model_invariants() {
 
     assert_eq!(model.nv, 2, "hinge chain should have 2 velocity DOFs");
     assert_eq!(model.nq, 2, "hinge chain should have 2 position DOFs");
-    assert_eq!(model.timestep, 0.001, "timestep must be 0.001");
-    assert!(
-        matches!(model.integrator, Integrator::Euler),
-        "integrator must be Euler, got {:?}",
-        model.integrator,
+    assert_eq!(model.opt.timestep, 0.001, "timestep must be 0.001");
+    assert_eq!(
+        model.opt.integrator,
+        Integrator::Euler as i32,
+        "integrator must be Euler, got {}",
+        model.opt.integrator,
     );
 
     for i in 0..2 {
@@ -104,15 +108,16 @@ fn test_hinge_chain_model_invariants() {
 
     // Verify M is 2×2 and has non-zero off-diagonal at a non-zero angle,
     // confirming the mass matrix is truly coupled.
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[1] = 0.5; // non-zero angle activates coupling
-    data.forward(&model).expect("forward");
-    assert_eq!(data.qM.nrows(), 2, "qM should be 2×2");
-    assert_eq!(data.qM.ncols(), 2, "qM should be 2×2");
+    forward_checked(&model, &mut data).expect("forward");
+    let q_m = dense_mass_matrix(&model, &data);
+    assert_eq!(q_m.nrows(), 2, "M should be 2×2");
+    assert_eq!(q_m.ncols(), 2, "M should be 2×2");
     assert!(
-        data.qM[(0, 1)].abs() > 1e-6,
+        q_m[(0, 1)].abs() > 1e-6,
         "M should have non-zero off-diagonal at non-zero q[1], got M_01={}",
-        data.qM[(0, 1)],
+        q_m[(0, 1)],
     );
 }
 
@@ -145,11 +150,11 @@ fn test_free_body_equipartition() {
 
     for i in 0..n_traj {
         let mut model = free_body_model();
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
 
         PassiveStack::builder()
             .with(LangevinThermostat::new(
-                DVector::from_element(model.nv, gamma_value),
+                DVector::from_element(dim(model.nv), gamma_value),
                 k_b_t,
                 seed_base,
                 i as u64,
@@ -160,13 +165,13 @@ fn test_free_body_equipartition() {
 
         // Burn in — no measurement.
         for _ in 0..n_burn_in {
-            data.step(&model).expect("burn-in step");
+            step_checked(&model, &mut data).expect("burn-in step");
         }
 
         // Per-trajectory inner accumulators: one per DOF.
         let mut traj: Vec<WelfordOnline> = (0..6).map(|_| WelfordOnline::new()).collect();
         for _ in 0..n_measure {
-            data.step(&model).expect("measure step");
+            step_checked(&model, &mut data).expect("measure step");
             for (dof, m_ii) in m_diag.iter().enumerate() {
                 traj[dof].push(0.5 * m_ii * data.qvel[dof] * data.qvel[dof]);
             }
@@ -221,12 +226,15 @@ fn test_hinge_chain_equipartition() {
 
     for i in 0..n_traj {
         let mut model = hinge_chain_model();
-        model.enableflags |= ENABLE_ENERGY;
-        let mut data = model.make_data();
+        #[allow(clippy::cast_possible_wrap)]
+        {
+            model.opt.enableflags |= EnableFlags::ENERGY.bits() as i32;
+        }
+        let mut data = mujoco::make_data(&model);
 
         PassiveStack::builder()
             .with(LangevinThermostat::new(
-                DVector::from_element(model.nv, gamma_value),
+                DVector::from_element(dim(model.nv), gamma_value),
                 k_b_t,
                 seed_base,
                 i as u64,
@@ -237,21 +245,20 @@ fn test_hinge_chain_equipartition() {
 
         // Burn in — no measurement.
         for _ in 0..n_burn_in {
-            data.step(&model).expect("burn-in step");
+            step_checked(&model, &mut data).expect("burn-in step");
         }
 
         let mut traj_total_ke = WelfordOnline::new();
         let mut traj_gen: Vec<WelfordOnline> = (0..2).map(|_| WelfordOnline::new()).collect();
+        let mut mv = [0.0; 2];
         for _ in 0..n_measure {
-            data.step(&model).expect("measure step");
+            step_checked(&model, &mut data).expect("measure step");
 
-            // Total KE — pre-computed by the energy stage.
-            traj_total_ke.push(data.energy_kinetic);
+            // Total KE — pre-computed by the energy stage (energy = [potential, kinetic]).
+            traj_total_ke.push(data.energy[1]);
 
             // Generalized per-DOF: v_i · (M(q)·v)_i.
-            // qM is from the forward pass (pre-integration qpos);
-            // qvel is post-integration. O(h) lag is negligible.
-            let mv = &data.qM * &data.qvel;
+            mujoco::support::mul_m(&model, &data, &mut mv, &data.qvel);
             for dof in 0..2 {
                 traj_gen[dof].push(data.qvel[dof] * mv[dof]);
             }
@@ -302,7 +309,12 @@ fn test_reproducibility_hinge_chain() {
 /// Shared helper: two simulations with identical parameters and seed
 /// must produce bit-for-bit identical `qpos` and `qvel` after N steps.
 /// Hard f64 equality, no `assert_relative_eq!`.
-fn assert_multi_dof_reproducibility(factory: fn() -> Model, nv: usize, nq: usize, n_steps: usize) {
+fn assert_multi_dof_reproducibility(
+    factory: fn() -> MjModel,
+    nv: usize,
+    nq: usize,
+    n_steps: usize,
+) {
     let seed = 0x00C0_FFEE_u64;
     let gamma_value = 0.1;
     let k_b_t = 1.0;
@@ -311,10 +323,10 @@ fn assert_multi_dof_reproducibility(factory: fn() -> Model, nv: usize, nq: usize
     // asserts bit-for-bit reproducibility after N steps, so distinct
     // traj_id values would break the assertion (Ch 40 §3.4 (b)).
     let mut model1 = factory();
-    let mut data1 = model1.make_data();
+    let mut data1 = mujoco::make_data(&model1);
     PassiveStack::builder()
         .with(LangevinThermostat::new(
-            DVector::from_element(model1.nv, gamma_value),
+            DVector::from_element(dim(model1.nv), gamma_value),
             k_b_t,
             seed,
             0,
@@ -324,10 +336,10 @@ fn assert_multi_dof_reproducibility(factory: fn() -> Model, nv: usize, nq: usize
         .unwrap();
 
     let mut model2 = factory();
-    let mut data2 = model2.make_data();
+    let mut data2 = mujoco::make_data(&model2);
     PassiveStack::builder()
         .with(LangevinThermostat::new(
-            DVector::from_element(model2.nv, gamma_value),
+            DVector::from_element(dim(model2.nv), gamma_value),
             k_b_t,
             seed,
             0,
@@ -337,8 +349,8 @@ fn assert_multi_dof_reproducibility(factory: fn() -> Model, nv: usize, nq: usize
         .unwrap();
 
     for _ in 0..n_steps {
-        data1.step(&model1).expect("sim 1 step");
-        data2.step(&model2).expect("sim 2 step");
+        step_checked(&model1, &mut data1).expect("sim 1 step");
+        step_checked(&model2, &mut data2).expect("sim 2 step");
     }
 
     for i in 0..nq {
