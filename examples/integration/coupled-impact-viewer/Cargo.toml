@@ -9,8 +9,10 @@ publish = false
 # StaggeredCoupling + the de-escalation impact rollout (soft buffer ← rigid limb strike), plus
 # the soft_positions / soft_boundary_faces capture surface for the deformed-mesh trajectory.
 sim-coupling = { workspace = true }
-# load_model — the limb MJCF (a free-joint mass over the soft buffer).
-sim-mjcf = { workspace = true }
+# Pure-Rust MuJoCo data construction for the limb model.
+mujoco = { workspace = true }
+# load_xml + body_xpos / forward_checked views for the limb MJCF (a free-joint mass over the soft buffer).
+sim-bridge = { workspace = true }
 # Vec3 / VertexId / the measured Ecoflex material const for the buffer.
 sim-soft = { workspace = true }
 # build_soft_mesh + apply_soft_positions — the soft-body deformed-mesh build + per-frame replay path.

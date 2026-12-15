@@ -9,6 +9,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     HudPosition, PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera,
@@ -19,9 +20,15 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::dim;
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::ObservationSpace as ChassisObservationSpace;
 use sim_ml_chassis_bevy::ObservationSpace;
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sim_bridge::sensor_id(model, name)?;
+    sim_bridge::sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── MJCF Model ─────────────────────────────────────────────────────────────
 
@@ -80,8 +87,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let cart = d.sensor_scalar(m, "cart_pos").unwrap_or(0.0);
-                    let pole = d.sensor_scalar(m, "pole_angle").unwrap_or(0.0);
+                    let cart = sensor_scalar(m, d, "cart_pos").unwrap_or(0.0);
+                    let pole = sensor_scalar(m, d, "pole_angle").unwrap_or(0.0);
                     format!("cart={cart:+.3}  pole={pole:+.4}")
                 }),
         )
@@ -106,12 +113,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Small perturbation so the pole topples visibly.
     data.qpos[1] = 0.05;
-    data.forward(&model).expect("forward");
+    sim_bridge::forward_checked(&model, &mut data).expect("forward");
 
     let obs_space = ChassisObservationSpace::builder()
         .all_qpos()
@@ -120,7 +127,7 @@ fn setup(
         .sensor("cart_vel")
         .sensor("pole_angle")
         .sensor("pole_angvel")
-        .xpos(1..model.nbody)
+        .xpos(1..dim(model.nbody))
         .energy()
         .time()
         .contact_count()
@@ -230,7 +237,8 @@ fn rich_diagnostics(
         let dim_ok = obs_space.dim() == seg_dim_sum;
 
         // xpos segment: bodies 1..3 = 2 bodies * 3 = 6 floats.
-        let xpos_count = (model.nbody - 1) * 3;
+        let non_world_bodies = dim(model.nbody) - 1;
+        let xpos_count = non_world_bodies * 3;
         let xpos_ok = xpos_count == 6;
 
         // energy segment: always 2 floats.
@@ -253,7 +261,7 @@ fn rich_diagnostics(
             Check {
                 name: "xpos count",
                 pass: xpos_ok,
-                detail: format!("{xpos_count} floats ({} bodies * 3)", model.nbody - 1),
+                detail: format!("{xpos_count} floats ({non_world_bodies} bodies * 3)"),
             },
             Check {
                 name: "energy count",

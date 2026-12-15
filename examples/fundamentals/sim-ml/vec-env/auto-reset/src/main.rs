@@ -35,7 +35,7 @@ use rand_distr::{Distribution, Normal};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, ValidationHarness, render_physics_hud, validation_system};
 use sim_bevy::multi_scene::{PhysicsScenes, sync_scene_geom_transforms};
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{LinearPolicy, Policy, Tensor, VecEnv};
 use sim_rl::reaching_2dof;
 
@@ -231,7 +231,7 @@ fn step_cem(mut res: ResMut<CemResource>, time: Res<Time>) {
 
             let wall_dt = time.delta_secs_f64();
             res.accumulator += wall_dt;
-            let dt_action = 5.0 * res.vec_env.model().timestep;
+            let dt_action = 5.0 * res.vec_env.model().opt.timestep;
 
             #[allow(clippy::cast_sign_loss)]
             let budget = ((res.accumulator / dt_action).max(0.0) as u32).min(200);
@@ -499,7 +499,7 @@ mod tests {
         let mut gen1_reward_variance = 0.0;
 
         let episode_timeout = 3.0;
-        let timestep = vec_env.model().timestep;
+        let timestep = vec_env.model().opt.timestep;
         let max_steps = (episode_timeout / (5.0 * timestep)) as usize + 50;
 
         for generation in 0..MAX_GENERATIONS {
@@ -607,10 +607,10 @@ mod tests {
         let task = reaching_2dof();
         let vec_env = task.build_vec_env(1, 0).expect("build");
         let model = vec_env.model().clone();
-        let mut data = model.make_data();
-        data.reset(&model);
-        data.forward(&model).expect("forward");
-        let tip = data.site_xpos[0];
+        let mut data = mujoco::make_data(&model);
+        mujoco::reset_data(&model, &mut data);
+        sim_bridge::forward_checked(&model, &mut data).expect("forward");
+        let tip = sim_bridge::site_xpos(&data, 0);
         assert!((tip.x - 0.9).abs() < 0.02, "tip.x={:.4}", tip.x);
         assert!(tip.y.abs() < 0.01, "tip.y={:.4}", tip.y);
         assert!(tip.z.abs() < 0.01, "tip.z={:.4}", tip.z);
@@ -621,13 +621,13 @@ mod tests {
         let task = reaching_2dof();
         let vec_env = task.build_vec_env(1, 0).expect("build");
         let model = vec_env.model().clone();
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         data.ctrl[0] = 1.0;
         data.ctrl[1] = 1.0;
         for _ in 0..200 {
-            data.step(&model).expect("step");
+            sim_bridge::step_checked(&model, &mut data).expect("step");
         }
-        data.reset(&model);
+        mujoco::reset_data(&model, &mut data);
         assert_eq!(data.qpos[0], 0.0);
         assert_eq!(data.qpos[1], 0.0);
     }
@@ -637,14 +637,14 @@ mod tests {
         let task = reaching_2dof();
         let vec_env = task.build_vec_env(1, 0).expect("build");
         let model = vec_env.model().clone();
-        let mut data = model.make_data();
-        data.reset(&model);
-        data.forward(&model).expect("forward");
-        let initial_z = data.site_xpos[0].z;
+        let mut data = mujoco::make_data(&model);
+        mujoco::reset_data(&model, &mut data);
+        sim_bridge::forward_checked(&model, &mut data).expect("forward");
+        let initial_z = sim_bridge::site_xpos(&data, 0).z;
         for _ in 0..500 {
-            data.step(&model).expect("step");
+            sim_bridge::step_checked(&model, &mut data).expect("step");
         }
-        assert!(data.site_xpos[0].z < initial_z - 0.1);
+        assert!(sim_bridge::site_xpos(&data, 0).z < initial_z - 0.1);
     }
 
     #[test]

@@ -44,8 +44,8 @@
     clippy::too_many_lines
 )]
 
+use sim_bridge::{body_xpos, forward_checked, load_xml};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::material::silicone_table::{DRAGON_SKIN_30A, ECOFLEX_00_30_MEASURED};
 
 // ── Scene (mirrors the RQ1 `impact_recoverability` / coupled-impact-viewer strike) ──
@@ -143,9 +143,9 @@ fn run_capture(cfg: &SceneCfg) -> Panel {
   </worldbody>
 </mujoco>"#
     );
-    let model = load_model(&mjcf).expect("limb MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let model = load_xml(&mjcf).expect("limb MJCF loads");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     data.qvel[2] = -V_IMPACT; // free-joint linear z velocity: a downward strike
 
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(
@@ -185,14 +185,14 @@ fn run_capture(cfg: &SceneCfg) -> Panel {
             xpos
         }
     };
-    let body_xpos = |c: &StaggeredCoupling| {
-        let p = c.data().xpos[1];
+    let limb_xpos = |c: &StaggeredCoupling| {
+        let p = body_xpos(c.data(), 1);
         [p.x, p.y, p.z]
     };
 
     let mut soft_frames: Vec<Vec<f64>> = vec![coupling.soft_positions().to_vec()];
     let mut pressure_fields: Vec<Vec<f32>> = vec![vec![0.0; n_vertices]]; // rest: no contact
-    let mut striker_poses: Vec<[f64; 3]> = vec![striker_pos(body_xpos(&coupling))];
+    let mut striker_poses: Vec<[f64; 3]> = vec![striker_pos(limb_xpos(&coupling))];
     let mut forces: Vec<f64> = vec![0.0];
     let mut pressures: Vec<f64> = vec![0.0];
 
@@ -210,7 +210,7 @@ fn run_capture(cfg: &SceneCfg) -> Panel {
         });
         soft_frames.push(coupling.soft_positions().to_vec());
         pressure_fields.push(field.iter().map(|&v| v as f32).collect());
-        striker_poses.push(striker_pos(body_xpos(&coupling)));
+        striker_poses.push(striker_pos(limb_xpos(&coupling)));
     }
 
     Panel {

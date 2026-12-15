@@ -72,8 +72,8 @@ pub fn setup_reaching_arms(
 
     for i in 0..n_envs {
         let scene_model = model.clone();
-        let mut scene_data = scene_model.make_data();
-        scene_data.forward(&scene_model).expect("forward");
+        let mut scene_data = mujoco::make_data(&scene_model);
+        sim_bridge::forward_checked(&scene_model, &mut scene_data).expect("forward");
 
         let id = scenes.add(format!("env-{i}"), scene_model, scene_data);
 
@@ -157,12 +157,12 @@ pub fn setup_reaching_6dof_arms(
 
     // Compute target fingertip position via forward kinematics on a scratch Data
     let target_tip = {
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(model);
         for (j, &q) in TARGET_JOINTS_6DOF.iter().enumerate() {
             data.qpos[j] = q;
         }
-        data.forward(model).expect("6-DOF FK");
-        let tip = data.site_xpos[0]; // fingertip site
+        sim_bridge::forward_checked(model, &mut data).expect("6-DOF FK");
+        let tip = sim_bridge::site_xpos(&data, 0); // fingertip site
         [tip.x as f32, tip.y as f32, tip.z as f32]
     };
 
@@ -176,8 +176,8 @@ pub fn setup_reaching_6dof_arms(
 
     for i in 0..n_envs {
         let scene_model = model.clone();
-        let mut scene_data = scene_model.make_data();
-        scene_data.forward(&scene_model).expect("forward");
+        let mut scene_data = mujoco::make_data(&scene_model);
+        sim_bridge::forward_checked(&scene_model, &mut scene_data).expect("forward");
 
         let id = scenes.add(format!("env-{i}"), scene_model, scene_data);
 

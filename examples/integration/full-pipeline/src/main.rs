@@ -31,6 +31,7 @@ use mesh_measure::dimensions;
 use mesh_printability::{PrinterConfig, validate_for_printing};
 use mesh_repair::{RepairParams, repair_mesh};
 use mesh_shell::ShellBuilder;
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, Vector3};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{transform_from_physics, transform_from_physics_pose};
@@ -39,7 +40,9 @@ use sim_bevy::model_data::{
     PhysicsData, PhysicsModel, spawn_model_geoms, step_model_data, sync_geom_transforms,
 };
 use sim_bevy::scene::ExampleScene;
-use sim_core::{Data, Model};
+use sim_bridge::{
+    body_xpos, dim, forward_checked, geom_xpos, geom_xquat, set_body_xfrc, step_checked,
+};
 
 // ============================================================================
 // Stage state machine
@@ -169,25 +172,27 @@ fn build_gripper() -> Mechanism {
 // ============================================================================
 
 fn build_stress_field(
-    data: &Data,
-    model: &Model,
+    data: &MjData,
+    model: &MjModel,
     sigma: f64,
 ) -> Arc<dyn Fn(Point3<f64>) -> f64 + Send + Sync> {
     let mut stress_sources: Vec<(Point3<f64>, f64)> = Vec::new();
 
-    for body_id in 1..model.nbody {
-        let force = &data.cfrc_ext[body_id];
+    for body_id in 1..dim(model.nbody) {
+        let force = &data.cfrc_ext[6 * body_id..6 * body_id + 6];
         let linear_mag = Vector3::new(force[3], force[4], force[5]).norm();
         if linear_mag > 1e-6 {
-            let pos = &data.xpos[body_id];
+            let pos = body_xpos(data, body_id);
             stress_sources.push((Point3::new(pos.x, pos.y, pos.z), linear_mag));
         }
     }
 
-    for contact in &data.contacts {
-        if contact.depth > 1e-8 {
+    let ncon = dim(i64::from(data.ncon)).min(data.contact.len());
+    for contact in &data.contact[..ncon] {
+        let depth = -contact.dist;
+        if depth > 1e-8 {
             let pos = contact.pos;
-            stress_sources.push((Point3::new(pos.x, pos.y, pos.z), contact.depth * 1000.0));
+            stress_sources.push((Point3::new(pos[0], pos[1], pos[2]), depth * 1000.0));
         }
     }
 
@@ -240,7 +245,8 @@ fn run_pipeline(mechanism: &Mechanism) -> PipelineData {
     let model = mechanism
         .to_model(1.0, 0.8)
         .expect("failed to build sim model");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
+    let nbody = dim(model.nbody);
 
     // Apply forces and step
     for _ in 0..100 {
@@ -251,23 +257,28 @@ fn run_pipeline(mechanism: &Mechanism) -> PipelineData {
             data.ctrl[1] = 0.8;
         }
         // Apply load on fingers
-        for body_id in 2..model.nbody {
-            data.xfrc_applied[body_id] = sim_core::BodyWrench::new(
-                nalgebra::Vector3::new(0.0, 0.0, -15.0),
-                nalgebra::Vector3::new(0.0, 5.0, 0.0),
+        for body_id in 2..nbody {
+            set_body_xfrc(
+                &mut data,
+                body_id,
+                Vector3::new(0.0, 0.0, -15.0),
+                Vector3::new(0.0, 5.0, 0.0),
             );
         }
-        let _ = data.step(&model);
+        let _ = step_checked(&model, &mut data);
     }
-    // Re-apply forces and call inverse() to populate cfrc_ext
-    let _ = data.forward(&model);
-    for body_id in 1..model.nbody {
-        data.xfrc_applied[body_id] = sim_core::BodyWrench::new(
-            nalgebra::Vector3::new(0.0, 0.0, -15.0),
-            nalgebra::Vector3::new(0.0, 5.0, 0.0),
+    // Re-apply forces and call inverse() + rne_post_constraint() to populate cfrc_ext
+    let _ = forward_checked(&model, &mut data);
+    for body_id in 1..nbody {
+        set_body_xfrc(
+            &mut data,
+            body_id,
+            Vector3::new(0.0, 0.0, -15.0),
+            Vector3::new(0.0, 5.0, 0.0),
         );
     }
-    data.inverse(&model).expect("inverse");
+    mujoco::inverse(&model, &mut data);
+    mujoco::rne_post_constraint(&model, &mut data);
     println!("  Simulation complete");
 
     // ── Stress field ─────────────────────────────────────────────────
@@ -276,12 +287,12 @@ fn run_pipeline(mechanism: &Mechanism) -> PipelineData {
 
     // Force indicators for stage 3
     let mut force_indicators = Vec::new();
-    for body_id in 1..model.nbody {
-        let force = &data.cfrc_ext[body_id];
+    for body_id in 1..nbody {
+        let force = &data.cfrc_ext[6 * body_id..6 * body_id + 6];
         let linear_mag = Vector3::new(force[3], force[4], force[5]).norm();
         if linear_mag > 1e-6 {
-            let pos = &data.xpos[body_id];
-            force_indicators.push((*pos, linear_mag as f32));
+            let pos = body_xpos(&data, body_id);
+            force_indicators.push((pos, linear_mag as f32));
         }
     }
 
@@ -422,23 +433,22 @@ fn setup(
     let model = mechanism
         .to_model(1.0, 0.8)
         .expect("failed to build sim model");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let mut data = mujoco::make_data(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Cache per-part geom transforms for lattice/shell stages.
     // Use geom_xpos/geom_xmat (not body xpos) because these include the
     // geom offset that makes parts extend outward from joints.
+    let ngeom = dim(model.ngeom);
     let part_transforms: Vec<Transform> = (0..pipeline.lattice_meshes.len())
         .map(|part_idx| {
-            let body_id = part_idx + 1; // skip world body
-            (0..model.ngeom)
-                .find(|&g| model.geom_body[g] == body_id)
+            let body_id = i32::try_from(part_idx + 1).unwrap_or(i32::MAX); // skip world body
+            (0..ngeom)
+                .find(|&g| model.geom_bodyid[g] == body_id)
                 .map(|gid| {
-                    let pos = &data.geom_xpos[gid];
-                    let mat = &data.geom_xmat[gid];
-                    let rotation = nalgebra::Rotation3::from_matrix_unchecked(*mat);
-                    let quat = nalgebra::UnitQuaternion::from_rotation_matrix(&rotation);
-                    transform_from_physics_pose(pos, &quat)
+                    let pos = geom_xpos(&data, gid);
+                    let quat = geom_xquat(&data, gid);
+                    transform_from_physics_pose(&pos, &quat)
                 })
                 .unwrap_or_default()
         })

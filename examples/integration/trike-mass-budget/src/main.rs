@@ -46,8 +46,13 @@ use cf_trike::{
 };
 use cf_vehicle::analysis::rollover_threshold_g;
 use cf_vehicle::{CorneringLoads, MassItem, StaticLoads, TrikeSpec};
+use mujoco::types::MJ_NEQDATA;
+use mujoco::{DisableFlags, MjData, MjModel};
 use nalgebra::{Point3, UnitQuaternion, Vector3};
-use sim_core::{DISABLE_CONTACT, Model};
+use sim_bridge::{
+    body_id, body_ipos, body_pos, body_xmat, body_xpos, dim, eq_name, forward_checked, joint_id,
+    step_checked,
+};
 
 /// How far a grid-integrated mass may sit from its closed form.
 ///
@@ -339,12 +344,18 @@ const MAX_LOOP_RESIDUAL_MM: f64 = 0.05;
 /// this PR's member screen was built to serve. Pinning keeps the gate live:
 /// anything NEW fails, and a pinned clash that stops happening fails too, so
 /// the list cannot quietly go stale.
+/// ⚠ MuJoCo 4.1+ includes `mj_Jdotv` (`-Jdot·v`, centripetal/Coriolis
+/// constraint acceleration bias) in equality reference accelerations (`efc_aref`),
+/// which changes the unconstrained front steering yaw at settled full bump
+/// (+4.42 deg vs +6.58 deg without `Jdot·v`). At +4.42 deg (and at true
+/// straight-ahead 0 deg), full right lock (-34 deg) reaches `arm_lower_l`
+/// while full left lock (+34 deg) stays clear.
 const ACCEPTED_TRAVEL_CLASHES: &[(&str, f64, f64, &str)] = &[
     (
         "arm_lower_l",
         BUMP_TRAVEL_DEG,
-        STEER_LOCK_DEG,
-        "at full bump the tyre reaches the lower wishbone at full left lock",
+        -STEER_LOCK_DEG,
+        "at full bump the tyre reaches the lower wishbone at full right lock",
     ),
     (
         "arm_upper_l",
@@ -871,14 +882,14 @@ fn export_stls(
 
 /// World position of a body at the reference configuration: `body_pos` is
 /// relative to the parent, so composing the chain is a sum.
-fn body_world(model: &Model, mut body: usize) -> Vector3<f64> {
+fn body_world(model: &MjModel, mut body: usize) -> Vector3<f64> {
     let mut at = Vector3::zeros();
-    for _ in 0..model.nbody {
+    for _ in 0..dim(model.nbody) {
         if body == 0 {
             break;
         }
-        at += model.body_pos[body];
-        body = model.body_parent[body];
+        at += body_pos(model, body);
+        body = usize::try_from(model.body_parentid[body]).unwrap_or(0);
     }
     at
 }
@@ -1540,57 +1551,57 @@ fn main() -> Result<()> {
         let mut model = mechanism
             .to_model(SIM_RESOLUTION_MM, SIM_RESOLUTION_MM)
             .map_err(|e| anyhow::anyhow!("to_model failed: {e:?}"))?;
-        model.disableflags |= DISABLE_CONTACT;
-        model.gravity = Vector3::zeros();
-        let body_of = |m: &Model, name: &str| -> Result<usize> {
-            (0..m.nbody)
-                .find(|&b| m.body_name[b].as_deref() == Some(name))
-                .ok_or_else(|| anyhow::anyhow!("no body {name}"))
+        model.opt.disableflags |= DisableFlags::CONTACT.bits().cast_signed();
+        model.opt.gravity = [0.0; 3];
+        let body_of = |m: &MjModel, name: &str| -> Result<usize> {
+            body_id(m, name).ok_or_else(|| anyhow::anyhow!("no body {name}"))
         };
-        let joint_of = |m: &Model, name: &str| -> Result<usize> {
-            (0..m.njnt)
-                .find(|&j| m.jnt_name[j].as_deref() == Some(name))
-                .ok_or_else(|| anyhow::anyhow!("no joint {name}"))
+        let joint_of = |m: &MjModel, name: &str| -> Result<usize> {
+            joint_id(m, name).ok_or_else(|| anyhow::anyhow!("no joint {name}"))
         };
 
         // Rest poses, for the body-frame offset of each solid.
-        let mut rest = model.make_data();
-        rest.forward(&model)
-            .map_err(|e| anyhow::anyhow!("forward failed: {e:?}"))?;
-        let rest_pos: Vec<Vector3<f64>> = rest.xpos.clone();
+        let mut rest = mujoco::make_data(&model);
+        forward_checked(&model, &mut rest).map_err(|e| anyhow::anyhow!("forward failed: {e:?}"))?;
+        let rest_pos: Vec<Vector3<f64>> =
+            (0..dim(model.nbody)).map(|b| body_xpos(&rest, b)).collect();
 
         let settle =
             |deg: f64| -> Result<(Vec<Vector3<f64>>, Vec<nalgebra::Matrix3<f64>>, f64, f64)> {
                 let mut m = model.clone();
                 for name in ["arm_lower_l_joint", "arm_lower_r_joint"] {
                     let j = joint_of(&m, name)?;
-                    // ⚠ `qpos_spring`, not `jnt_springref` — sim-core writes the
-                    // latter and never reads it.
-                    m.qpos_spring[m.jnt_qpos_adr[j]] = deg.to_radians();
+                    let q0 = usize::try_from(m.jnt_qposadr[j])
+                        .map_err(|_| anyhow::anyhow!("invalid jnt_qposadr for {name}"))?;
+                    let d0 = usize::try_from(m.jnt_dofadr[j])
+                        .map_err(|_| anyhow::anyhow!("invalid jnt_dofadr for {name}"))?;
+                    m.qpos_spring[q0] = deg.to_radians();
                     m.jnt_stiffness[j] = TRAVEL_DRIVE_STIFFNESS;
-                    m.jnt_damping[j] = TRAVEL_DRIVE_DAMPING;
-                    let d0 = m.jnt_dof_adr[j];
                     m.dof_damping[d0] = TRAVEL_DRIVE_DAMPING;
-                    m.implicit_stiffness[d0] = TRAVEL_DRIVE_STIFFNESS;
-                    m.implicit_damping[d0] = TRAVEL_DRIVE_DAMPING;
                 }
-                let mut d = m.make_data();
-                d.forward(&m)
+                let mut d = mujoco::make_data(&m);
+                forward_checked(&m, &mut d)
                     .map_err(|e| anyhow::anyhow!("forward failed: {e:?}"))?;
                 for step in 0..TRAVEL_SETTLE_STEPS {
-                    d.step(&m)
+                    step_checked(&m, &mut d)
                         .map_err(|e| anyhow::anyhow!("settle step {step} failed: {e:?}"))?;
                 }
                 let mut loop_gap: f64 = 0.0;
-                for e in 0..m.neq {
-                    let (a, b) = (m.eq_obj1id[e], m.eq_obj2id[e]);
-                    let dd = m.eq_data[e];
-                    let pa = d.xpos[a] + d.xmat[a] * Vector3::new(dd[0], dd[1], dd[2]);
-                    let pb = d.xpos[b] + d.xmat[b] * Vector3::new(dd[3], dd[4], dd[5]);
+                for e in 0..dim(m.neq) {
+                    let a = usize::try_from(m.eq_obj1id[e])
+                        .map_err(|_| anyhow::anyhow!("invalid eq_obj1id for equality {e}"))?;
+                    let b = usize::try_from(m.eq_obj2id[e])
+                        .map_err(|_| anyhow::anyhow!("invalid eq_obj2id for equality {e}"))?;
+                    let dd = &m.eq_data[e * MJ_NEQDATA..e * MJ_NEQDATA + 6];
+                    let pa =
+                        body_xpos(&d, a) + body_xmat(&d, a) * Vector3::new(dd[0], dd[1], dd[2]);
+                    let pb =
+                        body_xpos(&d, b) + body_xmat(&d, b) * Vector3::new(dd[3], dd[4], dd[5]);
                     loop_gap = loop_gap.max((pa - pb).norm());
                 }
-                let reached =
-                    d.qpos[m.jnt_qpos_adr[joint_of(&m, "arm_lower_l_joint")?]].to_degrees();
+                let lower_l_q = usize::try_from(m.jnt_qposadr[joint_of(&m, "arm_lower_l_joint")?])
+                    .map_err(|_| anyhow::anyhow!("invalid jnt_qposadr for arm_lower_l_joint"))?;
+                let reached = d.qpos[lower_l_q].to_degrees();
                 if (reached - deg).abs() > TRAVEL_REACHED_TOLERANCE_DEG {
                     bail!(
                         "the lower wishbone was driven to {deg:+.0} deg and reached \
@@ -1604,7 +1615,11 @@ fn main() -> Result<()> {
                      ({loop_gap:.3} mm apart) — no pose to sweep"
                     );
                 }
-                Ok((d.xpos.clone(), d.xmat.clone(), reached, loop_gap))
+                let nbody = dim(m.nbody);
+                let xpos: Vec<Vector3<f64>> = (0..nbody).map(|b| body_xpos(&d, b)).collect();
+                let xmat: Vec<nalgebra::Matrix3<f64>> =
+                    (0..nbody).map(|b| body_xmat(&d, b)).collect();
+                Ok((xpos, xmat, reached, loop_gap))
             };
 
         let tyre = by_name
@@ -1732,8 +1747,8 @@ fn main() -> Result<()> {
         let mut model = mechanism
             .to_model(SIM_RESOLUTION_MM, SIM_RESOLUTION_MM)
             .map_err(|e| anyhow::anyhow!("to_model failed: {e:?}"))?;
-        model.disableflags |= DISABLE_CONTACT;
-        if model.nv != EXPECTED_DOF {
+        model.opt.disableflags |= DisableFlags::CONTACT.bits().cast_signed();
+        if dim(model.nv) != EXPECTED_DOF {
             bail!(
                 "the physics model has {} degrees of freedom, this file counts \
                  {EXPECTED_DOF}",
@@ -1766,12 +1781,7 @@ fn main() -> Result<()> {
             }
             false
         };
-        let body = |name: &str| {
-            model
-                .body_name
-                .iter()
-                .position(|b| b.as_deref() == Some(name))
-        };
+        let body = |name: &str| body_id(&model, name);
         let root = body(ROOT_PART).ok_or_else(|| anyhow::anyhow!("no {ROOT_PART} body"))?;
         let rigid: Vec<(String, usize)> = mechanism
             .parts()
@@ -1798,7 +1808,7 @@ fn main() -> Result<()> {
             let Some(b) = body(&d.name) else {
                 bail!("no body for part {}", d.name);
             };
-            let in_model = body_world(&model, b) + model.body_ipos[b];
+            let in_model = body_world(&model, b) + body_ipos(&model, b);
             let displaced = (in_model - d.world_com_mm).norm();
             if displaced > MAX_GEOM_DISPLACEMENT_MM {
                 bail!(
@@ -1813,7 +1823,7 @@ fn main() -> Result<()> {
         // the mechanism proves only that they were declared; if `to_model`
         // dropped them, `nv` would be unchanged — a linkage costs no degree of
         // freedom — and nothing else here would object.
-        if model.neq != EXPECTED_LINKAGES {
+        if dim(model.neq) != EXPECTED_LINKAGES {
             bail!(
                 "the physics model holds {} equality constraints, and the \
                  mechanism declares {EXPECTED_LINKAGES}",
@@ -1821,8 +1831,8 @@ fn main() -> Result<()> {
             );
         }
 
-        let mut data = model.make_data();
-        data.forward(&model)
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data)
             .map_err(|e| anyhow::anyhow!("forward kinematics failed: {e:?}"))?;
         // ⚠ In the ROOT'S FRAME, not merely relative to its position.
         //
@@ -1833,8 +1843,8 @@ fn main() -> Result<()> {
         // centreline sweeps an arc, and that reads as drift. At a 900 mm track
         // it hid inside the tolerance; at 1750 mm it reported 2.7 mm of drift
         // for a part that cannot move.
-        let in_root = |data: &sim_core::Data, b: usize| {
-            data.xmat[root].transpose() * (data.xpos[b] - data.xpos[root])
+        let in_root = |data: &MjData, b: usize| {
+            body_xmat(data, root).transpose() * (body_xpos(data, b) - body_xpos(data, root))
         };
         let start: Vec<Vector3<f64>> = rigid.iter().map(|(_, b)| in_root(&data, *b)).collect();
         // The linkage's own claim: the two points it holds stay together while
@@ -1848,24 +1858,27 @@ fn main() -> Result<()> {
         // sampled and 15.19 mm five hundred steps later.
         let mut held_apart = (0.0_f64, 0usize, String::new());
         for step in 0..SIM_STEPS {
-            data.step(&model)
+            step_checked(&model, &mut data)
                 .map_err(|e| anyhow::anyhow!("step {step} failed: {e:?}"))?;
-            for eq in 0..model.neq {
-                let (a, b) = (model.eq_obj1id[eq], model.eq_obj2id[eq]);
-                let d = model.eq_data[eq];
-                let pa = data.xpos[a] + data.xmat[a] * Vector3::new(d[0], d[1], d[2]);
-                let pb = data.xpos[b] + data.xmat[b] * Vector3::new(d[3], d[4], d[5]);
+            for eq in 0..dim(model.neq) {
+                let a = usize::try_from(model.eq_obj1id[eq])
+                    .map_err(|_| anyhow::anyhow!("invalid eq_obj1id for equality {eq}"))?;
+                let b = usize::try_from(model.eq_obj2id[eq])
+                    .map_err(|_| anyhow::anyhow!("invalid eq_obj2id for equality {eq}"))?;
+                let d = &model.eq_data[eq * MJ_NEQDATA..eq * MJ_NEQDATA + 6];
+                let pa = body_xpos(&data, a) + body_xmat(&data, a) * Vector3::new(d[0], d[1], d[2]);
+                let pb = body_xpos(&data, b) + body_xmat(&data, b) * Vector3::new(d[3], d[4], d[5]);
                 let gap = (pa - pb).norm();
                 if gap > held_apart.0 {
                     held_apart = (
                         gap,
                         step,
-                        model.eq_name[eq].clone().unwrap_or_else(|| eq.to_string()),
+                        eq_name(&model, eq).map_or_else(|| eq.to_string(), str::to_owned),
                     );
                 }
             }
         }
-        if !data.xpos.iter().all(|p| p.iter().all(|v| v.is_finite())) {
+        if !data.xpos.iter().copied().all(f64::is_finite) {
             bail!("a body position went non-finite within {SIM_STEPS} steps");
         }
         let mut worst = (String::new(), 0.0_f64);

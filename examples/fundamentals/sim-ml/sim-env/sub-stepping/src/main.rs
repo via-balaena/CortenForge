@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, insert_batch_validation_dummies, render_physics_hud,
@@ -20,8 +21,13 @@ use sim_bevy::examples::{
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsAccumulator, sync_rendering_data};
 use sim_bevy::multi_scene::{PhysicsScenes, spawn_scene_geoms, sync_scene_geom_transforms};
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{ActionSpace, Environment, ObservationSpace, SimEnv, Tensor};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sim_bridge::sensor_id(model, name)?;
+    sim_bridge::sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -79,7 +85,7 @@ fn main() {
 
     // ── Build two SimEnvs outside Bevy ──
 
-    let model_arc = Arc::new(sim_mjcf::load_model(MJCF).expect("MJCF parse"));
+    let model_arc = Arc::new(sim_bridge::load_xml(MJCF).expect("MJCF parse"));
 
     let build_env = |sub_steps: usize| -> SimEnv {
         let obs = ObservationSpace::builder()
@@ -241,7 +247,7 @@ fn step_envs(
     mut acc: ResMut<PhysicsAccumulator>,
 ) {
     acc.0 += time.delta_secs_f64();
-    let dt = envs.left.model().timestep; // 0.002
+    let dt = envs.left.model().opt.timestep; // 0.002
     let mut action = Tensor::zeros(&[1]); // pre-allocate, reuse
 
     // Both envs must consume the same physics time per outer iteration:
@@ -286,19 +292,19 @@ fn update_hud(envs: Res<SubStepEnvs>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
 
     let model = envs.left.model();
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
 
     // Left env
     let ld = envs.left.data();
-    let l_angle = ld.sensor_scalar(model, "angle").unwrap_or(0.0);
-    let l_angvel = ld.sensor_scalar(model, "angvel").unwrap_or(0.0);
-    let l_action = ld.ctrl.get(0).copied().unwrap_or(0.0);
+    let l_angle = sensor_scalar(model, ld, "angle").unwrap_or(0.0);
+    let l_angvel = sensor_scalar(model, ld, "angvel").unwrap_or(0.0);
+    let l_action = ld.ctrl.first().copied().unwrap_or(0.0);
 
     // Right env
     let rd = envs.right.data();
-    let r_angle = rd.sensor_scalar(model, "angle").unwrap_or(0.0);
-    let r_angvel = rd.sensor_scalar(model, "angvel").unwrap_or(0.0);
-    let r_action = rd.ctrl.get(0).copied().unwrap_or(0.0);
+    let r_angle = sensor_scalar(model, rd, "angle").unwrap_or(0.0);
+    let r_angvel = sensor_scalar(model, rd, "angvel").unwrap_or(0.0);
+    let r_action = rd.ctrl.first().copied().unwrap_or(0.0);
 
     hud.section("Sub-Stepping");
     hud.raw(format!(" {:>14}    {:>14}", "1 sub-step", "10 sub-steps"));

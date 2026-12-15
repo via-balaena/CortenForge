@@ -32,7 +32,7 @@ use rand_distr::{Distribution, Normal};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, ValidationHarness, render_physics_hud, validation_system};
 use sim_bevy::multi_scene::{PhysicsScenes, sync_scene_geom_transforms};
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{
     DifferentiablePolicy, LinearPolicy, LinearValue, Optimizer, OptimizerConfig, Policy, Tensor,
     Trajectory, ValueFn, VecEnv, compute_gae,
@@ -401,7 +401,7 @@ fn step_ppo(mut res: ResMut<PpoResource>, time: Res<Time>) {
 
             let wall_dt = time.delta_secs_f64();
             res.accumulator += wall_dt;
-            let dt_action = 5.0 * res.vec_env.model().timestep;
+            let dt_action = 5.0 * res.vec_env.model().opt.timestep;
 
             #[allow(clippy::cast_sign_loss)]
             let budget = ((res.accumulator / dt_action).max(0.0) as u32).min(200);
@@ -709,7 +709,7 @@ mod tests {
         let mut clip_fractions_out = Vec::new();
 
         let episode_timeout = 3.0;
-        let timestep = vec_env.model().timestep;
+        let timestep = vec_env.model().opt.timestep;
         let max_steps = (episode_timeout / (5.0 * timestep)) as usize + 50;
 
         for epoch in 0..MAX_EPOCHS {

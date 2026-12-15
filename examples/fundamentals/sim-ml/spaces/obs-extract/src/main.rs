@@ -9,6 +9,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -19,9 +20,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::ObservationSpace as ChassisObservationSpace;
 use sim_ml_chassis_bevy::ObservationSpace;
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sim_bridge::sensor_id(model, name)?;
+    sim_bridge::sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── MJCF Model ─────────────────────────────────────────────────────────────
 
@@ -75,8 +81,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let angle = d.sensor_scalar(m, "angle").unwrap_or(0.0);
-                    let angvel = d.sensor_scalar(m, "angvel").unwrap_or(0.0);
+                    let angle = sensor_scalar(m, d, "angle").unwrap_or(0.0);
+                    let angvel = sensor_scalar(m, d, "angvel").unwrap_or(0.0);
                     format!("angle={angle:+.4}  angvel={angvel:+.4}")
                 }),
         )
@@ -101,12 +107,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at 45 degrees.
     data.qpos[0] = INIT_ANGLE;
-    data.forward(&model).expect("forward");
+    sim_bridge::forward_checked(&model, &mut data).expect("forward");
 
     let obs_space = ChassisObservationSpace::builder()
         .all_qpos()
@@ -189,8 +195,8 @@ fn update_hud(
 
     // Sensor comparison.
     hud.section("Sensors");
-    let angle = data.sensor_scalar(&model, "angle").unwrap_or(0.0);
-    let angvel = data.sensor_scalar(&model, "angvel").unwrap_or(0.0);
+    let angle = sensor_scalar(&model, &data, "angle").unwrap_or(0.0);
+    let angvel = sensor_scalar(&model, &data, "angvel").unwrap_or(0.0);
     hud.scalar("angle", angle, 4);
     hud.scalar("angvel", angvel, 4);
     hud.scalar("time", data.time, 2);

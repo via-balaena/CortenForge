@@ -75,23 +75,23 @@ fn main() {
     let mut model = mechanism
         .to_model(1.0, 1.0)
         .expect("failed to build sim model");
-    model.add_ground_plane();
+    sim_bridge::add_ground_plane(&mut model);
 
-    model.timestep = 0.002;
-    model.solver_type = sim_core::SolverType::PGS;
+    model.opt.timestep = 0.002;
+    model.opt.solver = mujoco::SolverType::Pgs as i32;
 
     eprintln!();
     eprintln!("  Cube in Box — SDF Physics 09");
     eprintln!("  ──────────────────────────────");
     eprintln!("  Bodies: {}, Geoms: {}", model.nbody, model.ngeom);
-    eprintln!("  Timestep: {:.4} s", model.timestep);
+    eprintln!("  Timestep: {:.4} s", model.opt.timestep);
     eprintln!("  Box: 30x30x30mm outer, 20x20mm inner, 5mm walls, open top");
     eprintln!("  Cube: 8x8x8mm, dropped inside from z={cube_z}");
     eprintln!("  Inner floor at z=5, cube should settle at z≈9");
     eprintln!();
 
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward kinematics");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data).expect("forward kinematics");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {

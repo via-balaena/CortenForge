@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use sim_core::Model;
-use sim_core::validation::{Check, print_report};
+use mujoco::MjModel;
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{ActionSpace, Environment, ObservationSpace, SimEnv, Tensor};
 
 // ── MJCF Model ─────────────────────────────────────────────────────────────
@@ -28,11 +28,11 @@ const PENDULUM_MJCF: &str = r#"
 </mujoco>
 "#;
 
-fn load() -> Arc<Model> {
-    Arc::new(sim_mjcf::load_model(PENDULUM_MJCF).expect("MJCF parse"))
+fn load() -> Arc<MjModel> {
+    Arc::new(sim_bridge::load_xml(PENDULUM_MJCF).expect("MJCF parse"))
 }
 
-fn build_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
+fn build_spaces(model: &MjModel) -> (ObservationSpace, ActionSpace) {
     let obs = ObservationSpace::builder()
         .all_qpos()
         .all_qvel()
@@ -91,7 +91,7 @@ fn check_1_1000_step_episode() -> Check {
 
 fn check_2_multi_episode() -> Check {
     let model = load();
-    let initial_qpos = model.make_data().qpos[0];
+    let initial_qpos = mujoco::make_data(&model).qpos[0];
     let (obs, act) = build_spaces(&model);
 
     let mut env = SimEnv::builder(model)

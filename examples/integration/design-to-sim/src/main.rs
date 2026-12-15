@@ -1,6 +1,6 @@
 //! Design-to-Sim — Zero Export Steps
 //!
-//! Design a simple gripper in cf-design, build a sim-core Model directly
+//! Design a simple gripper in cf-design, build a MuJoCo `MjModel` directly
 //! (SDF-native physics), and visualize with Bevy. Each part uses an SDF
 //! grid for collision and a triangle mesh for rendering — both derived
 //! from the same implicit surface.
@@ -160,8 +160,8 @@ fn setup(
     );
     println!("  Orbit: left-drag | Pan: right-drag | Zoom: scroll\n");
 
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let mut data = mujoco::make_data(&model);
+    let _ = sim_bridge::forward_checked(&model, &mut data);
 
     // ── Spawn ALL geoms (including mesh geoms) via the engine ────────
     spawn_model_geoms(

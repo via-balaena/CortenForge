@@ -14,10 +14,12 @@ example-ml-shared = { path = "../../shared" }
 rand = { workspace = true }
 # Gaussian / Uniform distributions for exploration noise
 rand_distr = { workspace = true }
-# Bevy <-> sim-core bridge: Transform sync and debug rendering
+# Bevy <-> MuJoCo bridge: Transform sync and debug rendering
 sim-bevy = { workspace = true }
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
+# Pure-Rust MuJoCo physics engine (MjModel / MjData)
+mujoco = { workspace = true }
+# Layer-0 bridge: nalgebra views, checked forward, and validation
+sim-bridge = { workspace = true }
 # ML algorithm chassis: Algorithm, VecEnv, Policy traits
 sim-ml-chassis = { workspace = true }
 # MJCF-backed stock task factories (reaching_2dof, reaching_6dof, ...)

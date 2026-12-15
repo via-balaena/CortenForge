@@ -13,10 +13,10 @@ publish = false
 example_kind = "validator"
 
 [dependencies]
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
-# MJCF scene loader for the example physics scene
-sim-mjcf = { workspace = true }
+# Pure-Rust MuJoCo physics engine (MjModel / MjData)
+mujoco = { workspace = true }
+# Layer-0 bridge: XML loading, views, checked stepping, and validation
+sim-bridge = { workspace = true }
 # ML algorithm chassis: Algorithm, VecEnv, Policy traits
 sim-ml-chassis = { workspace = true }
 

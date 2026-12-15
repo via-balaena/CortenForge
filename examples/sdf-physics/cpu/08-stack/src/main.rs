@@ -91,13 +91,13 @@ fn main() {
     let mut model = mechanism
         .to_model(1.0, 0.3)
         .expect("failed to build sim model");
-    model.add_ground_plane();
+    sim_bridge::add_ground_plane(&mut model);
 
     eprintln!();
     eprintln!("  Stack Diagnostics");
     eprintln!("  -----------------");
     eprintln!("  Bodies: {}, Geoms: {}", model.nbody, model.ngeom);
-    eprintln!("  Timestep: {:.4} s", model.timestep);
+    eprintln!("  Timestep: {:.4} s", model.opt.timestep);
     eprintln!(
         "  z0: bottom={:.2}, middle={:.2}, top={:.2}",
         model.qpos0[2], model.qpos0[9], model.qpos0[16]
@@ -105,8 +105,8 @@ fn main() {
     eprintln!("  Press SPACE to knock cubes off (top first)");
     eprintln!();
 
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward kinematics");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data).expect("forward kinematics");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -191,17 +191,18 @@ fn track_stack(data: Res<PhysicsData>, mut tracker: ResMut<StackTracker>) {
 
     // Print contact details at first timestep
     if tracker.last_print < 0.001 && t > 0.0 {
-        for (i, c) in data.0.contacts.iter().take(6).enumerate() {
+        let ncon = sim_bridge::dim(i64::from(data.0.ncon));
+        for (i, c) in data.0.contact[..ncon].iter().take(6).enumerate() {
             eprintln!(
                 "  [con {i}] geom={:?} depth={:.6} n=({:.3},{:.3},{:.3}) margin={:.4} dim={} mu={:.4}",
                 c.geom,
-                c.depth,
-                c.normal.x,
-                c.normal.y,
-                c.normal.z,
+                -c.dist,
+                c.frame[0],
+                c.frame[1],
+                c.frame[2],
                 c.includemargin,
                 c.dim,
-                c.friction
+                c.friction[0]
             );
         }
     }

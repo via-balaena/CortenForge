@@ -31,8 +31,8 @@
     clippy::doc_markdown
 )]
 
+use sim_bridge::{body_xpos, forward_checked, load_xml};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::material::silicone_table::ECOFLEX_00_30_MEASURED;
 
 // ── Scene (mirrors the RQ1 `impact_recoverability` headline strike) ──
@@ -77,9 +77,9 @@ fn run_capture() -> Capture {
   </worldbody>
 </mujoco>"#
     );
-    let model = load_model(&mjcf).expect("limb MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let model = load_xml(&mjcf).expect("limb MJCF loads");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     data.qvel[2] = -V_IMPACT; // free-joint linear z velocity: a downward strike
 
     // Modest contact damping (a VIZ choice, not the RQ1 metric): with `rigid_damping = 0` the limb
@@ -111,7 +111,7 @@ fn run_capture() -> Capture {
 
     let mut soft_frames: Vec<Vec<f64>> = vec![coupling.soft_positions().to_vec()];
     let mut limb_poses: Vec<[f64; 3]> = vec![{
-        let p = coupling.data().xpos[1];
+        let p = body_xpos(coupling.data(), 1);
         [p.x, p.y, p.z]
     }];
     let mut peak_force = 0.0_f64;
@@ -122,7 +122,7 @@ fn run_capture() -> Capture {
         peak_force = peak_force.max(s.force_on_soft.z.abs());
         min_z = min_z.min(s.rigid_z);
         soft_frames.push(coupling.soft_positions().to_vec());
-        let p = coupling.data().xpos[1];
+        let p = body_xpos(coupling.data(), 1);
         limb_poses.push([p.x, p.y, p.z]);
     }
 
