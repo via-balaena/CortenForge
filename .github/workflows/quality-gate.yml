@@ -650,7 +650,7 @@ jobs:
           # ✅ Measured (`e0935ea0`): 17.5 min at 34 crates — 13.3 compile, 4.2
           # execute. The "cheap per crate" expectation held.
           - id: 3
-            crates: cortenforge-sim-soft cortenforge-sim-core cortenforge-sim-mjcf cortenforge-sim-urdf sim-gpu cortenforge-sim-types cortenforge-sim-qhull
+            crates: cortenforge-sim-soft cortenforge-sim-core cortenforge-sim-mjcf cortenforge-sim-urdf sim-gpu cortenforge-sim-types cortenforge-sim-bridge cortenforge-sim-qhull
               sim-truss sim-gpu-benches cortenforge-sim-soft-explicit sim-wgsl-gen sim-cuda
               cortenforge-sim-therm-env cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cf-cast-cli cortenforge-sim
               pbit-analyze pbit-fw-core

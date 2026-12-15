@@ -2908,6 +2908,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortenforge-mj"
+version = "0.1.0"
+source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+dependencies = [
+ "cortenforge-mj-batch",
+ "cortenforge-mj-compile",
+ "cortenforge-mj-engine",
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-batch"
+version = "0.1.0"
+source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+dependencies = [
+ "cortenforge-mj-engine",
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-compile"
+version = "0.1.0"
+source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+dependencies = [
+ "cortenforge-mj-engine",
+ "cortenforge-mj-qhull",
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-engine"
+version = "0.1.0"
+source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+dependencies = [
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-qhull"
+version = "0.1.0"
+source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+
+[[package]]
+name = "cortenforge-mj-types"
+version = "0.1.0"
+source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "cortenforge-scan-prep-core"
 version = "0.9.0"
 dependencies = [
@@ -2936,6 +2987,19 @@ dependencies = [
  "cortenforge-sim-thermostat",
  "cortenforge-sim-types",
  "cortenforge-sim-urdf",
+]
+
+[[package]]
+name = "cortenforge-sim-bridge"
+version = "0.9.0"
+dependencies = [
+ "approx 0.5.1",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-types",
+ "nalgebra 0.34.2",
+ "serde",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
