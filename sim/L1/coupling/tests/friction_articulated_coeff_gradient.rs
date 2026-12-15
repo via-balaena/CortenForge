@@ -22,8 +22,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const HINGE_MJCF: &str = r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
@@ -41,9 +41,9 @@ const EPS_V: f64 = 0.1;
 
 fn build(fric_mu: f64) -> StaggeredCoupling {
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, SOFT_MU, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )

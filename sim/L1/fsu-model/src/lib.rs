@@ -77,10 +77,10 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result, bail};
 use cf_fsu_geometry::{MeshOracle, bonded_conform_target, oracle};
 use cf_geometry::{Aabb, IndexedMesh};
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, Unit, UnitQuaternion, Vector3};
-use sim_core::{Data, Model};
+use sim_bridge::{body_xpos, forward_checked, load_xml};
 use sim_coupling::BondedSandwich;
-use sim_mjcf::load_model;
 use sim_soft::{
     Aabb3, Element, MaterialField, Mesh, MeshingHints, SdfMeshedTetMesh, Tet4, Tet10Mesh, TetId,
     Vec3, element::TET10_EDGE_NODES, element::Tet10, pick_vertices_by_predicate,
@@ -624,9 +624,9 @@ struct PreparedDisc {
     /// The superior endplate band — orphan-filtered **corner** vertex ids.
     superior: Vec<VertexId>,
     /// The two-box rigid scene, already `forward`-ed so both endplate poses are current.
-    model: Model,
+    model: MjModel,
     /// The scene's forward-ed state (the pose snapshot each bond's rest offsets read).
-    data: Data,
+    data: MjData,
     /// The superior box's body-origin position at rest, in the solver SI frame.
     rest_upper: Vec3,
     /// The medio-lateral (flexion/extension) axis.
@@ -648,8 +648,8 @@ impl PreparedDisc {
     /// because both call the same constructor and a reader checks that they match. After this
     /// the two arms share one mesh *object*, so the property is structural.
     ///
-    /// [`Data`] is not [`Clone`] and does not need to be — it is a pure function of `model` at
-    /// rest (`make_data` then `forward`), so re-deriving it is exact rather than approximate,
+    /// [`MjData`] is re-derived from `model` at rest (`make_data` then `forward`), so
+    /// re-deriving it is exact rather than approximate,
     /// and the two-body scene makes it free. `rest_upper` is read back from the fresh `Data`
     /// exactly as `prepare_disc_at` does rather than copied across, so the arms cannot end up
     /// disagreeing about the rest pose; the `debug_assert` states that as a checked invariant.
@@ -664,9 +664,9 @@ impl PreparedDisc {
     #[cfg(test)]
     fn duplicate(&self) -> Result<Self> {
         let model = self.model.clone();
-        let mut data = model.make_data();
-        data.forward(&model).context("disc scene forward")?;
-        let rest_upper = data.xpos[UPPER];
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).context("disc scene forward")?;
+        let rest_upper = body_xpos(&data, UPPER);
         debug_assert!(
             (rest_upper - self.rest_upper).norm() < 1e-12,
             "a re-derived rest pose must reproduce the original"
@@ -883,10 +883,10 @@ fn prepare_disc_at(
     };
     let (c_inf, c_sup) = (cen(&inferior), cen(&superior));
 
-    let model = load_model(&disc_mjcf(c_inf, c_sup, params.h_box)).context("disc scene MJCF")?;
-    let mut data = model.make_data();
-    data.forward(&model).context("disc scene forward")?;
-    let rest_upper = data.xpos[UPPER];
+    let model = load_xml(&disc_mjcf(c_inf, c_sup, params.h_box)).context("disc scene MJCF")?;
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).context("disc scene forward")?;
+    let rest_upper = body_xpos(&data, UPPER);
     Ok(PreparedDisc {
         tet,
         inferior,
@@ -1606,7 +1606,7 @@ mod tests {
 
     use super::test_support::{box_mesh, sphere_mesh, synthetic_disc};
     use super::*;
-    use sim_core::validation::{max_or_nan, min_or_nan};
+    use sim_bridge::validation::{max_or_nan, min_or_nan};
 
     // The committed disc-stiffness table, shared with `tests/conform_delta_by_element.rs`.
     // `rung5_step1_mesh_realization_noise_floor_fom` below cross-checks its sweep's shipped

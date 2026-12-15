@@ -1,9 +1,10 @@
 //! Ergonomic `nalgebra` and [`sim_types::Pose`] views over flat `SoA`
 //! [`mujoco::MjModel`] and [`mujoco::MjData`] arrays.
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use mujoco::{GeomType, MjData, MjModel, MjSize, ObjType, SameFrame};
+use mujoco::{DisableFlags, EnableFlags, GeomType, MjData, MjModel, MjSize, ObjType, SameFrame};
 use nalgebra::{
     DMatrix, DVectorView, DVectorViewMut, Matrix3, Point3, Quaternion, Rotation3, UnitQuaternion,
     Vector3,
@@ -884,6 +885,177 @@ fn insert_geom_on_body(
     model.name_geomadr.insert(insert_idx, name_adr);
     rebuild_names_map(model);
     insert_idx
+}
+
+/// Contiguous range of joint indices owned by `body` (empty for world or fixed bodies).
+#[inline]
+#[must_use]
+pub fn body_jnt_range(model: &MjModel, body: usize) -> Range<usize> {
+    let Some(&adr) = model.body_jntadr.get(body) else {
+        return 0..0;
+    };
+    let Some(&num) = model.body_jntnum.get(body) else {
+        return 0..0;
+    };
+    if adr < 0 || num <= 0 {
+        return 0..0;
+    }
+    let start = usize::try_from(adr).unwrap_or(0);
+    let len = usize::try_from(num).unwrap_or(0);
+    start..start + len
+}
+
+/// Ordered list of all joint indices along the kinematic chain from world to `body`
+/// (root-most ancestor first, `body`'s own joints last).
+#[must_use]
+pub fn body_ancestor_joints(model: &MjModel, body: usize) -> Vec<usize> {
+    let mut chain_bodies = Vec::new();
+    let mut cur = body;
+    while cur > 0 && cur < model.body_parentid.len() {
+        chain_bodies.push(cur);
+        let parent = model.body_parentid[cur];
+        if parent <= 0 || usize::try_from(parent).ok() == Some(cur) {
+            break;
+        }
+        cur = usize::try_from(parent).unwrap_or(0);
+    }
+    chain_bodies.reverse();
+    let mut joints = Vec::new();
+    for b in chain_bodies {
+        joints.extend(body_jnt_range(model, b));
+    }
+    joints
+}
+
+/// Return `true` if `jnt` belongs to `body` or any ancestor body of `body`.
+#[must_use]
+pub fn is_ancestor_joint(model: &MjModel, body: usize, jnt: usize) -> bool {
+    let Some(&jbody) = model.jnt_bodyid.get(jnt) else {
+        return false;
+    };
+    let Ok(target_body) = usize::try_from(jbody) else {
+        return false;
+    };
+    let mut cur = body;
+    while cur > 0 && cur < model.body_parentid.len() {
+        if cur == target_body {
+            return true;
+        }
+        let parent = model.body_parentid[cur];
+        if parent <= 0 || usize::try_from(parent).ok() == Some(cur) {
+            break;
+        }
+        cur = usize::try_from(parent).unwrap_or(0);
+    }
+    false
+}
+
+/// Local joint axis vector for joint `jnt` (`model.jnt_axis[3*jnt..3*jnt+3]`).
+#[inline]
+#[must_use]
+pub fn joint_axis(model: &MjModel, jnt: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.jnt_axis, jnt)
+}
+
+/// Local joint anchor position for joint `jnt` (`model.jnt_pos[3*jnt..3*jnt+3]`).
+#[inline]
+#[must_use]
+pub fn joint_pos(model: &MjModel, jnt: usize) -> Vector3<f64> {
+    vec3_from_flat(&model.jnt_pos, jnt)
+}
+
+/// Write an external spatial wrench (`force`, `torque`) in world frame at `body`'s COM
+/// into `data.xfrc_applied` (MuJoCo's `[fx, fy, fz, tx, ty, tz]` layout).
+#[inline]
+pub fn set_body_xfrc(data: &mut MjData, body: usize, force: Vector3<f64>, torque: Vector3<f64>) {
+    if let Some(slot) = data.xfrc_applied.get_mut(6 * body..6 * body + 6) {
+        slot[0] = force.x;
+        slot[1] = force.y;
+        slot[2] = force.z;
+        slot[3] = torque.x;
+        slot[4] = torque.y;
+        slot[5] = torque.z;
+    }
+}
+
+/// Read `(force, torque)` from `data.xfrc_applied` for `body`.
+#[inline]
+#[must_use]
+pub fn body_xfrc(data: &MjData, body: usize) -> (Vector3<f64>, Vector3<f64>) {
+    data.xfrc_applied.get(6 * body..6 * body + 6).map_or_else(
+        || (Vector3::zeros(), Vector3::zeros()),
+        |s| {
+            (
+                Vector3::new(s[0], s[1], s[2]),
+                Vector3::new(s[3], s[4], s[5]),
+            )
+        },
+    )
+}
+
+/// Compute the `6 × nv` world-frame spatial Jacobian of a point rigidly attached to
+/// `body`: rows `0..3` angular (`jacr`), rows `3..6` linear (`jacp`).
+#[must_use]
+pub fn jac_point(
+    model: &MjModel,
+    data: &MjData,
+    body: usize,
+    point: &Vector3<f64>,
+) -> DMatrix<f64> {
+    let nv = dim(model.nv);
+    let mut out = DMatrix::zeros(6, nv);
+    if nv == 0 {
+        return out;
+    }
+    let mut lin_jac = vec![0.0; 3 * nv];
+    let mut ang_jac = vec![0.0; 3 * nv];
+    let pt = [point.x, point.y, point.z];
+    mujoco::core_util::jac(
+        model,
+        data,
+        Some(&mut lin_jac),
+        Some(&mut ang_jac),
+        &pt,
+        body,
+    );
+    for row in 0..3 {
+        for col in 0..nv {
+            out[(row, col)] = ang_jac[row * nv + col];
+            out[(row + 3, col)] = lin_jac[row * nv + col];
+        }
+    }
+    out
+}
+
+/// Return whether MuJoCo's implicit Euler damping (`eulerdamp`) applies.
+///
+/// True when neither `DisableFlags::EULERDAMP` nor `DisableFlags::DAMPER` is
+/// set and at least one awake DOF has strictly positive `dof_damping`.
+#[must_use]
+pub fn eulerdamp_applies(model: &MjModel, data: &MjData) -> bool {
+    let disabled = DisableFlags::from_bits_retain(model.opt.disableflags.cast_unsigned());
+    if disabled.contains(DisableFlags::EULERDAMP) || disabled.contains(DisableFlags::DAMPER) {
+        return false;
+    }
+    let enabled = EnableFlags::from_bits_retain(model.opt.enableflags.cast_unsigned());
+    let nv = dim(model.nv);
+    let nv_awake = usize::try_from(data.nv_awake.max(0)).unwrap_or(0);
+    if enabled.contains(EnableFlags::SLEEP) && nv_awake < nv {
+        data.dof_awake_ind
+            .iter()
+            .take(nv_awake)
+            .filter_map(|&idx| usize::try_from(idx).ok())
+            .any(|i| model.dof_damping.get(i).copied().unwrap_or(0.0) > 0.0)
+    } else {
+        model.dof_damping.iter().any(|&d| d > 0.0)
+    }
+}
+
+/// Recompute derived model constants (`mujoco::set_const`) on a scratch `MjData`
+/// after mutating inertial or joint parameters in place.
+pub fn refresh_model_const(model: &mut MjModel) {
+    let mut scratch = mujoco::make_data(model);
+    mujoco::set_const(model, &mut scratch);
 }
 
 /// Rebuild `model.names_map` and `model.nnames_map` after mutating a `name_*adr` table.

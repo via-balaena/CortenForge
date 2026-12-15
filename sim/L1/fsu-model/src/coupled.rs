@@ -39,10 +39,11 @@ use cf_fsu_geometry::{
     conform_disc_to_endplates, extreme_vertex, facet_grid, oracle, segment_frame,
 };
 use cf_geometry::IndexedMesh;
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, Unit, UnitQuaternion, Vector3};
-use sim_core::sdf::compute_shape_contact;
-use sim_core::{Data, Pose, SdfContact, SdfGrid, ShapeConcave};
-use sim_mjcf::load_model;
+use sim_bridge::{
+    Pose, SdfContact, SdfGrid, ShapeConcave, compute_shape_contact, forward_checked, load_xml,
+};
 use sim_soft::{Element, Mesh, SdfMeshedTetMesh, Tet4, Tet10Mesh, element::Tet10};
 
 use crate::{BondedDisc, DiscParams, build_bonded_disc, build_bonded_disc_tet10};
@@ -149,11 +150,11 @@ where
     E: Element<N, G>,
 {
     /// Disc bushing (hinge spring) + the two ligament tendons, in native mm.
-    model: sim_core::Model,
+    model: MjModel,
     /// Reused solver scratch for [`Self::restoring_moment`], so the equilibrium bisection
-    /// does not allocate a fresh `Data` on every evaluation. `RefCell` because the moment
+    /// does not allocate a fresh `MjData` on every evaluation. `RefCell` because the moment
     /// queries take `&self` (single-threaded use — the FSU is built and swept on one thread).
-    scratch: RefCell<Data>,
+    scratch: RefCell<MjData>,
     /// The segment's anatomical frame (body centres + SI/posterior/ML axes), retained so a
     /// viewer can build the ligament/co-registration overlays without recomputing it.
     frame: SegmentFrame,
@@ -387,7 +388,7 @@ where
 
         let model = build_coupled_model(l4, l5, &frame, axis, pivot, params.k_lig, -k_disc * 1e3)
             .context("build coupled ligament/bushing model")?;
-        let scratch = RefCell::new(model.make_data());
+        let scratch = RefCell::new(mujoco::make_data(&model));
 
         Ok(Self {
             model,
@@ -468,7 +469,7 @@ where
         // Infallible for this static 1-DOF model (see the `# Panics` note): a forward solve
         // of two bodies + a hinge + tendons has no failure mode to recover from.
         #[allow(clippy::expect_used)]
-        data.forward(&self.model).expect("coupled forward");
+        forward_checked(&self.model, &mut data).expect("coupled forward");
         data.qfrc_spring[0] * 1e-3
     }
 
@@ -758,7 +759,7 @@ fn build_coupled_model(
     pivot: Point3<f64>,
     k_lig: f64,
     disc_stiffness_nmm: f64,
-) -> Result<sim_core::Model> {
+) -> Result<MjModel> {
     let (b4, b5, post) = (frame.b4, frame.b5, frame.posterior);
     let attach = |m: &IndexedMesh, o: Point3<f64>, d: Vector3<f64>, r: f64| {
         extreme_vertex(m, o, d, axis, r).context("ligament attachment site (no vertex qualifies)")
@@ -794,7 +795,7 @@ fn build_coupled_model(
         sa = slack(all4, all5),
         si = slack(isp4, isp5),
     );
-    load_model(&mjcf).context("coupled ligament/bushing model")
+    load_xml(&mjcf).context("coupled ligament/bushing model")
 }
 
 /// Bisect for the root of a **monotone-decreasing** `f` equal to `target` over
@@ -928,7 +929,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::synthetic_disc;
-    use sim_core::validation::{max_or_nan, min_or_nan};
+    use sim_bridge::validation::{max_or_nan, min_or_nan};
 
     #[test]
     fn solve_decreasing_finds_a_linear_spring_root() {
@@ -1070,7 +1071,7 @@ mod tests {
         // `overlapping_spheres` tests.
         let g5 = Arc::new(SdfGrid::sphere(Point3::origin(), 10.0, 24, 2.0));
         let g4 = Arc::new(SdfGrid::sphere(Point3::new(80.0, 0.0, 0.0), 10.0, 24, 2.0));
-        let scratch = RefCell::new(model.make_data());
+        let scratch = RefCell::new(mujoco::make_data(&model));
         CoupledFsu {
             model,
             scratch,

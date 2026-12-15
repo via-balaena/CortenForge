@@ -63,7 +63,7 @@ use cf_fsu_model::{
     CoupledFsu, CoupledFsuTet4, CoupledParams, CoupledTrajectory, PHYSIOLOGIC_MOMENT, RAMP_FRAMES,
     moment_ramp,
 };
-use sim_core::validation::{max_or_nan, min_or_nan};
+use sim_bridge::validation::{max_or_nan, min_or_nan};
 
 /// Committed max node displacement over the full ramp (native mm), per arm — the plan's
 /// "committed max node displacement", pinned to ±5 % of the measured value so that "the ramp

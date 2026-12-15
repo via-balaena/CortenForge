@@ -12,8 +12,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::{RigidStepVjp, StaggeredCoupling};
-use sim_mjcf::load_model;
 use sim_ml_chassis::{Tape, Tensor};
 
 const PLATEN_MJCF: &str = r#"<mujoco>
@@ -31,8 +31,8 @@ const MASS: f64 = 0.2;
 
 fn coupling() -> StaggeredCoupling {
     let model = load_model(PLATEN_MJCF).expect("MJCF");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, DT, 3.0e4, 1.0e-2, 12.0,
     )

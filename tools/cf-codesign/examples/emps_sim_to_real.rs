@@ -24,7 +24,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use cf_codesign::{FrictionSystemId, Normalized};
-use sim_core::{DVector, Integrator, Model};
+use mujoco::{Integrator, MjModel};
+use nalgebra::DVector;
 
 /// The nonlinearbenchmark EMPS distribution (a zip containing `DATA_EMPS.mat`).
 const DATA_URL: &str =
@@ -174,7 +175,7 @@ fn load_emps(path: &PathBuf) -> EmpsData {
 }
 
 /// The 1-DOF prismatic model, M1/Fv1 fixed; Coulomb friction is the identified target.
-fn emps_model() -> Model {
+fn emps_model() -> MjModel {
     let mjcf = format!(
         r#"<mujoco>
       <option gravity="0 0 0" timestep="0.001" integrator="Euler"/>
@@ -186,14 +187,10 @@ fn emps_model() -> Model {
       </worldbody>
     </mujoco>"#
     );
-    let mut m = sim_mjcf::load_model(&mjcf).expect("load EMPS slide model");
-    m.integrator = Integrator::Euler;
-    // Viscous damping must be set via `jnt_damping` (not `dof_damping`): the Euler
-    // integrator's damping is derived by `compute_implicit_params` from `jnt_damping`,
-    // so a `dof_damping` write is silently discarded (matches the DampingSpec channel).
-    m.jnt_damping[0] = FV1;
+    let mut m = sim_bridge::load_xml(&mjcf).expect("load EMPS slide model");
+    m.opt.integrator = Integrator::Euler as i32;
+    m.dof_damping[0] = FV1;
     m.dof_frictionloss[0] = FC1_REF; // targeted DOF — overwritten by the optimizer
-    m.compute_implicit_params();
     m
 }
 
@@ -228,7 +225,7 @@ fn drive_force(d: &EmpsData, len: usize) -> Vec<DVector<f64>> {
 /// trajectory, driven by the measured input — a full-trajectory (multi-waypoint) fit,
 /// which flattens friction's non-convex terminal loss.
 fn identify_fc(
-    base: &Model,
+    base: &MjModel,
     d: &EmpsData,
     vel: &[f64],
     forces: &[DVector<f64>],
@@ -236,7 +233,7 @@ fn identify_fc(
 ) -> f64 {
     let waypoints: Vec<usize> = (40..=n_train).step_by(40).collect();
     let model = base.clone();
-    let mut data0 = model.make_data();
+    let mut data0 = mujoco::make_data(&model);
     data0.qpos[0] = d.qm[0];
     data0.qvel[0] = vel[0];
 
@@ -268,7 +265,7 @@ fn identify_fc(
 /// prebuilt `base` and sets only friction — `dof_frictionloss` does not feed the
 /// implicit params, so no `compute_implicit_params` recompute is needed.
 fn predict_positions(
-    base: &Model,
+    base: &MjModel,
     fc: f64,
     d: &EmpsData,
     vel0: f64,
@@ -277,13 +274,13 @@ fn predict_positions(
 ) -> Vec<f64> {
     let mut model = base.clone();
     model.dof_frictionloss[0] = fc;
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = d.qm[start];
     data.qvel[0] = vel0;
     let mut out = Vec::with_capacity(len);
     for k in 0..len {
         data.qfrc_applied[0] = applied_force(d, start + k);
-        data.step(&model).expect("validation step");
+        sim_bridge::step_checked(&model, &mut data).expect("validation step");
         out.push(data.qpos[0]);
     }
     out

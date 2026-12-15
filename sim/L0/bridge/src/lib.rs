@@ -12,6 +12,7 @@
 #![warn(missing_docs)]
 
 pub use mujoco;
+pub use sim_types::Pose;
 
 /// Compile an MJCF XML string with no virtual filesystem (`mujoco::load_model_xml_str(xml, None)`).
 ///
@@ -47,9 +48,11 @@ pub use muscle::{
 pub use param_fd::{
     DampingTrajectoryJacobian, DerivativeConfig, FrictionTrajectoryJacobian,
     InertiaTrajectoryJacobian, MassTrajectoryJacobian, ParamJacobianError, TransitionJacobians,
-    damping_jacobian, damping_trajectory_jacobian, friction_jacobian, friction_waypoint_jacobian,
-    inertia_jacobian, inertia_trajectory_jacobian, mass_jacobian, mass_trajectory_jacobian,
-    param_waypoint_jacobian, state_tangent, transition_jacobians,
+    damping_jacobian, damping_trajectory_jacobian, damping_waypoint_jacobian, friction_jacobian,
+    friction_waypoint_jacobian, inertia_jacobian, inertia_trajectory_jacobian,
+    inertia_waypoint_jacobian, mass_directional_derivative, mass_jacobian,
+    mass_trajectory_jacobian, mass_waypoint_jacobian, param_waypoint_jacobian, state_tangent,
+    transition_jacobians,
 };
 pub use sdf::{
     CsgSdfPlugin, OctreeStats, PhysicsShape, SdfContact, SdfGrid, ShapeConcave, ShapeConvex,
@@ -60,20 +63,22 @@ pub use sdf::{
 pub use validation::{
     Check, EnergyConservationTracker, EnergyMonotonicityTracker, EnergyTracker, EquilibriumTracker,
     LimitTracker, MomentumTracker, PeriodTracker, QuaternionNormTracker, all_passed,
-    debug_text_without_nan, max_abs_or_nan, max_or_nan, min_or_nan, print_report,
-    quat_rotation_angle,
+    debug_text_without_nan, max_abs_or_nan, max_or_nan, max_relative_error, min_or_nan,
+    print_report, quat_rotation_angle,
 };
 pub use views::{
     actuator_id, actuator_name, add_ground_plane, add_ground_plane_at, add_sdf_geom_on_body,
-    body_com_velocity, body_id, body_inertia, body_ipos, body_iquat, body_name, body_pos,
-    body_pose, body_quat, body_ximat, body_xipos, body_xpos, body_xquat, ctrl_vec,
-    dense_mass_matrix, dim, efc_jacobian_row, eq_name, geom_friction, geom_id, geom_name, geom_pos,
-    geom_pose, geom_xmat, geom_xpos, geom_xquat, id2name, joint_id, joint_name, mat3_from_mj,
-    mocap_pos, mocap_quat, name2id, qacc_vec, qfrc_applied_vec, qfrc_passive_vec, qpos_vec,
-    qpos_vec_mut, quat_from_mat3, quat_from_mj, quat_to_mj, qvel_vec, qvel_vec_mut, sensor_id,
-    sensor_name, sensor_slice, sensordata_vec, set_geom_friction, set_mocap_pose, site_id,
-    site_name, site_pose, site_xmat, site_xpos, tendon_id, tendon_jacobian_entry,
-    tendon_jacobian_row, tendon_name, total_energy, total_mass, xmat_mat3,
+    body_ancestor_joints, body_com_velocity, body_id, body_inertia, body_ipos, body_iquat,
+    body_jnt_range, body_name, body_pos, body_pose, body_quat, body_xfrc, body_ximat, body_xipos,
+    body_xpos, body_xquat, ctrl_vec, dense_mass_matrix, dim, efc_jacobian_row, eq_name,
+    eulerdamp_applies, geom_friction, geom_id, geom_name, geom_pos, geom_pose, geom_xmat,
+    geom_xpos, geom_xquat, id2name, is_ancestor_joint, jac_point, joint_axis, joint_id, joint_name,
+    joint_pos, mat3_from_mj, mocap_pos, mocap_quat, name2id, qacc_vec, qfrc_applied_vec,
+    qfrc_passive_vec, qpos_vec, qpos_vec_mut, quat_from_mat3, quat_from_mj, quat_to_mj, qvel_vec,
+    qvel_vec_mut, refresh_model_const, sensor_id, sensor_name, sensor_slice, sensordata_vec,
+    set_body_xfrc, set_geom_friction, set_mocap_pose, site_id, site_name, site_pose, site_xmat,
+    site_xpos, tendon_id, tendon_jacobian_entry, tendon_jacobian_row, tendon_name, total_energy,
+    total_mass, xmat_mat3,
 };
 
 #[cfg(test)]

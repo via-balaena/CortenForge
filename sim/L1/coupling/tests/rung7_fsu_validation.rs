@@ -98,9 +98,9 @@ use cf_fsu_geometry::{
 };
 use cf_fsu_model::{DiscParams, build_bonded_disc, is_engaged, posed_facet_contacts};
 use cf_geometry::IndexedMesh;
+use mujoco::MjModel;
 use nalgebra::{Point3, Vector3};
-use sim_core::SdfGrid;
-use sim_mjcf::load_model;
+use sim_bridge::{SdfGrid, forward_checked, load_xml as load_model};
 use sim_soft::Vec3;
 
 // ── Literature corridor (facts, not copyrightable): representative in-vitro L4–L5
@@ -132,7 +132,7 @@ fn build_ligament_model(
     ml: Vector3<f64>,
     pivot: Point3<f64>,
     k_lig: f64,
-) -> sim_core::Model {
+) -> MjModel {
     let (b4, b5, post) = (frame.b4, frame.b5, frame.posterior);
     let attach = |m: &IndexedMesh, o: Point3<f64>, d: Vector3<f64>, r: f64| {
         extreme_vertex(m, o, d, ml, r).expect("ligament attachment site (no vertex qualifies)")
@@ -172,10 +172,10 @@ fn build_ligament_model(
 /// Ligament restoring moment about the hinge (ML) axis at flexion `θ` (rad), in N·m.
 /// `qfrc_spring` is the generalized force conjugate to the hinge angle = moment about
 /// the ML axis in N·mm (native mm, `k` in N/mm) → ×1e-3 → N·m.
-fn ligament_moment(model: &sim_core::Model, theta: f64) -> f64 {
-    let mut data = model.make_data();
+fn ligament_moment(model: &MjModel, theta: f64) -> f64 {
+    let mut data = mujoco::make_data(model);
     data.qpos[0] = theta;
-    data.forward(model).expect("ligament forward");
+    forward_checked(model, &mut data).expect("ligament forward");
     data.qfrc_spring[0] * 1e-3
 }
 

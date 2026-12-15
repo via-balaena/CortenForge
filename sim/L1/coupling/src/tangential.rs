@@ -1,7 +1,8 @@
 //! Tangential (drift) single-step and trajectory gradients — the velocity-perturbation
 //! drift Jacobian and the friction-tangential material / coefficient time-adjoints.
 
-use crate::xfrc_from_torque_force;
+use crate::write_xfrc_from_torque_force;
+use sim_bridge::{body_xpos, forward_checked, step_checked};
 use sim_ml_chassis::{Tape, Tensor};
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, Solver, Tet4, Vec3};
 
@@ -154,16 +155,20 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let p_var = tape.param_tensor(Tensor::from_slice(&[p0], &[1]));
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
-        let mut z_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].z], &[1]));
+        let mut z_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).z],
+            &[1],
+        ));
         let mut vz_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[2]], &[1]));
-        let mut xx_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].x], &[1]));
+        let mut xx_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).x],
+            &[1],
+        ));
         let mut vx_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[0]], &[1]));
-        let mut x_final_rigid = self.data.xpos[self.body].x;
+        let mut x_final_rigid = body_xpos(&self.data, self.body).x;
 
         for _ in 0..n_steps {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             let height = self.plane_height();
             let vz_k = self.data.qvel[2];
             let x_start = self.x.clone();
@@ -268,18 +273,13 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // (4) route the gripped wrench (normal + friction + moment) + z-damping; real step.
             let mut wrench = self.contact_wrench_gripped(height, &friction);
             wrench[5] -= self.rigid_damping * vz_k;
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&wrench);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in tangential trajectory");
-            // Fresh FK so xpos reflects the freshly-integrated qpos (sim-core's `step` leaves
-            // xpos at the PRE-step pose), matching `coupled_trajectory_grip`'s refreshed pose.
-            self.data
-                .forward(&self.model)
-                .expect("fresh FK (post-step)");
-            let z_next = self.data.xpos[self.body].z;
+            forward_checked(&self.model, &mut self.data).expect("fresh FK (post-step)");
+            let z_next = body_xpos(&self.data, self.body).z;
             let vz_next = self.data.qvel[2];
-            let x_next_rigid = self.data.xpos[self.body].x;
+            let x_next_rigid = body_xpos(&self.data, self.body).x;
             let vx_next = self.data.qvel[0];
 
             // (5) rigid carries — the velocity halves (semi-implicit Euler), THEN the position
@@ -384,16 +384,20 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let p_var = tape.param_tensor(Tensor::from_slice(&[mu_c], &[1]));
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
-        let mut z_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].z], &[1]));
+        let mut z_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).z],
+            &[1],
+        ));
         let mut vz_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[2]], &[1]));
-        let mut xx_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].x], &[1]));
+        let mut xx_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).x],
+            &[1],
+        ));
         let mut vx_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[0]], &[1]));
-        let mut x_final_rigid = self.data.xpos[self.body].x;
+        let mut x_final_rigid = body_xpos(&self.data, self.body).x;
 
         for _ in 0..n_steps {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             let height = self.plane_height();
             let vz_k = self.data.qvel[2];
             let x_start = self.x.clone();
@@ -491,16 +495,13 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // (4) route the gripped wrench (normal + friction + moment) + z-damping; real step.
             let mut wrench = self.contact_wrench_gripped(height, &friction);
             wrench[5] -= self.rigid_damping * vz_k;
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&wrench);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in tangential trajectory");
-            self.data
-                .forward(&self.model)
-                .expect("fresh FK (post-step)");
-            let z_next = self.data.xpos[self.body].z;
+            forward_checked(&self.model, &mut self.data).expect("fresh FK (post-step)");
+            let z_next = body_xpos(&self.data, self.body).z;
             let vz_next = self.data.qvel[2];
-            let x_next_rigid = self.data.xpos[self.body].x;
+            let x_next_rigid = body_xpos(&self.data, self.body).x;
             let vx_next = self.data.qvel[0];
 
             // (5) rigid carries (semi-implicit Euler), identical to the material driver.

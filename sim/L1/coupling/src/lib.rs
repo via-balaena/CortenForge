@@ -1,10 +1,10 @@
 //! Staggered forward soft↔rigid coupling.
 //!
-//! Couples a [`sim_soft`] deformable body and a [`sim_core`] rigid body into one
+//! Couples a [`sim_soft`] deformable body and a [`mujoco`] rigid body into one
 //! simulation where they exchange contact force *both* ways, once per lockstep
 //! step (a *partitioned* / staggered scheme). Each [`StaggeredCoupling::step`]:
 //!
-//! 1. reads the rigid body's pose (`sim_core::Data::xpos`) and poses the
+//! 1. reads the rigid body's pose (`mujoco::MjData::xpos`) and poses the
 //!    contact from it (rigid → soft);
 //! 2. takes one *dynamic* backward-Euler soft step against it (the
 //!    inertia term regularises the contact Newton solve — a quasi-static solve
@@ -47,9 +47,14 @@
 //!   material design variable `μ` (λ = 4μ) AND the policy parameters `θ` live on
 //!   ONE tape, read `(∂z_N/∂μ_total, ∂z_N/∂θ)` from one `tape.backward`.
 
-use sim_core::{BodyWrench, Data, Model, SpatialVector, Vector3};
+use mujoco::{MjData, MjModel};
+use nalgebra::{Vector3, Vector6};
 use sim_soft::{MaterialField, PenaltyRigidContact, SolverConfig, Vec3, VertexId};
 use std::marker::PhantomData;
+
+/// 6D spatial vector in `[angular(3); linear(3)]` (moment/torque first, force second)
+/// layout used across the coupling wrench and co-twist interfaces.
+pub type SpatialVector = Vector6<f64>;
 
 mod articulated;
 mod articulated_grad;
@@ -78,7 +83,7 @@ pub use vjp::{ContactForceVjp, RigidStepVjp, rigid_xfrc_column};
 use contact::Collider;
 
 /// A staggered forward coupling of a hand-built soft block (bottom face pinned)
-/// and a `sim_core` rigid body that presses on it from above through a
+/// and a `mujoco` rigid body that presses on it from above through a
 /// body-posed downward penalty-contact plane.
 ///
 /// The soft body is a [`HandBuiltTetMesh::uniform_block`](sim_soft::HandBuiltTetMesh::uniform_block) (Neo-Hookean); the
@@ -87,8 +92,8 @@ use contact::Collider;
 /// body's reference height minus `contact_clearance` (e.g. a platen's half
 /// thickness), so the soft block's top feels the descending body.
 pub struct StaggeredCoupling<C: PlaneContact = PenaltyRigidContact> {
-    model: Model,
-    data: Data,
+    model: MjModel,
+    data: MjData,
     body: usize,
     contact_clearance: f64,
 
@@ -147,16 +152,18 @@ pub struct StaggeredCoupling<C: PlaneContact = PenaltyRigidContact> {
     _contact: PhantomData<C>,
 }
 
-/// The `xfrc_applied` row for a wrench in this crate's `[τ; f]` layout.
+/// Write a wrench in this crate's `[τ; f]` layout into `data.xfrc_applied` for `body`.
 ///
 /// This crate builds its wrenches as [`SpatialVector`]s laid out torque first,
-/// the order of [`rigid_xfrc_column`]'s columns; `Data::xfrc_applied` holds a
-/// [`BodyWrench`], force first as in MuJoCo.
-pub(crate) fn xfrc_from_torque_force(w: &SpatialVector) -> BodyWrench {
-    BodyWrench::new(
+/// the order of [`rigid_xfrc_column`]'s columns; MuJoCo's `MjData::xfrc_applied`
+/// stores `[fx, fy, fz, tx, ty, tz]` (force first).
+pub(crate) fn write_xfrc_from_torque_force(data: &mut MjData, body: usize, w: &SpatialVector) {
+    sim_bridge::set_body_xfrc(
+        data,
+        body,
         Vector3::new(w[3], w[4], w[5]),
         Vector3::new(w[0], w[1], w[2]),
-    )
+    );
 }
 
 #[cfg(test)]

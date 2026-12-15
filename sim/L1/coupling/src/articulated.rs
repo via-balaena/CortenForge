@@ -2,11 +2,14 @@
 //! state-transition Jacobians (`∂state'/∂state`), and the single-hinge / chain analytic
 //! Jacobians the articulated trajectory adjoints thread through.
 
-use crate::xfrc_from_torque_force;
-use sim_core::integrate::eulerdamp_applies;
-use sim_core::{
-    DMatrix, DVector, MjJointType, SpatialVector, mass_directional_derivative,
-    mj_differentiate_pos, mj_integrate_pos_explicit, mj_jac_point,
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use mujoco::{Integrator, JointType};
+use nalgebra::{DMatrix, DVector};
+use sim_bridge::{
+    DerivativeConfig, body_ancestor_joints, body_jnt_range, body_xipos, body_xpos, body_xquat,
+    dense_mass_matrix, dim, eulerdamp_applies, forward_checked, geom_xpos, is_ancestor_joint,
+    jac_point, joint_axis, joint_pos, mass_directional_derivative, step_checked,
+    transition_jacobians,
 };
 use sim_soft::Vec3;
 
@@ -23,23 +26,23 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// ORIGIN `xpos` — the fixed joint pivot for a hinge), this tracks the moving
     /// tip. For the free-body platen `xipos == xpos`, so the two agree.
     pub(super) fn tip_plane_height(&self) -> f64 {
-        self.data.xipos[self.body].z - self.contact_clearance
+        body_xipos(&self.data, self.body).z - self.contact_clearance
     }
 
     /// `J_z`: the world-z row of the contacting body's COM spatial Jacobian
-    /// (`mj_jac_point` at `xipos`, row 5) — `∂(tip height)/∂q`, the multi-DOF pose
+    /// (`jac_point` at `xipos`, row 5) — `∂(tip height)/∂q`, the multi-DOF pose
     /// seam. Length `nv`.
     pub(super) fn pose_seam_jz(&self) -> Vec<f64> {
-        let jac = mj_jac_point(
+        let jac = jac_point(
             &self.model,
             &self.data,
             self.body,
-            &self.data.xipos[self.body],
+            &body_xipos(&self.data, self.body),
         );
-        (0..self.model.nv).map(|c| jac[(5, c)]).collect()
+        (0..dim(self.model.nv)).map(|c| jac[(5, c)]).collect()
     }
 
-    /// `J_spatial`: the body's spatial Jacobian AT THE WORLD ORIGIN (`mj_jac_point` at
+    /// `J_spatial`: the body's spatial Jacobian AT THE WORLD ORIGIN (`jac_point` at
     /// the origin) — `6 × nv`, rows 0–2 angular `ω`, rows 3–5 linear `v_O` (the body
     /// material point at the origin). This is exactly `∂(plane spatial twist)/∂qpos`
     /// for the rotating normal: column `j` is the [`sim_soft::RigidTwist`] the plane
@@ -49,23 +52,23 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// Rotating-normal
     /// pose seam, PR2; see `docs/keystone/rotating_normal_recon.md`.
     pub(super) fn pose_twist_jacobian(&self) -> DMatrix<f64> {
-        mj_jac_point(&self.model, &self.data, self.body, &Vec3::zeros())
+        jac_point(&self.model, &self.data, self.body, &Vec3::zeros())
     }
 
     /// `J_lin = ∂c/∂qpos`: the body COM's linear (translational) world Jacobian
-    /// (`mj_jac_point` at `xipos`, rows 3–5) — `3 × nv`. The moment about the COM
+    /// (`jac_point` at `xipos`, rows 3–5) — `3 × nv`. The moment about the COM
     /// `c = xipos(q)` depends on `q` through `c`, so
     /// [`crate::vjp::ContactWrenchTrajVjp`] needs
     /// this to thread `∂τ/∂qpos = [f]_× · J_lin`. Read at the same (stale) FK config
     /// as the pose seam.
     pub(super) fn com_linear_jacobian(&self) -> DMatrix<f64> {
-        let jac = mj_jac_point(
+        let jac = jac_point(
             &self.model,
             &self.data,
             self.body,
-            &self.data.xipos[self.body],
+            &body_xipos(&self.data, self.body),
         );
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let mut jlin = DMatrix::zeros(3, nv);
         for row in 0..3 {
             for col in 0..nv {
@@ -97,13 +100,19 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let g = self
             .contact_geom
             .expect("pose_centre_jacobian requires with_contact_geom");
+        let geom_body = usize::try_from(self.model.geom_bodyid[g]).unwrap_or(usize::MAX);
         assert_eq!(
-            self.model.geom_body[g], self.body,
+            geom_body, self.body,
             "the contact geom must be attached to the contacting body (self.body) — the moving-EE \
              centre Jacobian ∂(geom_xpos)/∂q treats the geom as rigidly fixed to self.body"
         );
-        let jac = mj_jac_point(&self.model, &self.data, self.body, &self.data.geom_xpos[g]);
-        let nv = self.model.nv;
+        let jac = jac_point(
+            &self.model,
+            &self.data,
+            self.body,
+            &geom_xpos(&self.data, g),
+        );
+        let nv = dim(self.model.nv);
         let mut jlin = DMatrix::zeros(3, nv);
         for row in 0..3 {
             for col in 0..nv {
@@ -139,22 +148,22 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         qvel: &nalgebra::DVector<f64>,
         wrench: &SpatialVector,
     ) -> (nalgebra::DVector<f64>, nalgebra::DVector<f64>) {
-        let mut scratch = self.model.make_data();
-        scratch.qpos.copy_from(qpos);
-        scratch.qvel.copy_from(qvel);
+        // Clone the live MjData so actuator activations, delay history, mocap poses,
+        // and held controls are preserved during finite-difference state probes.
+        let mut scratch = self.data.clone();
+        scratch.qpos.copy_from_slice(qpos.as_slice());
+        scratch.qvel.copy_from_slice(qvel.as_slice());
+        scratch.xfrc_applied.fill(0.0);
         let mut w = *wrench;
         if self.rigid_damping != 0.0 {
             w[5] += -self.rigid_damping * qvel[2]; // velocity-dependent contact-axis damping (free platen z)
         }
-        scratch.xfrc_applied[self.body] = xfrc_from_torque_force(&w);
-        // Replicate the held control so the actuator force is present during the FD: on a
-        // CHAIN the actuator force interacts with `∂M⁻¹/∂q`, so a `ctrl`-blind step would
-        // drop that from the loaded `J_state`. `ctrl = 0` (no actuator / unactuated leaf)
-        // ⇒ byte-identical to the original. (Single hinge: the constant force leaves
-        // `J_state` unchanged, so this is a no-op there too.)
-        scratch.ctrl.copy_from(&self.data.ctrl);
-        scratch.step(&self.model).expect("articulated probe step");
-        (scratch.qpos.clone(), scratch.qvel.clone())
+        write_xfrc_from_torque_force(&mut scratch, self.body, &w);
+        step_checked(&self.model, &mut scratch).expect("articulated probe step");
+        (
+            DVector::from_column_slice(&scratch.qpos),
+            DVector::from_column_slice(&scratch.qvel),
+        )
     }
 
     /// [`rigid_xfrc_column`] (the wrench→qvel response `Δt·M⁻¹·Jᵀ`) at the current
@@ -189,16 +198,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // expect_used: a scratch forward on a valid model does not fail (mirrors `scratch_state_step`).
     #[allow(clippy::expect_used)]
     pub(super) fn actuator_velocity_column(&self) -> DMatrix<f64> {
-        let (nv, nu) = (self.model.nv, self.model.nu);
+        let (nv, nu) = (dim(self.model.nv), dim(self.model.nu));
         let eps = 1e-6;
         let qfrc = |a: usize, du: f64| -> DVector<f64> {
-            let mut d = self.model.make_data();
-            d.qpos.copy_from(&self.data.qpos);
-            d.qvel.copy_from(&self.data.qvel);
+            // Clone the live MjData to preserve act, history, mocap, and other controls.
+            let mut d = self.data.clone();
             d.ctrl[a] += du;
-            d.forward(&self.model)
-                .expect("scratch forward for actuator Jacobian");
-            d.qfrc_actuator.clone()
+            forward_checked(&self.model, &mut d).expect("scratch forward for actuator Jacobian");
+            DVector::from_column_slice(&d.qfrc_actuator)
         };
         let mut dqfrc = DMatrix::zeros(nv, nu);
         for a in 0..nu {
@@ -207,7 +214,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 dqfrc[(i, a)] = col[i];
             }
         }
-        self.model.timestep * implicit_mass_inverse(&self.model, &self.data) * dqfrc
+        self.model.opt.timestep * implicit_mass_inverse(&self.model, &self.data) * dqfrc
     }
 
     /// The LOADED single-step state Jacobian `∂[qpos'; qvel']/∂[qpos; qvel]`
@@ -229,8 +236,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// quaternion joint (`nq ≠ nv` — `qpos` holds un-normalized quaternion components on
     /// a curved manifold) the position-coordinate FD must move ALONG the manifold and
     /// difference in its tangent space, not a raw `qpos` add/subtract: position COLUMNS
-    /// step via [`Self::loaded_state_jacobian_tangent`]'s [`mj_integrate_pos_explicit`]
-    /// (`qpos ⊕ exp(±ε·e_c)`) and position ROWS difference via [`mj_differentiate_pos`]
+    /// step via [`Self::loaded_state_jacobian_tangent`]'s `mujoco::support::integrate_pos`
+    /// (`qpos ⊕ exp(±ε·e_c)`) and position ROWS difference via `mujoco::support::differentiate_pos`
     /// (the SO(3) log, the body-frame tangent at the nominal output). A purely Euclidean
     /// body (`nq == nv`: hinge/slide/translation only — e.g. a translation path) keeps the
     /// raw FD verbatim, BYTE-IDENTICAL. See
@@ -239,10 +246,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         if self.model.nq != self.model.nv {
             return self.loaded_state_jacobian_tangent(wrench);
         }
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let eps = 1e-6;
-        let qpos = self.data.qpos.clone();
-        let qvel = self.data.qvel.clone();
+        let qpos = DVector::from_column_slice(&self.data.qpos);
+        let qvel = DVector::from_column_slice(&self.data.qvel);
         let mut j = DMatrix::zeros(2 * nv, 2 * nv);
         for c in 0..2 * nv {
             let (mut qp, mut vp) = (qpos.clone(), qvel.clone());
@@ -272,13 +279,13 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// `s = [qpos(nv-tangent); qvel(nv)]` is already tangent-dimensioned. Velocity stays a
     /// raw `nv` tangent quantity (no quaternion). See `docs/keystone/quaternion_joints_recon.md`.
     fn loaded_state_jacobian_tangent(&self, wrench: &SpatialVector) -> DMatrix<f64> {
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let eps = 1e-6;
-        let qpos = self.data.qpos.clone();
-        let qvel = self.data.qvel.clone();
+        let qpos = DVector::from_column_slice(&self.data.qpos);
+        let qvel = DVector::from_column_slice(&self.data.qvel);
         let mut j = DMatrix::zeros(2 * nv, 2 * nv);
-        let mut tang = DVector::zeros(nv);
-        let mut dq = DVector::zeros(nv);
+        let mut tang = vec![0.0; nv];
+        let mut dq = vec![0.0; nv];
         for c in 0..2 * nv {
             let (mut qp, mut vp) = (qpos.clone(), qvel.clone());
             let (mut qm, mut vm) = (qpos.clone(), qvel.clone());
@@ -286,9 +293,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 // Position column: step ±ε along the tangent basis vector e_c on SO(3)
                 // (a hinge/slide/translation DOF reduces to `qpos[c] ± ε`).
                 tang[c] = eps;
-                mj_integrate_pos_explicit(&self.model, &mut qp, &qpos, &tang, 1.0);
+                mujoco::support::integrate_pos(&self.model, qp.as_mut_slice(), &tang, 1.0);
                 tang[c] = -eps;
-                mj_integrate_pos_explicit(&self.model, &mut qm, &qpos, &tang, 1.0);
+                mujoco::support::integrate_pos(&self.model, qm.as_mut_slice(), &tang, 1.0);
                 tang[c] = 0.0;
             } else {
                 vp[c - nv] += eps;
@@ -297,7 +304,13 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             let (qpp, qvp) = self.scratch_state_step(&qp, &vp, wrench);
             let (qpm, qvm) = self.scratch_state_step(&qm, &vm, wrench);
             // Position rows: tangent (SO(3) log) difference of the `qpos'` outputs.
-            mj_differentiate_pos(&self.model, &mut dq, &qpm, &qpp, 2.0 * eps);
+            mujoco::support::differentiate_pos(
+                &self.model,
+                &mut dq,
+                2.0 * eps,
+                qpm.as_slice(),
+                qpp.as_slice(),
+            );
             for r in 0..nv {
                 j[(r, c)] = dq[r];
                 j[(nv + r, c)] = (qvp[r] - qvm[r]) / (2.0 * eps);
@@ -315,22 +328,26 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// wrench response is then `G_pos = D·G_vel`. Only the quaternion path calls this; the
     /// Euclidean path uses `Δt·G_vel` directly (byte-identical). See
     /// `docs/keystone/quaternion_joints_recon.md`.
-    pub(super) fn integrator_pos_jacobian(&self, qvel_next: &DVector<f64>) -> DMatrix<f64> {
-        let nv = self.model.nv;
-        let dt = self.model.timestep;
+    pub(super) fn integrator_pos_jacobian(&self, qvel_next: &[f64]) -> DMatrix<f64> {
+        let nv = dim(self.model.nv);
+        let dt = self.model.opt.timestep;
         let mut d = DMatrix::zeros(nv, nv);
-        for jnt in 0..self.model.njnt {
-            let dof = self.model.jnt_dof_adr[jnt];
+        const JNT_FREE: i32 = JointType::Free as i32;
+        const JNT_BALL: i32 = JointType::Ball as i32;
+        const JNT_SLIDE: i32 = JointType::Slide as i32;
+        const JNT_HINGE: i32 = JointType::Hinge as i32;
+        for jnt in 0..dim(self.model.njnt) {
+            let dof = usize::try_from(self.model.jnt_dofadr[jnt]).unwrap_or(0);
             match self.model.jnt_type[jnt] {
-                MjJointType::Hinge | MjJointType::Slide => {
+                JNT_HINGE | JNT_SLIDE => {
                     d[(dof, dof)] = dt;
                 }
-                MjJointType::Ball => {
+                JNT_BALL => {
                     let omega = Vec3::new(qvel_next[dof], qvel_next[dof + 1], qvel_next[dof + 2]);
                     d.view_mut((dof, dof), (3, 3))
                         .copy_from(&(dt * right_jacobian_so3(dt * omega)));
                 }
-                MjJointType::Free => {
+                JNT_FREE => {
                     for i in 0..3 {
                         d[(dof + i, dof + i)] = dt; // linear (translation) block
                     }
@@ -339,6 +356,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                     d.view_mut((dof + 3, dof + 3), (3, 3))
                         .copy_from(&(dt * right_jacobian_so3(dt * omega)));
                 }
+                _ => {}
             }
         }
         d
@@ -353,11 +371,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// [`Self::chain_state_jacobian`]; the remaining cases (free/quaternion) keep the FD
     /// [`Self::loaded_state_jacobian`] fallback.
     pub(super) fn single_hinge(&self) -> Option<usize> {
-        if self.model.nv != 1 || self.model.body_jnt_num[self.body] != 1 {
+        let joints = body_jnt_range(&self.model, self.body);
+        if dim(self.model.nv) != 1 || joints.len() != 1 {
             return None;
         }
-        let jnt = self.model.body_jnt_adr[self.body]?;
-        (self.model.jnt_type[jnt] == sim_core::MjJointType::Hinge).then_some(jnt)
+        let jnt = joints.start;
+        (self.model.jnt_type[jnt] == JointType::Hinge as i32).then_some(jnt)
     }
 
     /// The LOADED single-step state Jacobian `∂[qpos'; qvel']/∂[qpos; qvel]` computed
@@ -367,7 +386,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     ///
     /// `J_state = A + Δt·M⁻¹·∂(Jᵀw)/∂q` (velocity rows; the position rows follow the
     /// semi-implicit integrator, scaled by `Δt`), where `A` is the **unloaded**
-    /// transition ([`sim_core::Data::transition_derivatives`]) and the second term is the
+    /// transition (`sim_bridge::transition_jacobians`) and the second term is the
     /// applied wrench's geometric/load stiffness that `A` drops. This replaces the FD
     /// loaded Jacobian's noise with the exact term (deterministic, no eps) — making the
     /// single-hinge articulated gradient machine-exact at every horizon (paired with the
@@ -404,7 +423,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         // different solve matrix, so defer to the always-correct FD `loaded_state_jacobian`.
         // (Before damped chains were analytic, the damping guard incidentally excluded such
         // models — which are damped — so this preserves that protection explicitly.)
-        if self.model.integrator != sim_core::Integrator::Euler {
+        if self.model.opt.integrator != Integrator::Euler as i32 {
             return None;
         }
         let Some(jnt) = self.single_hinge() else {
@@ -413,44 +432,28 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // body returns `None` there → the caller's FD `loaded_state_jacobian` fallback.
             return self.chain_state_jacobian(wrench);
         };
-        let dt = self.model.timestep;
-        let nv = self.model.nv; // == 1 (single_hinge), so the state block is 2×2
-        // A fresh scratch at `qpos`/`qvel` with the held control, no activation and NO
-        // applied force (the carry's state is `[qpos; qvel]`, as `scratch_state_step`'s):
-        // `self.data` carries the previous step's `xfrc_applied` (`step` does not clear
-        // it), whose `∂(Jᵀw)/∂q` sim-core's transition takes by finite differences (the
-        // hybrid's position columns, `hybrid_takes_an_applied_wrench`), so reading
-        // `self.data` would load `A` with the old wrench. The geometric stiffness is
-        // evaluated here too (matching the FD `loaded_state_jacobian` /
-        // `fresh_xfrc_column` eval point).
-        let mut scratch = self.model.make_data();
-        scratch.qpos.copy_from(&self.data.qpos);
-        scratch.qvel.copy_from(&self.data.qvel);
-        scratch.ctrl.copy_from(&self.data.ctrl);
-        scratch.forward(&self.model).expect("scratch forward");
+        let dt = self.model.opt.timestep;
+        let nv = dim(self.model.nv); // == 1 (single_hinge), so the state block is 2×2
+        // Clone live MjData with contact wrench cleared (`xfrc_applied = 0`) so held controls,
+        // activations, and delay history stay intact while `A` stays unloaded.
+        let mut scratch = self.data.clone();
+        scratch.xfrc_applied.fill(0.0);
+        forward_checked(&self.model, &mut scratch).expect("scratch forward");
         // Unloaded transition A at that state; take the [qpos; qvel] block (the carry's
         // 2·nv × 2·nv state) of the (2·nv + na)² matrix.
-        let a = scratch
-            .transition_derivatives(&self.model, &sim_core::DerivativeConfig::default())
+        let a = transition_jacobians(&self.model, &scratch, &DerivativeConfig::default())
             .expect("unloaded transition derivatives")
-            .A;
+            .a;
         let mut j = a.view((0, 0), (2 * nv, 2 * nv)).into_owned();
-        let jb = self.model.jnt_body[jnt];
-        let axis = scratch.xquat[jb] * self.model.jnt_axis[jnt];
-        let anchor = scratch.xpos[jb] + scratch.xquat[jb] * self.model.jnt_pos[jnt];
-        let r = scratch.xipos[self.body] - anchor;
+        let jb = usize::try_from(self.model.jnt_bodyid[jnt]).unwrap_or(0);
+        let axis = body_xquat(&scratch, jb) * joint_axis(&self.model, jnt);
+        let anchor =
+            body_xpos(&scratch, jb) + body_xquat(&scratch, jb) * joint_pos(&self.model, jnt);
+        let r = body_xipos(&scratch, self.body) - anchor;
         let f = Vec3::new(wrench[3], wrench[4], wrench[5]);
         let geom_stiff = axis.cross(&axis.cross(&r)).dot(&f); // ∂(Jᵀw)/∂θ
-        let m = scratch.qM[(0, 0)];
-        let damp = self.model.implicit_damping[0]; // single hinge ⇒ the only DOF
-        // `A` (= `j`, from `transition_derivatives`) is ALREADY the eulerdamp-correct
-        // unloaded transition: sim-core routes the Euler velocity solve through
-        // `M_impl = M + Δt·D` under damping (and through bare `M` when undamped). So the
-        // carry only patches the LOADED geometric stiffness onto the qpos column, routed
-        // through the same `M_impl` (`∂(M_impl⁻¹·Jᵀw)/∂θ = geom_stiff / M_impl`); the
-        // position rows follow the semi-implicit chain `θ' = θ + Δt·ω'`. `M_impl = M`
-        // when undamped, so the `D = 0` result is unchanged BYTE-FOR-BYTE; and `M` where
-        // the step takes no eulerdamp (`eulerdamp_applies`: a damper flag disabled).
+        let m = dense_mass_matrix(&self.model, &scratch)[(0, 0)];
+        let damp = self.model.dof_damping[0]; // single hinge ⇒ the only DOF
         let m_impl = if eulerdamp_applies(&self.model, &scratch) {
             m + dt * damp
         } else {
@@ -477,14 +480,13 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// the position-position block (semi-implicit `q' = q + Δt·v'`), where `M_impl = M + Δt·D` is
     /// the Euler eulerdamp solve matrix (`= M` when undamped), and:
     /// - `A` is the **unloaded** transition
-    ///   ([`sim_core::Data::transition_derivatives`]) — already
-    ///   machine-exact (its `∂v'/∂q` block captures the mass-matrix config dependence via
-    ///   `sim-core`'s `mjd_rne_pos` inertia-transport derivatives, and it routes the Euler
-    ///   velocity solve through `M_impl` under damping).
+    ///   (`sim_bridge::transition_jacobians`) — already
+    ///   machine-exact (its `∂v'/∂q` block captures the mass-matrix config dependence
+    ///   and routes the Euler velocity solve through `M_impl` under damping).
     /// - `∂(M_impl⁻¹·Jᵀw)/∂q = M_impl⁻¹·(G − dMu)`, with `G = ∂(Jᵀw)/∂q` the applied-wrench
     ///   geometric stiffness Hessian and `dMu = (∂M/∂q)·u` (`u = M_impl⁻¹·Jᵀw`; `∂M_impl/∂q =
     ///   ∂M/∂q` since `D` is constant) the mass-matrix directional derivative
-    ///   [`sim_core::mass_directional_derivative`]. The `(∂M_impl⁻¹/∂q)·Jᵀw = −M_impl⁻¹·dMu`
+    ///   `sim_bridge::mass_directional_derivative`. The `(∂M_impl⁻¹/∂q)·Jᵀw = −M_impl⁻¹·dMu`
     ///   term VANISHES for a single hinge (constant `M`) but is MATERIAL for a chain (~14% of
     ///   the wrench contribution); dropping it ships a ~10%-wrong gradient.
     ///
@@ -505,70 +507,53 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     #[allow(clippy::expect_used)]
     fn chain_state_jacobian(&self, wrench: &SpatialVector) -> Option<DMatrix<f64>> {
         let model = &self.model;
-        // Scope guard: serial HINGE chain spanning all DOFs, Euclidean (nq == nv),
-        // nv ≥ 2. Validated machine-exact for 2-link through (at least) 4-link spatial chains —
-        // the sim-core Coriolis derivative (the `∂S/∂q` ancestor term AND the bias-acceleration
-        // X_b transport that the multi-hop case needs) is now complete for any serial hinge
-        // chain. See `docs/keystone/multilink_recon.md`.
-        if model.nq != model.nv || model.nv < 2 {
+        let nv = dim(model.nv);
+        if model.nq != model.nv || nv < 2 {
             return None;
         }
-        let chain = &model.body_ancestor_joints[self.body];
-        // The chain must be exactly the model's DOFs (each hinge = 1 DOF), all hinges, one
-        // joint per body. Joint DAMPING is supported: the loaded term routes through `M_impl`
-        // below, and the unloaded `A` is eulerdamp-correct from sim-core. The one-joint-per-body
-        // guard matters: with multiple joints on a body, this body's world axis/anchor read
-        // (`xquat[body] * jnt_axis`, the FINAL body frame) differs from FK's running-frame axis
-        // for a non-last same-body joint, and `is_ancestor` flags same-body joints as mutual
-        // strict ancestors — so such a model would get a wrong analytic `J_state` instead of the
-        // safe FD fallback.
-        if chain.len() != model.nv
+        let chain = body_ancestor_joints(model, self.body);
+        if chain.len() != nv
             || !chain
                 .iter()
-                .all(|&j| model.jnt_type[j] == MjJointType::Hinge)
-            || !chain
-                .iter()
-                .all(|&j| model.body_jnt_num[model.jnt_body[j]] == 1)
+                .all(|&j| model.jnt_type[j] == JointType::Hinge as i32)
+            || !chain.iter().all(|&j| {
+                let jb = usize::try_from(model.jnt_bodyid[j]).unwrap_or(0);
+                model.body_jntnum[jb] == 1
+            })
         {
             return None;
         }
 
-        let dt = model.timestep;
-        let nv = model.nv;
+        let dt = model.opt.timestep;
 
-        // Fresh scratch at `qpos`/`qvel` with the CONTACT WRENCH CLEARED (`xfrc_applied = 0`)
-        // but the held control copied — the UNLOADED operating point, as the single-hinge
-        // carry takes it. `self.data` carries the previous step's `xfrc_applied` (sim-core's
-        // `step` does not clear it), which would load the transition with the old wrench.
-        // A is the unloaded transition; the held contact wrench enters only through `addend`.
-        let mut scratch = model.make_data();
-        scratch.qpos.copy_from(&self.data.qpos);
-        scratch.qvel.copy_from(&self.data.qvel);
-        scratch.ctrl.copy_from(&self.data.ctrl); // actuator input is a held input of the transition
-        scratch.forward(model).expect("scratch forward");
+        // Clone live MjData with contact wrench cleared (`xfrc_applied = 0`) so held
+        // controls, activations, and delay history stay intact while `A` stays unloaded.
+        let mut scratch = self.data.clone();
+        scratch.xfrc_applied.fill(0.0);
+        forward_checked(model, &mut scratch).expect("scratch forward");
 
-        // Unloaded transition A at the clean operating point (undamped ⇒ machine-exact for the
-        // chain, given the sim-core Coriolis `∂S/∂q` ancestor term).
-        let a = scratch
-            .transition_derivatives(model, &sim_core::DerivativeConfig::default())
+        let a = transition_jacobians(model, &scratch, &DerivativeConfig::default())
             .expect("unloaded transition derivatives")
-            .A;
+            .a;
         let mut j = a.view((0, 0), (2 * nv, 2 * nv)).into_owned();
 
-        let p = scratch.xipos[self.body]; // contact-body COM
+        let p = body_xipos(&scratch, self.body); // contact-body COM
         let tau = Vec3::new(wrench[0], wrench[1], wrench[2]);
         let f = Vec3::new(wrench[3], wrench[4], wrench[5]);
 
         // Per-joint world axis â and anchor o (mirror the single-hinge eval).
         let axis: Vec<Vec3> = chain
             .iter()
-            .map(|&jj| scratch.xquat[model.jnt_body[jj]] * model.jnt_axis[jj])
+            .map(|&jj| {
+                let jb = usize::try_from(model.jnt_bodyid[jj]).unwrap_or(0);
+                body_xquat(&scratch, jb) * joint_axis(model, jj)
+            })
             .collect();
         let anchor: Vec<Vec3> = chain
             .iter()
             .map(|&jj| {
-                scratch.xpos[model.jnt_body[jj]]
-                    + scratch.xquat[model.jnt_body[jj]] * model.jnt_pos[jj]
+                let jb = usize::try_from(model.jnt_bodyid[jj]).unwrap_or(0);
+                body_xpos(&scratch, jb) + body_xquat(&scratch, jb) * joint_pos(model, jj)
             })
             .collect();
 
@@ -578,46 +563,40 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             let a_j = axis[ji];
             let r_j = p - anchor[ji];
             let moment_j = tau + r_j.cross(&f); // τ + r_j×f
-            let dof_j = model.jnt_dof_adr[jj];
+            let dof_j = usize::try_from(model.jnt_dofadr[jj]).unwrap_or(0);
+            let jb = usize::try_from(model.jnt_bodyid[jj]).unwrap_or(0);
             for (ki, &kk) in chain.iter().enumerate() {
                 let a_k = axis[ki];
                 // ∂p/∂q_k = â_k×(p−o_k) (k is always an ancestor of the contact body).
                 let dp = a_k.cross(&(p - anchor[ki]));
                 // ∂â_j/∂q_k, ∂o_j/∂q_k nonzero only when k is a STRICT ancestor of j.
-                let strict_anc = kk != jj && model.is_ancestor(model.jnt_body[jj], kk);
+                let strict_anc = kk != jj && is_ancestor_joint(model, jb, kk);
                 let (daxis_j, do_j) = if strict_anc {
                     (a_k.cross(&a_j), a_k.cross(&(anchor[ji] - anchor[ki])))
                 } else {
                     (Vec3::zeros(), Vec3::zeros())
                 };
                 let dr_j = dp - do_j; // ∂r_j/∂q_k
-                let dof_k = model.jnt_dof_adr[kk];
+                let dof_k = usize::try_from(model.jnt_dofadr[kk]).unwrap_or(0);
                 g[(dof_j, dof_k)] = daxis_j.dot(&moment_j) + a_j.dot(&dr_j.cross(&f));
             }
         }
 
-        // The loaded velocity-row term is Δt·∂(M_impl⁻¹·Jᵀw)/∂q, where `M_impl = M + Δt·D` is the
-        // Euler eulerdamp solve matrix (= M when undamped). Expanding with ∂M_impl/∂q = ∂M/∂q
-        // (D constant): ∂(M_impl⁻¹·Jᵀw)/∂q = M_impl⁻¹·(G − dMu), with u = M_impl⁻¹·Jᵀw and
-        // dMu = (∂M/∂q)·u. The unloaded `A` is already eulerdamp-correct from sim-core (it routes
-        // the Euler velocity solve through M_impl under damping), so the carry only adds this
-        // loaded term over the SAME M_impl — mirroring the single-hinge unification. `D = 0 ⇒
-        // M_impl = M`, recovering the bare-M form BYTE-FOR-BYTE.
-        let mut m_impl = scratch.qM.clone();
+        let mut m_impl = dense_mass_matrix(model, &scratch);
         if eulerdamp_applies(model, &scratch) {
             for i in 0..nv {
-                m_impl[(i, i)] += dt * model.implicit_damping[i];
+                m_impl[(i, i)] += dt * model.dof_damping[i];
             }
         }
         let m_inv = m_impl.try_inverse().expect("M_impl invertible");
-        let jac = mj_jac_point(model, &scratch, self.body, &p); // 6×nv
+        let jac = jac_point(model, &scratch, self.body, &p); // 6×nv
         let mut w_vec = DVector::zeros(6);
         for i in 0..6 {
             w_vec[i] = wrench[i];
         }
         let jtw = jac.transpose() * &w_vec; // nv
         let u = &m_inv * &jtw; // u = M_impl⁻¹·Jᵀw
-        let d_mu = mass_directional_derivative(model, &mut scratch, &u); // nv×nv
+        let d_mu = mass_directional_derivative(model, &scratch, &u); // nv×nv
         let addend = dt * &m_inv * (&g - &d_mu); // Δt·M_impl⁻¹·(G − dMu)
 
         // Velocity rows + semi-implicit position rows get the loaded correction on the qpos
@@ -646,22 +625,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     #[allow(clippy::expect_used)]
     pub fn coupled_trajectory_articulated_z(&mut self, n_steps: usize) -> f64 {
         for _ in 0..n_steps {
-            // FRESH FK: pose the contact plane / COM from the CURRENT config (q_k).
-            // sim-core's `step` is forward-then-integrate with no trailing FK, so
-            // `self.data`'s `xipos`/`qM` lag `qpos` one step; re-forward so the contact
-            // is posed at the actual current tip (no one-step lag). This fresh
-            // formulation (paired with the gradient method's fresh output + true
-            // position-row carry) is machine-exact for single-hinge AND multi-link; the
-            // earlier stale-FK convention was a single-hinge-only calibration. See
-            // `docs/keystone/moment_residual_recon.md`.
-            self.data.forward(&self.model).expect("fresh FK");
-            // MOVING END-EFFECTOR: pose the sphere at the contact geom (the arm tip) each
-            // step — the forward companion of the moving-EE centre gradient, so the FD
-            // oracle and the adjoint share the per-step posing. Sphere-only (the plane
-            // ignores the override); a no-op (override stays None ⇒ block-centroid) when
-            // `with_contact_geom` is not set or the collider is the plane (byte-identical).
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             if let (Some(g), Collider::Sphere { .. }) = (self.contact_geom, self.collider) {
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let (_solver, x_next) = self.soft_resolve(height);
@@ -669,17 +635,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 *vi = (xf - xo) / self.cfg.dt;
             }
             self.x = x_next;
-            // Route the full contact wrench [τ; f] at the COM (the off-COM moment
-            // τ = Σ rᵢ × fᵢ, NOT a pure force at the COM), about the fresh-FK COM.
-            self.data.xfrc_applied[self.body] =
-                xfrc_from_torque_force(&self.contact_wrench(height));
-            self.data
-                .step(&self.model)
+            let wrench = self.contact_wrench(height);
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in articulated rollout");
         }
-        // Return the FRESH post-rollout tip height (forward at q_N — the same fresh
-        // convention the gradient method's objective reads).
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        self.data.xipos[self.body].z
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        body_xipos(&self.data, self.body).z
     }
 }

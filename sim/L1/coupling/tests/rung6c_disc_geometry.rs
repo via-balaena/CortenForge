@@ -56,9 +56,9 @@
 use cf_fsu_geometry::{load_from_env, oracle};
 use cf_geometry::{Aabb, IndexedMesh};
 use nalgebra::{Point3, UnitQuaternion, Vector6};
-use sim_core::validation::{max_abs_or_nan, max_or_nan, min_or_nan};
+use sim_bridge::validation::{max_abs_or_nan, max_or_nan, min_or_nan};
+use sim_bridge::{body_xipos, body_xpos, forward_checked, load_xml as load_model};
 use sim_coupling::BondedSandwich;
-use sim_mjcf::load_model;
 use sim_soft::{
     Aabb3, Mesh, MeshingHints, SdfMeshedTetMesh, Vec3, VertexId, pick_vertices_by_predicate,
 };
@@ -270,9 +270,9 @@ fn build(geom_off: f64) -> Scene {
     let c_sup = centroid(&tet, &superior);
 
     let model = load_model(&fsu_mjcf(&frame, c_inf, c_sup, geom_off)).expect("FSU MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
-    let rest_upper_com = data.xpos[UPPER];
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
+    let rest_upper_com = body_xpos(&data, UPPER);
 
     let sandwich = BondedSandwich::from_tet_mesh(
         model, data, LOWER, UPPER, tet, inferior, superior, STATIC_DT,
@@ -557,7 +557,7 @@ fn real_disc_pose_gradient_matches_reprobe_fd() {
     // Confirm BOTH vertebra bodies are genuinely off-centre (‖xipos − xpos‖ ≫ the block's
     // tolerance) — so both bodies' gradients exercise the `xipos ≠ xpos` moment-arm path.
     for b in [LOWER, UPPER] {
-        let off = (c.data().xipos[b] - c.data().xpos[b]).norm();
+        let off = (body_xipos(c.data(), b) - body_xpos(c.data(), b)).norm();
         println!(
             "[rung6d] body {b} COM offset ‖xipos−xpos‖ = {:.1} mm",
             off * 1e3

@@ -428,26 +428,26 @@ pub fn hinge_chain(n: usize) -> MjModel {
 }
 
 /// Serial `n`-link unactuated pendulum with configurable link length and mass
-/// (used by system-ID and co-design tests, `n` clamped to at least 1).
+/// (used by system-ID, GPU, and co-design tests; `n` clamped to at least 1).
 #[must_use]
 pub fn n_link_pendulum(n: usize, length: f64, mass: f64) -> MjModel {
     let count = n.max(1);
+    let dt = 1.0 / 240.0;
     let i_t = (mass * length * length / 12.0).max(1e-6);
     let i_a = (0.01 * i_t).max(1e-8);
-    let mut xml = String::from(
+    let mut xml = format!(
         "<mujoco model=\"n_link_pendulum\">\n\
-         <option timestep=\"0.01\" gravity=\"0 0 -9.81\" integrator=\"Euler\"/>\n\
-         <worldbody>\n",
+         <option timestep=\"{dt}\" gravity=\"0 0 -9.81\" integrator=\"Euler\" solver=\"Newton\" iterations=\"10\" tolerance=\"1e-8\"/>\n\
+         <worldbody>\n"
     );
     for i in 0..count {
-        let z_pos = if i == 0 { 2.0 } else { -length };
-        let half = -0.5 * length;
+        let z_pos = if i == 0 { 0.0 } else { -length };
+        let com_z = -length;
         writeln!(
             xml,
-            "  <body name=\"link{i}\" pos=\"0 0 {z_pos}\">\n\
-                 <joint name=\"j{i}\" type=\"hinge\" axis=\"0 1 0\"/>\n\
-                 <inertial pos=\"0 0 {half}\" mass=\"{mass}\" diaginertia=\"{i_t} {i_t} {i_a}\"/>\n\
-                 <geom type=\"capsule\" fromto=\"0 0 0 0 0 -{length}\" size=\"0.02\" contype=\"0\" conaffinity=\"0\"/>"
+            "  <body name=\"link_{i}\" pos=\"0 0 {z_pos}\">\n\
+                 <joint name=\"hinge_{i}\" type=\"hinge\" axis=\"0 1 0\"/>\n\
+                 <inertial pos=\"0 0 {com_z}\" mass=\"{mass}\" diaginertia=\"{i_t} {i_t} {i_a}\"/>"
         )
         .unwrap_or(());
     }

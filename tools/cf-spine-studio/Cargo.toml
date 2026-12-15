@@ -36,11 +36,6 @@ cf-bevy-common = { workspace = true }
 # these avoids rolling a new f64→f32 / axis-swap path.
 sim-bevy = { workspace = true }
 
-# sim-core — the SDF collision seam that produces facet near-contact
-# points: `sdf::compute_shape_contact` over two `ShapeConcave` grids
-# (`SdfGrid` + `Pose` + `SdfContact`). Same recipe as the rung 4b/7 tests.
-sim-core = { workspace = true }
-
 # cf-fsu-geometry — the shared FSU geometry recipes (`load` / `oracle` /
 # `segment_frame` / `extreme_vertex` / `facet_grid` + `SegmentFrame` + the
 # facet/ligament constants), extracted from this viewer + the rung 4b/5/7 tests.

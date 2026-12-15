@@ -70,6 +70,9 @@ pub enum ParamJacobianError {
         /// Actual vector length.
         actual: usize,
     },
+    /// Underlying simulation step diverged (non-finite state).
+    #[error(transparent)]
+    Step(#[from] crate::batch::StepError),
     /// Underlying MuJoCo finite-difference error.
     #[error(transparent)]
     MuJoCoFd(#[from] DerivativeFdError),
@@ -233,11 +236,11 @@ fn rollout_waypoints(
     n_steps: usize,
     waypoints: &[usize],
     input: &[DVector<f64>],
-) -> DVector<f64> {
+) -> Result<DVector<f64>, ParamJacobianError> {
     let nv = dim(model.nv);
     let na = dim(model.na);
     let nx = 2 * nv + na;
-    let qpos0 = &model.qpos0;
+    let qpos0 = &data0.qpos;
     let mut data = data0.clone();
     let mut out = DVector::zeros(waypoints.len() * nx);
     let mut wp_cursor = 0;
@@ -249,7 +252,7 @@ fn rollout_waypoints(
                 data.qfrc_applied[i] = f[i];
             }
         }
-        mujoco::step(model, &mut data);
+        crate::batch::step_checked(model, &mut data)?;
         if wp_cursor < waypoints.len() && waypoints[wp_cursor] == step {
             let xt = state_tangent(model, &data, qpos0);
             out.rows_mut(wp_cursor * nx, nx).copy_from(&xt);
@@ -257,7 +260,7 @@ fn rollout_waypoints(
         }
     }
 
-    out
+    Ok(out)
 }
 
 /// Generic finite-difference parameter waypoint Jacobian evaluator.
@@ -292,19 +295,19 @@ where
     let nv = dim(model.nv);
     validate_schedule(nv, n_steps, waypoints, input)?;
 
-    let base = rollout_waypoints(model, data0, n_steps, waypoints, input);
+    let base = rollout_waypoints(model, data0, n_steps, waypoints, input)?;
     let mut jac = DMatrix::zeros(base.len(), n_params);
     let eps = cfg.eps;
 
     for col in 0..n_params {
         let mut m_plus = model.clone();
         apply_delta(&mut m_plus, col, eps);
-        let x_plus = rollout_waypoints(&m_plus, data0, n_steps, waypoints, input);
+        let x_plus = rollout_waypoints(&m_plus, data0, n_steps, waypoints, input)?;
 
         if cfg.centered && can_minus(model, col, eps) {
             let mut m_minus = model.clone();
             apply_delta(&mut m_minus, col, -eps);
-            let x_minus = rollout_waypoints(&m_minus, data0, n_steps, waypoints, input);
+            let x_minus = rollout_waypoints(&m_minus, data0, n_steps, waypoints, input)?;
             let deriv = (&x_plus - &x_minus) / (2.0 * eps);
             jac.column_mut(col).copy_from(&deriv);
         } else {
@@ -500,6 +503,169 @@ pub fn friction_waypoint_jacobian(
         states,
         dstates_dmu,
     })
+}
+
+/// Finite-difference multi-waypoint Jacobian (optionally forced) with respect to
+/// per-DOF joint damping (`model.dof_damping`).
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `cfg.eps`, `n_steps`, `waypoints`, or
+/// `input` are invalid, or if a rollout step diverges.
+pub fn damping_waypoint_jacobian(
+    model: &MjModel,
+    data0: &MjData,
+    n_steps: usize,
+    waypoints: &[usize],
+    input: &[DVector<f64>],
+    cfg: &DerivativeConfig,
+) -> Result<DampingTrajectoryJacobian, ParamJacobianError> {
+    let nv = dim(model.nv);
+    let (terminal_state, dterminal_dd) = param_waypoint_jacobian(
+        model,
+        data0,
+        n_steps,
+        waypoints,
+        input,
+        nv,
+        cfg,
+        |m, dof, eps| m.dof_damping[dof] >= eps,
+        |m, dof, delta| {
+            m.dof_damping[dof] += delta;
+        },
+    )?;
+    Ok(DampingTrajectoryJacobian {
+        terminal_state,
+        dterminal_dd,
+    })
+}
+
+/// Finite-difference multi-waypoint Jacobian (optionally forced) with respect to
+/// per-body mass (`model.body_mass`), refreshing derived constants via `set_const`.
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `cfg.eps`, `n_steps`, `waypoints`, or
+/// `input` are invalid, or if a rollout step diverges.
+pub fn mass_waypoint_jacobian(
+    model: &MjModel,
+    data0: &MjData,
+    n_steps: usize,
+    waypoints: &[usize],
+    input: &[DVector<f64>],
+    cfg: &DerivativeConfig,
+) -> Result<MassTrajectoryJacobian, ParamJacobianError> {
+    let nbody = dim(model.nbody);
+    let (terminal_state, mut dterminal_dm) = param_waypoint_jacobian(
+        model,
+        data0,
+        n_steps,
+        waypoints,
+        input,
+        nbody,
+        cfg,
+        |m, body, eps| body > 0 && m.body_mass[body] > 2.0 * eps,
+        |m, body, delta| {
+            if body > 0 {
+                m.body_mass[body] += delta;
+                refresh_model_const(m);
+            }
+        },
+    )?;
+    if nbody > 0 {
+        dterminal_dm.column_mut(0).fill(0.0);
+    }
+    Ok(MassTrajectoryJacobian {
+        terminal_state,
+        dterminal_dm,
+    })
+}
+
+/// Finite-difference multi-waypoint Jacobian (optionally forced) with respect to
+/// per-body principal inertia (`model.body_inertia`, column `3 * body + axis`).
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `cfg.eps`, `n_steps`, `waypoints`, or
+/// `input` are invalid, or if a rollout step diverges.
+pub fn inertia_waypoint_jacobian(
+    model: &MjModel,
+    data0: &MjData,
+    n_steps: usize,
+    waypoints: &[usize],
+    input: &[DVector<f64>],
+    cfg: &DerivativeConfig,
+) -> Result<InertiaTrajectoryJacobian, ParamJacobianError> {
+    let nbody = dim(model.nbody);
+    let (terminal_state, mut dterminal_di) = param_waypoint_jacobian(
+        model,
+        data0,
+        n_steps,
+        waypoints,
+        input,
+        3 * nbody,
+        cfg,
+        |m, col, eps| col >= 3 && m.body_inertia[col] > 2.0 * eps,
+        |m, col, delta| {
+            if col >= 3 {
+                m.body_inertia[col] += delta;
+                refresh_model_const(m);
+            }
+        },
+    )?;
+    for col in 0..3.min(3 * nbody) {
+        dterminal_di.column_mut(col).fill(0.0);
+    }
+    Ok(InertiaTrajectoryJacobian {
+        terminal_state,
+        dterminal_di,
+    })
+}
+
+/// Directional derivative `∂(M(q) · accel) / ∂q` (`nv × nv`) at the configuration
+/// in `data`, evaluated by central finite differences of CRBA `M(q) · accel` along
+/// each tangent coordinate `k in 0..nv`.
+///
+/// Returns an `nv × nv` zero matrix if `accel.len() != nv` or `nv == 0`.
+#[must_use]
+pub fn mass_directional_derivative(
+    model: &MjModel,
+    data: &MjData,
+    accel: &DVector<f64>,
+) -> DMatrix<f64> {
+    let nv = dim(model.nv);
+    let mut out = DMatrix::zeros(nv, nv);
+    if nv == 0 || accel.len() != nv {
+        return out;
+    }
+    let eps = 1e-6;
+    let q0 = data.qpos.clone();
+    let mut scratch = data.clone();
+    let mut tang = vec![0.0; nv];
+    let mut mu_plus = vec![0.0; nv];
+    let mut mu_minus = vec![0.0; nv];
+    let a = accel.as_slice();
+
+    for col in 0..nv {
+        scratch.qpos.copy_from_slice(&q0);
+        tang[col] = eps;
+        mujoco::support::integrate_pos(model, &mut scratch.qpos, &tang, 1.0);
+        mujoco::kinematics(model, &mut scratch);
+        mujoco::com_pos(model, &mut scratch);
+        mujoco::crb(model, &mut scratch);
+        mujoco::support::mul_m(model, &scratch, &mut mu_plus, a);
+
+        scratch.qpos.copy_from_slice(&q0);
+        tang[col] = -eps;
+        mujoco::support::integrate_pos(model, &mut scratch.qpos, &tang, 1.0);
+        mujoco::kinematics(model, &mut scratch);
+        mujoco::com_pos(model, &mut scratch);
+        mujoco::crb(model, &mut scratch);
+        mujoco::support::mul_m(model, &scratch, &mut mu_minus, a);
+
+        tang[col] = 0.0;
+        for row in 0..nv {
+            out[(row, col)] = (mu_plus[row] - mu_minus[row]) / (2.0 * eps);
+        }
+    }
+    out
 }
 
 /// Single-step Jacobian `∂x⁺/∂μ` with respect to per-DOF dry friction loss.

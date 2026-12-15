@@ -16,8 +16,8 @@
 // canonical fixture idiom in this workspace's integration tests.
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xpos, forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // Tilted gravity: a steady sideways push `gx` plus the downward `gz` pressing the platen
 // onto the block. The platen starts near vertical force balance (xpos.z = 0.115: contact
@@ -41,8 +41,8 @@ const EPS_V: f64 = 0.1; // the converging stick-band choice (PR1's friction_stic
 /// tangential (x) slide after the rollout.
 fn x_slide(mu: f64) -> f64 {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(
         model, data, /* body */ 1, /* contact_clearance */ 0.005,
         /* n_per_edge */ 4, /* edge */ 0.1, /* mu (soft) */ 3.0e4,
@@ -50,7 +50,7 @@ fn x_slide(mu: f64) -> f64 {
         /* rigid_damping */ 8.0,
     )
     .with_friction(mu, EPS_V);
-    let x0 = coupling.data().xpos[1].x;
+    let x0 = body_xpos(coupling.data(), 1).x;
     let final_pos = coupling.coupled_trajectory_grip(N_STEPS);
     // Contact-persistence guard: the grip comparison is only meaningful if the platen stayed
     // ENGAGED on the block (the penalty band is `0 < (z − clearance) − block_top < d_hat`, i.e.

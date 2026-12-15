@@ -18,9 +18,9 @@
 
 #![allow(clippy::expect_used)]
 
-use sim_core::validation::max_or_nan;
+use sim_bridge::validation::max_or_nan;
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A single-hinge arm with a motor actuator driving joint `j`, pushed sideways by tilted gravity
 // (so the tip arcs into the block top z = 0.1 and sweeps tangentially — a controlled friction grip).
@@ -45,9 +45,9 @@ const EPS_V: f64 = 0.1;
 
 fn build(friction: bool) -> StaggeredCoupling {
     let model = load_model(scene()).expect("actuator scene loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let c = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, SOFT_MU, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     );

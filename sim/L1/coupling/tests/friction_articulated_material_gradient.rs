@@ -20,8 +20,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xipos, forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A Y-hinge arm pushed sideways by tilted gravity, started tilted so the tip arcs and presses
 // on the block top (z = 0.1) — a sustained, tangentially-swept friction grip.
@@ -41,9 +41,9 @@ const EPS_V: f64 = 0.1;
 
 fn build(soft_mu: f64) -> StaggeredCoupling {
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt off vertical
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -105,10 +105,10 @@ const TWOLINK_MJCF: &str = r#"<mujoco>
 
 fn build_2link(soft_mu: f64) -> StaggeredCoupling {
     let model = load_model(TWOLINK_MJCF).expect("2-link MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.1;
     data.qpos[1] = -0.05; // off-center tip → the off-diagonal joint coupling is live
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     StaggeredCoupling::new(
         model, data, 2, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -121,7 +121,7 @@ fn build_2link(soft_mu: f64) -> StaggeredCoupling {
 /// intended engaged regime rather than in free flight.
 #[test]
 fn articulated_friction_material_chain_starts_engaged() {
-    let z0 = build_2link(MU0).data().xipos[2].z;
+    let z0 = body_xipos(build_2link(MU0).data(), 2).z;
     assert!(
         z0 > 0.10,
         "2-link tip must start engaged near the block top, got {z0}"

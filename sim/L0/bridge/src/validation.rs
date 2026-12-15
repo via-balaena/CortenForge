@@ -8,7 +8,7 @@
 //! value's text for a whole-value comparison, or `None` where the text shows a
 //! `NaN`.
 
-use nalgebra::Vector3;
+use nalgebra::{DMatrix, Vector3};
 
 /// A single validation check result.
 #[derive(Debug, Clone)]
@@ -547,6 +547,42 @@ pub const fn min_or_nan(a: f64, b: f64) -> f64 {
 #[must_use]
 pub fn max_abs_or_nan<'a>(values: impl IntoIterator<Item = &'a f64>) -> f64 {
     values.into_iter().fold(0.0, |m, v| max_or_nan(m, v.abs()))
+}
+
+/// Maximum entrywise relative error between two dense matrices `a` and `b`,
+/// returning `(max_err, (row, col))`.
+///
+/// Relative error uses `denom = |a|.max(|b|).max(floor)`. If shapes differ or
+/// any entry is `NaN` / non-finite difference, returns `f64::NAN` at the first
+/// offending location (or `(0, 0)` on shape mismatch).
+#[must_use]
+pub fn max_relative_error(a: &DMatrix<f64>, b: &DMatrix<f64>, floor: f64) -> (f64, (usize, usize)) {
+    if a.nrows() != b.nrows() || a.ncols() != b.ncols() {
+        return (f64::NAN, (0, 0));
+    }
+    let mut max_err = 0.0_f64;
+    let mut max_loc = (0, 0);
+    for r in 0..a.nrows() {
+        for c in 0..a.ncols() {
+            let va = a[(r, c)];
+            let vb = b[(r, c)];
+            let denom = va.abs().max(vb.abs()).max(floor);
+            let difference = (va - vb).abs();
+            let err = if difference.to_bits() == 0 {
+                0.0
+            } else {
+                difference / denom
+            };
+            if err.is_nan() {
+                return (err, (r, c));
+            }
+            if err > max_err {
+                max_err = err;
+                max_loc = (r, c);
+            }
+        }
+    }
+    (max_err, max_loc)
 }
 
 // ── Report formatting ───────────────────────────────────────────────────────

@@ -16,8 +16,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const MU0: f64 = 3.0e4;
 
@@ -43,9 +43,9 @@ const UNDAMPED_HINGE: &str = r#"<mujoco>
 
 fn build(mjcf: &str, mu: f64) -> StaggeredCoupling {
     let model = load_model(mjcf).expect("damped model loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )

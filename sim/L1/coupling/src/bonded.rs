@@ -38,9 +38,12 @@
 //! model timestep — the standard staggered scheme, with the penalty contact replaced
 //! by the Dirichlet bond.
 
-use crate::xfrc_from_torque_force;
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use mujoco::{JointType, MjData, MjModel};
 use nalgebra::UnitQuaternion;
-use sim_core::{Data, MjJointType, Model, SpatialVector};
+use sim_bridge::{
+    body_jnt_range, body_xipos, body_xpos, body_xquat, forward_checked, step_checked,
+};
 use sim_ml_chassis::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, Element, HandBuiltTetMesh, MaterialField, Mesh,
@@ -61,9 +64,9 @@ struct Bond {
 impl Bond {
     /// Build a bond from the bonded vertex set, snapshotting each node's rest
     /// offset in the body frame at the current (reference) pose.
-    fn new(body: usize, verts: Vec<VertexId>, rest: &[Vec3], data: &Data) -> Self {
-        let x0 = data.xpos[body];
-        let q0_inv = data.xquat[body].inverse();
+    fn new(body: usize, verts: Vec<VertexId>, rest: &[Vec3], data: &MjData) -> Self {
+        let x0 = body_xpos(data, body);
+        let q0_inv = body_xquat(data, body).inverse();
         let offsets_body = verts
             .iter()
             .map(|&v| q0_inv * (rest[v as usize] - x0))
@@ -77,9 +80,9 @@ impl Bond {
 
     /// World-frame target of each bonded node at the body's current pose:
     /// `x_body + R_body · r_b`.
-    fn targets(&self, data: &Data) -> Vec<Vec3> {
-        let x = data.xpos[self.body];
-        let q = data.xquat[self.body];
+    fn targets(&self, data: &MjData) -> Vec<Vec3> {
+        let x = body_xpos(data, self.body);
+        let q = body_xquat(data, self.body);
         self.offsets_body.iter().map(|&r| x + q * r).collect()
     }
 }
@@ -142,8 +145,8 @@ where
     Msh: Mesh,
     E: Element<N, G>,
 {
-    model: Model,
-    data: Data,
+    model: MjModel,
+    data: MjData,
 
     /// The disc solver, built ONCE: the bonded (pinned) Dirichlet set and the mesh
     /// topology are constant, and [`Solver::replay_step`] / `nodal_reaction_forces`
@@ -201,8 +204,8 @@ impl BondedSandwich<HandBuiltTetMesh> {
     // config-struct bundle is a deferred ergonomics refactor (mirrors `StaggeredCoupling::new`).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        model: Model,
-        data: Data,
+        model: MjModel,
+        data: MjData,
         lower_body: usize,
         upper_body: usize,
         n_per_edge: usize,
@@ -273,8 +276,8 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
     // config-struct bundle is a deferred ergonomics refactor (mirrors `StaggeredCoupling::new`).
     #[allow(clippy::too_many_arguments)]
     pub fn from_tet_mesh(
-        model: Model,
-        data: Data,
+        model: MjModel,
+        data: MjData,
         lower_body: usize,
         upper_body: usize,
         mesh: Msh,
@@ -391,13 +394,13 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
             &react,
             &self.lower.verts,
             &lower_targets,
-            self.data.xipos[self.lower.body],
+            body_xipos(&self.data, self.lower.body),
         );
         let upper_wrench = face_wrench(
             &react,
             &self.upper.verts,
             &upper_targets,
-            self.data.xipos[self.upper.body],
+            body_xipos(&self.data, self.upper.body),
         );
 
         self.last_reaction = react;
@@ -422,16 +425,12 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
     #[allow(clippy::expect_used)]
     pub fn step(&mut self) -> BondStep {
         let (lower_wrench, upper_wrench) = self.resolve();
-        self.data.xfrc_applied[self.lower.body] = xfrc_from_torque_force(&lower_wrench);
-        self.data.xfrc_applied[self.upper.body] = xfrc_from_torque_force(&upper_wrench);
+        write_xfrc_from_torque_force(&mut self.data, self.lower.body, &lower_wrench);
+        write_xfrc_from_torque_force(&mut self.data, self.upper.body, &upper_wrench);
         // Step the rigid engine, then refresh FK so poses/COMs are current for the
         // next step and any caller readout.
-        self.data
-            .step(&self.model)
-            .expect("rigid step diverged in bonded sandwich");
-        self.data
-            .forward(&self.model)
-            .expect("fresh FK (post-step)");
+        step_checked(&self.model, &mut self.data).expect("rigid step diverged in bonded sandwich");
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (post-step)");
         BondStep::from_wrenches(lower_wrench, upper_wrench)
     }
 
@@ -466,12 +465,12 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
     // expect_used: a bad body index / FK divergence is a scene-wiring bug surfaced loudly.
     #[allow(clippy::expect_used)]
     pub fn set_body_pose(&mut self, body: usize, pos: Vec3, quat: UnitQuaternion<f64>) {
-        let joints = self.model.body_jnt_range(body);
+        let joints = body_jnt_range(&self.model, body);
         assert!(
-            joints.len() == 1 && matches!(self.model.jnt_type[joints.start], MjJointType::Free),
+            joints.len() == 1 && self.model.jnt_type[joints.start] == JointType::Free as i32,
             "set_body_pose requires body {body} to have a single free joint"
         );
-        let adr = self.model.jnt_qpos_adr[joints.start];
+        let adr = usize::try_from(self.model.jnt_qposadr[joints.start]).unwrap_or(0);
         self.data.qpos[adr] = pos.x;
         self.data.qpos[adr + 1] = pos.y;
         self.data.qpos[adr + 2] = pos.z;
@@ -479,14 +478,12 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
         self.data.qpos[adr + 4] = quat.i;
         self.data.qpos[adr + 5] = quat.j;
         self.data.qpos[adr + 6] = quat.k;
-        self.data
-            .forward(&self.model)
-            .expect("fresh FK after set_body_pose");
+        forward_checked(&self.model, &mut self.data).expect("fresh FK after set_body_pose");
     }
 
     /// The rigid state (body poses, velocities) after the last step.
     #[must_use]
-    pub const fn data(&self) -> &Data {
+    pub const fn data(&self) -> &MjData {
         &self.data
     }
 
@@ -619,14 +616,14 @@ impl<Msh: Mesh> BondedSandwich<Msh, Tet4, 4, 1> {
             &mut dl_dr,
             &self.lower.verts,
             &self.last_targets,
-            self.data.xipos[self.lower.body],
+            body_xipos(&self.data, self.lower.body),
             cot_lower,
         );
         face_reaction_cotangent(
             &mut dl_dr,
             &self.upper.verts,
             &self.last_targets,
-            self.data.xipos[self.upper.body],
+            body_xipos(&self.data, self.upper.body),
             cot_upper,
         );
 
@@ -652,8 +649,8 @@ impl<Msh: Mesh> BondedSandwich<Msh, Tet4, 4, 1> {
         dl_dtarget: &[f64],
         cot: SpatialVector,
     ) -> SpatialVector {
-        let pivot = self.data.xpos[bond.body]; // rotation centre (free-joint origin)
-        let com = self.data.xipos[bond.body]; // moment reference (COM)
+        let pivot = body_xpos(&self.data, bond.body); // rotation centre (free-joint origin)
+        let com = body_xipos(&self.data, bond.body); // moment reference (COM)
         let cot_t = wrench_moment(&cot);
         let (mut d_ang, mut d_lin) = (Vec3::zeros(), Vec3::zeros());
         for &v in &bond.verts {

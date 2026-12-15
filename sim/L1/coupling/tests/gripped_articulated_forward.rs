@@ -15,8 +15,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xipos, forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A Y-hinge arm (pivot above the block, point mass on the tip) pushed sideways by a tilted
 // gravity `gx = 1.0`, started tilted (qpos = 0.3) so the tip arcs and presses into the block
@@ -38,9 +38,9 @@ const N: usize = 40; // the creep grip horizon (matches the free-platen friction
 
 fn build(friction: bool) -> StaggeredCoupling {
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt off vertical
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     // body=1, clearance=0.005, n_per_edge=4, edge=0.1, soft μ, dt=1e-3, kappa=3e4,
     // d_hat=1e-2, rigid_damping=0 (articulated v1 scope).
     let c = StaggeredCoupling::new(
@@ -62,7 +62,7 @@ fn gripped_articulated_engages_and_stays_finite() {
     );
     // The arm frame origin is the pivot at (0, 0, 0.2); the tip (geom) presses near the
     // block top. The pivot z is fixed by the hinge, so engagement is read off the tip COM.
-    let tip_z = build(true).data().xipos[1].z;
+    let tip_z = body_xipos(build(true).data(), 1).z;
     assert!(
         tip_z < 0.115 && tip_z > 0.10,
         "tip should sit within the penalty band near the block top, got {tip_z}"

@@ -28,8 +28,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A Y-hinge arm whose long link carries a finite sphere end-effector DIRECTLY over the soft block
 // (body at xy = block centroid (0.05, 0.05); the link reaches down so the sphere south pole presses
@@ -52,9 +52,9 @@ const SPHERE_R: f64 = 0.08;
 
 fn build(mu: f64) -> StaggeredCoupling {
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.15; // tilt → off-COM moment + lateral centre travel
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -91,9 +91,9 @@ fn plane_collider_ignores_contact_geom_in_gradient() {
 </mujoco>"#;
     let build_plane = |geom: Option<usize>| -> StaggeredCoupling {
         let model = load_model(PLANE_MJCF).expect("plane MJCF loads");
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         data.qpos[0] = 0.3; // tilt → off-COM contact (geom_xpos ≠ xipos for the rotational DOF)
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
         let mut c: StaggeredCoupling = StaggeredCoupling::new(
             model, data, 1, 0.005, 4, 0.1, MU0, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
         );

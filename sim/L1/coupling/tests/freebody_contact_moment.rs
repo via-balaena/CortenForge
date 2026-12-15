@@ -47,9 +47,9 @@
     clippy::expect_used
 )]
 
-use sim_core::validation::max_abs_or_nan;
+use sim_bridge::validation::max_abs_or_nan;
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // Soft block: corner-origin cube spanning [0, EDGE]³, contact centroid (EDGE/2, EDGE/2).
 const EDGE: f64 = 0.1;
@@ -90,8 +90,8 @@ fn make_coupling(com_x: f64, moment: bool) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, /* body */ 1, CLEARANCE, /* n_per_edge */ 4, EDGE,
         /* mu */ 3.0e4, DT, /* kappa */ 3.0e4, /* d_hat */ 1.0e-2,
@@ -168,7 +168,7 @@ fn moment_off_routes_no_torque() {
     let w = &c.data().qvel;
     // No angular force is applied (sf[0..3] stays zero), so the only angular velocity is
     // machine noise from the free-joint solve — ~1e-16, vs the ~1e2 rad/s the moment drives.
-    let max_ang = max_abs_or_nan(w.rows(3, 3));
+    let max_ang = max_abs_or_nan(&w[3..6]);
     assert!(
         max_ang < 1.0e-12,
         "with the moment off, an off-centre strike must stay torque-free, got max|ω| = {max_ang} \

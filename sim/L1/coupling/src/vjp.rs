@@ -4,10 +4,10 @@
 //! [`crate::StaggeredCoupling`] share (mass inverse, `xfrc` response column,
 //! SO(3) right-Jacobian, twist basis, wrench assembly).
 
-use sim_core::integrate::eulerdamp_applies;
-use sim_core::{
-    DISABLE_DAMPER, DMatrix, Data, Integrator, Matrix3, Model, SpatialVector, mj_jac_point,
-};
+use crate::SpatialVector;
+use mujoco::{DisableFlags, Integrator, MjData, MjModel};
+use nalgebra::{DMatrix, Matrix3};
+use sim_bridge::{body_xipos, dense_mass_matrix, dim, eulerdamp_applies, jac_point};
 use sim_ml_chassis::Tensor;
 use sim_ml_chassis::autograd::VjpOp;
 use sim_soft::{FrictionVertexForce, RigidTwist, Vec3};
@@ -27,9 +27,9 @@ fn scatter_dfz_dxstar(factors: &[(usize, Vec3, f64)], cot: f64, slot: &mut [f64]
     }
 }
 
-/// `M_impl⁻¹`, with `M_impl = M + Δt·D` — the joint-space mass `M = data.qM` plus the
-/// implicit joint damping `D = model.implicit_damping` on the diagonal — where Euler
-/// takes eulerdamp (`sim_core::integrate::eulerdamp_applies`) and, under implicitfast
+/// `M_impl⁻¹`, with `M_impl = M + Δt·D` — the joint-space mass `M` plus the
+/// implicit joint damping `D = model.dof_damping` on the diagonal — where Euler
+/// takes eulerdamp (`sim_bridge::eulerdamp_applies`) and, under implicitfast
 /// and implicit, unless the damper is disabled; `M` otherwise. The shared implicit factor for
 /// the wrench response ([`rigid_xfrc_column`]) and the actuator-input response
 /// (`StaggeredCoupling::actuator_velocity_column`). `D = 0` ⇒ bare `M⁻¹`, exactly.
@@ -40,16 +40,17 @@ fn scatter_dfz_dxstar(factors: &[(usize, Vec3, f64)], cot: f64, slot: &mut [f64]
 // surfaced loudly, mirroring `rigid_step_probe`'s divergence-panic rationale.
 #[allow(clippy::expect_used)]
 #[must_use]
-pub(super) fn implicit_mass_inverse(model: &Model, data: &Data) -> DMatrix<f64> {
-    let mut m_impl = data.qM.clone();
-    let damps = if model.integrator == Integrator::Euler {
+pub(super) fn implicit_mass_inverse(model: &MjModel, data: &MjData) -> DMatrix<f64> {
+    let mut m_impl = dense_mass_matrix(model, data);
+    let disabled = DisableFlags::from_bits_retain(model.opt.disableflags.cast_unsigned());
+    let damps = if model.opt.integrator == Integrator::Euler as i32 {
         eulerdamp_applies(model, data)
     } else {
-        model.disableflags & DISABLE_DAMPER == 0
+        !disabled.contains(DisableFlags::DAMPER)
     };
     if damps {
-        for i in 0..model.nv {
-            m_impl[(i, i)] += model.timestep * model.implicit_damping[i];
+        for i in 0..dim(model.nv) {
+            m_impl[(i, i)] += model.opt.timestep * model.dof_damping[i];
         }
     }
     m_impl
@@ -65,17 +66,17 @@ pub(super) fn implicit_mass_inverse(model: &Model, data: &Data) -> DMatrix<f64> 
 /// the body's COM through `xfrc_applied[body]` — the `nv × 6` input (`G`) block of
 /// the coupled-step Jacobian `[A | G]` (the "xfrc column" of the recon), one column
 /// per wrench component, torque columns 0–2 and force columns 3–5. (`xfrc_applied`
-/// itself stores the force first: a [`sim_core::BodyWrench`].) `J_com` is the body's
-/// COM spatial Jacobian (`mj_jac_point` at `xipos`, rows 0–2 angular / 3–5 linear),
-/// and `Δt = model.timestep`. `M_impl = M + Δt·D` is the Euler `eulerdamp` matrix (`M` where
+/// itself stores the force first in MuJoCo.) `J_com` is the body's
+/// COM spatial Jacobian (`jac_point` at `xipos`, rows 0–2 angular / 3–5 linear),
+/// and `Δt = model.opt.timestep`. `M_impl = M + Δt·D` is the Euler `eulerdamp` matrix (`M` where
 /// the step takes no eulerdamp, `implicit_mass_inverse`) — the
-/// joint-space mass `M = data.qM` plus the implicit joint **damping** `D =
-/// model.implicit_damping` on the diagonal (the integrator solves `(M + Δt·D)·qacc =
+/// joint-space mass `M` plus the implicit joint **damping** `D =
+/// model.dof_damping` on the diagonal (the integrator solves `(M + Δt·D)·qacc =
 /// F` then `qvel += Δt·qacc`, so the wrench reaches `qvel'` through `M_impl⁻¹`).
 /// Undamped (`D = 0`) ⇒ `M_impl = M`, the original bare form, exactly.
 ///
-/// Reads the live `data.qM` / `data.xipos` (it does not re-step), so `data` must be
-/// at a **forwarded** configuration (call `data.forward(model)` — or any `step` —
+/// Reads the live `qM` / `xipos` (it does not re-step), so `data` must be
+/// at a **forwarded** configuration (call `mujoco::forward` — or any `step` —
 /// first); a stale/un-forwarded `data` yields a wrong column or trips the `M`
 /// invertibility panic.
 ///
@@ -90,15 +91,14 @@ pub(super) fn implicit_mass_inverse(model: &Model, data: &Data) -> DMatrix<f64> 
 /// **Damping / integrator scope.** The `M + Δt·D` form is exact for the Euler
 /// integrator (the keystone's, MuJoCo's default), whose `eulerdamp` treats joint
 /// *damping* implicitly but joint *stiffness* `K` explicitly — so `K` does NOT enter
-/// this matrix. (Joint *armature* is already folded into `M = qM`.) A stiffness-
-/// implicit integrator (`ImplicitSpringDamper`, `M + Δt·D + Δt²·K`) or `RungeKutta4`
-/// changes the velocity update and is out of scope — see
+/// this matrix. (Joint *armature* is already folded into `M = qM`.) Non-Euler
+/// integrators change the velocity update and are out of scope — see
 /// `docs/keystone/damped_joints_recon.md`. FD-validated under damping in
 /// `tests/rigid_multidof_response.rs`.
 ///
 /// **Velocity vs position.** This is the *velocity* response only. Composing it
 /// into a multi-step coupled carry (which threads it with the dense state
-/// transition `A`, [`Data::transition_derivatives`], for the position rows) is the
+/// transition `A`, `sim_bridge::transition_jacobians`, for the position rows) is the
 /// FD-gated follow-on leaf — and the staggered-coupling position carry does NOT
 /// follow naively from the bare integrator: the merged scalar carry integrates the
 /// height with the step's STARTING (pre-update) velocity (the convention
@@ -119,12 +119,12 @@ pub(super) fn implicit_mass_inverse(model: &Model, data: &Data) -> DMatrix<f64> 
 // surfaced loudly, mirroring `rigid_step_probe`'s divergence-panic rationale.
 #[allow(clippy::expect_used)]
 #[must_use]
-pub fn rigid_xfrc_column(model: &Model, data: &Data, body: usize) -> DMatrix<f64> {
+pub fn rigid_xfrc_column(model: &MjModel, data: &MjData, body: usize) -> DMatrix<f64> {
     // J at the body COM (xipos): 6×nv, rows 0–2 angular, 3–5 linear — the same
-    // point and frame the integrator's `mj_apply_ft` uses for `xfrc_applied`.
-    let jac = mj_jac_point(model, data, body, &data.xipos[body]); // 6 × nv
+    // point and frame the integrator uses for `xfrc_applied`.
+    let jac = jac_point(model, data, body, &body_xipos(data, body)); // 6 × nv
     let m_impl_inv = implicit_mass_inverse(model, data);
-    model.timestep * m_impl_inv * jac.transpose() // (nv × nv)·(nv × 6) = nv × 6
+    model.opt.timestep * m_impl_inv * jac.transpose() // (nv × nv)·(nv × 6) = nv × 6
 }
 
 /// The **right Jacobian of SO(3)** `J_r(φ)` (`φ` = a rotation vector, `θ = ‖φ‖`):
@@ -135,8 +135,8 @@ pub fn rigid_xfrc_column(model: &Model, data: &Data, body: usize) -> DMatrix<f64
 /// measuring the output tangent AT the nominal `q'` gives
 /// `log(q'⁻¹ · q'(φ+δφ)) = J_r(φ)·δφ`. This is the position-row factor the multi-DOF
 /// carry needs for a quaternion joint (the body-frame tangent convention
-/// [`sim_core::mj_differentiate_pos`] reads, which the FD [`StaggeredCoupling::loaded_state_jacobian`](crate::StaggeredCoupling::loaded_state_jacobian)
-/// also uses); [`sim_core::mjd_quat_integrate`] takes the same convention, its velocity
+/// `mujoco::support::differentiate_pos` reads, which the FD [`StaggeredCoupling::loaded_state_jacobian`](crate::StaggeredCoupling::loaded_state_jacobian)
+/// also uses); `mujoco::quat_integrate_deriv` takes the same convention, its velocity
 /// block `h` times this.
 /// Reduces to `I` as `θ → 0` (the linear / hinge limit). FD-validated against the real
 /// quaternion step in `tests/`.

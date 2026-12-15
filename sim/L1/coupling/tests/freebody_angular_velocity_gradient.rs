@@ -28,8 +28,8 @@
     clippy::expect_used
 )]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const EDGE: f64 = 0.1;
 const MASS: f64 = 0.2;
@@ -57,8 +57,8 @@ fn build(mu: f64) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(model, data, 1, HALF_Z, 4, EDGE, mu, DT, 3.0e4, 1.0e-2, 0.0)
         .with_contact_moment(true)
 }

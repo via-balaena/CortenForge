@@ -1,6 +1,6 @@
 [package]
 name = "cortenforge-sim-coupling"
-description = "Staggered forward soft↔rigid coupling between sim-soft (FEM) and sim-core (rigid). Exchanges rigid pose (→ soft contact) and the soft contact reaction (→ rigid xfrc) once per lockstep step."
+description = "Staggered forward soft↔rigid coupling between sim-soft (FEM) and mujoco (rigid). Exchanges rigid pose (→ soft contact) and the soft contact reaction (→ rigid xfrc) once per lockstep step."
 keywords = ["physics", "simulation", "soft-body", "rigid-body", "coupling"]
 categories = ["simulation", "science"]
 version.workspace = true
@@ -21,15 +21,17 @@ path = "src/lib.rs"
 # Soft FEM substrate (validated, Layer-1): the deformable body + penalty contact.
 sim-soft = { workspace = true }
 # Rigid-body engine: the body whose pose drives the contact + receives the reaction.
-sim-core = { workspace = true }
-# Loads a minimal MJCF into a sim-core Model (the rigid side's constructor).
-sim-mjcf = { workspace = true }
+mujoco = { workspace = true }
+# Layer-0 MuJoCo views, checked step/forward, and finite-difference helpers.
+sim-bridge = { workspace = true }
 # Vec/quat math at the coupling seam.
 nalgebra = { workspace = true }
 # Tensor<f64> for the soft solver's step interface.
 sim-ml-chassis = { workspace = true }
 
 [dev-dependencies]
+# Canonical model fixtures (e.g., n_link_pendulum) for rigid-factor tests.
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
 # Rung-6c/7 FSU geometry recipes: load + weld the real vertebra/disc STLs, build
 # the exact signed-distance oracle, and derive the segmental frame / ligament
 # sites / facet grid (BodyParts3D meshes, env-gated, not committed).

@@ -51,8 +51,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xipos, forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A Y-hinge: pivot above the soft block, a point mass on the link tip. Started
 // tilted (qpos = 0.3) so the tip arcs (the moment arm makes dt/m wrong) and
@@ -72,9 +72,9 @@ const MU0: f64 = 3.0e4;
 
 fn build(mu: f64) -> StaggeredCoupling {
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt off vertical
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     // body=1, clearance=0.005, n_per_edge=4 (even), edge=0.1, mu, dt=1e-3,
     // kappa=3e4, d_hat=1e-2, rigid_damping=0 (articulated v1 scope).
     StaggeredCoupling::new(
@@ -85,7 +85,7 @@ fn build(mu: f64) -> StaggeredCoupling {
 #[test]
 fn articulated_trajectory_engages_and_is_stable() {
     let mut c = build(MU0);
-    let z0 = c.data().xipos[1].z;
+    let z0 = body_xipos(c.data(), 1).z;
     let zn = c.coupled_trajectory_articulated_z(10);
     assert!(zn.is_finite(), "tip height must stay finite");
     // The tilted arm presses into the block and stays engaged (the plane =
@@ -144,8 +144,8 @@ fn articulated_free_platen_exact_all_n() {
 </mujoco>"#;
     let build_free = |mu: f64| -> StaggeredCoupling {
         let model = load_model(FREE_PLATEN_MJCF).expect("platen MJCF loads");
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward");
         StaggeredCoupling::new(
             model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
         )

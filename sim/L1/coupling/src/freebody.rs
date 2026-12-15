@@ -1,8 +1,10 @@
 //! Free-body trajectory gradients — the multi-step time-adjoints for the free (6-DOF)
 //! rigid body: material, angular-velocity, orientation, and peak-force gradients.
 
-use crate::xfrc_from_torque_force;
-use sim_core::{Matrix3, MjJointType, SpatialVector};
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use mujoco::JointType;
+use nalgebra::Matrix3;
+use sim_bridge::{body_jnt_range, body_xipos, body_xpos, dim, step_checked};
 use sim_ml_chassis::{Tape, Tensor, Var};
 use sim_soft::Vec3;
 
@@ -99,10 +101,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let p_var = tape.param_tensor(Tensor::from_slice(&[p0], &[1]));
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
-        let mut z_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].z], &[1]));
+        let mut z_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).z],
+            &[1],
+        ));
         let mut vz_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[2]], &[1]));
-        let mut z_final = self.data.xpos[self.body].z;
+        let mut z_final = body_xpos(&self.data, self.body).z;
 
         for _ in 0..n_steps {
             let height = self.plane_height();
@@ -159,11 +163,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             sf[3] = -force_on_soft.x;
             sf[4] = -force_on_soft.y;
             sf[5] = -force_on_soft.z - self.rigid_damping * vz_k;
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&sf);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &sf);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in coupled trajectory");
-            let z_next = self.data.xpos[self.body].z;
+            let z_next = body_xpos(&self.data, self.body).z;
             let vz_next = self.data.qvel[2];
 
             // Rigid carry nodes: vz' = a·vz − (Δt/m)·fz; z' = z + Δt·vz (the OLD
@@ -206,14 +209,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// (`dof_adr + 3 + axis`) and quaternion (`qpos_adr + 3..7`) at the right offsets even when the
     /// free body is not the model's first joint.
     pub(super) fn free_joint_adrs(&self) -> (usize, usize) {
-        let joints = self.model.body_jnt_range(self.body);
+        let joints = body_jnt_range(&self.model, self.body);
         assert!(
-            joints.len() == 1 && self.model.jnt_type[joints.start] == MjJointType::Free,
+            joints.len() == 1 && self.model.jnt_type[joints.start] == JointType::Free as i32,
             "free-body wrench gradient needs the contacting body to be a single free joint"
         );
         (
-            self.model.jnt_qpos_adr[joints.start],
-            self.model.jnt_dof_adr[joints.start],
+            usize::try_from(self.model.jnt_qposadr[joints.start]).unwrap_or(0),
+            usize::try_from(self.model.jnt_dofadr[joints.start]).unwrap_or(0),
         )
     }
 
@@ -275,7 +278,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "free-body wrench gradient requires with_contact_moment(true) (the moment drives the spin)"
         );
         let n = self.n_vertices;
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let dt = self.cfg.dt;
         let dir = Vec3::new(0.0, 0.0, 1.0);
 
@@ -285,10 +288,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
         let mut s0 = vec![0.0_f64; 2 * nv];
-        for i in 0..nv {
-            s0[i] = self.data.qpos[i];
-            s0[nv + i] = self.data.qvel[i];
-        }
+        s0[..nv].copy_from_slice(&self.data.qpos[..nv]);
+        s0[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
         let mut s_var = tape.constant_tensor(Tensor::from_slice(&s0, &[2 * nv]));
         // Track the second-to-last state: after the loop `s_prev = s_{N-1}`, whose FK is the
         // stale `xpos.z` that `step`'s `rigid_z` returns (see the doc's fresh-vs-stale-FK note).
@@ -332,7 +333,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .chunks_exact(3)
                 .map(|c| Vec3::new(c[0], c[1], c[2]))
                 .collect();
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             let pairs = self.active_pair_wrench_data(height, &positions);
             let mut wrench = SpatialVector::zeros();
             let mut active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)> =
@@ -377,18 +378,16 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             if self.rigid_damping != 0.0 {
                 applied[5] += -self.rigid_damping * self.data.qvel[2];
             }
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&applied);
-            self.data.step(&self.model).expect("rigid step");
+            write_xfrc_from_torque_force(&mut self.data, self.body, &applied);
+            step_checked(&self.model, &mut self.data).expect("rigid step");
             let g_pos = if self.model.nq == self.model.nv {
-                self.model.timestep * &g_vel
+                self.model.opt.timestep * &g_vel
             } else {
                 self.integrator_pos_jacobian(&self.data.qvel) * &g_vel
             };
             let mut s_next = vec![0.0_f64; 2 * nv];
-            for i in 0..nv {
-                s_next[i] = self.data.qpos[i];
-                s_next[nv + i] = self.data.qvel[i];
-            }
+            s_next[..nv].copy_from_slice(&self.data.qpos[..nv]);
+            s_next[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
             let s_next_var = tape.push_custom(
                 &[s_var, w_var],
                 Tensor::from_slice(&s_next, &[2 * nv]),
@@ -457,7 +456,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "angular-velocity gradient requires rigid_damping = 0 (damped angular target not yet gated)"
         );
         let (_, dadr) = self.free_joint_adrs();
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let omega_idx = dadr + 3 + axis; // free-joint qvel layout: [v(3); ω(3)]
         let (mut tape, p_var, s_var, _) = self.build_freebody_wrench_tape(n_steps, param_idx);
 
@@ -525,7 +524,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "orientation gradient requires rigid_damping = 0 (damped orientation target not yet gated)"
         );
         let (qadr, dadr) = self.free_joint_adrs(); // qpos [x,y,z, qw,qx,qy,qz], dof [v(3); ω(3)]
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let (mut tape, p_var, s_var, _) = self.build_freebody_wrench_tape(n_steps, param_idx);
 
         // Objective: the final quaternion vector component q_vec[axis]. Its body-frame tangent
@@ -594,8 +593,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let p_var = tape.param_tensor(Tensor::from_slice(&[p0], &[1]));
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
-        let mut z_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].z], &[1]));
+        let mut z_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).z],
+            &[1],
+        ));
         let mut vz_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[2]], &[1]));
 
         // Track the peak |fz| step and its tape node as we roll forward.
@@ -660,11 +661,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             sf[3] = -force_on_soft.x;
             sf[4] = -force_on_soft.y;
             sf[5] = -force_on_soft.z - self.rigid_damping * vz_k;
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&sf);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &sf);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in coupled trajectory");
-            let z_next = self.data.xpos[self.body].z;
+            let z_next = body_xpos(&self.data, self.body).z;
             let vz_next = self.data.qvel[2];
 
             let vz_next_var = tape.push_custom(

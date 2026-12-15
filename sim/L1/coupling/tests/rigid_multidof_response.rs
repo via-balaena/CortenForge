@@ -16,41 +16,48 @@
 
 #![allow(clippy::expect_used)]
 
-use nalgebra::DVector;
-use sim_core::{BodyWrench, Model, Vector3, max_relative_error};
+use mujoco::MjModel;
+use nalgebra::{DVector, Vector3};
+use sim_bridge::{
+    dim, fixtures::n_link_pendulum, forward_checked, load_xml, max_relative_error, set_body_xfrc,
+    step_checked,
+};
 use sim_coupling::rigid_xfrc_column;
 
-/// Step a fresh scratch `Data` from `(qpos, qvel)` with a spatial force
+/// Step a fresh scratch `MjData` from `(qpos, qvel)` with a spatial force
 /// `[τ(3); f(3)]` on `body`, returning the next joint-velocity vector.
 fn next_qvel(
-    model: &Model,
-    qpos: &DVector<f64>,
-    qvel: &DVector<f64>,
+    model: &MjModel,
+    qpos: &[f64],
+    qvel: &[f64],
     body: usize,
     sf: [f64; 6],
 ) -> DVector<f64> {
-    let mut d = model.make_data();
-    d.qpos.copy_from(qpos);
-    d.qvel.copy_from(qvel);
+    let mut d = mujoco::make_data(model);
+    d.qpos.copy_from_slice(qpos);
+    d.qvel.copy_from_slice(qvel);
     // `sf` is `[τ; f]`, the column order of `rigid_xfrc_column`.
-    d.xfrc_applied[body] = BodyWrench::new(
+    set_body_xfrc(
+        &mut d,
+        body,
         Vector3::new(sf[3], sf[4], sf[5]),
         Vector3::new(sf[0], sf[1], sf[2]),
     );
-    d.step(model).expect("scratch step");
-    d.qvel.clone()
+    step_checked(model, &mut d).expect("scratch step");
+    DVector::from_column_slice(&d.qvel)
 }
 
 /// Central-difference `∂qvel'/∂[τ; f]` (nv × 6) over the real step, evaluated
 /// at the SAME configuration `(qpos, qvel)` the analytic column is taken at.
 fn fd_column(
-    model: &Model,
-    qpos: &DVector<f64>,
-    qvel: &DVector<f64>,
+    model: &MjModel,
+    qpos: &[f64],
+    qvel: &[f64],
     body: usize,
     eps: f64,
 ) -> nalgebra::DMatrix<f64> {
-    let mut fd = nalgebra::DMatrix::zeros(model.nv, 6);
+    let nv = dim(model.nv);
+    let mut fd = nalgebra::DMatrix::zeros(nv, 6);
     for c in 0..6 {
         let mut sp = [0.0; 6];
         let mut sm = [0.0; 6];
@@ -58,7 +65,7 @@ fn fd_column(
         sm[c] = -eps;
         let vp = next_qvel(model, qpos, qvel, body, sp);
         let vm = next_qvel(model, qpos, qvel, body, sm);
-        for r in 0..model.nv {
+        for r in 0..nv {
             fd[(r, c)] = (vp[r] - vm[r]) / (2.0 * eps);
         }
     }
@@ -67,11 +74,11 @@ fn fd_column(
 
 #[test]
 fn single_hinge_xfrc_column_matches_fd() {
-    let model = Model::n_link_pendulum(1, 1.0, 2.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 2.0);
+    let mut data = mujoco::make_data(&model);
     // Tilt off the axis so the moment arm couples all in-plane components.
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let analytic = rigid_xfrc_column(&model, &data, 1); // 1 × 6
     let fd = fd_column(&model, &data.qpos, &data.qvel, 1, 1e-4);
@@ -104,8 +111,8 @@ fn single_hinge_xfrc_column_matches_fd() {
 
 #[test]
 fn two_link_xfrc_column_matches_fd_and_couples_offdiagonal() {
-    let model = Model::n_link_pendulum(2, 0.7, 1.5);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(2, 0.7, 1.5);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.2;
     data.qpos[1] = -0.4;
     // Nonzero joint velocities: the column is qvel-independent by construction
@@ -113,7 +120,7 @@ fn two_link_xfrc_column_matches_fd_and_couples_offdiagonal() {
     // so the match must hold away from rest too — exercises that invariance.
     data.qvel[0] = 0.7;
     data.qvel[1] = -1.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let analytic = rigid_xfrc_column(&model, &data, 2); // 2 × 6
     let fd = fd_column(&model, &data.qpos, &data.qvel, 2, 1e-4);
@@ -169,7 +176,7 @@ fn damped_xfrc_column_matches_fd() {
   </worldbody>
 </mujoco>"#;
     // With either damper flag disabled Euler takes no eulerdamp, and the column is
-    // `Δt·M⁻¹·Jᵀ` (`sim_core::integrate::eulerdamp_applies`); implicitfast and implicit
+    // `Δt·M⁻¹·Jᵀ` (`sim_bridge::eulerdamp_applies`); implicitfast and implicit
     // drop the damping only with the damper.
     for integrator in ["Euler", "implicitfast", "implicit"] {
         for flag in [
@@ -186,14 +193,14 @@ fn damped_xfrc_column_matches_fd() {
                     &format!(r#"timestep="0.001" integrator="{integrator}">{flag}</option>"#),
                 );
                 let label = format!("{label} {integrator} {flag}");
-                let model = sim_mjcf::load_model(&mjcf).expect("damped model loads");
-                let mut data = model.make_data();
+                let model = load_xml(&mjcf).expect("damped model loads");
+                let mut data = mujoco::make_data(&model);
                 for (i, q) in seed {
                     data.qpos[i] = q;
                 }
-                data.forward(&model).expect("forward");
+                forward_checked(&model, &mut data).expect("forward");
                 assert!(
-                    model.implicit_damping.iter().any(|&d| d > 0.0),
+                    model.dof_damping.iter().any(|&d| d > 0.0),
                     "{label}: damping must be live in the model"
                 );
                 let analytic = rigid_xfrc_column(&model, &data, body);
@@ -221,12 +228,12 @@ fn free_body_column_collapses_to_dt_over_m() {
     </body>
   </worldbody>
 </mujoco>"#;
-    let model = sim_mjcf::load_model(PLATEN).expect("platen loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(PLATEN).expect("platen loads");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let analytic = rigid_xfrc_column(&model, &data, 1); // 6 × 6
-    let dt_over_m = model.timestep / model.body_mass[1]; // mass read from the model, not hardcoded
+    let dt_over_m = model.opt.timestep / model.body_mass[1]; // mass read from the model, not hardcoded
     assert!(
         (analytic[(2, 5)] - dt_over_m).abs() < 1e-12,
         "free-body ∂vz'/∂f_z must be dt/m = {dt_over_m:.6e}, got {:.6e}",
