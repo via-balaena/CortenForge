@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use sim_core::Model;
-use sim_core::validation::{Check, print_report};
+use mujoco::MjModel;
+use sim_bridge::dim;
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{ActionSpace, ObservationSpace, SpaceError, Tensor};
 
 // ── MJCF Models ─────────────────────────────────────────────────────────────
@@ -59,15 +60,15 @@ const MOCAP_MJCF: &str = r#"
 </mujoco>
 "#;
 
-fn load(mjcf: &str) -> Arc<Model> {
-    Arc::new(sim_mjcf::load_model(mjcf).expect("MJCF parse"))
+fn load(mjcf: &str) -> Arc<MjModel> {
+    Arc::new(sim_bridge::load_xml(mjcf).expect("MJCF parse"))
 }
 
 // ── Check 1: Realistic Model ────────────────────────────────────────────────
 
 fn check_1_realistic_model() -> Check {
     let model = load(CARTPOLE_MJCF);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let obs = ObservationSpace::builder()
         .all_qpos()
@@ -89,7 +90,7 @@ fn check_1_realistic_model() -> Check {
         let val = (i as f32 * 0.1).sin();
         let action = Tensor::from_slice(&[val], &[1]);
         act.apply(&action, &mut data, &model);
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     Check {
@@ -110,7 +111,7 @@ fn check_1_realistic_model() -> Check {
 
 fn check_2_all_extractors() -> Check {
     let model = load(CARTPOLE_MJCF);
-    let data = model.make_data();
+    let data = mujoco::make_data(&model);
 
     // Cart-pole dims: nq=2, nv=2, nu=1, nsensordata=4, nbody=3
     // 13 extractor types with expected element counts:
@@ -125,16 +126,16 @@ fn check_2_all_extractors() -> Check {
         + 1 + 1 + 2; // contact_count, time, energy
 
     let obs = ObservationSpace::builder()
-        .qpos(0..model.nq)
-        .qvel(0..model.nv)
-        .qacc(0..model.nv)
-        .ctrl(0..model.nu)
-        .sensordata(0..model.nsensordata)
-        .actuator_force(0..model.nu)
-        .qfrc_constraint(0..model.nv)
-        .xpos(0..model.nbody)
-        .xquat(0..model.nbody)
-        .cvel(0..model.nbody)
+        .qpos(0..dim(model.nq))
+        .qvel(0..dim(model.nv))
+        .qacc(0..dim(model.nv))
+        .ctrl(0..dim(model.nu))
+        .sensordata(0..dim(model.nsensordata))
+        .actuator_force(0..dim(model.nu))
+        .qfrc_constraint(0..dim(model.nv))
+        .xpos(0..dim(model.nbody))
+        .xquat(0..dim(model.nbody))
+        .cvel(0..dim(model.nbody))
         .sensor("cart_pos")
         .contact_count()
         .time()
@@ -162,7 +163,7 @@ fn check_2_all_extractors() -> Check {
 
 fn check_3_all_injectors() -> Check {
     let model = load(MOCAP_MJCF);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Mocap model: nu=1, nv=1, nbody=3 (world + target + pendulum), nmocap=1
     // 5 injector types:
@@ -172,11 +173,11 @@ fn check_3_all_injectors() -> Check {
     let expected_dim = 1 + 1 + 12 + 3 + 4;
 
     let act = ActionSpace::builder()
-        .ctrl(0..model.nu)
-        .qfrc_applied(0..model.nv)
-        .body_wrench(1..model.nbody)
-        .mocap_pos(0..model.nmocap)
-        .mocap_quat(0..model.nmocap)
+        .ctrl(0..dim(model.nu))
+        .qfrc_applied(0..dim(model.nv))
+        .body_wrench(1..dim(model.nbody))
+        .mocap_pos(0..dim(model.nmocap))
+        .mocap_quat(0..dim(model.nmocap))
         .build(&model)
         .expect("build with all 5 injector types");
 
@@ -198,7 +199,7 @@ fn check_3_all_injectors() -> Check {
 
 fn check_4_endurance() -> Check {
     let model = load(CARTPOLE_MJCF);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let obs = ObservationSpace::builder()
         .all_qpos()
@@ -230,7 +231,7 @@ fn check_4_endurance() -> Check {
         let val = (i as f32 * 0.01).sin();
         let action = Tensor::from_slice(&[val], &[1]);
         act.apply(&action, &mut data, &model);
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let pass = !any_nan && !shape_drift;
@@ -249,7 +250,7 @@ fn check_4_endurance() -> Check {
 
 fn check_5_overlapping_ranges() -> Check {
     let model = load(CARTPOLE_MJCF);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Cart-pole nq=2: qpos[0] = cart position, qpos[1] = pole angle.
     // qpos(0..2) gives [q0, q1], qpos(1..2) gives [q1].
@@ -264,7 +265,7 @@ fn check_5_overlapping_ranges() -> Check {
 
     data.qpos[0] = 1.11;
     data.qpos[1] = 2.22;
-    data.forward(&model).expect("forward");
+    sim_bridge::forward_checked(&model, &mut data).expect("forward");
 
     let tensor = obs.extract(&data);
     let s = tensor.as_slice();
@@ -287,7 +288,7 @@ fn check_5_overlapping_ranges() -> Check {
 
 fn check_6_empty_space() -> Check {
     let model = load(CARTPOLE_MJCF);
-    let data = model.make_data();
+    let data = mujoco::make_data(&model);
 
     let obs = ObservationSpace::builder()
         .build(&model)
@@ -310,10 +311,10 @@ fn check_6_empty_space() -> Check {
 
 fn check_7_round_trip() -> Check {
     let model = load(CARTPOLE_MJCF);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let obs = ObservationSpace::builder()
-        .ctrl(0..model.nu)
+        .ctrl(0..dim(model.nu))
         .build(&model)
         .expect("obs with ctrl");
     let act = ActionSpace::builder()
@@ -354,12 +355,12 @@ fn check_8_batch_parity() -> Check {
     // Create N data instances with different states.
     let mut datas: Vec<_> = (0..n_envs)
         .map(|i| {
-            let mut d = model.make_data();
+            let mut d = mujoco::make_data(&model);
             let fi = i as f64;
             d.qpos[0] = fi * 0.1;
             d.qpos[1] = -fi * 0.05;
             d.qvel[0] = fi * 0.2;
-            d.forward(&model).expect("forward");
+            sim_bridge::forward_checked(&model, &mut d).expect("forward");
             d
         })
         .collect();

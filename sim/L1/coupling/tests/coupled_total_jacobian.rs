@@ -23,8 +23,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const PLATEN_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -41,8 +41,8 @@ const KAPPA: f64 = 3.0e4;
 #[test]
 fn total_force_jacobian_wrt_height_matches_resolve_fd() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     // Same block / contact params as the S1/S2 gates (n_per_edge=4, edge=0.1,
     // μ=3e4, dt=1e-3, κ=3e4, d̂=1e-2). The soft state starts at rest.
     let coupling: StaggeredCoupling = StaggeredCoupling::new(

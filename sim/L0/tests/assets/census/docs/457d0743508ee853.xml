@@ -1,1 +1,0 @@
-<mujoco><default><tendon range="-1 1"/></default><worldbody><body><joint name="j" type="hinge"/><geom size=".1"/></body></worldbody><tendon><fixed name="t" limited="true"><joint joint="j" coef="1"/></fixed></tendon></mujoco>

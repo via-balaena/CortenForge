@@ -224,8 +224,8 @@ fn setup(
     println!("  Left: separated parts | Right: SDF-native animated finger");
     println!("  Orbit: left-drag | Pan: right-drag | Zoom: scroll\n");
 
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let mut data = mujoco::make_data(&model);
+    let _ = sim_bridge::forward_checked(&model, &mut data);
 
     spawn_model_geoms(
         &mut commands,

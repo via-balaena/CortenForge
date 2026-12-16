@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -30,7 +31,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -90,7 +98,7 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let clock = d.sensor_scalar(m, "clock").unwrap_or(0.0);
+                    let clock = sensor_scalar(m, d, "clock");
                     format!("clock={clock:.5}  time={:.5}", d.time)
                 })
                 .track_energy(0.5),
@@ -116,13 +124,13 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial displacement: 45° so the pendulum swings visually
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
     data.qpos[qpos_adr] = std::f64::consts::FRAC_PI_4;
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -161,7 +169,7 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("Clock Sensor");
-    let clock = data.sensor_scalar(&model, "clock").unwrap_or(0.0);
+    let clock = sensor_scalar(&model, &data, "clock");
     hud.scalar("clock", clock, 5);
     hud.scalar("time", data.time, 5);
     hud.scalar("error", (clock - data.time).abs(), 2);
@@ -183,7 +191,7 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let clock_sensor = data.sensor_scalar(&model, "clock").unwrap_or(0.0);
+    let clock_sensor = sensor_scalar(&model, &data, "clock");
     let time = data.time;
 
     // Pipeline check: sensor == data.time

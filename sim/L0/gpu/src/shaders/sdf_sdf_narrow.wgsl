@@ -305,10 +305,14 @@ fn sdf_sdf_narrow(@builtin(global_invocation_id) gid: vec3<u32>) {
             continue;
         }
 
-        // 6. Build pose matrices from this env's FK output
-        let src_pose = geom_pose_mat4(g1);
-        let dst_pose = geom_pose_mat4(g2);
-        let dst_pose_inv = geom_pose_inv_mat4(g2);
+        // 6. Build pose matrices from this env's FK output.
+        //    flip_normal == 0: source grid belongs to geom1 (A), destination to geom2 (B).
+        //    flip_normal != 0: source grid belongs to geom2 (B), destination to geom1 (A).
+        let g_src = select(g1, g2, params.flip_normal != 0u);
+        let g_dst = select(g2, g1, params.flip_normal != 0u);
+        let src_pose = geom_pose_mat4(g_src);
+        let dst_pose = geom_pose_mat4(g_dst);
+        let dst_pose_inv = geom_pose_inv_mat4(g_dst);
 
         // 7. Transform: src local → world
         let world = (src_pose * vec4<f32>(surface_local, 1.0)).xyz;
@@ -319,23 +323,21 @@ fn sdf_sdf_narrow(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 9. Query destination SDF distance
         let dst_dist = dst_trilinear(dst_local, dst_gm);
 
-        // 10. Contact test
-        // Not the CPU's test (see `sdf_plane_narrow.wgsl`'s contact test;
-        // ledger L180).
+        // 10. Contact test (GPU rule: dist < max(margin_a, margin_b), zero gap).
         if dst_dist >= params.contact_margin {
             continue;
         }
         let penetration = max(-dst_dist, 0.0);
 
-        // 11. Destination gradient for contact normal
+        // 11. Destination gradient for contact normal (outward from destination).
         let dst_grad = dst_gradient(dst_local, dst_gm);
         if dot(dst_grad, dst_grad) < 0.5 {
             continue;
         }
 
-        // 12. Normal convention — the CPU's where the geoms' indices rise
-        // with their bodies': the CPU lists a pair as MuJoCo's, equal types in
-        // the order tested, its normal from the first (ledger L180).
+        // 12. Normal points from geom1 (A) toward geom2 (B):
+        //     flip_normal == 0 (dst = B): outward from B points B→A, so negate.
+        //     flip_normal != 0 (dst = A): outward from A already points A→B.
         var normal_world = (dst_pose * vec4<f32>(dst_grad, 0.0)).xyz;
         if params.flip_normal == 0u {
             normal_world = -normal_world;

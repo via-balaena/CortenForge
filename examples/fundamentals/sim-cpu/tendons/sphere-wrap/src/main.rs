@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{physics_pos, vec3_from_vector};
 use sim_bevy::examples::{
@@ -31,7 +32,16 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{
+    forward_checked, geom_size, geom_xpos, joint_id, load_xml, sensor_id, sensor_slice, tendon_id,
+    wrap_xpos,
+};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sensor_id(model, name)?;
+    sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -113,8 +123,9 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let jid = m.joint_id("j1").unwrap();
-                    let q = d.qpos[m.jnt_qpos_adr[jid]].to_degrees();
+                    let jid = joint_id(m, "j1").unwrap();
+                    let qadr = usize::try_from(m.jnt_qposadr[jid]).unwrap_or(0);
+                    let q = d.qpos[qadr].to_degrees();
                     let wrap = d.ten_wrapnum[0] > 2;
                     format!(
                         "angle={q:+6.1}\u{00b0}  wrap={}",
@@ -146,8 +157,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_arm = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
     let mat_anchor =
@@ -215,9 +227,9 @@ fn draw_tendon_path(
     data: Res<PhysicsData>,
     mut range: Local<LenRange>,
 ) {
-    let tid = model.tendon_id("wrap_tendon").expect("tendon");
-    let adr = data.ten_wrapadr[tid];
-    let num = data.ten_wrapnum[tid];
+    let tid = tendon_id(&model, "wrap_tendon").expect("tendon");
+    let adr = usize::try_from(data.ten_wrapadr[tid]).unwrap_or(0);
+    let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
     if num < 2 {
         return;
     }
@@ -242,15 +254,16 @@ fn draw_tendon_path(
     for i in 0..num - 1 {
         let obj_a = data.wrap_obj[adr + i];
         let obj_b = data.wrap_obj[adr + i + 1];
-        let pa = data.wrap_xpos[adr + i];
-        let pb = data.wrap_xpos[adr + i + 1];
+        let pa = wrap_xpos(&data, adr + i);
+        let pb = wrap_xpos(&data, adr + i + 1);
 
         if obj_a >= 0 && obj_a == obj_b {
             let gid = obj_a as usize;
+            let center = geom_xpos(&data, gid);
             draw_sphere_arc(
                 &mut gizmos,
-                &data.geom_xpos[gid],
-                model.geom_size[gid].x,
+                &center,
+                geom_size(&model, gid).x,
                 &pa,
                 &pb,
                 24,
@@ -262,7 +275,7 @@ fn draw_tendon_path(
     }
 
     for i in 0..num {
-        let pos = vec3_from_vector(&data.wrap_xpos[adr + i]);
+        let pos = vec3_from_vector(&wrap_xpos(&data, adr + i));
         gizmos.sphere(Isometry3d::from_translation(pos), 0.006, color);
     }
 }
@@ -273,14 +286,15 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Sphere Wrap \u{2014} tendon wraps around sphere surface");
 
-    let jid = model.joint_id("j1").expect("j1");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
-    let tid = model.tendon_id("wrap_tendon").expect("tendon");
+    let jid = joint_id(&model, "j1").expect("j1");
+    let qadr = usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0);
+    let q = data.qpos[qadr];
+    let tid = tendon_id(&model, "wrap_tendon").expect("tendon");
     let num = data.ten_wrapnum[tid];
     let wrapping = num > 2;
 
-    let sensor_l = data.sensor_scalar(&model, "ten_pos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "ten_vel").unwrap_or(0.0);
+    let sensor_l = sensor_scalar(&model, &data, "ten_pos").unwrap_or(0.0);
+    let vel = sensor_scalar(&model, &data, "ten_vel").unwrap_or(0.0);
 
     hud.raw(format!("Joint angle: {:+7.2}\u{00b0}", q.to_degrees()));
     hud.raw(format!("Tendon L:    {sensor_l:.6}"));
@@ -307,7 +321,7 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let tid = model.tendon_id("wrap_tendon").expect("tendon");
+    let tid = tendon_id(&model, "wrap_tendon").expect("tendon");
     let num = data.ten_wrapnum[tid];
     if num > 2 {
         state.saw_wrap = true;

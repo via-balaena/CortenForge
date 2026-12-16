@@ -326,34 +326,71 @@ fn multiple_landscape_components_stack() {
     assert!(x1 < -0.5, "particle 1 should move toward -1 well: x1={x1}");
 }
 
+// ── 10. PassiveStack handle: reset_stochastic & disable_stochastic ───────
+
+#[test]
+fn passive_stack_reset_and_disable_stochastic() {
+    let mut env = ThermCircuitEnv::builder(1)
+        .gamma(1.0)
+        .k_b_t(1.0)
+        .seed(123)
+        .timestep(0.001)
+        .sub_steps(10)
+        .reward(|_m, _d| 0.0)
+        .build()
+        .unwrap();
+
+    assert_eq!(env.passive_stack().components().len(), 1);
+
+    // Run 1: stochastic noise active
+    env.reset().unwrap();
+    env.step(&Tensor::zeros(&[0])).unwrap();
+    let v_run1 = env.data().qvel[0];
+    assert!(v_run1.is_finite() && v_run1.abs() > 0.0);
+
+    // Run 2 after reset_stochastic: identical trajectory
+    env.reset_stochastic();
+    env.reset().unwrap();
+    env.step(&Tensor::zeros(&[0])).unwrap();
+    let v_run2 = env.data().qvel[0];
+    assert_eq!(v_run1.to_bits(), v_run2.to_bits());
+
+    // Run 3 under disable_stochastic: zero noise from rest → zero velocity
+    let _guard = env.disable_stochastic();
+    env.reset().unwrap();
+    env.step(&Tensor::zeros(&[0])).unwrap();
+    assert_abs_diff_eq!(env.data().qvel[0], 0.0, epsilon = 1e-15);
+}
+
 // ── Phase 1 regression tests (moved from lib.rs) ───────────────────────
 
 mod mjcf {
     use approx::assert_abs_diff_eq;
+    use sim_bridge::{actuator_name, dim, joint_name, load_xml, step_checked};
     use sim_therm_env::generate_mjcf;
 
     #[test]
     fn mjcf_parses_1_particle() {
         let xml = generate_mjcf(1, 1, 0.001, (0.0, 10.0));
-        sim_mjcf::load_model(&xml).unwrap();
+        load_xml(&xml).unwrap();
     }
 
     #[test]
     fn mjcf_parses_2_particles() {
         let xml = generate_mjcf(2, 1, 0.001, (0.0, 10.0));
-        sim_mjcf::load_model(&xml).unwrap();
+        load_xml(&xml).unwrap();
     }
 
     #[test]
     fn mjcf_parses_8_particles() {
         let xml = generate_mjcf(8, 4, 0.001, (0.0, 10.0));
-        sim_mjcf::load_model(&xml).unwrap();
+        load_xml(&xml).unwrap();
     }
 
     #[test]
     fn dimensions_1_particle_1_ctrl() {
         let xml = generate_mjcf(1, 1, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
+        let model = load_xml(&xml).unwrap();
         assert_eq!(model.nq, 1, "nq");
         assert_eq!(model.nv, 1, "nv");
         assert_eq!(model.nu, 1, "nu");
@@ -362,7 +399,7 @@ mod mjcf {
     #[test]
     fn dimensions_2_particles_1_ctrl() {
         let xml = generate_mjcf(2, 1, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
+        let model = load_xml(&xml).unwrap();
         assert_eq!(model.nq, 2, "nq");
         assert_eq!(model.nv, 2, "nv");
         assert_eq!(model.nu, 1, "nu");
@@ -371,7 +408,7 @@ mod mjcf {
     #[test]
     fn dimensions_8_particles_4_ctrl() {
         let xml = generate_mjcf(8, 4, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
+        let model = load_xml(&xml).unwrap();
         assert_eq!(model.nq, 8, "nq");
         assert_eq!(model.nv, 8, "nv");
         assert_eq!(model.nu, 4, "nu");
@@ -380,7 +417,7 @@ mod mjcf {
     #[test]
     fn dimensions_no_actuators() {
         let xml = generate_mjcf(3, 0, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
+        let model = load_xml(&xml).unwrap();
         assert_eq!(model.nq, 3, "nq");
         assert_eq!(model.nv, 3, "nv");
         assert_eq!(model.nu, 0, "nu");
@@ -389,26 +426,30 @@ mod mjcf {
     #[test]
     fn joint_names() {
         let xml = generate_mjcf(3, 0, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
-        let names: Vec<Option<&str>> = model.jnt_name.iter().map(|n| n.as_deref()).collect();
+        let model = load_xml(&xml).unwrap();
+        let names: Vec<Option<&str>> = (0..dim(model.njnt))
+            .map(|i| joint_name(&model, i))
+            .collect();
         assert_eq!(names, vec![Some("x0"), Some("x1"), Some("x2")]);
     }
 
     #[test]
     fn actuator_names() {
         let xml = generate_mjcf(3, 2, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
-        let names: Vec<Option<&str>> = model.actuator_name.iter().map(|n| n.as_deref()).collect();
+        let model = load_xml(&xml).unwrap();
+        let names: Vec<Option<&str>> = (0..dim(model.nu))
+            .map(|i| actuator_name(&model, i))
+            .collect();
         assert_eq!(names, vec![Some("ctrl_0"), Some("ctrl_1")]);
     }
 
     #[test]
     fn zero_gain_actuator_produces_zero_force() {
         let xml = generate_mjcf(1, 1, 0.001, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
-        let mut data = model.make_data();
+        let model = load_xml(&xml).unwrap();
+        let mut data = mujoco::make_data(&model);
         data.ctrl[0] = 5.0;
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
         assert_abs_diff_eq!(data.qpos[0], 0.0, epsilon = 1e-15);
         assert_abs_diff_eq!(data.qvel[0], 0.0, epsilon = 1e-15);
         assert_abs_diff_eq!(data.qfrc_actuator[0], 0.0, epsilon = 1e-15);
@@ -417,7 +458,7 @@ mod mjcf {
     #[test]
     fn custom_timestep() {
         let xml = generate_mjcf(1, 0, 0.005, (0.0, 10.0));
-        let model = sim_mjcf::load_model(&xml).unwrap();
-        assert_abs_diff_eq!(model.timestep, 0.005, epsilon = 1e-15);
+        let model = load_xml(&xml).unwrap();
+        assert_abs_diff_eq!(model.opt.timestep, 0.005, epsilon = 1e-15);
     }
 }

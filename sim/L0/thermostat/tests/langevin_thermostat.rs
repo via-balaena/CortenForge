@@ -16,8 +16,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use sim_core::test_fixtures::sho_1d;
-use sim_core::{DVector, Data, Integrator, Model};
+use mujoco::{Integrator, MjData, MjModel};
+use nalgebra::DVector;
+use sim_bridge::fixtures::sho_1d;
+use sim_bridge::{dim, forward_checked, step_checked};
 use sim_thermostat::test_utils::{WelfordOnline, assert_within_n_sigma};
 use sim_thermostat::{LangevinThermostat, PassiveComponent, PassiveStack};
 
@@ -33,11 +35,15 @@ fn test_sho_model_invariants() {
 
     assert_eq!(model.nv, 1, "model.nv must be 1");
     assert_eq!(model.nq, 1, "model.nq must be 1");
-    assert_eq!(model.timestep, 0.001, "model.timestep must be 0.001");
-    assert!(
-        matches!(model.integrator, Integrator::Euler),
-        "model.integrator must be Euler, got {:?}",
-        model.integrator,
+    assert_eq!(
+        model.opt.timestep, 0.001,
+        "model.opt.timestep must be 0.001"
+    );
+    assert_eq!(
+        model.opt.integrator,
+        Integrator::Euler as i32,
+        "model.opt.integrator must be Euler, got {}",
+        model.opt.integrator,
     );
 
     // Body 0 is the world body, body 1 is the user body. The user
@@ -57,10 +63,10 @@ fn test_sho_model_invariants() {
     // call forward (computes qacc without integrating), and assert
     // qacc[0] ≈ -0.5. Spring force is F = −k·(x − springref) =
     // −1·(0.5 − 0) = −0.5; mass is 1.0; so qacc = −0.5.
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.qvel[0] = 0.0;
-    data.forward(&model).expect("forward should succeed");
+    forward_checked(&model, &mut data).expect("forward should succeed");
     assert!(
         (data.qacc[0] - (-0.5)).abs() < 1e-12,
         "spring force sanity: expected qacc[0] = -0.5, got {}",
@@ -108,11 +114,11 @@ fn test_equipartition_central_parameter_set() {
 
     for i in 0..n_traj {
         let mut model = sho_1d();
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
 
         let stack = PassiveStack::builder()
             .with(LangevinThermostat::new(
-                DVector::from_element(model.nv, gamma_value),
+                DVector::from_element(dim(model.nv), gamma_value),
                 k_b_t,
                 seed_base,
                 i as u64,
@@ -122,13 +128,13 @@ fn test_equipartition_central_parameter_set() {
 
         // Burn in (no measurement).
         for _ in 0..n_burn_in {
-            data.step(&model).expect("burn-in step");
+            step_checked(&model, &mut data).expect("burn-in step");
         }
 
         // Inner accumulator: collect per-step ½v² for this trajectory.
         let mut traj = WelfordOnline::new();
         for _ in 0..n_measure {
-            data.step(&model).expect("measure step");
+            step_checked(&model, &mut data).expect("measure step");
             traj.push(0.5 * 1.0 * data.qvel[0] * data.qvel[0]);
         }
 
@@ -193,11 +199,11 @@ fn test_equipartition_sweep_gamma_t() {
 
             for i in 0..n_traj_per_combo {
                 let mut model = sho_1d();
-                let mut data = model.make_data();
+                let mut data = mujoco::make_data(&model);
 
                 let stack = PassiveStack::builder()
                     .with(LangevinThermostat::new(
-                        DVector::from_element(model.nv, gamma_value),
+                        DVector::from_element(dim(model.nv), gamma_value),
                         k_b_t,
                         seed_base,
                         i as u64,
@@ -206,11 +212,11 @@ fn test_equipartition_sweep_gamma_t() {
                 stack.try_install(&mut model).unwrap();
 
                 for _ in 0..n_burn_in {
-                    data.step(&model).expect("burn-in");
+                    step_checked(&model, &mut data).expect("burn-in");
                 }
                 let mut traj = WelfordOnline::new();
                 for _ in 0..n_measure {
-                    data.step(&model).expect("measure");
+                    step_checked(&model, &mut data).expect("measure");
                     traj.push(0.5 * 1.0 * data.qvel[0] * data.qvel[0]);
                 }
                 across_trajectories.push(traj.mean());
@@ -237,7 +243,7 @@ struct CountingWrapper {
 }
 
 impl PassiveComponent for CountingWrapper {
-    fn apply(&self, model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
         self.counter.fetch_add(1, Ordering::SeqCst);
         self.inner.apply(model, data, qfrc_out);
     }
@@ -246,20 +252,20 @@ impl PassiveComponent for CountingWrapper {
     // a separate concern (a Phase 5+ wrapper-composition question).
 }
 
-/// Per spec §8: `cb_passive` fires exactly once per `data.step` call.
+/// Per spec §8: `cb_passive` fires exactly once per `step` call.
 /// Hard equality, not approximate. Future stateful `cb_passive`
 /// consumers can copy this pattern.
 #[test]
 fn test_callback_firing_count() {
     let mut model = sho_1d();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let counter = Arc::new(AtomicUsize::new(0));
     let stack = PassiveStack::builder()
         .with(CountingWrapper {
             counter: Arc::clone(&counter),
             inner: LangevinThermostat::new(
-                DVector::from_element(model.nv, 0.1),
+                DVector::from_element(dim(model.nv), 0.1),
                 1.0,
                 0x00C0_FFEE_u64,
                 0,
@@ -270,13 +276,13 @@ fn test_callback_firing_count() {
 
     let k_steps = 1_000;
     for _ in 0..k_steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     assert_eq!(
         counter.load(Ordering::SeqCst),
         k_steps,
-        "cb_passive should fire exactly once per data.step (hard equality, no flake)",
+        "cb_passive should fire exactly once per step (hard equality, no flake)",
     );
 }
 
@@ -298,12 +304,12 @@ fn test_reproducibility_from_seed() {
     let n_steps = 10_000;
 
     let mut model1 = sho_1d();
-    let mut data1 = model1.make_data();
+    let mut data1 = mujoco::make_data(&model1);
     let stack1 = PassiveStack::builder()
         // Reproducibility pair: both thermostats use identical
         // (master_seed, traj_id) — Ch 40 §3.4 (b).
         .with(LangevinThermostat::new(
-            DVector::from_element(model1.nv, 0.1),
+            DVector::from_element(dim(model1.nv), 0.1),
             1.0,
             seed,
             0,
@@ -312,10 +318,10 @@ fn test_reproducibility_from_seed() {
     stack1.try_install(&mut model1).unwrap();
 
     let mut model2 = sho_1d();
-    let mut data2 = model2.make_data();
+    let mut data2 = mujoco::make_data(&model2);
     let stack2 = PassiveStack::builder()
         .with(LangevinThermostat::new(
-            DVector::from_element(model2.nv, 0.1),
+            DVector::from_element(dim(model2.nv), 0.1),
             1.0,
             seed,
             0,
@@ -324,8 +330,8 @@ fn test_reproducibility_from_seed() {
     stack2.try_install(&mut model2).unwrap();
 
     for _ in 0..n_steps {
-        data1.step(&model1).expect("sim 1 step");
-        data2.step(&model2).expect("sim 2 step");
+        step_checked(&model1, &mut data1).expect("sim 1 step");
+        step_checked(&model2, &mut data2).expect("sim 2 step");
     }
 
     assert_eq!(
@@ -355,11 +361,11 @@ fn test_reproducibility_from_seed() {
 #[test]
 fn test_stochastic_gating_sanity() {
     let mut model = sho_1d();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     let stack = PassiveStack::builder()
         .with(LangevinThermostat::new(
-            DVector::from_element(model.nv, 0.1),
+            DVector::from_element(dim(model.nv), 0.1),
             1.0,
             0x00C0_FFEE_u64,
             0,
@@ -374,19 +380,8 @@ fn test_stochastic_gating_sanity() {
     // Disable noise for the decay phase.
     {
         let _guard = stack.disable_stochastic();
-        // Amplitude time constant of the underdamped oscillator is
-        // 2M/γ = 20 time units = 20_000 steps. Run 10× that to land
-        // in numerical-floor territory: envelope ≈ exp(-10) ≈ 4.5e-5,
-        // ~22× margin under the 1e-3 threshold below.
-        //
-        // Note: M/γ = 10 would be the time constant for free-particle
-        // velocity decay or for underdamped-oscillator ENERGY decay
-        // (energy ∝ amplitude², so energy decays at twice the
-        // amplitude rate). Neither matches what we check here — we
-        // check qpos and qvel, both of which scale with amplitude,
-        // so the relevant time constant is 2M/γ = 20.
         for _ in 0..200_000 {
-            data.step(&model).expect("decay step");
+            step_checked(&model, &mut data).expect("decay step");
         }
         assert!(
             data.qvel[0].abs() < 1e-3 && data.qpos[0].abs() < 1e-3,
@@ -396,12 +391,7 @@ fn test_stochastic_gating_sanity() {
         );
     } // guard drops here, stochastic re-enabled
 
-    // One step with noise re-enabled. Expected kick magnitude ≈ σ·h
-    // = sqrt(2γkT/h)·h = sqrt(2·0.1·1·1000)·0.001 ≈ 0.014. We assert
-    // a threshold an order of magnitude below the kick to remain
-    // robust against single-sample variance while still catching
-    // "noise didn't re-engage" failures.
-    data.step(&model).expect("post-guard step");
+    step_checked(&model, &mut data).expect("post-guard step");
     assert!(
         data.qvel[0].abs() > 1e-3,
         "guard drop should re-energize the system; got qvel={}",

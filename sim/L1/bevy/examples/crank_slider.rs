@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use sim_bevy::camera::OrbitCamera;
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
 use sim_bevy::prelude::{SimViewerPlugin, load_model};
+use sim_bridge::{body_xmat, body_xpos, forward_checked, step_checked};
 
 // ============================================================================
 // MJCF Model Definition
@@ -137,10 +138,10 @@ fn main() {
 
 fn setup(mut commands: Commands) {
     let model = load_model(CRANK_SLIDER_MJCF).expect("Failed to load MJCF");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Initial configuration set by MJCF body positions
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Start motor: constant ctrl=1.0 → torque = gear × ctrl = 5 N·m
     // With damping=0.8, terminal ω ≈ 6.25 rad/s ≈ 60 RPM
@@ -200,8 +201,8 @@ fn to_bevy(x: f64, y: f64, z: f64) -> Vec3 {
 
 /// Compute crank tip position in physics frame from xpos/xmat.
 fn crank_tip_world(data: &PhysicsData) -> (f64, f64, f64) {
-    let pivot = &data.xpos[CRANK_BODY];
-    let mat = &data.xmat[CRANK_BODY];
+    let pivot = body_xpos(data, CRANK_BODY);
+    let mat = body_xmat(data, CRANK_BODY);
     (
         pivot.x + mat[(0, 0)] * CRANK_R,
         pivot.y + mat[(1, 0)] * CRANK_R,
@@ -211,8 +212,8 @@ fn crank_tip_world(data: &PhysicsData) -> (f64, f64, f64) {
 
 /// Compute rod far-end position in physics frame from xpos/xmat.
 fn rod_far_end_world(data: &PhysicsData) -> (f64, f64, f64) {
-    let origin = &data.xpos[ROD_BODY];
-    let mat = &data.xmat[ROD_BODY];
+    let origin = body_xpos(data, ROD_BODY);
+    let mat = body_xmat(data, ROD_BODY);
     (
         origin.x + mat[(0, 0)] * ROD_L,
         origin.y + mat[(1, 0)] * ROD_L,
@@ -235,9 +236,9 @@ fn dist3(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
 /// Step physics in sync with wall-clock time.
 fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -266,7 +267,7 @@ fn restart(
     data.qpos[1] = 0.3; // rod pos.x (at crank tip when θ=0)
     data.qpos[4] = 1.0; // rod quat.w (identity)
 
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Restart motor
     data.ctrl[0] = 1.0;
@@ -282,7 +283,7 @@ fn restart(
 /// Draw the crank-slider mechanism with gizmos.
 fn draw_mechanism(data: Res<PhysicsData>, mut gizmos: Gizmos) {
     // --- Crank arm ---
-    let pivot = &data.xpos[CRANK_BODY];
+    let pivot = body_xpos(&data, CRANK_BODY);
     let pivot_b = to_bevy(pivot.x, pivot.y, pivot.z);
     let tip = crank_tip_world(&data);
     let tip_b = to_bevy(tip.0, tip.1, tip.2);
@@ -290,7 +291,7 @@ fn draw_mechanism(data: Res<PhysicsData>, mut gizmos: Gizmos) {
     let crank_color = Color::srgb(0.3, 0.5, 0.85);
     gizmos.line(pivot_b, tip_b, crank_color);
     // Thicken crank arm with parallel lines
-    let crank_mat = &data.xmat[CRANK_BODY];
+    let crank_mat = body_xmat(&data, CRANK_BODY);
     let cy = (crank_mat[(0, 1)], crank_mat[(1, 1)], crank_mat[(2, 1)]);
     let cz = (crank_mat[(0, 2)], crank_mat[(1, 2)], crank_mat[(2, 2)]);
     let offset = 0.012_f64;
@@ -304,7 +305,7 @@ fn draw_mechanism(data: Res<PhysicsData>, mut gizmos: Gizmos) {
     }
 
     // --- Connecting rod ---
-    let rod_origin = &data.xpos[ROD_BODY];
+    let rod_origin = body_xpos(&data, ROD_BODY);
     let rod_start_b = to_bevy(rod_origin.x, rod_origin.y, rod_origin.z);
     let rod_end = rod_far_end_world(&data);
     let rod_end_b = to_bevy(rod_end.0, rod_end.1, rod_end.2);
@@ -312,7 +313,7 @@ fn draw_mechanism(data: Res<PhysicsData>, mut gizmos: Gizmos) {
     let rod_color = Color::srgb(0.6, 0.6, 0.6);
     gizmos.line(rod_start_b, rod_end_b, rod_color);
     // Thicken rod
-    let rod_mat = &data.xmat[ROD_BODY];
+    let rod_mat = body_xmat(&data, ROD_BODY);
     let ry = (rod_mat[(0, 1)], rod_mat[(1, 1)], rod_mat[(2, 1)]);
     let rz = (rod_mat[(0, 2)], rod_mat[(1, 2)], rod_mat[(2, 2)]);
     let rod_offset = 0.008_f64;
@@ -326,7 +327,7 @@ fn draw_mechanism(data: Res<PhysicsData>, mut gizmos: Gizmos) {
     }
 
     // --- Slider (box outline in XZ physics plane = XY Bevy plane) ---
-    let slider_pos = &data.xpos[SLIDER_BODY];
+    let slider_pos = body_xpos(&data, SLIDER_BODY);
     let slider_b = to_bevy(slider_pos.x, slider_pos.y, slider_pos.z);
     let bs = 0.06_f32;
     let slider_color = Color::srgb(0.85, 0.25, 0.2);
@@ -381,7 +382,7 @@ fn window_hud(data: Res<PhysicsData>, show: Res<ShowControls>, mut windows: Quer
     }
 
     let theta = data.qpos[0];
-    let x_meas = data.xpos[SLIDER_BODY].x;
+    let x_meas = body_xpos(&data, SLIDER_BODY).x;
     let x_pred = predicted_x(theta);
     let error = (x_meas - x_pred).abs();
     let omega = data.qvel[0];
@@ -406,7 +407,7 @@ fn console_hud(data: Res<PhysicsData>, mut timer: ResMut<HudTimer>) {
     timer.last_print_time = data.time;
 
     let theta = data.qpos[0];
-    let x_meas = data.xpos[SLIDER_BODY].x;
+    let x_meas = body_xpos(&data, SLIDER_BODY).x;
     let x_pred = predicted_x(theta);
     let error = (x_meas - x_pred).abs();
     let omega = data.qvel[0];
@@ -414,11 +415,11 @@ fn console_hud(data: Res<PhysicsData>, mut timer: ResMut<HudTimer>) {
 
     // Constraint violation: crank tip vs rod origin, rod far end vs slider
     let tip = crank_tip_world(&data);
-    let rod_origin = &data.xpos[ROD_BODY];
+    let rod_origin = body_xpos(&data, ROD_BODY);
     let c1_err = dist3(tip, (rod_origin.x, rod_origin.y, rod_origin.z));
 
     let rod_end = rod_far_end_world(&data);
-    let slider_pos = &data.xpos[SLIDER_BODY];
+    let slider_pos = body_xpos(&data, SLIDER_BODY);
     let c2_err = dist3(rod_end, (slider_pos.x, slider_pos.y, slider_pos.z));
 
     println!(

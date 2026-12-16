@@ -23,6 +23,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, SleepState};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     GeomBodyId, PhysicsHud, SleepMaterials, ValidationHarness, render_physics_hud,
@@ -33,8 +34,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::SleepState;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -61,6 +61,14 @@ const MJCF: &str = r#"
 
 const NUM_BOXES: usize = 5;
 const REPORT_TIME: f64 = 15.0;
+
+fn nbody_awake(data: &MjData) -> usize {
+    usize::try_from(data.nbody_awake.max(0)).unwrap_or(0)
+}
+
+fn body_sleep_state(data: &MjData, id: usize) -> SleepState {
+    SleepState::try_from(data.body_awake[id]).unwrap_or(SleepState::Awake)
+}
 
 // ── Resources ─────────────────────────────────────────────────────────────
 
@@ -100,7 +108,7 @@ fn main() {
                     format!(
                         "t={:.1}s  awake={}/{}",
                         d.time,
-                        d.nbody_awake().saturating_sub(1),
+                        nbody_awake(d).saturating_sub(1),
                         NUM_BOXES,
                     )
                 }),
@@ -129,8 +137,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     let awake_mat = materials.add(MetalPreset::Anodized(Color::srgb(0.95, 0.45, 0.15)).material());
     let asleep_mat = materials.add(MetalPreset::Anodized(Color::srgb(0.35, 0.50, 0.70)).material());
@@ -155,7 +163,9 @@ fn setup(
         &data,
         &overrides,
         |cmds, geom_id, _name| {
-            cmds.insert(GeomBodyId(model.geom_body[geom_id]));
+            cmds.insert(GeomBodyId(
+                usize::try_from(model.geom_bodyid[geom_id]).unwrap_or(0),
+            ));
         },
     );
 
@@ -184,20 +194,21 @@ fn track_validation(
     let t = data.0.time;
 
     if val.all_awake_at_start.is_none() && t >= 0.1 {
-        val.all_awake_at_start = Some(data.0.nbody_awake() == NUM_BOXES + 1);
+        val.all_awake_at_start = Some(nbody_awake(&data.0) == NUM_BOXES + 1);
     }
 
     if val.all_asleep_by_6.is_none() && t >= 6.0 {
-        val.all_asleep_by_6 = Some(data.0.nbody_awake() == 1);
+        val.all_asleep_by_6 = Some(nbody_awake(&data.0) == 1);
     }
 
     if val.sleeping_qvel_zero.is_none() && t >= 6.5 {
         let mut qvel_ok = true;
         let mut qacc_ok = true;
-        for body_id in 1..model.0.nbody {
-            if data.0.body_sleep_state[body_id] == SleepState::Asleep {
-                let dof_adr = model.0.body_dof_adr[body_id].expect("the body has dofs");
-                let nv = model.0.body_dof_num[body_id];
+        for body_id in 1..sim_bridge::dim(model.0.nbody) {
+            if body_sleep_state(&data.0, body_id) == SleepState::Asleep {
+                let dof_adr =
+                    usize::try_from(model.0.body_dofadr[body_id]).expect("the body has dofs");
+                let nv = usize::try_from(model.0.body_dofnum[body_id]).unwrap_or(0);
                 for i in 0..nv {
                     if data.0.qvel[dof_adr + i] != 0.0 {
                         qvel_ok = false;
@@ -252,14 +263,14 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.scalar("time", data.0.time, 1);
     hud.raw(format!(
         "awake  {} / {}",
-        data.0.nbody_awake().saturating_sub(1),
+        nbody_awake(&data.0).saturating_sub(1),
         NUM_BOXES
     ));
     hud.section("Per-Body State");
     for i in 0..NUM_BOXES {
         let body_name = format!("box_{i}");
-        let body_id = model.0.body_id(&body_name).expect("body exists");
-        let state = match data.0.body_sleep_state[body_id] {
+        let body_id = sim_bridge::body_id(&model.0, &body_name).expect("body exists");
+        let state = match body_sleep_state(&data.0, body_id) {
             SleepState::Awake => "Awake",
             SleepState::Asleep => "Asleep",
             SleepState::Static => "Static",

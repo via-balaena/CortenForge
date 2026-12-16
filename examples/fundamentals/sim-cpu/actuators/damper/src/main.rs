@@ -28,6 +28,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{GainType, MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -38,8 +39,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::GainType;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -82,6 +82,14 @@ const KV: f64 = 0.03;
 const OMEGA_0: f64 = 10.0;
 const TAU: f64 = I_EFF / KV; // 2.75 s
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -109,8 +117,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let force = d.sensor_scalar(m, "act_force").unwrap_or(0.0);
-                    let vel = d.sensor_scalar(m, "jvel").unwrap_or(0.0);
+                    let force = sensor_scalar(m, d, "act_force");
+                    let vel = sensor_scalar(m, d, "jvel");
                     format!("force={force:.3}  ω={vel:.2}")
                 }),
         )
@@ -135,13 +143,13 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set initial angular velocity: ω₀ = 10 rad/s
-    let dof_adr = model.jnt_dof_adr[0];
+    let dof_adr = sim_bridge::dim(i64::from(model.jnt_dofadr[0]));
     data.qvel[dof_adr] = OMEGA_0;
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors",
@@ -178,7 +186,7 @@ fn setup(
 // ── Control ─────────────────────────────────────────────────────────────────
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
-    data.set_ctrl(0, CTRL_DAMPING);
+    data.ctrl[0] = CTRL_DAMPING;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -187,8 +195,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Damper Actuator");
 
-    let brake = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let brake = sensor_scalar(&model, &data, "act_force");
+    let vel = sensor_scalar(&model, &data, "jvel");
     let expected_vel = OMEGA_0 * (-data.time / TAU).exp();
     let decay_pct = (1.0 - vel / OMEGA_0) * 100.0;
 
@@ -220,8 +228,8 @@ fn damper_diagnostics(
     mut val: ResMut<DamperValidation>,
 ) {
     let time = data.time;
-    let force_sensor = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let force_sensor = sensor_scalar(&model, &data, "act_force");
+    let vel = sensor_scalar(&model, &data, "jvel");
 
     // Collect samples every ~50ms for the first 8s (covers ~3 time constants)
     if time <= 8.0 {
@@ -263,8 +271,7 @@ fn damper_diagnostics(
         }
 
         // Check 4: Affine gain path (structural)
-        let gaintype_ok = !model.actuator_gaintype.is_empty()
-            && matches!(model.actuator_gaintype[0], GainType::Affine);
+        let gaintype_ok = model.actuator_gaintype.first().copied() == Some(GainType::Affine as i32);
 
         let checks = vec![
             Check {
@@ -295,7 +302,11 @@ fn damper_diagnostics(
                 pass: gaintype_ok,
                 detail: format!(
                     "actuator_gaintype[0] = {:?}",
-                    model.actuator_gaintype.first()
+                    model
+                        .actuator_gaintype
+                        .first()
+                        .copied()
+                        .map(GainType::try_from)
                 ),
             },
         ];

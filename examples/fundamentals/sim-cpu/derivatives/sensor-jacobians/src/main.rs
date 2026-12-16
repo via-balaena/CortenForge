@@ -23,13 +23,16 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use nalgebra::DVector;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, mjd_transition_fd};
+use sim_bridge::{
+    Check, DerivativeConfig, forward_checked, load_xml, print_report, sensor_id, sensor_slice,
+    step_checked, transition_derivatives_fd,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -76,6 +79,13 @@ const MJCF: &str = r#"
 
 /// The rows of C and D: the model's three scalar sensors, in order.
 const SENSOR_NAMES: [&str; 3] = ["pos", "vel", "force"];
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── Resources ─────────────────────────────────────────────────────────────
 
@@ -162,11 +172,11 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.ctrl[0] = 0.1;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors, nsensordata={}",
@@ -174,15 +184,12 @@ fn setup(
     );
 
     // Compute derivatives WITH sensor derivatives
-    let config = DerivativeConfig {
-        use_analytical: false,
-        compute_sensor_derivatives: true,
-        ..Default::default()
-    };
-    let derivs = mjd_transition_fd(&model, &data, &config).expect("mjd_transition_fd");
+    let config = DerivativeConfig::default();
+    let derivs =
+        transition_derivatives_fd(&model, &data, &config, true).expect("transition_derivatives_fd");
 
-    let c = derivs.C.as_ref().expect("C should be Some");
-    let d = derivs.D.as_ref().expect("D should be Some");
+    let c = derivs.c.as_ref().expect("C should be Some");
+    let d = derivs.d.as_ref().expect("D should be Some");
 
     println!("\n  C ({}x{}) — dsensor/dstate:", c.nrows(), c.ncols());
     for (r, name) in SENSOR_NAMES.iter().enumerate().take(c.nrows()) {
@@ -201,13 +208,13 @@ fn setup(
     let x0 = DVector::from_vec(vec![data.qpos[0], data.qvel[0]]);
     let u0 = data.ctrl[0];
     let sensor0 = [
-        data.sensor_scalar(&model, "pos").unwrap_or(0.0),
-        data.sensor_scalar(&model, "vel").unwrap_or(0.0),
+        sensor_scalar(&model, &data, "pos"),
+        sensor_scalar(&model, &data, "vel"),
     ];
 
     // Validation checks
-    let c_some = derivs.C.is_some();
-    let d_some = derivs.D.is_some();
+    let c_some = derivs.c.is_some();
+    let d_some = derivs.d.is_some();
     let c_dims_ok = c.nrows() == 3 && c.ncols() == 2;
     let d_dims_ok = d.nrows() == 3 && d.ncols() == 1;
     let c_nonzero = c.iter().any(|v| v.abs() > 1e-15);
@@ -302,9 +309,9 @@ fn gated_step(
         data.ctrl[0] = 0.0;
     }
     release.accumulator += time.delta_secs_f64();
-    while release.accumulator >= model.timestep {
-        release.accumulator -= model.timestep;
-        data.step(&model).expect("step");
+    while release.accumulator >= model.opt.timestep {
+        release.accumulator -= model.opt.timestep;
+        step_checked(&model, &mut data).expect("step");
     }
 }
 
@@ -368,8 +375,8 @@ fn update_hud(
         let pred_vel = r.sensor0[1] + dy_pred[1];
 
         // Actual sensor readings
-        let actual_pos = data.sensor_scalar(&model, "pos").unwrap_or(0.0);
-        let actual_vel = data.sensor_scalar(&model, "vel").unwrap_or(0.0);
+        let actual_pos = sensor_scalar(&model, &data, "pos");
+        let actual_vel = sensor_scalar(&model, &data, "vel");
 
         let err_pos = (pred_pos - actual_pos).abs();
         let err_vel = (pred_vel - actual_vel).abs();

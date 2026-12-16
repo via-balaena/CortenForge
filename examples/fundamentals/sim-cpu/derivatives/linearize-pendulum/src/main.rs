@@ -29,8 +29,10 @@ use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, mjd_transition_fd};
+use sim_bridge::{
+    Check, DerivativeConfig, forward_checked, load_xml, print_report, step_checked,
+    transition_derivatives_fd,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -156,10 +158,10 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Build model and set upright equilibrium
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = PI;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, nv={}",
@@ -167,14 +169,12 @@ fn setup(
     );
 
     // Compute pure FD derivatives
-    let config = DerivativeConfig {
-        use_analytical: false,
-        ..Default::default()
-    };
-    let derivs = mjd_transition_fd(&model, &data, &config).expect("mjd_transition_fd");
+    let config = DerivativeConfig::default();
+    let derivs = transition_derivatives_fd(&model, &data, &config, false)
+        .expect("transition_derivatives_fd");
 
-    let a = &derivs.A;
-    let b = &derivs.B;
+    let a = &derivs.a;
+    let b = &derivs.b;
 
     println!("\n  A matrix ({}x{}):", a.nrows(), a.ncols());
     for r in 0..a.nrows() {
@@ -230,11 +230,11 @@ fn setup(
         },
         Check {
             name: "C, D are None",
-            pass: derivs.C.is_none() && derivs.D.is_none(),
+            pass: derivs.c.is_none() && derivs.d.is_none(),
             detail: format!(
                 "C={}, D={}",
-                if derivs.C.is_some() { "Some" } else { "None" },
-                if derivs.D.is_some() { "Some" } else { "None" }
+                if derivs.c.is_some() { "Some" } else { "None" },
+                if derivs.d.is_some() { "Some" } else { "None" }
             ),
         },
     ];
@@ -268,8 +268,8 @@ fn setup(
         a: a.clone(),
         b: b.clone(),
         eigs,
-        has_c: derivs.C.is_some(),
-        has_d: derivs.D.is_some(),
+        has_c: derivs.c.is_some(),
+        has_d: derivs.d.is_some(),
     });
 
     commands.insert_resource(PhysicsModel(model));
@@ -297,14 +297,14 @@ fn gated_step(
     if !release.released {
         release.released = true;
         data.qpos[0] = PI + 0.01;
-        data.forward(&model).expect("forward after nudge");
+        forward_checked(&model, &mut data).expect("forward after nudge");
     }
 
     // Step physics in real time
     release.accumulator += time.delta_secs_f64();
-    while release.accumulator >= model.timestep {
-        release.accumulator -= model.timestep;
-        data.step(&model).expect("step");
+    while release.accumulator >= model.opt.timestep {
+        release.accumulator -= model.opt.timestep;
+        step_checked(&model, &mut data).expect("step");
     }
 }
 

@@ -23,8 +23,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xipos, forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const MU0: f64 = 3.0e4;
 
@@ -42,11 +42,11 @@ const BALL_MJCF: &str = r#"<mujoco>
 
 fn build_ball(mu: f64, rotating: bool) -> StaggeredCoupling {
     let model = load_model(BALL_MJCF).expect("ball MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     let half = 0.05_f64; // θ = 0.1 about Y
     data.qpos[0] = half.cos();
     data.qpos[2] = half.sin();
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -91,7 +91,7 @@ fn rotating_normal_changes_the_gradient() {
 fn rotating_normal_height_probes_match_fd() {
     let c = build_ball(MU0, true);
     // The engaged plane height for the current pose (clearance = 0.005, as built).
-    let h0 = c.data().xipos[1].z - 0.005;
+    let h0 = body_xipos(c.data(), 1).z - 0.005;
     let eps = 1e-7;
 
     // Explicit (fixed-position) partial vs FD of contact_force_at_height.

@@ -18,8 +18,11 @@
 
 use cf_mjcf_emit::emit;
 use cf_osim::parse_leg_chain;
-use sim_core::EqualityType;
-use sim_mjcf::load_model;
+use mujoco::types::MJ_NEQDATA;
+use mujoco::{DisableFlags, EqualityType, MjData, MjModel};
+use sim_bridge::{
+    attach_millard_muscles_from_gainprm, dim, forward_checked, joint_id, load_xml, step_checked,
+};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -62,15 +65,28 @@ struct Coupling {
     coef: [f64; 11],
 }
 
-fn joint_couplings(model: &sim_core::Model) -> Vec<Coupling> {
-    (0..model.neq)
-        .filter(|&e| model.eq_type[e] == EqualityType::Joint && model.eq_obj2id[e] < model.njnt)
-        .map(|e| Coupling {
-            slide_qpos: model.jnt_qpos_adr[model.eq_obj1id[e]],
-            slide_dof: model.jnt_dof_adr[model.eq_obj1id[e]],
-            knee_qpos: model.jnt_qpos_adr[model.eq_obj2id[e]],
-            knee_dof: model.jnt_dof_adr[model.eq_obj2id[e]],
-            coef: model.eq_data[e],
+fn joint_couplings(model: &MjModel) -> Vec<Coupling> {
+    let neq = dim(model.neq);
+    let njnt = i32::try_from(model.njnt).expect("njnt fits i32");
+    (0..neq)
+        .filter(|&e| {
+            model.eq_type[e] == EqualityType::Joint as i32
+                && model.eq_obj2id[e] >= 0
+                && model.eq_obj2id[e] < njnt
+        })
+        .map(|e| {
+            let j1 = usize::try_from(model.eq_obj1id[e]).expect("valid eq_obj1id");
+            let j2 = usize::try_from(model.eq_obj2id[e]).expect("valid eq_obj2id");
+            let mut coef = [0.0_f64; 11];
+            let base = MJ_NEQDATA * e;
+            coef.copy_from_slice(&model.eq_data[base..base + 11]);
+            Coupling {
+                slide_qpos: usize::try_from(model.jnt_qposadr[j1]).expect("valid jnt_qposadr"),
+                slide_dof: usize::try_from(model.jnt_dofadr[j1]).expect("valid jnt_dofadr"),
+                knee_qpos: usize::try_from(model.jnt_qposadr[j2]).expect("valid jnt_qposadr"),
+                knee_dof: usize::try_from(model.jnt_dofadr[j2]).expect("valid jnt_dofadr"),
+                coef,
+            }
         })
         .collect()
 }
@@ -85,41 +101,34 @@ fn joint_couplings(model: &sim_core::Model) -> Vec<Coupling> {
 fn emitted_joint_limits_are_radian_no_midrange_phantom() {
     let template = parse_leg_chain(&std::fs::read_to_string(asset("gait2392.osim")).unwrap());
     let emitted = emit(&template);
-    let mut model = load_model(&emitted.mjcf).expect("emitted twin must load");
+    let mut model = load_xml(&emitted.mjcf).expect("emitted twin must load");
 
     // The knee range must be the gait2392 ROM in radians, not degree-shrunk.
-    let kj = model
-        .jnt_name
-        .iter()
-        .position(|n| n.as_deref() == Some("knee_angle_r"))
-        .unwrap();
-    let (lo, hi) = model.jnt_range[kj];
+    let kj = joint_id(&model, "knee_angle_r").unwrap();
+    let (lo, hi) = (model.jnt_range[2 * kj], model.jnt_range[2 * kj + 1]);
     assert!(
         (lo + 2.0943951).abs() < 1e-6 && (hi - 0.17453293).abs() < 1e-6,
         "knee range must be radians (-2.0943951, 0.17453293), got ({lo}, {hi})"
     );
 
-    // A mid-range twin with NO muscle force (F0=0), gravity off, zero velocity must
+    // A mid-range twin with NO muscle force, gravity off, zero velocity must
     // have ~0 acceleration. A limit firing mid-range (wrong range) would inject a
     // phantom force; this is the behavioral guard for the degree/radian bug.
-    model.gravity = nalgebra::Vector3::zeros();
-    for aid in 0..model.actuator_gainprm.len() {
-        model.actuator_gainprm[aid][2] = 0.0; // F0 = 0 ⇒ no active and no passive force
-    }
+    model.opt.gravity = [0.0, 0.0, 0.0];
+    model.opt.disableflags |= DisableFlags::ACTUATION.bits().cast_signed();
     let adr: HashMap<String, usize> = emitted
         .driven
         .iter()
         .map(|j| {
-            let jid = model
-                .jnt_name
-                .iter()
-                .position(|n| n.as_deref() == Some(&j.joint))
-                .unwrap();
-            (j.joint.clone(), model.jnt_qpos_adr[jid])
+            let jid = joint_id(&model, &j.joint).unwrap();
+            (
+                j.joint.clone(),
+                usize::try_from(model.jnt_qposadr[jid]).unwrap(),
+            )
         })
         .collect();
     let couplings = joint_couplings(&model);
-    let mut data = model.make_data();
+    let mut data = MjData::new(&model);
     let coords = HashMap::from([("knee_angle_r".to_string(), -0.5)]); // mid-range
     for (joint, val) in emitted.qpos_targets(&coords) {
         data.qpos[adr[&joint]] = val;
@@ -127,7 +136,7 @@ fn emitted_joint_limits_are_radian_no_midrange_phantom() {
     for c in &couplings {
         data.qpos[c.slide_qpos] = poly(&c.coef, data.qpos[c.knee_qpos]);
     }
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let worst = data.qacc.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
     assert!(
         worst < 1e-6,
@@ -139,20 +148,17 @@ fn emitted_joint_limits_are_radian_no_midrange_phantom() {
 fn equality_constraint_reproduces_kinematic_pose_across_rom() {
     let template = parse_leg_chain(&std::fs::read_to_string(asset("gait2392.osim")).unwrap());
     let emitted = emit(&template);
-    let model = load_model(&emitted.mjcf).expect("emitted twin must load");
+    let model = load_xml(&emitted.mjcf).expect("emitted twin must load");
 
-    // jnt_qpos_adr per emitted (kinematically) driven joint, to pose via qpos_targets.
+    // jnt_qposadr per emitted (kinematically) driven joint, to pose via qpos_targets.
     let adr: HashMap<String, usize> = emitted
         .driven
         .iter()
         .map(|j| {
-            let jid = model
-                .jnt_name
-                .iter()
-                .position(|n| n.as_deref() == Some(&j.joint));
+            let jid = joint_id(&model, &j.joint).expect("driven joint in model");
             (
                 j.joint.clone(),
-                model.jnt_qpos_adr[jid.expect("driven joint in model")],
+                usize::try_from(model.jnt_qposadr[jid]).unwrap(),
             )
         })
         .collect();
@@ -164,7 +170,7 @@ fn equality_constraint_reproduces_kinematic_pose_across_rom() {
     );
 
     let mut worst = 0.0_f64;
-    let mut data = model.make_data();
+    let mut data = MjData::new(&model);
     for deg in (-115..=5).step_by(5) {
         let th = deg as f64 * DEG;
         let coords = HashMap::from([("knee_angle_r".to_string(), th)]);
@@ -192,19 +198,17 @@ fn equality_constraint_reproduces_kinematic_pose_across_rom() {
 fn equality_constraint_holds_manifold_under_forward_dynamics() {
     let template = parse_leg_chain(&std::fs::read_to_string(asset("gait2392.osim")).unwrap());
     let emitted = emit(&template);
-    let model = load_model(&emitted.mjcf).expect("emitted twin must load");
+    let mut model = load_xml(&emitted.mjcf).expect("emitted twin must load");
+    attach_millard_muscles_from_gainprm(&mut model, &emitted.muscles);
 
     let adr: HashMap<String, usize> = emitted
         .driven
         .iter()
         .map(|j| {
-            let jid = model
-                .jnt_name
-                .iter()
-                .position(|n| n.as_deref() == Some(&j.joint));
+            let jid = joint_id(&model, &j.joint).expect("driven joint in model");
             (
                 j.joint.clone(),
-                model.jnt_qpos_adr[jid.expect("driven joint in model")],
+                usize::try_from(model.jnt_qposadr[jid]).unwrap(),
             )
         })
         .collect();
@@ -226,7 +230,7 @@ fn equality_constraint_holds_manifold_under_forward_dynamics() {
     let mut worst = 0.0_f64;
     let mut worst_start = 0.0_f64;
     for &start in &starts {
-        let mut data = model.make_data();
+        let mut data = MjData::new(&model);
         let coords = HashMap::from([("knee_angle_r".to_string(), start)]);
         for (joint, val) in emitted.qpos_targets(&coords) {
             data.qpos[adr[&joint]] = val;
@@ -237,10 +241,10 @@ fn equality_constraint_holds_manifold_under_forward_dynamics() {
         for c in &couplings {
             data.qvel[c.slide_dof] = poly_deriv(&c.coef, start) * kv;
         }
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         for _ in 0..150 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
             let knee = data.qpos[knee_qpos];
             assert!(knee.is_finite(), "blow-up: knee {knee}");
             kmin = kmin.min(knee);

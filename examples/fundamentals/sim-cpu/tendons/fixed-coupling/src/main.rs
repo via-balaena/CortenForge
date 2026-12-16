@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{physics_pos, vec3_from_vector};
 use sim_bevy::examples::{
@@ -31,7 +32,19 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{
+    forward_checked, joint_id, load_xml, sensor_id, sensor_slice, site_id, site_xpos,
+};
+
+fn qpos_adr(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)
+}
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sensor_id(model, name)?;
+    sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -123,10 +136,10 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let ja = m.joint_id("j_a").unwrap();
-                    let jb = m.joint_id("j_b").unwrap();
-                    let qa = d.qpos[m.jnt_qpos_adr[ja]].to_degrees();
-                    let qb = d.qpos[m.jnt_qpos_adr[jb]].to_degrees();
+                    let ja = joint_id(m, "j_a").unwrap();
+                    let jb = joint_id(m, "j_b").unwrap();
+                    let qa = d.qpos[qpos_adr(m, ja)].to_degrees();
+                    let qb = d.qpos[qpos_adr(m, jb)].to_degrees();
                     format!("A={qa:+6.1}\u{00b0}  B={qb:+6.1}\u{00b0}")
                 }),
         )
@@ -154,8 +167,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_blue =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
@@ -211,14 +225,16 @@ fn draw_tendon_force(
     data: Res<PhysicsData>,
     mut range: Local<LenRange>,
 ) {
-    let sa = model.site_id("attach_a").expect("attach_a");
-    let sb = model.site_id("attach_b").expect("attach_b");
-    let start = vec3_from_vector(&data.site_xpos[sa]);
-    let end = vec3_from_vector(&data.site_xpos[sb]);
+    let sa = site_id(&model, "attach_a").expect("attach_a");
+    let sb = site_id(&model, "attach_b").expect("attach_b");
+    let pos_a = site_xpos(&data, sa);
+    let pos_b = site_xpos(&data, sb);
+    let start = vec3_from_vector(&pos_a);
+    let end = vec3_from_vector(&pos_b);
 
     // Use the visual (Euclidean) distance between sites for color,
     // not ten_length (which is the algebraic coupling sum and stays near 0).
-    let length = (data.site_xpos[sa] - data.site_xpos[sb]).norm();
+    let length = (pos_a - pos_b).norm();
     if !range.init {
         range.min = length;
         range.max = length;
@@ -259,12 +275,12 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Fixed Coupling \u{2014} L = 1.0\u{00b7}q\u{2090} \u{2212} 0.5\u{00b7}q\u{1d47}");
 
-    let ja = model.joint_id("j_a").expect("j_a");
-    let jb = model.joint_id("j_b").expect("j_b");
-    let qa = data.qpos[model.jnt_qpos_adr[ja]];
-    let qb = data.qpos[model.jnt_qpos_adr[jb]];
+    let ja = joint_id(&model, "j_a").expect("j_a");
+    let jb = joint_id(&model, "j_b").expect("j_b");
+    let qa = data.qpos[qpos_adr(&model, ja)];
+    let qb = data.qpos[qpos_adr(&model, jb)];
 
-    let sensor_l = data.sensor_scalar(&model, "ten_pos").unwrap_or(0.0);
+    let sensor_l = sensor_scalar(&model, &data, "ten_pos").unwrap_or(0.0);
     let manual_l = 1.0 * qa + (-0.5) * qb;
     let match_ok = (sensor_l - manual_l).abs() < 1e-10;
 
@@ -296,12 +312,12 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let ja = model.joint_id("j_a").expect("j_a");
-    let jb = model.joint_id("j_b").expect("j_b");
-    let qa = data.qpos[model.jnt_qpos_adr[ja]];
-    let qb = data.qpos[model.jnt_qpos_adr[jb]];
+    let ja = joint_id(&model, "j_a").expect("j_a");
+    let jb = joint_id(&model, "j_b").expect("j_b");
+    let qa = data.qpos[qpos_adr(&model, ja)];
+    let qb = data.qpos[qpos_adr(&model, jb)];
 
-    let sensor_l = data.sensor_scalar(&model, "ten_pos").unwrap_or(0.0);
+    let sensor_l = sensor_scalar(&model, &data, "ten_pos").unwrap_or(0.0);
     let manual_l = 1.0 * qa + (-0.5) * qb;
     let err = (sensor_l - manual_l).abs();
     state.max_err = state.max_err.max(err);

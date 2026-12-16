@@ -31,7 +31,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -91,8 +91,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let com_id = m.sensor_id("com").unwrap_or(0);
-                    let com = d.sensor_data(m, com_id);
+                    let com_id = sim_bridge::sensor_id(m, "com").unwrap_or(0);
+                    let com = sim_bridge::sensor_slice(m, d, com_id).unwrap_or(&[0.0; 3]);
                     format!("com=({:+.4},{:+.4},{:+.4})", com[0], com[1], com[2])
                 }),
         )
@@ -117,16 +117,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial displacements: shoulder 30°, elbow 45°
-    data.qpos[model.jnt_qpos_adr[0]] = std::f64::consts::FRAC_PI_6;
-    data.qpos[model.jnt_qpos_adr[1]] = std::f64::consts::FRAC_PI_4;
-    let _ = data.forward(&model);
+    let q0 = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
+    let q1 = usize::try_from(model.jnt_qposadr[1]).unwrap_or(0);
+    data.qpos[q0] = std::f64::consts::FRAC_PI_6;
+    data.qpos[q1] = std::f64::consts::FRAC_PI_4;
+    mujoco::forward(&model, &mut data);
 
-    let com_id = model.sensor_id("com").unwrap_or(0);
-    let com = data.sensor_data(&model, com_id);
+    let com_id = sim_bridge::sensor_id(&model, "com").unwrap_or(0);
+    let com = sim_bridge::sensor_slice(&model, &data, com_id).unwrap_or(&[0.0; 3]);
     println!("  t=0 com: ({:.4}, {:.4}, {:.4})", com[0], com[1], com[2]);
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -170,8 +172,8 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("SubtreeCom");
-    let com_id = model.sensor_id("com").unwrap_or(0);
-    let com = data.sensor_data(&model, com_id);
+    let com_id = sim_bridge::sensor_id(&model, "com").unwrap_or(0);
+    let com = sim_bridge::sensor_slice(&model, &data, com_id).unwrap_or(&[0.0; 3]);
     hud.vec3("com", com, 4);
 }
 
@@ -193,12 +195,12 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let body_id = model.sensor_objid[0];
+    let body_id = usize::try_from(model.sensor_objid[0]).unwrap_or(0);
 
     // Pipeline check: sensor == subtree_com
-    let com_id = model.sensor_id("com").unwrap_or(0);
-    let com_sensor = data.sensor_data(&model, com_id);
-    let com_state = &data.subtree_com[body_id];
+    let com_id = sim_bridge::sensor_id(&model, "com").unwrap_or(0);
+    let com_sensor = sim_bridge::sensor_slice(&model, &data, com_id).unwrap_or(&[0.0; 3]);
+    let com_state = sim_bridge::subtree_com(&data, body_id);
     let err = ((com_sensor[0] - com_state.x).powi(2)
         + (com_sensor[1] - com_state.y).powi(2)
         + (com_sensor[2] - com_state.z).powi(2))

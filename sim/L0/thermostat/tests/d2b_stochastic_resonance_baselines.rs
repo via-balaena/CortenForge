@@ -21,8 +21,9 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use sim_core::DVector;
-use sim_core::test_fixtures::stochastic_resonance;
+use nalgebra::DVector;
+use sim_bridge::dim;
+use sim_bridge::fixtures::stochastic_resonance;
 use sim_ml_chassis::{
     ActionSpace, Environment, ObservationSpace, SimEnv, Tensor, VecEnv,
     rollout::collect_episodic_rollout,
@@ -72,9 +73,13 @@ fn make_sr_env(seed: u64) -> SimEnv {
     let mut model = stochastic_resonance();
     let omega = signal_omega();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, seed, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        seed,
+        0,
+    )
+    .with_ctrl_temperature(0);
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let signal = OscillatingField::new(A_0, omega, 0.0, 0);
 
@@ -158,7 +163,7 @@ fn vecenv_construction() {
     let omega = signal_omega();
 
     let thermostat = LangevinThermostat::new(
-        DVector::from_element(model.nv, GAMMA),
+        DVector::from_element(dim(model.nv), GAMMA),
         K_B_T_BASE,
         SEED_BASE,
         0,
@@ -386,9 +391,13 @@ fn control_no_signal_zero_synchrony() {
         // Build env with A₀ = 0 (no signal force)
         let mut model = stochastic_resonance();
 
-        let thermostat =
-            LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, seed, 0)
-                .with_ctrl_temperature(0);
+        let thermostat = LangevinThermostat::new(
+            DVector::from_element(dim(model.nv), GAMMA),
+            K_B_T_BASE,
+            seed,
+            0,
+        )
+        .with_ctrl_temperature(0);
         let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
         // Zero-amplitude signal — the OscillatingField still runs (ω > 0)
         // but contributes zero force.

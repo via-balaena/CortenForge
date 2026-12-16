@@ -15,10 +15,8 @@ example_kind = "validator"
 [dependencies]
 # RNG for randomized initial states and exploration
 rand = { workspace = true }
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
-# MJCF scene loader for the example physics scene
-sim-mjcf = { workspace = true }
+# Layer-0 bridge: nalgebra views, checked forward, and validation
+sim-bridge = { workspace = true }
 # ML algorithm chassis: Algorithm, VecEnv, Policy traits
 sim-ml-chassis = { workspace = true }
 # MJCF-backed stock task factories (reaching_2dof, reaching_6dof, ...)

@@ -31,7 +31,9 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{
+    Check, forward_checked, load_xml, print_report, sensor_id, sensor_slice, total_energy,
+};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -92,9 +94,9 @@ fn main() {
                     format!(
                         "t={:.1}  KE={:.6}  PE={:.6}  total={:.6}",
                         d.time,
-                        d.energy_kinetic,
-                        d.energy_potential,
-                        d.total_energy()
+                        d.energy[1],
+                        d.energy[0],
+                        total_energy(d)
                     )
                 }),
         )
@@ -127,22 +129,22 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Release from 45 degrees
     data.qpos[0] = INIT_ANGLE;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let total = data.total_energy();
-    let pe = data.energy_potential;
+    let total = total_energy(&data);
+    let pe = data.energy[0];
 
     println!("  Initial state:");
     println!(
         "    angle    = {INIT_ANGLE:.4} rad ({:.1} deg)",
         INIT_ANGLE.to_degrees()
     );
-    println!("    KE       = {:.6} J (at rest)", data.energy_kinetic);
+    println!("    KE       = {:.6} J (at rest)", data.energy[1]);
     println!("    PE       = {pe:.6} J");
     println!("    total    = {total:.6} J");
     println!();
@@ -187,9 +189,9 @@ fn update_hud(
     hud.clear();
     hud.section("Pendulum — PE/KE Exchange");
 
-    let ke = data.energy_kinetic;
-    let pe = data.energy_potential;
-    let total = data.total_energy();
+    let ke = data.energy[1];
+    let pe = data.energy[0];
+    let total = total_energy(&data);
     let drift_pct = if initial.total_energy.abs() > 1e-12 {
         ((total - initial.total_energy) / initial.total_energy.abs()) * 100.0
     } else {
@@ -210,8 +212,14 @@ fn update_hud(
     hud.scalar("drift %", drift_pct, 4);
     hud.scalar("KE/PE_drop", ke_ratio, 3);
 
-    let angle = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let angle = sensor_id(&model, "jpos")
+        .and_then(|id| sensor_slice(&model, &data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0);
+    let vel = sensor_id(&model, "jvel")
+        .and_then(|id| sensor_slice(&model, &data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0);
     hud.scalar("angle", angle, 3);
     hud.scalar("velocity", vel, 3);
     hud.scalar("time", data.time, 1);
@@ -238,7 +246,7 @@ fn energy_diagnostics(
     }
 
     // Total energy drift
-    let total = data.total_energy();
+    let total = total_energy(&data);
     if initial.total_energy.abs() > 1e-12 {
         let drift_pct = ((total - initial.total_energy) / initial.total_energy.abs()).abs() * 100.0;
         if drift_pct > val.max_drift_pct {
@@ -247,9 +255,9 @@ fn energy_diagnostics(
     }
 
     // Track best KE/PE_drop ratio (should hit ~1.0 at bottom of swing)
-    let pe_drop = initial.pe_initial - data.energy_potential;
+    let pe_drop = initial.pe_initial - data.energy[0];
     if pe_drop > 0.01 {
-        let ke_ratio = data.energy_kinetic / pe_drop;
+        let ke_ratio = data.energy[1] / pe_drop;
         if ke_ratio > val.best_ke_ratio {
             val.best_ke_ratio = ke_ratio;
         }

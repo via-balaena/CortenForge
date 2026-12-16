@@ -24,10 +24,13 @@
 
 use std::f64::consts::PI;
 
+use mujoco::{DerivativeFdError, MjModel};
 use nalgebra::DMatrix;
-use sim_core::{
-    DerivativeConfig, Model, fd_convergence_check, max_relative_error, mjd_inverse_fd,
-    mjd_transition_fd, mjd_transition_hybrid, validate_analytical_vs_fd,
+use sim_bridge::fixtures::n_link_pendulum;
+use sim_bridge::{
+    DerivativeConfig, ParamJacobianError, dense_mass_matrix, dim, fd_convergence_check,
+    forward_checked, inverse_derivatives_fd, load_xml, max_relative_error, smooth_vel_dense,
+    smooth_vel_fd_dense, step_checked, transition_derivatives_fd,
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -39,7 +42,7 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
 }
 
 /// Build a pendulum with a filter actuator (has activation dynamics, na=1).
-fn pendulum_with_activation() -> Model {
+fn pendulum_with_activation() -> MjModel {
     let mjcf = r#"
     <mujoco model="pendulum-activation">
       <compiler angle="radian"/>
@@ -57,11 +60,11 @@ fn pendulum_with_activation() -> Model {
       </actuator>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Build a pendulum with a motor (stateless, na=0).
-fn pendulum_with_motor() -> Model {
+fn pendulum_with_motor() -> MjModel {
     let mjcf = r#"
     <mujoco model="pendulum-motor">
       <compiler angle="radian"/>
@@ -78,11 +81,11 @@ fn pendulum_with_motor() -> Model {
       </actuator>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Build a pendulum with sensors (jointpos + jointvel) and a motor.
-fn pendulum_with_sensors() -> Model {
+fn pendulum_with_sensors() -> MjModel {
     let mjcf = r#"
     <mujoco model="pendulum-sensors">
       <compiler angle="radian"/>
@@ -103,11 +106,11 @@ fn pendulum_with_sensors() -> Model {
       </sensor>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Build a ball-joint pendulum.
-fn ball_pendulum() -> Model {
+fn ball_pendulum() -> MjModel {
     let mjcf = r#"
     <mujoco model="ball-pendulum">
       <compiler angle="radian"/>
@@ -121,11 +124,11 @@ fn ball_pendulum() -> Model {
       </worldbody>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Build a free-joint body.
-fn free_body() -> Model {
+fn free_body() -> MjModel {
     let mjcf = r#"
     <mujoco model="free-body">
       <compiler angle="radian"/>
@@ -140,11 +143,11 @@ fn free_body() -> Model {
       </worldbody>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Build a pendulum with damping.
-fn pendulum_with_damping() -> Model {
+fn pendulum_with_damping() -> MjModel {
     let mjcf = r#"
     <mujoco model="pendulum-damped">
       <compiler angle="radian"/>
@@ -158,7 +161,7 @@ fn pendulum_with_damping() -> Model {
       </worldbody>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Contact damping of [`contact_model`], the same at every stiffness.
@@ -167,7 +170,7 @@ const CONTACT_DAMPING: f64 = 50.0;
 /// Build a model with contact (box on plane), its solref in direct format
 /// (`-stiffness -damping`, both negative: MuJoCo replaces a mixed solref by the
 /// default).
-fn contact_model(stiffness: f64) -> Model {
+fn contact_model(stiffness: f64) -> MjModel {
     let mjcf = format!(
         r#"
     <mujoco model="contact-box">
@@ -187,11 +190,11 @@ fn contact_model(stiffness: f64) -> Model {
     "#,
         -stiffness, -CONTACT_DAMPING
     );
-    sim_mjcf::load_model(&mjcf).expect("MJCF should parse")
+    load_xml(&mjcf).expect("MJCF should parse")
 }
 
 /// Build a multi-actuator model (3 hinges, 2 motors).
-fn multi_actuator() -> Model {
+fn multi_actuator() -> MjModel {
     let mjcf = r#"
     <mujoco model="multi-actuator">
       <compiler angle="radian"/>
@@ -219,11 +222,11 @@ fn multi_actuator() -> Model {
       </actuator>
     </mujoco>
     "#;
-    sim_mjcf::load_model(mjcf).expect("MJCF should parse")
+    load_xml(mjcf).expect("MJCF should parse")
 }
 
 /// Build a pendulum with a given integrator.
-fn pendulum_with_integrator(integrator: &str) -> Model {
+fn pendulum_with_integrator(integrator: &str) -> MjModel {
     let mjcf = format!(
         r#"
     <mujoco model="pendulum-{integrator}">
@@ -239,7 +242,7 @@ fn pendulum_with_integrator(integrator: &str) -> Model {
     </mujoco>
     "#
     );
-    sim_mjcf::load_model(&mjcf).expect("MJCF should parse")
+    load_xml(&mjcf).expect("MJCF should parse")
 }
 
 /// Compute eigenvalues of a 2×2 matrix via the quadratic formula.
@@ -278,24 +281,24 @@ fn complex_mag(c: (f64, f64)) -> f64 {
 
 fn check_1_a_dim_with_activation() -> (u32, u32) {
     let model = pendulum_with_activation();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // nv=1, na=1 → state_dim = 2*1+1 = 3
-    let state_dim = 2 * model.nv + model.na;
-    let a_ok = d.A.nrows() == state_dim && d.A.ncols() == state_dim;
+    let nv = dim(model.nv);
+    let na = dim(model.na);
+    let state_dim = 2 * nv + na;
+    let a_ok = d.a.nrows() == state_dim && d.a.ncols() == state_dim;
     let detail = format!(
-        "A: {}×{}, expected {}×{} (nv={}, na={})",
-        d.A.nrows(),
-        d.A.ncols(),
+        "A: {}×{}, expected {}×{} (nv={nv}, na={na})",
+        d.a.nrows(),
+        d.a.ncols(),
         state_dim,
         state_dim,
-        model.nv,
-        model.na
     );
     let p = check("A dim with activation", a_ok, &detail);
     (u32::from(p), 1)
@@ -303,22 +306,22 @@ fn check_1_a_dim_with_activation() -> (u32, u32) {
 
 fn check_2_b_dim_with_motor() -> (u32, u32) {
     let model = pendulum_with_motor();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
-    let state_dim = 2 * model.nv + model.na;
-    let b_ok = d.B.nrows() == state_dim && d.B.ncols() == model.nu;
+    let state_dim = 2 * dim(model.nv) + dim(model.na);
+    let nu = dim(model.nu);
+    let b_ok = d.b.nrows() == state_dim && d.b.ncols() == nu;
     let detail = format!(
-        "B: {}×{}, expected {}×{} (nu={})",
-        d.B.nrows(),
-        d.B.ncols(),
+        "B: {}×{}, expected {}×{} (nu={nu})",
+        d.b.nrows(),
+        d.b.ncols(),
         state_dim,
-        model.nu,
-        model.nu
+        nu,
     );
     let p = check("B dim with motor", b_ok, &detail);
     (u32::from(p), 1)
@@ -326,24 +329,25 @@ fn check_2_b_dim_with_motor() -> (u32, u32) {
 
 fn check_3_free_joint_dims() -> (u32, u32) {
     let model = free_body();
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // Free joint: nq=7 but nv=6, na=0, nu=0
-    let state_dim = 2 * model.nv + model.na; // 12
-    let a_ok = d.A.nrows() == state_dim && d.A.ncols() == state_dim;
-    let b_ok = d.B.nrows() == state_dim && d.B.ncols() == model.nu;
+    let nv = dim(model.nv);
+    let na = dim(model.na);
+    let nu = dim(model.nu);
+    let state_dim = 2 * nv + na; // 12
+    let a_ok = d.a.nrows() == state_dim && d.a.ncols() == state_dim;
+    let b_ok = d.b.nrows() == state_dim && d.b.ncols() == nu;
     let detail = format!(
-        "A: {}×{} (expected 12×12), B: {}×{} (nv={}, nu={})",
-        d.A.nrows(),
-        d.A.ncols(),
-        d.B.nrows(),
-        d.B.ncols(),
-        model.nv,
-        model.nu
+        "A: {}×{} (expected 12×12), B: {}×{} (nv={nv}, nu={nu})",
+        d.a.nrows(),
+        d.a.ncols(),
+        d.b.nrows(),
+        d.b.ncols(),
     );
     let p = check("Free joint dims", a_ok && b_ok, &detail);
     (u32::from(p), 1)
@@ -351,19 +355,19 @@ fn check_3_free_joint_dims() -> (u32, u32) {
 
 fn check_4_ball_joint_dims() -> (u32, u32) {
     let model = ball_pendulum();
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // Ball joint: nq=4 but nv=3, na=0, nu=0
-    let state_dim = 2 * model.nv + model.na; // 6
-    let a_ok = d.A.nrows() == state_dim && d.A.ncols() == state_dim;
+    let state_dim = 2 * dim(model.nv) + dim(model.na); // 6
+    let a_ok = d.a.nrows() == state_dim && d.a.ncols() == state_dim;
     let detail = format!(
         "A: {}×{} (expected 6×6, nq={}, nv={})",
-        d.A.nrows(),
-        d.A.ncols(),
+        d.a.nrows(),
+        d.a.ncols(),
         model.nq,
         model.nv
     );
@@ -374,15 +378,15 @@ fn check_4_ball_joint_dims() -> (u32, u32) {
 // ── Eigenvalue analysis (3 checks) ────────────────────────────────────────
 
 fn check_5_unstable_upright() -> (u32, u32) {
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = PI; // upright (unstable equilibrium)
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
-    let eigs = eigenvalues_2x2(&d.A);
+    let eigs = eigenvalues_2x2(&d.a);
     let max_mag = complex_mag(eigs[0]).max(complex_mag(eigs[1]));
     let p = check(
         "Upright → unstable (|λ| > 1)",
@@ -393,15 +397,15 @@ fn check_5_unstable_upright() -> (u32, u32) {
 }
 
 fn check_6_stable_downward() -> (u32, u32) {
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.0; // hanging down (stable equilibrium)
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
-    let eigs = eigenvalues_2x2(&d.A);
+    let eigs = eigenvalues_2x2(&d.a);
     let max_mag = complex_mag(eigs[0]).max(complex_mag(eigs[1]));
     // Discrete-time stable: all |λ| ≤ 1 (with small margin for FD noise)
     let p = check(
@@ -415,15 +419,15 @@ fn check_6_stable_downward() -> (u32, u32) {
 fn check_7_eigenvalues_real() -> (u32, u32) {
     // Undamped 1-DOF pendulum at upright: eigenvalues should be real
     // (one > 1, one < 1 — saddle point in discrete time).
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = PI;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
-    let eigs = eigenvalues_2x2(&d.A);
+    let eigs = eigenvalues_2x2(&d.a);
     let imag_mag = eigs[0].1.abs().max(eigs[1].1.abs());
     let p = check(
         "1-DOF upright eigenvalues real",
@@ -436,20 +440,16 @@ fn check_7_eigenvalues_real() -> (u32, u32) {
 // ── FD convergence (3 checks) ────────────────────────────────��────────────
 
 fn check_8_centered_convergence() -> (u32, u32) {
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    // Use forward differences at very small eps as ground truth (avoids
-    // comparing centered-vs-centered where both converge to the same limit).
-    // Forward at eps=1e-8 has O(eps) ≈ 1e-8 error — good enough as reference.
     let gt_config = DerivativeConfig {
         eps: 1e-8,
         centered: true,
-        ..Default::default()
     };
-    let gt = mjd_transition_fd(&model, &data, &gt_config).expect("fd");
+    let gt = transition_derivatives_fd(&model, &data, &gt_config, false).expect("fd");
 
     // Coarse eps values so centered O(eps²) convergence is visible.
     let eps1 = 1e-2;
@@ -458,19 +458,17 @@ fn check_8_centered_convergence() -> (u32, u32) {
     let c1 = DerivativeConfig {
         eps: eps1,
         centered: true,
-        ..Default::default()
     };
     let c2 = DerivativeConfig {
         eps: eps2,
         centered: true,
-        ..Default::default()
     };
 
-    let d1 = mjd_transition_fd(&model, &data, &c1).expect("fd");
-    let d2 = mjd_transition_fd(&model, &data, &c2).expect("fd");
+    let d1 = transition_derivatives_fd(&model, &data, &c1, false).expect("fd");
+    let d2 = transition_derivatives_fd(&model, &data, &c2, false).expect("fd");
 
-    let (err1, _) = max_relative_error(&d1.A, &gt.A, 1e-10);
-    let (err2, _) = max_relative_error(&d2.A, &gt.A, 1e-10);
+    let (err1, _) = max_relative_error(&d1.a, &gt.a, 1e-10);
+    let (err2, _) = max_relative_error(&d2.a, &gt.a, 1e-10);
 
     // Centered: O(eps²). Halving eps should ~quarter the error.
     // Ratio should be ~4, accept > 2 to be robust.
@@ -489,18 +487,17 @@ fn check_8_centered_convergence() -> (u32, u32) {
 }
 
 fn check_9_forward_convergence() -> (u32, u32) {
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Ground truth: centered at small eps
     let gt_config = DerivativeConfig {
         eps: 1e-7,
         centered: true,
-        ..Default::default()
     };
-    let gt = mjd_transition_fd(&model, &data, &gt_config).expect("fd");
+    let gt = transition_derivatives_fd(&model, &data, &gt_config, false).expect("fd");
 
     let eps1 = 1e-4;
     let eps2 = eps1 / 2.0;
@@ -508,19 +505,17 @@ fn check_9_forward_convergence() -> (u32, u32) {
     let c1 = DerivativeConfig {
         eps: eps1,
         centered: false,
-        ..Default::default()
     };
     let c2 = DerivativeConfig {
         eps: eps2,
         centered: false,
-        ..Default::default()
     };
 
-    let d1 = mjd_transition_fd(&model, &data, &c1).expect("fd");
-    let d2 = mjd_transition_fd(&model, &data, &c2).expect("fd");
+    let d1 = transition_derivatives_fd(&model, &data, &c1, false).expect("fd");
+    let d2 = transition_derivatives_fd(&model, &data, &c2, false).expect("fd");
 
-    let (err1, _) = max_relative_error(&d1.A, &gt.A, 1e-10);
-    let (err2, _) = max_relative_error(&d2.A, &gt.A, 1e-10);
+    let (err1, _) = max_relative_error(&d1.a, &gt.a, 1e-10);
+    let (err2, _) = max_relative_error(&d2.a, &gt.a, 1e-10);
 
     // Forward: O(eps). Halving eps should ~halve the error.
     // Ratio should be ~2, accept > 1.5 to be robust.
@@ -539,10 +534,10 @@ fn check_9_forward_convergence() -> (u32, u32) {
 }
 
 fn check_10_fd_convergence_utility() -> (u32, u32) {
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let ok = fd_convergence_check(&model, &data, 1e-6, 0.1).expect("convergence check");
     let p = check(
@@ -553,26 +548,25 @@ fn check_10_fd_convergence_utility() -> (u32, u32) {
     (u32::from(p), 1)
 }
 
-// ── Hybrid vs FD agreement (3 checks) ─────────────────────────────────────
+// ── Analytical vs FD agreement (3 checks) ─────────────────────────────────
 
 fn check_11_hybrid_vs_fd_A() -> (u32, u32) {
-    let model = Model::n_link_pendulum(3, 1.0, 0.5);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(3, 1.0, 0.5);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qpos[1] = -0.5;
     data.qpos[2] = 0.7;
-    data.forward(&model).expect("forward");
+    data.qvel[0] = 0.4;
+    data.qvel[1] = -0.3;
+    data.qvel[2] = 0.2;
+    forward_checked(&model, &mut data).expect("forward");
 
-    let config = DerivativeConfig {
-        use_analytical: false,
-        ..Default::default()
-    };
-    let fd = mjd_transition_fd(&model, &data, &config).expect("fd");
-    let hyb = mjd_transition_hybrid(&model, &data, &DerivativeConfig::default()).expect("hybrid");
+    let ana = smooth_vel_dense(&model, &data);
+    let fd = smooth_vel_fd_dense(&model, &data, 1e-6).expect("smooth_vel_fd");
 
-    let (err, loc) = max_relative_error(&fd.A, &hyb.A, 1e-10);
+    let (err, loc) = max_relative_error(&fd, &ana, 1e-10);
     let p = check(
-        "Hybrid vs FD: A matrix",
+        "Analytical vs FD: smooth_vel (3-link)",
         err < 1e-4,
         &format!("max rel err = {err:.2e} at ({}, {})", loc.0, loc.1),
     );
@@ -581,35 +575,94 @@ fn check_11_hybrid_vs_fd_A() -> (u32, u32) {
 
 fn check_12_hybrid_vs_fd_actuated() -> (u32, u32) {
     let model = multi_actuator();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qpos[1] = -0.5;
     data.qpos[2] = 0.7;
-    data.forward(&model).expect("forward");
+    data.qvel[0] = 0.5;
+    data.qvel[1] = -0.2;
+    data.qvel[2] = 0.3;
+    forward_checked(&model, &mut data).expect("forward");
 
-    let (err_a, err_b) = validate_analytical_vs_fd(&model, &data).expect("validate");
-    let ok = err_a < 1e-3 && err_b < 1e-3;
+    let ana = smooth_vel_dense(&model, &data);
+    let fd_v = smooth_vel_fd_dense(&model, &data, 1e-6).expect("smooth_vel_fd");
+    let (err_v, _) = max_relative_error(&fd_v, &ana, 1e-6);
+
+    let centered = transition_derivatives_fd(
+        &model,
+        &data,
+        &DerivativeConfig {
+            eps: 1e-6,
+            centered: true,
+        },
+        false,
+    )
+    .expect("centered fd");
+    let forward = transition_derivatives_fd(
+        &model,
+        &data,
+        &DerivativeConfig {
+            eps: 1e-7,
+            centered: false,
+        },
+        false,
+    )
+    .expect("forward fd");
+    let (err_a, _) = max_relative_error(&centered.a, &forward.a, 1e-6);
+    let (err_b, _) = max_relative_error(&centered.b, &forward.b, 1e-6);
+
+    let ok = err_v < 1e-4 && err_a < 1e-3 && err_b < 1e-3;
     let p = check(
-        "Hybrid vs FD: actuated A+B",
+        "Analytical vs FD: actuated smooth_vel + A/B",
         ok,
-        &format!("err_A = {err_a:.2e}, err_B = {err_b:.2e} (nu={})", model.nu),
+        &format!(
+            "err_vel = {err_v:.2e}, err_A = {err_a:.2e}, err_B = {err_b:.2e} (nu={})",
+            model.nu
+        ),
     );
     (u32::from(p), 1)
 }
 
 fn check_13_validate_utility() -> (u32, u32) {
-    let model = Model::n_link_pendulum(2, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(2, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.qpos[1] = -0.3;
-    data.forward(&model).expect("forward");
+    data.qvel[0] = 0.6;
+    data.qvel[1] = -0.4;
+    forward_checked(&model, &mut data).expect("forward");
 
-    let (err_a, err_b) = validate_analytical_vs_fd(&model, &data).expect("validate");
-    let ok = err_a < 1e-3 && err_b < 1e-3;
+    let ana = smooth_vel_dense(&model, &data);
+    let fd_v = smooth_vel_fd_dense(&model, &data, 1e-7).expect("smooth_vel_fd");
+    let (err_v, _) = max_relative_error(&fd_v, &ana, 1e-6);
+
+    let centered = transition_derivatives_fd(
+        &model,
+        &data,
+        &DerivativeConfig {
+            eps: 1e-6,
+            centered: true,
+        },
+        false,
+    )
+    .expect("centered fd");
+    let forward = transition_derivatives_fd(
+        &model,
+        &data,
+        &DerivativeConfig {
+            eps: 1e-7,
+            centered: false,
+        },
+        false,
+    )
+    .expect("forward fd");
+    let (err_a, _) = max_relative_error(&centered.a, &forward.a, 1e-6);
+
+    let ok = err_v < 1e-4 && err_a < 1e-3;
     let p = check(
-        "validate_analytical_vs_fd",
+        "Analytical vs FD: 2-link smooth_vel + A",
         ok,
-        &format!("err_A = {err_a:.2e}, err_B = {err_b:.2e}"),
+        &format!("err_vel = {err_v:.2e}, err_A = {err_a:.2e}"),
     );
     (u32::from(p), 1)
 }
@@ -618,23 +671,20 @@ fn check_13_validate_utility() -> (u32, u32) {
 
 fn check_14_C_some_when_enabled() -> (u32, u32) {
     let model = pendulum_with_sensors();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.ctrl[0] = 0.1;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let config = DerivativeConfig {
-        compute_sensor_derivatives: true,
-        ..Default::default()
-    };
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let config = DerivativeConfig::default();
+    let d = transition_derivatives_fd(&model, &data, &config, true).expect("fd");
 
     let p = check(
         "C is Some when enabled",
-        d.C.is_some(),
+        d.c.is_some(),
         &format!(
             "C = {}, nsensordata = {}",
-            if d.C.is_some() { "Some" } else { "None" },
+            if d.c.is_some() { "Some" } else { "None" },
             model.nsensordata
         ),
     );
@@ -643,23 +693,20 @@ fn check_14_C_some_when_enabled() -> (u32, u32) {
 
 fn check_15_D_some_when_enabled() -> (u32, u32) {
     let model = pendulum_with_sensors();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.ctrl[0] = 0.1;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let config = DerivativeConfig {
-        compute_sensor_derivatives: true,
-        ..Default::default()
-    };
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let config = DerivativeConfig::default();
+    let d = transition_derivatives_fd(&model, &data, &config, true).expect("fd");
 
     let p = check(
         "D is Some when enabled",
-        d.D.is_some(),
+        d.d.is_some(),
         &format!(
             "D = {}, nu = {}",
-            if d.D.is_some() { "Some" } else { "None" },
+            if d.d.is_some() { "Some" } else { "None" },
             model.nu
         ),
     );
@@ -668,21 +715,21 @@ fn check_15_D_some_when_enabled() -> (u32, u32) {
 
 fn check_16_CD_none_by_default() -> (u32, u32) {
     let model = pendulum_with_sensors();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let config = DerivativeConfig::default(); // compute_sensor_derivatives = false
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let config = DerivativeConfig::default();
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
-    let ok = d.C.is_none() && d.D.is_none();
+    let ok = d.c.is_none() && d.d.is_none();
     let p = check(
         "C, D are None by default",
         ok,
         &format!(
             "C = {}, D = {}",
-            if d.C.is_some() { "Some" } else { "None" },
-            if d.D.is_some() { "Some" } else { "None" }
+            if d.c.is_some() { "Some" } else { "None" },
+            if d.d.is_some() { "Some" } else { "None" }
         ),
     );
     (u32::from(p), 1)
@@ -691,55 +738,55 @@ fn check_16_CD_none_by_default() -> (u32, u32) {
 // ── Inverse dynamics (3 checks) ───────────────────────────────────────────
 
 fn check_17_inverse_dims() -> (u32, u32) {
-    let model = Model::n_link_pendulum(2, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(2, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qpos[1] = -0.5;
     data.qvel[0] = 1.0;
     data.qvel[1] = -0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let inv = mjd_inverse_fd(&model, &data, &config).expect("inverse fd");
+    let inv = inverse_derivatives_fd(&model, &data, &config, false).expect("inverse fd");
 
-    let nv = model.nv;
-    let ok = inv.DfDq.nrows() == nv
-        && inv.DfDq.ncols() == nv
-        && inv.DfDv.nrows() == nv
-        && inv.DfDv.ncols() == nv
-        && inv.DfDa.nrows() == nv
-        && inv.DfDa.ncols() == nv;
+    let nv = dim(model.nv);
+    let ok = inv.df_dq.nrows() == nv
+        && inv.df_dq.ncols() == nv
+        && inv.df_dv.nrows() == nv
+        && inv.df_dv.ncols() == nv
+        && inv.df_da.nrows() == nv
+        && inv.df_da.ncols() == nv;
     let p = check(
         "Inverse dims (nv × nv)",
         ok,
         &format!(
-            "DfDq: {}×{}, DfDv: {}×{}, DfDa: {}×{} (nv={})",
-            inv.DfDq.nrows(),
-            inv.DfDq.ncols(),
-            inv.DfDv.nrows(),
-            inv.DfDv.ncols(),
-            inv.DfDa.nrows(),
-            inv.DfDa.ncols(),
-            nv
+            "DfDq: {}×{}, DfDv: {}×{}, DfDa: {}×{} (nv={nv})",
+            inv.df_dq.nrows(),
+            inv.df_dq.ncols(),
+            inv.df_dv.nrows(),
+            inv.df_dv.ncols(),
+            inv.df_da.nrows(),
+            inv.df_da.ncols(),
         ),
     );
     (u32::from(p), 1)
 }
 
 fn check_18_dfda_approx_mass_matrix() -> (u32, u32) {
-    let model = Model::n_link_pendulum(2, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(2, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qpos[1] = -0.5;
     data.qvel[0] = 1.0;
     data.qvel[1] = -0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let inv = mjd_inverse_fd(&model, &data, &config).expect("inverse fd");
+    let inv = inverse_derivatives_fd(&model, &data, &config, false).expect("inverse fd");
 
     // DfDa ≈ M (inverse dynamics: f = M*qacc + bias → ∂f/∂a = M)
-    let (err, loc) = max_relative_error(&inv.DfDa, &data.qM, 1e-10);
+    let mass_matrix = dense_mass_matrix(&model, &data);
+    let (err, loc) = max_relative_error(&inv.df_da, &mass_matrix, 1e-10);
     let p = check(
         "DfDa ≈ mass matrix M",
         err < 1e-4,
@@ -750,15 +797,15 @@ fn check_18_dfda_approx_mass_matrix() -> (u32, u32) {
 
 fn check_19_dfdv_nonzero_with_damping() -> (u32, u32) {
     let model = pendulum_with_damping();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qvel[0] = 1.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let inv = mjd_inverse_fd(&model, &data, &config).expect("inverse fd");
+    let inv = inverse_derivatives_fd(&model, &data, &config, false).expect("inverse fd");
 
-    let dfdv_norm = inv.DfDv.norm();
+    let dfdv_norm = inv.df_dv.norm();
     let p = check(
         "DfDv nonzero with damping",
         dfdv_norm > 1e-6,
@@ -771,15 +818,15 @@ fn check_19_dfdv_nonzero_with_damping() -> (u32, u32) {
 
 fn check_integrator(name: &str, mjcf_name: &str) -> (u32, u32) {
     let model = pendulum_with_integrator(mjcf_name);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let result = mjd_transition_fd(&model, &data, &config);
+    let result = transition_derivatives_fd(&model, &data, &config, false);
     let ok = result.is_ok();
     let detail = match &result {
-        Ok(d) => format!("A: {}×{}", d.A.nrows(), d.A.ncols()),
+        Ok(d) => format!("A: {}×{}", d.a.nrows(), d.a.ncols()),
         Err(e) => format!("error: {e:?}"),
     };
     let p = check(&format!("{name} derivatives"), ok, &detail);
@@ -791,7 +838,7 @@ fn check_20_euler() -> (u32, u32) {
 }
 
 fn check_21_implicit() -> (u32, u32) {
-    check_integrator("ImplicitSpringDamper", "implicit")
+    check_integrator("Implicit", "implicit")
 }
 
 fn check_22_implicit_fast() -> (u32, u32) {
@@ -801,15 +848,15 @@ fn check_22_implicit_fast() -> (u32, u32) {
 fn check_23_rk4() -> (u32, u32) {
     // Finite differences refuse RK4, as MuJoCo's mjd_transitionFD does.
     let model = pendulum_with_integrator("RK4");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
-    let result = mjd_transition_fd(&model, &data, &DerivativeConfig::default());
+    forward_checked(&model, &mut data).expect("forward");
+    let result = transition_derivatives_fd(&model, &data, &DerivativeConfig::default(), false);
     let refused = matches!(
         result,
-        Err(sim_core::StepError::UnsupportedIntegrator {
-            integrator: sim_core::Integrator::RungeKutta4
-        })
+        Err(ParamJacobianError::MuJoCoFd(
+            DerivativeFdError::Rk4NotSupported
+        ))
     );
     let detail = match &result {
         Ok(_) => "computed".to_string(),
@@ -823,15 +870,15 @@ fn check_23_rk4() -> (u32, u32) {
 
 fn check_24_ball_tangent_space() -> (u32, u32) {
     let model = ball_pendulum();
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // Ball: nq=4, nv=3. A should be 6×6 (2*3), NOT 8×8 (2*4).
-    let a_size = d.A.nrows();
-    let expected = 2 * model.nv; // 6
+    let a_size = d.a.nrows();
+    let expected = 2 * dim(model.nv); // 6
     let p = check(
         "Ball: A is 6×6 not 8×8",
         a_size == expected,
@@ -842,15 +889,15 @@ fn check_24_ball_tangent_space() -> (u32, u32) {
 
 fn check_25_free_tangent_space() -> (u32, u32) {
     let model = free_body();
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // Free: nq=7, nv=6. A should be 12×12 (2*6), NOT 14×14 (2*7).
-    let a_size = d.A.nrows();
-    let expected = 2 * model.nv; // 12
+    let a_size = d.a.nrows();
+    let expected = 2 * dim(model.nv); // 12
     let p = check(
         "Free: A is 12×12 not 14×14",
         a_size == expected,
@@ -861,28 +908,49 @@ fn check_25_free_tangent_space() -> (u32, u32) {
 
 fn check_26_ball_hybrid_vs_fd() -> (u32, u32) {
     let model = ball_pendulum();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qvel[0] = 0.5;
     data.qvel[1] = -0.3;
     data.qvel[2] = 0.2;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let config_fd = DerivativeConfig {
-        use_analytical: false,
-        ..Default::default()
-    };
-    let fd = mjd_transition_fd(&model, &data, &config_fd).expect("fd");
-    let hyb = mjd_transition_hybrid(&model, &data, &DerivativeConfig::default()).expect("hybrid");
+    let ana = smooth_vel_dense(&model, &data);
+    let fd_v = smooth_vel_fd_dense(&model, &data, 1e-6).expect("smooth_vel_fd");
+    let (err_v, _) = max_relative_error(&fd_v, &ana, 1e-6);
+
+    let centered = transition_derivatives_fd(
+        &model,
+        &data,
+        &DerivativeConfig {
+            eps: 1e-6,
+            centered: true,
+        },
+        false,
+    )
+    .expect("centered fd");
+    let forward = transition_derivatives_fd(
+        &model,
+        &data,
+        &DerivativeConfig {
+            eps: 1e-6,
+            centered: false,
+        },
+        false,
+    )
+    .expect("forward fd");
 
     // Use floor=1e-6 to avoid false alarms from FD noise on near-zero
     // entries. Extreme inertia ratios (e.g. diaginertia 0.1/0.1/0.001)
     // produce coupling entries of order 1e-10 where sign differences
     // inflate max_relative_error to ~1.0 with a tight floor.
-    let (err, _) = max_relative_error(&fd.A, &hyb.A, 1e-6);
+    let (err_a, _) = max_relative_error(&centered.a, &forward.a, 1e-6);
     let p = check(
-        "Ball: hybrid vs FD A (floor=1e-6)",
-        err < 2e-3,
-        &format!("max rel err = {err:.2e} (nq={}, nv={})", model.nq, model.nv),
+        "Ball: analytical smooth_vel + centered vs forward A (floor=1e-6)",
+        err_v < 2e-3 && err_a < 2e-3,
+        &format!(
+            "err_vel = {err_v:.2e}, err_A = {err_a:.2e} (nq={}, nv={})",
+            model.nq, model.nv
+        ),
     );
     (u32::from(p), 1)
 }
@@ -891,37 +959,38 @@ fn check_26_ball_hybrid_vs_fd() -> (u32, u32) {
 
 fn check_27_B_columns_multi_actuator() -> (u32, u32) {
     let model = multi_actuator();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
-    let ok = d.B.ncols() == model.nu;
+    let nu = dim(model.nu);
+    let ok = d.b.ncols() == nu;
     let p = check(
         "B columns = nu (multi-actuator)",
         ok,
-        &format!("B: {}×{}, nu={}", d.B.nrows(), d.B.ncols(), model.nu),
+        &format!("B: {}×{}, nu={nu}", d.b.nrows(), d.b.ncols()),
     );
     (u32::from(p), 1)
 }
 
 fn check_28_activation_filter_in_A() -> (u32, u32) {
     let model = pendulum_with_activation();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // State = [dq, qvel, act]. The act block is the last na rows/cols.
     // For filter dynamics act_dot = (ctrl - act) / tau, the discrete
     // A diagonal entry for act should be < 1 (exponential decay).
-    let nv = model.nv;
+    let nv = dim(model.nv);
     let act_idx = 2 * nv; // index of first activation state
-    let a_act = d.A[(act_idx, act_idx)];
+    let a_act = d.a[(act_idx, act_idx)];
     let ok = a_act < 1.0 && a_act > 0.0;
     let p = check(
         "Filter activation in A diagonal",
@@ -933,17 +1002,17 @@ fn check_28_activation_filter_in_A() -> (u32, u32) {
 
 fn check_29_zero_control_passive() -> (u32, u32) {
     let model = pendulum_with_motor();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.ctrl[0] = 0.0; // zero control
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d = mjd_transition_fd(&model, &data, &config).expect("fd");
+    let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     // With zero control, the B contribution is zero. The A matrix should
     // reflect only passive dynamics (gravity). Verify A is nontrivial.
-    let a_norm = d.A.norm();
+    let a_norm = d.a.norm();
     let p = check(
         "Zero-control A reflects passive dynamics",
         a_norm > 0.1,
@@ -956,28 +1025,28 @@ fn check_29_zero_control_passive() -> (u32, u32) {
 
 fn check_30_contact_stiffness_affects_A() -> (u32, u32) {
     let model1 = contact_model(500.0);
-    let mut data1 = model1.make_data();
+    let mut data1 = mujoco::make_data(&model1);
     // Start box right at the floor surface so contact is immediate
     data1.qpos[2] = 0.1; // z position: box half-size is 0.1, so bottom touches floor
-    data1.forward(&model1).expect("forward");
+    forward_checked(&model1, &mut data1).expect("forward");
     // Step until settled in contact
     for _ in 0..200 {
-        data1.step(&model1).expect("step");
+        step_checked(&model1, &mut data1).expect("step");
     }
 
     let model2 = contact_model(2000.0);
-    let mut data2 = model2.make_data();
+    let mut data2 = mujoco::make_data(&model2);
     data2.qpos[2] = 0.1;
-    data2.forward(&model2).expect("forward");
+    forward_checked(&model2, &mut data2).expect("forward");
     for _ in 0..200 {
-        data2.step(&model2).expect("step");
+        step_checked(&model2, &mut data2).expect("step");
     }
 
     let config = DerivativeConfig::default();
-    let d1 = mjd_transition_fd(&model1, &data1, &config).expect("fd1");
-    let d2 = mjd_transition_fd(&model2, &data2, &config).expect("fd2");
+    let d1 = transition_derivatives_fd(&model1, &data1, &config, false).expect("fd1");
+    let d2 = transition_derivatives_fd(&model2, &data2, &config, false).expect("fd2");
 
-    let (diff, _) = max_relative_error(&d1.A, &d2.A, 1e-10);
+    let (diff, _) = max_relative_error(&d1.a, &d2.a, 1e-10);
     let p = check(
         "Contact stiffness affects A",
         diff > 1e-6,
@@ -989,27 +1058,28 @@ fn check_30_contact_stiffness_affects_A() -> (u32, u32) {
 fn check_31_contact_vs_no_contact() -> (u32, u32) {
     // With contact: box sitting on floor
     let model_c = contact_model(500.0);
-    let mut data_c = model_c.make_data();
+    let mut data_c = mujoco::make_data(&model_c);
     data_c.qpos[2] = 0.1; // start at floor
-    data_c.forward(&model_c).expect("forward");
+    forward_checked(&model_c, &mut data_c).expect("forward");
     for _ in 0..200 {
-        data_c.step(&model_c).expect("step");
+        step_checked(&model_c, &mut data_c).expect("step");
     }
 
     // Without contact: free body high in the air (no floor to collide with)
     let model_nc = free_body();
-    let mut data_nc = model_nc.make_data();
+    let mut data_nc = mujoco::make_data(&model_nc);
     data_nc.qpos[2] = 5.0; // well above any surface
-    data_nc.forward(&model_nc).expect("forward");
+    forward_checked(&model_nc, &mut data_nc).expect("forward");
 
     let config = DerivativeConfig::default();
-    let d_c = mjd_transition_fd(&model_c, &data_c, &config).expect("fd contact");
-    let d_nc = mjd_transition_fd(&model_nc, &data_nc, &config).expect("fd no-contact");
+    let d_c = transition_derivatives_fd(&model_c, &data_c, &config, false).expect("fd contact");
+    let d_nc =
+        transition_derivatives_fd(&model_nc, &data_nc, &config, false).expect("fd no-contact");
 
     // Both are 12×12 (free joint), but A should differ due to contact forces.
-    let same_dims = d_c.A.nrows() == d_nc.A.nrows();
+    let same_dims = d_c.a.nrows() == d_nc.a.nrows();
     let (diff, _) = if same_dims {
-        max_relative_error(&d_c.A, &d_nc.A, 1e-10)
+        max_relative_error(&d_c.a, &d_nc.a, 1e-10)
     } else {
         (f64::INFINITY, (0, 0))
     };
@@ -1025,24 +1095,24 @@ fn check_31_contact_vs_no_contact() -> (u32, u32) {
 // ── Config edge cases (1 check) ───────────────────────────────────────────
 
 fn check_32_tiny_epsilon() -> (u32, u32) {
-    let model = Model::n_link_pendulum(1, 1.0, 1.0);
-    let mut data = model.make_data();
+    let model = n_link_pendulum(1, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let config = DerivativeConfig {
         eps: 1e-8,
-        ..Default::default()
+        centered: true,
     };
-    let result = mjd_transition_fd(&model, &data, &config);
+    let result = transition_derivatives_fd(&model, &data, &config, false);
 
     let ok = match &result {
-        Ok(d) => d.A.iter().all(|v| v.is_finite()),
+        Ok(d) => d.a.iter().all(|v| v.is_finite()),
         Err(_) => false,
     };
     let detail = match &result {
         Ok(d) => {
-            let max_val = d.A.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            let max_val = d.a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
             format!("all finite, max |A_ij| = {max_val:.6}")
         }
         Err(e) => format!("error: {e:?}"),
@@ -1070,10 +1140,10 @@ fn main() {
         ("Centered convergence", check_8_centered_convergence),
         ("Forward convergence", check_9_forward_convergence),
         ("fd_convergence_check", check_10_fd_convergence_utility),
-        // Hybrid vs FD (3)
-        ("Hybrid vs FD: A", check_11_hybrid_vs_fd_A),
-        ("Hybrid vs FD: actuated A+B", check_12_hybrid_vs_fd_actuated),
-        ("validate_analytical_vs_fd", check_13_validate_utility),
+        // Analytical vs FD (3)
+        ("Analytical vs FD: smooth_vel", check_11_hybrid_vs_fd_A),
+        ("Analytical vs FD: actuated", check_12_hybrid_vs_fd_actuated),
+        ("Analytical vs FD: 2-link", check_13_validate_utility),
         // Sensor derivatives (3)
         ("C Some when enabled", check_14_C_some_when_enabled),
         ("D Some when enabled", check_15_D_some_when_enabled),
@@ -1087,13 +1157,13 @@ fn main() {
         ),
         // Integrator coverage (4)
         ("Euler", check_20_euler),
-        ("ImplicitSpringDamper", check_21_implicit),
+        ("Implicit", check_21_implicit),
         ("ImplicitFast", check_22_implicit_fast),
         ("RK4", check_23_rk4),
         // Quaternion handling (3)
         ("Ball tangent space", check_24_ball_tangent_space),
         ("Free tangent space", check_25_free_tangent_space),
-        ("Ball hybrid vs FD", check_26_ball_hybrid_vs_fd),
+        ("Ball analytical vs FD", check_26_ball_hybrid_vs_fd),
         // Actuator / activation (3)
         ("B cols = nu", check_27_B_columns_multi_actuator),
         ("Filter activation in A", check_28_activation_filter_in_A),

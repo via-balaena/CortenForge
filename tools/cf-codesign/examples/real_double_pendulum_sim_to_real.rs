@@ -35,8 +35,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-use sim_core::{ENABLE_ENERGY, Model};
-use sim_mjcf::load_model;
+use mujoco::{EnableFlags, MjModel};
+use sim_bridge::{forward_checked, load_xml, step_checked};
 
 /// Mendeley file listing → direct download URL for `Video_Tracking_Data.zip`.
 const ZIP_URL: &str = "https://data.mendeley.com/public-files/datasets/7yd2ntbh3w/files/91cc2fa5-2640-404b-8696-05f0aede2f88/file_downloaded";
@@ -221,7 +221,7 @@ fn parse_csv(path: &PathBuf) -> (Vec<f64>, Vec<f64>) {
 /// sim-core 2-hinge double pendulum with the Table-4 published params. Point
 /// masses at the COM offsets (negligible own-inertia) — CRBA composes the exact
 /// coupled mass matrix from the body tree. Hinge about +Y; θ=0 hangs down (−Z).
-fn build_model() -> Model {
+fn build_model() -> MjModel {
     let mjcf = format!(
         r#"<mujoco model="double_pendulum">
             <option gravity="0 0 -9.81" timestep="{SIM_DT}"/>
@@ -240,13 +240,13 @@ fn build_model() -> Model {
         neg_l1 = -L1,
         neg_d2 = -D2,
     );
-    load_model(&mjcf).expect("load double-pendulum model")
+    load_xml(&mjcf).expect("load double-pendulum model")
 }
 
-/// Roll sim-core `n` steps from `(q, v)` (relative hinge coords), returning the
+/// Roll `n` steps from `(q, v)` (relative hinge coords), returning the
 /// absolute link angles `(θ₁, θ₂)` at each step.
-fn rollout(model: &Model, q: [f64; 2], v: [f64; 2], n: usize) -> Vec<(f64, f64)> {
-    let mut d = model.make_data();
+fn rollout(model: &MjModel, q: [f64; 2], v: [f64; 2], n: usize) -> Vec<(f64, f64)> {
+    let mut d = mujoco::make_data(model);
     d.qpos[0] = q[0];
     d.qpos[1] = q[1];
     d.qvel[0] = v[0];
@@ -254,7 +254,7 @@ fn rollout(model: &Model, q: [f64; 2], v: [f64; 2], n: usize) -> Vec<(f64, f64)>
     let mut out = Vec::with_capacity(n);
     out.push((d.qpos[0], d.qpos[0] + d.qpos[1]));
     for _ in 1..n {
-        d.step(model).expect("double-pendulum step");
+        step_checked(model, &mut d).expect("double-pendulum step");
         out.push((d.qpos[0], d.qpos[0] + d.qpos[1]));
     }
     out
@@ -269,8 +269,8 @@ fn wrap(a: f64) -> f64 {
 /// with **RK4** and carrying per-joint damping scaled by `alpha` (viscous →
 /// `damping`, Coulomb → `frictionloss`). `alpha = 0` is the conservative baseline;
 /// `alpha = 1` is the paper's published Table-3 magnitude. Energy tracking is
-/// enabled so `Data::total_energy()` is populated.
-fn build_damped_model(alpha: f64) -> Model {
+/// enabled so `data.energy[0] + data.energy[1]` is populated.
+fn build_damped_model(alpha: f64) -> MjModel {
     let mjcf = format!(
         r#"<mujoco model="double_pendulum_damped">
             <option gravity="0 0 -9.81" timestep="{RK4_DT}" integrator="RK4"/>
@@ -293,24 +293,24 @@ fn build_damped_model(alpha: f64) -> Model {
         neg_l1 = -L1,
         neg_d2 = -D2,
     );
-    let mut model = load_model(&mjcf).expect("load damped double-pendulum model");
-    model.enableflags |= ENABLE_ENERGY;
+    let mut model = load_xml(&mjcf).expect("load damped double-pendulum model");
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
     model
 }
 
-/// Total mechanical energy `KE + PE` sim-core assigns to the absolute link state
+/// Total mechanical energy `KE + PE` assigned to the absolute link state
 /// `(θ₁, θ₂, θ̇₁, θ̇₂)`. Evaluating both the measured envelope and the rolled-out
 /// trajectory through the *same* engine call guarantees one identical energy
 /// reference (no potential-energy-zero mismatch between a hand-written formula and
 /// the engine's). Damping does not enter energy, so any `alpha` model works.
-fn energy_of_state(model: &Model, th1: f64, th2: f64, w1: f64, w2: f64) -> f64 {
-    let mut d = model.make_data();
+fn energy_of_state(model: &MjModel, th1: f64, th2: f64, w1: f64, w2: f64) -> f64 {
+    let mut d = mujoco::make_data(model);
     d.qpos[0] = th1;
     d.qpos[1] = th2 - th1; // relative hinge coordinate
     d.qvel[0] = w1;
     d.qvel[1] = w2 - w1;
-    d.forward(model).expect("energy forward");
-    d.total_energy()
+    forward_checked(model, &mut d).expect("energy forward");
+    d.energy[0] + d.energy[1]
 }
 
 fn main() {
@@ -532,7 +532,7 @@ fn main() {
     // with an explicit `forward()` at each checkpoint before reading.
     let rms_energy = |alpha: f64| -> f64 {
         let model = build_damped_model(alpha);
-        let mut d = model.make_data();
+        let mut d = mujoco::make_data(&model);
         d.qpos[0] = th1[ipk];
         d.qpos[1] = th2[ipk] - th1[ipk];
         d.qvel[0] = vel(&th1, ipk);
@@ -542,15 +542,15 @@ fn main() {
         for k in 0..nsteps {
             let abst = t_peak + k as f64 * RK4_DT;
             while ci < checks.len() && abst >= checks[ci] - 1e-9 {
-                d.forward(&model).expect("energy forward");
-                se += (d.total_energy() - e_meas_at[ci]).powi(2);
+                forward_checked(&model, &mut d).expect("energy forward");
+                se += ((d.energy[0] + d.energy[1]) - e_meas_at[ci]).powi(2);
                 cnt += 1;
                 ci += 1;
             }
             if ci >= checks.len() {
                 break;
             }
-            d.step(&model).expect("damped double-pendulum step");
+            step_checked(&model, &mut d).expect("damped double-pendulum step");
         }
         (se / cnt as f64).sqrt()
     };

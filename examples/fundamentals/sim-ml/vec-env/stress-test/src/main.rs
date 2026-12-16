@@ -8,8 +8,8 @@
 
 use std::sync::Arc;
 
-use sim_core::Model;
-use sim_core::validation::{Check, print_report};
+use mujoco::MjModel;
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{
     ActionSpace, Environment, ObservationSpace, SimEnv, Tensor, VecEnv, VecStepError,
 };
@@ -35,11 +35,11 @@ const PENDULUM_MJCF: &str = r#"
 </mujoco>
 "#;
 
-fn load() -> Arc<Model> {
-    Arc::new(sim_mjcf::load_model(PENDULUM_MJCF).expect("MJCF parse"))
+fn load() -> Arc<MjModel> {
+    Arc::new(sim_bridge::load_xml(PENDULUM_MJCF).expect("MJCF parse"))
 }
 
-fn build_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
+fn build_spaces(model: &MjModel) -> (ObservationSpace, ActionSpace) {
     let obs = ObservationSpace::builder()
         .all_qpos()
         .all_qvel()

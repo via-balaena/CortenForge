@@ -34,7 +34,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, body_xpos, load_xml, print_report, total_energy};
 
 /// Marker for the visual rod connecting the two spheres.
 #[derive(Component)]
@@ -102,9 +102,9 @@ fn main() {
                 .report_at(5.0)
                 .print_every(1.0)
                 .display(|_m, d| {
-                    let sep = (d.xpos[1] - d.xpos[2]).norm();
+                    let sep = (body_xpos(d, BODY_A) - body_xpos(d, BODY_B)).norm();
                     let err_mm = (sep - 0.5).abs() * 1000.0;
-                    let e = d.energy_kinetic + d.energy_potential;
+                    let e = total_energy(d);
                     format!("dist={sep:.4}m  err={err_mm:.1}mm  E={e:.3}J")
                 }),
         )
@@ -130,10 +130,10 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} equality constraints\n",
@@ -182,8 +182,8 @@ fn setup(
 const ROD_RADIUS: f32 = 0.015;
 
 fn update_rod_visual(data: Res<PhysicsData>, mut query: Query<&mut Transform, With<RodVisual>>) {
-    let pa = &data.xpos[BODY_A];
-    let pb = &data.xpos[BODY_B];
+    let pa = body_xpos(&data, BODY_A);
+    let pb = body_xpos(&data, BODY_B);
 
     // Convert MuJoCo (x,y,z) → Bevy (x,z,y)
     let a = physics_pos(pa[0] as f32, pa[1] as f32, pa[2] as f32);
@@ -215,7 +215,7 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.clear();
     hud.section("Distance — Rigid Rod");
 
-    let sep = (data.xpos[BODY_A] - data.xpos[BODY_B]).norm();
+    let sep = (body_xpos(&data, BODY_A) - body_xpos(&data, BODY_B)).norm();
     let err = (sep - TARGET_DIST).abs() * 1000.0;
     hud.scalar("distance (m)", sep, 4);
     hud.scalar("target (m)", TARGET_DIST, 4);
@@ -226,7 +226,7 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.scalar("vel A (m/s)", vel_a, 3);
     hud.scalar("vel B (m/s)", vel_b, 3);
 
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     hud.scalar("energy (J)", energy, 3);
 
     // Constraint force (distance = 1 row)
@@ -252,7 +252,7 @@ fn distance_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<DistanceValidation>,
 ) {
-    let sep = (data.xpos[BODY_A] - data.xpos[BODY_B]).norm();
+    let sep = (body_xpos(&data, BODY_A) - body_xpos(&data, BODY_B)).norm();
     let err = (sep - TARGET_DIST).abs();
     val.max_dist_err = val.max_dist_err.max(err);
 

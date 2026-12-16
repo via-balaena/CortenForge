@@ -23,9 +23,9 @@
 )]
 
 use nalgebra::{UnitQuaternion, Vector6};
-use sim_core::validation::min_or_nan;
+use sim_bridge::validation::min_or_nan;
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::{BondStep, BondedSandwich};
-use sim_mjcf::load_model;
 use sim_soft::Vec3;
 
 /// `sim-core`'s `SpatialVector` (`[ang(3); lin(3)]` layout) — a `Vector6<f64>`.
@@ -66,8 +66,8 @@ fn fsu_mjcf(goff: f64) -> String {
 
 fn build(goff: f64) -> BondedSandwich {
     let model = load_model(&fsu_mjcf(goff)).expect("mjcf");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
     BondedSandwich::new(model, data, LOWER, UPPER, N, EDGE, MU, STATIC_DT)
 }
 

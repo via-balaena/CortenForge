@@ -18,9 +18,9 @@
     clippy::expect_used
 )]
 
-use sim_core::validation::max_or_nan;
+use sim_bridge::validation::max_or_nan;
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const PLATEN_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -35,8 +35,8 @@ const PLATEN_MJCF: &str = r#"<mujoco>
 #[test]
 fn rigid_platen_settles_on_soft_block_at_force_balance() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
 
     let weight = 0.2 * 9.81;
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(

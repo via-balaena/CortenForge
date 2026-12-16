@@ -10,9 +10,8 @@
 //!   3. `map_forces.wgsl`    — per-DOF: J^T · `efc_force` → `qfrc_constraint`
 //!
 //! **Limitation:** Currently only assembles contact constraints. Equality
-//! constraints (Connect, Weld, Joint, Distance, Tendon) are fully implemented
-//! on the CPU pipeline (`sim-core::constraint::equality`) but not yet ported
-//! to GPU shaders.
+//! constraints (Connect, Weld, Joint, Distance, Tendon) are supported on the
+//! CPU engine and rejected by [`super::GpuPhysicsPipeline`] validation.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -28,12 +27,12 @@ use crate::context::GpuContext;
 use crate::submit::Recording;
 use crate::wgpu_helpers::{buf_entry, create_pipeline, storage_entry, uniform_entry};
 
-use sim_core::types::Model;
+use mujoco::MjModel;
 
 /// Default solref `[timeconst, dampratio]` — matches MuJoCo defaults.
-const DEFAULT_SOLREF: [f64; 2] = [0.02, 1.0];
+pub(crate) const DEFAULT_SOLREF: [f64; 2] = [0.02, 1.0];
 /// Default solimp `[d0, d_width, width, midpoint, power]` — matches MuJoCo defaults.
-const DEFAULT_SOLIMP: [f64; 5] = [0.9, 0.95, 0.001, 0.5, 2.0];
+pub(crate) const DEFAULT_SOLIMP: [f64; 5] = [0.9, 0.95, 0.001, 0.5, 2.0];
 
 /// GPU constraint solve pipeline.
 pub struct GpuConstraintPipeline {
@@ -70,7 +69,7 @@ impl GpuConstraintPipeline {
         ctx: &GpuContext,
         model_bufs: &GpuModelBuffers,
         state_bufs: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
     ) -> Self {
         let nv = model_bufs.nv;
         // Capacity is owned by the state buffers (single-env vs batched differ), so
@@ -108,8 +107,8 @@ impl GpuConstraintPipeline {
             max_contacts,
             max_constraints,
             nbody: model_bufs.nbody,
-            timestep: cpu_model.timestep as f32,
-            impratio: cpu_model.impratio as f32,
+            timestep: cpu_model.opt.timestep as f32,
+            impratio: cpu_model.opt.impratio as f32,
             solref_timeconst: solref[0] as f32,
             solref_dampratio: solref[1] as f32,
             solimp_d0: solimp[0] as f32,
@@ -128,7 +127,7 @@ impl GpuConstraintPipeline {
         // ── Solver uniform buffer ──────────────────────────────────
         let solver_params = SolverParams {
             nv,
-            max_iter: cpu_model.solver_iterations as u32,
+            max_iter: cpu_model.opt.iterations.max(0).cast_unsigned(),
             n_env: state_bufs.n_env,
             max_constraints,
         };

@@ -23,7 +23,7 @@ bevy_ecs = "0.18"
 
 [dev-dependencies]
 # Pendulum / cart-pole / arm fixtures for SimEnv smoke tests
-sim-core = { workspace = true, features = ["test-fixtures"] }
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
 
 [lints]
 workspace = true

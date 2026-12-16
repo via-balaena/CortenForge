@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use cf_geometry::{Aabb, Bounded, SdfGrid};
 use nalgebra::{Point3, Vector3};
-use sim_core::PhysicsShape;
+use sim_bridge::PhysicsShape;
 
 use crate::Solid;
 use crate::solid::ShapeHint;

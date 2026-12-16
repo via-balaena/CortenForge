@@ -25,6 +25,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -35,8 +36,8 @@ use sim_bevy::materials::MetalPreset;
 use sim_bevy::multi_scene::{
     PhysicsScenes, spawn_scene_geoms, sync_batch_geoms, sync_scene_geom_transforms,
 };
-use sim_core::batch::BatchSim;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{BatchSim, forward_checked, load_xml, total_energy};
 
 // ── Config ───────────────────────────────────────────────────────────────
 
@@ -87,7 +88,7 @@ const MJCF: &str = r#"
 #[derive(Resource)]
 struct BatchResource {
     batch: BatchSim,
-    model: Arc<sim_core::Model>,
+    model: Arc<MjModel>,
     initial_energies: [f64; NUM_ENVS],
     accumulator: f64,
 }
@@ -147,7 +148,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = Arc::new(sim_mjcf::load_model(MJCF).expect("MJCF should parse"));
+    let model = Arc::new(load_xml(MJCF).expect("MJCF should parse"));
 
     // Create BatchSim and set initial conditions
     let mut batch = BatchSim::new(Arc::clone(&model), NUM_ENVS);
@@ -158,8 +159,8 @@ fn setup(
     // Run one forward pass on each env to compute initial energy
     let mut initial_energies = [0.0; NUM_ENVS];
     for (i, env) in batch.envs_mut().enumerate() {
-        env.forward(&model).expect("forward");
-        initial_energies[i] = env.total_energy();
+        forward_checked(&model, env).expect("forward");
+        initial_energies[i] = total_energy(env);
     }
 
     // Create PhysicsScenes for visual rendering (one scene per env)
@@ -178,9 +179,9 @@ fn setup(
     for i in 0..NUM_ENVS {
         // Each scene gets its own Model + Data copy for rendering
         let scene_model = (*model).clone();
-        let mut scene_data = scene_model.make_data();
+        let mut scene_data = mujoco::make_data(&scene_model);
         scene_data.qpos[0] = std::f64::consts::FRAC_PI_2;
-        scene_data.forward(&scene_model).expect("forward");
+        forward_checked(&scene_model, &mut scene_data).expect("forward");
 
         let id = scenes.add(format!("D={:.2}", DAMPING[i]), scene_model, scene_data);
 
@@ -236,7 +237,7 @@ fn step_batch(mut res: ResMut<BatchResource>, time: Res<Time>) {
     let wall_dt = time.delta_secs_f64();
     res.accumulator += wall_dt;
 
-    let dt_sim = res.batch.model().timestep;
+    let dt_sim = res.batch.model().opt.timestep;
     let mut steps = 0;
 
     while res.accumulator >= dt_sim && steps < 200 {
@@ -254,7 +255,7 @@ fn step_batch(mut res: ResMut<BatchResource>, time: Res<Time>) {
     if steps > 0 {
         let model = Arc::clone(&res.model);
         for env in res.batch.envs_mut() {
-            let _ = env.forward(&model);
+            mujoco::forward(&model, env);
         }
     }
 }
@@ -286,7 +287,7 @@ fn track_validation(
     val.reported = true;
 
     let energies: Vec<f64> = (0..NUM_ENVS)
-        .map(|i| res.batch.env(i).expect("env").total_energy())
+        .map(|i| total_energy(res.batch.env(i).expect("env")))
         .collect();
 
     let e0_initial = res.initial_energies[0];
@@ -376,7 +377,7 @@ fn update_hud(res: Res<BatchResource>, mut hud: ResMut<PhysicsHud>) {
     hud.section("Per-Env Energy");
     for i in 0..NUM_ENVS {
         if let Some(env) = res.batch.env(i) {
-            let e = env.total_energy();
+            let e = total_energy(env);
             let lost_pct = (res.initial_energies[i] - e) / mgl * 100.0;
             hud.raw(format!(
                 "D={:.3}  E={:+.4}J  lost {:.3}%",

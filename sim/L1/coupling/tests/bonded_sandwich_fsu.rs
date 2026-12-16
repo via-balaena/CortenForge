@@ -29,9 +29,9 @@
 )]
 
 use nalgebra::UnitQuaternion;
-use sim_core::validation::{max_or_nan, min_or_nan};
+use sim_bridge::validation::{max_or_nan, min_or_nan};
+use sim_bridge::{body_xpos, forward_checked, load_xml as load_model};
 use sim_coupling::BondedSandwich;
-use sim_mjcf::load_model;
 use sim_soft::Vec3;
 
 const EDGE: f64 = 0.02; // 20 mm primitive disc, rest slab z ∈ [0, EDGE]
@@ -74,8 +74,8 @@ fn fsu_mjcf() -> String {
 
 fn build() -> BondedSandwich {
     let model = load_model(&fsu_mjcf()).expect("FSU MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     BondedSandwich::new(model, data, LOWER, UPPER, N, EDGE, MU, STATIC_DT)
 }
 
@@ -272,10 +272,10 @@ fn compressed_disc_springs_endplates_apart_dynamically() {
     // VELOCITY (not a displaced qpos, which would corrupt the bond reference)
     // compresses the disc; the reaction must push the plates apart, conserving each step.
     let model = load_model(&fsu_mjcf()).expect("FSU MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qvel[6 + 2] = -0.02; // L4 linear vz: descend
     data.qvel[2] = 0.02; // L5 linear vz: ascend
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     let mut c = BondedSandwich::new(model, data, LOWER, UPPER, N, EDGE, MU, STATIC_DT);
 
     let mut max_rel_force = 0.0_f64;
@@ -300,7 +300,7 @@ fn compressed_disc_springs_endplates_apart_dynamically() {
                 s.force_lower.z,
                 s.force_upper.z,
                 f_tot.norm() / scale,
-                c.data().xpos[UPPER].z,
+                body_xpos(c.data(), UPPER).z,
                 c.data().qvel[6 + 2],
             );
         }

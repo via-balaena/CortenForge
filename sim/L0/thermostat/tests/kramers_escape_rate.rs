@@ -22,8 +22,10 @@
     clippy::suspicious_operation_groupings
 )]
 
-use sim_core::DVector;
-use sim_core::test_fixtures::bistable_1dof;
+use mujoco::Integrator;
+use nalgebra::DVector;
+use sim_bridge::fixtures::bistable_1dof;
+use sim_bridge::{dim, forward_checked, step_checked};
 use sim_thermostat::WellState;
 use sim_thermostat::test_utils::WelfordOnline;
 use sim_thermostat::{DoubleWellPotential, LangevinThermostat, PassiveStack};
@@ -61,12 +63,12 @@ const X_THRESH: f64 = X_0 / 2.0; // 0.5
 /// Returns (transition_count, ke_welford).
 fn run_trajectory(k_b_t: f64, seed: u64) -> (usize, WelfordOnline) {
     let mut model = bistable_1dof();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     PassiveStack::builder()
         .with(DoubleWellPotential::new(DELTA_V, X_0, 0))
         .with(LangevinThermostat::new(
-            DVector::from_element(model.nv, GAMMA),
+            DVector::from_element(dim(model.nv), GAMMA),
             k_b_t,
             seed,
             0,
@@ -78,11 +80,11 @@ fn run_trajectory(k_b_t: f64, seed: u64) -> (usize, WelfordOnline) {
     // Initial condition: start in the right well
     data.qpos[0] = X_0;
     data.qvel[0] = 0.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Burn-in
     for _ in 0..N_BURN_IN {
-        data.step(&model).expect("burn-in step");
+        step_checked(&model, &mut data).expect("burn-in step");
     }
 
     // Measurement: count committed transitions via hysteresis + track KE
@@ -91,7 +93,7 @@ fn run_trajectory(k_b_t: f64, seed: u64) -> (usize, WelfordOnline) {
     let mut ke_welford = WelfordOnline::new();
 
     for _ in 0..N_MEASURE {
-        data.step(&model).expect("measure step");
+        step_checked(&model, &mut data).expect("measure step");
         let x = data.qpos[0];
         let current = WellState::from_position(x, X_THRESH);
 
@@ -116,13 +118,11 @@ fn run_trajectory(k_b_t: f64, seed: u64) -> (usize, WelfordOnline) {
 
 #[test]
 fn test_bistable_model_invariants() {
-    use sim_core::types::Integrator;
-
     let model = bistable_1dof();
     assert_eq!(model.nv, 1, "bistable model must have 1 velocity DOF");
     assert_eq!(model.nq, 1, "slide joint: nq = nv = 1");
-    assert_eq!(model.timestep, 0.001);
-    assert!(matches!(model.integrator, Integrator::Euler));
+    assert_eq!(model.opt.timestep, 0.001);
+    assert_eq!(model.opt.integrator, Integrator::Euler as i32);
     assert_eq!(model.dof_damping[0], 0.0, "thermostat owns damping");
     assert_eq!(
         model.jnt_stiffness[0], 0.0,
@@ -272,12 +272,12 @@ fn linear_regression(x: &[f64], y: &[f64]) -> (f64, f64) {
 #[test]
 fn supporting_boltzmann_distribution() {
     let mut model = bistable_1dof();
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     PassiveStack::builder()
         .with(DoubleWellPotential::new(DELTA_V, X_0, 0))
         .with(LangevinThermostat::new(
-            DVector::from_element(model.nv, GAMMA),
+            DVector::from_element(dim(model.nv), GAMMA),
             K_B_T,
             SEED_BASE + 9999,
             0,
@@ -289,11 +289,11 @@ fn supporting_boltzmann_distribution() {
     // Initial condition
     data.qpos[0] = X_0;
     data.qvel[0] = 0.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Burn-in
     for _ in 0..N_BURN_IN {
-        data.step(&model).expect("burn-in");
+        step_checked(&model, &mut data).expect("burn-in");
     }
 
     // Collect position samples (2M steps — enough for shape, not so many
@@ -307,7 +307,7 @@ fn supporting_boltzmann_distribution() {
     let mut histogram = vec![0usize; n_bins];
 
     for _ in 0..n_samples {
-        data.step(&model).expect("measure");
+        step_checked(&model, &mut data).expect("measure");
         let x = data.qpos[0];
         if x >= x_min && x < x_max {
             let bin = ((x - x_min) / bin_width) as usize;
@@ -417,12 +417,12 @@ fn supporting_reproducibility() {
     // by running a shorter trajectory and checking final state
     let run_short = |s: u64| -> (f64, f64) {
         let mut model = bistable_1dof();
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
 
         PassiveStack::builder()
             .with(DoubleWellPotential::new(DELTA_V, X_0, 0))
             .with(LangevinThermostat::new(
-                DVector::from_element(model.nv, GAMMA),
+                DVector::from_element(dim(model.nv), GAMMA),
                 K_B_T,
                 s,
                 0,
@@ -433,10 +433,10 @@ fn supporting_reproducibility() {
 
         data.qpos[0] = X_0;
         data.qvel[0] = 0.0;
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         for _ in 0..10_000 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
         }
         (data.qpos[0], data.qvel[0])
     };

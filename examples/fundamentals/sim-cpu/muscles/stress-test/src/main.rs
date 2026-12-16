@@ -17,9 +17,11 @@
     clippy::while_float
 )]
 
-use sim_core::forward::{
-    hill_active_fl, hill_force_velocity, hill_passive_fl, muscle_activation_dynamics, muscle_f0,
-    muscle_gain_length, muscle_gain_velocity, muscle_passive_force,
+use mujoco::MjModel;
+use mujoco::forward_pipeline::{muscle_bias, muscle_dynamics, muscle_gain};
+use sim_bridge::{
+    HillMuscleParams, HillMusclePlugin, attach_hill_muscle, forward_checked, hill_active_fl,
+    hill_force_velocity, hill_passive_fl, load_xml, muscle_f0, step_checked,
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -28,6 +30,45 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
     let tag = if pass { "PASS" } else { "FAIL" };
     println!("  [{tag}] {name}: {detail}");
     pass
+}
+
+fn act_adr(model: &MjModel, actuator: usize) -> usize {
+    usize::try_from(model.actuator_actadr[actuator]).expect("the actuator has an activation")
+}
+
+/// Evaluate MuJoCo's normalized force-length curve via `muscle_gain` at `vel = 0`, `force = 1`.
+fn muscle_gain_length(length: f64, lmin: f64, lmax: f64) -> f64 {
+    let prm = [0.0, 1.0, 1.0, 0.0, lmin, lmax, 1.0, 0.0, 1.4];
+    -muscle_gain(length, 0.0, &[0.0, 1.0], 1.0, &prm) + 0.0
+}
+
+/// Evaluate MuJoCo's normalized force-velocity curve via `muscle_gain` at `length = 1`, `force = 1`.
+fn muscle_gain_velocity(vel: f64, fvmax: f64) -> f64 {
+    let prm = [0.0, 1.0, 1.0, 0.0, 0.5, 1.6, 1.0, 0.0, fvmax];
+    -muscle_gain(1.0, vel, &[0.0, 1.0], 1.0, &prm) + 0.0
+}
+
+/// Evaluate MuJoCo's normalized passive force-length curve via `muscle_bias` at `force = 1`.
+fn muscle_passive_force(length: f64, lmax: f64, fpmax: f64) -> f64 {
+    let prm = [0.0, 1.0, 1.0, 0.0, 0.5, lmax, 1.0, fpmax, 1.4];
+    -muscle_bias(length, &[0.0, 1.0], 1.0, &prm) + 0.0
+}
+
+/// Load a model and attach a `HillMusclePlugin` on `actuator_id` using its `gainprm` slots.
+fn load_hill_model(xml: &str, actuator_id: usize) -> MjModel {
+    let mut model = load_xml(xml).expect("parse");
+    let gp = &model.actuator_gainprm[10 * actuator_id..10 * actuator_id + 10];
+    let params = HillMuscleParams {
+        f0: gp[2],
+        scale: gp[3],
+        optimal_fiber_length: gp[4],
+        tendon_slack_length: gp[5],
+        max_contraction_velocity: gp[6],
+        pennation_angle: gp[7],
+    };
+    attach_hill_muscle(&mut model, actuator_id, HillMusclePlugin::new(params))
+        .expect("attach hill muscle");
+    model
 }
 
 // ============================================================================
@@ -44,7 +85,7 @@ fn check_a1_activation_asymmetry() -> (u32, u32) {
     let mut act: f64 = 0.0;
     let mut rise_steps = 0u32;
     while act < 0.9 {
-        let dact = muscle_activation_dynamics(1.0, act, &dynprm);
+        let dact = muscle_dynamics(1.0, act, &dynprm);
         act += dt * dact;
         act = act.clamp(0.0, 1.0);
         rise_steps += 1;
@@ -57,7 +98,7 @@ fn check_a1_activation_asymmetry() -> (u32, u32) {
     act = 1.0;
     let mut fall_steps = 0u32;
     while act > 0.1 {
-        let dact = muscle_activation_dynamics(0.0, act, &dynprm);
+        let dact = muscle_dynamics(0.0, act, &dynprm);
         act += dt * dact;
         act = act.clamp(0.0, 1.0);
         fall_steps += 1;
@@ -78,7 +119,7 @@ fn check_a1_activation_asymmetry() -> (u32, u32) {
 
 fn check_a2_hard_switch_activation() -> (u32, u32) {
     let dynprm = [0.01, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let act_dot = muscle_activation_dynamics(0.8, 0.3, &dynprm);
+    let act_dot = muscle_dynamics(0.8, 0.3, &dynprm);
     // act_clamped=0.3, tau_act=0.01×(0.5+0.45)=0.0095, dctrl=0.5>0
     // act_dot = 0.5 / 0.0095 = 52.631578947368421
     let expected = 0.5 / 0.0095;
@@ -96,7 +137,7 @@ fn check_a2_hard_switch_activation() -> (u32, u32) {
 
 fn check_a3_hard_switch_deactivation() -> (u32, u32) {
     let dynprm = [0.01, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let act_dot = muscle_activation_dynamics(0.2, 0.6, &dynprm);
+    let act_dot = muscle_dynamics(0.2, 0.6, &dynprm);
     // act_clamped=0.6, tau_deact=0.04/(0.5+0.9)=0.04/1.4, dctrl=-0.4
     let tau_deact = 0.04 / (0.5 + 1.5 * 0.6);
     let expected = -0.4 / tau_deact;
@@ -114,7 +155,7 @@ fn check_a3_hard_switch_deactivation() -> (u32, u32) {
 
 fn check_a4_boundary_act_zero() -> (u32, u32) {
     let dynprm = [0.01, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let act_dot = muscle_activation_dynamics(0.5, 0.0, &dynprm);
+    let act_dot = muscle_dynamics(0.5, 0.0, &dynprm);
     // tau_act=0.01×0.5=0.005, dctrl=0.5
     let expected = 0.5 / 0.005; // 100.0
     let err = (act_dot - expected).abs();
@@ -131,7 +172,7 @@ fn check_a4_boundary_act_zero() -> (u32, u32) {
 
 fn check_a5_boundary_act_one() -> (u32, u32) {
     let dynprm = [0.01, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let act_dot = muscle_activation_dynamics(0.5, 1.0, &dynprm);
+    let act_dot = muscle_dynamics(0.5, 1.0, &dynprm);
     // tau_deact=0.04/2.0=0.02, dctrl=-0.5
     let expected = -0.5 / 0.02; // -25.0
     let err = (act_dot - expected).abs();
@@ -148,8 +189,8 @@ fn check_a5_boundary_act_one() -> (u32, u32) {
 
 fn check_a6_ctrl_clamping() -> (u32, u32) {
     let dynprm = [0.01, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let dot_clamped = muscle_activation_dynamics(1.5, 0.5, &dynprm);
-    let dot_ref = muscle_activation_dynamics(1.0, 0.5, &dynprm);
+    let dot_clamped = muscle_dynamics(1.5, 0.5, &dynprm);
+    let dot_ref = muscle_dynamics(1.0, 0.5, &dynprm);
     let err = (dot_clamped - dot_ref).abs();
 
     let p = check(
@@ -164,7 +205,7 @@ fn check_a6_ctrl_clamping() -> (u32, u32) {
 
 fn check_a7_smooth_blend() -> (u32, u32) {
     let dynprm = [0.01, 0.04, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let act_dot = muscle_activation_dynamics(0.55, 0.5, &dynprm);
+    let act_dot = muscle_dynamics(0.55, 0.5, &dynprm);
     // MuJoCo 3.5.0's mju_muscleDynamics on the same inputs
     let expected = 3.443_868_971_547_727;
     let err = (act_dot - expected).abs();
@@ -524,17 +565,17 @@ const MUJOCO_MUSCLE_MJCF: &str = r#"
 // ── D1: MuJoCo muscle — isometric force at steady state ──────────────────
 
 fn check_d1_mujoco_isometric() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MUJOCO_MUSCLE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MUJOCO_MUSCLE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // ctrl=1, simulate until activation is near 1.0
     data.ctrl[0] = 1.0;
     for _ in 0..2_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let force = data.actuator_force[0];
-    let f0 = muscle_f0(&model.actuator_gainprm[0], model.actuator_acc0[0]);
+    let f0 = muscle_f0(&model.actuator_gainprm[0..10], model.actuator_acc0[0]);
 
     // At steady state: activation≈1, force should be dominated by -F0*FL*FV
     // The exact value depends on joint position (which changes as muscle acts),
@@ -550,14 +591,14 @@ fn check_d1_mujoco_isometric() -> (u32, u32) {
 // ── D2: MuJoCo muscle — passive force at stretch ─────────────────────────
 
 fn check_d2_mujoco_passive() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MUJOCO_MUSCLE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MUJOCO_MUSCLE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // No activation (ctrl=0, act=0), stretch joint to positive angle.
     // Use forward() to compute force at this static position.
     data.ctrl[0] = 0.0;
     data.qpos[0] = 1.2; // stretch beyond neutral
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let force = data.actuator_force[0];
 
@@ -606,7 +647,7 @@ const HILL_ZERO_PENN_MJCF: &str = r#"
 
   <actuator>
     <general name="hill_muscle" joint="elbow"
-             dyntype="hillmuscle"
+             dyntype="muscle"
              gainprm="0.75 1.05 1000 200 1.0 0.0 10.0 0.0 35.0"
              dynprm="0.01 0.04 0.0"/>
   </actuator>
@@ -635,7 +676,7 @@ const HILL_PENN_20_MJCF: &str = r#"
 
   <actuator>
     <general name="hill_muscle" joint="elbow"
-             dyntype="hillmuscle"
+             dyntype="muscle"
              gainprm="0.75 1.05 1000 200 1.0 0.0 10.0 0.349066 35.0"
              dynprm="0.01 0.04 0.0"/>
   </actuator>
@@ -663,7 +704,7 @@ const HILL_AUTO_F0_MJCF: &str = r#"
 
   <actuator>
     <general name="hill_muscle" joint="elbow"
-             dyntype="hillmuscle"
+             dyntype="muscle"
              gainprm="0.75 1.05 -1 200 1.0 0.0 10.0 0.0 35.0"
              dynprm="0.01 0.04 0.0"/>
   </actuator>
@@ -705,7 +746,7 @@ const MIXED_MJCF: &str = r#"
             vmax="1.0" fpmax="0.3" fvmax="1.4"
             timeconst="0.01 0.04"/>
     <general name="hill_bicep" joint="elbow_b"
-             dyntype="hillmuscle"
+             dyntype="muscle"
              gainprm="0.75 1.05 500 200 1.0 0.0 10.0 0.0 35.0"
              dynprm="0.01 0.04 0.0"/>
   </actuator>
@@ -715,19 +756,18 @@ const MIXED_MJCF: &str = r#"
 // ── E1: HillMuscle — isometric at optimal fiber length, zero pennation ───
 
 fn check_e1_hill_isometric_zero_penn() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HILL_ZERO_PENN_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_hill_model(HILL_ZERO_PENN_MJCF, 0);
+    let mut data = mujoco::make_data(&model);
 
     // Position at optimal fiber length. Set activation directly to 1.0.
     // Use forward() only (no step) to compute force at this exact position.
     data.qpos[0] = 1.0;
     data.ctrl[0] = 1.0;
-    let act_adr = model.actuator_act_adr[0].expect("the actuator has an activation");
-    data.act[act_adr] = 1.0; // bypass dynamics — set activation directly
-    data.forward(&model).expect("forward");
+    data.act[act_adr(&model, 0)] = 1.0; // bypass dynamics — set activation directly
+    forward_checked(&model, &mut data).expect("forward");
 
     let force = data.actuator_force[0];
-    let f0 = muscle_f0(&model.actuator_gainprm[0], model.actuator_acc0[0]); // should be 1000
+    let f0 = muscle_f0(&model.actuator_gainprm[0..10], model.actuator_acc0[0]); // should be 1000
 
     // At optimal length: FL(1.0)=1.0, FV(0.0)=1.0, cos(0)=1.0
     // force = gain * act + bias = (-F0*FL*FV*cos) * 1.0 + (-F0*FP*cos)
@@ -744,21 +784,21 @@ fn check_e1_hill_isometric_zero_penn() -> (u32, u32) {
 // ── E2: HillMuscle — pennation reduces force ─────────────────────────────
 
 fn check_e2_hill_pennation() -> (u32, u32) {
-    let model_0 = sim_mjcf::load_model(HILL_ZERO_PENN_MJCF).expect("parse");
-    let model_20 = sim_mjcf::load_model(HILL_PENN_20_MJCF).expect("parse");
+    let model_0 = load_hill_model(HILL_ZERO_PENN_MJCF, 0);
+    let model_20 = load_hill_model(HILL_PENN_20_MJCF, 0);
 
-    let mut data_0 = model_0.make_data();
-    let mut data_20 = model_20.make_data();
+    let mut data_0 = mujoco::make_data(&model_0);
+    let mut data_20 = mujoco::make_data(&model_20);
 
     // Static comparison: same position, same activation, different pennation
     data_0.qpos[0] = 1.0;
     data_20.qpos[0] = 1.0;
     data_0.ctrl[0] = 1.0;
     data_20.ctrl[0] = 1.0;
-    data_0.act[model_0.actuator_act_adr[0].expect("the actuator has an activation")] = 1.0;
-    data_20.act[model_20.actuator_act_adr[0].expect("the actuator has an activation")] = 1.0;
-    data_0.forward(&model_0).expect("forward");
-    data_20.forward(&model_20).expect("forward");
+    data_0.act[act_adr(&model_0, 0)] = 1.0;
+    data_20.act[act_adr(&model_20, 0)] = 1.0;
+    forward_checked(&model_0, &mut data_0).expect("forward");
+    forward_checked(&model_20, &mut data_20).expect("forward");
 
     let force_0 = data_0.actuator_force[0];
     let force_20 = data_20.actuator_force[0];
@@ -780,18 +820,18 @@ fn check_e2_hill_pennation() -> (u32, u32) {
 // ── E3: HillMuscle — passive force at stretch ────────────────────────────
 
 fn check_e3_hill_passive() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HILL_ZERO_PENN_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_hill_model(HILL_ZERO_PENN_MJCF, 0);
+    let mut data = mujoco::make_data(&model);
 
     // No activation, stretch joint beyond optimal (norm_len > 1.0)
     // At qpos=1.3: fiber=1.3, norm_len=1.3 → passive force active
     data.ctrl[0] = 0.0;
     data.qpos[0] = 1.3;
     // Activation = 0 (no active force, only passive)
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let force = data.actuator_force[0];
-    let f0 = muscle_f0(&model.actuator_gainprm[0], model.actuator_acc0[0]);
+    let f0 = muscle_f0(&model.actuator_gainprm[0..10], model.actuator_acc0[0]);
     // Expected: bias = -F0 * FP(1.3) * cos(0), FP(1.3) from exponential curve
     let expected_fp = hill_passive_fl(1.3);
 
@@ -806,12 +846,12 @@ fn check_e3_hill_passive() -> (u32, u32) {
 // ── E4: HillMuscle — F0 auto-computation ─────────────────────────────────
 
 fn check_e4_hill_f0_auto() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HILL_AUTO_F0_MJCF).expect("parse");
+    let model = load_hill_model(HILL_AUTO_F0_MJCF, 0);
 
-    let stored = model.actuator_gainprm[0][2];
+    let stored = model.actuator_gainprm[2];
     let acc0 = model.actuator_acc0[0];
-    let scale = model.actuator_gainprm[0][3]; // 200
-    let f0 = muscle_f0(&model.actuator_gainprm[0], acc0);
+    let scale = model.actuator_gainprm[3]; // 200
+    let f0 = muscle_f0(&model.actuator_gainprm[0..10], acc0);
 
     // The model keeps -1, as MuJoCo's does; each call resolves F0 = scale / acc0
     let expected = scale / acc0;
@@ -838,20 +878,18 @@ fn check_e4_hill_f0_auto() -> (u32, u32) {
 // ── E5: HillMuscle — activation dynamics identical to Muscle ─────────────
 
 fn check_e5_hill_dynamics_matches_muscle() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MIXED_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_hill_model(MIXED_MJCF, 1);
+    let mut data = mujoco::make_data(&model);
 
     // Both get same ctrl
     data.ctrl[0] = 0.7; // MuJoCo muscle
     data.ctrl[1] = 0.7; // HillMuscle
 
     // Step once to get act_dot populated
-    data.step(&model).expect("step");
+    step_checked(&model, &mut data).expect("step");
 
-    let act_dot_mj =
-        data.act_dot[model.actuator_act_adr[0].expect("the actuator has an activation")];
-    let act_dot_hill =
-        data.act_dot[model.actuator_act_adr[1].expect("the actuator has an activation")];
+    let act_dot_mj = data.act_dot[act_adr(&model, 0)];
+    let act_dot_hill = data.act_dot[act_adr(&model, 1)];
     let err = (act_dot_mj - act_dot_hill).abs();
 
     let p = check(
@@ -869,11 +907,11 @@ fn check_e5_hill_dynamics_matches_muscle() -> (u32, u32) {
 // ── F1: Activation rise time constant ─────────────────────────────────────
 
 fn check_f1_activation_rise_time() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MUJOCO_MUSCLE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MUJOCO_MUSCLE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.ctrl[0] = 1.0;
-    let act_adr = model.actuator_act_adr[0].expect("the actuator has an activation");
+    let adr = act_adr(&model, 0);
 
     // Track time to reach 63.2% activation (1 - 1/e)
     let target = 1.0 - (-1.0_f64).exp(); // 0.6321...
@@ -881,10 +919,10 @@ fn check_f1_activation_rise_time() -> (u32, u32) {
     let mut found = false;
 
     for step in 0..5_000 {
-        data.step(&model).expect("step");
-        let act = data.act[act_adr];
+        step_checked(&model, &mut data).expect("step");
+        let act = data.act[adr];
         if act >= target && !found {
-            rise_time = (step + 1) as f64 * model.timestep;
+            rise_time = (step + 1) as f64 * model.opt.timestep;
             found = true;
             break;
         }
@@ -924,7 +962,7 @@ const HILL_GRAVITY_MJCF: &str = r#"
 
   <actuator>
     <general name="hill_muscle" joint="elbow"
-             dyntype="hillmuscle"
+             dyntype="muscle"
              gainprm="0.75 1.05 50 200 1.0 0.0 10.0 0.0 35.0"
              dynprm="0.01 0.04 0.0"/>
   </actuator>
@@ -932,8 +970,8 @@ const HILL_GRAVITY_MJCF: &str = r#"
 "#;
 
 fn check_f2_forearm_flexion() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HILL_GRAVITY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_hill_model(HILL_GRAVITY_MJCF, 0);
+    let mut data = mujoco::make_data(&model);
 
     // Start at optimal fiber length (qpos=1.0), ramp ctrl to 1.
     data.qpos[0] = 1.0;
@@ -942,7 +980,7 @@ fn check_f2_forearm_flexion() -> (u32, u32) {
     // Step a few times to let activation build, then record force
     let mut max_force_mag = 0.0_f64;
     for _ in 0..2_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         max_force_mag = max_force_mag.max(data.actuator_force[0].abs());
     }
 
@@ -1007,8 +1045,8 @@ const COCONTRACTION_MJCF: &str = r#"
 "#;
 
 fn check_f3_cocontraction() -> (u32, u32) {
-    let model = sim_mjcf::load_model(COCONTRACTION_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(COCONTRACTION_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Both muscles fully activated. MuJoCo <muscle> with opposite gear signs.
     data.ctrl[0] = 1.0;
@@ -1018,7 +1056,7 @@ fn check_f3_cocontraction() -> (u32, u32) {
     let mut max_ago = 0.0_f64;
     let mut max_ant = 0.0_f64;
     for _ in 0..2_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         max_ago = max_ago.max(data.actuator_force[0].abs());
         max_ant = max_ant.max(data.actuator_force[1].abs());
     }

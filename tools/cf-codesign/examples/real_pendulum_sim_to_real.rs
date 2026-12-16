@@ -36,7 +36,8 @@ use std::path::Path;
 use std::process::Command;
 
 use cf_codesign::{FrictionSystemId, Normalized, OptConfig};
-use sim_core::{DVector, Model, Vector3};
+use mujoco::MjModel;
+use nalgebra::DVector;
 
 /// Pinned public mirror of the Schmidt-Lipson dataset (pinned to a commit so the
 /// bytes can't change underneath the example). Referenced, never vendored.
@@ -141,10 +142,10 @@ fn parse(raw: &str) -> Vec<Sample> {
 }
 
 /// A 1-link hinge pendulum with gravity magnitude `g`, sub-stepped at [`DT_MODEL`].
-fn model(g: f64) -> Model {
-    let mut m = Model::n_link_pendulum(1, 1.0, 0.2);
-    m.timestep = DT_MODEL;
-    m.gravity = Vector3::new(0.0, 0.0, -g);
+fn model(g: f64) -> MjModel {
+    let mut m = sim_bridge::fixtures::n_link_pendulum(1, 1.0, 0.2);
+    m.opt.timestep = DT_MODEL;
+    m.opt.gravity = [0.0, 0.0, -g];
     m
 }
 
@@ -158,10 +159,10 @@ fn step_of(t: f64, t0: f64) -> usize {
 /// Roll a model out from the data's initial `(θ, ω)` and sample model `(θ, ω)` at
 /// each data row's mapped step — one rollout, a single cursor walking the sorted
 /// step schedule.
-fn rollout(m: &Model, data: &[Sample]) -> Vec<(f64, f64)> {
+fn rollout(m: &MjModel, data: &[Sample]) -> Vec<(f64, f64)> {
     let t0 = data[0].0;
     let steps: Vec<usize> = data.iter().map(|&(t, _, _)| step_of(t, t0)).collect();
-    let mut d = m.make_data();
+    let mut d = mujoco::make_data(m);
     d.qpos[0] = data[0].1;
     d.qvel[0] = data[0].2;
     let mut out = vec![(0.0, 0.0); data.len()];
@@ -172,7 +173,7 @@ fn rollout(m: &Model, data: &[Sample]) -> Vec<(f64, f64)> {
         cursor += 1;
     }
     for step in 1..=*steps.last().expect("nonempty") {
-        d.step(m).expect("rollout");
+        sim_bridge::step_checked(m, &mut d).expect("rollout");
         while cursor < steps.len() && steps[cursor] == step {
             out[cursor] = (d.qpos[0], d.qvel[0]);
             cursor += 1;
@@ -250,7 +251,7 @@ fn main() {
     let n_steps = *waypoints.last().expect("train window nonempty");
 
     let mut m = model(g);
-    let mut data0 = m.make_data();
+    let mut data0 = mujoco::make_data(&m);
     data0.qpos[0] = data[0].1;
     data0.qvel[0] = data[0].2;
     m.dof_frictionloss = vec![0.0]; // targeted DOF — overwritten each evaluate

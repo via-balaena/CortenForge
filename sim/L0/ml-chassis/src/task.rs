@@ -9,7 +9,7 @@
 //! ## Custom tasks
 //!
 //! Use [`TaskConfig::builder()`] to define new tasks from a pre-parsed
-//! [`Model`], or [`TaskConfig::from_build_fn()`] for custom seeded
+//! [`MjModel`], or [`TaskConfig::from_build_fn()`] for custom seeded
 //! closures (stochastic-physics tasks).
 //!
 //! ## Stock tasks
@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use sim_core::{Data, Model};
+use mujoco::{MjData, MjModel};
 
 use crate::error::EnvError;
 use crate::space::{ActionSpace, ObservationSpace};
@@ -124,7 +124,7 @@ impl TaskConfig {
 
     /// Start building a custom [`TaskConfig`] from a pre-parsed model.
     #[must_use]
-    pub fn builder(name: impl Into<String>, model: Arc<Model>) -> TaskConfigBuilder {
+    pub fn builder(name: impl Into<String>, model: Arc<MjModel>) -> TaskConfigBuilder {
         TaskConfigBuilder {
             name: name.into(),
             model,
@@ -178,13 +178,13 @@ impl TaskConfig {
 /// All fields except `sub_steps` (default 1) are required.
 pub struct TaskConfigBuilder {
     name: String,
-    model: Arc<Model>,
+    model: Arc<MjModel>,
     obs_space: Option<ObservationSpace>,
     act_space: Option<ActionSpace>,
     obs_scale: Option<Vec<f64>>,
-    reward_fn: Option<Arc<dyn Fn(&Model, &Data) -> f64 + Send + Sync>>,
-    done_fn: Option<Arc<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    truncated_fn: Option<Arc<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
+    reward_fn: Option<Arc<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>>,
+    done_fn: Option<Arc<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    truncated_fn: Option<Arc<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
     sub_steps: usize,
 }
 
@@ -214,21 +214,24 @@ impl TaskConfigBuilder {
 
     /// Set the reward function.
     #[must_use]
-    pub fn reward(mut self, f: impl Fn(&Model, &Data) -> f64 + Send + Sync + 'static) -> Self {
+    pub fn reward(mut self, f: impl Fn(&MjModel, &MjData) -> f64 + Send + Sync + 'static) -> Self {
         self.reward_fn = Some(Arc::new(f));
         self
     }
 
     /// Set the done (terminal) function.
     #[must_use]
-    pub fn done(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn done(mut self, f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static) -> Self {
         self.done_fn = Some(Arc::new(f));
         self
     }
 
     /// Set the truncated (timeout) function.
     #[must_use]
-    pub fn truncated(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn truncated(
+        mut self,
+        f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static,
+    ) -> Self {
         self.truncated_fn = Some(Arc::new(f));
         self
     }
@@ -325,8 +328,8 @@ impl TaskConfigBuilder {
 mod tests {
     use super::*;
 
-    fn test_model() -> Arc<Model> {
-        Arc::new(sim_core::test_fixtures::reaching_2dof())
+    fn test_model() -> Arc<MjModel> {
+        Arc::new(sim_bridge::fixtures::reaching_2dof())
     }
 
     // ── TaskConfig traits ─────────────────────────────────────────────

@@ -17,9 +17,12 @@ tier = "L1"
 criterion = { workspace = true }
 # Vector / quaternion types for fixture construction
 nalgebra = { workspace = true }
-# CPU engine under bench: Model, Data, batch::BatchSim, ShapeConvex, SdfGrid.
-# `parallel` enables rayon so the CPU-batch path is measured at its true best.
-sim-core = { workspace = true, features = ["parallel"] }
+# Pure-Rust CPU engine under bench: MjModel, MjData
+mujoco = { workspace = true }
+# Layer-0 bridge: BatchSim (with `parallel` multi-threading), SDF shapes, fixtures
+sim-bridge = { workspace = true, features = ["parallel", "test-fixtures"] }
+# SDF grid builder for the shared benchmark sphere fixture
+cf-geometry = { workspace = true }
 # GPU engine under bench: GpuPhysicsPipeline (batched step)
 sim-gpu = { workspace = true }
 

@@ -28,8 +28,9 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use sim_core::DVector;
-use sim_core::test_fixtures::stochastic_resonance;
+use nalgebra::DVector;
+use sim_bridge::dim;
+use sim_bridge::fixtures::stochastic_resonance;
 use sim_rl::{
     ActionSpace, Algorithm, Cem, CemHyperparams, Environment, LinearPolicy, LinearQ,
     LinearStochasticPolicy, LinearValue, ObservationSpace, OptimizerConfig, Policy, Ppo,
@@ -73,9 +74,13 @@ fn make_training_vecenv(seed: u64) -> VecEnv {
     let mut model = stochastic_resonance();
     let omega = signal_omega();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, seed, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        seed,
+        0,
+    )
+    .with_ctrl_temperature(0);
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let signal = OscillatingField::new(A_0, omega, 0.0, 0);
 
@@ -110,9 +115,13 @@ fn make_eval_env(seed: u64) -> SimEnv {
     let mut model = stochastic_resonance();
     let omega = signal_omega();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T_BASE, seed, 0)
-            .with_ctrl_temperature(0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T_BASE,
+        seed,
+        0,
+    )
+    .with_ctrl_temperature(0);
     let double_well = DoubleWellPotential::new(DELTA_V, X_0, 0);
     let signal = OscillatingField::new(A_0, omega, 0.0, 0);
 

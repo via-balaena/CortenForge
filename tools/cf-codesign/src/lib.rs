@@ -966,9 +966,9 @@ fn build_coupling(
     d_hat: f64,
     rigid_damping: f64,
 ) -> StaggeredCoupling {
-    let model = sim_mjcf::load_model(mjcf).expect("co-design coupling fixture: MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model)
+    let model = sim_bridge::load_xml(mjcf).expect("co-design coupling fixture: MJCF loads");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data)
         .expect("co-design coupling fixture: initial forward");
     StaggeredCoupling::new(
         model,
@@ -1003,9 +1003,9 @@ fn build_coupling_impact(
     rigid_damping: f64,
     impact_velocity: f64,
 ) -> StaggeredCoupling {
-    let model = sim_mjcf::load_model(mjcf).expect("co-design coupling fixture: MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model)
+    let model = sim_bridge::load_xml(mjcf).expect("co-design coupling fixture: MJCF loads");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data)
         .expect("co-design coupling fixture: initial forward");
     data.qvel[2] = -impact_velocity; // free-joint linear-z: the incoming strike
     StaggeredCoupling::new(
@@ -1049,11 +1049,10 @@ fn build_coupling_grip(
     friction_eps_v: f64,
     contact_geom: Option<usize>,
 ) -> StaggeredCoupling {
-    let model = sim_mjcf::load_model(mjcf).expect("grip coupling fixture: MJCF loads");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(mjcf).expect("grip coupling fixture: MJCF loads");
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = qpos0; // initial hinge angle: the tip already engaged on the block
-    data.forward(&model)
-        .expect("grip coupling fixture: initial forward");
+    sim_bridge::forward_checked(&model, &mut data).expect("grip coupling fixture: initial forward");
     let coupling = StaggeredCoupling::new(
         model,
         data,
@@ -2601,30 +2600,28 @@ pub trait RigidParamSpec {
     /// panicking deep in a later rollout.
     const SUPPORTS_FORCED: bool = false;
 
-    /// Write `value` into `model` for `target`. Cached implicit parameters are
+    /// Write `value` into `model` for `target`. Derived model constants are
     /// refreshed once afterwards by [`finalize`](RigidParamSpec::finalize).
-    fn apply(model: &mut sim_core::Model, target: Self::Target, value: f64);
+    fn apply(model: &mut mujoco::MjModel, target: Self::Target, value: f64);
 
-    /// Refresh any cached parameters after all targets have been applied. Default
-    /// is a no-op; the damping spec overrides it to recompute `implicit_damping`,
-    /// the mass and inertia specs to remake `dof_M0`.
-    fn finalize(_model: &mut sim_core::Model) {}
+    /// Refresh any derived model constants after all targets have been applied.
+    /// Default is a no-op; the mass and inertia specs override it to call
+    /// [`sim_bridge::refresh_model_const`].
+    fn finalize(_model: &mut mujoco::MjModel) {}
 
     /// Compute the terminal-state Jacobian of an `n_steps` rollout, returning
     /// `(x_N, ∂x_N/∂θ_grid)` — the terminal state and the full parameter Jacobian
-    /// whose columns [`column`](RigidParamSpec::column) indexes. The smooth channels
-    /// produce this analytically; [`FrictionSpec`] produces it by finite differences.
-    /// (`cfg` configures the analytic transition derivative; FD specs ignore it.)
+    /// whose columns [`column`](RigidParamSpec::column) indexes.
     ///
     /// # Errors
-    /// Propagates any [`sim_core::StepError`] from the rollout or per-step
-    /// derivatives.
+    /// Propagates any [`sim_bridge::ParamJacobianError`] from the rollout or
+    /// Jacobian evaluation.
     fn trajectory_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError>;
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>;
 
     /// Compute the **full-trajectory** Jacobian: the tangent states at each step
     /// index in `waypoints` (1-based, strictly increasing, each `≤ n_steps`),
@@ -2636,18 +2633,19 @@ pub trait RigidParamSpec {
     /// has not wired full-trajectory matching stays terminal-only and panics loudly
     /// (rather than silently mismatching) if driven with interior waypoints.
     /// [`FrictionSpec`] overrides it with a true multi-waypoint finite-difference
-    /// rollout; the smooth channels' analytic waypoint emission is deferred.
+    /// rollout; the smooth channels' waypoint emission is deferred.
     ///
     /// # Errors
-    /// Propagates any [`sim_core::StepError`] from the rollout or per-step
-    /// derivatives.
+    /// Propagates any [`sim_bridge::ParamJacobianError`] from the rollout or
+    /// Jacobian evaluation.
     fn waypoint_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
         waypoints: &[usize],
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
         assert!(
             waypoints.len() == 1 && waypoints[0] == n_steps,
             "this channel matches the terminal state only; full-trajectory waypoint \
@@ -2662,21 +2660,19 @@ pub trait RigidParamSpec {
     /// empty (unforced — identical to `waypoint_jacobian`) or length `n_steps`.
     ///
     /// The default is unforced-only: it asserts `input` is empty and delegates to
-    /// `waypoint_jacobian`. Only [`FrictionSpec`] wires the forced rollout — the
-    /// smooth channels' forced support is deferred, mirroring their deferred
-    /// multi-waypoint case (the analytic `mjd_*` recursions would need the driven
-    /// linearization point threaded through, which friction's FD rollout gets for free).
+    /// `waypoint_jacobian`. Only [`FrictionSpec`] wires the forced rollout.
     ///
     /// # Errors
-    /// Propagates any [`sim_core::StepError`] from the rollout.
+    /// Propagates any [`sim_bridge::ParamJacobianError`] from the rollout.
     fn forced_waypoint_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
         waypoints: &[usize],
-        input: &[sim_core::DVector<f64>],
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
+        input: &[nalgebra::DVector<f64>],
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
         assert!(
             input.is_empty(),
             "forced rollout (per-step applied force) is wired only for the friction channel",
@@ -2685,7 +2681,7 @@ pub trait RigidParamSpec {
     }
 
     /// Column of the trajectory Jacobian corresponding to `target`.
-    fn column(model: &sim_core::Model, target: Self::Target) -> usize;
+    fn column(model: &mujoco::MjModel, target: Self::Target) -> usize;
 }
 
 /// **System-ID axis** — recover *rigid* dynamics parameters from an observed
@@ -2693,12 +2689,9 @@ pub trait RigidParamSpec {
 ///
 /// Where the design/policy targets above tune a *design* parameter via the
 /// coupling gradient, this problem tunes a **rigid model parameter** of a
-/// pure-rigid [`sim_core`] model so that its `n_steps` rollout matches an observed
+/// pure-rigid [`mujoco::MjModel`] so that its `n_steps` rollout matches an observed
 /// one (over the configured waypoints; see **Objective** below). It consumes the
-/// rigid-parameter trajectory
-/// gradient via the [`RigidParamSpec`] `S` — analytic (forward-sensitivity
-/// `s_{t+1} = A_t·s_t + P_t`) for the smooth channels, finite-difference for
-/// friction.
+/// rigid-parameter trajectory gradient via the [`RigidParamSpec`] `S`.
 ///
 /// The concrete parameter families are the type aliases [`DampingSystemId`],
 /// [`MassSystemId`], [`InertiaSystemId`], and [`FrictionSystemId`].
@@ -2722,12 +2715,12 @@ pub trait RigidParamSpec {
 pub struct RigidParamSystemId<S: RigidParamSpec> {
     /// Rigid model; the targeted parameters are overwritten each `evaluate`, all
     /// other parameters are held fixed.
-    model: sim_core::Model,
+    model: mujoco::MjModel,
     /// Initial state the rollout starts from.
-    data0: sim_core::Data,
+    data0: mujoco::MjData,
     /// Observed tangent states `x_t*` (relative to `data0.qpos`) stacked over
     /// [`waypoints`](Self), in waypoint order. Length `waypoints.len() · (2·nv + na)`.
-    observed: sim_core::DVector<f64>,
+    observed: nalgebra::DVector<f64>,
     /// Number of rollout steps the observation spans.
     n_steps: usize,
     /// Step indices (1-based, strictly increasing, each `≤ n_steps`) at which the
@@ -2735,13 +2728,13 @@ pub struct RigidParamSystemId<S: RigidParamSpec> {
     waypoints: Vec<usize>,
     /// The identified targets, in parameter order.
     targets: Vec<S::Target>,
-    /// Transition-derivative config for the per-step `A_t`.
-    cfg: sim_core::DerivativeConfig,
+    /// Finite-difference derivative config for parameter Jacobians.
+    cfg: sim_bridge::DerivativeConfig,
     /// Optional per-step generalized applied force (`qfrc_applied`), one length-`nv`
     /// vector per step. Empty = **unforced** (a free rollout, the original behavior);
     /// length `n_steps` = **forced** (drives the rollout, e.g. an actuator input for
     /// sim-to-real on a *forced* system). Set via [`with_input`](Self::with_input).
-    input: Vec<sim_core::DVector<f64>>,
+    input: Vec<nalgebra::DVector<f64>>,
     /// Whether [`with_input`](Self::with_input) is valid: true only when `observed`
     /// is caller-supplied (`from_measured_trajectory`), so the caller owns
     /// input-consistency. The `for_inverse_design*` constructors self-generate an
@@ -2761,8 +2754,8 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
     /// fails (a malformed model/state).
     #[must_use]
     pub fn for_inverse_design(
-        model: sim_core::Model,
-        data0: sim_core::Data,
+        model: mujoco::MjModel,
+        data0: mujoco::MjData,
         n_steps: usize,
         targets: Vec<S::Target>,
         true_values: &[f64],
@@ -2790,8 +2783,8 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
     #[must_use]
     #[allow(clippy::expect_used)] // a failed reference rollout is fixture misuse.
     pub fn for_inverse_design_trajectory(
-        mut model: sim_core::Model,
-        data0: sim_core::Data,
+        mut model: mujoco::MjModel,
+        data0: mujoco::MjData,
         n_steps: usize,
         waypoints: Vec<usize>,
         targets: Vec<S::Target>,
@@ -2807,7 +2800,7 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
             S::apply(&mut model, t, v);
         }
         S::finalize(&mut model);
-        let cfg = sim_core::DerivativeConfig::default();
+        let cfg = sim_bridge::DerivativeConfig::default();
         let (observed, _) = S::waypoint_jacobian(&model, &data0, n_steps, &waypoints, &cfg)
             .expect("system-ID reference rollout");
         Self {
@@ -2835,15 +2828,15 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
     /// or if `observed.len() != waypoints.len() · (2·nv + na)`.
     #[must_use]
     pub fn from_measured_trajectory(
-        model: sim_core::Model,
-        data0: sim_core::Data,
+        model: mujoco::MjModel,
+        data0: mujoco::MjData,
         n_steps: usize,
         waypoints: Vec<usize>,
         targets: Vec<S::Target>,
-        observed: sim_core::DVector<f64>,
+        observed: nalgebra::DVector<f64>,
     ) -> Self {
         validate_waypoints(&waypoints, n_steps);
-        let nx = 2 * model.nv + model.na;
+        let nx = 2 * sim_bridge::dim(model.nv) + sim_bridge::dim(model.na);
         assert_eq!(
             observed.len(),
             waypoints.len() * nx,
@@ -2858,7 +2851,7 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
             n_steps,
             waypoints,
             targets,
-            cfg: sim_core::DerivativeConfig::default(),
+            cfg: sim_bridge::DerivativeConfig::default(),
             input: Vec::new(),
             permits_input: true, // caller-supplied observation; caller owns input-consistency
         }
@@ -2881,7 +2874,7 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
     /// problem was built by `for_inverse_design*` (`!permits_input`), if
     /// `input.len() != n_steps`, or if any `input[t].len() != nv`.
     #[must_use]
-    pub fn with_input(mut self, input: Vec<sim_core::DVector<f64>>) -> Self {
+    pub fn with_input(mut self, input: Vec<nalgebra::DVector<f64>>) -> Self {
         assert!(
             S::SUPPORTS_FORCED,
             "with_input: this parameter channel has no forced rollout wired (only friction does)",
@@ -2899,7 +2892,7 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
             input.len(),
             self.n_steps,
         );
-        let nv = self.model.nv;
+        let nv = sim_bridge::dim(self.model.nv);
         assert!(
             input.iter().all(|u| u.len() == nv),
             "each forced-input vector must have length nv = {nv}",
@@ -2911,7 +2904,7 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
     /// Roll out at `params` and return the stacked waypoint states and their full
     /// parameter Jacobian.
     #[allow(clippy::expect_used)] // a rollout failure is unrecoverable model misuse.
-    fn rollout(&self, params: &[f64]) -> (sim_core::DVector<f64>, sim_core::DMatrix<f64>) {
+    fn rollout(&self, params: &[f64]) -> (nalgebra::DVector<f64>, nalgebra::DMatrix<f64>) {
         let mut model = self.model.clone();
         for (&t, &v) in self.targets.iter().zip(params) {
             S::apply(&mut model, t, v);
@@ -2936,10 +2929,10 @@ impl<S: RigidParamSpec> RigidParamSystemId<S> {
     /// the smallest singular value — strengthening weakly-observed parameters (it does
     /// not necessarily lower the condition-number ratio).
     #[must_use]
-    pub fn observation_jacobian(&self, params: &[f64]) -> sim_core::DMatrix<f64> {
+    pub fn observation_jacobian(&self, params: &[f64]) -> nalgebra::DMatrix<f64> {
         let (states, full) = self.rollout(params);
         let rows = states.len();
-        let mut j = sim_core::DMatrix::zeros(rows, self.targets.len());
+        let mut j = nalgebra::DMatrix::zeros(rows, self.targets.len());
         for (col, &t) in self.targets.iter().enumerate() {
             j.set_column(col, &full.column(S::column(&self.model, t)));
         }
@@ -2977,97 +2970,96 @@ impl<S: RigidParamSpec> CoDesignProblem for RigidParamSystemId<S> {
 }
 
 /// [`RigidParamSpec`] for per-joint **damping** — `∂x_N/∂D` via
-/// [`sim_core::mjd_damping_trajectory_jacobian`]. Targets are joint indices.
+/// [`sim_bridge::damping_trajectory_jacobian`]. Targets are joint indices.
 pub struct DampingSpec;
 
 impl RigidParamSpec for DampingSpec {
     type Target = usize;
 
-    fn apply(model: &mut sim_core::Model, joint: usize, value: f64) {
-        model.jnt_damping[joint] = value;
-    }
-
-    fn finalize(model: &mut sim_core::Model) {
-        // Damping feeds the cached implicit eulerdamp coefficients.
-        model.compute_implicit_params();
+    fn apply(model: &mut mujoco::MjModel, joint: usize, value: f64) {
+        let dof = sim_bridge::dim(i64::from(model.jnt_dofadr[joint]));
+        model.dof_damping[dof] = value;
     }
 
     fn trajectory_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
-        let t = sim_core::mjd_damping_trajectory_jacobian(model, data0, n_steps, cfg)?;
-        Ok((t.terminal_state, t.dterminal_dD))
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
+        let t = sim_bridge::damping_trajectory_jacobian(model, data0, n_steps, cfg)?;
+        Ok((t.terminal_state, t.dterminal_dd))
     }
 
-    fn column(model: &sim_core::Model, joint: usize) -> usize {
+    fn column(model: &mujoco::MjModel, joint: usize) -> usize {
         // Hinge/slide: the joint's single DOF column.
-        model.jnt_dof_adr[joint]
+        sim_bridge::dim(i64::from(model.jnt_dofadr[joint]))
     }
 }
 
 /// [`RigidParamSpec`] for per-body **mass** — `∂x_N/∂m` via
-/// [`sim_core::mjd_mass_trajectory_jacobian`]. Targets are body indices.
+/// [`sim_bridge::mass_trajectory_jacobian`]. Targets are body indices.
 pub struct MassSpec;
 
 impl RigidParamSpec for MassSpec {
     type Target = usize;
 
-    fn apply(model: &mut sim_core::Model, body: usize, value: f64) {
+    fn apply(model: &mut mujoco::MjModel, body: usize, value: f64) {
         model.body_mass[body] = value;
     }
 
-    fn finalize(model: &mut sim_core::Model) {
-        // A simple dof's mass-matrix row is `dof_M0`, made from the masses.
-        model.compute_dof_m0();
+    fn finalize(model: &mut mujoco::MjModel) {
+        // Refresh `body_subtreemass`, `dof_M0`, and `invweight0` from edited masses.
+        sim_bridge::refresh_model_const(model);
     }
 
     fn trajectory_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
-        let t = sim_core::mjd_mass_trajectory_jacobian(model, data0, n_steps, cfg)?;
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
+        let t = sim_bridge::mass_trajectory_jacobian(model, data0, n_steps, cfg)?;
         Ok((t.terminal_state, t.dterminal_dm))
     }
 
-    fn column(_model: &sim_core::Model, body: usize) -> usize {
+    fn column(_model: &mujoco::MjModel, body: usize) -> usize {
         // Mass Jacobian columns are indexed directly by body.
         body
     }
 }
 
 /// [`RigidParamSpec`] for per-body principal **inertia** — `∂x_N/∂I` via
-/// [`sim_core::mjd_inertia_trajectory_jacobian`]. Targets are `(body, axis)` pairs
+/// [`sim_bridge::inertia_trajectory_jacobian`]. Targets are `(body, axis)` pairs
 /// (`axis ∈ 0..3`, the principal-inertia component).
 pub struct InertiaSpec;
 
 impl RigidParamSpec for InertiaSpec {
     type Target = (usize, usize);
 
-    fn apply(model: &mut sim_core::Model, (body, axis): (usize, usize), value: f64) {
-        model.body_inertia[body][axis] = value;
+    fn apply(model: &mut mujoco::MjModel, (body, axis): (usize, usize), value: f64) {
+        model.body_inertia[3 * body + axis] = value;
     }
 
-    fn finalize(model: &mut sim_core::Model) {
-        // A simple dof's mass-matrix row is `dof_M0`, made from the inertias.
-        model.compute_dof_m0();
+    fn finalize(model: &mut mujoco::MjModel) {
+        // Refresh `dof_M0` and `invweight0` from edited inertias.
+        sim_bridge::refresh_model_const(model);
     }
 
     fn trajectory_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
-        let t = sim_core::mjd_inertia_trajectory_jacobian(model, data0, n_steps, cfg)?;
-        Ok((t.terminal_state, t.dterminal_dI))
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
+        let t = sim_bridge::inertia_trajectory_jacobian(model, data0, n_steps, cfg)?;
+        Ok((t.terminal_state, t.dterminal_di))
     }
 
-    fn column(_model: &sim_core::Model, (body, axis): (usize, usize)) -> usize {
+    fn column(_model: &mujoco::MjModel, (body, axis): (usize, usize)) -> usize {
         // Inertia Jacobian columns are laid out per (body, axis) as 3*body + axis.
         3 * body + axis
     }
@@ -3094,14 +3086,11 @@ fn validate_waypoints(waypoints: &[usize], n_steps: usize) {
 /// Tangent state at one recorded step — `[qpos − qpos_0; qvel; act]` — for the
 /// hinge/slide scope (where `nq == nv` and the position tangent is plain
 /// subtraction). Used by the FD friction trajectory gradient; matches the
-/// convention the analytic `mjd_*_trajectory_jacobian` channels return.
-fn terminal_tangent(
-    data: &sim_core::Data,
-    qpos0: &sim_core::DVector<f64>,
-) -> sim_core::DVector<f64> {
+/// convention returned by `sim_bridge::state_tangent`.
+fn terminal_tangent(data: &mujoco::MjData, qpos0: &[f64]) -> nalgebra::DVector<f64> {
     let nv = data.qvel.len();
     let na = data.act.len();
-    let mut x = sim_core::DVector::zeros(2 * nv + na);
+    let mut x = nalgebra::DVector::zeros(2 * nv + na);
     for i in 0..nv {
         x[i] = data.qpos[i] - qpos0[i];
         x[nv + i] = data.qvel[i];
@@ -3115,14 +3104,10 @@ fn terminal_tangent(
 /// [`RigidParamSpec`] for per-DOF dry **friction** (`dof_frictionloss`) — `∂x_N/∂μ`
 /// via a **finite-difference** trajectory gradient. Targets are joint indices.
 ///
-/// Unlike the three smooth siblings (which read an *analytic*
-/// `mjd_*_trajectory_jacobian`), friction's trajectory gradient is FD by design:
-/// friction acts through the friction-loss constraint, whose stick↔slide
-/// transitions make a rollout non-differentiable and break the analytic
-/// `s_{t+1} = A_t·s_t + P_t` recursion on any velocity-reversing trajectory. FD is
-/// robust to that kink and cheap, since friction has few parameters. (The
-/// single-step analytic Jacobian [`sim_core::mjd_friction_jacobian`] is exact in the
-/// sliding regime; it is the trajectory composition that FD handles here.)
+/// Friction acts through the friction-loss constraint, whose stick↔slide
+/// transitions make a rollout non-differentiable on velocity reversals. Finite
+/// differences are robust to that kink and cheap, since friction has few
+/// parameters (see [`sim_bridge::friction_waypoint_jacobian`]).
 pub struct FrictionSpec;
 
 impl RigidParamSpec for FrictionSpec {
@@ -3131,59 +3116,57 @@ impl RigidParamSpec for FrictionSpec {
     // Friction is the one channel with a forced rollout wired (below).
     const SUPPORTS_FORCED: bool = true;
 
-    fn apply(model: &mut sim_core::Model, joint: usize, value: f64) {
-        model.dof_frictionloss[model.jnt_dof_adr[joint]] = value;
+    fn apply(model: &mut mujoco::MjModel, joint: usize, value: f64) {
+        let dof = sim_bridge::dim(i64::from(model.jnt_dofadr[joint]));
+        model.dof_frictionloss[dof] = value;
     }
 
-    // No `finalize`: `dof_frictionloss` does not feed any cached implicit parameter.
+    // No `finalize`: `dof_frictionloss` does not feed any derived model constant.
 
     fn trajectory_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
         // Terminal-only matching is the single-waypoint case.
         Self::waypoint_jacobian(model, data0, n_steps, &[n_steps], cfg)
     }
 
     fn waypoint_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
         waypoints: &[usize],
-        cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
+        cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
         // The free rollout is the empty-input case of the forced one.
         Self::forced_waypoint_jacobian(model, data0, n_steps, waypoints, &[], cfg)
     }
 
     fn forced_waypoint_jacobian(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
         waypoints: &[usize],
-        input: &[sim_core::DVector<f64>],
-        _cfg: &sim_core::DerivativeConfig,
-    ) -> Result<(sim_core::DVector<f64>, sim_core::DMatrix<f64>), sim_core::StepError> {
-        // Scope: pin to the same tested regime as the single-step
-        // `mjd_friction_jacobian` so the FD path can't be driven on an untested,
-        // potentially surprising configuration. The hinge/slide assert is
-        // *load-bearing* (the tangent uses `qpos − qpos0`, valid only where
-        // `nq == nv`); Euler + no-tendon match the documented system-ID scope (the FD
-        // rollout would in principle differentiate other regimes too, but they are
-        // untested here). Contacts/limits are a documented precondition (constraint
-        // free), shared with the analytic siblings.
+        input: &[nalgebra::DVector<f64>],
+        _cfg: &sim_bridge::DerivativeConfig,
+    ) -> Result<(nalgebra::DVector<f64>, nalgebra::DMatrix<f64>), sim_bridge::ParamJacobianError>
+    {
+        // Scope: pin to the tested Euler + hinge/slide + no-tendon regime.
+        // The hinge/slide assert is *load-bearing* (the tangent uses
+        // `qpos − qpos0`, valid only where `nq == nv`).
         assert_eq!(
-            model.integrator,
-            sim_core::Integrator::Euler,
+            model.opt.integrator,
+            mujoco::Integrator::Euler as i32,
             "friction system-ID is scoped to the Euler integrator (matches the single-step channel)",
         );
         assert!(
-            model.jnt_type.iter().all(|t| matches!(
-                t,
-                sim_core::MjJointType::Hinge | sim_core::MjJointType::Slide
-            )),
+            model.jnt_type.iter().all(|&t| {
+                t == mujoco::JointType::Hinge as i32 || t == mujoco::JointType::Slide as i32
+            }),
             "friction system-ID is hinge/slide-only (the tangent uses qpos − qpos0)",
         );
         assert_eq!(
@@ -3191,15 +3174,11 @@ impl RigidParamSpec for FrictionSpec {
             "friction system-ID does not model tendon friction loss",
         );
 
-        let nv = model.nv;
-        let nx = 2 * nv + model.na;
+        let nv = sim_bridge::dim(model.nv);
+        let nx = 2 * nv + sim_bridge::dim(model.na);
         let qpos0 = data0.qpos.clone();
         let w = waypoints.len();
 
-        // `input` is either empty (free rollout) or one length-nv applied force per
-        // step, written into `qfrc_applied` before each step. It is param-independent,
-        // so the friction FD sensitivity is simply evaluated along the driven
-        // trajectory (the opening spike confirmed a clean ∂x/∂μ plateau under forcing).
         assert!(
             input.is_empty() || input.len() == n_steps,
             "forced input must be empty or length n_steps ({n_steps}); got {}",
@@ -3208,44 +3187,31 @@ impl RigidParamSpec for FrictionSpec {
         let forced = !input.is_empty();
 
         // Roll out, recording the tangent state at each waypoint, stacked in order.
-        // Assumes `waypoints` is strictly increasing within `1..=n_steps` (the
-        // problem constructors validate it).
-        let rollout = |m: &sim_core::Model| -> Result<sim_core::DVector<f64>, sim_core::StepError> {
-            let mut d = data0.clone();
-            let mut out = sim_core::DVector::zeros(w * nx);
-            let mut slot = 0;
-            for step in 1..=n_steps {
-                if forced {
-                    d.qfrc_applied.copy_from(&input[step - 1]);
+        let rollout =
+            |m: &mujoco::MjModel| -> Result<nalgebra::DVector<f64>, sim_bridge::ParamJacobianError> {
+                let mut d = data0.clone();
+                let mut out = nalgebra::DVector::zeros(w * nx);
+                let mut slot = 0;
+                for step in 1..=n_steps {
+                    if forced {
+                        d.qfrc_applied.copy_from_slice(input[step - 1].as_slice());
+                    }
+                    sim_bridge::step_checked(m, &mut d)?;
+                    if slot < w && waypoints[slot] == step {
+                        out.rows_mut(slot * nx, nx)
+                            .copy_from(&terminal_tangent(&d, &qpos0));
+                        slot += 1;
+                    }
                 }
-                d.step(m)?;
-                if slot < w && waypoints[slot] == step {
-                    out.rows_mut(slot * nx, nx)
-                        .copy_from(&terminal_tangent(&d, &qpos0));
-                    slot += 1;
-                }
-            }
-            Ok(out)
-        };
+                Ok(out)
+            };
 
         let states = rollout(model)?;
 
-        // Central FD over each per-DOF friction coefficient. `eps = 1e-6` is the
-        // value the opening spike used to recover a known coefficient to rel ~1e-9.
-        // One perturbed rollout already passes through every waypoint, so the
-        // multi-waypoint Jacobian costs no more rollouts than the terminal one.
-        //
-        // The minus probe is floored at zero: the engine drops the friction-loss
-        // constraint entirely for `dof_frictionloss <= 0` (a hard kink), so probing
-        // negative would difference across that discontinuity for μ ≲ eps — exactly
-        // the near-zero basin full-trajectory matching targets. Flooring degrades to a
-        // one-sided difference there (the `hi - lo` denominator shrinks to match);
-        // away from zero `hi - lo == 2·eps`, the ordinary central difference.
+        // Central FD over each per-DOF friction coefficient, with the minus probe
+        // floored at zero to avoid crossing the `dof_frictionloss <= 0` kink.
         let eps = 1e-6;
-        let mut grid = sim_core::DMatrix::zeros(w * nx, nv);
-        // One reusable clone, perturbed in place per DOF and restored. The rollout
-        // reads `dof_frictionloss` directly (no cached implicit params to refresh), so
-        // this is byte-identical to cloning afresh, at 1 clone instead of 2·nv.
+        let mut grid = nalgebra::DMatrix::zeros(w * nx, nv);
         let mut probe = model.clone();
         for j in 0..nv {
             let mu = model.dof_frictionloss[j];
@@ -3260,33 +3226,32 @@ impl RigidParamSpec for FrictionSpec {
         Ok((states, grid))
     }
 
-    fn column(model: &sim_core::Model, joint: usize) -> usize {
+    fn column(model: &mujoco::MjModel, joint: usize) -> usize {
         // Hinge/slide: the joint's single DOF column (matches the FD grid layout).
-        model.jnt_dof_adr[joint]
+        sim_bridge::dim(i64::from(model.jnt_dofadr[joint]))
     }
 }
 
 /// **System-ID axis** — recover a pure-rigid model's **joint-damping**
-/// coefficients from an observed trajectory, via the analytic
-/// [`sim_core::mjd_damping_trajectory_jacobian`]. Targets are joint indices; see
+/// coefficients from an observed trajectory, via
+/// [`sim_bridge::damping_trajectory_jacobian`]. Targets are joint indices; see
 /// [`RigidParamSystemId`].
 pub type DampingSystemId = RigidParamSystemId<DampingSpec>;
 
 /// **System-ID axis** — recover a pure-rigid model's per-body **mass** from an
-/// observed trajectory, via the analytic [`sim_core::mjd_mass_trajectory_jacobian`].
+/// observed trajectory, via [`sim_bridge::mass_trajectory_jacobian`].
 /// Targets are body indices; see [`RigidParamSystemId`].
 pub type MassSystemId = RigidParamSystemId<MassSpec>;
 
 /// **System-ID axis** — recover a pure-rigid model's per-body principal **inertia**
-/// from an observed trajectory, via the analytic
-/// [`sim_core::mjd_inertia_trajectory_jacobian`]. Targets are `(body, axis)` pairs;
-/// see [`RigidParamSystemId`].
+/// from an observed trajectory, via [`sim_bridge::inertia_trajectory_jacobian`].
+/// Targets are `(body, axis)` pairs; see [`RigidParamSystemId`].
 pub type InertiaSystemId = RigidParamSystemId<InertiaSpec>;
 
 /// **System-ID axis** — recover a pure-rigid model's per-DOF dry **friction**
 /// (`dof_frictionloss`) from an observed trajectory, via a finite-difference
-/// trajectory gradient (see [`FrictionSpec`] for why friction is FD where the other
-/// channels are analytic). Targets are joint indices; see [`RigidParamSystemId`].
+/// trajectory gradient (see [`FrictionSpec`]). Targets are joint indices; see
+/// [`RigidParamSystemId`].
 pub type FrictionSystemId = RigidParamSystemId<FrictionSpec>;
 
 /// Identifiability summary of a least-squares system-ID problem, from the
@@ -3316,7 +3281,7 @@ pub struct Identifiability {
 /// Generic over any least-squares system-ID Jacobian — e.g. the one from
 /// [`DampingSystemId::observation_jacobian`].
 #[must_use]
-pub fn identifiability(jacobian: &sim_core::DMatrix<f64>, rel_tol: f64) -> Identifiability {
+pub fn identifiability(jacobian: &nalgebra::DMatrix<f64>, rel_tol: f64) -> Identifiability {
     // nalgebra returns singular values in descending order.
     let singular_values: Vec<f64> = jacobian.clone().singular_values().iter().copied().collect();
     let s_max = singular_values.first().copied().unwrap_or(0.0);
@@ -3347,16 +3312,16 @@ mod tests {
     #[allow(clippy::float_cmp)] // the rows are the edited values exactly
     fn mass_and_inertia_specs_remake_a_simple_dofs_row() {
         let free_body = || {
-            let model = sim_core::Model::free_body(1.0, sim_core::Vector3::new(0.1, 0.1, 0.1));
+            let model = sim_bridge::fixtures::free_body(1.0, nalgebra::Vector3::new(0.1, 0.1, 0.1));
             assert!(
                 model.dof_simplenum.iter().all(|&n| n > 0),
                 "every dof simple"
             );
             model
         };
-        let forward = |model: &sim_core::Model| {
-            let mut data = model.make_data();
-            data.forward(model).expect("forward");
+        let forward = |model: &mujoco::MjModel| {
+            let mut data = mujoco::make_data(model);
+            sim_bridge::forward_checked(model, &mut data).expect("forward");
             data
         };
 
@@ -3364,9 +3329,10 @@ mod tests {
         MassSpec::apply(&mut model, 1, 2.0);
         MassSpec::finalize(&mut model);
         let data = forward(&model);
-        assert_eq!(data.qM[(2, 2)], 2.0, "the edited mass");
+        let qm = sim_bridge::dense_mass_matrix(&model, &data);
+        assert_eq!(qm[(2, 2)], 2.0, "the edited mass");
         assert!(
-            (data.qacc[2] - model.gravity.z).abs() < 1e-12,
+            (data.qacc[2] - model.opt.gravity[2]).abs() < 1e-12,
             "falls at gravity's rate: {}",
             data.qacc[2]
         );
@@ -3374,7 +3340,12 @@ mod tests {
         let mut model = free_body();
         InertiaSpec::apply(&mut model, (1, 0), 0.3);
         InertiaSpec::finalize(&mut model);
-        assert_eq!(forward(&model).qM[(3, 3)], 0.3, "the edited inertia");
+        let data = forward(&model);
+        assert_eq!(
+            sim_bridge::dense_mass_matrix(&model, &data)[(3, 3)],
+            0.3,
+            "the edited inertia"
+        );
     }
 
     /// A stub problem returning a non-finite loss — to verify [`Normalized`]'s
@@ -3560,10 +3531,9 @@ mod tests {
     fn recovers_joint_damping_from_trajectory() {
         // 2-link hinge pendulum; identify joint 0's damping. Joint 1 carries a
         // fixed, untargeted damping (so the recovery is not trivially decoupled).
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.0, 0.3];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.0, 0.3];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.0;
         data0.qpos[1] = 0.5; // released from an angle; gravity drives the decaying swing.
 
@@ -3609,10 +3579,9 @@ mod tests {
     /// Build the canonical 2-link, 2-damping system-ID fixture used by the
     /// multi-parameter tests (joints 0 and 1, true damping `[0.5, 0.8]`).
     fn two_param_fixture() -> DampingSystemId {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.0, 0.0];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.0, 0.0];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.0;
         data0.qpos[1] = 0.5;
         DampingSystemId::for_inverse_design(model, data0, 40, vec![0, 1], &[0.5, 0.8])
@@ -3689,7 +3658,7 @@ mod tests {
     #[test]
     fn identifiability_detects_rank_deficiency() {
         // Two identical columns ⇒ rank 1, second singular value ≈ 0.
-        let degenerate = sim_core::DMatrix::from_fn(4, 2, |i, _| (i as f64) + 1.0);
+        let degenerate = nalgebra::DMatrix::from_fn(4, 2, |i, _| (i as f64) + 1.0);
         let id = identifiability(&degenerate, 1e-9);
         assert_eq!(
             id.rank, 1,
@@ -3713,10 +3682,9 @@ mod tests {
     /// both masses are jointly identifiable from the terminal state alone. The
     /// [`identifiability`] readout is the instrument that surfaces this.
     fn two_mass_fixture() -> MassSystemId {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.2, 0.2];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.2, 0.2];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.2;
         data0.qpos[1] = -0.4;
         data0.qvel[0] = 1.2;
@@ -3730,10 +3698,9 @@ mod tests {
     /// recovery is not the scale-degenerate single-pendulum case).
     #[test]
     fn recovers_body_mass_from_trajectory() {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.2, 0.2];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.2, 0.2];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.0;
         data0.qpos[1] = 0.5;
 
@@ -3839,10 +3806,9 @@ mod tests {
         // Demonstrate the finding's other half: released from REST with a short
         // swing, the same two masses are poorly separated at the terminal state
         // (cond ≈ 340), so excitation is what makes terminal-state mass-ID work.
-        let mut rest_model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        rest_model.jnt_damping = vec![0.2, 0.2];
-        rest_model.compute_implicit_params();
-        let mut rest_data = rest_model.make_data();
+        let mut rest_model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        rest_model.dof_damping = vec![0.2, 0.2];
+        let mut rest_data = mujoco::make_data(&rest_model);
         rest_data.qpos[0] = 1.0;
         rest_data.qpos[1] = 0.5; // released from rest (qvel = 0).
         let rest =
@@ -3865,10 +3831,9 @@ mod tests {
     /// [`inertia_identifiability_readout`]). Excited (nonzero initial velocity, 200
     /// steps) so both are jointly identifiable from the terminal state.
     fn two_inertia_fixture() -> InertiaSystemId {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.2, 0.2];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.2, 0.2];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.2;
         data0.qpos[1] = -0.4;
         data0.qvel[0] = 1.2;
@@ -3882,10 +3847,9 @@ mod tests {
     /// inertia is fixed and untargeted.
     #[test]
     fn recovers_body_inertia_from_trajectory() {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.2, 0.2];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.2, 0.2];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.0;
         data0.qpos[1] = 0.5;
         data0.qvel[0] = 0.9;
@@ -3995,10 +3959,9 @@ mod tests {
         // The finding: a planar swing about Y excites only the Y principal moment.
         // Identifying all three principal axes of one link is rank-deficient — the
         // off-axis (X, Z) components are unobservable from this excitation.
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.2, 0.2];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.2, 0.2];
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.2;
         data0.qpos[1] = -0.4;
         data0.qvel[0] = 1.2;
@@ -4030,11 +3993,10 @@ mod tests {
     /// links slide from the start — the regime where dry friction is identifiable (a
     /// *sticking* joint is locally unidentifiable in its friction). `fl` is modest
     /// (≪ the gravity torque) so neither joint sticks at the operating point.
-    fn friction_rig(fl0: f64, fl1: f64) -> (sim_core::Model, sim_core::Data) {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
+    fn friction_rig(fl0: f64, fl1: f64) -> (mujoco::MjModel, mujoco::MjData) {
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
         model.dof_frictionloss = vec![fl0, fl1];
-        model.compute_implicit_params();
-        let mut data0 = model.make_data();
+        let mut data0 = mujoco::make_data(&model);
         data0.qpos[0] = 1.0;
         data0.qpos[1] = 0.5;
         // Excite both DOFs (nonzero initial velocity) so neither link starts in the
@@ -4070,19 +4032,19 @@ mod tests {
     /// The pendulum fixture has `na == 0`, so this only fills the qpos/qvel rows;
     /// production [`terminal_tangent`] also fills the `act` rows for `na > 0` models.
     fn measured_waypoints(
-        model: &sim_core::Model,
-        data0: &sim_core::Data,
+        model: &mujoco::MjModel,
+        data0: &mujoco::MjData,
         n_steps: usize,
         waypoints: &[usize],
-    ) -> sim_core::DVector<f64> {
-        let nv = model.nv;
-        let nx = 2 * nv + model.na;
+    ) -> nalgebra::DVector<f64> {
+        let nv = sim_bridge::dim(model.nv);
+        let nx = 2 * nv + sim_bridge::dim(model.na);
         let qpos0 = data0.qpos.clone();
-        let mut out = sim_core::DVector::zeros(waypoints.len() * nx);
+        let mut out = nalgebra::DVector::zeros(waypoints.len() * nx);
         let mut d = data0.clone();
         let mut slot = 0;
         for step in 1..=n_steps {
-            d.step(model).expect("measured rollout");
+            sim_bridge::step_checked(model, &mut d).expect("measured rollout");
             if slot < waypoints.len() && waypoints[slot] == step {
                 for i in 0..nv {
                     out[slot * nx + i] = d.qpos[i] - qpos0[i];
@@ -4096,7 +4058,7 @@ mod tests {
 
     /// Deterministic standard-normal sample stream (Box–Muller over an LCG) so the
     /// noise tests are reproducible without an RNG dependency.
-    fn gaussian_noise(len: usize, sigma: f64, seed: u64) -> sim_core::DVector<f64> {
+    fn gaussian_noise(len: usize, sigma: f64, seed: u64) -> nalgebra::DVector<f64> {
         let mut state = seed;
         let mut next_u = || {
             state = state
@@ -4104,7 +4066,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             ((state >> 11) as f64) / ((1u64 << 53) as f64)
         };
-        sim_core::DVector::from_iterator(
+        nalgebra::DVector::from_iterator(
             len,
             (0..len).map(|_| {
                 let u1 = next_u().max(1e-12);
@@ -4129,13 +4091,14 @@ mod tests {
         let n_steps = 150usize;
         let waypoints = friction_waypoints();
         let (true_model, data0) = friction_rig(0.05, 0.03);
-        let nv = true_model.nv;
+        let nv = sim_bridge::dim(true_model.nv);
 
         // Reversing drive on DOF 0; DOF 1 unforced.
-        let input: Vec<sim_core::DVector<f64>> = (0..n_steps)
+        let input: Vec<nalgebra::DVector<f64>> = (0..n_steps)
             .map(|k| {
-                let mut u = sim_core::DVector::zeros(nv);
-                u[0] = 0.4 * (std::f64::consts::TAU * 0.7 * (k as f64) * true_model.timestep).sin();
+                let mut u = nalgebra::DVector::zeros(nv);
+                u[0] = 0.4
+                    * (std::f64::consts::TAU * 0.7 * (k as f64) * true_model.opt.timestep).sin();
                 u
             })
             .collect();
@@ -4147,7 +4110,7 @@ mod tests {
             n_steps,
             &waypoints,
             &input,
-            &sim_core::DerivativeConfig::default(),
+            &sim_bridge::DerivativeConfig::default(),
         )
         .expect("forced measured rollout");
 
@@ -4295,9 +4258,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "hinge/slide-only")]
     fn friction_rejects_ball_joint() {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_type[1] = sim_core::MjJointType::Ball;
-        let data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.jnt_type[1] = mujoco::JointType::Ball as i32;
+        let data0 = mujoco::make_data(&model);
         let problem = FrictionSystemId::for_inverse_design(model, data0, 4, vec![0], &[0.05]);
         problem.evaluate(&[0.05]);
     }
@@ -4307,9 +4270,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "Euler")]
     fn friction_rejects_non_euler_integrator() {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.integrator = sim_core::Integrator::RungeKutta4;
-        let data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.opt.integrator = mujoco::Integrator::Rk4 as i32;
+        let data0 = mujoco::make_data(&model);
         let problem = FrictionSystemId::for_inverse_design(model, data0, 4, vec![0], &[0.05]);
         problem.evaluate(&[0.05]);
     }
@@ -4454,10 +4417,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "terminal state only")]
     fn smooth_channel_rejects_interior_waypoints() {
-        let mut model = sim_core::Model::n_link_pendulum(2, 1.0, 0.1);
-        model.jnt_damping = vec![0.2, 0.2];
-        model.compute_implicit_params();
-        let data0 = model.make_data();
+        let mut model = sim_bridge::fixtures::n_link_pendulum(2, 1.0, 0.1);
+        model.dof_damping = vec![0.2, 0.2];
+        let data0 = mujoco::make_data(&model);
         // Interior waypoints (not just [n_steps]) → DampingSpec's default panics.
         let _ = DampingSystemId::for_inverse_design_trajectory(
             model,
@@ -4508,7 +4470,7 @@ mod tests {
             150,
             vec![75, 150],
             vec![0, 1],
-            sim_core::DVector::zeros(4),
+            nalgebra::DVector::zeros(4),
         );
     }
 }

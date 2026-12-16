@@ -1,7 +1,7 @@
 # Stress Test — Headless Tendon Validation
 
 Exhaustive headless validation of every tendon system invariant. No window,
-no Bevy — pure sim-core assertions against analytical expectations.
+no Bevy — pure MuJoCo (`mujoco` + `sim-bridge`) assertions against analytical expectations.
 
 ## What it validates
 

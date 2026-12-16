@@ -66,14 +66,6 @@ name = "webpki"
 expression = "ISC"
 license-files = [{ path = "LICENSE", hash = 0x001c7e6c }]
 
-# sim-qhull is a translation of Qhull: it carries Qhull's licence, which no
-# other crate here may take. Qhull's conditions (notices kept, COPYING.txt
-# shipped, a modification notice, where the original is) are met in the crate
-# itself: COPYING.txt, its file headers and its README.
-[[licenses.exceptions]]
-name = "cortenforge-sim-qhull"
-allow = ["Qhull"]
-
 # clipper2-rust is a Rust port of Clipper2 and keeps Clipper2's Boost Software
 # License 1.0: permissive, notices kept, nothing to disclose. It comes in
 # through manifold-rust, cf-cast's mesh-CSG kernel. The C++ Manifold that

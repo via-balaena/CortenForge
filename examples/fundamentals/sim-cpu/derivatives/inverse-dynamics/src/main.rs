@@ -29,9 +29,10 @@ use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::derivatives::max_relative_error;
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, mjd_inverse_fd};
+use sim_bridge::{
+    Check, DerivativeConfig, dense_mass_matrix, dim, forward_checked, inverse_derivatives_fd,
+    load_xml, max_relative_error, print_report, step_checked, total_energy,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -152,15 +153,15 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Non-trivial state for meaningful derivatives
     data.qpos[0] = 0.3;
     data.qpos[1] = -0.5;
     data.qvel[0] = 1.0;
     data.qvel[1] = -0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, nv={}, nu={}",
@@ -171,37 +172,39 @@ fn setup(
 
     // Compute inverse dynamics derivatives
     let config = DerivativeConfig::default();
-    let derivs = mjd_inverse_fd(&model, &data, &config).expect("mjd_inverse_fd");
+    let derivs =
+        inverse_derivatives_fd(&model, &data, &config, false).expect("inverse_derivatives_fd");
 
     // Print matrices
-    let nv = model.nv;
+    let nv = dim(model.nv);
     println!("\n  DfDq ({nv}x{nv}) — dqfrc/dqpos:");
-    print_matrix(&derivs.DfDq);
+    print_matrix(&derivs.df_dq);
     println!("  DfDv ({nv}x{nv}) — dqfrc/dqvel:");
-    print_matrix(&derivs.DfDv);
+    print_matrix(&derivs.df_dv);
     println!("  DfDa ({nv}x{nv}) — dqfrc/dqacc:");
-    print_matrix(&derivs.DfDa);
+    print_matrix(&derivs.df_da);
 
     // Mass matrix comparison
+    let mass_matrix = dense_mass_matrix(&model, &data);
     println!("  M (mass matrix, {nv}x{nv}):");
-    print_matrix(&data.qM);
+    print_matrix(&mass_matrix);
 
-    let (mass_err, mass_loc) = max_relative_error(&derivs.DfDa, &data.qM, 1e-10);
+    let (mass_err, mass_loc) = max_relative_error(&derivs.df_da, &mass_matrix, 1e-10);
     println!(
         "  DfDa vs M: max_rel_error = {mass_err:.2e} at ({}, {})",
         mass_loc.0, mass_loc.1
     );
 
     // Validation checks
-    let dims_ok = derivs.DfDq.nrows() == nv
-        && derivs.DfDq.ncols() == nv
-        && derivs.DfDv.nrows() == nv
-        && derivs.DfDv.ncols() == nv
-        && derivs.DfDa.nrows() == nv
-        && derivs.DfDa.ncols() == nv;
+    let dims_ok = derivs.df_dq.nrows() == nv
+        && derivs.df_dq.ncols() == nv
+        && derivs.df_dv.nrows() == nv
+        && derivs.df_dv.ncols() == nv
+        && derivs.df_da.nrows() == nv
+        && derivs.df_da.ncols() == nv;
     let dfda_matches_m = mass_err < 1e-5;
-    let dfq_nonzero = derivs.DfDq.iter().any(|v| v.abs() > 1e-15);
-    let dfdv_nonzero = derivs.DfDv.iter().any(|v| v.abs() > 1e-15);
+    let dfq_nonzero = derivs.df_dq.iter().any(|v| v.abs() > 1e-15);
+    let dfdv_nonzero = derivs.df_dv.iter().any(|v| v.abs() > 1e-15);
 
     let checks = vec![
         Check {
@@ -209,12 +212,12 @@ fn setup(
             pass: dims_ok,
             detail: format!(
                 "DfDq={}x{}, DfDv={}x{}, DfDa={}x{}",
-                derivs.DfDq.nrows(),
-                derivs.DfDq.ncols(),
-                derivs.DfDv.nrows(),
-                derivs.DfDv.ncols(),
-                derivs.DfDa.nrows(),
-                derivs.DfDa.ncols(),
+                derivs.df_dq.nrows(),
+                derivs.df_dq.ncols(),
+                derivs.df_dv.nrows(),
+                derivs.df_dv.ncols(),
+                derivs.df_da.nrows(),
+                derivs.df_da.ncols(),
             ),
         },
         Check {
@@ -265,10 +268,10 @@ fn setup(
     spawn_physics_hud(&mut commands);
 
     commands.insert_resource(InvDynResult {
-        dfdq: derivs.DfDq,
-        dfdv: derivs.DfDv,
-        dfda: derivs.DfDa,
-        mass_matrix: data.qM.clone(),
+        dfdq: derivs.df_dq,
+        dfdv: derivs.df_dv,
+        dfda: derivs.df_da,
+        mass_matrix,
         mass_err,
     });
     commands.insert_resource(PhysicsModel(model));
@@ -306,18 +309,19 @@ fn gated_step(
     }
 
     release.accumulator += time.delta_secs_f64();
-    while release.accumulator >= model.timestep {
-        release.accumulator -= model.timestep;
-        data.step(&model).expect("step");
+    while release.accumulator >= model.opt.timestep {
+        release.accumulator -= model.opt.timestep;
+        step_checked(&model, &mut data).expect("step");
     }
 
-    // Refresh derived quantities so qM matches the current state
-    data.forward(&model).expect("forward");
+    // Refresh derived quantities so M matches the current state
+    forward_checked(&model, &mut data).expect("forward");
 
     // Compute DfDa vs M error at current state
     let config = DerivativeConfig::default();
-    if let Ok(live) = mjd_inverse_fd(&model, &data, &config) {
-        let (err, _) = max_relative_error(&live.DfDa, &data.qM, 1e-10);
+    if let Ok(live) = inverse_derivatives_fd(&model, &data, &config, false) {
+        let m_now = dense_mass_matrix(&model, &data);
+        let (err, _) = max_relative_error(&live.df_da, &m_now, 1e-10);
         stats.instant_err = err;
 
         // Accumulate
@@ -424,7 +428,7 @@ fn update_hud(
         hud.raw(String::new());
 
         hud.scalar("sim time", data.time, 2);
-        hud.scalar("energy", data.total_energy(), 4);
+        hud.scalar("energy", total_energy(&data), 4);
         hud.scalar("q1", data.qpos[0], 3);
         hud.scalar("q2", data.qpos[1], 3);
     }

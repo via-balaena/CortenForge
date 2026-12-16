@@ -23,7 +23,10 @@
     clippy::struct_field_names
 )]
 
+use std::fmt::Write as _;
+
 use bevy::prelude::*;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsDelay, PhysicsHud, ValidationHarness, physics_delay_elapsed, render_physics_hud,
@@ -33,15 +36,76 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, forward_checked, load_xml};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
+
+/// Generate explicit MuJoCo 4.1 nested-body XML (and adjacent contact
+/// exclusions) for a straight cable pinned at one end (`initial="none"`).
+fn build_straight_cable_xml(prefix: &str, count: usize, rgba: &str) -> (String, String) {
+    let num_bodies = count - 1;
+    let step = 0.8 / num_bodies as f64;
+    let mut bodies = String::new();
+    let mut excludes = String::new();
+
+    let body_name = |ix: usize| -> String {
+        if ix == 0 {
+            format!("{prefix}B_first")
+        } else if ix + 1 == num_bodies {
+            format!("{prefix}B_last")
+        } else {
+            format!("{prefix}B_{ix}")
+        }
+    };
+
+    for ix in 0..num_bodies {
+        let name = body_name(ix);
+        let pos_x = if ix == 0 { 0.0 } else { step };
+        writeln!(bodies, r#"<body name="{name}" pos="{pos_x:.12} 0 0">"#).expect("fmt");
+        if ix > 0 {
+            let joint_name = if ix + 1 == num_bodies {
+                format!("{prefix}J_last")
+            } else {
+                format!("{prefix}J_{ix}")
+            };
+            writeln!(
+                bodies,
+                r#"  <joint name="{joint_name}" type="ball" damping="0.4"/>"#
+            )
+            .expect("fmt");
+        }
+        writeln!(
+            bodies,
+            r#"  <geom name="{prefix}G{ix}" type="capsule" fromto="0 0 0 {step:.12} 0 0" size="0.012" rgba="{rgba}" density="500" contype="0" conaffinity="0"/>"#
+        )
+        .expect("fmt");
+        if ix + 1 < num_bodies {
+            let next_name = body_name(ix + 1);
+            writeln!(
+                excludes,
+                r#"    <exclude body1="{name}" body2="{next_name}"/>"#
+            )
+            .expect("fmt");
+        }
+    }
+    for _ in 0..num_bodies {
+        bodies.push_str("</body>\n");
+    }
+    (bodies, excludes)
+}
 
 /// Three cables side by side: 5 segments (red), 10 segments (green), 20
 /// segments (blue). All pinned at one end (`initial="none"`), same total
 /// length (0.8m), same density, same damping. Capsule geoms for a rope-like
 /// look. Ground plane for spatial reference.
-const MJCF: &str = r#"
+fn build_mjcf() -> String {
+    let (c5_bodies, c5_excl) = build_straight_cable_xml("C5", 6, "0.9 0.25 0.2 1");
+    let (c10_bodies, c10_excl) = build_straight_cable_xml("C10", 11, "0.2 0.8 0.3 1");
+    let (c20_bodies, c20_excl) = build_straight_cable_xml("C20", 21, "0.2 0.4 0.9 1");
+
+    format!(
+        r#"
 <mujoco model="hanging-cable">
   <option gravity="0 0 -9.81" timestep="0.002" integrator="implicitfast"/>
 
@@ -52,32 +116,17 @@ const MJCF: &str = r#"
 
     <!-- 5-segment cable (red) — count=6 vertices → 5 bodies -->
     <body name="anchor_5" pos="-0.4 0 1.2">
-      <composite type="cable" prefix="C5" count="6 1 1"
-                 initial="none" curve="s 0 0" size="0.8">
-        <joint kind="main" damping="0.4"/>
-        <geom type="capsule" size="0.012" rgba="0.9 0.25 0.2 1"
-              density="500" contype="0" conaffinity="0"/>
-      </composite>
+{c5_bodies}
     </body>
 
     <!-- 10-segment cable (green) — count=11 vertices → 10 bodies -->
     <body name="anchor_10" pos="0 0 1.2">
-      <composite type="cable" prefix="C10" count="11 1 1"
-                 initial="none" curve="s 0 0" size="0.8">
-        <joint kind="main" damping="0.4"/>
-        <geom type="capsule" size="0.012" rgba="0.2 0.8 0.3 1"
-              density="500" contype="0" conaffinity="0"/>
-      </composite>
+{c10_bodies}
     </body>
 
     <!-- 20-segment cable (blue) — count=21 vertices → 20 bodies -->
     <body name="anchor_20" pos="0.4 0 1.2">
-      <composite type="cable" prefix="C20" count="21 1 1"
-                 initial="none" curve="s 0 0" size="0.8">
-        <joint kind="main" damping="0.4"/>
-        <geom type="capsule" size="0.012" rgba="0.2 0.4 0.9 1"
-              density="500" contype="0" conaffinity="0"/>
-      </composite>
+{c20_bodies}
     </body>
 
     <!-- Anchor bar for visual context -->
@@ -85,8 +134,13 @@ const MJCF: &str = r#"
           pos="0 0 1.2" rgba="0.5 0.5 0.5 1"
           contype="0" conaffinity="0"/>
   </worldbody>
+
+  <contact>
+{c5_excl}{c10_excl}{c20_excl}  </contact>
 </mujoco>
-"#;
+"#
+    )
+}
 
 // ── Cable body indices ──────────────────────────────────────────────────────
 
@@ -105,11 +159,11 @@ struct CableInfo {
 }
 
 impl CableInfo {
-    fn from_model(model: &sim_core::Model) -> Self {
+    fn from_model(model: &MjModel) -> Self {
         Self {
-            tip_5: model.body_id("C5B_last").expect("C5B_last"),
-            tip_10: model.body_id("C10B_last").expect("C10B_last"),
-            tip_20: model.body_id("C20B_last").expect("C20B_last"),
+            tip_5: body_id(model, "C5B_last").expect("C5B_last"),
+            tip_10: body_id(model, "C10B_last").expect("C10B_last"),
+            tip_20: body_id(model, "C20B_last").expect("C20B_last"),
         }
     }
 }
@@ -141,9 +195,9 @@ fn main() {
                 .print_every(2.0)
                 .display(|m, d| {
                     let info = CableInfo::from_model(m);
-                    let t5 = d.xpos[info.tip_5];
-                    let t10 = d.xpos[info.tip_10];
-                    let t20 = d.xpos[info.tip_20];
+                    let t5 = body_xpos(d, info.tip_5);
+                    let t10 = body_xpos(d, info.tip_10);
+                    let t20 = body_xpos(d, info.tip_20);
                     format!(
                         "tip_5=({:.3},{:.3},{:.3})  tip_10=({:.3},{:.3},{:.3})  tip_20=({:.3},{:.3},{:.3})",
                         t5[0], t5[1], t5[2],
@@ -173,10 +227,10 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(&build_mjcf()).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
     // Run forward kinematics so geoms have valid initial positions
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} geoms\n",
@@ -214,9 +268,9 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.section("Hanging Cable — Resolution Comparison");
 
     let info = CableInfo::from_model(&model);
-    let t5 = data.xpos[info.tip_5];
-    let t10 = data.xpos[info.tip_10];
-    let t20 = data.xpos[info.tip_20];
+    let t5 = body_xpos(&data, info.tip_5);
+    let t10 = body_xpos(&data, info.tip_10);
+    let t20 = body_xpos(&data, info.tip_20);
 
     hud.scalar("t", data.time, 1);
     hud.vec3("5-seg  tip", t5.as_slice(), 3);
@@ -240,14 +294,14 @@ fn hang_diagnostics(
     let info = CableInfo::from_model(&model);
 
     // Check 1-3: each cable tip below anchor
-    let tip_5_z = data.xpos[info.tip_5][2];
-    let tip_10_z = data.xpos[info.tip_10][2];
-    let tip_20_z = data.xpos[info.tip_20][2];
+    let tip_5 = body_xpos(&data, info.tip_5);
+    let tip_10 = body_xpos(&data, info.tip_10);
+    let tip_20 = body_xpos(&data, info.tip_20);
+    let tip_5_z = tip_5[2];
+    let tip_10_z = tip_10[2];
+    let tip_20_z = tip_20[2];
 
     // Check 4: convergence — 10 closer to 20 than 5 is
-    let tip_5 = data.xpos[info.tip_5];
-    let tip_10 = data.xpos[info.tip_10];
-    let tip_20 = data.xpos[info.tip_20];
     let err_5v20 = (tip_5 - tip_20).norm();
     let err_10v20 = (tip_10 - tip_20).norm();
 

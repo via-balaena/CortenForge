@@ -223,8 +223,8 @@ mod tests {
 
     const N_ENVS: usize = 3;
 
-    fn make_model() -> Arc<sim_core::Model> {
-        Arc::new(sim_core::test_fixtures::pendulum_basic())
+    fn make_model() -> Arc<mujoco::MjModel> {
+        Arc::new(sim_bridge::fixtures::pendulum_basic())
     }
 
     fn make_env(n_envs: usize, timeout: f64) -> VecEnv {

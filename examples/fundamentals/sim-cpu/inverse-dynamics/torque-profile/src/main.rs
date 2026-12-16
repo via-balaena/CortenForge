@@ -29,6 +29,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -38,7 +39,13 @@ use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, sensor_id, sensor_slice};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -131,8 +138,8 @@ fn main() {
                 .report_at(6.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let s = d.sensor_scalar(m, "s_jpos").unwrap_or(0.0);
-                    let e = d.sensor_scalar(m, "e_jpos").unwrap_or(0.0);
+                    let s = sensor_scalar(m, d, "s_jpos").unwrap_or(0.0);
+                    let e = sensor_scalar(m, d, "e_jpos").unwrap_or(0.0);
                     format!("shoulder={s:.3}  elbow={e:.3}")
                 }),
         )
@@ -157,14 +164,14 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set initial trajectory state
     let (qpos, _, _) = trajectory(0.0);
     data.qpos[0] = qpos[0];
     data.qpos[1] = qpos[1];
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_rod = materials.add(MetalPreset::BrushedMetal.material());
     let mat_tip = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.85, 0.3, 0.2)));
@@ -210,7 +217,7 @@ fn step_trajectory(
     mut torques: Local<CurrentTorques>,
     mut val: ResMut<TorqueValidation>,
 ) {
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
 
     // Accumulate substeps at physics rate
     let steps = (dt.recip() * (1.0 / 60.0)).round() as usize;
@@ -228,14 +235,14 @@ fn step_trajectory(
 
         // forward() computes M, qfrc_bias, kinematics
         // (also computes its own qacc — we discard it)
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         // Overwrite qacc with desired acceleration
         data.qacc[0] = qacc[0];
         data.qacc[1] = qacc[1];
 
         // inverse() → qfrc_inverse = required torques
-        data.inverse(&model).expect("inverse");
+        mujoco::inverse(&model, &mut data);
 
         torques.shoulder = data.qfrc_inverse[0];
         torques.elbow = data.qfrc_inverse[1];
@@ -263,8 +270,8 @@ fn update_hud(
     hud.clear();
     hud.section("Torque Profile");
 
-    let s_pos = data.sensor_scalar(&model, "s_jpos").unwrap_or(0.0);
-    let e_pos = data.sensor_scalar(&model, "e_jpos").unwrap_or(0.0);
+    let s_pos = sensor_scalar(&model, &data, "s_jpos").unwrap_or(0.0);
+    let e_pos = sensor_scalar(&model, &data, "e_jpos").unwrap_or(0.0);
 
     hud.scalar("shoulder", s_pos, 3);
     hud.scalar("elbow", e_pos, 3);

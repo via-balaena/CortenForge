@@ -19,7 +19,10 @@
 use bevy::prelude::*;
 use sim_bevy::camera::OrbitCamera;
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
-use sim_bevy::prelude::{Data, SimViewerPlugin, load_model};
+use sim_bevy::prelude::{MjData, SimViewerPlugin, load_model};
+use sim_bridge::{
+    body_inertia, body_ipos, body_xipos, body_xmat, body_xpos, forward_checked, step_checked,
+};
 
 // ============================================================================
 // MJCF Model Definition
@@ -181,12 +184,12 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let model = load_model(GYRO_MJCF).expect("Failed to load MJCF");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Read model parameters for analytical formula
     let mass = model.body_mass[GYRO_BODY];
-    let inertia = &model.body_inertia[GYRO_BODY];
-    let ipos = &model.body_ipos[GYRO_BODY];
+    let inertia = body_inertia(&model, GYRO_BODY);
+    let ipos = body_ipos(&model, GYRO_BODY);
     let h = ipos.x;
     let i_spin = inertia.x;
 
@@ -213,7 +216,7 @@ fn setup(
     data.qvel[1] = 0.0;
     data.qvel[2] = omega_p_pred;
 
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Compute initial |L|
     let initial_l_mag = compute_l_magnitude(&data, &i_pivot);
@@ -288,7 +291,7 @@ fn setup(
 ///
 /// L_body = I_pivot_diag * ω_body (both in body frame).
 /// |L| = |L_body| (rotation preserves magnitude).
-fn compute_l_magnitude(data: &Data, i_pivot: &[f64; 3]) -> f64 {
+fn compute_l_magnitude(data: &MjData, i_pivot: &[f64; 3]) -> f64 {
     let lx = i_pivot[0] * data.qvel[0];
     let ly = i_pivot[1] * data.qvel[1];
     let lz = i_pivot[2] * data.qvel[2];
@@ -298,7 +301,7 @@ fn compute_l_magnitude(data: &Data, i_pivot: &[f64; 3]) -> f64 {
 /// Get rod direction projected onto horizontal plane (physics XY).
 /// Returns (rod_x, rod_y) from xmat first column.
 fn rod_direction_xy(data: &PhysicsData) -> (f64, f64) {
-    let mat = &data.xmat[GYRO_BODY];
+    let mat = body_xmat(data, GYRO_BODY);
     (mat[(0, 0)], mat[(1, 0)])
 }
 
@@ -314,9 +317,9 @@ fn to_bevy(x: f64, y: f64, z: f64) -> Vec3 {
 /// Step physics in sync with wall-clock time.
 fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -349,7 +352,7 @@ fn restart(
     data.qvel[0] = OMEGA_SPIN;
     data.qvel[2] = params.omega_p_pred;
 
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     *tracker = PrecessionTracker::default();
     trail.points.clear();
@@ -403,7 +406,7 @@ fn track_precession(data: Res<PhysicsData>, mut tracker: ResMut<PrecessionTracke
 
 /// Record disk CoM position trail for gizmo drawing.
 fn record_trail(data: Res<PhysicsData>, mut trail: ResMut<Trail>) {
-    let com = &data.xipos[GYRO_BODY];
+    let com = body_xipos(&data, GYRO_BODY);
     let bevy_pos = to_bevy(com.x, com.y, com.z);
 
     let should_record = trail
@@ -424,8 +427,8 @@ fn record_trail(data: Res<PhysicsData>, mut trail: ResMut<Trail>) {
 /// rendering to avoid coordinate conversion artifacts with fast-spinning ball joints.
 fn draw_gyroscope(data: Res<PhysicsData>, mut gizmos: Gizmos) {
     // Body frame axes from xmat columns (physics Z-up world frame)
-    let mat = &data.xmat[GYRO_BODY];
-    let pivot = &data.xpos[GYRO_BODY]; // = (0, 0, 2) always (ball joint pivot)
+    let mat = body_xmat(&data, GYRO_BODY);
+    let pivot = body_xpos(&data, GYRO_BODY); // = (0, 0, 2) always (ball joint pivot)
 
     // Rod direction = body X axis = first column of xmat
     let rod_dir = (mat[(0, 0)], mat[(1, 0)], mat[(2, 0)]);
@@ -582,7 +585,7 @@ fn console_hud(
     };
 
     // Rod tilt from horizontal (should stay near 0° for clean precession)
-    let mat = &data.xmat[GYRO_BODY];
+    let mat = body_xmat(&data, GYRO_BODY);
     let rod_z = mat[(2, 0)]; // Z component of rod direction
     let tilt_deg = rod_z.asin().to_degrees();
 

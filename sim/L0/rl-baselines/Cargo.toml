@@ -34,9 +34,11 @@ sim-therm-env = { workspace = true }
 # Gradient-free optimizers (Sa/RicherSa/Pt) the SR-rematch + therm-env
 # baselines compare CEM against.
 sim-opt = { workspace = true }
-# Model/DVector + the `test-fixtures` Model factories (ratchet,
-# stochastic_resonance, ...) the fixtures build their environments from.
-sim-core = { workspace = true, features = ["test-fixtures"] }
+# DVector for thermostat damping vectors in the D1/D2 fixtures.
+nalgebra = { workspace = true }
+# BatchSim, dimension helpers, NaN-rejecting validation helpers, and
+# `test-fixtures` MjModel factories (ratchet, stochastic_resonance, ...).
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
 # RNG for the fixtures' seeded episode sampling.
 rand = { workspace = true }
 # Deterministic CSPRNG for reproducible fixture seeds.

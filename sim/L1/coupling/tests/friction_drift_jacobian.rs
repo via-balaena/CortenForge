@@ -9,8 +9,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::Vec3;
 
 // Free platen pushed sideways by tilted gravity (the grip scene) — so after a few steps the
@@ -40,8 +40,8 @@ fn rel(a: &[f64], b: &[f64]) -> f64 {
 #[test]
 fn coupled_drift_jacobian_matches_resolve_fd() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, /* body */ 1, /* contact_clearance */ 0.005,
         /* n_per_edge */ 4, /* edge */ 0.1, /* mu (soft) */ 3.0e4,

@@ -48,12 +48,13 @@
 //! }
 //! ```
 
-use std::sync::Arc;
-
 use bevy::prelude::*;
 use cf_geometry::Shape;
-use sim_core::batch::BatchSim;
-use sim_core::{Data, GeomType, Model};
+use mujoco::{GeomType, MjData, MjModel};
+use sim_bridge::{
+    BatchSim, dim, forward_checked, geom_id, geom_name, geom_size, geom_xmat, geom_xpos,
+    mesh_indexed, step_checked,
+};
 
 use crate::convert::{quat_from_physics_matrix, vec3_from_vector};
 use crate::mesh::{mesh_from_shape, triangle_mesh_from_indexed};
@@ -69,9 +70,9 @@ use crate::model_data::{GeomMaterialOverride, ModelGeomIndex};
 /// comparison even when scenes have different timesteps.
 pub struct PhysicsScene {
     /// The physics model.
-    pub model: Model,
+    pub model: MjModel,
     /// The dynamic physics data.
-    pub data: Data,
+    pub data: MjData,
     /// Human-readable label (e.g., "PGS", "CG", "Newton").
     pub label: String,
     /// Per-scene time accumulator for lockstep stepping.
@@ -93,7 +94,7 @@ pub struct PhysicsScenes {
 
 impl PhysicsScenes {
     /// Add a scene and return its ID (sequential, starting at 0).
-    pub fn add(&mut self, label: impl Into<String>, model: Model, data: Data) -> usize {
+    pub fn add(&mut self, label: impl Into<String>, model: MjModel, data: MjData) -> usize {
         let id = self.scenes.len();
         self.scenes.push(PhysicsScene {
             model,
@@ -161,10 +162,10 @@ pub fn step_scenes_lockstep(mut scenes: ResMut<PhysicsScenes>, time: Res<Time>) 
     let wall_dt = time.delta_secs_f64();
     for scene in scenes.iter_mut() {
         scene.accumulator += wall_dt;
-        let dt = scene.model.timestep;
+        let dt = scene.model.opt.timestep;
         let mut steps = 0;
         while scene.accumulator >= dt && steps < 200 {
-            if let Err(e) = scene.data.step(&scene.model) {
+            if let Err(e) = step_checked(&scene.model, &mut scene.data) {
                 eprintln!("Multi-scene step failed ({}): {e}", scene.label);
                 break;
             }
@@ -172,7 +173,7 @@ pub fn step_scenes_lockstep(mut scenes: ResMut<PhysicsScenes>, time: Res<Time>) 
             steps += 1;
         }
         if steps > 0
-            && let Err(e) = scene.data.forward(&scene.model)
+            && let Err(e) = forward_checked(&scene.model, &mut scene.data)
         {
             eprintln!("Multi-scene forward failed ({}): {e}", scene.label);
         }
@@ -193,9 +194,11 @@ pub fn sync_scene_geom_transforms(
     for (scene_id, geom_idx, mut transform) in &mut geoms {
         if let Some(scene) = scenes.get(scene_id.0) {
             let idx = geom_idx.0;
-            if idx < scene.data.geom_xpos.len() {
-                transform.translation = vec3_from_vector(&scene.data.geom_xpos[idx]) + scene.offset;
-                transform.rotation = quat_from_physics_matrix(&scene.data.geom_xmat[idx]);
+            let ngeom = scene.data.geom_xpos.len() / 3;
+            if idx < ngeom {
+                transform.translation =
+                    vec3_from_vector(&geom_xpos(&scene.data, idx)) + scene.offset;
+                transform.rotation = quat_from_physics_matrix(&geom_xmat(&scene.data, idx));
             }
         }
     }
@@ -215,12 +218,10 @@ pub fn sync_scene_geom_transforms(
 pub fn sync_batch_geoms(batch: &BatchSim, scenes: &mut PhysicsScenes) {
     for i in 0..batch.len() {
         if let (Some(env), Some(scene)) = (batch.env(i), scenes.get_mut(i)) {
-            for g in 0..env.geom_xpos.len() {
-                if g < scene.data.geom_xpos.len() {
-                    scene.data.geom_xpos[g] = env.geom_xpos[g];
-                    scene.data.geom_xmat[g] = env.geom_xmat[g];
-                }
-            }
+            let n_pos = env.geom_xpos.len().min(scene.data.geom_xpos.len());
+            scene.data.geom_xpos[..n_pos].copy_from_slice(&env.geom_xpos[..n_pos]);
+            let n_mat = env.geom_xmat.len().min(scene.data.geom_xmat.len());
+            scene.data.geom_xmat[..n_mat].copy_from_slice(&env.geom_xmat[..n_mat]);
         }
     }
 }
@@ -318,42 +319,36 @@ fn spawn_scene_geoms_inner<F>(
     // Build override map: geom_id → material handle
     let override_map: std::collections::HashMap<usize, Handle<StandardMaterial>> = overrides
         .iter()
-        .filter_map(|(name, mat)| {
-            model
-                .geom_name_to_id
-                .get(*name)
-                .map(|&idx| (idx, mat.clone()))
-        })
+        .filter_map(|(name, mat)| geom_id(model, name).map(|idx| (idx, mat.clone())))
         .collect();
 
-    for geom_id in 0..model.ngeom {
-        let geom_type = model.geom_type[geom_id];
-        let size = model.geom_size[geom_id];
+    for g_id in 0..dim(model.ngeom) {
+        let gtype = GeomType::try_from(model.geom_type[g_id]).ok();
+        let size = geom_size(model, g_id);
 
         // Produce a Bevy mesh for this geom
-        let mesh: Option<Mesh> = if geom_type == GeomType::Mesh {
-            model.geom_mesh[geom_id].map(|mesh_id| {
-                let tri_data = &model.mesh_data[mesh_id];
-                let indexed = Arc::new(tri_data.indexed_mesh().clone());
-                triangle_mesh_from_indexed(&indexed)
-            })
+        let mesh: Option<Mesh> = if gtype == Some(GeomType::Mesh) {
+            usize::try_from(model.geom_dataid[g_id])
+                .ok()
+                .and_then(|mesh_id| mesh_indexed(model, mesh_id))
+                .map(|indexed| triangle_mesh_from_indexed(&indexed))
         } else {
-            let shape = match geom_type {
-                GeomType::Plane => Some(Shape::Plane {
+            let shape = match gtype {
+                Some(GeomType::Plane) => Some(Shape::Plane {
                     normal: nalgebra::Vector3::z(),
                     distance: 0.0,
                 }),
-                GeomType::Sphere => Some(Shape::Sphere { radius: size.x }),
-                GeomType::Box => Some(Shape::Box { half_extents: size }),
-                GeomType::Capsule => Some(Shape::Capsule {
+                Some(GeomType::Sphere) => Some(Shape::Sphere { radius: size.x }),
+                Some(GeomType::Box) => Some(Shape::Box { half_extents: size }),
+                Some(GeomType::Capsule) => Some(Shape::Capsule {
                     radius: size.x,
                     half_length: size.y,
                 }),
-                GeomType::Cylinder => Some(Shape::Cylinder {
+                Some(GeomType::Cylinder) => Some(Shape::Cylinder {
                     radius: size.x,
                     half_length: size.y,
                 }),
-                GeomType::Ellipsoid => Some(Shape::Ellipsoid { radii: size }),
+                Some(GeomType::Ellipsoid) => Some(Shape::Ellipsoid { radii: size }),
                 _ => None,
             };
             shape.and_then(|s| mesh_from_shape(&s))
@@ -362,19 +357,12 @@ fn spawn_scene_geoms_inner<F>(
         let Some(mesh) = mesh else { continue };
 
         // Material: override by name, or fall back to MJCF rgba
-        let material = if let Some(ovr) = override_map.get(&geom_id) {
+        let material = if let Some(ovr) = override_map.get(&g_id) {
             ovr.clone()
         } else {
-            let rgba = model.geom_rgba[geom_id];
-            // Index/count conversion bounded by domain (size well below 2^32).
-            #[allow(clippy::cast_possible_truncation)]
+            let rgba = &model.geom_rgba[4 * g_id..4 * g_id + 4];
             materials.add(StandardMaterial {
-                base_color: Color::srgba(
-                    rgba[0] as f32,
-                    rgba[1] as f32,
-                    rgba[2] as f32,
-                    rgba[3] as f32,
-                ),
+                base_color: Color::srgba(rgba[0], rgba[1], rgba[2], rgba[3]),
                 alpha_mode: if rgba[3] < 1.0 {
                     AlphaMode::Blend
                 } else {
@@ -385,30 +373,26 @@ fn spawn_scene_geoms_inner<F>(
         };
 
         // Initial transform with offset applied
-        let pos = &data.geom_xpos[geom_id];
-        let mat = &data.geom_xmat[geom_id];
+        let pos = geom_xpos(data, g_id);
+        let mat = geom_xmat(data, g_id);
 
         let transform = Transform {
-            translation: vec3_from_vector(pos) + offset,
-            rotation: quat_from_physics_matrix(mat),
+            translation: vec3_from_vector(&pos) + offset,
+            rotation: quat_from_physics_matrix(&mat),
             scale: Vec3::ONE,
         };
 
         let mut entity_cmds = commands.spawn((
             PhysicsSceneId(scene_id),
-            ModelGeomIndex(geom_id),
+            ModelGeomIndex(g_id),
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(material),
             transform,
         ));
 
         if let Some(ref mut cb) = per_entity {
-            let geom_name = model
-                .geom_name
-                .get(geom_id)
-                .and_then(|n| n.as_deref())
-                .unwrap_or("");
-            cb(&mut entity_cmds, geom_id, geom_name);
+            let gname = geom_name(model, g_id).unwrap_or("");
+            cb(&mut entity_cmds, g_id, gname);
         }
     }
 }
@@ -447,14 +431,15 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn add_returns_sequential_ids() {
         let mut scenes = PhysicsScenes::default();
-        let m0 = Model::empty();
-        let d0 = m0.make_data();
-        let m1 = Model::empty();
-        let d1 = m1.make_data();
-        let m2 = Model::empty();
-        let d2 = m2.make_data();
+        let m0 = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("xml");
+        let d0 = mujoco::make_data(&m0);
+        let m1 = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("xml");
+        let d1 = mujoco::make_data(&m1);
+        let m2 = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("xml");
+        let d2 = mujoco::make_data(&m2);
 
         assert_eq!(scenes.add("A", m0, d0), 0);
         assert_eq!(scenes.add("B", m1, d1), 1);
@@ -469,10 +454,10 @@ mod tests {
     fn lockstep_identical_scenes_produce_identical_time() {
         // Two identical scenes with same timestep should produce identical
         // data.time after the same wall-clock accumulation.
-        let m_a = Model::empty(); // timestep = 0.002
-        let d_a = m_a.make_data();
-        let m_b = Model::empty();
-        let d_b = m_b.make_data();
+        let m_a = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("xml");
+        let d_a = mujoco::make_data(&m_a);
+        let m_b = sim_bridge::load_xml("<mujoco><worldbody/></mujoco>").expect("xml");
+        let d_b = mujoco::make_data(&m_b);
 
         let mut scenes = PhysicsScenes::default();
         scenes.add("A", m_a, d_a);
@@ -483,15 +468,15 @@ mod tests {
         for _ in 0..10 {
             for scene in scenes.iter_mut() {
                 scene.accumulator += wall_dt;
-                let dt = scene.model.timestep;
+                let dt = scene.model.opt.timestep;
                 let mut steps = 0;
                 while scene.accumulator >= dt && steps < 200 {
-                    let _ = scene.data.step(&scene.model);
+                    let _ = step_checked(&scene.model, &mut scene.data);
                     scene.accumulator -= dt;
                     steps += 1;
                 }
                 if steps > 0 {
-                    let _ = scene.data.forward(&scene.model);
+                    let _ = forward_checked(&scene.model, &mut scene.data);
                 }
             }
         }
@@ -515,18 +500,12 @@ mod tests {
         // Build 3 scenes, each with 1 sphere geom
         let mut scenes = PhysicsScenes::default();
         for label in ["A", "B", "C"] {
-            let mut model = Model::empty();
-            model.ngeom = 1;
-            model.geom_type = vec![GeomType::Sphere];
-            model.geom_size = vec![nalgebra::Vector3::new(0.5, 0.0, 0.0)];
-            model.geom_rgba = vec![[0.8, 0.2, 0.2, 1.0]];
-            model.geom_body = vec![0];
-            model.geom_pos = vec![nalgebra::Vector3::zeros()];
-            model.geom_quat = vec![nalgebra::UnitQuaternion::identity()];
-            model.geom_mesh = vec![None];
-            model.geom_hfield = vec![None];
-            model.geom_shape = vec![None];
-            let data = model.make_data();
+            let model = sim_bridge::load_xml(
+                r#"<mujoco><worldbody><geom type="sphere" size="0.5" rgba="0.8 0.2 0.2 1"/></worldbody></mujoco>"#,
+            )
+            .expect("sphere xml");
+            let mut data = mujoco::make_data(&model);
+            mujoco::forward(&model, &mut data);
             scenes.add(label, model, data);
         }
 

@@ -36,7 +36,7 @@ use rand_distr::{Distribution, Normal};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, ValidationHarness, render_physics_hud, validation_system};
 use sim_bevy::multi_scene::{PhysicsScenes, sync_scene_geom_transforms};
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{ActionSpace, LinearPolicy, ObservationSpace, Policy, Tensor, VecEnv};
 use sim_rl::reaching_6dof;
 
@@ -59,13 +59,13 @@ const EPISODE_TIME: f64 = 5.0;
 // ── Forward kinematics helper ───────────────────────────────────────────────
 
 /// Compute fingertip position at a given joint configuration.
-fn fk_tip(model: &sim_core::Model, qpos: &[f64; 6]) -> [f64; 3] {
-    let mut data = model.make_data();
+fn fk_tip(model: &mujoco::MjModel, qpos: &[f64; 6]) -> [f64; 3] {
+    let mut data = mujoco::make_data(model);
     for (j, &q) in qpos.iter().enumerate() {
         data.qpos[j] = q;
     }
-    data.forward(model).expect("FK");
-    let tip = data.site_xpos[0];
+    sim_bridge::forward_checked(model, &mut data).expect("FK");
+    let tip = sim_bridge::site_xpos(&data, 0);
     [tip.x, tip.y, tip.z]
 }
 
@@ -301,7 +301,7 @@ fn step_cem(mut res: ResMut<CemResource>, time: Res<Time>) {
 
             let wall_dt = time.delta_secs_f64();
             res.accumulator += wall_dt;
-            let dt_action = 5.0 * res.vec_env.model().timestep;
+            let dt_action = 5.0 * res.vec_env.model().opt.timestep;
 
             let budget = ((res.accumulator / dt_action).max(0.0) as u32).min(200);
 
@@ -345,7 +345,7 @@ fn step_cem(mut res: ResMut<CemResource>, time: Res<Time>) {
                         if !res.gen_reached[i]
                             && let Some(env_data) = res.vec_env.batch().env(i)
                         {
-                            let tip = env_data.site_xpos[0];
+                            let tip = sim_bridge::site_xpos(env_data, 0);
                             let dx = tip.x - target_tip_local[0];
                             let dy = tip.y - target_tip_local[1];
                             let dz = tip.z - target_tip_local[2];
@@ -637,7 +637,7 @@ mod tests {
         let mut last_best = f64::NEG_INFINITY;
         let mut gen1_reward_variance = 0.0;
 
-        let timestep = vec_env.model().timestep;
+        let timestep = vec_env.model().opt.timestep;
         let dt_action = 5.0 * timestep;
         let max_steps = (EPISODE_TIME / dt_action) as usize + 10;
 
@@ -681,7 +681,7 @@ mod tests {
                         if !gen_reached[i]
                             && let Some(env_data) = vec_env.batch().env(i)
                         {
-                            let tip = env_data.site_xpos[0];
+                            let tip = sim_bridge::site_xpos(env_data, 0);
                             let dx = tip.x - target_tip[0];
                             let dy = tip.y - target_tip[1];
                             let dz = tip.z - target_tip[2];

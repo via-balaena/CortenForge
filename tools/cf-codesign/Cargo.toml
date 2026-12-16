@@ -16,11 +16,11 @@ publish = false
 [dependencies]
 # The keystone gradient substrate: the differentiable soft↔rigid coupling.
 sim-coupling = { workspace = true }
-# Builds the rigid side (a sim-core Model) from a minimal MJCF string.
-sim-mjcf = { workspace = true }
-# The rigid engine + its analytic parameter-Jacobian channel (system-ID): the
-# `∂(trajectory)/∂(joint damping)` gradient that drives sim-to-real calibration.
-sim-core = { workspace = true }
+# Pure-Rust MuJoCo rigid engine (`MjModel`, `MjData`).
+mujoco = { workspace = true }
+# Layer-0 MuJoCo bridge: MJCF loading, checked stepping, and rigid-parameter
+# trajectory Jacobians for sim-to-real calibration.
+sim-bridge = { workspace = true }
 # The gradient optimizer (Adam) — reused, not reinvented (sim-opt is gradient-free).
 sim-ml-chassis = { workspace = true }
 # The linear truss (bar-element) solver — the structural forward model behind the
@@ -61,3 +61,5 @@ matfile = "0.5"
 # anatomy conduit gate — the proven FSU recipe, reused rather than duplicated.
 # Test-only: the library's `mesh_body` takes any `IndexedMesh`, source-agnostic.
 cf-fsu-geometry = { workspace = true }
+# Canonical rigid model fixtures (`n_link_pendulum`, `free_body`) for tests & examples.
+sim-bridge = { workspace = true, features = ["test-fixtures"] }

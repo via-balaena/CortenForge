@@ -21,7 +21,13 @@
     clippy::suboptimal_flops
 )]
 
+use mujoco::{ConstraintType, MjData, MjModel};
 use nalgebra::Vector3;
+use sim_bridge::{
+    dim, forward_checked, geom_size, geom_xmat, geom_xpos, joint_id, load_xml, sensor_id,
+    sensor_slice, site_id, site_xpos, step_checked, tendon_id, tendon_jacobian_entry,
+    tendon_jacobian_row, wrap_xpos,
+};
 
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
@@ -325,22 +331,39 @@ fn dist(a: &Vector3<f64>, b: &Vector3<f64>) -> f64 {
     (a - b).norm()
 }
 
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sensor_id(model, name)?;
+    sensor_slice(model, data, id)?.first().copied()
+}
+
+fn tendon_limit_force(data: &MjData, tid: usize) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+    let tid_i32 = i32::try_from(tid).unwrap_or(-1);
+    (0..nefc)
+        .filter(|&r| {
+            data.efc_type[r] == ConstraintType::LimitTendon as i32 && data.efc_id[r] == tid_i32
+        })
+        .map(|r| data.efc_force[r])
+        .sum()
+}
+
 // ── Check 1: Fixed tendon length ───────────────────────────────────────────
 
 /// L = 1.0 * qpos\[j_a\] + (-0.5) * qpos\[j_b\] — exact for fixed tendons.
 fn check_1_fixed_length() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FIXED).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_FIXED).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Step to get non-zero joint positions
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let ja = model.joint_id("j_a").expect("j_a");
-    let jb = model.joint_id("j_b").expect("j_b");
-    let qa = data.qpos[model.jnt_qpos_adr[ja]];
-    let qb = data.qpos[model.jnt_qpos_adr[jb]];
+    let ja = joint_id(&model, "j_a").expect("j_a");
+    let jb = joint_id(&model, "j_b").expect("j_b");
+    let qa = data.qpos[usize::try_from(model.jnt_qposadr[ja]).unwrap_or(0)];
+    let qb = data.qpos[usize::try_from(model.jnt_qposadr[jb]).unwrap_or(0)];
     let expected = 1.0 * qa + (-0.5) * qb;
     let actual = data.ten_length[0];
     let err = (actual - expected).abs();
@@ -357,17 +380,18 @@ fn check_1_fixed_length() -> (u32, u32) {
 
 /// V = 1.0 * qvel\[j_a\] + (-0.5) * qvel\[j_b\] — exact for fixed tendons.
 fn check_2_fixed_velocity() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FIXED).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_FIXED).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let ja = model.joint_id("j_a").expect("j_a");
-    let jb = model.joint_id("j_b").expect("j_b");
-    let va = data.qvel[model.jnt_dof_adr[ja]];
-    let vb = data.qvel[model.jnt_dof_adr[jb]];
+    let ja = joint_id(&model, "j_a").expect("j_a");
+    let jb = joint_id(&model, "j_b").expect("j_b");
+    let va = data.qvel[usize::try_from(model.jnt_dofadr[ja]).unwrap_or(0)];
+    let vb = data.qvel[usize::try_from(model.jnt_dofadr[jb]).unwrap_or(0)];
     let expected = 1.0 * va + (-0.5) * vb;
     let actual = data.ten_velocity[0];
     let err = (actual - expected).abs();
@@ -383,14 +407,15 @@ fn check_2_fixed_velocity() -> (u32, u32) {
 // ── Check 3: TendonPos sensor matches data.ten_length ──────────────────────
 
 fn check_3_sensor_pos() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FIXED).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_FIXED).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let sensor_val = data.sensor_scalar(&model, "tp").expect("sensor tp");
+    let sensor_val = sensor_scalar(&model, &data, "tp").expect("sensor tp");
     let direct_val = data.ten_length[0];
     let err = (sensor_val - direct_val).abs();
 
@@ -405,14 +430,15 @@ fn check_3_sensor_pos() -> (u32, u32) {
 // ── Check 4: TendonVel sensor matches data.ten_velocity ────────────────────
 
 fn check_4_sensor_vel() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FIXED).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_FIXED).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let sensor_val = data.sensor_scalar(&model, "tv").expect("sensor tv");
+    let sensor_val = sensor_scalar(&model, &data, "tv").expect("sensor tv");
     let direct_val = data.ten_velocity[0];
     let err = (sensor_val - direct_val).abs();
 
@@ -429,20 +455,21 @@ fn check_4_sensor_vel() -> (u32, u32) {
 /// For a spatial tendon with only sites (no wrapping), the length equals the
 /// sum of Euclidean distances between consecutive sites.
 fn check_5_spatial_length() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SPATIAL).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SPATIAL).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Step to get a non-trivial configuration
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let s1 = model.site_id("s1").expect("s1");
-    let s2 = model.site_id("s2").expect("s2");
-    let s3 = model.site_id("s3").expect("s3");
-    let p1 = data.site_xpos[s1];
-    let p2 = data.site_xpos[s2];
-    let p3 = data.site_xpos[s3];
+    let s1 = site_id(&model, "s1").expect("s1");
+    let s2 = site_id(&model, "s2").expect("s2");
+    let s3 = site_id(&model, "s3").expect("s3");
+    let p1 = site_xpos(&data, s1);
+    let p2 = site_xpos(&data, s2);
+    let p3 = site_xpos(&data, s3);
     let expected = dist(&p1, &p2) + dist(&p2, &p3);
     let actual = data.ten_length[0];
     let err = (actual - expected).abs();
@@ -459,13 +486,13 @@ fn check_5_spatial_length() -> (u32, u32) {
 
 /// All wrap path points must lie at distance ≥ sphere radius from center.
 fn check_6_sphere_non_penetration() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SPHERE).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(MODEL_SPHERE).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let tid = 0;
-    let adr = data.ten_wrapadr[tid];
-    let num = data.ten_wrapnum[tid];
+    let adr = usize::try_from(data.ten_wrapadr[tid]).unwrap_or(0);
+    let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
     // Find the wrapping geom (wrap_obj >= 0)
     let mut min_dist = f64::MAX;
@@ -475,8 +502,8 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
         if obj >= 0 {
             let gid = obj as usize;
             geom_id = Some(gid);
-            let center = data.geom_xpos[gid];
-            let point = data.wrap_xpos[adr + i];
+            let center = geom_xpos(&data, gid);
+            let point = wrap_xpos(&data, adr + i);
             let d = dist(&point, &center);
             if d < min_dist {
                 min_dist = d;
@@ -484,18 +511,19 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
         }
     }
 
-    let (pass, detail) = if let Some(gid) = geom_id {
-        let radius = model.geom_size[gid].x;
-        let margin = min_dist - radius;
-        (
-            margin >= -1e-6,
-            format!(
-                "min_dist = {min_dist:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
-            ),
-        )
-    } else {
-        (false, format!("No wrapping detected (wrapnum = {num})"))
-    };
+    let (pass, detail) = geom_id.map_or_else(
+        || (false, format!("No wrapping detected (wrapnum = {num})")),
+        |gid| {
+            let radius = geom_size(&model, gid).x;
+            let margin = min_dist - radius;
+            (
+                margin >= -1e-6,
+                format!(
+                    "min_dist = {min_dist:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
+                ),
+            )
+        },
+    );
 
     let p = check("Sphere wrap: no penetration", pass, &detail);
     (u32::from(p), 1)
@@ -506,13 +534,13 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
 /// All wrap path points must lie at radial distance ≥ cylinder radius in the
 /// cylinder's local XY plane.
 fn check_7_cylinder_non_penetration() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_CYLINDER).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(MODEL_CYLINDER).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let tid = 0;
-    let adr = data.ten_wrapadr[tid];
-    let num = data.ten_wrapnum[tid];
+    let adr = usize::try_from(data.ten_wrapadr[tid]).unwrap_or(0);
+    let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
     let mut min_radial = f64::MAX;
     let mut geom_id = None;
@@ -521,9 +549,9 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
         if obj >= 0 {
             let gid = obj as usize;
             geom_id = Some(gid);
-            let center = data.geom_xpos[gid];
-            let mat = data.geom_xmat[gid];
-            let p_local = mat.transpose() * (data.wrap_xpos[adr + i] - center);
+            let center = geom_xpos(&data, gid);
+            let mat = geom_xmat(&data, gid);
+            let p_local = mat.transpose() * (wrap_xpos(&data, adr + i) - center);
             let radial = p_local.x.hypot(p_local.y);
             if radial < min_radial {
                 min_radial = radial;
@@ -531,18 +559,19 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
         }
     }
 
-    let (pass, detail) = if let Some(gid) = geom_id {
-        let radius = model.geom_size[gid].x;
-        let margin = min_radial - radius;
-        (
-            margin >= -1e-6,
-            format!(
-                "min_radial = {min_radial:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
-            ),
-        )
-    } else {
-        (false, format!("No wrapping detected (wrapnum = {num})"))
-    };
+    let (pass, detail) = geom_id.map_or_else(
+        || (false, format!("No wrapping detected (wrapnum = {num})")),
+        |gid| {
+            let radius = geom_size(&model, gid).x;
+            let margin = min_radial - radius;
+            (
+                margin >= -1e-6,
+                format!(
+                    "min_radial = {min_radial:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
+                ),
+            )
+        },
+    );
 
     let p = check("Cylinder wrap: no penetration", pass, &detail);
     (u32::from(p), 1)
@@ -553,8 +582,8 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
 /// Drive the arm so the tendon stretches beyond the upper limit. The limit
 /// constraint should produce a positive TendonLimitFrc.
 fn check_8_limit_activates() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_LIMITS).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_LIMITS).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Drive shoulder to extend the arm and stretch the tendon beyond range
     let mut max_frc = 0.0_f64;
@@ -562,8 +591,8 @@ fn check_8_limit_activates() -> (u32, u32) {
         // Ramp up motor torque to stretch tendon
         data.ctrl[0] = if step < 500 { 0.0 } else { -10.0 };
         data.ctrl[1] = if step < 500 { 0.0 } else { 5.0 };
-        data.step(&model).expect("step");
-        max_frc = max_frc.max(data.ten_limit_frc[0]);
+        step_checked(&model, &mut data).expect("step");
+        max_frc = max_frc.max(tendon_limit_force(&data, 0));
     }
 
     let p = check(
@@ -579,21 +608,20 @@ fn check_8_limit_activates() -> (u32, u32) {
 /// At the initial configuration (tendon within range), the limit force must
 /// be exactly zero.
 fn check_9_no_limit_interior() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_LIMITS).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(MODEL_LIMITS).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let length = data.ten_length[0];
-    let range = model.tendon_range[0];
-    let frc = data.ten_limit_frc[0];
+    let (lo, hi) = (model.tendon_range[0], model.tendon_range[1]);
+    let frc = tendon_limit_force(&data, 0);
 
-    let interior = length > range.0 && length < range.1;
+    let interior = length > lo && length < hi;
     let p = check(
         "No limit force when interior",
         interior && frc == 0.0,
         &format!(
-            "L = {length:.4}, range = [{:.2}, {:.2}], interior = {interior}, frc = {frc:.6}",
-            range.0, range.1
+            "L = {length:.4}, range = [{lo:.2}, {hi:.2}], interior = {interior}, frc = {frc:.6}"
         ),
     );
     (u32::from(p), 1)
@@ -603,16 +631,16 @@ fn check_9_no_limit_interior() -> (u32, u32) {
 
 /// Total length = d(s1,s2) + d(s3,s4) / divisor.
 fn check_10_pulley_scaling() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_PULLEY).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(MODEL_PULLEY).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let s1 = model.site_id("s1").expect("s1");
-    let s2 = model.site_id("s2").expect("s2");
-    let s3 = model.site_id("s3").expect("s3");
-    let s4 = model.site_id("s4").expect("s4");
-    let branch1 = dist(&data.site_xpos[s1], &data.site_xpos[s2]);
-    let branch2 = dist(&data.site_xpos[s3], &data.site_xpos[s4]);
+    let s1 = site_id(&model, "s1").expect("s1");
+    let s2 = site_id(&model, "s2").expect("s2");
+    let s3 = site_id(&model, "s3").expect("s3");
+    let s4 = site_id(&model, "s4").expect("s4");
+    let branch1 = dist(&site_xpos(&data, s1), &site_xpos(&data, s2));
+    let branch2 = dist(&site_xpos(&data, s3), &site_xpos(&data, s4));
     let divisor = 2.0;
     let expected = branch1 + branch2 / divisor;
     let actual = data.ten_length[0];
@@ -634,15 +662,15 @@ fn check_10_pulley_scaling() -> (u32, u32) {
 /// A tendon-driven actuator with nonzero ctrl should produce nonzero
 /// qfrc_actuator on the driven DOFs.
 fn check_11_tendon_actuator() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_ACTUATOR).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_ACTUATOR).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.ctrl[0] = 1.0;
-    data.step(&model).expect("step");
+    step_checked(&model, &mut data).expect("step");
 
     // Check any DOF has nonzero actuator force (tendon may couple to elbow too)
     let mut max_frc = 0.0_f64;
-    for d in 0..model.nv {
+    for d in 0..dim(model.nv) {
         let f = data.qfrc_actuator[d].abs();
         if f > max_frc {
             max_frc = f;
@@ -659,17 +687,19 @@ fn check_11_tendon_actuator() -> (u32, u32) {
 
 // ── Check 12: Spring/damper passive force ──────────────────────────────────
 
-/// ten_force = -stiffness * (L - L0) - damping * V.
-/// With springlength="0" → L0 = 0.
+/// qfrc_passive = J^T * (-stiffness * (L - L0) - damping * V).
+/// With coef=1.0, springlength="0" → L0 = 0, and no joint springs/dampers.
 fn check_12_spring_damper() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SPRING).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SPRING).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set a known configuration
-    let jid = model.joint_id("j").expect("j");
-    data.qpos[model.jnt_qpos_adr[jid]] = 0.5;
-    data.qvel[model.jnt_dof_adr[jid]] = 0.2;
-    data.forward(&model).expect("forward");
+    let jid = joint_id(&model, "j").expect("j");
+    let qadr = usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0);
+    let dadr = usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0);
+    data.qpos[qadr] = 0.5;
+    data.qvel[dadr] = 0.2;
+    forward_checked(&model, &mut data).expect("forward");
 
     let length = data.ten_length[0]; // = 1.0 * 0.5 = 0.5
     let velocity = data.ten_velocity[0]; // = 1.0 * 0.2 = 0.2
@@ -677,7 +707,7 @@ fn check_12_spring_damper() -> (u32, u32) {
     let damping = 5.0;
     let l0 = 0.0; // springlength="0"
     let expected = -stiffness * (length - l0) - damping * velocity;
-    let actual = data.ten_force[0];
+    let actual = data.qfrc_passive[dadr];
     let err = (actual - expected).abs();
 
     let p = check(
@@ -695,20 +725,20 @@ fn check_12_spring_damper() -> (u32, u32) {
 /// The Jacobian of a fixed tendon depends only on coefficients, not
 /// configuration. It must be identical at two different joint positions.
 fn check_13_fixed_jacobian_constant() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FIXED).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_FIXED).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Config A: initial position (qpos = 0)
-    data.forward(&model).expect("forward");
-    let j_a: Vec<f64> = data.ten_J[0].iter().copied().collect();
+    forward_checked(&model, &mut data).expect("forward");
+    let j_a = tendon_jacobian_row(&model, &data, 0);
 
     // Config B: different position
-    let ja = model.joint_id("j_a").expect("j_a");
-    let jb = model.joint_id("j_b").expect("j_b");
-    data.qpos[model.jnt_qpos_adr[ja]] = 0.8;
-    data.qpos[model.jnt_qpos_adr[jb]] = -0.3;
-    data.forward(&model).expect("forward");
-    let j_b: Vec<f64> = data.ten_J[0].iter().copied().collect();
+    let ja = joint_id(&model, "j_a").expect("j_a");
+    let jb = joint_id(&model, "j_b").expect("j_b");
+    data.qpos[usize::try_from(model.jnt_qposadr[ja]).unwrap_or(0)] = 0.8;
+    data.qpos[usize::try_from(model.jnt_qposadr[jb]).unwrap_or(0)] = -0.3;
+    forward_checked(&model, &mut data).expect("forward");
+    let j_b = tendon_jacobian_row(&model, &data, 0);
 
     let max_diff: f64 = j_a
         .iter()
@@ -729,20 +759,20 @@ fn check_13_fixed_jacobian_constant() -> (u32, u32) {
 /// The Jacobian of a spatial tendon is configuration-dependent. It must differ
 /// between two distinct joint configurations.
 fn check_14_spatial_jacobian_varies() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SPATIAL).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SPATIAL).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Config A: initial
-    data.forward(&model).expect("forward");
-    let j_a: Vec<f64> = data.ten_J[0].iter().copied().collect();
+    forward_checked(&model, &mut data).expect("forward");
+    let j_a = tendon_jacobian_row(&model, &data, 0);
 
     // Config B: different
-    let sh = model.joint_id("shoulder").expect("shoulder");
-    let el = model.joint_id("elbow").expect("elbow");
-    data.qpos[model.jnt_qpos_adr[sh]] = 0.8;
-    data.qpos[model.jnt_qpos_adr[el]] = -0.5;
-    data.forward(&model).expect("forward");
-    let j_b: Vec<f64> = data.ten_J[0].iter().copied().collect();
+    let sh = joint_id(&model, "shoulder").expect("shoulder");
+    let el = joint_id(&model, "elbow").expect("elbow");
+    data.qpos[usize::try_from(model.jnt_qposadr[sh]).unwrap_or(0)] = 0.8;
+    data.qpos[usize::try_from(model.jnt_qposadr[el]).unwrap_or(0)] = -0.5;
+    forward_checked(&model, &mut data).expect("forward");
+    let j_b = tendon_jacobian_row(&model, &data, 0);
 
     let max_diff: f64 = j_a
         .iter()
@@ -763,18 +793,19 @@ fn check_14_spatial_jacobian_varies() -> (u32, u32) {
 /// Two fixed tendons on the same joint should each have independent correct
 /// lengths: t1 = 2.0 * q, t2 = -3.0 * q.
 fn check_15_multi_tendon() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_MULTI).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_MULTI).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let jid = model.joint_id("j").expect("j");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
+    let jid = joint_id(&model, "j").expect("j");
+    let q = data.qpos[usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)];
 
-    let t1_id = model.tendon_id("t1").expect("t1");
-    let t2_id = model.tendon_id("t2").expect("t2");
+    let t1_id = tendon_id(&model, "t1").expect("t1");
+    let t2_id = tendon_id(&model, "t2").expect("t2");
     let err1 = (data.ten_length[t1_id] - 2.0 * q).abs();
     let err2 = (data.ten_length[t2_id] - (-3.0 * q)).abs();
 
@@ -794,19 +825,19 @@ fn check_15_multi_tendon() -> (u32, u32) {
 /// For a spatial tendon on a hinge, the Jacobian entry (moment arm) must
 /// differ between two configurations.
 fn check_16_moment_arm_varies() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_MOMENT_ARM).expect("parse");
-    let mut data = model.make_data();
-    let jid = model.joint_id("j").expect("j");
-    let dof = model.jnt_dof_adr[jid];
+    let model = load_xml(MODEL_MOMENT_ARM).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let jid = joint_id(&model, "j").expect("j");
+    let dof = usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0);
 
     // Config A: qpos = 0
-    data.forward(&model).expect("forward");
-    let ma_a = data.ten_J[0][dof];
+    forward_checked(&model, &mut data).expect("forward");
+    let ma_a = tendon_jacobian_entry(&model, &data, 0, dof);
 
     // Config B: qpos = 1.0 rad
-    data.qpos[model.jnt_qpos_adr[jid]] = 1.0;
-    data.forward(&model).expect("forward");
-    let ma_b = data.ten_J[0][dof];
+    data.qpos[usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)] = 1.0;
+    forward_checked(&model, &mut data).expect("forward");
+    let ma_b = tendon_jacobian_entry(&model, &data, 0, dof);
 
     let diff = (ma_a - ma_b).abs();
     let p = check(

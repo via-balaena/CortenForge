@@ -32,7 +32,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, body_xquat, mocap_quat, quat_to_mj};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -65,6 +66,11 @@ const MAX_TILT: f64 = 0.6;
 /// Time to reach max tilt (seconds).
 const TILT_TIME: f64 = 16.0;
 
+/// Resolve the mocap index of a mocap body.
+fn mocap_index(model: &mujoco::MjModel, body: usize) -> usize {
+    usize::try_from(model.body_mocapid[body]).expect("body is mocap")
+}
+
 // ── Bevy App ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -89,11 +95,11 @@ fn main() {
                 .report_at(20.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let plid = m.body_id("platform").expect("platform exists");
-                    let blid = m.body_id("ball").expect("ball exists");
-                    let mocap_idx = m.body_mocapid[plid].expect("platform is mocap");
-                    let tilt = d.mocap_quat[mocap_idx].angle();
-                    let ball_z = d.xpos[blid].z;
+                    let plid = body_id(m, "platform").expect("platform exists");
+                    let blid = body_id(m, "ball").expect("ball exists");
+                    let mocap_idx = mocap_index(m, plid);
+                    let tilt = mocap_quat(d, mocap_idx).angle();
+                    let ball_z = body_xpos(d, blid).z;
                     format!("tilt={tilt:.2} rad  ball_z={ball_z:.3}")
                 }),
         )
@@ -120,8 +126,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} DOFs, {} mocap",
@@ -159,12 +166,13 @@ fn setup(
 
 /// Tilt the platform about Y axis. Linear ramp then hold.
 fn drive_tilt(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>) {
-    let plid = model.body_id("platform").expect("platform exists");
-    let mocap_idx = model.body_mocapid[plid].expect("platform is mocap");
+    let plid = body_id(&model, "platform").expect("platform exists");
+    let mocap_idx = mocap_index(&model, plid);
     let t = data.time;
     let angle = MAX_TILT * (t / TILT_TIME).min(1.0);
-    data.mocap_quat[mocap_idx] =
-        nalgebra::UnitQuaternion::from_axis_angle(&nalgebra::Vector3::y_axis(), angle);
+    let quat = nalgebra::UnitQuaternion::from_axis_angle(&nalgebra::Vector3::y_axis(), angle);
+    let base = 4 * mocap_idx;
+    data.mocap_quat[base..base + 4].copy_from_slice(&quat_to_mj(&quat));
 }
 
 // ── HUD ───────────────────────────────────────────────────────────────────
@@ -173,11 +181,11 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Tilt Drop — Orientation-Driven Mocap");
 
-    let plid = model.body_id("platform").expect("platform exists");
-    let blid = model.body_id("ball").expect("ball exists");
-    let mocap_idx = model.body_mocapid[plid].expect("platform is mocap");
-    let tilt = data.mocap_quat[mocap_idx].angle();
-    let ball_pos = data.xpos[blid];
+    let plid = body_id(&model, "platform").expect("platform exists");
+    let blid = body_id(&model, "ball").expect("ball exists");
+    let mocap_idx = mocap_index(&model, plid);
+    let tilt = mocap_quat(&data, mocap_idx).angle();
+    let ball_pos = body_xpos(&data, blid);
 
     hud.scalar("tilt (rad)", tilt, 3);
     hud.scalar("tilt (deg)", tilt.to_degrees(), 1);
@@ -205,16 +213,17 @@ fn diagnostics(
     mut state: Local<DiagState>,
 ) {
     // FK invariant: xquat must match mocap_quat.
-    let plid = model.body_id("platform").expect("platform exists");
-    let blid = model.body_id("ball").expect("ball exists");
-    let mocap_idx = model.body_mocapid[plid].expect("platform is mocap");
-    let fk_err = data.xquat[plid].angle_to(&data.mocap_quat[mocap_idx]);
+    let plid = body_id(&model, "platform").expect("platform exists");
+    let blid = body_id(&model, "ball").expect("ball exists");
+    let mocap_idx = mocap_index(&model, plid);
+    let fk_err = body_xquat(&data, plid).angle_to(&mocap_quat(&data, mocap_idx));
     if fk_err > state.mocap_drift {
         state.mocap_drift = fk_err;
     }
 
     // Detect if ball has fallen off (below platform height).
-    if data.xpos[blid].z < 0.5 {
+    let ball_z = body_xpos(&data, blid).z;
+    if ball_z < 0.5 {
         state.ball_fell = true;
     }
 
@@ -230,10 +239,7 @@ fn diagnostics(
             Check {
                 name: "Ball slid off tilted platform",
                 pass: state.ball_fell,
-                detail: format!(
-                    "ball_z = {:.3}, fell = {}",
-                    data.xpos[blid].z, state.ball_fell
-                ),
+                detail: format!("ball_z = {ball_z:.3}, fell = {}", state.ball_fell),
             },
         ];
         let _ = print_report("Tilt Drop (t=20s)", &checks);

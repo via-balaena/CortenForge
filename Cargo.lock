@@ -130,24 +130,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aligned"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee4508988c62edf04abd8d92897fca0c2995d907ce1dfeaf369dac3716a40685"
-dependencies = [
- "as-slice",
-]
-
-[[package]]
-name = "aligned-vec"
-version = "0.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc890384c8602f339876ded803c97ad529f3842aba97f6392b3dba0dd171769b"
-dependencies = [
- "equator 0.4.2",
-]
-
-[[package]]
 name = "alloca"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -283,23 +265,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
-
-[[package]]
-name = "arg_enum_proc_macro"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ae92a5119aa49cdbcf6b9f893fe4e1d98b04ccbf82ee0584ad948a44a734dea"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "array-macro"
 version = "2.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -322,15 +287,6 @@ name = "as-raw-xcb-connection"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
-
-[[package]]
-name = "as-slice"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "516b6b4f0e40d50dcda9365d53964ec74560ad4284da2e7fc97122cd83174516"
-dependencies = [
- "stable_deref_trait",
-]
 
 [[package]]
 name = "ash"
@@ -564,49 +520,6 @@ name = "autocfg"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
-
-[[package]]
-name = "av-scenechange"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f321d77c20e19b92c39e7471cf986812cbb46659d2af674adc4331ef3f18394"
-dependencies = [
- "aligned",
- "anyhow",
- "arg_enum_proc_macro",
- "arrayvec",
- "log",
- "num-rational",
- "num-traits",
- "pastey",
- "rayon",
- "thiserror 2.0.18",
- "v_frame",
- "y4m",
-]
-
-[[package]]
-name = "av1-grain"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cfddb07216410377231960af4fcab838eaa12e013417781b78bd95ee22077f8"
-dependencies = [
- "anyhow",
- "arrayvec",
- "log",
- "nom 8.0.0",
- "num-rational",
- "v_frame",
-]
-
-[[package]]
-name = "avif-serialize"
-version = "0.8.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "375082f007bd67184fb9c0374614b29f9aaa604ec301635f72338bb65386a53d"
-dependencies = [
- "arrayvec",
-]
 
 [[package]]
 name = "baby_shark"
@@ -1683,26 +1596,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bincode"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740"
-dependencies = [
- "bincode_derive",
- "serde",
- "unty",
-]
-
-[[package]]
-name = "bincode_derive"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf95709a440f45e986983918d0e8a1f30a9b1df04918fc828670606804ac3c09"
-dependencies = [
- "virtue",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1718,12 +1611,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
-name = "bit_field"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e4b40c7323adcfc0a41c4b88143ed58346ff65a288fc144329c5c45e05d70c6"
-
-[[package]]
 name = "bitflags"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1737,15 +1624,6 @@ checksum = "843867be96c8daad0d758b57df9392b6d8d271134fce549de6ce169ff98a92af"
 dependencies = [
  "bytemuck",
  "serde_core",
-]
-
-[[package]]
-name = "bitstream-io"
-version = "4.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eff00be299a18769011411c9def0d827e8f2d7bf0c3dbf53633147a8867fd1f"
-dependencies = [
- "no_std_io2",
 ]
 
 [[package]]
@@ -1816,12 +1694,6 @@ checksum = "f11502672c5570f77f6bdf573332483f8475bab6a7fda00f1fae8ddb5a6245c0"
 dependencies = [
  "rustc_version",
 ]
-
-[[package]]
-name = "built"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4ad8f11f288f48ca24471bbd51ac257aaeaaa07adae295591266b792902ae64"
 
 [[package]]
 name = "bumpalo"
@@ -2033,9 +1905,9 @@ dependencies = [
  "cortenforge-design",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-ml-chassis",
  "matfile",
  "nalgebra 0.34.2",
@@ -2054,8 +1926,9 @@ dependencies = [
  "cortenforge-mesh-io",
  "cortenforge-mesh-repair",
  "cortenforge-mesh-sdf",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
+ "cortenforge-sim-types",
  "nalgebra 0.34.2",
  "tempfile",
 ]
@@ -2129,9 +2002,9 @@ dependencies = [
  "cortenforge-geometry",
  "cortenforge-mesh-loft",
  "cortenforge-mesh-repair",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-soft",
  "nalgebra 0.34.2",
 ]
@@ -2156,8 +2029,8 @@ version = "0.9.0"
 dependencies = [
  "cf-msk-lib",
  "cf-osim",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "serde_json",
 ]
@@ -2173,8 +2046,8 @@ dependencies = [
  "cortenforge-mesh-io",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "serde_json",
 ]
@@ -2207,8 +2080,8 @@ version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
  "cf-msk-lib",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "quick-xml",
  "serde_json",
@@ -2302,7 +2175,6 @@ dependencies = [
  "cortenforge-mesh-loft",
  "cortenforge-mesh-repair",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
  "nalgebra 0.34.2",
  "sim-bevy",
  "sim-bevy-soft",
@@ -2530,12 +2402,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "color_quant"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
-
-[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2725,7 +2591,9 @@ dependencies = [
  "cortenforge-geometry",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
+ "cortenforge-sim-types",
  "nalgebra 0.34.2",
  "rayon",
 ]
@@ -2908,6 +2776,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortenforge-mj"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4703ea5622c85d4afd7ad131a7f2e3b3cccde254cc3819927c7e6eff753b0737"
+dependencies = [
+ "cortenforge-mj-batch",
+ "cortenforge-mj-compile",
+ "cortenforge-mj-engine",
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-batch"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "209f14d390473e70ab33ec554040b21da305a8cb45e24b21ee498f3685f3978c"
+dependencies = [
+ "cortenforge-mj-engine",
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-compile"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "133610c68d2dfbb058ecf281ca2949d59b5cb0367eff2a50d77e20b108aa8fde"
+dependencies = [
+ "cortenforge-mj-engine",
+ "cortenforge-mj-qhull",
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-engine"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1a4fe4c35a636ca96eb7b833c10a632a38ee2dac7e5b80ef181e81e15243be"
+dependencies = [
+ "cortenforge-mj-types",
+]
+
+[[package]]
+name = "cortenforge-mj-qhull"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41cdb22cf353270c04f9a6bc3fb324676b2b9738f864fa95207934c98ef3c4cd"
+
+[[package]]
+name = "cortenforge-mj-types"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de964229cecea1404aabaf5116b1a2f9e808db5a3fa7c13e57d6f7b7cf99e670"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "cortenforge-scan-prep-core"
 version = "0.9.0"
 dependencies = [
@@ -2925,9 +2850,9 @@ dependencies = [
 name = "cortenforge-sim"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-opt",
  "cortenforge-sim-rl",
@@ -2935,23 +2860,18 @@ dependencies = [
  "cortenforge-sim-therm-env",
  "cortenforge-sim-thermostat",
  "cortenforge-sim-types",
- "cortenforge-sim-urdf",
 ]
 
 [[package]]
-name = "cortenforge-sim-core"
+name = "cortenforge-sim-bridge"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
- "cortenforge-sim-qhull",
+ "cortenforge-mj",
  "cortenforge-sim-types",
- "log",
  "nalgebra 0.34.2",
- "rand 0.9.2",
- "rayon",
  "serde",
- "serde_json",
  "thiserror 2.0.18",
 ]
 
@@ -2962,31 +2882,11 @@ dependencies = [
  "cf-fsu-geometry",
  "cf-fsu-model",
  "cortenforge-geometry",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-soft",
  "nalgebra 0.34.2",
-]
-
-[[package]]
-name = "cortenforge-sim-mjcf"
-version = "0.9.0"
-dependencies = [
- "approx 0.5.1",
- "bincode",
- "cortenforge-mesh-io",
- "cortenforge-mesh-types",
- "cortenforge-sim-core",
- "image",
- "nalgebra 0.34.2",
- "quick-xml",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.18",
- "tracing",
- "tracing-core",
 ]
 
 [[package]]
@@ -2994,7 +2894,8 @@ name = "cortenforge-sim-ml-chassis"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "getrandom 0.3.4",
  "nalgebra 0.34.2",
  "num-traits",
@@ -3018,15 +2919,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "cortenforge-sim-qhull"
-version = "0.9.0"
-
-[[package]]
 name = "cortenforge-sim-rl"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "rand 0.9.2",
  "serde_json",
@@ -3069,10 +2966,11 @@ name = "cortenforge-sim-therm-env"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-thermostat",
+ "nalgebra 0.34.2",
  "thiserror 2.0.18",
 ]
 
@@ -3080,7 +2978,8 @@ dependencies = [
 name = "cortenforge-sim-thermostat"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "getrandom 0.3.4",
  "nalgebra 0.34.2",
@@ -3096,20 +2995,6 @@ dependencies = [
  "approx 0.5.1",
  "nalgebra 0.34.2",
  "serde",
-]
-
-[[package]]
-name = "cortenforge-sim-urdf"
-version = "0.9.0"
-dependencies = [
- "approx 0.5.1",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "nalgebra 0.34.2",
- "quick-xml",
- "serde",
- "thiserror 2.0.18",
- "tracing",
 ]
 
 [[package]]
@@ -3783,8 +3668,8 @@ name = "example-actuator-activation-filter"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3793,8 +3678,8 @@ name = "example-actuator-cylinder"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3803,8 +3688,8 @@ name = "example-actuator-damper"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3813,8 +3698,8 @@ name = "example-actuator-gear-and-limits"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3823,8 +3708,8 @@ name = "example-actuator-integrator"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3833,8 +3718,8 @@ name = "example-actuator-motor"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3843,8 +3728,8 @@ name = "example-actuator-position-servo"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3853,8 +3738,8 @@ name = "example-actuator-site-transmission"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3863,8 +3748,8 @@ name = "example-actuator-slider-crank"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3873,8 +3758,8 @@ name = "example-actuator-velocity-servo"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3883,8 +3768,8 @@ name = "example-ball-joint-cone-limit"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3893,8 +3778,8 @@ name = "example-ball-joint-cone-orbit"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3903,8 +3788,8 @@ name = "example-ball-joint-conical"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3913,8 +3798,8 @@ name = "example-ball-joint-pendulum"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3923,8 +3808,8 @@ name = "example-batch-sim-parameter-sweep"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3933,8 +3818,8 @@ name = "example-batch-sim-reset-subset"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -3942,8 +3827,8 @@ dependencies = [
 name = "example-batch-sim-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -3995,8 +3880,8 @@ name = "example-composite-cable-catenary"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4005,8 +3890,8 @@ name = "example-composite-cable-loaded"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4015,8 +3900,8 @@ name = "example-composite-hanging-cable"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4024,8 +3909,8 @@ dependencies = [
 name = "example-composite-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4033,8 +3918,8 @@ name = "example-contact-condim-compare"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4044,8 +3929,8 @@ name = "example-contact-filtering-bitmask"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4054,8 +3939,8 @@ name = "example-contact-filtering-exclude-pairs"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4064,8 +3949,8 @@ name = "example-contact-filtering-ghost-layers"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4073,8 +3958,8 @@ dependencies = [
 name = "example-contact-filtering-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -4083,8 +3968,8 @@ name = "example-contact-friction-slide"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4094,8 +3979,8 @@ name = "example-contact-margin-gap"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4105,8 +3990,8 @@ name = "example-contact-pair-override"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4116,8 +4001,8 @@ name = "example-contact-solimp-depth"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4127,8 +4012,8 @@ name = "example-contact-solref-bounce"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4137,8 +4022,8 @@ dependencies = [
 name = "example-contact-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -4147,8 +4032,8 @@ name = "example-derivatives-control-design"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4158,8 +4043,8 @@ name = "example-derivatives-convergence"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4169,8 +4054,8 @@ name = "example-derivatives-epsilon-vcurve"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4180,8 +4065,8 @@ name = "example-derivatives-hybrid-vs-fd"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4191,8 +4076,8 @@ name = "example-derivatives-inverse-dynamics"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4202,8 +4087,8 @@ name = "example-derivatives-linearize-pendulum"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4213,8 +4098,8 @@ name = "example-derivatives-sensor-jacobians"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4223,8 +4108,8 @@ dependencies = [
 name = "example-derivatives-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -4250,7 +4135,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4260,8 +4146,8 @@ name = "example-energy-damped-decay"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4270,8 +4156,8 @@ name = "example-energy-elastic-bounce"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4280,8 +4166,8 @@ name = "example-energy-free-flight"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4290,8 +4176,8 @@ name = "example-energy-pendulum-energy"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4299,8 +4185,8 @@ dependencies = [
 name = "example-energy-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4308,8 +4194,8 @@ name = "example-equality-connect-body-to-body"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4319,8 +4205,8 @@ name = "example-equality-connect-to-world"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4330,8 +4216,8 @@ name = "example-equality-distance"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4341,8 +4227,8 @@ name = "example-equality-joint-gear"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4351,8 +4237,8 @@ name = "example-equality-joint-mimic"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4360,8 +4246,8 @@ dependencies = [
 name = "example-equality-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -4370,8 +4256,8 @@ name = "example-equality-weld-body-to-body"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4381,8 +4267,8 @@ name = "example-equality-weld-to-world"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4394,7 +4280,8 @@ dependencies = [
  "bevy",
  "cortenforge-design",
  "cortenforge-geometry",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4404,8 +4291,8 @@ name = "example-free-joint-projectile"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4414,8 +4301,8 @@ name = "example-free-joint-spinning-toss"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4423,8 +4310,8 @@ dependencies = [
 name = "example-free-joint-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -4433,8 +4320,8 @@ name = "example-free-joint-tumble"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4450,7 +4337,8 @@ dependencies = [
  "cortenforge-mesh-printability",
  "cortenforge-mesh-repair",
  "cortenforge-mesh-shell",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -4471,8 +4359,8 @@ name = "example-hinge-joint-double-pendulum"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4481,8 +4369,8 @@ name = "example-hinge-joint-pendulum"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4492,8 +4380,9 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-soft",
  "sim-bevy-soft",
 ]
@@ -4504,8 +4393,9 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-soft",
  "sim-bevy-soft",
 ]
@@ -4516,8 +4406,9 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-soft",
  "sim-bevy-soft",
 ]
@@ -4528,8 +4419,9 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-soft",
  "sim-bevy-soft",
 ]
@@ -4540,8 +4432,9 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-soft",
  "sim-bevy-soft",
 ]
@@ -4551,7 +4444,8 @@ name = "example-integrator-comparison-visual"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4560,8 +4454,8 @@ name = "example-integrator-euler"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4570,8 +4464,8 @@ name = "example-integrator-implicit"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4580,18 +4474,8 @@ name = "example-integrator-implicit-fast"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "sim-bevy",
-]
-
-[[package]]
-name = "example-integrator-implicit-spring-damper"
-version = "0.9.0"
-dependencies = [
- "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4600,8 +4484,8 @@ name = "example-integrator-rk4"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4609,7 +4493,8 @@ dependencies = [
 name = "example-integrator-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4617,8 +4502,8 @@ name = "example-inverse-forward-replay"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4627,8 +4512,8 @@ name = "example-inverse-gravity-compensation"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4637,8 +4522,8 @@ name = "example-inverse-jacobian"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4646,8 +4531,8 @@ dependencies = [
 name = "example-inverse-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4655,8 +4540,8 @@ name = "example-inverse-torque-profile"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4665,8 +4550,8 @@ name = "example-joint-limits-ball-cone"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4675,8 +4560,8 @@ name = "example-joint-limits-hinge-limits"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4685,8 +4570,8 @@ name = "example-joint-limits-slide-limits"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4694,8 +4579,8 @@ dependencies = [
 name = "example-joint-limits-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4703,8 +4588,8 @@ name = "example-keyframes-multi-body"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4713,8 +4598,8 @@ name = "example-keyframes-save-restore"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4722,8 +4607,8 @@ dependencies = [
 name = "example-keyframes-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4772,8 +4657,8 @@ name = "example-mesh-collision-box"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4782,8 +4667,8 @@ name = "example-mesh-collision-capsule"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4792,8 +4677,8 @@ name = "example-mesh-collision-cylinder"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4802,8 +4687,8 @@ name = "example-mesh-collision-ellipsoid"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4812,8 +4697,8 @@ name = "example-mesh-collision-mesh"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4822,8 +4707,8 @@ name = "example-mesh-collision-plane"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4832,8 +4717,8 @@ name = "example-mesh-collision-sphere"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -4841,8 +4726,8 @@ dependencies = [
 name = "example-mesh-collision-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -4906,7 +4791,8 @@ name = "example-ml-6dof-cem-linear"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "example-ml-shared",
@@ -4919,8 +4805,7 @@ dependencies = [
 name = "example-ml-6dof-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "rand 0.9.2",
@@ -4931,7 +4816,7 @@ name = "example-ml-persistence-train-then-replay"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-rl",
  "example-ml-shared",
  "sim-bevy",
@@ -4942,7 +4827,8 @@ name = "example-ml-shared"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
 ]
@@ -4952,8 +4838,8 @@ name = "example-ml-sim-env-episode-loop"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
  "sim-ml-chassis-bevy",
@@ -4964,8 +4850,8 @@ name = "example-ml-sim-env-on-reset"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
  "sim-ml-chassis-bevy",
@@ -4975,8 +4861,8 @@ dependencies = [
 name = "example-ml-sim-env-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
 ]
 
@@ -4985,8 +4871,8 @@ name = "example-ml-sim-env-sub-stepping"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
 ]
@@ -4996,8 +4882,8 @@ name = "example-ml-spaces-act-clamping"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
  "sim-ml-chassis-bevy",
@@ -5008,8 +4894,8 @@ name = "example-ml-spaces-act-inject"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
  "sim-ml-chassis-bevy",
@@ -5020,8 +4906,8 @@ name = "example-ml-spaces-obs-extract"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
  "sim-ml-chassis-bevy",
@@ -5032,8 +4918,8 @@ name = "example-ml-spaces-obs-rich"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
  "sim-ml-chassis-bevy",
@@ -5043,8 +4929,8 @@ dependencies = [
 name = "example-ml-spaces-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
 ]
 
@@ -5053,7 +4939,8 @@ name = "example-ml-vec-env-auto-reset"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "example-ml-shared",
@@ -5067,8 +4954,8 @@ name = "example-ml-vec-env-parallel-step"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
 ]
@@ -5078,7 +4965,7 @@ name = "example-ml-vec-env-ppo"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "example-ml-shared",
@@ -5092,7 +4979,7 @@ name = "example-ml-vec-env-reinforce"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "example-ml-shared",
@@ -5106,7 +4993,7 @@ name = "example-ml-vec-env-sac"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "example-ml-shared",
@@ -5119,8 +5006,8 @@ dependencies = [
 name = "example-ml-vec-env-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
 ]
 
@@ -5129,7 +5016,7 @@ name = "example-ml-vec-env-td3"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-rl",
  "example-ml-shared",
@@ -5143,8 +5030,8 @@ name = "example-ml-vec-env-terminal-obs"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "sim-bevy",
 ]
@@ -5154,9 +5041,8 @@ name = "example-mocap-bodies-drag-target"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "nalgebra 0.34.2",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5165,9 +5051,8 @@ name = "example-mocap-bodies-push-object"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "nalgebra 0.34.2",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5175,8 +5060,8 @@ dependencies = [
 name = "example-mocap-bodies-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -5185,8 +5070,8 @@ name = "example-mocap-bodies-tilt-drop"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5196,8 +5081,8 @@ name = "example-multi-scene-test"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5206,8 +5091,8 @@ name = "example-muscle-activation"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5216,8 +5101,8 @@ name = "example-muscle-cocontraction"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5226,8 +5111,8 @@ name = "example-muscle-force-length"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5236,8 +5121,8 @@ name = "example-muscle-forearm-flexion"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5245,8 +5130,8 @@ dependencies = [
 name = "example-muscle-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -5265,8 +5150,8 @@ name = "example-passive-ellipsoid-drag"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5275,8 +5160,8 @@ name = "example-passive-fluid-drag"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5285,8 +5170,8 @@ name = "example-passive-spring-damper-tuning"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5294,8 +5179,8 @@ dependencies = [
 name = "example-passive-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -5304,9 +5189,8 @@ name = "example-passive-wind"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "nalgebra 0.34.2",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5327,8 +5211,8 @@ name = "example-raycasting-basic-shapes"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5338,8 +5222,8 @@ name = "example-raycasting-heightfield"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5349,8 +5233,8 @@ name = "example-raycasting-scene-query"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5360,7 +5244,8 @@ name = "example-raycasting-stress-test"
 version = "0.9.0"
 dependencies = [
  "cortenforge-geometry",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-types",
  "nalgebra 0.34.2",
 ]
@@ -5416,7 +5301,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5427,7 +5313,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5438,7 +5325,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5449,7 +5337,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5460,7 +5349,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5471,7 +5361,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5482,7 +5373,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5493,7 +5385,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5504,10 +5397,10 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
- "sim-gpu",
 ]
 
 [[package]]
@@ -5516,7 +5409,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5527,7 +5421,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5538,7 +5433,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5549,7 +5445,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5560,7 +5457,8 @@ version = "0.9.0"
 dependencies = [
  "bevy",
  "cortenforge-design",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5585,8 +5483,8 @@ name = "example-sensor-accelerometer"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5595,8 +5493,8 @@ name = "example-sensor-actuator-force"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5605,8 +5503,8 @@ name = "example-sensor-adv-actuator-pos-vel"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5615,8 +5513,8 @@ name = "example-sensor-adv-force-torque"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5625,8 +5523,8 @@ name = "example-sensor-adv-frame-acceleration"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5635,8 +5533,8 @@ name = "example-sensor-adv-frame-velocity"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5645,8 +5543,8 @@ name = "example-sensor-adv-rangefinder"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5654,8 +5552,8 @@ dependencies = [
 name = "example-sensor-adv-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -5664,8 +5562,8 @@ name = "example-sensor-adv-subtree-angmom"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5674,8 +5572,8 @@ name = "example-sensor-adv-subtree-velocity"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5684,8 +5582,8 @@ name = "example-sensor-clock"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5694,8 +5592,8 @@ name = "example-sensor-frame-pos-quat"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5704,8 +5602,8 @@ name = "example-sensor-geom-distance"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5714,8 +5612,8 @@ name = "example-sensor-gyro-velocimeter"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5724,8 +5622,8 @@ name = "example-sensor-joint-pos-vel"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5734,8 +5632,8 @@ name = "example-sensor-subtree-com"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5744,8 +5642,8 @@ name = "example-sensor-touch"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5772,7 +5670,8 @@ dependencies = [
  "cortenforge-mesh-lattice",
  "cortenforge-mesh-measure",
  "cortenforge-mesh-repair",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -5940,8 +5839,8 @@ name = "example-sleep-wake-contact"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5950,8 +5849,8 @@ name = "example-sleep-wake-islands"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5960,8 +5859,8 @@ name = "example-sleep-wake-settle"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5969,8 +5868,8 @@ dependencies = [
 name = "example-sleep-wake-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -5978,8 +5877,8 @@ name = "example-slide-joint-horizontal"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5988,8 +5887,8 @@ name = "example-slide-joint-vertical"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -5998,8 +5897,8 @@ name = "example-solver-cg"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6008,8 +5907,8 @@ name = "example-solver-comparison-visual"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6018,8 +5917,8 @@ name = "example-solver-newton"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6028,8 +5927,8 @@ name = "example-solver-pgs"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6037,7 +5936,8 @@ dependencies = [
 name = "example-solver-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -6057,8 +5957,8 @@ name = "example-tendon-actuator"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6067,8 +5967,8 @@ name = "example-tendon-cylinder-wrap"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
  "sim-bevy",
 ]
@@ -6078,8 +5978,8 @@ name = "example-tendon-fixed-coupling"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6088,8 +5988,8 @@ name = "example-tendon-limits"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6098,8 +5998,8 @@ name = "example-tendon-pulley"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6108,8 +6008,8 @@ name = "example-tendon-spatial-path"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6118,8 +6018,8 @@ name = "example-tendon-sphere-wrap"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6127,8 +6027,8 @@ dependencies = [
 name = "example-tendon-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -6152,7 +6052,8 @@ dependencies = [
  "cf-vehicle",
  "cortenforge-design",
  "cortenforge-mesh-io",
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "nalgebra 0.34.2",
 ]
 
@@ -6161,8 +6062,8 @@ name = "example-urdf-continuous"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6171,9 +6072,8 @@ name = "example-urdf-damping-friction"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6182,8 +6082,8 @@ name = "example-urdf-fixed"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6192,8 +6092,8 @@ name = "example-urdf-geometry"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6202,9 +6102,8 @@ name = "example-urdf-inertia"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6213,8 +6112,8 @@ name = "example-urdf-mimic"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6223,9 +6122,8 @@ name = "example-urdf-prismatic"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6234,8 +6132,8 @@ name = "example-urdf-revolute"
 version = "0.9.0"
 dependencies = [
  "bevy",
- "cortenforge-sim-core",
- "cortenforge-sim-urdf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "sim-bevy",
 ]
 
@@ -6243,24 +6141,8 @@ dependencies = [
 name = "example-urdf-stress-test"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
- "cortenforge-sim-urdf",
-]
-
-[[package]]
-name = "exr"
-version = "1.74.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4300e043a56aa2cb633c01af81ca8f699a321879a7854d3896a0ba89056363be"
-dependencies = [
- "bit_field",
- "half",
- "lebe",
- "miniz_oxide",
- "rayon-core",
- "smallvec",
- "zune-inflate",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
 ]
 
 [[package]]
@@ -6363,26 +6245,6 @@ name = "fastrand"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
-
-[[package]]
-name = "fax"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f05de7d48f37cd6730705cbca900770cab77a89f413d23e100ad7fad7795a0ab"
-dependencies = [
- "fax_derive",
-]
-
-[[package]]
-name = "fax_derive"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0aca10fb742cb43f9e7bb8467c91aa9bcb8e3ffbc6a6f7389bb93ffc920577d"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
 
 [[package]]
 name = "fdeflate"
@@ -6913,16 +6775,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gif"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5df2ba84018d80c213569363bdcd0c64e6933c67fe4c1d60ecf822971a3c35e"
-dependencies = [
- "color_quant",
- "weezl",
-]
-
-[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7396,37 +7248,10 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
- "color_quant",
- "exr",
- "gif",
- "image-webp",
  "moxcms",
  "num-traits",
  "png",
- "qoi",
- "ravif",
- "rayon",
- "rgb",
- "tiff",
- "zune-core",
- "zune-jpeg",
 ]
-
-[[package]]
-name = "image-webp"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
-dependencies = [
- "byteorder-lite",
- "quick-error 2.0.1",
-]
-
-[[package]]
-name = "imgref"
-version = "1.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7c5cedc30da3a610cac6b4ba17597bdf7152cf974e8aab3afb3d54455e371c8"
 
 [[package]]
 name = "indexmap"
@@ -7449,17 +7274,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 1.0.109",
-]
-
-[[package]]
-name = "interpolate_name"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c34819042dc3d3971c46c2190835914dfbe0c3c13f61449b2997f4e9722dfa60"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
 ]
 
 [[package]]
@@ -7649,12 +7463,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
-name = "lebe"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
-
-[[package]]
 name = "libc"
 version = "0.2.183"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7682,16 +7490,6 @@ dependencies = [
  "hashbrown 0.16.1",
  "no_std_io2",
  "rle-decode-fast",
-]
-
-[[package]]
-name = "libfuzzer-sys"
-version = "0.4.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f12a681b7dd8ce12bff52488013ba614b869148d54dd79836ab85aafdd53f08d"
-dependencies = [
- "arbitrary",
- "cc",
 ]
 
 [[package]]
@@ -7787,15 +7585,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "loop9"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
-dependencies = [
- "imgref",
-]
-
-[[package]]
 name = "malloc_buf"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7846,7 +7635,7 @@ checksum = "b22724209845c600f095bca5be902d636b4fc4f0b27fe5bb5d8314b5c117d0d6"
 dependencies = [
  "enum-primitive-derive",
  "libflate",
- "nom 7.1.3",
+ "nom",
  "num-traits",
 ]
 
@@ -7858,16 +7647,6 @@ checksum = "a06de3016e9fae57a36fd14dba131fccf49f74b40b7fbdb472f96e361ec71a08"
 dependencies = [
  "autocfg",
  "rawpointer",
-]
-
-[[package]]
-name = "maybe-rayon"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ea1f30cedd69f0a2954655f7188c6a834246d2bcf1e315e2ac40c4b24dc9519"
-dependencies = [
- "cfg-if",
- "rayon",
 ]
 
 [[package]]
@@ -8241,12 +8020,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "new_debug_unreachable"
-version = "1.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
 name = "nix"
 version = "0.31.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8284,25 +8057,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "nom"
-version = "8.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
-dependencies = [
- "memchr",
-]
-
-[[package]]
 name = "nonmax"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51"
-
-[[package]]
-name = "noop_proc_macro"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
 
 [[package]]
 name = "npyz"
@@ -8859,12 +8617,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
-name = "pastey"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
-
-[[package]]
 name = "pbit-analyze"
 version = "0.9.0"
 dependencies = [
@@ -9208,19 +8960,6 @@ name = "profiling"
 version = "1.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3eb8486b569e12e2c32ad3e204dbaba5e4b5b216e9367044f25f1dba42341773"
-dependencies = [
- "profiling-procmacros",
-]
-
-[[package]]
-name = "profiling-procmacros"
-version = "1.0.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52717f9a02b6965224f95ca2a81e2e0c5c43baacd28ca057577988930b6c3d5b"
-dependencies = [
- "quote",
- "syn 2.0.117",
-]
 
 [[package]]
 name = "proptest"
@@ -9333,25 +9072,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "qoi"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
-dependencies = [
- "bytemuck",
-]
-
-[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
-
-[[package]]
-name = "quick-error"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick-xml"
@@ -9488,56 +9212,6 @@ name = "rangemap"
 version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "973443cf09a9c8656b574a866ab68dfa19f0867d0340648c7d2f6a71b8a8ea68"
-
-[[package]]
-name = "rav1e"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43b6dd56e85d9483277cde964fd1bdb0428de4fec5ebba7540995639a21cb32b"
-dependencies = [
- "aligned-vec",
- "arbitrary",
- "arg_enum_proc_macro",
- "arrayvec",
- "av-scenechange",
- "av1-grain",
- "bitstream-io",
- "built",
- "cfg-if",
- "interpolate_name",
- "itertools 0.14.0",
- "libc",
- "libfuzzer-sys",
- "log",
- "maybe-rayon",
- "new_debug_unreachable",
- "noop_proc_macro",
- "num-derive",
- "num-traits",
- "paste",
- "profiling",
- "rand 0.9.2",
- "rand_chacha 0.9.0",
- "simd_helpers",
- "thiserror 2.0.18",
- "v_frame",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "ravif"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e52310197d971b0f5be7fe6b57530dcd27beb35c1b013f29d66c1ad73fbbcc45"
-dependencies = [
- "avif-serialize",
- "imgref",
- "loop9",
- "quick-error 2.0.1",
- "rav1e",
- "rayon",
- "rgb",
-]
 
 [[package]]
 name = "raw-cpuid"
@@ -9709,12 +9383,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rgb"
-version = "0.8.53"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
-
-[[package]]
 name = "rle-decode-fast"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9814,7 +9482,7 @@ dependencies = [
  "derive-new",
  "derive_more 0.99.20",
  "itertools 0.10.5",
- "nom 7.1.3",
+ "nom",
  "ruststep-derive",
  "serde",
  "thiserror 1.0.69",
@@ -9847,7 +9515,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc6bf79ff24e648f6da1f8d1f011e9cac26491b619e6b9280f2b47f1774e6ee2"
 dependencies = [
  "fnv",
- "quick-error 1.2.3",
+ "quick-error",
  "tempfile",
  "wait-timeout",
 ]
@@ -10039,10 +9707,9 @@ dependencies = [
  "cf-bevy-common",
  "cortenforge-geometry",
  "cortenforge-mesh-types",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-types",
- "cortenforge-sim-urdf",
  "nalgebra 0.34.2",
 ]
 
@@ -10061,8 +9728,9 @@ dependencies = [
  "cortenforge-mesh-loft",
  "cortenforge-mesh-sdf",
  "cortenforge-mesh-types",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-coupling",
- "cortenforge-sim-mjcf",
  "cortenforge-sim-ml-chassis",
  "cortenforge-sim-soft",
  "nalgebra 0.34.2",
@@ -10073,11 +9741,11 @@ name = "sim-conformance-tests"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-thermostat",
  "cortenforge-sim-types",
- "cortenforge-sim-urdf",
  "nalgebra 0.34.2",
  "serde_json",
 ]
@@ -10086,7 +9754,9 @@ dependencies = [
 name = "sim-core-benches"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "criterion",
  "nalgebra 0.34.2",
  "rand 0.9.2",
@@ -10109,8 +9779,8 @@ version = "0.9.0"
 dependencies = [
  "bytemuck",
  "cortenforge-geometry",
- "cortenforge-sim-core",
- "cortenforge-sim-mjcf",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-soft-explicit",
  "log",
  "nalgebra 0.34.2",
@@ -10122,7 +9792,9 @@ dependencies = [
 name = "sim-gpu-benches"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-geometry",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "criterion",
  "nalgebra 0.34.2",
  "sim-gpu",
@@ -10132,7 +9804,8 @@ dependencies = [
 name = "sim-ml-chassis-benches"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-mj",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
  "criterion",
 ]
@@ -10142,7 +9815,7 @@ name = "sim-ml-chassis-bevy"
 version = "0.9.0"
 dependencies = [
  "bevy_ecs",
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-ml-chassis",
 ]
 
@@ -10150,11 +9823,12 @@ dependencies = [
 name = "sim-rl-baselines"
 version = "0.9.0"
 dependencies = [
- "cortenforge-sim-core",
+ "cortenforge-sim-bridge",
  "cortenforge-sim-opt",
  "cortenforge-sim-rl",
  "cortenforge-sim-therm-env",
  "cortenforge-sim-thermostat",
+ "nalgebra 0.34.2",
  "rand 0.9.2",
  "rand_chacha 0.9.0",
  "rand_distr 0.5.1",
@@ -10208,15 +9882,6 @@ checksum = "94f90157bb87cddf702797c5dadfa0be7d266cdf49e22da2fcaa32eff75b2c33"
 dependencies = [
  "rustc_version",
  "simdutf8",
-]
-
-[[package]]
-name = "simd_helpers"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95890f873bec569a0362c235787f3aca6e1e887302ba4840839bcc6459c42da6"
-dependencies = [
- "quote",
 ]
 
 [[package]]
@@ -10556,20 +10221,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f60246a4944f24f6e018aa17cdeffb7818b76356965d03b07d6a9886e8962185"
 dependencies = [
  "cfg-if",
-]
-
-[[package]]
-name = "tiff"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
-dependencies = [
- "fax",
- "flate2",
- "half",
- "quick-error 2.0.1",
- "weezl",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -11050,12 +10701,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
-name = "unty"
-version = "0.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
-
-[[package]]
 name = "url"
 version = "2.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11099,17 +10744,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "v_frame"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "666b7727c8875d6ab5db9533418d7c764233ac9c0cff1d469aec8fa127597be2"
-dependencies = [
- "aligned-vec",
- "num-traits",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11131,12 +10765,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "virtue"
-version = "0.0.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
 
 [[package]]
 name = "wait-timeout"
@@ -11401,12 +11029,6 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "weezl"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wgpu"
@@ -12242,12 +11864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "y4m"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
-
-[[package]]
 name = "yazi"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12462,30 +12078,6 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
-]
-
-[[package]]
-name = "zune-core"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb8a0807f7c01457d0379ba880ba6322660448ddebc890ce29bb64da71fb40f9"
-
-[[package]]
-name = "zune-inflate"
-version = "0.2.54"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
-dependencies = [
- "simd-adler32",
-]
-
-[[package]]
-name = "zune-jpeg"
-version = "0.5.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b7a1c0af6e5d8d1363f4994b7a091ccf963d8b694f7da5b0b9cceb82da2c0a6"
-dependencies = [
- "zune-core",
 ]
 
 [[package]]

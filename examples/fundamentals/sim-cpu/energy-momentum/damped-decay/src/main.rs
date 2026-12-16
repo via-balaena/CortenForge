@@ -34,7 +34,9 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{
+    Check, forward_checked, load_xml, print_report, sensor_id, sensor_slice, total_energy,
+};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -95,8 +97,8 @@ fn main() {
                     format!(
                         "t={:.1}  KE={:.6}  total={:.6}  angle={:.4}",
                         d.time,
-                        d.energy_kinetic,
-                        d.total_energy(),
+                        d.energy[1],
+                        total_energy(d),
                         d.qpos[0]
                     )
                 }),
@@ -124,21 +126,21 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = INIT_ANGLE;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let total = data.total_energy();
+    let total = total_energy(&data);
 
     println!("  Initial state:");
     println!(
         "    angle    = {INIT_ANGLE:.4} rad ({:.1} deg)",
         INIT_ANGLE.to_degrees()
     );
-    println!("    KE       = {:.6} J", data.energy_kinetic);
-    println!("    PE       = {:.6} J", data.energy_potential);
+    println!("    KE       = {:.6} J", data.energy[1]);
+    println!("    PE       = {:.6} J", data.energy[0]);
     println!("    total    = {total:.6} J");
     println!("    damping  = 0.05 N*m*s/rad");
     println!();
@@ -180,9 +182,9 @@ fn update_hud(
     hud.clear();
     hud.section("Damped Decay — Dissipation");
 
-    let ke = data.energy_kinetic;
-    let pe = data.energy_potential;
-    let total = data.total_energy();
+    let ke = data.energy[1];
+    let pe = data.energy[0];
+    let total = total_energy(&data);
 
     hud.scalar("KE", ke, 6);
     hud.scalar("PE", pe, 6);
@@ -197,8 +199,14 @@ fn update_hud(
     hud.scalar("KE % of max", ke_pct, 1);
     hud.scalar("violations", f64::from(val.violations), 0);
 
-    let angle = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let angle = sensor_id(&model, "jpos")
+        .and_then(|id| sensor_slice(&model, &data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0);
+    let vel = sensor_id(&model, "jvel")
+        .and_then(|id| sensor_slice(&model, &data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0);
     hud.scalar("angle", angle, 4);
     hud.scalar("velocity", vel, 4);
     hud.scalar("time", data.time, 1);
@@ -235,8 +243,8 @@ fn damped_diagnostics(
         return;
     }
 
-    let total = data.total_energy();
-    let ke = data.energy_kinetic;
+    let total = total_energy(&data);
+    let ke = data.energy[1];
 
     // Track peak KE
     if ke > val.ke_max {

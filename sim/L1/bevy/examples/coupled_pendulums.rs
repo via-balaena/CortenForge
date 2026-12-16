@@ -26,6 +26,9 @@ use bevy::prelude::*;
 use sim_bevy::camera::OrbitCamera;
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
 use sim_bevy::prelude::{SimViewerPlugin, load_model};
+use sim_bridge::{
+    body_inertia, body_ipos, body_pos, body_xmat, body_xpos, forward_checked, step_checked,
+};
 
 // ============================================================================
 // MJCF Model Definition
@@ -192,15 +195,15 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let model = load_model(COUPLED_MJCF).expect("Failed to load MJCF");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Read model parameters for analytical normal mode computation
     let m1 = model.body_mass[PEND1_BODY];
     let m2 = model.body_mass[PEND2_BODY];
-    let ipos1 = &model.body_ipos[PEND1_BODY];
-    let ipos2 = &model.body_ipos[PEND2_BODY];
-    let inertia1 = &model.body_inertia[PEND1_BODY];
-    let inertia2 = &model.body_inertia[PEND2_BODY];
+    let ipos1 = body_ipos(&model, PEND1_BODY);
+    let ipos2 = body_ipos(&model, PEND2_BODY);
+    let inertia1 = body_inertia(&model, PEND1_BODY);
+    let inertia2 = body_inertia(&model, PEND2_BODY);
 
     // Distance from pivot to CoM (magnitude of ipos, but we know it's along -Z)
     let h1 = (ipos1.x * ipos1.x + ipos1.y * ipos1.y + ipos1.z * ipos1.z).sqrt();
@@ -235,12 +238,12 @@ fn setup(
     // Initial conditions: pendulum 1 displaced, pendulum 2 at rest
     data.qpos[0] = INITIAL_THETA1;
     data.qpos[1] = 0.0;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Pivot markers (small gray spheres)
-    let pivot1_physics = &model.body_pos[PEND1_BODY];
-    let pivot2_physics = &model.body_pos[PEND2_BODY];
-    for pivot in [pivot1_physics, pivot2_physics] {
+    let pivot1_physics = body_pos(&model, PEND1_BODY);
+    let pivot2_physics = body_pos(&model, PEND2_BODY);
+    for pivot in [&pivot1_physics, &pivot2_physics] {
         commands.spawn((
             Mesh3d(meshes.add(Sphere::new(0.03))),
             MeshMaterial3d(materials.add(StandardMaterial {
@@ -342,8 +345,8 @@ fn to_bevy(x: f64, y: f64, z: f64) -> Vec3 {
 
 /// Compute bob world position from body xpos, xmat, and CoM offset in body frame.
 fn bob_world_pos(data: &PhysicsData, body: usize, h: f64) -> Vec3 {
-    let pivot = &data.xpos[body];
-    let mat = &data.xmat[body];
+    let pivot = body_xpos(data, body);
+    let mat = body_xmat(data, body);
     // Bob is at (0, 0, -h) in body frame → world = pivot + xmat * (0, 0, -h)
     // Third column of xmat = body Z-axis in world
     let bx = pivot.x - mat[(0, 2)] * h;
@@ -359,7 +362,7 @@ fn bob_world_pos(data: &PhysicsData, body: usize, h: f64) -> Vec3 {
 /// Step physics with coupling torque applied before each substep.
 fn step_with_coupling(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
         // Apply coupling torque: τ₁ = -κ(θ₁ − θ₂), τ₂ = +κ(θ₁ − θ₂)
         let theta1 = data.qpos[0];
@@ -368,7 +371,7 @@ fn step_with_coupling(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, t
         data.qfrc_applied[0] = coupling;
         data.qfrc_applied[1] = -coupling;
 
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -393,7 +396,7 @@ fn restart(
     data.qfrc_applied.fill(0.0);
     data.time = 0.0;
     data.qpos[0] = INITIAL_THETA1;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     *tracker = BeatTracker::default();
     timer.last_print_time = -1.0;
@@ -473,7 +476,7 @@ fn draw_pendulums(data: Res<PhysicsData>, params: Res<CoupledParams>, mut gizmos
     let lengths = [params.h1, params.h2];
 
     for (idx, (&body, &h)) in bodies.iter().zip(lengths.iter()).enumerate() {
-        let pivot = &data.xpos[body];
+        let pivot = body_xpos(&data, body);
         let pivot_b = to_bevy(pivot.x, pivot.y, pivot.z);
         let bob_b = bob_world_pos(&data, body, h);
 
@@ -481,7 +484,7 @@ fn draw_pendulums(data: Res<PhysicsData>, params: Res<CoupledParams>, mut gizmos
         gizmos.line(pivot_b, bob_b, colors[idx]);
 
         // Thicken rod with parallel lines
-        let mat = &data.xmat[body];
+        let mat = body_xmat(&data, body);
         let offset = 0.008_f64;
         // Offsets along body X and Y axes (perpendicular to rod which is along body Z)
         for &(ax_col, sign) in &[(0, 1.0_f64), (0, -1.0), (1, 1.0), (1, -1.0)] {

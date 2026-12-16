@@ -26,8 +26,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 const PLATEN_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -45,8 +45,8 @@ const MASS: f64 = 0.2;
 #[test]
 fn explicit_velocity_jacobian_wrt_height_matches_assembly_and_fd() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     let coupling: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 12.0,
     );

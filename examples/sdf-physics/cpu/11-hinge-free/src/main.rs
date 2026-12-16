@@ -100,20 +100,20 @@ fn main() {
     let mut model = mechanism
         .to_model(1.0, 0.3)
         .expect("failed to build sim model");
-    model.add_ground_plane();
+    sim_bridge::add_ground_plane(&mut model);
 
     // 500Hz — REFSAFE auto-clamps solref[0] to max(0.005, 2×0.002) = 0.005,
     // preserving cf-design's intended impedance. 2kHz is too many steps/frame.
-    model.timestep = 0.002;
+    model.opt.timestep = 0.002;
 
     // PGS solver — Newton fails for SDF friction contacts.
-    model.solver_type = sim_core::SolverType::PGS;
+    model.opt.solver = mujoco::SolverType::Pgs as i32;
 
     // Frictionless bore contacts so the pendulum can swing freely.
     // Ground plane keeps friction (condim=3) to hold the socket in place.
-    for i in 0..model.ngeom {
-        if model.geom_type[i] == sim_core::GeomType::Sdf {
-            model.geom_condim[i] = 1;
+    for (gtype, condim) in model.geom_type.iter().zip(model.geom_condim.iter_mut()) {
+        if *gtype == mujoco::GeomType::Sdf as i32 {
+            *condim = 1;
         }
     }
 
@@ -125,14 +125,14 @@ fn main() {
     eprintln!("  Geometry-Driven Hinge — SDF Physics 11");
     eprintln!("  ────────────────────────────────────────");
     eprintln!("  Bodies: {}, Geoms: {}", model.nbody, model.ngeom);
-    eprintln!("  Timestep: {:.4} s", model.timestep);
+    eprintln!("  Timestep: {:.4} s", model.opt.timestep);
     eprintln!("  Constraint: SDF collision only (no JointKind::Revolute)");
     eprintln!("  Bore axis: Y (horizontal), pendulum via gravity");
     eprintln!("  Bore: R=5.0mm, Shaft: R=4.0mm (1.0mm clearance)");
     eprintln!("  Flanges: R=4.5mm, Cap opening: R=3.5mm");
     eprintln!();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Start with weight at 90° from equilibrium (pointing sideways)
     // Rotate pin -90° about Y (bore axis) so weight is horizontal
@@ -140,7 +140,7 @@ fn main() {
     data.qpos[pin_q + 3] = (angle / 2.0).cos(); // qw
     data.qpos[pin_q + 5] = (angle / 2.0).sin(); // qy
 
-    data.forward(&model).expect("forward kinematics");
+    sim_bridge::forward_checked(&model, &mut data).expect("forward kinematics");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {

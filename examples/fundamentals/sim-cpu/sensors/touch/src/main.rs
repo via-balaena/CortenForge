@@ -26,6 +26,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -36,7 +37,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -83,7 +91,7 @@ const MJCF: &str = r#"
 //   only meaningful AFTER the solver runs. Pipeline: step() → forward() →
 //   constraint_solve() → sensor_acc() → touch sensor evaluated here.
 //
-// Source: sim/L0/core/src/sensor/acceleration.rs (touch sensor loop)
+// Evaluated in mujoco::sensor_acc (touch sensor loop)
 
 const MASS: f64 = 1.0;
 const G: f64 = 9.81;
@@ -120,7 +128,7 @@ fn main() {
                 .report_at(15.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let touch = d.sensor_scalar(m, "touch").unwrap_or(0.0);
+                    let touch = sensor_scalar(m, d, "touch");
                     let contact = if touch > 0.0 { "yes" } else { "no " };
                     format!(
                         "touch={touch:6.2} N  contact={contact}  expected={EXPECTED_FORCE:.2} N"
@@ -148,9 +156,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -189,7 +197,7 @@ fn setup(
 
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
-    let touch = data.sensor_scalar(&model, "touch").unwrap_or(0.0);
+    let touch = sensor_scalar(&model, &data, "touch");
     let phase = if touch > 0.0 { "CONTACT" } else { "FREE-FALL" };
     hud.section(&format!("Touch — {phase}"));
     hud.raw(String::new());
@@ -216,7 +224,7 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let touch = data.sensor_scalar(&model, "touch").unwrap_or(0.0);
+    let touch = sensor_scalar(&model, &data, "touch");
     let t = data.time;
 
     // Non-negativity every frame

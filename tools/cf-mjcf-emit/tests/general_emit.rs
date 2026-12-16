@@ -40,7 +40,9 @@ use cf_msk_lib::{BodyParams, CanonicalSource, Model, SegmentScale, realize};
 use cf_osim::oracle::Kinematics;
 use cf_osim::parse_leg_chain;
 use cf_osim::{coupled_moment_arm, joint_id, tendon_id};
-use sim_mjcf::load_model;
+use sim_bridge::{
+    actuator_id, attach_millard_muscles_from_gainprm, load_xml, millard_muscle_plugin,
+};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -63,7 +65,7 @@ fn sweep() -> Vec<f64> {
 fn moment_arm_curves(emitted: &cf_mjcf_emit::Emitted) -> Vec<(String, Vec<f64>)> {
     let angles = sweep();
     let eps = 0.5 * DEG;
-    let model = load_model(&emitted.mjcf).expect("emitted MJCF must load");
+    let model = load_xml(&emitted.mjcf).expect("emitted MJCF must load");
 
     let adr: HashMap<String, usize> = emitted
         .driven
@@ -71,7 +73,7 @@ fn moment_arm_curves(emitted: &cf_mjcf_emit::Emitted) -> Vec<(String, Vec<f64>)>
         .map(|d| {
             (
                 d.joint.clone(),
-                model.jnt_qpos_adr[joint_id(&model, &d.joint)],
+                usize::try_from(model.jnt_qposadr[joint_id(&model, &d.joint)]).unwrap(),
             )
         })
         .collect();
@@ -188,7 +190,7 @@ fn canonical_reproduces_oracle_at_multidof_base_pose() {
     // emitted twin matches OpenSim) for the hip, not just the knee.
     let t = template();
     let emitted = build_canonical(&t);
-    let model = load_model(&emitted.mjcf).expect("emitted MJCF must load");
+    let model = load_xml(&emitted.mjcf).expect("emitted MJCF must load");
     let kin = Kinematics::new(&t);
     let eps = 0.5 * DEG;
 
@@ -198,7 +200,7 @@ fn canonical_reproduces_oracle_at_multidof_base_pose() {
         .map(|d| {
             (
                 d.joint.clone(),
-                model.jnt_qpos_adr[joint_id(&model, &d.joint)],
+                usize::try_from(model.jnt_qposadr[joint_id(&model, &d.joint)]).unwrap(),
             )
         })
         .collect();
@@ -265,7 +267,7 @@ fn anisotropic_morph_emits_loadable_model() {
             transverse: 0.8,
         },
     };
-    let model = load_model(&emit(&realize(&t, &p)).mjcf)
+    let model = load_xml(&emit(&realize(&t, &p)).mjcf)
         .expect("anisotropic morph must emit a loadable model");
     assert!(model.ntendon >= 4);
 }
@@ -377,28 +379,31 @@ fn length_round_trip_on_real_template() {
         let r = realize(&t, &BodyParams::from_lengths(&t, fl, tl));
         assert!((r.segment_axial_length("femur_r", "tibia_r") - fl).abs() < 1e-12);
         assert!((r.segment_axial_length("tibia_r", "talus_r") - tl).abs() < 1e-12);
-        load_model(&emit(&r).mjcf).expect("length-dialed model must load");
+        load_xml(&emit(&r).mjcf).expect("length-dialed model must load");
     }
 }
 
 #[test]
 fn emitted_twin_registers_millard_actuators() {
-    // The canonical (force-carrying) template emits a driven Millard actuator per
-    // muscle that the importer registers as a MillardMuscle on its tendon.
-    use sim_core::{ActuatorDynamics, BiasType, GainType};
-    let model = load_model(&cf_mjcf_emit::build_canonical(&template()).mjcf)
-        .expect("muscle-driven canonical MJCF must load");
+    // The canonical (force-carrying) template emits a driven muscle actuator per
+    // muscle that loads cleanly into MuJoCo and binds a MillardMusclePlugin.
+    use mujoco::DynType;
+    let emitted = cf_mjcf_emit::build_canonical(&template());
+    let mut model = load_xml(&emitted.mjcf).expect("muscle-driven canonical MJCF must load");
+    let attached = attach_millard_muscles_from_gainprm(&mut model, &emitted.muscles);
+    assert_eq!(attached, 4);
     for m in ["rect_fem_r", "vas_int_r", "bifemlh_r", "semimem_r"] {
-        let aid = model
-            .actuator_name
-            .iter()
-            .position(|n| n.as_deref() == Some(m))
-            .unwrap_or_else(|| panic!("actuator {m} missing"));
-        assert_eq!(model.actuator_dyntype[aid], ActuatorDynamics::MillardMuscle);
-        assert_eq!(model.actuator_gaintype[aid], GainType::MillardMuscle);
-        assert_eq!(model.actuator_biastype[aid], BiasType::MillardMuscle);
+        let aid = actuator_id(&model, m).unwrap_or_else(|| panic!("actuator {m} missing"));
+        assert_eq!(model.actuator_dyntype[aid], DynType::Muscle as i32);
+        assert!(millard_muscle_plugin(&model, aid).is_some());
         assert!(model.actuator_actlimited[aid]);
-        assert_eq!(model.actuator_actrange[aid], (0.0, 1.0));
+        assert_eq!(
+            (
+                model.actuator_actrange[2 * aid],
+                model.actuator_actrange[2 * aid + 1]
+            ),
+            (0.0, 1.0)
+        );
     }
 }
 
@@ -415,7 +420,7 @@ fn kinematic_only_emit_has_no_actuator_block() {
         !mjcf.contains("<actuator>"),
         "force=None must emit no actuator block"
     );
-    load_model(&mjcf).expect("kinematic-only MJCF must load");
+    load_xml(&mjcf).expect("kinematic-only MJCF must load");
 }
 
 #[test]
@@ -444,5 +449,5 @@ fn welded_body_without_inertia_emits_and_loads() {
         .find(|b| b.name == "pelvis")
         .unwrap()
         .inertia = None;
-    load_model(&emit(&t).mjcf).expect("welded-None twin must still load");
+    load_xml(&emit(&t).mjcf).expect("welded-None twin must still load");
 }

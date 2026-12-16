@@ -33,7 +33,6 @@ serde_json = { workspace = true }
 [dev-dependencies]
 # Emit the morphed Model to MJCF (the `build` path) in the scan-source tests.
 cf-mjcf-emit = { path = "../cf-mjcf-emit" }
-# Load the morphed MJCF to prove the scan→params→model path emits a valid model.
-sim-mjcf = { workspace = true }
-# Drive the emitted muscle-driven twin (read actuator force) in the muscle_drive example.
-sim-core = { workspace = true }
+# Load the morphed MJCF and drive the emitted muscle-driven twin.
+mujoco = { workspace = true }
+sim-bridge = { workspace = true }

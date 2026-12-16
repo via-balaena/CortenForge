@@ -35,8 +35,8 @@
 use std::sync::Arc;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use sim_core::batch::BatchSim;
-use sim_core::{Data, Model};
+use mujoco::{MjData, MjModel};
+use sim_bridge::BatchSim;
 use sim_gpu::{GpuPhysicsPipeline, GpuPipelineError};
 use sim_gpu_benches::{N_ENVS, STEPS, bench_model, make_datas};
 
@@ -49,7 +49,7 @@ use sim_gpu_benches::{N_ENVS, STEPS, bench_model, make_datas};
 /// True if a GPU pipeline can be created (probes once with a trivial model).
 fn gpu_available() -> bool {
     let model = bench_model();
-    let data = model.make_data();
+    let data = mujoco::make_data(&model);
     match GpuPhysicsPipeline::new(&model, &data) {
         Err(GpuPipelineError::NoGpu(_)) => false,
         // Ok, or any other error (GPU exists but this model is unsupported) —
@@ -59,7 +59,7 @@ fn gpu_available() -> bool {
 }
 
 /// Benchmark one fixture (named `tag`) across all configs and batch sizes.
-fn bench_fixture(c: &mut Criterion, tag: &str, build: fn() -> Model, drop_z: f64, gpu: bool) {
+fn bench_fixture(c: &mut Criterion, tag: &str, build: fn() -> MjModel, drop_z: f64, gpu: bool) {
     let mut group = c.benchmark_group(tag);
     // GPU submit/readback (and CPU rollouts) per sample are expensive at large
     // n_env; keep sampling + timing modest so the sweep finishes in reasonable
@@ -79,7 +79,7 @@ fn bench_fixture(c: &mut Criterion, tag: &str, build: fn() -> Model, drop_z: f64
             b.iter(|| {
                 for _ in 0..STEPS {
                     for d in &mut datas {
-                        d.step(&model).expect("cpu_seq step");
+                        mujoco::step(&model, d);
                     }
                 }
             });
@@ -109,7 +109,7 @@ fn bench_fixture(c: &mut Criterion, tag: &str, build: fn() -> Model, drop_z: f64
         group.bench_with_input(BenchmarkId::new("gpu_rollout", n), &n, |b, &n| {
             let model = build();
             let mut datas = make_datas(&model, n, drop_z);
-            let refs: Vec<&Data> = datas.iter().collect();
+            let refs: Vec<&MjData> = datas.iter().collect();
             let pipe =
                 GpuPhysicsPipeline::new_batched(&model, &refs).expect("gpu pipeline (rollout)");
             drop(refs);
@@ -122,7 +122,7 @@ fn bench_fixture(c: &mut Criterion, tag: &str, build: fn() -> Model, drop_z: f64
         group.bench_with_input(BenchmarkId::new("gpu_perstep", n), &n, |b, &n| {
             let model = build();
             let mut datas = make_datas(&model, n, drop_z);
-            let refs: Vec<&Data> = datas.iter().collect();
+            let refs: Vec<&MjData> = datas.iter().collect();
             let pipe =
                 GpuPhysicsPipeline::new_batched(&model, &refs).expect("gpu pipeline (perstep)");
             drop(refs);

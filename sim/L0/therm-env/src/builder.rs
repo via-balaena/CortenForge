@@ -3,8 +3,10 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use sim_core::{DVector, Data, Model};
-use sim_ml_chassis::{ActionSpace, ObservationSpace, SimEnv, VecEnv};
+use mujoco::{MjData, MjModel};
+use nalgebra::DVector;
+use sim_bridge::{BatchSim, PerEnvError, load_xml};
+use sim_ml_chassis::{ActionSpace, EnvError, ObservationSpace, SimEnv, VecEnv};
 use sim_thermostat::{LangevinThermostat, PassiveComponent, PassiveStack};
 
 use crate::env::ThermCircuitEnv;
@@ -85,10 +87,10 @@ pub struct ThermCircuitEnvBuilder {
     ctrl_range: (f64, f64),
     sub_steps: usize,
     episode_steps: usize,
-    reward_fn: Option<Box<dyn Fn(&Model, &Data) -> f64 + Send + Sync>>,
-    done_fn: Option<Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    truncated_fn: Option<Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    on_reset_fn: Option<Box<dyn FnMut(&Model, &mut Data) + Send + Sync>>,
+    reward_fn: Option<Box<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>>,
+    done_fn: Option<Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    truncated_fn: Option<Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    on_reset_fn: Option<Box<dyn FnMut(&MjModel, &mut MjData) + Send + Sync>>,
 }
 
 impl ThermCircuitEnvBuilder {
@@ -191,28 +193,34 @@ impl ThermCircuitEnvBuilder {
 
     /// Set the reward function (**required**).
     #[must_use]
-    pub fn reward(mut self, f: impl Fn(&Model, &Data) -> f64 + Send + Sync + 'static) -> Self {
+    pub fn reward(mut self, f: impl Fn(&MjModel, &MjData) -> f64 + Send + Sync + 'static) -> Self {
         self.reward_fn = Some(Box::new(f));
         self
     }
 
     /// Set the terminal-state function (default: always false).
     #[must_use]
-    pub fn done(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn done(mut self, f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static) -> Self {
         self.done_fn = Some(Box::new(f));
         self
     }
 
     /// Set the truncation function (default: time-based from `episode_steps`).
     #[must_use]
-    pub fn truncated(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn truncated(
+        mut self,
+        f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static,
+    ) -> Self {
         self.truncated_fn = Some(Box::new(f));
         self
     }
 
     /// Set the on-reset hook for domain randomization.
     #[must_use]
-    pub fn on_reset(mut self, f: impl FnMut(&Model, &mut Data) + Send + Sync + 'static) -> Self {
+    pub fn on_reset(
+        mut self,
+        f: impl FnMut(&MjModel, &mut MjData) + Send + Sync + 'static,
+    ) -> Self {
         self.on_reset_fn = Some(Box::new(f));
         self
     }
@@ -229,9 +237,12 @@ impl ThermCircuitEnvBuilder {
     /// [`LangevinThermostat::try_new`]), a passive component refuses the
     /// model, or building the model, the spaces or the environment fails.
     pub fn build(self) -> Result<ThermCircuitEnv, ThermCircuitError> {
-        let p = self.prepare()?;
+        let mut p = self.prepare_base()?;
+        let stack = p.build_stack(0)?;
+        stack.try_install(&mut p.base_model)?;
+        let model = Arc::new(p.base_model);
 
-        let mut sim_builder = SimEnv::builder(p.model)
+        let mut sim_builder = SimEnv::builder(model)
             .observation_space(p.obs_space)
             .action_space(p.act_space)
             .reward(p.reward_fn)
@@ -247,6 +258,7 @@ impl ThermCircuitEnvBuilder {
 
         Ok(ThermCircuitEnv {
             inner,
+            stack,
             n_particles: p.n_particles,
             k_b_t: p.k_b_t,
             ctrl_temperature_idx: p.ctrl_temperature_idx,
@@ -255,20 +267,46 @@ impl ThermCircuitEnvBuilder {
 
     /// Validate and build a [`VecEnv`] with `n_envs` parallel environments.
     ///
-    /// Same physics/thermostat/space setup as [`build()`](Self::build), but
-    /// produces a batched [`VecEnv`] instead of a single [`ThermCircuitEnv`].
+    /// Each environment receives its own [`MjModel`] and independent
+    /// [`PassiveStack`] whose [`LangevinThermostat`] carries `traj_id = env_idx`,
+    /// so step order cannot cross-contaminate RNG streams across environments.
     ///
     /// # Errors
     ///
     /// Returns [`ThermCircuitError`] if `n_particles` is zero or above
-    /// [`LangevinThermostat::MAX_DOFS`], `reward` was not set, a parameter is
-    /// `NaN` or infinite, the thermostat refuses `gamma` or `k_b_t` (see
-    /// [`LangevinThermostat::try_new`]), a passive component refuses the
-    /// model, or building the model, the spaces or the environment fails.
+    /// [`LangevinThermostat::MAX_DOFS`], `n_envs` is zero, `reward` was not
+    /// set, a parameter is `NaN` or infinite, the thermostat refuses `gamma`
+    /// or `k_b_t` (see [`LangevinThermostat::try_new`]), a passive component
+    /// refuses the model, or building the model, the spaces or the
+    /// environment fails.
     pub fn build_vec(self, n_envs: usize) -> Result<VecEnv, ThermCircuitError> {
-        let p = self.prepare()?;
+        let p = self.prepare_base()?;
+        if n_envs == 0 {
+            return Err(ThermCircuitError::ZeroEnvs);
+        }
 
-        let mut vec_builder = VecEnv::builder(p.model, n_envs)
+        let mut stacks = Vec::with_capacity(n_envs);
+        for env_idx in 0..n_envs {
+            stacks.push(p.build_stack(env_idx as u64)?);
+        }
+        let mut stack_iter = stacks.into_iter();
+        let base_model = &p.base_model;
+        let batch = BatchSim::try_new_per_env(n_envs, |_| {
+            let stack = stack_iter
+                .next()
+                .unwrap_or_else(|| PassiveStack::builder().build());
+            (base_model.clone(), stack)
+        })
+        .map_err(|err| match err {
+            PerEnvError::NoEnvs => ThermCircuitError::ZeroEnvs,
+            PerEnvError::Install { source, .. } => ThermCircuitError::Thermostat(source),
+            PerEnvError::MakeData { source, .. } => {
+                ThermCircuitError::Env(EnvError::MakeData(source))
+            }
+            other => ThermCircuitError::PerEnv(other),
+        })?;
+
+        let mut vec_builder = VecEnv::builder_from_batch(batch)
             .observation_space(p.obs_space)
             .action_space(p.act_space)
             .reward(p.reward_fn)
@@ -285,12 +323,13 @@ impl ThermCircuitEnvBuilder {
 
     // ── Private ───────────────────────────────────────────────────────
 
-    /// Reject `NaN` or ±Inf on any user-supplied f64 parameter.
+    /// Reject `NaN` or ±Inf on non-thermostat builder f64 parameters.
+    ///
+    /// `gamma` and `k_b_t` are validated uniformly (non-finite and negative
+    /// alike) by [`LangevinThermostat::try_new`].
     fn validate_finite_params(&self) -> Result<(), ThermCircuitError> {
-        let checks: [(&'static str, f64); 5] = [
+        let checks: [(&'static str, f64); 3] = [
             ("timestep", self.timestep),
-            ("gamma", self.gamma),
-            ("k_b_t", self.k_b_t),
             ("ctrl_range.lo", self.ctrl_range.0),
             ("ctrl_range.hi", self.ctrl_range.1),
         ];
@@ -302,9 +341,9 @@ impl ThermCircuitEnvBuilder {
         Ok(())
     }
 
-    /// Validate config and execute shared setup (MJCF, model, thermostat,
-    /// passive stack, obs/act spaces, closure defaults).
-    fn prepare(self) -> Result<PreparedCircuit, ThermCircuitError> {
+    /// Validate config and execute shared setup (MJCF, base model, obs/act
+    /// spaces, closure defaults) without installing callbacks yet.
+    fn prepare_base(self) -> Result<PreparedCircuit, ThermCircuitError> {
         self.validate_finite_params()?;
         if self.n_particles == 0 {
             return Err(ThermCircuitError::ZeroParticles);
@@ -319,15 +358,10 @@ impl ThermCircuitEnvBuilder {
             .reward_fn
             .ok_or(ThermCircuitError::MissingField { field: "reward" })?;
 
-        // 1. Build thermostat, before any MJCF: a refused gamma or k_b_t
-        //    costs nothing
+        // 1. Validate thermostat parameters before MJCF compilation so a
+        //    refused gamma or k_b_t (NaN, ±Inf, or negative) fails fast.
         let gamma_vec = DVector::from_element(self.n_particles, self.gamma);
-        let thermostat = LangevinThermostat::try_new(gamma_vec, self.k_b_t, self.seed, 0)?;
-        let thermostat = if self.ctrl_temperature {
-            thermostat.with_ctrl_temperature(0)
-        } else {
-            thermostat
-        };
+        let _ = LangevinThermostat::try_new(gamma_vec.clone(), self.k_b_t, self.seed, 0)?;
 
         // 2. Determine ctrl layout
         let n_ctrl = usize::from(self.ctrl_temperature);
@@ -336,41 +370,31 @@ impl ThermCircuitEnvBuilder {
         let xml = generate_mjcf(self.n_particles, n_ctrl, self.timestep, self.ctrl_range);
 
         // 4. Parse model
-        let mut model = sim_mjcf::load_model(&xml)?;
+        let base_model = load_xml(&xml)?;
 
-        // 5. Build passive stack: thermostat first, then landscape components
-        let mut stack_builder = PassiveStack::builder().with(thermostat);
-        for component in self.landscape {
-            stack_builder = stack_builder.with_arc(component);
-        }
-        let stack = stack_builder.build();
-
-        // 6. Install onto model; a component that refuses it is an error
-        stack.try_install(&mut model)?;
-
-        // 7. Arc the model
-        let model = Arc::new(model);
-
-        // 8. Build obs/act spaces
+        // 5. Build obs/act spaces
         let obs_space = ObservationSpace::builder()
             .all_qpos()
             .all_qvel()
-            .build(&model)?;
-        let act_space = ActionSpace::builder().all_ctrl().build(&model)?;
+            .build(&base_model)?;
+        let act_space = ActionSpace::builder().all_ctrl().build(&base_model)?;
 
-        // 9. Defaults for done/truncated
-        let done_fn: Box<dyn Fn(&Model, &Data) -> bool + Send + Sync> =
+        // 6. Defaults for done/truncated
+        let done_fn: Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync> =
             self.done_fn.unwrap_or_else(|| Box::new(|_m, _d| false));
 
         // Both episode_steps and sub_steps are small (< 2^52), so f64 is exact.
         #[allow(clippy::cast_precision_loss)]
         let max_time = (self.episode_steps * self.sub_steps) as f64 * self.timestep;
-        let truncated_fn: Box<dyn Fn(&Model, &Data) -> bool + Send + Sync> = self
+        let truncated_fn: Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync> = self
             .truncated_fn
             .unwrap_or_else(|| Box::new(move |_m, d| d.time > max_time));
 
         Ok(PreparedCircuit {
-            model,
+            base_model,
+            gamma_vec,
+            seed: self.seed,
+            landscape: self.landscape,
             obs_space,
             act_space,
             reward_fn,
@@ -391,17 +415,38 @@ impl ThermCircuitEnvBuilder {
 /// Consumed by [`ThermCircuitEnvBuilder::build`] and
 /// [`ThermCircuitEnvBuilder::build_vec`].
 struct PreparedCircuit {
-    model: Arc<Model>,
+    base_model: MjModel,
+    gamma_vec: DVector<f64>,
+    seed: u64,
+    landscape: Vec<Arc<dyn PassiveComponent>>,
     obs_space: ObservationSpace,
     act_space: ActionSpace,
-    reward_fn: Box<dyn Fn(&Model, &Data) -> f64 + Send + Sync>,
-    done_fn: Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>,
-    truncated_fn: Box<dyn Fn(&Model, &Data) -> bool + Send + Sync>,
-    on_reset_fn: Option<Box<dyn FnMut(&Model, &mut Data) + Send + Sync>>,
+    reward_fn: Box<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>,
+    done_fn: Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>,
+    truncated_fn: Box<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>,
+    on_reset_fn: Option<Box<dyn FnMut(&MjModel, &mut MjData) + Send + Sync>>,
     n_particles: usize,
     k_b_t: f64,
     ctrl_temperature_idx: Option<usize>,
     sub_steps: usize,
+}
+
+impl PreparedCircuit {
+    /// Construct an independent [`PassiveStack`] for trajectory `traj_id`.
+    fn build_stack(&self, traj_id: u64) -> Result<Arc<PassiveStack>, ThermCircuitError> {
+        let thermostat =
+            LangevinThermostat::try_new(self.gamma_vec.clone(), self.k_b_t, self.seed, traj_id)?;
+        let thermostat = if let Some(ctrl_idx) = self.ctrl_temperature_idx {
+            thermostat.with_ctrl_temperature(ctrl_idx)
+        } else {
+            thermostat
+        };
+        let mut stack_builder = PassiveStack::builder().with(thermostat);
+        for component in &self.landscape {
+            stack_builder = stack_builder.with_arc(Arc::clone(component));
+        }
+        Ok(stack_builder.build())
+    }
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
@@ -428,21 +473,13 @@ mod tests {
     #[test]
     fn gamma_nan_rejected() {
         let err = minimal_valid().gamma(f64::NAN).build().unwrap_err();
-        assert!(matches!(
-            err,
-            ThermCircuitError::NonFiniteParameter { field: "gamma", value }
-                if value.is_nan()
-        ));
+        assert_eq!(refused_parameter(err).as_deref(), Some("gamma[0]"));
     }
 
     #[test]
     fn k_b_t_nan_rejected() {
         let err = minimal_valid().k_b_t(f64::NAN).build().unwrap_err();
-        assert!(matches!(
-            err,
-            ThermCircuitError::NonFiniteParameter { field: "k_b_t", value }
-                if value.is_nan()
-        ));
+        assert_eq!(refused_parameter(err).as_deref(), Some("k_b_t"));
     }
 
     #[test]
@@ -487,11 +524,13 @@ mod tests {
             .gamma(f64::NEG_INFINITY)
             .build()
             .unwrap_err();
-        assert!(matches!(
-            err,
-            ThermCircuitError::NonFiniteParameter { field: "gamma", value }
-                if value.is_infinite() && value.is_sign_negative()
-        ));
+        assert_eq!(refused_parameter(err).as_deref(), Some("gamma[0]"));
+    }
+
+    #[test]
+    fn build_vec_zero_envs_rejected() {
+        let err = minimal_valid().build_vec(0).unwrap_err();
+        assert!(matches!(err, ThermCircuitError::ZeroEnvs), "{err:?}");
     }
 
     /// The parameter named by a thermostat's `InvalidParameter` refusal.

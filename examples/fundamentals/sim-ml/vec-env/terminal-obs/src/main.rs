@@ -36,7 +36,7 @@ use sim_bevy::materials::MetalPreset;
 use sim_bevy::multi_scene::{
     PhysicsScenes, spawn_scene_geoms, sync_batch_geoms, sync_scene_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{ActionSpace, ObservationSpace, Tensor, VecEnv};
 
 // ── Config ───────────────────────────────────────────────────────────────
@@ -171,7 +171,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = Arc::new(sim_mjcf::load_model(MJCF).expect("MJCF parse"));
+    let model = Arc::new(sim_bridge::load_xml(MJCF).expect("MJCF parse"));
 
     let obs = ObservationSpace::builder()
         .all_qpos()
@@ -211,8 +211,8 @@ fn setup(
 
     for i in 0..NUM_ENVS {
         let scene_model = (*model).clone();
-        let mut scene_data = scene_model.make_data();
-        scene_data.forward(&scene_model).expect("forward");
+        let mut scene_data = mujoco::make_data(&scene_model);
+        sim_bridge::forward_checked(&scene_model, &mut scene_data).expect("forward");
 
         let id = scenes.add(format!("env{i}"), scene_model, scene_data);
 
@@ -276,7 +276,7 @@ fn setup(
 fn step_env(mut res: ResMut<TermObsResource>, time: Res<Time>) {
     let wall_dt = time.delta_secs_f64();
     res.accumulator += wall_dt;
-    let dt_sim = res.vec_env.model().timestep;
+    let dt_sim = res.vec_env.model().opt.timestep;
 
     #[allow(clippy::cast_sign_loss)]
     let budget = ((res.accumulator / dt_sim).max(0.0) as u32).min(200);

@@ -24,6 +24,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -34,7 +35,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -101,9 +109,9 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let dist = d.sensor_scalar(m, "dist").unwrap_or(0.0);
-                    let norm_id = m.sensor_id("norm").unwrap_or(0);
-                    let norm = d.sensor_data(m, norm_id);
+                    let dist = sensor_scalar(m, d, "dist");
+                    let norm_id = sim_bridge::sensor_id(m, "norm").unwrap_or(0);
+                    let norm = sim_bridge::sensor_slice(m, d, norm_id).unwrap_or(&[0.0; 3]);
                     format!(
                         "dist={dist:+.4}  normal=({:+.3},{:+.3},{:+.3})",
                         norm[0], norm[1], norm[2],
@@ -132,14 +140,15 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial displacement on slide joint
-    data.qpos[model.jnt_qpos_adr[0]] = SLIDE_INIT;
-    let _ = data.forward(&model);
+    let qadr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
+    data.qpos[qadr] = SLIDE_INIT;
+    mujoco::forward(&model, &mut data);
 
-    let dist = data.sensor_scalar(&model, "dist").unwrap_or(0.0);
+    let dist = sensor_scalar(&model, &data, "dist");
     println!("  t=0 dist: {dist:.4}");
     println!(
         "  Model: {} bodies, {} geoms, {} sensors\n",
@@ -179,11 +188,11 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("Geom Distance");
-    let dist = data.sensor_scalar(&model, "dist").unwrap_or(0.0);
-    let norm_id = model.sensor_id("norm").unwrap_or(0);
-    let norm = data.sensor_data(&model, norm_id);
-    let ft_id = model.sensor_id("ft").unwrap_or(0);
-    let ft = data.sensor_data(&model, ft_id);
+    let dist = sensor_scalar(&model, &data, "dist");
+    let norm_id = sim_bridge::sensor_id(&model, "norm").unwrap_or(0);
+    let norm = sim_bridge::sensor_slice(&model, &data, norm_id).unwrap_or(&[0.0; 3]);
+    let ft_id = sim_bridge::sensor_id(&model, "ft").unwrap_or(0);
+    let ft = sim_bridge::sensor_slice(&model, &data, ft_id).unwrap_or(&[0.0; 6]);
     hud.scalar("dist", dist, 4);
     hud.vec3("normal", norm, 3);
     hud.vec3("from", &ft[0..3], 4);
@@ -217,19 +226,20 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let slide_q = data.joint_qpos(&model, 0)[0];
+    let qadr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
+    let slide_q = data.qpos[qadr];
     let expected_dist = analytical_dist(slide_q);
 
     // GeomDist check
-    let dist_sensor = data.sensor_scalar(&model, "dist").unwrap_or(0.0);
+    let dist_sensor = sensor_scalar(&model, &data, "dist");
     let dist_err = (dist_sensor - expected_dist).abs();
     if dist_err > val.dist_max_err {
         val.dist_max_err = dist_err;
     }
 
     // GeomNormal check: should be ~[1, 0, 0] (box→sphere along +X)
-    let norm_id = model.sensor_id("norm").unwrap_or(0);
-    let norm = data.sensor_data(&model, norm_id);
+    let norm_id = sim_bridge::sensor_id(&model, "norm").unwrap_or(0);
+    let norm = sim_bridge::sensor_slice(&model, &data, norm_id).unwrap_or(&[0.0; 3]);
     let norm_err = ((norm[0] - 1.0).powi(2) + norm[1].powi(2) + norm[2].powi(2)).sqrt();
     if norm_err > val.normal_max_err {
         val.normal_max_err = norm_err;

@@ -27,6 +27,7 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -37,7 +38,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -105,8 +113,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let ap = d.sensor_scalar(m, "act_pos").unwrap_or(0.0);
-                    let jp = d.sensor_scalar(m, "jnt_pos").unwrap_or(0.0);
+                    let ap = sensor_scalar(m, d, "act_pos");
+                    let jp = sensor_scalar(m, d, "jnt_pos");
                     let ratio = if jp.abs() > 1e-10 { ap / jp } else { GEAR };
                     format!("act={ap:.4}  jnt={jp:.4}  ratio={ratio:.6}")
                 }),
@@ -132,8 +140,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -171,16 +180,16 @@ fn setup(
 fn drive_servo(mut data: ResMut<PhysicsData>) {
     // Sinusoidal position target: ±0.5 rad with 3-second period
     let target = 0.5 * (2.0 * PI * data.time / 3.0).sin();
-    data.set_ctrl(0, target);
+    data.ctrl[0] = target;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
 
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
-    let ap = data.sensor_scalar(&model, "act_pos").unwrap_or(0.0);
-    let av = data.sensor_scalar(&model, "act_vel").unwrap_or(0.0);
-    let jp = data.sensor_scalar(&model, "jnt_pos").unwrap_or(0.0);
-    let jv = data.sensor_scalar(&model, "jnt_vel").unwrap_or(0.0);
+    let ap = sensor_scalar(&model, &data, "act_pos");
+    let av = sensor_scalar(&model, &data, "act_vel");
+    let jp = sensor_scalar(&model, &data, "jnt_pos");
+    let jv = sensor_scalar(&model, &data, "jnt_vel");
 
     let pos_ratio = if jp.abs() > 1e-10 { ap / jp } else { GEAR };
     let vel_ratio = if jv.abs() > 1e-10 { av / jv } else { GEAR };
@@ -212,10 +221,10 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let ap = data.sensor_scalar(&model, "act_pos").unwrap_or(0.0);
-    let av = data.sensor_scalar(&model, "act_vel").unwrap_or(0.0);
-    let jp = data.sensor_scalar(&model, "jnt_pos").unwrap_or(0.0);
-    let jv = data.sensor_scalar(&model, "jnt_vel").unwrap_or(0.0);
+    let ap = sensor_scalar(&model, &data, "act_pos");
+    let av = sensor_scalar(&model, &data, "act_vel");
+    let jp = sensor_scalar(&model, &data, "jnt_pos");
+    let jv = sensor_scalar(&model, &data, "jnt_vel");
 
     let pos_err = (ap - GEAR * jp).abs();
     let vel_err = (av - GEAR * jv).abs();

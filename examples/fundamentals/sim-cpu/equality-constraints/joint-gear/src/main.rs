@@ -33,7 +33,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, load_xml, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -125,9 +125,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} equality constraints\n",
@@ -162,10 +162,10 @@ fn setup(
 
 // ── Motor Control ───────────────────────────────────────────────────────────
 
-fn apply_motor(data: ResMut<PhysicsData>) {
+fn apply_motor(mut data: ResMut<PhysicsData>) {
     let t = data.time;
     let ctrl = 2.0 * (1.0 * std::f64::consts::PI * t).sin();
-    data.into_inner().set_ctrl(0, ctrl);
+    data.ctrl[0] = ctrl;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────

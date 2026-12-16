@@ -34,7 +34,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, total_energy};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -155,14 +155,14 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Reset to launch keyframe (sets qpos + qvel in one call)
-    data.reset_to_keyframe(&model, 0).expect("keyframe");
-    data.forward(&model).expect("forward");
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let e0 = data.total_energy();
+    let e0 = total_energy(&data);
     println!("  E_0 = {e0:.6} J");
     println!(
         "  Model: {} bodies, {} joints, {} DOFs\n",
@@ -209,9 +209,9 @@ fn relaunch(
 ) {
     if data.time - launch.last_relaunch >= RELAUNCH_PERIOD {
         launch.last_relaunch = data.time;
-        data.reset_to_keyframe(&model, 0).expect("keyframe");
-        data.forward(&model).expect("forward");
-        launch.e0 = data.total_energy();
+        mujoco::reset_data_keyframe(&model, &mut data, 0);
+        forward_checked(&model, &mut data).expect("forward");
+        launch.e0 = total_energy(&data);
     }
 }
 
@@ -231,7 +231,7 @@ fn update_hud(data: Res<PhysicsData>, launch: Res<LaunchState>, mut hud: ResMut<
     hud.scalar("x_err", (data.qpos[0] - xa).abs(), 1);
     hud.scalar("z_err", (data.qpos[2] - za).abs(), 1);
 
-    let e = data.total_energy();
+    let e = total_energy(&data);
     hud.scalar("E_total", e, 4);
     if launch.e0.abs() > 1e-12 {
         hud.scalar("E_drift%", ((e - launch.e0) / launch.e0).abs() * 100.0, 4);
@@ -283,7 +283,7 @@ fn projectile_diagnostics(
 
     // Energy drift (track across all flights)
     if t > 0.01 && launch.e0.abs() > 1e-12 {
-        let drift_pct = ((data.total_energy() - launch.e0) / launch.e0).abs() * 100.0;
+        let drift_pct = ((total_energy(&data) - launch.e0) / launch.e0).abs() * 100.0;
         val.max_energy_drift_pct = val.max_energy_drift_pct.max(drift_pct);
     }
 

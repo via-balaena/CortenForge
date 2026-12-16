@@ -26,10 +26,11 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use bevy::prelude::*;
+use mujoco::{EnableFlags, Integrator};
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::vec3_from_vector;
 use sim_bevy::model_data::{ModelBodyIndex, PhysicsData, PhysicsModel, step_model_data};
-use sim_core::{ENABLE_ENERGY, Integrator, Model};
+use sim_bridge::{body_xipos, fixtures::n_link_pendulum, forward_checked};
 use std::f64::consts::PI;
 
 // ============================================================================
@@ -77,20 +78,17 @@ fn setup_physics_and_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Create the physics model using factory method
-    let mut model = Model::n_link_pendulum(N_LINKS, LINK_LENGTH, LINK_MASS);
-    model.enableflags |= ENABLE_ENERGY;
+    let mut model = n_link_pendulum(N_LINKS, LINK_LENGTH, LINK_MASS);
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
 
     // RK4 + minimal damping for long-term stability on multi-link chains.
     // Without damping, RK4 energy drift eventually causes runaway (~16s).
-    model.integrator = Integrator::RungeKutta4;
-    for d in model.jnt_damping.iter_mut() {
-        *d = 0.03;
-    }
-    for d in model.dof_damping.iter_mut() {
+    model.opt.integrator = Integrator::Rk4 as i32;
+    for d in &mut model.dof_damping {
         *d = 0.03;
     }
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Set initial angles - moderate for stable but interesting motion
     for i in 0..N_LINKS {
@@ -98,10 +96,10 @@ fn setup_physics_and_scene(
     }
 
     // Compute initial body poses via forward kinematics
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Store initial energy for validation
-    let initial_energy = data.energy_kinetic + data.energy_potential;
+    let initial_energy = data.energy[0] + data.energy[1];
 
     // Print system info
     println!("=============================================");
@@ -126,7 +124,7 @@ fn setup_physics_and_scene(
         println!("  ... ({} more)", N_LINKS - 3);
     }
     println!("  E₀ = {:.4} J", initial_energy);
-    println!("  dt = {:.5} s", model.timestep);
+    println!("  dt = {:.5} s", model.opt.timestep);
     println!("=============================================");
     println!("Key invariants:");
     println!("  - qpos/qvel hold the joints' state");
@@ -175,7 +173,7 @@ fn setup_physics_and_scene(
     // Create bobs (linked to physics bodies) and rods
     for (i, &color) in colors.iter().enumerate() {
         let body_id = i + 1; // Body 0 is world
-        let bob_pos = vec3_from_vector(&data.xipos[body_id]);
+        let bob_pos = vec3_from_vector(&body_xipos(&data, body_id));
 
         // Bob - linked to physics body via ModelBodyIndex
         commands.spawn((
@@ -244,17 +242,18 @@ fn sync_rods_and_debug(
     initial_energy: Res<InitialEnergy>,
 ) {
     // Sync bob positions from xipos (COM), not xpos (joint frame)
+    let nbody = data.xipos.len() / 3;
     for (body_idx, mut transform) in &mut bobs {
         let idx = body_idx.0;
-        if idx < data.xipos.len() {
-            transform.translation = vec3_from_vector(&data.xipos[idx]);
+        if idx < nbody {
+            transform.translation = vec3_from_vector(&body_xipos(&data, idx));
         }
     }
 
     // Build position array: [pivot, body1_com, body2_com, ...]
     let mut positions: Vec<Vec3> = vec![Vec3::ZERO]; // Pivot at origin
     for i in 1..=N_LINKS {
-        positions.push(vec3_from_vector(&data.xipos[i]));
+        positions.push(vec3_from_vector(&body_xipos(&data, i)));
     }
 
     // Update rods
@@ -269,7 +268,7 @@ fn sync_rods_and_debug(
     if data.time - state.last_print_time > interval {
         state.last_print_time = data.time;
 
-        let energy = data.energy_kinetic + data.energy_potential;
+        let energy = data.energy[0] + data.energy[1];
         let energy_error = (energy - initial_energy.0).abs() / initial_energy.0 * 100.0;
 
         // Print first few angles

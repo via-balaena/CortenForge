@@ -29,6 +29,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -39,7 +40,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -76,6 +77,14 @@ const MJCF: &str = r#"
   </sensor>
 </mujoco>
 "#;
+
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 /// Compute ctrl for the current time:
 /// Phase 1 (0-3s): +1 (ramp up), Phase 2 (3-8s): 0 (hold), Phase 3 (8-13s): -1 (ramp down)
@@ -120,7 +129,7 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let act_deg = d.act[0].to_degrees();
-                    let theta_deg = d.sensor_scalar(m, "jpos").unwrap_or(0.0).to_degrees();
+                    let theta_deg = sensor_scalar(m, d, "jpos").to_degrees();
                     let phase = if d.time < 3.0 {
                         "ramp"
                     } else if d.time < 8.0 {
@@ -152,8 +161,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors, na={}",
@@ -189,13 +198,12 @@ fn setup(
 
 // ── Control ─────────────────────────────────────────────────────────────────
 
-fn apply_ctrl(data: ResMut<PhysicsData>) {
+fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     if data.ctrl.is_empty() {
         return;
     }
     let time = data.time;
-    let data = data.into_inner();
-    data.set_ctrl(0, current_ctrl(time));
+    data.ctrl[0] = current_ctrl(time);
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -204,10 +212,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Integrator Actuator");
 
-    let theta_deg = data
-        .sensor_scalar(&model, "jpos")
-        .unwrap_or(0.0)
-        .to_degrees();
+    let theta_deg = sensor_scalar(&model, &data, "jpos").to_degrees();
     let act_deg = data.act[0].to_degrees();
     let ctrl = current_ctrl(data.time);
 

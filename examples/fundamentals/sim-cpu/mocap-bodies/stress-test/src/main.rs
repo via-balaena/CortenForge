@@ -20,7 +20,12 @@
     clippy::cast_lossless
 )]
 
+use mujoco::{MjData, MjModel, ObjType};
 use nalgebra::{UnitQuaternion, Vector3};
+use sim_bridge::{
+    body_id, body_xpos, body_xquat, forward_checked, load_xml, mocap_pos, mocap_quat, name2id,
+    quat_to_mj, step_checked,
+};
 
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
@@ -140,20 +145,36 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
     pass
 }
 
+fn mocap_index(model: &MjModel, body: usize) -> usize {
+    usize::try_from(model.body_mocapid[body]).expect("body is mocap")
+}
+
+fn set_mocap_pos(data: &mut MjData, mocap_idx: usize, pos: Vector3<f64>) {
+    let base = 3 * mocap_idx;
+    data.mocap_pos[base] = pos.x;
+    data.mocap_pos[base + 1] = pos.y;
+    data.mocap_pos[base + 2] = pos.z;
+}
+
+fn set_mocap_quat(data: &mut MjData, mocap_idx: usize, quat: &UnitQuaternion<f64>) {
+    let base = 4 * mocap_idx;
+    data.mocap_quat[base..base + 4].copy_from_slice(&quat_to_mj(quat));
+}
+
 // ── Check 1: Position tracks mocap_pos ────────────────────────────────────
 
 fn check_1_position_tracks() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let wall_id = model.body_id("wall").expect("wall body exists");
-    let mocap_idx = model.body_mocapid[wall_id].expect("wall is mocap");
+    let wall_id = body_id(&model, "wall").expect("wall body exists");
+    let mocap_idx = mocap_index(&model, wall_id);
 
     let new_pos = Vector3::new(3.0, 4.0, 5.0);
-    data.mocap_pos[mocap_idx] = new_pos;
-    data.forward(&model).expect("forward");
+    set_mocap_pos(&mut data, mocap_idx, new_pos);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let err = (data.xpos[wall_id] - new_pos).norm();
+    let err = (body_xpos(&data, wall_id) - new_pos).norm();
     let p = check(
         "Position tracks mocap_pos",
         err < 1e-12,
@@ -165,18 +186,18 @@ fn check_1_position_tracks() -> (u32, u32) {
 // ── Check 2: Quaternion tracks mocap_quat ─────────────────────────────────
 
 fn check_2_quaternion_tracks() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let wall_id = model.body_id("wall").expect("wall body exists");
-    let mocap_idx = model.body_mocapid[wall_id].expect("wall is mocap");
+    let wall_id = body_id(&model, "wall").expect("wall body exists");
+    let mocap_idx = mocap_index(&model, wall_id);
 
     // 45° about Z
     let new_quat = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_4);
-    data.mocap_quat[mocap_idx] = new_quat;
-    data.forward(&model).expect("forward");
+    set_mocap_quat(&mut data, mocap_idx, &new_quat);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let angle_err = data.xquat[wall_id].angle_to(&new_quat);
+    let angle_err = body_xquat(&data, wall_id).angle_to(&new_quat);
     let p = check(
         "Quaternion tracks mocap_quat",
         angle_err < 1e-12,
@@ -188,14 +209,14 @@ fn check_2_quaternion_tracks() -> (u32, u32) {
 // ── Check 3: World-child invariant ────────────────────────────────────────
 
 fn check_3_world_child() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
+    let model = load_xml(MODEL_A).expect("parse");
 
-    let wall_id = model.body_id("wall").expect("wall body exists");
-    let parent = model.body_parent[wall_id];
+    let wall_id = body_id(&model, "wall").expect("wall body exists");
+    let parent = model.body_parentid[wall_id];
     let p = check(
         "World-child invariant",
         parent == 0,
-        &format!("body_parent[{wall_id}] = {parent}"),
+        &format!("body_parentid[{wall_id}] = {parent}"),
     );
     (u32::from(p), 1)
 }
@@ -203,11 +224,11 @@ fn check_3_world_child() -> (u32, u32) {
 // ── Check 4: Contact generation ───────────────────────────────────────────
 
 fn check_4_contact_generation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let wall_id = model.body_id("wall").expect("wall body exists");
-    let mocap_idx = model.body_mocapid[wall_id].expect("wall is mocap");
+    let wall_id = body_id(&model, "wall").expect("wall body exists");
+    let mocap_idx = mocap_index(&model, wall_id);
 
     // Move the wall so it actually PENETRATES the ball: its near face sits at
     // x - 0.05, and the ball's edge is at x = 0.1.
@@ -220,10 +241,10 @@ fn check_4_contact_generation() -> (u32, u32) {
     // the ball. A mocap body has no dofs, so it shares the world's weld group
     // and MuJoCo never collides it with the ground; once the collision filter
     // matched MuJoCo those 4 vanished and left the real answer, zero.
-    data.mocap_pos[mocap_idx] = Vector3::new(0.13, 0.0, 0.5);
+    set_mocap_pos(&mut data, mocap_idx, Vector3::new(0.13, 0.0, 0.5));
 
     for _ in 0..10 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let p = check(
@@ -237,18 +258,18 @@ fn check_4_contact_generation() -> (u32, u32) {
 // ── Check 5: Immune to gravity ────────────────────────────────────────────
 
 fn check_5_gravity_immune() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let wall_id = model.body_id("wall").expect("wall body exists");
-    data.forward(&model).expect("forward");
-    let pos_before = data.xpos[wall_id];
+    let wall_id = body_id(&model, "wall").expect("wall body exists");
+    forward_checked(&model, &mut data).expect("forward");
+    let pos_before = body_xpos(&data, wall_id);
 
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let drift = (data.xpos[wall_id] - pos_before).norm();
+    let drift = (body_xpos(&data, wall_id) - pos_before).norm();
     let p = check(
         "Immune to gravity",
         drift < 1e-12,
@@ -260,21 +281,21 @@ fn check_5_gravity_immune() -> (u32, u32) {
 // ── Check 6: Immune to contact forces ─────────────────────────────────────
 
 fn check_6_contact_immune() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let wall_id = model.body_id("wall").expect("wall body exists");
-    let mocap_idx = model.body_mocapid[wall_id].expect("wall is mocap");
+    let wall_id = body_id(&model, "wall").expect("wall body exists");
+    let mocap_idx = mocap_index(&model, wall_id);
 
     // Place wall in contact with ball
     let wall_pos = Vector3::new(0.15, 0.0, 0.5);
-    data.mocap_pos[mocap_idx] = wall_pos;
+    set_mocap_pos(&mut data, mocap_idx, wall_pos);
 
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let drift = (data.xpos[wall_id] - wall_pos).norm();
+    let drift = (body_xpos(&data, wall_id) - wall_pos).norm();
     let p = check(
         "Immune to contact forces",
         drift < 1e-12,
@@ -286,23 +307,23 @@ fn check_6_contact_immune() -> (u32, u32) {
 // ── Check 7: Multiple mocap independent ───────────────────────────────────
 
 fn check_7_multi_mocap() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_B).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_B).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let a_id = model.body_id("target_a").expect("target_a exists");
-    let b_id = model.body_id("target_b").expect("target_b exists");
-    let idx_a = model.body_mocapid[a_id].expect("target_a is mocap");
+    let a_id = body_id(&model, "target_a").expect("target_a exists");
+    let b_id = body_id(&model, "target_b").expect("target_b exists");
+    let idx_a = mocap_index(&model, a_id);
 
-    data.forward(&model).expect("forward");
-    let b_pos_before = data.xpos[b_id];
+    forward_checked(&model, &mut data).expect("forward");
+    let b_pos_before = body_xpos(&data, b_id);
 
     // Move only A
     let new_a = Vector3::new(100.0, 0.0, 0.0);
-    data.mocap_pos[idx_a] = new_a;
-    data.forward(&model).expect("forward");
+    set_mocap_pos(&mut data, idx_a, new_a);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let a_ok = (data.xpos[a_id] - new_a).norm() < 1e-12;
-    let b_drift = (data.xpos[b_id] - b_pos_before).norm();
+    let a_ok = (body_xpos(&data, a_id) - new_a).norm() < 1e-12;
+    let b_drift = (body_xpos(&data, b_id) - b_pos_before).norm();
     let b_ok = b_drift < 1e-12;
 
     let p = check(
@@ -316,24 +337,24 @@ fn check_7_multi_mocap() -> (u32, u32) {
 // ── Check 8: Keyframe restores mocap state ────────────────────────────────
 
 fn check_8_keyframe_restore() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_C).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_C).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let target_id = model.body_id("target").expect("target exists");
-    let mocap_idx = model.body_mocapid[target_id].expect("target is mocap");
+    let target_id = body_id(&model, "target").expect("target exists");
+    let mocap_idx = mocap_index(&model, target_id);
 
     // Scramble mocap to arbitrary values
-    data.mocap_pos[mocap_idx] = Vector3::new(99.0, 88.0, 77.0);
-    data.mocap_quat[mocap_idx] = UnitQuaternion::identity();
+    set_mocap_pos(&mut data, mocap_idx, Vector3::new(99.0, 88.0, 77.0));
+    set_mocap_quat(&mut data, mocap_idx, &UnitQuaternion::identity());
 
     // Reset to keyframe "home" (mpos="5 6 7", mquat="0.707 0.707 0 0")
-    let kf_id = model.keyframe_id("home").expect("keyframe 'home' exists");
-    data.reset_to_keyframe(&model, kf_id).expect("reset");
+    let kf_id = name2id(&model, ObjType::Key, "home").expect("keyframe 'home' exists");
+    mujoco::reset_data_keyframe(&model, &mut data, kf_id);
 
-    let pos_err = (data.mocap_pos[mocap_idx] - Vector3::new(5.0, 6.0, 7.0)).norm();
+    let pos_err = (mocap_pos(&data, mocap_idx) - Vector3::new(5.0, 6.0, 7.0)).norm();
     let expected_quat =
         UnitQuaternion::new_normalize(nalgebra::Quaternion::new(0.707, 0.707, 0.0, 0.0));
-    let quat_err = data.mocap_quat[mocap_idx].angle_to(&expected_quat);
+    let quat_err = mocap_quat(&data, mocap_idx).angle_to(&expected_quat);
 
     let p = check(
         "Keyframe restores mocap state",
@@ -346,15 +367,15 @@ fn check_8_keyframe_restore() -> (u32, u32) {
 // ── Check 9: Weld-to-mocap: force generated ───────────────────────────────
 
 fn check_9_weld_force() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_D).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_D).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let target_id = model.body_id("target").expect("target exists");
-    let mocap_idx = model.body_mocapid[target_id].expect("target is mocap");
+    let target_id = body_id(&model, "target").expect("target exists");
+    let mocap_idx = mocap_index(&model, target_id);
 
     // Displace mocap to create violation
-    data.mocap_pos[mocap_idx] = Vector3::new(1.0, 0.0, 1.0);
-    data.forward(&model).expect("forward");
+    set_mocap_pos(&mut data, mocap_idx, Vector3::new(1.0, 0.0, 1.0));
+    forward_checked(&model, &mut data).expect("forward");
 
     let max_frc = data
         .qfrc_constraint
@@ -373,23 +394,23 @@ fn check_9_weld_force() -> (u32, u32) {
 // ── Check 10: Weld-to-mocap: follower tracks ──────────────────────────────
 
 fn check_10_weld_tracking() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_D).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_D).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let target_id = model.body_id("target").expect("target exists");
-    let follower_id = model.body_id("follower").expect("follower exists");
-    let mocap_idx = model.body_mocapid[target_id].expect("target is mocap");
+    let target_id = body_id(&model, "target").expect("target exists");
+    let follower_id = body_id(&model, "follower").expect("follower exists");
+    let mocap_idx = mocap_index(&model, target_id);
 
     // Displace mocap 0.3 m along X
     let displacement = 0.3;
     let target_pos = Vector3::new(displacement, 0.0, 1.0);
-    data.mocap_pos[mocap_idx] = target_pos;
+    set_mocap_pos(&mut data, mocap_idx, target_pos);
 
     for _ in 0..3000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let final_sep = (data.xpos[follower_id] - target_pos).norm();
+    let final_sep = (body_xpos(&data, follower_id) - target_pos).norm();
     let threshold = displacement * 0.5;
 
     let p = check(
@@ -403,20 +424,20 @@ fn check_10_weld_tracking() -> (u32, u32) {
 // ── Check 11: Zero-mass FK override ───────────────────────────────────────
 
 fn check_11_zero_mass_fk() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_E).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_E).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let ghost_id = model.body_id("ghost").expect("ghost exists");
-    let mocap_idx = model.body_mocapid[ghost_id].expect("ghost is mocap");
+    let ghost_id = body_id(&model, "ghost").expect("ghost exists");
+    let mocap_idx = mocap_index(&model, ghost_id);
 
     // Verify mass is actually zero
     let mass = model.body_mass[ghost_id];
 
     let new_pos = Vector3::new(10.0, 20.0, 30.0);
-    data.mocap_pos[mocap_idx] = new_pos;
-    data.forward(&model).expect("forward");
+    set_mocap_pos(&mut data, mocap_idx, new_pos);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let err = (data.xpos[ghost_id] - new_pos).norm();
+    let err = (body_xpos(&data, ghost_id) - new_pos).norm();
     let p = check(
         "Zero-mass FK override",
         err < 1e-12 && mass == 0.0,
@@ -428,24 +449,24 @@ fn check_11_zero_mass_fk() -> (u32, u32) {
 // ── Check 12: Child body follows mocap parent ─────────────────────────────
 
 fn check_12_child_follows() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_F).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_F).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let platform_id = model.body_id("platform").expect("platform exists");
-    let arm_id = model.body_id("arm").expect("arm exists");
-    let mocap_idx = model.body_mocapid[platform_id].expect("platform is mocap");
+    let platform_id = body_id(&model, "platform").expect("platform exists");
+    let arm_id = body_id(&model, "arm").expect("arm exists");
+    let mocap_idx = mocap_index(&model, platform_id);
 
     // Get initial positions
-    data.forward(&model).expect("forward");
-    let arm_pos_before = data.xpos[arm_id];
-    let plat_pos_before = data.xpos[platform_id];
+    forward_checked(&model, &mut data).expect("forward");
+    let arm_pos_before = body_xpos(&data, arm_id);
+    let plat_pos_before = body_xpos(&data, platform_id);
 
     // Move platform +5 along X
     let shift = Vector3::new(5.0, 0.0, 0.0);
-    data.mocap_pos[mocap_idx] = plat_pos_before + shift;
-    data.forward(&model).expect("forward");
+    set_mocap_pos(&mut data, mocap_idx, plat_pos_before + shift);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let arm_shift = data.xpos[arm_id] - arm_pos_before;
+    let arm_shift = body_xpos(&data, arm_id) - arm_pos_before;
     let shift_err = (arm_shift - shift).norm();
 
     let p = check(

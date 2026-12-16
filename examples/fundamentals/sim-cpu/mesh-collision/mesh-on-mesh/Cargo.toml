@@ -6,11 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
-# MJCF scene loader for the example physics scene
-sim-mjcf = { workspace = true }
-# Bevy <-> sim-core bridge: Transform sync and debug rendering
+# Pure-Rust MuJoCo physics engine (MjModel / MjData)
+mujoco = { workspace = true }
+# Layer-0 adapter bridging mujoco with CortenForge views and helpers
+sim-bridge = { workspace = true }
+# Bevy <-> mujoco bridge: Transform sync and debug rendering
 sim-bevy = { workspace = true }
 # Bevy engine: rendering, ECS, input, windowing
 bevy = { workspace = true, features = [

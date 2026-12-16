@@ -30,7 +30,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::quat_rotation_angle;
+use sim_bridge::validation::quat_rotation_angle;
+use sim_bridge::{dim, total_energy};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -101,11 +102,12 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let q = d.joint_qpos(m, 0);
+                    let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                    let q = &d.qpos[q_adr..q_adr + 4];
                     let angle = quat_rotation_angle(q[0], q[1], q[2], q[3]);
                     let angle_deg = angle.to_degrees();
                     let limit_deg = CONE_LIMIT_RAD.to_degrees();
-                    let energy = d.energy_kinetic + d.energy_potential;
+                    let energy = total_energy(d);
                     let status = if angle > CONE_LIMIT_RAD {
                         "OVER"
                     } else {
@@ -118,7 +120,8 @@ fn main() {
                 .track_quat_norm(
                     "Quat norm",
                     |m, d| {
-                        let q = d.joint_qpos(m, 0);
+                        let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                        let q = &d.qpos[q_adr..q_adr + 4];
                         (q[0], q[1], q[2], q[3])
                     },
                     1e-10,
@@ -132,7 +135,8 @@ fn main() {
                 .track_limit(
                     "Limits",
                     |m, d| {
-                        let q = d.joint_qpos(m, 0);
+                        let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                        let q = &d.qpos[q_adr..q_adr + 4];
                         let angle = quat_rotation_angle(q[0], q[1], q[2], q[3]);
                         (angle, 0.0, CONE_LIMIT_RAD)
                     },
@@ -151,19 +155,19 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // ── Initial displacement: 60° about X axis (beyond 45° cone limit) ──
     let angle = 60.0_f64.to_radians();
     let half = angle / 2.0;
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = dim(i64::from(model.jnt_qposadr[0]));
     data.qpos[qpos_adr] = half.cos();
     data.qpos[qpos_adr + 1] = half.sin(); // pure X rotation
     data.qpos[qpos_adr + 2] = 0.0;
     data.qpos[qpos_adr + 3] = 0.0;
 
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} DOFs\n",

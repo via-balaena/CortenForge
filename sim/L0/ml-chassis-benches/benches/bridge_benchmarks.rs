@@ -35,16 +35,17 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use sim_core::{BatchSim, Model};
+use mujoco::MjModel;
+use sim_bridge::{BatchSim, dim};
 use sim_ml_chassis::{ActionSpace, Environment, ObservationSpace, SimEnv, Tensor, VecEnv};
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
-fn pendulum_model() -> Arc<Model> {
-    Arc::new(sim_core::test_fixtures::pendulum_bench())
+fn pendulum_model() -> Arc<MjModel> {
+    Arc::new(sim_bridge::fixtures::pendulum_bench())
 }
 
-fn pendulum_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
+fn pendulum_spaces(model: &MjModel) -> (ObservationSpace, ActionSpace) {
     let obs = ObservationSpace::builder()
         .all_qpos()
         .all_qvel()
@@ -63,7 +64,7 @@ fn pendulum_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
 fn bench_extract(c: &mut Criterion) {
     let model = pendulum_model();
     let (obs_space, _act_space) = pendulum_spaces(&model);
-    let data = model.make_data();
+    let data = mujoco::make_data(&model);
 
     c.bench_function("extract/single_env", |b| {
         b.iter(|| {
@@ -75,7 +76,7 @@ fn bench_extract(c: &mut Criterion) {
 fn bench_apply(c: &mut Criterion) {
     let model = pendulum_model();
     let (_obs_space, act_space) = pendulum_spaces(&model);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     let action = Tensor::from_slice(&[0.5_f32], &[1]);
 
     c.bench_function("apply/single_env", |b| {
@@ -226,11 +227,11 @@ fn bench_sim_env_step(c: &mut Criterion) {
 /// 10-body chain of hinge joints with a ground plane and contacts enabled.
 /// This gives a much more realistic physics cost per env (~10–50 µs) so the
 /// bridge overhead % becomes meaningful.
-fn chain_model() -> Arc<Model> {
-    Arc::new(sim_core::test_fixtures::hinge_chain(10))
+fn chain_model() -> Arc<MjModel> {
+    Arc::new(sim_bridge::fixtures::hinge_chain(10))
 }
 
-fn chain_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
+fn chain_spaces(model: &MjModel) -> (ObservationSpace, ActionSpace) {
     let obs = ObservationSpace::builder()
         .all_qpos()
         .all_qvel()
@@ -247,7 +248,7 @@ fn chain_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
 fn bench_chain_overhead(c: &mut Criterion) {
     let model = chain_model();
     let n_envs = 64;
-    let act_dim = model.nu;
+    let act_dim = dim(model.nu);
 
     let mut raw_batch = BatchSim::new(Arc::clone(&model), n_envs);
 

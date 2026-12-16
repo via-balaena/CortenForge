@@ -22,6 +22,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -33,7 +34,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, sensor_slice, total_energy};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -119,13 +120,13 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let angmom = d.sensor_data(m, 0);
+                    let angmom = sensor_slice(m, d, 0).expect("angmom sensor");
                     let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
                     format!(
                         "pos=({:+.2}, {:+.2})  |L|={l_mag:.8}  E={:.4}",
                         d.qpos[0],
                         d.qpos[2],
-                        d.total_energy(),
+                        total_energy(d),
                     )
                 }),
         )
@@ -154,12 +155,12 @@ struct LaunchState {
     last_relaunch: f64,
 }
 
-fn launch_body(data: &mut sim_core::types::Data, model: &sim_core::types::Model) -> (f64, f64) {
-    data.reset_to_keyframe(model, 0).expect("keyframe");
-    data.forward(model).expect("forward");
+fn launch_body(data: &mut MjData, model: &MjModel) -> (f64, f64) {
+    mujoco::reset_data_keyframe(model, data, 0);
+    forward_checked(model, data).expect("forward");
 
-    let e0 = data.total_energy();
-    let angmom = data.sensor_data(model, 0);
+    let e0 = total_energy(data);
+    let angmom = sensor_slice(model, data, 0).expect("angmom sensor");
     let l0_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
     (e0, l0_mag)
 }
@@ -169,8 +170,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     let (e0, l0_mag) = launch_body(&mut data, &model);
 
@@ -249,12 +250,12 @@ fn update_hud(
     hud.scalar("x_err", (data.qpos[0] - xa).abs(), 1);
     hud.scalar("z_err", (data.qpos[2] - za).abs(), 1);
 
-    let angmom = data.sensor_data(&model, 0);
+    let angmom = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
     hud.scalar("|L|", l_mag, 8);
     hud.scalar("|L| drift", (l_mag - launch.l0_mag).abs(), 2);
 
-    let e = data.total_energy();
+    let e = total_energy(&data);
     hud.scalar("E_total", e, 4);
     if launch.e0.abs() > 1e-12 {
         hud.scalar("E_drift%", ((e - launch.e0) / launch.e0).abs() * 100.0, 4);
@@ -311,14 +312,14 @@ fn toss_diagnostics(
     }
 
     // Angular momentum (every frame)
-    let angmom = data.sensor_data(&model, 0);
+    let angmom = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
     let l_drift = (l_mag - launch.l0_mag).abs();
     val.max_l_drift = val.max_l_drift.max(l_drift);
 
     // Energy (every frame)
     if launch.e0.abs() > 1e-12 {
-        let e_drift_pct = ((data.total_energy() - launch.e0) / launch.e0).abs() * 100.0;
+        let e_drift_pct = ((total_energy(&data) - launch.e0) / launch.e0).abs() * 100.0;
         val.max_e_drift_pct = val.max_e_drift_pct.max(e_drift_pct);
     }
 

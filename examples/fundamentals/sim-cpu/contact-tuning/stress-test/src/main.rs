@@ -18,6 +18,7 @@
 )]
 
 use nalgebra::Vector3;
+use sim_bridge::{forward_checked, load_xml, step_checked};
 
 fn main() {
     println!("=== Contact Tuning — Stress Test ===\n");
@@ -121,13 +122,13 @@ fn test_friction_tilted_plane() -> (usize, usize) {
           </worldbody>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     // Let boxes settle onto the plane (500ms), then record positions.
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     let low_settled = Vector3::new(data.qpos[0], data.qpos[1], data.qpos[2]);
     let med_settled = Vector3::new(data.qpos[7], data.qpos[8], data.qpos[9]);
@@ -136,7 +137,7 @@ fn test_friction_tilted_plane() -> (usize, usize) {
     // Run 2.5 more seconds, track peak velocities
     let mut low_peak_vel = 0.0f64;
     for _ in 0..2500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         let v = Vector3::new(data.qvel[0], data.qvel[1], data.qvel[2]).norm();
         low_peak_vel = low_peak_vel.max(v);
     }
@@ -213,16 +214,16 @@ fn test_condim_row_counts() -> (usize, usize) {
             </mujoco>
         "#
         );
-        let model = sim_mjcf::load_model(&mjcf).expect("parse");
-        let mut data = model.make_data();
-        data.forward(&model).expect("fwd");
+        let model = load_xml(&mjcf).expect("parse");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("fwd");
         // Run enough steps for the ball to reach the plane
         for _ in 0..100 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
         }
 
         let dim = if data.ncon > 0 {
-            data.contacts[0].dim
+            data.contact[0].dim
         } else {
             0
         };
@@ -275,13 +276,13 @@ fn test_condim_behaviour() -> (usize, usize) {
           </contact>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     // Run for 2 seconds
     for _ in 0..2000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Body indices: 0=world, 1=ramp, 2=frictionless, 3=sliding
@@ -369,9 +370,9 @@ fn test_solref_bounce() -> (usize, usize) {
           </contact>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     let mut stiff_max_z_after = 0.0f64;
     let mut default_max_z_after = 0.0f64;
@@ -382,7 +383,7 @@ fn test_solref_bounce() -> (usize, usize) {
 
     // Run for 3 seconds (6000 steps at 0.5ms)
     for _ in 0..6000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
 
         let z_stiff = data.qpos[2];
         let z_default = data.qpos[9];
@@ -479,13 +480,13 @@ fn test_pair_override() -> (usize, usize) {
           </contact>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     // Run for 3 seconds
     for _ in 0..3000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Body indices: 0=world, 1=ramp, 2=auto, 3=over
@@ -535,13 +536,13 @@ fn test_friction_combination() -> (usize, usize) {
           </worldbody>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     // Run enough steps for ball to reach plane
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let mut p = 0usize;
@@ -554,8 +555,8 @@ fn test_friction_combination() -> (usize, usize) {
     ) as usize;
 
     if data.ncon > 0 {
-        let c = &data.contacts[0];
-        let mu = c.mu;
+        let c = &data.contact[0];
+        let mu = c.friction;
         println!(
             "    mu = [{:.4}, {:.4}, {:.4}, {:.4}, {:.4}]",
             mu[0], mu[1], mu[2], mu[3], mu[4]
@@ -621,13 +622,13 @@ fn test_solimp_depth() -> (usize, usize) {
           </contact>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     // Let settle for 3 seconds
     for _ in 0..3000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Equilibrium z of sphere center. Radius=0.05, so z=0.05 means sitting
@@ -710,13 +711,13 @@ fn test_margin_gap() -> (usize, usize) {
           </worldbody>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
 
     // Let settle for 3 seconds
     for _ in 0..3000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // z of sphere center. Radius=0.05. z=0.05 = sitting on surface.

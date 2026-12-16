@@ -264,11 +264,16 @@ fn train_and_evaluate(
 
     // Gate B: learning improves
     let first_5_mean: f64 = metrics[..5].iter().map(|m| m.mean_reward).sum::<f64>() / 5.0;
-    let best_last_10 = metrics[metrics.len().saturating_sub(10)..]
+    let last_10_slice = &metrics[metrics.len().saturating_sub(10)..];
+    assert!(
+        first_5_mean.is_finite() && last_10_slice.iter().all(|m| m.mean_reward.is_finite()),
+        "{name} Gate B FAILED: non-finite epoch reward"
+    );
+    let best_last_10 = last_10_slice
         .iter()
         .map(|m| m.mean_reward)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let gate_b = best_last_10 > first_5_mean;
+        .fold(f64::NEG_INFINITY, sim_bridge::validation::max_or_nan);
+    let gate_b = best_last_10.is_finite() && best_last_10 > first_5_mean;
     eprintln!(
         "  {name} Gate B: mean_first_5={first_5_mean:.6}, best_last_10={best_last_10:.6} -> {}",
         if gate_b { "PASS" } else { "FAIL" }

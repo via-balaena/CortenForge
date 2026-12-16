@@ -13,9 +13,11 @@ publish = false
 example_kind = "validator"
 
 [dependencies]
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
-# BodyId / Pose primitives shared with sim-core
+# Pure-Rust MuJoCo physics engine (MjModel / MjData)
+mujoco = { workspace = true }
+# Layer-0 adapter bridging mujoco with CortenForge views and helpers
+sim-bridge = { workspace = true }
+# BodyId / Pose primitives shared with sim-bridge
 sim-types = { workspace = true }
 # Shared geometry kernel: SDF primitives and AABBs
 cf-geometry = { workspace = true }

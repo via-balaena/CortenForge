@@ -172,8 +172,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xpos, forward_checked, load_xml as load_model};
 use sim_coupling::{LinearFeedback, PlaneContact, StaggeredCoupling};
-use sim_mjcf::load_model;
 use sim_soft::{
     HandBuiltTetMesh, IpcRigidContact, MaterialField, VertexId, pick_vertices_by_predicate,
 };
@@ -206,8 +206,8 @@ fn traj_coupling(mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("trajectory platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     // body=1, clearance=5mm, n_per_edge=4, edge=0.1, mu, dt=1e-3, κ=3e4, d̂=1e-2, damping=60.
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 60.0,
@@ -228,8 +228,8 @@ fn step_coupling() -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("step platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, MU0, 1.0e-3, 3.0e4, 1.0e-2, 12.0,
     )
@@ -267,9 +267,9 @@ fn hinge_coupling(mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt off vertical so the moment arm is live
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -302,11 +302,11 @@ fn seeded_arm_coupling(
     seed: &[(usize, f64)],
 ) -> StaggeredCoupling {
     let model = load_model(mjcf).expect("seeded arm MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     for &(i, q) in seed {
         data.qpos[i] = q;
     }
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, body, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -336,10 +336,10 @@ fn tilted_arm_coupling(
     rotating: bool,
 ) -> StaggeredCoupling {
     let model = load_model(mjcf).expect("tilted-arm MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[w_idx] = half.cos();
     data.qpos[v_idx] = half.sin();
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -365,9 +365,9 @@ fn moving_ee_coupling(mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("moving-EE hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.15; // tilt → off-COM moment + lateral centre travel
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -394,9 +394,9 @@ fn actuated_hinge_coupling(actuator: &str) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("actuated hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, MU0, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -430,10 +430,10 @@ fn actuated_chain_coupling(actuator: &str) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("actuated chain MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.1;
     data.qpos[1] = -0.05;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 2, 0.005, 4, 0.1, MU0, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -463,9 +463,9 @@ fn actuated_moving_ee_coupling(actuator: &str) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("actuated moving-EE MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.15;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, MU0, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -497,9 +497,9 @@ fn actuated_sphere_centroid_coupling(actuator: &str) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("actuated centroid-sphere MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, MU0, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -522,8 +522,8 @@ fn sphere_coupling(mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("sphere platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 40.0,
     )
@@ -550,8 +550,8 @@ fn freebody_coupling(mu: f64) -> StaggeredCoupling {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("free-body platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -585,8 +585,8 @@ fn ipc_coupling(mu: f64, kappa: f64) -> StaggeredCoupling<IpcRigidContact> {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("IPC platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::<IpcRigidContact>::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, kappa, 1.0e-2, 8.0,
     )
@@ -613,8 +613,8 @@ fn friction_grip_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("friction grip platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 8.0,
     )
@@ -639,9 +639,9 @@ fn friction_hinge_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("articulated friction hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt off vertical so the tip arcs across the block
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -669,10 +669,10 @@ fn friction_chain_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("articulated friction chain MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.1;
     data.qpos[1] = -0.05; // off-centre tip → the off-diagonal joint coupling is live
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 2, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -698,8 +698,8 @@ fn sphere_friction_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCoupling {
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("sphere friction platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 2.0e3, 1.0e-2, 8.0,
     )
@@ -723,9 +723,9 @@ fn sphere_hinge_friction_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCoupli
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("sphere articulated friction MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt off vertical so the tip arcs across the block
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -753,9 +753,9 @@ fn sphere_moving_ee_friction_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCo
   </worldbody>
 </mujoco>"#;
     let model = load_model(MJCF).expect("moving-EE sphere friction MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.05; // slight tilt → off-COM + the sideways push sweeps the tip in x
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -784,9 +784,9 @@ fn powered_friction_hinge_mu(soft_mu: f64) -> StaggeredCoupling {
   <actuator><motor joint="j" gear="1"/></actuator>
 </mujoco>"#;
     let model = load_model(MJCF).expect("powered friction hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -819,10 +819,10 @@ fn powered_friction_chain_mu(soft_mu: f64) -> StaggeredCoupling {
   <actuator><motor joint="j" gear="1"/></actuator>
 </mujoco>"#;
     let model = load_model(MJCF).expect("powered friction chain MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.1;
     data.qpos[1] = -0.05;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 2, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -860,9 +860,9 @@ fn powered_friction_moving_ee_mu(soft_mu: f64) -> StaggeredCoupling {
   <actuator><motor joint="j" gear="1"/></actuator>
 </mujoco>"#;
     let model = load_model(MJCF).expect("powered moving-EE friction MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.05; // slight tilt → off-COM + the sideways push sweeps the tip in x
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -899,9 +899,9 @@ fn powered_friction_sphere_centroid_mu(soft_mu: f64) -> StaggeredCoupling {
   <actuator><motor joint="j" gear="1"/></actuator>
 </mujoco>"#;
     let model = load_model(MJCF).expect("powered centroid-sphere friction MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1604,7 +1604,7 @@ fn platen_material_case() -> GradCase {
                 .1;
             (z, vec![g_mu + 4.0 * g_la])
         }),
-        value_at: Box::new(|p| step_rollout(traj_coupling(p[0]), N, |c| c.data().xpos[1].z)),
+        value_at: Box::new(|p| step_rollout(traj_coupling(p[0]), N, |c| body_xpos(c.data(), 1).z)),
     }
 }
 
@@ -1630,7 +1630,9 @@ fn sphere_material_case() -> GradCase {
                 .1;
             (z, vec![g_mu + 4.0 * g_la])
         }),
-        value_at: Box::new(|p| step_rollout(sphere_coupling(p[0]), N, |c| c.data().xpos[1].z)),
+        value_at: Box::new(|p| {
+            step_rollout(sphere_coupling(p[0]), N, |c| body_xpos(c.data(), 1).z)
+        }),
     }
 }
 
@@ -1758,7 +1760,7 @@ fn ipc_traj_material_case(name: &'static str, kappa: f64) -> GradCase {
             (z, vec![g_mu + 4.0 * g_la])
         }),
         value_at: Box::new(move |p| {
-            step_rollout(ipc_coupling(p[0], kappa), N, |c| c.data().xpos[1].z)
+            step_rollout(ipc_coupling(p[0], kappa), N, |c| body_xpos(c.data(), 1).z)
         }),
     }
 }

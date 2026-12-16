@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use bytemuck::Zeroable;
-use sim_core::validation::min_or_nan;
+use sim_bridge::min_or_nan;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{Executor, Monitors, PhaseOutputs, Snapshot, TopMode};
 use sim_soft_explicit::stepping::{RunError, Stepper, StepperConfig};

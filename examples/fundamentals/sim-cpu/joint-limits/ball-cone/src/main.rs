@@ -25,6 +25,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{ConstraintType, MjData};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -37,7 +38,18 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report, quat_rotation_angle};
+use sim_bridge::{Check, forward_checked, joint_id, load_xml, print_report, quat_rotation_angle};
+
+fn joint_limit_frc(data: &MjData, jid: usize) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+    let target_type = ConstraintType::LimitJoint as i32;
+    let Ok(target_id) = i32::try_from(jid) else {
+        return 0.0;
+    };
+    (0..nefc)
+        .find(|&r| data.efc_type[r] == target_type && data.efc_id[r] == target_id)
+        .map_or(0.0, |r| data.efc_force[r])
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -116,10 +128,11 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let jid = m.joint_id("ball").unwrap();
-                    let q = d.joint_qpos(m, jid);
+                    let jid = joint_id(m, "ball").unwrap();
+                    let adr = usize::try_from(m.jnt_qposadr[jid]).unwrap();
+                    let q = &d.qpos[adr..adr + 4];
                     let angle = quat_rotation_angle(q[0], q[1], q[2], q[3]).to_degrees();
-                    let frc = d.jnt_limit_frc[jid];
+                    let frc = joint_limit_frc(d, jid);
                     format!("defl={angle:.1}\u{00b0} frc={frc:.2}")
                 }),
         )
@@ -148,12 +161,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial tilt: exactly at cone boundary (30° about X)
-    let jid = model.joint_id("ball").expect("ball joint");
-    let adr = model.jnt_qpos_adr[jid];
+    let jid = joint_id(&model, "ball").expect("ball joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
     let half = CONE_LIMIT_RAD / 2.0;
     data.qpos[adr] = half.cos(); // w
     data.qpos[adr + 1] = half.sin(); // x
@@ -162,13 +175,13 @@ fn setup(
 
     // Initial angular velocity: omega about world Z for conical orbit.
     // Body is tilted theta about X, so world Z in body frame = [0, sin(theta), cos(theta)]
-    let dof_adr = model.jnt_dof_adr[jid];
+    let dof_adr = usize::try_from(model.jnt_dofadr[jid]).expect("dof adr");
     let omega = conical_omega(CONE_LIMIT_RAD);
     data.qvel[dof_adr] = 0.0;
     data.qvel[dof_adr + 1] = omega * CONE_LIMIT_RAD.sin();
     data.qvel[dof_adr + 2] = omega * CONE_LIMIT_RAD.cos();
 
-    let _ = data.forward(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     // Materials
     let mat_gold =
@@ -213,10 +226,11 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Joint Limits \u{2014} Ball Joint Cone (30\u{00b0})");
 
-    let jid = model.joint_id("ball").expect("ball");
-    let q = data.joint_qpos(&model, jid);
+    let jid = joint_id(&model, "ball").expect("ball");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
+    let q = &data.qpos[adr..adr + 4];
     let deflection = quat_rotation_angle(q[0], q[1], q[2], q[3]).to_degrees();
-    let frc = data.jnt_limit_frc[jid];
+    let frc = joint_limit_frc(&data, jid);
     let active = deflection > CONE_LIMIT_DEG - 1.0;
 
     hud.raw(format!(
@@ -245,10 +259,11 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let jid = model.joint_id("ball").expect("ball");
-    let q = data.joint_qpos(&model, jid);
+    let jid = joint_id(&model, "ball").expect("ball");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
+    let q = &data.qpos[adr..adr + 4];
     let deflection = quat_rotation_angle(q[0], q[1], q[2], q[3]).to_degrees();
-    let frc = data.jnt_limit_frc[jid];
+    let frc = joint_limit_frc(&data, jid);
 
     // Track max deflection after 1s (skip initial transient)
     if data.time > 1.0 {

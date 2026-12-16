@@ -36,7 +36,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, sensor_slice};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 //
@@ -100,7 +100,7 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let angmom = d.sensor_data(m, 0);
+                    let angmom = sensor_slice(m, d, 0).expect("angmom sensor");
                     let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
                     format!(
                         "omega=[{:+.3}, {:+.3}, {:+.3}]  |L|={l_mag:.10}",
@@ -143,18 +143,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set angular velocity only (no linear velocity — body stays at origin)
     data.qvel[3] = INIT_ANGVEL[0];
     data.qvel[4] = INIT_ANGVEL[1];
     data.qvel[5] = INIT_ANGVEL[2];
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let ke = data.energy_kinetic;
-    let angmom = data.sensor_data(&model, 0);
+    let ke = data.energy[1];
+    let angmom = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let ang_momentum_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
 
     println!("  KE_0     = {ke:.10} J");
@@ -212,13 +212,13 @@ fn update_hud(
     hud.scalar("omega_y", data.qvel[4], 3);
     hud.scalar("omega_z", data.qvel[5], 3);
 
-    let angmom = data.sensor_data(&model, 0);
+    let angmom = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
     hud.scalar("|L|", l_mag, 8);
     hud.scalar("|L| drift", (l_mag - initial.ang_momentum_mag).abs(), 2);
 
-    hud.scalar("KE", data.energy_kinetic, 8);
-    hud.scalar("KE drift", (data.energy_kinetic - initial.ke).abs(), 2);
+    hud.scalar("KE", data.energy[1], 8);
+    hud.scalar("KE drift", (data.energy[1] - initial.ke).abs(), 2);
 
     let qnorm =
         (data.qpos[3].powi(2) + data.qpos[4].powi(2) + data.qpos[5].powi(2) + data.qpos[6].powi(2))
@@ -247,7 +247,7 @@ fn tumble_diagnostics(
         return;
     }
 
-    let angmom = data.sensor_data(&model, 0);
+    let angmom = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
     let l_drift = (l_mag - initial.ang_momentum_mag).abs();
     val.max_l_drift = val.max_l_drift.max(l_drift);

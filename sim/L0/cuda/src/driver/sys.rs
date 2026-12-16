@@ -286,21 +286,30 @@ pub fn open_first(names: &[&str]) -> Result<Library, String> {
 /// of that name beside the program or in the working directory is never
 /// loaded in its place.
 #[cfg(windows)]
-fn open(name: &str) -> Result<Library, libloading::Error> {
+fn open(name: &str) -> Result<Library, String> {
     use libloading::os::windows;
     // SAFETY: loading runs the library's initialiser; the only library loaded
     // here is NVIDIA's driver, from System32, and it is never unloaded.
     unsafe { windows::Library::load_with_flags(name, windows::LOAD_LIBRARY_SEARCH_SYSTEM32) }
         .map(Into::into)
+        .map_err(|e| e.to_string())
+}
+
+/// NVIDIA ships no CUDA driver for current macOS, and macOS `dlopen(3)`
+/// searches the current working directory for bare leaf names; refuse without
+/// invoking `dlopen` so a planted `libcuda.so*` in cwd is never loaded.
+#[cfg(target_os = "macos")]
+fn open(_name: &str) -> Result<Library, String> {
+    Err("CUDA driver is not supported on macOS".to_owned())
 }
 
 /// Load the library `name` through the dynamic loader's search path, where
 /// the driver installs it.
-#[cfg(not(windows))]
-fn open(name: &str) -> Result<Library, libloading::Error> {
+#[cfg(not(any(windows, target_os = "macos")))]
+fn open(name: &str) -> Result<Library, String> {
     // SAFETY: loading runs the library's initialiser; the only library loaded
     // here is NVIDIA's driver, and it is never unloaded.
-    unsafe { Library::new(name) }
+    unsafe { Library::new(name) }.map_err(|e| e.to_string())
 }
 
 /// The driver's name for `code` and its description of it.
@@ -333,5 +342,14 @@ mod tests {
         };
         assert!(why.contains("cf-no-such-driver-a: "), "{why}");
         assert!(why.contains("; cf-no-such-driver-b: "), "{why}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_refuses_without_dlopen() {
+        let Err(Error::NoDriver(why)) = Api::load() else {
+            unreachable!("macOS has no CUDA driver and must refuse before dlopen")
+        };
+        assert!(why.contains("macOS"), "{why}");
     }
 }

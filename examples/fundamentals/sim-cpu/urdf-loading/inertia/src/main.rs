@@ -33,7 +33,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_xml};
 
 // ── URDF for validation (the converter writes its six moments as fullinertia)
 
@@ -138,8 +139,8 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Use combined MJCF with both bodies in one model
-    let model = sim_mjcf::load_model(COMBINED_MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(COMBINED_MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Same initial angular velocity for both bodies
     // Body 1 (diag): qvel[3..6], Body 2 (full): qvel[9..12]
@@ -150,10 +151,11 @@ fn setup(
     data.qvel[9] = 2.0;
     data.qvel[10] = 1.0;
     data.qvel[11] = 0.5;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Verify the URDF fullinertia path writes the six moments
-    let mjcf_check = sim_urdf::urdf_to_mjcf(FULL_URDF).expect("convert");
+    let spec = mujoco::parse_urdf_str(FULL_URDF).expect("parse URDF");
+    let mjcf_check = mujoco::save_xml_string(&spec).expect("convert");
     println!(
         "  URDF fullinertia conversion: {}\n",
         mjcf_check.contains(FULL_MOMENTS)
@@ -216,7 +218,8 @@ fn inertia_diagnostics(
     val.reported = true;
 
     // Check the URDF converter writes the six moments
-    let mjcf = sim_urdf::urdf_to_mjcf(FULL_URDF).expect("convert");
+    let spec = mujoco::parse_urdf_str(FULL_URDF).expect("parse URDF");
+    let mjcf = mujoco::save_xml_string(&spec).expect("convert");
     let has_full = mjcf.contains(FULL_MOMENTS);
 
     // Check both spinning stably

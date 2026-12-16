@@ -21,10 +21,10 @@
 
 use std::sync::Arc;
 
-use nalgebra::{Matrix3, Point3, UnitQuaternion, UnitVector3, Vector3};
-
 use cf_geometry::{HeightFieldData, Shape};
-use sim_core::{Data, GeomType, Model, RaycastHit, raycast_scene, raycast_shape};
+use mujoco::{MjData, MjModel};
+use nalgebra::{Point3, UnitVector3, Vector3};
+use sim_bridge::{RaycastHit, load_xml, raycast_scene, raycast_shape};
 use sim_types::Pose;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -106,52 +106,25 @@ fn all_shape_hits() -> Vec<(&'static str, Vector3<f64>, RaycastHit)> {
     hits
 }
 
-/// Push a sphere geom into a manually-built Model.
-fn push_sphere_geom(model: &mut Model, body_id: usize, radius: f64) {
-    model.geom_type.push(GeomType::Sphere);
-    model.geom_body.push(body_id);
-    model.geom_pos.push(Vector3::zeros());
-    model.geom_quat.push(UnitQuaternion::identity());
-    model.geom_size.push(Vector3::new(radius, radius, radius));
-    model.geom_friction.push(Vector3::new(1.0, 0.005, 0.0001));
-    model.geom_condim.push(3);
-    model.geom_contype.push(1);
-    model.geom_conaffinity.push(1);
-    model.geom_margin.push(0.0);
-    model.geom_gap.push(0.0);
-    model.geom_priority.push(0);
-    model.geom_solmix.push(1.0);
-    model.geom_solimp.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-    model.geom_solref.push([0.02, 1.0]);
-    model.geom_name.push(None);
-    model.geom_rbound.push(radius);
-    model.geom_mesh.push(None);
-    model.geom_hfield.push(None);
-    model.geom_shape.push(None);
-    model.geom_group.push(0);
-    model.geom_rgba.push([0.5, 0.5, 0.5, 1.0]);
-    model.ngeom += 1;
-}
+const TWO_SPHERE_MJCF: &str = r#"
+<mujoco model="two-spheres">
+  <worldbody>
+    <body name="s1" pos="0 0 5">
+      <geom name="g1" type="sphere" size="1.0"/>
+    </body>
+    <body name="s2" pos="0 0 10">
+      <geom name="g2" type="sphere" size="1.0"/>
+    </body>
+  </worldbody>
+</mujoco>
+"#;
 
 /// Build a scene with two spheres along +Z for scene-level checks.
 /// Geom 0: sphere r=1 at z=5 (body 1). Geom 1: sphere r=1 at z=10 (body 2).
-fn make_two_sphere_scene() -> (Model, Data) {
-    let mut model = Model::empty();
-    // Just the world body. The two sphere geoms carry body IDs 1 and 2 solely so
-    // the body-exclude check (15) has distinct ids to filter on — `raycast_scene`
-    // only *compares* `geom_body`, never indexes the per-body arrays, so no real
-    // bodies are needed. This mirrors sim-core's own `raycast.rs` scene test;
-    // setting `nbody` to 3 without populating the 21 `body_*` arrays would make a
-    // malformed Model that `make_data`'s `check_joint_layout` rightly panics on.
-    model.nbody = 1;
-
-    push_sphere_geom(&mut model, 1, 1.0);
-    push_sphere_geom(&mut model, 2, 1.0);
-
-    let mut data = model.make_data();
-    data.geom_xpos = vec![Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 10.0)];
-    data.geom_xmat = vec![Matrix3::identity(); 2];
-
+fn make_two_sphere_scene() -> (MjModel, MjData) {
+    let model = load_xml(TWO_SPHERE_MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
     (model, data)
 }
 
@@ -564,20 +537,16 @@ fn check_15_body_exclude() -> (u32, u32) {
 // ── Check 16: Geom group filter ────────────────────────────────────────────
 
 fn check_16_geomgroup_filter() -> (u32, u32) {
-    let (mut model, mut data) = make_two_sphere_scene();
+    let (mut model, data) = make_two_sphere_scene();
 
     // Geom 0 → group 1, geom 1 → group 0
     model.geom_group[0] = 1;
     model.geom_group[1] = 0;
 
-    // Re-set positions after model mutation
-    data.geom_xpos = vec![Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 10.0)];
-    data.geom_xmat = vec![Matrix3::identity(); 2];
-
     let (origin, dir) = origin_and_plus_z();
 
     // Only include group 0 → geom 0 (group 1) filtered out
-    let groups = [true, false, false, false, false, false];
+    let groups = [1u8, 0, 0, 0, 0, 0];
     let result = raycast_scene(&model, &data, origin, dir, 100.0, true, None, Some(&groups));
     let p = match result {
         Some(h) => {

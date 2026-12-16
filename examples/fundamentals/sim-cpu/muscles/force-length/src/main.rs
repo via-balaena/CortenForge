@@ -17,6 +17,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -28,7 +29,8 @@ use sim_bevy::model_data::{
     spawn_model_geoms, spawn_muscle_meshes, step_physics_realtime, sync_geom_transforms,
     update_muscle_meshes,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{actuator_name, forward_checked, load_xml, sensor_id, sensor_slice};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -120,6 +122,13 @@ const SWEEP_AMP: f64 = 1.2;
 
 const NUM_MUSCLES: usize = 2;
 
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Muscle attachment (shared building blocks) ───────────────────────────
 
 #[derive(Resource)]
@@ -165,9 +174,9 @@ fn main() {
                 .report_at(16.0)
                 .print_every(2.0)
                 .display(|m, d| {
-                    let fw = d.sensor_scalar(m, "frc_wide").unwrap_or(0.0);
-                    let fn_ = d.sensor_scalar(m, "frc_narrow").unwrap_or(0.0);
-                    let aw = d.sensor_scalar(m, "jpos_wide").unwrap_or(0.0);
+                    let fw = sensor_scalar(m, d, "frc_wide");
+                    let fn_ = sensor_scalar(m, d, "frc_narrow");
+                    let aw = sensor_scalar(m, d, "jpos_wide");
                     format!("angle={aw:.2}  wide={fw:.1}  narrow={fn_:.1}")
                 }),
         )
@@ -193,18 +202,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial FK");
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial FK");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators",
         model.nbody, model.njnt, model.nu
     );
     for i in 0..2 {
-        let name = model.actuator_name[i].as_deref().unwrap_or("?");
-        let lmin = model.actuator_gainprm[i][4];
-        let lmax = model.actuator_gainprm[i][5];
+        let name = actuator_name(&model, i).unwrap_or("?");
+        let lmin = model.actuator_gainprm[10 * i + 4];
+        let lmax = model.actuator_gainprm[10 * i + 5];
         println!("  muscle[{i}] '{name}': lmin={lmin}, lmax={lmax}");
     }
     println!();
@@ -260,17 +269,17 @@ fn apply_ctrl(mut data: ResMut<PhysicsData>, model: Res<PhysicsModel>) {
     let time = data.time;
 
     // Muscles fully activated throughout
-    data.set_ctrl(0, 1.0); // wide muscle
-    data.set_ctrl(1, 1.0); // narrow muscle
+    data.ctrl[0] = 1.0; // wide muscle
+    data.ctrl[1] = 1.0; // narrow muscle
 
     // Position servos sweep sinusoidally
     let target = SWEEP_AMP * (2.0 * std::f64::consts::PI * time / SWEEP_PERIOD).sin();
     // Servo actuators are indices 2 and 3
     if model.nu > 2 {
-        data.set_ctrl(2, target);
+        data.ctrl[2] = target;
     }
     if model.nu > 3 {
-        data.set_ctrl(3, target);
+        data.ctrl[3] = target;
     }
 }
 
@@ -280,9 +289,9 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Force-Length Curve");
 
-    let angle = data.sensor_scalar(&model, "jpos_wide").unwrap_or(0.0);
-    let frc_wide = data.sensor_scalar(&model, "frc_wide").unwrap_or(0.0);
-    let frc_narrow = data.sensor_scalar(&model, "frc_narrow").unwrap_or(0.0);
+    let angle = sensor_scalar(&model, &data, "jpos_wide");
+    let frc_wide = sensor_scalar(&model, &data, "frc_wide");
+    let frc_narrow = sensor_scalar(&model, &data, "frc_narrow");
 
     hud.scalar("angle (rad)", angle, 2);
     hud.scalar("wide force", frc_wide, 2);

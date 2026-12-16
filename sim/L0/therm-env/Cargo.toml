@@ -17,10 +17,12 @@ tier = "L0-integration"
 name = "sim_therm_env"
 
 [dependencies]
-# Model/Data/DVector/StepError for builder thermostat wiring + Environment impl
-sim-core = { workspace = true }
-# MJCF parsing: load_model in builder.prepare() + MjcfError in ThermCircuitError
-sim-mjcf = { workspace = true }
+# MjModel/MjData/SpecError for builder thermostat wiring + Environment impl
+mujoco = { workspace = true }
+# DVector for thermostat damping vector construction
+nalgebra = { workspace = true }
+# BatchSim, StepError, PerEnvError, and load_xml adapter
+sim-bridge = { workspace = true }
 # LangevinThermostat + PassiveComponent/PassiveStack for the builder's physics wiring
 sim-thermostat = { workspace = true }
 # Environment/SimEnv/VecEnv/ActionSpace/ObservationSpace/Tensor for the env wrapper + builder

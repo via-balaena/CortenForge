@@ -30,7 +30,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, total_energy};
 
 // ── What the engine computes (full implicit) ───────────────────────────────
 //
@@ -56,8 +56,7 @@ use sim_core::validation::{Check, print_report};
 //   - Unconditionally stable (large timesteps won't explode)
 //   - Includes ALL velocity-dependent forces (Coriolis, gyroscopic)
 //
-// Source: sim/L0/core/src/forward/acceleration.rs (mj_implicit_factor and
-// mj_implicit_solve, which integrate() runs)
+// Engine: mujoco::implicit (full velocity-implicit step with sparse LU)
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -113,7 +112,7 @@ fn main() {
             ValidationHarness::new()
                 .report_at(15.0)
                 .print_every(1.0)
-                .display(|_m, d| format!("E={:.4}", d.total_energy())),
+                .display(|_m, d| format!("E={:.4}", total_energy(d))),
         )
         .add_systems(Startup, setup)
         .add_systems(Update, step_physics_realtime)
@@ -136,13 +135,13 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = std::f64::consts::FRAC_PI_2;
-    data.forward(&model).expect("forward should succeed");
+    forward_checked(&model, &mut data).expect("forward should succeed");
 
-    println!("  E₀ = {:.6} J", data.energy_initial);
+    println!("  E₀ = {:.6} J", data.energy_initial.unwrap_or(0.0));
     println!("  Model: {} bodies, {} joints\n", model.nbody, model.njnt);
 
     let mat_rod = materials.add(MetalPreset::BrushedMetal.material());
@@ -178,8 +177,8 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.clear();
     hud.section(INTEGRATOR_NAME);
 
-    let energy = data.total_energy();
-    let drift_pct = (energy - data.energy_initial) / M_G_D * 100.0;
+    let energy = total_energy(&data);
+    let drift_pct = (energy - data.energy_initial.unwrap_or(0.0)) / M_G_D * 100.0;
 
     hud.scalar("energy", energy, 4);
     hud.raw(format!("drift: {drift_pct:+.3}% mgd"));
@@ -202,8 +201,8 @@ fn integrator_diagnostics(
     if harness.reported() && !val.reported {
         val.reported = true;
 
-        let energy = data.total_energy();
-        let drift_pct = (energy - data.energy_initial) / M_G_D * 100.0;
+        let energy = total_energy(&data);
+        let drift_pct = (energy - data.energy_initial.unwrap_or(0.0)) / M_G_D * 100.0;
 
         let checks = vec![Check {
             name: "Implicit stable",

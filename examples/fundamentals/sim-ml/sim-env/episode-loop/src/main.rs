@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -22,9 +23,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms,
     sync_rendering_data,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{ActionSpace, Environment, ObservationSpace, SimEnv as ChassisSimEnv, Tensor};
 use sim_ml_chassis_bevy::SimEnv;
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sim_bridge::sensor_id(model, name)?;
+    sim_bridge::sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -120,7 +126,7 @@ fn main() {
 
     // ── Build SimEnv outside Bevy ──
 
-    let model_arc = Arc::new(sim_mjcf::load_model(MJCF).expect("MJCF parse"));
+    let model_arc = Arc::new(sim_bridge::load_xml(MJCF).expect("MJCF parse"));
 
     let obs = ObservationSpace::builder()
         .all_qpos()
@@ -171,8 +177,8 @@ fn main() {
                 .report_at(REPORT_TIME)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let angle = d.sensor_scalar(m, "angle").unwrap_or(0.0);
-                    let angvel = d.sensor_scalar(m, "angvel").unwrap_or(0.0);
+                    let angle = sensor_scalar(m, d, "angle").unwrap_or(0.0);
+                    let angvel = sensor_scalar(m, d, "angvel").unwrap_or(0.0);
                     format!("angle={angle:+.4}  angvel={angvel:+.4}")
                 }),
         )
@@ -234,7 +240,7 @@ fn step_env(
     mut val: ResMut<EpisodeValidation>,
 ) {
     acc.0 += time.delta_secs_f64();
-    let dt = model.0.timestep;
+    let dt = model.0.opt.timestep;
     let mut action = Tensor::zeros(&[1]); // pre-allocate, reuse
 
     #[allow(clippy::cast_sign_loss)]
@@ -316,8 +322,8 @@ fn update_hud(
     hud.raw(format!("truncated: {}", state.last_truncated));
 
     hud.section("State");
-    let angle = data.sensor_scalar(&model, "angle").unwrap_or(0.0);
-    let angvel = data.sensor_scalar(&model, "angvel").unwrap_or(0.0);
+    let angle = sensor_scalar(&model, &data, "angle").unwrap_or(0.0);
+    let angvel = sensor_scalar(&model, &data, "angvel").unwrap_or(0.0);
     hud.scalar("angle", angle, 4);
     hud.scalar("angvel", angvel, 4);
     hud.scalar("sim_time", data.time, 2);

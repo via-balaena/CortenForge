@@ -1,14 +1,16 @@
 //! [`VecEnv`] — vectorized environments wrapping [`BatchSim`].
 //!
-//! `N` parallel environments sharing one [`Model`].  All environments use
-//! identical observation and action spaces.  Individual environments can be
-//! at different points in their episodes.
+//! `N` parallel environments sharing one [`MjModel`] or holding one independent
+//! [`MjModel`] per environment (e.g. independent stochastic `PassiveStack`s).
+//! All environments use identical observation and action spaces.  Individual
+//! environments can be at different points in their episodes.
 //!
-//! [`BatchSim`]: sim_core::BatchSim
+//! [`BatchSim`]: sim_bridge::BatchSim
 
 use std::sync::Arc;
 
-use sim_core::{BatchSim, Data, Model, StepError};
+use mujoco::{MjData, MjModel};
+use sim_bridge::{BatchSim, StepError, data_diverged, refresh_kinematics_and_sensors};
 
 use crate::error::{EnvError, ResetError, VecStepError};
 use crate::space::{ActionSpace, ObservationSpace};
@@ -48,23 +50,21 @@ pub struct VecStepResult {
 
 // ─── VecEnv ─────────────────────────────────────────────────────────────────
 
-/// Vectorized environment: `N` parallel environments sharing one [`Model`].
+/// Vectorized environment: `N` parallel environments sharing one [`MjModel`]
+/// or holding one independent [`MjModel`] per environment.
 ///
 /// Wraps [`BatchSim`] and adds observation / action / reward / done semantics.
-/// Constructed via [`VecEnv::builder()`].
+/// Constructed via [`VecEnv::builder()`], [`VecEnv::builder_per_env()`], or
+/// [`VecEnv::builder_from_batch()`].
 ///
 /// ## Threading model
 ///
 /// Physics stepping goes through `BatchSim::step_all()`, which steps the `N`
-/// envs across a rayon pool **only when `sim-core`'s `parallel` feature is
-/// enabled** (via this crate's `parallel` feature); by default it is
-/// sequential. The bridge's own work (action injection, reward/done
-/// evaluation, observation extraction, resets) always runs sequentially after
-/// `step_all()` returns — physics dominates wall time; the bridge overhead is
-/// <2%. Enabling per-env parallelism speeds a single training run (~3×
-/// observed on a 12-core M-series for a 50-env CEM run); the underlying
-/// per-env `step_all` scaling is benched in `sim-core-benches::bench_step_all`
-/// (run with `cargo bench -p sim-core-benches --features sim-core/parallel`).
+/// envs across threads via `std::thread::scope` **only when `sim-bridge`'s
+/// `parallel` feature is enabled** (via this crate's `parallel` feature); by
+/// default it is sequential. The bridge's own work (action injection,
+/// reward/done evaluation, observation extraction, resets) always runs
+/// sequentially after `step_all()` returns — physics dominates wall time.
 ///
 /// This **per-env** axis is one of two parallelism levers; the other is the
 /// **across-run** axis inside [`Competition::run_replicates`](crate::Competition::run_replicates),
@@ -84,19 +84,17 @@ pub struct VecStepResult {
 /// All sub-steps run for all envs via `batch.step_all()` — no per-env
 /// early exit (contrast with [`SimEnv`](crate::SimEnv) which breaks on
 /// `done` each sub-step).  Done/truncated are evaluated once at the final
-/// state.  This preserves `BatchSim`'s single `step_all` dispatch per
-/// sub-step (one rayon fan-out when the `parallel` feature is on).
+/// state.
 ///
-/// [`BatchSim`]: sim_core::BatchSim
+/// [`BatchSim`]: sim_bridge::BatchSim
 pub struct VecEnv {
-    model: Arc<Model>,
     batch: BatchSim,
     obs_space: ObservationSpace,
     act_space: ActionSpace,
-    reward_fn: Arc<dyn Fn(&Model, &Data) -> f64 + Send + Sync>,
-    done_fn: Arc<dyn Fn(&Model, &Data) -> bool + Send + Sync>,
-    truncated_fn: Arc<dyn Fn(&Model, &Data) -> bool + Send + Sync>,
-    on_reset_fn: Option<Box<dyn FnMut(&Model, &mut Data, usize) + Send + Sync>>,
+    reward_fn: Arc<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>,
+    done_fn: Arc<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>,
+    truncated_fn: Arc<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>,
+    on_reset_fn: Option<Box<dyn FnMut(&MjModel, &mut MjData, usize) + Send + Sync>>,
     sub_steps: usize,
 }
 
@@ -105,6 +103,7 @@ impl std::fmt::Debug for VecEnv {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VecEnv")
             .field("n_envs", &self.batch.len())
+            .field("per_env_models", &self.batch.is_per_env())
             .field("obs_dim", &self.obs_space.dim())
             .field("act_dim", &self.act_space.dim())
             .field("sub_steps", &self.sub_steps)
@@ -112,26 +111,36 @@ impl std::fmt::Debug for VecEnv {
     }
 }
 
+enum VecEnvSource {
+    Shared { model: Arc<MjModel>, n_envs: usize },
+    PerEnv(Vec<Arc<MjModel>>),
+    Batch(BatchSim),
+}
+
 impl VecEnv {
-    /// Start building a `VecEnv`.
+    /// Start building a `VecEnv` sharing one [`MjModel`] across `n_envs` environments.
     #[must_use]
-    pub fn builder(model: Arc<Model>, n_envs: usize) -> VecEnvBuilder {
-        VecEnvBuilder {
-            model,
-            n_envs,
-            obs_space: None,
-            act_space: None,
-            reward_fn: None,
-            done_fn: None,
-            truncated_fn: None,
-            on_reset_fn: None,
-            sub_steps: 1,
-        }
+    pub fn builder(model: Arc<MjModel>, n_envs: usize) -> VecEnvBuilder {
+        VecEnvBuilder::from_source(VecEnvSource::Shared { model, n_envs })
+    }
+
+    /// Start building a `VecEnv` with an independent [`MjModel`] per environment
+    /// (for per-env callbacks, stochastic thermostats, or domain-randomized physics).
+    #[must_use]
+    pub fn builder_per_env(models: Vec<Arc<MjModel>>) -> VecEnvBuilder {
+        VecEnvBuilder::from_source(VecEnvSource::PerEnv(models))
+    }
+
+    /// Start building a `VecEnv` wrapping a pre-built [`BatchSim`]
+    /// (for example one constructed with [`BatchSim::try_new_per_env`]).
+    #[must_use]
+    pub fn builder_from_batch(batch: BatchSim) -> VecEnvBuilder {
+        VecEnvBuilder::from_source(VecEnvSource::Batch(batch))
     }
 
     /// Number of parallel environments.
     #[must_use]
-    pub fn n_envs(&self) -> usize {
+    pub const fn n_envs(&self) -> usize {
         self.batch.len()
     }
 
@@ -158,10 +167,14 @@ impl VecEnv {
             });
         }
 
-        // 1. Inject actions into all envs
-        let model = Arc::clone(&self.model);
-        self.act_space
-            .apply_batch(actions, self.batch.envs_mut(), &model);
+        // 1. Inject actions into all envs using each env's own model
+        for i in 0..n {
+            if let Some(model_arc) = self.batch.model_arc_of(i).cloned()
+                && let Some(data) = self.batch.env_mut(i)
+            {
+                self.act_space.apply_row(actions.row(i), data, &model_arc);
+            }
+        }
 
         // 2. Sub-step with divergence accumulation
         let mut diverged = vec![false; n];
@@ -174,12 +187,15 @@ impl VecEnv {
                     step_errors[i] = Some(e);
                 }
                 if let Some(data) = self.batch.env(i)
-                    && data.divergence_detected()
+                    && data_diverged(data)
                 {
                     diverged[i] = true;
                 }
             }
         }
+
+        // 2b. Refresh kinematics & sensors without firing passive callbacks
+        self.refresh_healthy_envs(&diverged, &mut step_errors);
 
         // 3. Evaluate reward, done, truncated for each env
         let mut rewards = Vec::with_capacity(n);
@@ -187,15 +203,15 @@ impl VecEnv {
         let mut truncateds = Vec::with_capacity(n);
 
         for i in 0..n {
-            if let Some(d) = self.batch.env(i) {
-                rewards.push((self.reward_fn)(&model, d));
+            if let (Some(env_model), Some(d)) = (self.batch.model_of(i), self.batch.env(i)) {
+                rewards.push((self.reward_fn)(env_model, d));
                 // Diverged envs are treated as done
-                let done = diverged[i] || step_errors[i].is_some() || (self.done_fn)(&model, d);
+                let done = diverged[i] || step_errors[i].is_some() || (self.done_fn)(env_model, d);
                 dones.push(done);
                 let truncated = if done {
                     false // done takes precedence
                 } else {
-                    (self.truncated_fn)(&model, d)
+                    (self.truncated_fn)(env_model, d)
                 };
                 truncateds.push(truncated);
             } else {
@@ -224,18 +240,19 @@ impl VecEnv {
                 // Auto-reset
                 self.batch.reset(i);
 
+                let model_arc = self.batch.model_arc_of(i).cloned();
+
                 // on_reset hook
                 if let Some(ref mut hook) = self.on_reset_fn
-                    && let Some(data) = self.batch.env_mut(i)
+                    && let (Some(m), Some(data)) = (&model_arc, self.batch.env_mut(i))
                 {
-                    hook(&model, data, i);
+                    hook(m, data, i);
                 }
 
-                // forward() to recompute derived quantities
-                if let Some(data) = self.batch.env_mut(i)
-                    && let Err(e) = data.forward(&model)
+                // Refresh derived quantities without invoking passive callbacks
+                if let (Some(m), Some(data)) = (&model_arc, self.batch.env_mut(i))
+                    && let Err(e) = refresh_kinematics_and_sensors(m, data)
                 {
-                    // Log the forward error — env stays in clean reset state
                     step_errors[i] = Some(e);
                 }
             }
@@ -243,8 +260,6 @@ impl VecEnv {
             // Extract observation (post-reset for reset envs, current for others)
             if let Some(data) = self.batch.env(i) {
                 let row = &mut obs_buf[i * obs_dim..(i + 1) * obs_dim];
-                // Use the same extraction logic as ObservationSpace::extract
-                // but write directly into the batch buffer
                 let obs = self.obs_space.extract(data);
                 row.copy_from_slice(obs.as_slice());
             }
@@ -262,25 +277,42 @@ impl VecEnv {
         })
     }
 
+    /// Refresh kinematics, sensors, and energies for every non-diverged env
+    /// without firing passive force callbacks.
+    fn refresh_healthy_envs(&mut self, diverged: &[bool], step_errors: &mut [Option<StepError>]) {
+        for i in 0..self.batch.len() {
+            if !diverged[i]
+                && step_errors[i].is_none()
+                && let Some(model_arc) = self.batch.model_arc_of(i).cloned()
+                && let Some(data) = self.batch.env_mut(i)
+                && let Err(e) = refresh_kinematics_and_sensors(&model_arc, data)
+            {
+                step_errors[i] = Some(e);
+            }
+        }
+    }
+
     /// Reset all environments, returning initial observations.
     ///
     /// Shape: `[n_envs, obs_dim]`.
     ///
     /// # Errors
     ///
-    /// Returns [`ResetError`] if `forward()` fails after reset.
+    /// Returns [`ResetError`] if post-reset kinematics refresh fails.
     pub fn reset_all(&mut self) -> Result<Tensor, ResetError> {
-        let model = Arc::clone(&self.model);
         self.batch.reset_all();
 
         for i in 0..self.batch.len() {
+            let Some(model_arc) = self.batch.model_arc_of(i).cloned() else {
+                continue;
+            };
             if let Some(ref mut hook) = self.on_reset_fn
                 && let Some(data) = self.batch.env_mut(i)
             {
-                hook(&model, data, i);
+                hook(&model_arc, data, i);
             }
             if let Some(data) = self.batch.env_mut(i) {
-                data.forward(&model)?;
+                refresh_kinematics_and_sensors(&model_arc, data)?;
             }
         }
 
@@ -298,10 +330,16 @@ impl VecEnv {
         &mut self.batch
     }
 
-    /// Access the shared model.
+    /// Access the representative model (the shared model, or env 0's model in per-env mode).
     #[must_use]
-    pub fn model(&self) -> &Model {
-        &self.model
+    pub fn model(&self) -> &MjModel {
+        self.batch.model()
+    }
+
+    /// Access environment `i`'s model, or `None` if `i >= n_envs()`.
+    #[must_use]
+    pub fn model_of(&self, i: usize) -> Option<&MjModel> {
+        self.batch.model_of(i)
     }
 }
 
@@ -309,18 +347,30 @@ impl VecEnv {
 
 /// Builder for [`VecEnv`].
 pub struct VecEnvBuilder {
-    model: Arc<Model>,
-    n_envs: usize,
+    source: VecEnvSource,
     obs_space: Option<ObservationSpace>,
     act_space: Option<ActionSpace>,
-    reward_fn: Option<Arc<dyn Fn(&Model, &Data) -> f64 + Send + Sync>>,
-    done_fn: Option<Arc<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    truncated_fn: Option<Arc<dyn Fn(&Model, &Data) -> bool + Send + Sync>>,
-    on_reset_fn: Option<Box<dyn FnMut(&Model, &mut Data, usize) + Send + Sync>>,
+    reward_fn: Option<Arc<dyn Fn(&MjModel, &MjData) -> f64 + Send + Sync>>,
+    done_fn: Option<Arc<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    truncated_fn: Option<Arc<dyn Fn(&MjModel, &MjData) -> bool + Send + Sync>>,
+    on_reset_fn: Option<Box<dyn FnMut(&MjModel, &mut MjData, usize) + Send + Sync>>,
     sub_steps: usize,
 }
 
 impl VecEnvBuilder {
+    fn from_source(source: VecEnvSource) -> Self {
+        Self {
+            source,
+            obs_space: None,
+            act_space: None,
+            reward_fn: None,
+            done_fn: None,
+            truncated_fn: None,
+            on_reset_fn: None,
+            sub_steps: 1,
+        }
+    }
+
     /// Set the observation space.
     #[must_use]
     pub fn observation_space(mut self, space: ObservationSpace) -> Self {
@@ -337,21 +387,24 @@ impl VecEnvBuilder {
 
     /// Set the reward function.
     #[must_use]
-    pub fn reward(mut self, f: impl Fn(&Model, &Data) -> f64 + Send + Sync + 'static) -> Self {
+    pub fn reward(mut self, f: impl Fn(&MjModel, &MjData) -> f64 + Send + Sync + 'static) -> Self {
         self.reward_fn = Some(Arc::new(f));
         self
     }
 
     /// Set the done (terminal) function.
     #[must_use]
-    pub fn done(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn done(mut self, f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static) -> Self {
         self.done_fn = Some(Arc::new(f));
         self
     }
 
     /// Set the truncated function.
     #[must_use]
-    pub fn truncated(mut self, f: impl Fn(&Model, &Data) -> bool + Send + Sync + 'static) -> Self {
+    pub fn truncated(
+        mut self,
+        f: impl Fn(&MjModel, &MjData) -> bool + Send + Sync + 'static,
+    ) -> Self {
         self.truncated_fn = Some(Arc::new(f));
         self
     }
@@ -365,14 +418,14 @@ impl VecEnvBuilder {
         self
     }
 
-    /// Hook called after `Data::reset()` for each env that resets.
+    /// Hook called after `mujoco::reset_data` for each env that resets.
     ///
     /// Receives `(model, data, env_index)` — the env index lets the closure
     /// use per-env RNG seeds or deterministic randomization schedules.
     #[must_use]
     pub fn on_reset(
         mut self,
-        f: impl FnMut(&Model, &mut Data, usize) + Send + Sync + 'static,
+        f: impl FnMut(&MjModel, &mut MjData, usize) + Send + Sync + 'static,
     ) -> Self {
         self.on_reset_fn = Some(Box::new(f));
         self
@@ -383,7 +436,7 @@ impl VecEnvBuilder {
     /// # Errors
     ///
     /// Returns [`EnvError`] if a required field is missing, `sub_steps` is 0,
-    /// or the model's `Data` cannot be made ([`EnvError::MakeData`]).
+    /// a per-env batch is invalid, or the model's `MjData` cannot be made.
     pub fn build(self) -> Result<VecEnv, EnvError> {
         let obs_space = self.obs_space.ok_or(EnvError::MissingField {
             field: "observation_space",
@@ -404,10 +457,13 @@ impl VecEnvBuilder {
             return Err(EnvError::ZeroSubSteps);
         }
 
-        let batch = BatchSim::try_new(Arc::clone(&self.model), self.n_envs)?;
+        let batch = match self.source {
+            VecEnvSource::Shared { model, n_envs } => BatchSim::try_new(model, n_envs)?,
+            VecEnvSource::PerEnv(models) => BatchSim::try_from_models(models)?,
+            VecEnvSource::Batch(batch) => batch,
+        };
 
         Ok(VecEnv {
-            model: self.model,
             batch,
             obs_space,
             act_space,
@@ -436,11 +492,11 @@ mod tests {
 
     const N_ENVS: usize = 4;
 
-    fn make_model() -> Arc<Model> {
-        Arc::new(sim_core::test_fixtures::pendulum_with_angle_sensor())
+    fn make_model() -> Arc<MjModel> {
+        Arc::new(sim_bridge::fixtures::pendulum_with_angle_sensor())
     }
 
-    fn make_spaces(model: &Model) -> (ObservationSpace, ActionSpace) {
+    fn make_spaces(model: &MjModel) -> (ObservationSpace, ActionSpace) {
         let obs = ObservationSpace::builder()
             .all_qpos()
             .all_qvel()
@@ -450,7 +506,7 @@ mod tests {
         (obs, act)
     }
 
-    fn make_vec_env(model: Arc<Model>, n_envs: usize, sub_steps: usize) -> VecEnv {
+    fn make_vec_env(model: Arc<MjModel>, n_envs: usize, sub_steps: usize) -> VecEnv {
         let (obs, act) = make_spaces(&model);
         VecEnv::builder(model, n_envs)
             .observation_space(obs)
@@ -463,7 +519,7 @@ mod tests {
             .unwrap()
     }
 
-    fn make_sim_env(model: Arc<Model>, sub_steps: usize) -> SimEnv {
+    fn make_sim_env(model: Arc<MjModel>, sub_steps: usize) -> SimEnv {
         let (obs, act) = make_spaces(&model);
         SimEnv::builder(model)
             .observation_space(obs)
@@ -568,10 +624,19 @@ mod tests {
         let actions = Tensor::from_slice(&[0.0, 1.0, -1.0, 0.5], &[N_ENVS, 1]);
         let result = env.step(&actions).unwrap();
 
-        // Env 0 (zero action) and env 1 (1.0 action) should differ
+        // Env 0 (zero action) and env 1 (1.0 action) should differ (and be finite)
+        let row0 = result.observations.row(0);
+        let row1 = result.observations.row(1);
+        assert!(
+            row0.iter().all(|v| v.is_finite()),
+            "row0 non-finite: {row0:?}"
+        );
+        assert!(
+            row1.iter().all(|v| v.is_finite()),
+            "row1 non-finite: {row1:?}"
+        );
         assert_ne!(
-            result.observations.row(0),
-            result.observations.row(1),
+            row0, row1,
             "envs with different actions should have different obs"
         );
     }
@@ -682,6 +747,15 @@ mod tests {
         let initial = result.observations.row(0);
 
         // Terminal obs has qpos ~3.5, initial has qpos ~0
+        assert!(
+            terminal.as_slice().iter().all(|v| v.is_finite()),
+            "terminal obs non-finite: {:?}",
+            terminal.as_slice()
+        );
+        assert!(
+            initial.iter().all(|v| v.is_finite()),
+            "initial obs non-finite: {initial:?}"
+        );
         assert_ne!(terminal.as_slice(), initial);
     }
 
@@ -841,11 +915,10 @@ mod tests {
     /// A model `try_make_data` refuses is an error, not a panic.
     #[test]
     fn vec_env_build_returns_the_make_data_refusal() {
-        let mut model = sim_core::test_fixtures::pendulum_with_angle_sensor();
-        model.actuator_ctrllimited[0] = true;
-        model.actuator_ctrlrange[0] = (1.0, -1.0);
-        let model = Arc::new(model);
+        let mut model = sim_bridge::fixtures::pendulum_with_angle_sensor();
         let (obs, act) = make_spaces(&model);
+        model.nq = -1;
+        let model = Arc::new(model);
         let err = VecEnv::builder(model, 2)
             .observation_space(obs)
             .action_space(act)
@@ -854,9 +927,61 @@ mod tests {
             .truncated(|_m, _d| false)
             .build()
             .unwrap_err();
-        assert!(matches!(
-            err,
-            EnvError::MakeData(sim_core::MakeDataError::Range(_))
-        ));
+        assert!(matches!(err, EnvError::MakeData(_)));
+    }
+
+    #[test]
+    fn per_env_models_run_independent_callbacks() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let counts: Vec<Arc<AtomicUsize>> = (0..3).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+        let models: Vec<Arc<MjModel>> = counts
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut m = sim_bridge::fixtures::pendulum_with_angle_sensor();
+                let c_cb = Arc::clone(c);
+                #[allow(clippy::cast_precision_loss)]
+                let bias = (i as f64) + 1.0;
+                m.callbacks.passive = Some(Arc::new(move |_m, _d, qfrc| {
+                    c_cb.fetch_add(1, Ordering::Relaxed);
+                    qfrc[0] += bias;
+                }));
+                Arc::new(m)
+            })
+            .collect();
+        let (obs, act) = make_spaces(&models[0]);
+        let mut env = VecEnv::builder_per_env(models)
+            .observation_space(obs)
+            .action_space(act)
+            .reward(|_m, _d| 0.0)
+            .done(|_m, _d| false)
+            .truncated(|_m, _d| false)
+            .sub_steps(2)
+            .build()
+            .unwrap();
+
+        env.reset_all().unwrap();
+        for c in &counts {
+            assert_eq!(
+                c.load(Ordering::Relaxed),
+                0,
+                "reset_all must not fire passive"
+            );
+        }
+
+        let actions = Tensor::zeros(&[3, 1]);
+        let res = env.step(&actions).unwrap();
+        for c in &counts {
+            assert_eq!(
+                c.load(Ordering::Relaxed),
+                2,
+                "each env must fire twice for sub_steps=2"
+            );
+        }
+        // Higher passive bias drives larger velocity on env 2 than env 0.
+        assert!(res.observations.row(2)[1] > res.observations.row(0)[1]);
+        assert!(env.model_of(2).is_some());
+        assert!(env.model_of(3).is_none());
     }
 }

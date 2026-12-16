@@ -51,30 +51,13 @@ text is in the `NOTICE` file that ships with this crate, and in
 Licensed under either of the Apache License, Version 2.0, or the MIT license,
 at your option. Both texts ship with this crate.
 
-Portions of some of the crates this one brings in are ported from
-[MuJoCo](https://github.com/google-deepmind/mujoco) and
-[OpenSim](https://github.com/opensim-org/opensim-core), whose source code is
-licensed under the Apache License, Version 2.0, sim-mjcf's OBJ reader from
-[tinyobjloader](https://github.com/tinyobjloader/tinyobjloader), under the MIT
-license (its ear clipping's point-in-polygon test, W. Randolph Franklin's
-PNPOLY, under its own license as well), sim-core's distance to a mesh from
-[TriangleMeshDistance](https://github.com/InteractiveComputerGraphics/TriangleMeshDistance),
-under the MIT license, and sim-core's sort and red-black tree from LLVM's
-[libc++](https://github.com/llvm/llvm-project), under the Apache License v2.0
-with LLVM Exceptions; those portions stay under their licenses whichever license
-you take for the rest. The `NOTICE` that ships with this crate names those
-crates in its MUJOCO, OPENSIM, TINYOBJLOADER, TRIANGLEMESHDISTANCE and LIBCXX
-sections and carries the projects' notices. CortenForge is not affiliated with
-or endorsed by Google DeepMind, Stanford University, the OpenSim project, Syoyo
-Fujita, the tinyobjloader project, W. Randolph Franklin, José Antonio Fernández
-Fernández, the TriangleMeshDistance project, the LLVM Foundation or the LLVM
-Project.
-
-One crate this one brings in is not under the choice above:
-cortenforge-sim-qhull, a port of [Qhull](http://www.qhull.org), is licensed
-under Qhull's license (its `COPYING.txt`), for the part ported from MuJoCo the
-Apache License, Version 2.0, and for its sort, ported from Apple's Libc, the
-3-clause BSD license. The `NOTICE` that ships with this crate carries their
-copyright notices in its QHULL and QSORT sections. CortenForge is not
-affiliated with or endorsed by C.B. Barber, The Geometry Center, the Qhull
-project, the University of California or Apple.
+Two crates this one brings in are licensed under the Apache License, Version 2.0
+alone (not under the MIT option): `cortenforge-geometry` includes portions
+ported from [MuJoCo](https://github.com/google-deepmind/mujoco), and
+`cortenforge-sim-bridge` includes portions ported from
+[OpenSim](https://github.com/opensim-org/opensim-core). The pure-Rust rigid-body
+engine crates (`cortenforge-mj*`) are also licensed under the Apache License,
+Version 2.0. The `NOTICE` that ships with this crate names those crates in its
+MUJOCO and OPENSIM sections and carries the projects' notices. CortenForge is
+not affiliated with or endorsed by Google DeepMind, Stanford University or the
+OpenSim project.

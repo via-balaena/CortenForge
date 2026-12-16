@@ -2,8 +2,9 @@
 //! their `∂z_N/∂u_k` control-force time-adjoints (actuator, actuator-friction, and the
 //! platen-control gradients).
 
-use crate::xfrc_from_torque_force;
-use sim_core::{DMatrix, Matrix3, SpatialVector};
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use nalgebra::{DMatrix, Matrix3};
+use sim_bridge::{body_xipos, body_xpos, dim, forward_checked, geom_xpos, qvel_vec, step_checked};
 use sim_ml_chassis::autograd::VjpOp;
 use sim_ml_chassis::{Tape, Tensor, Var};
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, RigidTwist, Solver, Tet4, Vec3};
@@ -31,12 +32,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     #[allow(clippy::expect_used)]
     pub fn coupled_trajectory_actuated_z(&mut self, controls: &[f64]) -> f64 {
         for &u_k in controls {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the sphere at the contact geom each step (the FD oracle
             // for the moving-EE actuator gradient — forward + adjoint share posing). Sphere-only;
             // no-op for the plane / no geom (byte-identical centroid default).
             if let (Some(g), Collider::Sphere { .. }) = (self.contact_geom, self.collider) {
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let (_solver, x_next) = self.soft_resolve(height);
@@ -47,15 +48,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // Route the contact wrench AND the motor control, then step (the actuator
             // drives the integration, not the pre-step contact, so set ctrl after the
             // wrench readout — mirrors the gradient method's staggered order).
-            self.data.xfrc_applied[self.body] =
-                xfrc_from_torque_force(&self.contact_wrench(height));
+            let wrench = self.contact_wrench(height);
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
             self.data.ctrl[0] = u_k;
-            self.data
-                .step(&self.model)
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in actuated rollout");
         }
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        self.data.xipos[self.body].z
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        body_xipos(&self.data, self.body).z
     }
 
     /// Forward-only oracle for the actuator CONTROL gradient THROUGH the friction grip — the
@@ -80,15 +80,15 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let dt = self.cfg.dt;
         let n = self.n_vertices;
         for &u_k in controls {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the sphere at the contact geom (FD oracle for the moving-EE
             // actuator-friction gradient). Sphere-only; no-op for the plane / no geom.
             if let (Some(g), Collider::Sphere { .. }) = (self.contact_geom, self.collider) {
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let x_start = self.x.clone();
-            let v_com = &self.com_linear_jacobian() * &self.data.qvel;
+            let v_com = &self.com_linear_jacobian() * qvel_vec(&self.data);
             let drift = Vec3::new(v_com[0], v_com[1], v_com[2]) * dt;
             let bc = BoundaryConditions::new(self.pinned.clone(), Vec::new());
             let solver: SoftSolver<C> = CpuNewtonSolver::new(
@@ -114,15 +114,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             self.x = x_next;
             // Route the gripped reaction wrench AND the motor control, then step (ctrl set after
             // the wrench readout — the staggered order the gradient method also uses).
-            self.data.xfrc_applied[self.body] =
-                xfrc_from_torque_force(&self.contact_wrench_gripped(height, &friction));
+            let wrench = self.contact_wrench_gripped(height, &friction);
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
             self.data.ctrl[0] = u_k;
-            self.data
-                .step(&self.model)
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in actuated grip rollout");
         }
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        self.data.xipos[self.body]
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        body_xipos(&self.data, self.body)
     }
 
     /// **The articulated actuator CONTROL gradient — the powered-exo substrate.** Rolls
@@ -190,8 +189,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "actuator gradient v1 scope: flat normal"
         );
         let n = self.n_vertices;
-        let nv = self.model.nv;
-        let nu = self.model.nu;
+        let nv = dim(self.model.nv);
+        let nu = dim(self.model.nu);
         let dt = self.cfg.dt;
         let dir = Vec3::new(0.0, 0.0, 1.0);
         // Moving-EE centre channel axes (ẑ reproduces the scalar height channel).
@@ -213,15 +212,13 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
         let mut s0 = vec![0.0_f64; 2 * nv];
-        for i in 0..nv {
-            s0[i] = self.data.qpos[i];
-            s0[nv + i] = self.data.qvel[i];
-        }
+        s0[..nv].copy_from_slice(&self.data.qpos[..nv]);
+        s0[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
         let mut s_var = tape.constant_tensor(Tensor::from_slice(&s0, &[2 * nv]));
 
         for (k, &u_k) in controls.iter().enumerate() {
             // FRESH FK (the matched fresh formulation, as in the material gradient).
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the sphere at the contact geom (the 3-vector centre
             // channel, mirroring the material-normal gradient #428). Sphere-only; plane/no-geom
             // stays the scalar height channel (byte-identical). The `g_act` channel is unchanged.
@@ -229,7 +226,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 self.contact_geom.is_some() && matches!(self.collider, Collider::Sphere { .. });
             if moving_ee {
                 let g = self.contact_geom.expect("moving_ee ⇒ contact geom set");
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let h_var = if moving_ee {
@@ -287,7 +284,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .chunks_exact(3)
                 .map(|c| Vec3::new(c[0], c[1], c[2]))
                 .collect();
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             let pairs = self.active_pair_wrench_data(height, &positions);
             let mut wrench = SpatialVector::zeros();
             let mut active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)> =
@@ -338,17 +335,11 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             let g_act_vel = self.actuator_velocity_column(); // nv × nu
 
             // (4)+(5) route the wrench and step (control already set above).
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&wrench);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in actuator trajectory");
 
-            // Position rows: D = Δt·I (single hinge ⇒ Euclidean), so G_pos = Δt·G_vel and
-            // G_act = [Δt·G_act_vel; G_act_vel] (2·nv × nu). Δt here is the RIGID
-            // integrator's `model.timestep` (the same dt the velocity columns + the real
-            // step use), NOT the soft `cfg.dt` — they are equal under lockstep but the
-            // integrator term must track the rigid step.
-            let rigid_dt = self.model.timestep;
+            let rigid_dt = self.model.opt.timestep;
             let g_pos = rigid_dt * &g_vel;
             let mut g_act = DMatrix::zeros(2 * nv, nu);
             g_act
@@ -357,10 +348,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             g_act.view_mut((nv, 0), (nv, nu)).copy_from(&g_act_vel);
 
             let mut s_next = vec![0.0_f64; 2 * nv];
-            for i in 0..nv {
-                s_next[i] = self.data.qpos[i];
-                s_next[nv + i] = self.data.qvel[i];
-            }
+            s_next[..nv].copy_from_slice(&self.data.qpos[..nv]);
+            s_next[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
             let s_next_var = tape.push_custom(
                 &[s_var, w_var, control_vars[k]],
                 Tensor::from_slice(&s_next, &[2 * nv]),
@@ -380,8 +369,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         }
 
         // Objective: the fresh tip height = PoseSeam(s_N).
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        let tip_z = self.data.xipos[self.body].z;
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        let tip_z = body_xipos(&self.data, self.body).z;
         let obj_var = tape.push_custom(
             &[s_var],
             Tensor::from_slice(&[tip_z], &[1]),
@@ -451,8 +440,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "actuator-friction gradient is flat-normal only (rotating normal unsupported)"
         );
         let n = self.n_vertices;
-        let nv = self.model.nv;
-        let nu = self.model.nu;
+        let nv = dim(self.model.nv);
+        let nu = dim(self.model.nu);
         let dt = self.cfg.dt;
         let pose_dir = Vec3::new(0.0, 0.0, 1.0);
         let drift_dir = Vec3::new(1.0, 0.0, 0.0);
@@ -472,25 +461,23 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
         let mut s0 = vec![0.0_f64; 2 * nv];
-        for i in 0..nv {
-            s0[i] = self.data.qpos[i];
-            s0[nv + i] = self.data.qvel[i];
-        }
+        s0[..nv].copy_from_slice(&self.data.qpos[..nv]);
+        s0[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
         let mut s_var = tape.constant_tensor(Tensor::from_slice(&s0, &[2 * nv]));
 
         for (k, &u_k) in controls.iter().enumerate() {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR (mirrors #429 friction + the g_act channel). Sphere-only.
             let moving_ee =
                 self.contact_geom.is_some() && matches!(self.collider, Collider::Sphere { .. });
             if moving_ee {
                 let g = self.contact_geom.expect("moving_ee ⇒ contact geom set");
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let jlin = self.com_linear_jacobian();
             let jlin_x: Vec<f64> = (0..nv).map(|j| jlin[(0, j)]).collect();
-            let v_com = &jlin * &self.data.qvel;
+            let v_com = &jlin * qvel_vec(&self.data);
             let drift = Vec3::new(v_com[0], v_com[1], v_com[2]) * dt;
             let x_start = self.x.clone();
 
@@ -572,7 +559,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .chunks_exact(3)
                 .map(|cc| Vec3::new(cc[0], cc[1], cc[2]))
                 .collect();
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             let pairs = self.active_pair_wrench_data(height, &positions);
             let mut w_normal = SpatialVector::zeros();
             let mut active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)> =
@@ -655,12 +642,11 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             let g_vel = self.fresh_xfrc_column();
             let g_act_vel = self.actuator_velocity_column(); // nv × nu
 
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&w_total);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &w_total);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in actuator-friction trajectory");
 
-            let rigid_dt = self.model.timestep;
+            let rigid_dt = self.model.opt.timestep;
             let g_pos = rigid_dt * &g_vel;
             let mut g_act = DMatrix::zeros(2 * nv, nu);
             g_act
@@ -669,10 +655,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             g_act.view_mut((nv, 0), (nv, nu)).copy_from(&g_act_vel);
 
             let mut s_next = vec![0.0_f64; 2 * nv];
-            for i in 0..nv {
-                s_next[i] = self.data.qpos[i];
-                s_next[nv + i] = self.data.qvel[i];
-            }
+            s_next[..nv].copy_from_slice(&self.data.qpos[..nv]);
+            s_next[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
             let s_next_var = tape.push_custom(
                 &[s_var, w_total_var, control_vars[k]],
                 Tensor::from_slice(&s_next, &[2 * nv]),
@@ -692,8 +676,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         }
 
         // Objective: the fresh tip tangential x = (COM x-Jacobian)·δq — the grip drag.
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        let tip_x = self.data.xipos[self.body].x;
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        let tip_x = body_xipos(&self.data, self.body).x;
         let jx_final: Vec<f64> = {
             let jlin = self.com_linear_jacobian();
             (0..nv).map(|j| jlin[(0, j)]).collect()
@@ -773,10 +757,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             .collect();
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
-        let mut z_var =
-            tape.constant_tensor(Tensor::from_slice(&[self.data.xpos[self.body].z], &[1]));
+        let mut z_var = tape.constant_tensor(Tensor::from_slice(
+            &[body_xpos(&self.data, self.body).z],
+            &[1],
+        ));
         let mut vz_var = tape.constant_tensor(Tensor::from_slice(&[self.data.qvel[2]], &[1]));
-        let mut z_final = self.data.xpos[self.body].z;
+        let mut z_final = body_xpos(&self.data, self.body).z;
 
         for (k, &u_k) in controls.iter().enumerate() {
             let height = self.plane_height();
@@ -832,11 +818,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             sf[3] = -force_on_soft.x;
             sf[4] = -force_on_soft.y;
             sf[5] = -force_on_soft.z - self.rigid_damping * vz_k + u_k;
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&sf);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &sf);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in coupled control trajectory");
-            let z_next = self.data.xpos[self.body].z;
+            let z_next = body_xpos(&self.data, self.body).z;
             let vz_next = self.data.qvel[2];
 
             // Rigid carry: vz' = a·vz − (Δt/m)·fz + (Δt/m)·u; z' = z + Δt·vz (the
@@ -901,11 +886,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             sf[3] = -force_on_soft.x;
             sf[4] = -force_on_soft.y;
             sf[5] = -force_on_soft.z - self.rigid_damping * vz_k + u_k;
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&sf);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &sf);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in coupled control rollout");
         }
-        self.data.xpos[self.body].z
+        body_xpos(&self.data, self.body).z
     }
 }

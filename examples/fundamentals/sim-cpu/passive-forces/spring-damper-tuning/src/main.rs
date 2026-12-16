@@ -27,6 +27,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -37,7 +38,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{dense_mass_matrix, forward_checked, joint_id, load_xml};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -84,6 +86,14 @@ const INITIAL_ANGLE: f64 = 0.8; // ~45 degrees
 const DELAY: f64 = 2.0;
 const REPORT_TIME: f64 = 17.0; // 2s delay + 15s of physics
 
+fn jnt_qpos(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_qposadr[jid]).expect("joint qposadr")
+}
+
+fn jnt_dof(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_dofadr[jid]).expect("joint dofadr")
+}
+
 // ── Bevy app ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -109,9 +119,9 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let t = d.time;
-                    let qa = d.qpos[m.jnt_qpos_adr[0]];
-                    let qb = d.qpos[m.jnt_qpos_adr[1]];
-                    let qc = d.qpos[m.jnt_qpos_adr[2]];
+                    let qa = d.qpos[jnt_qpos(m, 0)];
+                    let qb = d.qpos[jnt_qpos(m, 1)];
+                    let qc = d.qpos[jnt_qpos(m, 2)];
                     format!("t={t:.1}s  under={qa:.3}  crit={qb:.3}  over={qc:.3} rad")
                 }),
         )
@@ -138,11 +148,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Run forward to populate mass matrix (CRBA)
-    data.forward(&model).expect("forward for qM");
+    forward_checked(&model, &mut data).expect("forward for qM");
+    let qm = dense_mass_matrix(&model, &data);
 
     // Read effective inertia and pre-compute damping values for release
     let joints = ["j_a", "j_b", "j_c"];
@@ -150,9 +161,9 @@ fn setup(
     let mut damping_values = [0.0f64; 3];
 
     for (i, (jname, zeta)) in joints.iter().zip(zetas.iter()).enumerate() {
-        let jid = model.joint_id(jname).expect(jname);
-        let dof_adr = model.jnt_dof_adr[jid];
-        let i_eff = data.qM[(dof_adr, dof_adr)];
+        let jid = joint_id(&model, jname).expect(jname);
+        let dof_adr = jnt_dof(&model, jid);
+        let i_eff = qm[(dof_adr, dof_adr)];
         damping_values[i] = 2.0 * zeta * (STIFFNESS * i_eff).sqrt();
 
         println!(
@@ -164,14 +175,16 @@ fn setup(
 
     // Displace all joints to initial angle
     for jname in &joints {
-        let jid = model.joint_id(jname).expect(jname);
-        let qadr = model.jnt_qpos_adr[jid];
+        let jid = joint_id(&model, jname).expect(jname);
+        let qadr = jnt_qpos(&model, jid);
         data.qpos[qadr] = INITIAL_ANGLE;
     }
+    forward_checked(&model, &mut data).expect("forward after initial qpos");
 
     // Compute omega_n for the HUD
-    let jid_a = model.joint_id("j_a").expect("j_a");
-    let i_eff = data.qM[(model.jnt_dof_adr[jid_a], model.jnt_dof_adr[jid_a])];
+    let jid_a = joint_id(&model, "j_a").expect("j_a");
+    let dof_a = jnt_dof(&model, jid_a);
+    let i_eff = qm[(dof_a, dof_a)];
     let omega_n = (STIFFNESS / i_eff).sqrt();
     commands.insert_resource(DynamicsParams {
         omega_n,
@@ -232,9 +245,10 @@ fn release_springs(
     if data.0.time >= DELAY && model.0.jnt_stiffness[0] == 0.0 {
         let joints = ["j_a", "j_b", "j_c"];
         for (i, jname) in joints.iter().enumerate() {
-            let jid = model.0.joint_id(jname).expect(jname);
+            let jid = joint_id(&model.0, jname).expect(jname);
+            let dof_adr = jnt_dof(&model.0, jid);
             model.0.jnt_stiffness[jid] = STIFFNESS;
-            model.0.jnt_damping[jid] = params.damping_values[i];
+            model.0.dof_damping[dof_adr] = params.damping_values[i];
         }
     }
 }
@@ -264,9 +278,9 @@ fn update_hud(
     hud.raw("           angle    vel".to_string());
 
     for (label, jname, zeta) in &arms {
-        let jid = m.joint_id(jname).expect(jname);
-        let qadr = m.jnt_qpos_adr[jid];
-        let dadr = m.jnt_dof_adr[jid];
+        let jid = joint_id(m, jname).expect(jname);
+        let qadr = jnt_qpos(m, jid);
+        let dadr = jnt_dof(m, jid);
         let q_deg = d.qpos[qadr].to_degrees();
         let qd = d.qvel[dadr];
 
@@ -320,9 +334,9 @@ fn spring_damper_diagnostics(
         return;
     }
 
-    let qa = d.qpos[m.jnt_qpos_adr[0]];
-    let qb = d.qpos[m.jnt_qpos_adr[1]];
-    let qc = d.qpos[m.jnt_qpos_adr[2]];
+    let qa = d.qpos[jnt_qpos(m, 0)];
+    let qb = d.qpos[jnt_qpos(m, 1)];
+    let qc = d.qpos[jnt_qpos(m, 2)];
 
     // Track zero-crossings
     if qa * val.prev_sign_a < 0.0 {

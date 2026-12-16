@@ -26,7 +26,7 @@ use cf_mjcf_emit::build;
 use cf_msk_fit::{Fitter, ScanSource};
 use cf_msk_lib::{Model, ParamSource};
 use cf_osim::parse_leg_chain;
-use sim_mjcf::load_model;
+use sim_bridge::load_xml;
 
 fn template() -> Model {
     let path = format!(
@@ -124,7 +124,7 @@ fn synthetic_scan_builds_loadable_model() {
     // Full path: scan → ParamSource → realize → emit.
     let source = ScanSource::new(lm);
     let emitted = build(&t, &source);
-    let model = load_model(&emitted.mjcf).expect("scan-morphed MJCF must load");
+    let model = load_xml(&emitted.mjcf).expect("scan-morphed MJCF must load");
 
     assert_eq!(emitted.muscles.len(), 4, "all four muscles emitted");
     assert!(model.ntendon >= 4, "tendons present in the loaded model");

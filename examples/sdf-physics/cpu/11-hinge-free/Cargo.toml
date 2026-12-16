@@ -7,9 +7,9 @@ publish = false
 
 [dependencies]
 cf-design = { workspace = true }
-sim-core = { workspace = true }
+mujoco = { workspace = true }
+sim-bridge = { workspace = true }
 sim-bevy = { workspace = true }
-sim-gpu = { workspace = true }
 bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_core_pipeline",

@@ -16,9 +16,9 @@
 
 #![allow(clippy::expect_used)]
 
-use sim_core::validation::max_or_nan;
+use sim_bridge::validation::max_or_nan;
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::{LinearFeedback, StaggeredCoupling};
-use sim_mjcf::load_model;
 
 const SPHERE_R: f64 = 0.08;
 const PARAMS: [f64; 3] = [0.08, -0.02, 0.01];
@@ -41,9 +41,9 @@ fn fric_scene() -> &'static str {
 
 fn build(soft_mu: f64) -> StaggeredCoupling {
     let model = load_model(fric_scene()).expect("scene loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )

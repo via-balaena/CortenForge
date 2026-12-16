@@ -9,7 +9,7 @@
 //! [`PassiveComponent`]: crate::PassiveComponent
 //! [`DoubleWellPotential`]: crate::DoubleWellPotential
 
-use sim_core::{DVector, Data, Model};
+use mujoco::{MjData, MjModel};
 
 use crate::component::{PassiveComponent, check_position_dof, qpos_index};
 use crate::diagnose::Diagnose;
@@ -73,12 +73,12 @@ const fn check_count(
 /// # Example
 ///
 /// ```
-/// use sim_core::DVector;
+/// use nalgebra::DVector;
 /// use sim_thermostat::{DoubleWellPotential, LangevinThermostat, PairwiseCoupling, PassiveStack};
 ///
-/// // Four slide particles of mass 1 (sim-core's `test-fixtures` feature; or
+/// // Four slide particles of mass 1 (sim-bridge's `test-fixtures` feature; or
 /// // `sim_therm_env::generate_mjcf(4, 0, 0.001, (0.0, 1.0))` as MJCF).
-/// let mut model = sim_core::test_fixtures::bistable_chain(4);
+/// let mut model = sim_bridge::fixtures::bistable_chain(4);
 /// let mut builder = PassiveStack::builder();
 /// for i in 0..4 {
 ///     builder = builder.with(DoubleWellPotential::new(3.0, 1.0, i));
@@ -88,8 +88,8 @@ const fn check_count(
 ///     .with(LangevinThermostat::new(DVector::from_element(4, 10.0), 1.0, 42, 0))
 ///     .build()
 ///     .try_install(&mut model)?;
-/// let mut data = model.make_data();
-/// data.step(&model)?;
+/// let mut data = mujoco::make_data(&model);
+/// sim_bridge::step_checked(&model, &mut data)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct PairwiseCoupling {
@@ -251,7 +251,7 @@ impl PairwiseCoupling {
     ///
     /// Returns the error [`PassiveComponent::validate`] would: an edge's DOF is missing from
     /// `model` or has no position coordinate of its own.
-    pub fn coupling_energy(&self, model: &Model, data: &Data) -> Result<f64, ThermostatError> {
+    pub fn coupling_energy(&self, model: &MjModel, data: &MjData) -> Result<f64, ThermostatError> {
         self.validate(model)?;
         let x = |dof| data.qpos[qpos_index(model, dof)];
         Ok(self
@@ -264,7 +264,7 @@ impl PairwiseCoupling {
 }
 
 impl PassiveComponent for PairwiseCoupling {
-    fn apply(&self, model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
         for (&(i, j), &j_k) in self.edges.iter().zip(&self.coupling_j) {
             let xi = data.qpos[qpos_index(model, i)];
             let xj = data.qpos[qpos_index(model, j)];
@@ -274,11 +274,15 @@ impl PassiveComponent for PairwiseCoupling {
         }
     }
 
+    fn potential_energy(&self, model: &MjModel, data: &MjData) -> Option<f64> {
+        self.coupling_energy(model, data).ok()
+    }
+
     fn as_diagnose(&self) -> Option<&dyn Diagnose> {
         Some(self)
     }
 
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         self.edges.iter().try_for_each(|&(i, j)| {
             check_position_dof(model, i, "PairwiseCoupling")?;
             check_position_dof(model, j, "PairwiseCoupling")
@@ -316,9 +320,9 @@ mod tests {
     use crate::params::refused_parameter;
 
     /// An `n`-slide chain at positions `x`.
-    fn chain_at(x: &[f64]) -> (Model, Data) {
-        let model = sim_core::test_fixtures::bistable_chain(x.len());
-        let mut data = model.make_data();
+    fn chain_at(x: &[f64]) -> (MjModel, MjData) {
+        let model = sim_bridge::fixtures::bistable_chain(x.len());
+        let mut data = mujoco::make_data(&model);
         for (i, &xi) in x.iter().enumerate() {
             data.qpos[i] = xi;
         }

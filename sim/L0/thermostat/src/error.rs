@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use sim_core::Integrator;
+use mujoco::Integrator;
 
 /// Why a passive component, or a [`PassiveStack`](crate::PassiveStack), refuses a model, or a
 /// component's constructor refuses its parameters.
@@ -131,8 +131,9 @@ pub enum ThermostatError {
         /// What the parameter must be.
         requirement: &'static str,
     },
-    /// The model's timestep is not positive and finite. sim-core's `step` and `forward`
-    /// refuse such a model too (`StepError::InvalidTimestep`); install refuses it first.
+    /// The model's timestep is not positive and finite. `sim_bridge::step_checked` and
+    /// `sim_bridge::forward_checked` refuse such a model too (`StepError::InvalidTimestep`);
+    /// install refuses it first.
     InvalidTimestep {
         /// The component's type name.
         component: &'static str,
@@ -149,9 +150,9 @@ pub enum ThermostatError {
         /// The model's timestep.
         timestep: f64,
     },
-    /// The model already has a passive callback (`Model::cb_passive`), from another stack or
-    /// set directly. A model holds one, so installing would replace it; call
-    /// `Model::clear_passive_callback` first to replace it on purpose.
+    /// The model already has a passive callback (`model.callbacks.passive`), from another stack
+    /// or set directly. A model holds one, so installing would replace it; clear
+    /// `model.callbacks.passive = None` first to replace it on purpose.
     PassiveCallbackInstalled,
     /// Any other reason, for components outside this crate.
     Other {
@@ -278,7 +279,7 @@ impl fmt::Display for ThermostatError {
             ),
             Self::PassiveCallbackInstalled => write!(
                 f,
-                "the model already has a passive callback; call Model::clear_passive_callback \
+                "the model already has a passive callback; clear model.callbacks.passive \
                  first to replace it"
             ),
             Self::Other { component, reason } => write!(f, "{component}: {reason}"),

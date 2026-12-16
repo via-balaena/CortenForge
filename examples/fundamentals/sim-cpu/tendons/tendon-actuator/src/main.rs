@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, joint_id, load_xml, tendon_id};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -116,10 +117,10 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let ls = m.joint_id("L_hinge").unwrap();
-                    let rs = m.joint_id("R_hinge").unwrap();
-                    let la = d.qpos[m.jnt_qpos_adr[ls]].to_degrees();
-                    let ra = d.qpos[m.jnt_qpos_adr[rs]].to_degrees();
+                    let ls = joint_id(m, "L_hinge").unwrap();
+                    let rs = joint_id(m, "R_hinge").unwrap();
+                    let la = d.qpos[usize::try_from(m.jnt_qposadr[ls]).unwrap_or(0)].to_degrees();
+                    let ra = d.qpos[usize::try_from(m.jnt_qposadr[rs]).unwrap_or(0)].to_degrees();
                     format!(
                         "L={la:+6.1}\u{00b0}  R={ra:+6.1}\u{00b0}  diff={:+.1}\u{00b0}",
                         la - ra
@@ -154,9 +155,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
     let rest_l = data.ten_length[0];
 
     let mat_l = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
@@ -211,7 +212,7 @@ fn draw_tendon_path(
     data: Res<PhysicsData>,
     rest: Res<RestLength>,
 ) {
-    let tid = model.tendon_id("L_tendon").expect("tendon");
+    let tid = tendon_id(&model, "L_tendon").expect("tendon");
     let delta = data.ten_length[tid] - rest.0;
     let color = tendon_color_bipolar((delta / 0.15) as f32);
 
@@ -224,10 +225,10 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Tendon vs Joint \u{2014} same input, different output");
 
-    let ls = model.joint_id("L_hinge").expect("L_hinge");
-    let rs = model.joint_id("R_hinge").expect("R_hinge");
-    let la = data.qpos[model.jnt_qpos_adr[ls]];
-    let ra = data.qpos[model.jnt_qpos_adr[rs]];
+    let ls = joint_id(&model, "L_hinge").expect("L_hinge");
+    let rs = joint_id(&model, "R_hinge").expect("R_hinge");
+    let la = data.qpos[usize::try_from(model.jnt_qposadr[ls]).unwrap_or(0)];
+    let ra = data.qpos[usize::try_from(model.jnt_qposadr[rs]).unwrap_or(0)];
 
     hud.raw(format!("L (tendon):  {:+7.2}\u{00b0}", la.to_degrees()));
     hud.raw(format!("R (joint):   {:+7.2}\u{00b0}", ra.to_degrees()));
@@ -253,10 +254,10 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let ls = model.joint_id("L_hinge").expect("L_hinge");
-    let rs = model.joint_id("R_hinge").expect("R_hinge");
-    let la = data.qpos[model.jnt_qpos_adr[ls]];
-    let ra = data.qpos[model.jnt_qpos_adr[rs]];
+    let ls = joint_id(&model, "L_hinge").expect("L_hinge");
+    let rs = joint_id(&model, "R_hinge").expect("R_hinge");
+    let la = data.qpos[usize::try_from(model.jnt_qposadr[ls]).unwrap_or(0)];
+    let ra = data.qpos[usize::try_from(model.jnt_qposadr[rs]).unwrap_or(0)];
     state.max_divergence = state.max_divergence.max((la - ra).abs());
 
     if !harness.reported() || state.reported {

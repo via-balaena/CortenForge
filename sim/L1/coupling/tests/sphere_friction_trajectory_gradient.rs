@@ -40,8 +40,8 @@
 // A missing/malformed fixture (MJCF load, body index) surfaces as a test panic.
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A free-joint platen pressed onto a pinned soft block, pushed sideways by tilted gravity
 // `gx = 2.0`. The sphere's south pole sits 0.007 into the d_hat = 0.01 contact band over the rest
@@ -73,8 +73,8 @@ fn build_grip(fric_mu: f64) -> StaggeredCoupling {
 
 fn build(soft_mu: f64, fric_mu: f64) -> StaggeredCoupling {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, soft_mu, 1.0e-3, KAPPA, 1.0e-2, DAMPING,
     )

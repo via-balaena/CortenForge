@@ -27,8 +27,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::Vec3;
 
 const PLATEN_MJCF: &str = r#"<mujoco>
@@ -50,8 +50,8 @@ const SPHERE_R: f64 = 0.08;
 #[test]
 fn sphere_total_force_jacobian_wrt_height_matches_resolve_fd() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     // Same block / contact params as the plane S3 gate (n_per_edge=4, edge=0.1,
     // μ=3e4, dt=1e-3, κ=3e4, d̂=1e-2), but with a finite sphere collider.
     let coupling: StaggeredCoupling = StaggeredCoupling::new(
@@ -116,8 +116,8 @@ fn sphere_total_force_jacobian_wrt_height_matches_resolve_fd() {
 #[test]
 fn sphere_total_force_jacobian_wrt_lateral_centre_matches_resolve_fd() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, KAPPA, 1.0e-2, 12.0,
     )

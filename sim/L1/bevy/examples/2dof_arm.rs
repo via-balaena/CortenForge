@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use sim_bevy::camera::OrbitCamera;
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
 use sim_bevy::prelude::{SimViewerPlugin, load_model, spawn_model_geoms};
+use sim_bridge::{body_xmat, body_xpos, forward_checked, step_checked};
 
 // ============================================================================
 // MJCF Model Definition
@@ -159,12 +160,12 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let model = load_model(ARM_MJCF).expect("Failed to load MJCF");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Set home pose
     data.qpos[0] = HOME_THETA1;
     data.qpos[1] = HOME_THETA2;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Auto-spawn visual entities for all geoms (upper arm + forearm capsules)
     spawn_model_geoms(
@@ -269,7 +270,7 @@ fn restart(
     data.time = 0.0;
     data.qpos[0] = HOME_THETA1;
     data.qpos[1] = HOME_THETA2;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     trail.points.clear();
     timer.last_print_time = -1.0;
@@ -278,9 +279,9 @@ fn restart(
 /// Step physics in sync with wall-clock time.
 fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -292,8 +293,8 @@ fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: 
 /// Uses the forearm body's xpos (= elbow world position) and xmat (= forearm
 /// orientation) to transform the local tip offset (L₂, 0, 0) into world frame.
 fn measured_tip(data: &PhysicsData) -> (f64, f64) {
-    let elbow = &data.xpos[FOREARM_BODY];
-    let mat = &data.xmat[FOREARM_BODY];
+    let elbow = body_xpos(data, FOREARM_BODY);
+    let mat = body_xmat(data, FOREARM_BODY);
     // tip = elbow + forearm_rotation * (L2, 0, 0)
     // Matrix * (L2, 0, 0) = first column * L2
     let tip_x = elbow.x + mat[(0, 0)] * L2;

@@ -54,7 +54,7 @@ fn main() {
     let mut model = mechanism
         .to_model(1.0, 0.3)
         .expect("failed to build sim model");
-    model.add_ground_plane();
+    sim_bridge::add_ground_plane(&mut model);
 
     eprintln!();
     eprintln!("  Rest Diagnostics");
@@ -63,12 +63,12 @@ fn main() {
     eprintln!("  Initial z: {:.2} mm", model.qpos0[2]);
     eprintln!(
         "  Gravity: ({:.1}, {:.1}, {:.1}) mm/s²",
-        model.gravity.x, model.gravity.y, model.gravity.z
+        model.opt.gravity[0], model.opt.gravity[1], model.opt.gravity[2]
     );
     eprintln!();
 
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward kinematics");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data).expect("forward kinematics");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {

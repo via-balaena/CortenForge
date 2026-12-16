@@ -30,6 +30,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -40,8 +41,8 @@ use sim_bevy::materials::MetalPreset;
 use sim_bevy::multi_scene::{
     PhysicsScenes, spawn_scene_geoms_with, sync_batch_geoms, sync_scene_geom_transforms,
 };
-use sim_core::batch::BatchSim;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{BatchSim, forward_checked, load_xml};
 
 // ── Config ───────────────────────────────────────────────────────────────
 
@@ -147,7 +148,7 @@ struct LanderMaterials {
 #[derive(Resource)]
 struct BatchResource {
     batch: BatchSim,
-    model: Arc<sim_core::Model>,
+    model: Arc<MjModel>,
     accumulator: f64,
     sim_time: f64,
     thrusts: [f64; NUM_ENVS],
@@ -212,11 +213,11 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = Arc::new(sim_mjcf::load_model(MJCF).expect("MJCF should parse"));
+    let model = Arc::new(load_xml(MJCF).expect("MJCF should parse"));
 
     let mut batch = BatchSim::new(Arc::clone(&model), NUM_ENVS);
     for env in batch.envs_mut() {
-        env.forward(&model).expect("forward");
+        forward_checked(&model, env).expect("forward");
     }
 
     let mut thrusts = [0.0; NUM_ENVS];
@@ -244,8 +245,8 @@ fn setup(
 
     for i in 0..NUM_ENVS {
         let scene_model = (*model).clone();
-        let mut scene_data = scene_model.make_data();
-        scene_data.forward(&scene_model).expect("forward");
+        let mut scene_data = mujoco::make_data(&scene_model);
+        forward_checked(&scene_model, &mut scene_data).expect("forward");
 
         let id = scenes.add(format!("{:.1}N", thrusts[i]), scene_model, scene_data);
 
@@ -316,7 +317,7 @@ fn step_batch(mut res: ResMut<BatchResource>, time: Res<Time>) {
     let wall_dt = time.delta_secs_f64();
     res.accumulator += wall_dt;
 
-    let dt_sim = res.batch.model().timestep;
+    let dt_sim = res.batch.model().opt.timestep;
     let mut steps = 0;
 
     while res.accumulator >= dt_sim && steps < 200 {
@@ -409,7 +410,7 @@ fn step_batch(mut res: ResMut<BatchResource>, time: Res<Time>) {
     if steps > 0 {
         let model = Arc::clone(&res.model);
         for env in res.batch.envs_mut() {
-            let _ = env.forward(&model);
+            mujoco::forward(&model, env);
         }
     }
 }

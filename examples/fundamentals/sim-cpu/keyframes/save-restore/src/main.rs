@@ -2,8 +2,8 @@
 //!
 //! A single-link pendulum cycles through 3 named keyframes (rest, horizontal,
 //! inverted) every 3 seconds. Demonstrates `<key>` MJCF elements,
-//! `model.keyframe_id()` for name lookup, and `Data::reset_to_keyframe()` for
-//! full state restoration.
+//! `sim_bridge::name2id` (`ObjType::Key`) for name lookup, and
+//! `mujoco::reset_data_keyframe()` for full state restoration.
 //!
 //! Validates:
 //! - qpos/qvel match keyframe values exactly after each reset
@@ -24,6 +24,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::ObjType;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -35,7 +36,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, dim, forward_checked, load_xml, name2id, print_report, total_energy};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -144,20 +145,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Look up keyframe indices by name.
     let keyframe_ids: [usize; 3] = std::array::from_fn(|i| {
-        model
-            .keyframe_id(KEYFRAME_NAMES[i])
+        name2id(&model, ObjType::Key, KEYFRAME_NAMES[i])
             .unwrap_or_else(|| panic!("keyframe '{}' not found", KEYFRAME_NAMES[i]))
     });
 
     // Start from the first keyframe.
-    data.reset_to_keyframe(&model, keyframe_ids[0])
-        .expect("reset");
-    data.forward(&model).expect("forward");
+    mujoco::reset_data_keyframe(&model, &mut data, keyframe_ids[0]);
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} DOFs",
@@ -165,7 +164,7 @@ fn setup(
     );
     println!(
         "  Keyframes: {} ({})\n",
-        model.nkeyframe,
+        model.nkey,
         KEYFRAME_NAMES.join(", ")
     );
 
@@ -218,8 +217,8 @@ fn reset_cycle(
         let qpos_before = data.qpos[0];
         let qvel_before = data.qvel[0];
 
-        data.reset_to_keyframe(&model, kf_idx).expect("reset");
-        data.forward(&model).expect("forward");
+        mujoco::reset_data_keyframe(&model, &mut data, kf_idx);
+        forward_checked(&model, &mut data).expect("forward");
         state.last_reset = data.time;
 
         println!(
@@ -242,7 +241,7 @@ fn update_hud(data: Res<PhysicsData>, state: Res<ResetState>, mut hud: ResMut<Ph
     hud.scalar("qpos (rad)", data.qpos[0], 4);
     hud.scalar("qvel (rad/s)", data.qvel[0], 4);
 
-    let e = data.total_energy();
+    let e = total_energy(&data);
     hud.scalar("E_total", e, 4);
     hud.scalar("time", data.time, 1);
 }
@@ -283,8 +282,11 @@ fn reset_diagnostics(
         let t_since = data.time - state.last_reset;
         if t_since < 0.01 {
             let kf_idx = state.keyframe_ids[state.current_idx];
-            let kf = &model.keyframes[kf_idx];
-            if data.qpos[0] == kf.qpos[0] && data.qvel[0] == kf.qvel[0] {
+            let nq = dim(model.nq);
+            let nv = dim(model.nv);
+            let kf_qpos = &model.key_qpos[kf_idx * nq..(kf_idx + 1) * nq];
+            let kf_qvel = &model.key_qvel[kf_idx * nv..(kf_idx + 1) * nv];
+            if data.qpos[0] == kf_qpos[0] && data.qvel[0] == kf_qvel[0] {
                 val.exact_resets += 1;
             }
         }

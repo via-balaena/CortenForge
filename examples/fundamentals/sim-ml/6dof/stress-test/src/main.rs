@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_ml_chassis::{
     Activation, AutogradStochasticPolicy, Environment, LinearPolicy, MlpPolicy, Policy, SimEnv,
     StochasticPolicy, Tensor, VecEnv,
@@ -74,10 +74,11 @@ fn check_vec_env_parity() -> Check {
                     -err
                 })
                 .done(|_m, d| {
-                    let dist_sq = d
-                        .site_xpos
-                        .first()
-                        .map_or(f64::MAX, |s| s.x * s.x + s.y * s.y + s.z * s.z);
+                    if d.site_xpos.len() < 3 {
+                        return false;
+                    }
+                    let s = sim_bridge::site_xpos(d, 0);
+                    let dist_sq = s.x * s.x + s.y * s.y + s.z * s.z;
                     dist_sq < 0.05 * 0.05
                 })
                 .truncated(|_m, d| d.time > 5.0)
@@ -177,7 +178,7 @@ fn check_done_reachable() -> Check {
         for j in 0..6 {
             data.qvel[j] = 0.0;
         }
-        data.forward(&model).expect("forward");
+        sim_bridge::forward_checked(&model, data).expect("forward");
     }
 
     let actions = Tensor::zeros(&[1, 6]);
@@ -256,7 +257,7 @@ fn env_reset_with_qpos(env: &mut VecEnv, qpos: &[f64; 6]) {
     for j in 0..6 {
         data.qvel[j] = 0.0;
     }
-    data.forward(&model).expect("forward");
+    sim_bridge::forward_checked(&model, data).expect("forward");
 }
 
 // ── Check 6: Auto-reset terminal_obs ────────────────────────────────────

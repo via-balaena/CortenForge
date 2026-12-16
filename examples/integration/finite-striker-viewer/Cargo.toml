@@ -11,8 +11,10 @@ publish = false
 sim-coupling = { workspace = true }
 # Vec3 / VertexId + the measured Ecoflex buffer material (mu) — the soft-side block params.
 sim-soft = { workspace = true }
-# load_model — the static anchor body that hosts the coupling (the striker is kinematic).
-sim-mjcf = { workspace = true }
+# Pure-Rust MuJoCo data construction for the static anchor body hosting the coupling.
+mujoco = { workspace = true }
+# load_xml — the static anchor body that hosts the coupling (the striker is kinematic).
+sim-bridge = { workspace = true }
 # build_soft_mesh + apply_soft_positions — the soft-body deformed-mesh build + per-frame replay path.
 sim-bevy-soft = { workspace = true }
 # UpAxis::PlusZ (sim +Z-up → Bevy +Y-up swap) + OrbitCamera / OrbitCameraPlugin.

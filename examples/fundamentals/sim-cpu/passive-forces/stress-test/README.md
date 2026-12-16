@@ -2,7 +2,7 @@
 
 Headless validation of all passive force subsystems: fluid drag (inertia-box
 and ellipsoid models), wind interaction, spring mechanics, damper mechanics,
-ImplicitSpringDamper mode, and disable flags.
+implicit-integrator passive force summation, and disable flags.
 
 ## Checks (18)
 
@@ -23,7 +23,7 @@ ImplicitSpringDamper mode, and disable flags.
 | 13 | Spring + gravity equilibrium | Vertical slide settles at q = -mg/k |
 | 14 | Damper dissipation | Total energy monotonically decreases |
 | 15 | Damper force proportional to velocity | F = -b*qvel to machine precision |
-| 16 | ImplicitSpringDamper suppression | qfrc_spring=0, qfrc_damper=0, fluid still computed |
+| 16 | Implicit integrator passive forces | `integrator="implicit"` computes spring, damper, fluid and sums into `qfrc_passive` |
 | 17 | DISABLE_SPRING | Spring zeroed, damper still active |
 | 18 | DISABLE_DAMPER | Damper zeroed, spring still active |
 

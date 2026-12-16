@@ -16,7 +16,7 @@
 //! ```
 
 use bevy::prelude::*;
-use sim_core::Model;
+use mujoco::MjModel;
 
 use crate::model_data::ModelGeomIndex;
 
@@ -93,12 +93,12 @@ impl MetalPreset {
 ///
 /// Returns `true` if the geom was found and updated.
 pub fn override_geom_material_by_name(
-    model: &Model,
+    model: &MjModel,
     geom_name: &str,
     material: Handle<StandardMaterial>,
     query: &mut Query<(&ModelGeomIndex, &mut MeshMaterial3d<StandardMaterial>)>,
 ) -> bool {
-    let Some(&index) = model.geom_name_to_id.get(geom_name) else {
+    let Some(index) = sim_bridge::geom_id(model, geom_name) else {
         return false;
     };
     override_geom_material_by_index(index, material, query)
@@ -128,19 +128,14 @@ pub fn override_geom_material_by_index(
 /// Takes a slice of `(geom_name, material_handle)` pairs.
 /// Returns the number of geoms successfully updated.
 pub fn override_geom_materials_by_name(
-    model: &Model,
+    model: &MjModel,
     overrides: &[(&str, Handle<StandardMaterial>)],
     query: &mut Query<(&ModelGeomIndex, &mut MeshMaterial3d<StandardMaterial>)>,
 ) -> usize {
     // Build index→material map from name→material pairs
     let index_map: Vec<(usize, Handle<StandardMaterial>)> = overrides
         .iter()
-        .filter_map(|(name, mat)| {
-            model
-                .geom_name_to_id
-                .get(*name)
-                .map(|&idx| (idx, mat.clone()))
-        })
+        .filter_map(|(name, mat)| sim_bridge::geom_id(model, name).map(|idx| (idx, mat.clone())))
         .collect();
 
     let mut count = 0;
@@ -167,7 +162,7 @@ pub fn override_geom_materials_by_name(
 ///
 /// Returns the number of geoms successfully updated.
 pub fn override_geom_materials_by_name_with(
-    model: &Model,
+    model: &MjModel,
     overrides: &[(&str, Handle<StandardMaterial>)],
     query: &mut Query<(
         Entity,
@@ -181,10 +176,7 @@ pub fn override_geom_materials_by_name_with(
     let index_map: Vec<(usize, Handle<StandardMaterial>, &str)> = overrides
         .iter()
         .filter_map(|(name, mat)| {
-            model
-                .geom_name_to_id
-                .get(*name)
-                .map(|&idx| (idx, mat.clone(), *name))
+            sim_bridge::geom_id(model, name).map(|idx| (idx, mat.clone(), *name))
         })
         .collect();
 

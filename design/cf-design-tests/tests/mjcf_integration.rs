@@ -6,7 +6,9 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
 
+use mujoco::MjData;
 use nalgebra::{Point3, Vector3};
+use sim_bridge::{body_xpos, dim, load_xml, step_checked};
 
 use cf_design::{
     ActuatorDef, ActuatorKind, InfillKind, JointDef, JointKind, Material, Mechanism, Part, Solid,
@@ -143,11 +145,11 @@ fn mjcf_parse_round_trip() {
     let mechanism = two_part_mechanism();
     let xml = mechanism.to_mjcf(2.0).expect("to_mjcf");
 
-    // Parse the generated MJCF through sim-mjcf.
-    let model = sim_mjcf::load_model(&xml)
-        .unwrap_or_else(|e| panic!("sim-mjcf failed to parse cf-design MJCF: {e}"));
+    // Parse the generated MJCF through pure-Rust MuJoCo.
+    let model =
+        load_xml(&xml).unwrap_or_else(|e| panic!("mujoco failed to parse cf-design MJCF: {e}"));
 
-    // sim-core counts worldbody as body 0: 1 (world) + 2 (palm, finger) = 3.
+    // MuJoCo counts worldbody as body 0: 1 (world) + 2 (palm, finger) = 3.
     assert_eq!(model.nbody, 3, "expected 3 bodies (world + palm + finger)");
     assert_eq!(model.njnt, 1, "expected 1 joint (knuckle)");
     assert_eq!(model.ngeom, 2, "expected 2 geoms (one per part)");
@@ -158,8 +160,8 @@ fn mjcf_bio_gripper_parse() {
     let mechanism = bio_gripper_mechanism();
     let xml = mechanism.to_mjcf(2.0).expect("to_mjcf");
 
-    let model = sim_mjcf::load_model(&xml)
-        .unwrap_or_else(|e| panic!("sim-mjcf failed to parse bio-gripper MJCF: {e}"));
+    let model =
+        load_xml(&xml).unwrap_or_else(|e| panic!("mujoco failed to parse bio-gripper MJCF: {e}"));
 
     // 1 (world) + 3 (palm + 2 fingers) = 4 bodies, 2 joints.
     assert_eq!(model.nbody, 4, "expected 4 bodies (world + 3 parts)");
@@ -177,9 +179,9 @@ fn mjcf_simulation_step() {
     let mechanism = two_part_mechanism();
     let xml = mechanism.to_mjcf(2.0).expect("to_mjcf");
 
-    let model = sim_mjcf::load_model(&xml).unwrap_or_else(|e| panic!("load_model failed: {e}"));
+    let model = load_xml(&xml).unwrap_or_else(|e| panic!("load_xml failed: {e}"));
 
-    let mut data = model.make_data();
+    let mut data = MjData::new(&model);
 
     // The hinge joint has 1 DOF → qpos should have at least 1 element.
     assert!(
@@ -188,10 +190,9 @@ fn mjcf_simulation_step() {
     );
 
     // Step 100 times — the primary goal is verifying the full pipeline
-    // (cf-design → MJCF → sim-mjcf parse → sim-core step) works without crash.
+    // (cf-design → MJCF → mujoco parse → step) works without crash.
     for _ in 0..100 {
-        data.step(&model)
-            .unwrap_or_else(|e| panic!("step failed: {e}"));
+        step_checked(&model, &mut data).unwrap_or_else(|e| panic!("step failed: {e}"));
     }
 
     // Verify simulation ran (time advanced).
@@ -323,9 +324,9 @@ fn phase3_bio_gripper_full_integration() {
         "MJCF should contain damping attribute from flex joints"
     );
 
-    // ── sim-mjcf parse ──────────────────────────────────────────────
-    let model = sim_mjcf::load_model(&xml)
-        .unwrap_or_else(|e| panic!("sim-mjcf failed to parse Phase 3 gripper: {e}"));
+    // ── MuJoCo parse ────────────────────────────────────────────────
+    let model =
+        load_xml(&xml).unwrap_or_else(|e| panic!("mujoco failed to parse Phase 3 gripper: {e}"));
 
     // 1 (world) + 5 parts = 6 bodies.
     assert_eq!(model.nbody, 6, "expected 6 bodies (world + 5 parts)");
@@ -335,10 +336,9 @@ fn phase3_bio_gripper_full_integration() {
     assert_eq!(model.nu, 1, "expected 1 actuator");
 
     // ── Simulate ────────────────────────────────────────────────────
-    let mut data = model.make_data();
+    let mut data = MjData::new(&model);
     for _ in 0..100 {
-        data.step(&model)
-            .unwrap_or_else(|e| panic!("step failed: {e}"));
+        step_checked(&model, &mut data).unwrap_or_else(|e| panic!("step failed: {e}"));
     }
     assert!(
         data.time > 0.0,
@@ -458,25 +458,22 @@ fn phase5_parameterized_grasp_optimization() {
                 "<geom type=\"plane\" size=\"50 50 0.1\"/>\n    ",
             );
 
-            let model =
-                sim_mjcf::load_model(&xml).unwrap_or_else(|e| panic!("load_model failed: {e}"));
-            let mut data = model.make_data();
+            let model = load_xml(&xml).unwrap_or_else(|e| panic!("load_xml failed: {e}"));
+            let mut data = MjData::new(&model);
 
             // Settle: let initial impact transients dissipate.
             let settle_steps = 200;
             let measure_steps = 300;
             for _ in 0..settle_steps {
-                data.step(&model)
-                    .unwrap_or_else(|e| panic!("step failed: {e}"));
+                step_checked(&model, &mut data).unwrap_or_else(|e| panic!("step failed: {e}"));
             }
 
             // Measure: mean resting height over the window.
             let mut height_sum = 0.0_f64;
-            let ball = model.nbody - 1;
+            let ball = dim(model.nbody) - 1;
             for _ in 0..measure_steps {
-                data.step(&model)
-                    .unwrap_or_else(|e| panic!("step failed: {e}"));
-                height_sum += data.xpos[ball].z;
+                step_checked(&model, &mut data).unwrap_or_else(|e| panic!("step failed: {e}"));
+                height_sum += body_xpos(&data, ball).z;
             }
             let height = height_sum / f64::from(measure_steps);
             assert!(

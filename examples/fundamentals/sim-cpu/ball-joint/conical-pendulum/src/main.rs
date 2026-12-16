@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::quat_rotation_angle;
+use sim_bridge::validation::quat_rotation_angle;
+use sim_bridge::{dim, total_energy};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -111,15 +112,17 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let q = d.joint_qpos(m, 0);
+                    let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                    let q = &d.qpos[q_adr..q_adr + 4];
                     let angle = quat_rotation_angle(q[0], q[1], q[2], q[3]);
-                    let energy = d.energy_kinetic + d.energy_potential;
+                    let energy = total_energy(d);
                     format!("tilt={:.1}°  E={energy:.4}J", angle.to_degrees())
                 })
                 .track_quat_norm(
                     "Quat norm",
                     |m, d| {
-                        let q = d.joint_qpos(m, 0);
+                        let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                        let q = &d.qpos[q_adr..q_adr + 4];
                         (q[0], q[1], q[2], q[3])
                     },
                     1e-10,
@@ -146,12 +149,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // ── Initial tilt: 25° about X axis ──────────────────────────────────
     let half = TILT_ANGLE / 2.0;
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = dim(i64::from(model.jnt_qposadr[0]));
     data.qpos[qpos_adr] = half.cos();
     data.qpos[qpos_adr + 1] = half.sin();
     data.qpos[qpos_adr + 2] = 0.0;
@@ -159,13 +162,13 @@ fn setup(
 
     // ── Initial angular velocity: ω about world Z, expressed in body frame ─
     // Body is tilted θ about X, so world Z in body frame = [0, sin(θ), cos(θ)]
-    let dof_adr = model.jnt_dof_adr[0];
+    let dof_adr = dim(i64::from(model.jnt_dofadr[0]));
     let omega = conical_omega();
     data.qvel[dof_adr] = 0.0;
     data.qvel[dof_adr + 1] = omega * TILT_ANGLE.sin();
     data.qvel[dof_adr + 2] = omega * TILT_ANGLE.cos();
 
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} DOFs\n",

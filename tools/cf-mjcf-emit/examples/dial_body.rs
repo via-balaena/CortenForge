@@ -9,7 +9,7 @@ use cf_mjcf_emit::build;
 use cf_msk_lib::anthro::{AnthroSource, Sex};
 use cf_msk_lib::{ParamSource, realize};
 use cf_osim::parse_leg_chain;
-use sim_mjcf::load_model;
+use sim_bridge::load_xml;
 
 fn main() {
     let path = format!(
@@ -33,7 +33,7 @@ fn main() {
         let model = realize(&t, &src.params(&t));
         let femur = model.segment_axial_length("femur_r", "tibia_r") * 1000.0;
         let tibia = model.segment_axial_length("tibia_r", "talus_r") * 1000.0;
-        let ok = load_model(&build(&t, &src).mjcf).is_ok();
+        let ok = load_xml(&build(&t, &src).mjcf).is_ok();
         println!("{label:<28} {femur:>8.1} {tibia:>8.1}  {ok}");
     }
 }

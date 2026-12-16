@@ -21,6 +21,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::JointType;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -31,7 +32,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_urdf};
 
 // ── URDF Model ───────────────────────────────────────────────────────────
 
@@ -103,8 +105,8 @@ fn main() {
                 .report_at(8.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let angle = d.joint_qpos(m, 0)[0];
-                    let vel = d.joint_qvel(m, 0)[0];
+                    let angle = d.qpos[usize::try_from(m.jnt_qposadr[0]).unwrap_or(0)];
+                    let vel = d.qvel[usize::try_from(m.jnt_dofadr[0]).unwrap_or(0)];
                     format!(
                         "angle={:.1}°  vel={vel:.2} rad/s  revs={:.1}",
                         angle.to_degrees(),
@@ -133,8 +135,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_urdf::load_urdf_model(WHEEL_URDF).expect("URDF should parse");
-    let data = model.make_data();
+    let model = load_urdf(WHEEL_URDF).expect("URDF should parse");
+    let mut data = mujoco::make_data(&model);
+    let _ = forward_checked(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} geoms",
@@ -142,7 +145,8 @@ fn setup(
     );
     println!(
         "  Joint type: {:?}, limited: {}\n",
-        model.jnt_type[0], model.jnt_limited[0]
+        JointType::try_from(model.jnt_type[0]).ok(),
+        model.jnt_limited[0]
     );
 
     spawn_model_geoms(
@@ -173,8 +177,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("URDF Continuous Wheel");
 
-    let angle = data.joint_qpos(&model, 0)[0];
-    let vel = data.joint_qvel(&model, 0)[0];
+    let angle = data.qpos[usize::try_from(model.jnt_qposadr[0]).unwrap_or(0)];
+    let vel = data.qvel[usize::try_from(model.jnt_dofadr[0]).unwrap_or(0)];
     let revs = angle / (2.0 * std::f64::consts::PI);
 
     hud.scalar("angle (deg)", angle.to_degrees(), 1);
@@ -202,7 +206,7 @@ fn wheel_diagnostics(
     }
     val.reported = true;
 
-    let is_hinge = model.jnt_type[0] == sim_core::MjJointType::Hinge;
+    let is_hinge = model.jnt_type[0] == JointType::Hinge as i32;
     let is_unlimited = !model.jnt_limited[0];
 
     // Check that velocity matches alpha * t
@@ -219,7 +223,8 @@ fn wheel_diagnostics(
             pass: is_hinge && is_unlimited,
             detail: format!(
                 "type={:?}, limited={}",
-                model.jnt_type[0], model.jnt_limited[0]
+                JointType::try_from(model.jnt_type[0]).ok(),
+                model.jnt_limited[0]
             ),
         },
         Check {

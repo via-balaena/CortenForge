@@ -39,6 +39,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{quat_from_physics_matrix, vec3_from_vector};
 use sim_bevy::examples::{
@@ -49,8 +50,16 @@ use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{
     ModelGeomIndex, PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with,
 };
-use sim_core::mj_jac_site;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{
+    Check, dim, forward_checked, geom_xmat, geom_xpos, jac_site, load_xml, print_report, sensor_id,
+    sensor_slice, site_id, site_xpos, step_checked,
+};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -127,7 +136,7 @@ struct JacobianConfig {
 /// Second data instance for the stale arm (both arms have identical physics)
 #[derive(Resource)]
 struct StaleArmData {
-    data: sim_core::Data,
+    data: MjData,
 }
 
 /// Per-frame arrow data for both arms
@@ -171,8 +180,8 @@ fn main() {
                 .report_at(6.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let s = d.sensor_scalar(m, "s_jpos").unwrap_or(0.0);
-                    let e = d.sensor_scalar(m, "e_jpos").unwrap_or(0.0);
+                    let s = sensor_scalar(m, d, "s_jpos").unwrap_or(0.0);
+                    let e = sensor_scalar(m, d, "e_jpos").unwrap_or(0.0);
                     format!("shoulder={s:.3}  elbow={e:.3}")
                 }),
         )
@@ -199,28 +208,29 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = SHOULDER_INIT;
     data.qpos[1] = ELBOW_INIT;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let site_id = model.site_id("end_effector").expect("site should exist");
+    let site = site_id(&model, "end_effector").expect("site should exist");
+    let nv = dim(model.nv);
 
     // Compute stale Jacobian at initial configuration (frozen forever)
-    let (stale_jacp_mat, _) = mj_jac_site(&model, &data, site_id);
-    let mut stale_jacp = vec![vec![0.0; model.nv]; 3];
+    let (stale_jacp_mat, _) = jac_site(&model, &data, site);
+    let mut stale_jacp = vec![vec![0.0; nv]; 3];
     for row in 0..3 {
-        for col in 0..model.nv {
+        for col in 0..nv {
             stale_jacp[row][col] = stale_jacp_mat[(row, col)];
         }
     }
 
     // Check Jacobian at zero configuration (analytical verification)
-    let mut zero_data = model.make_data();
-    zero_data.forward(&model).expect("forward");
-    let (jacp_zero, _) = mj_jac_site(&model, &zero_data, site_id);
+    let mut zero_data = mujoco::make_data(&model);
+    forward_checked(&model, &mut zero_data).expect("forward");
+    let (jacp_zero, _) = jac_site(&model, &zero_data, site);
 
     let expected_shoulder_x = -(L1 + L2);
     let actual_shoulder_x = jacp_zero[(0, 0)];
@@ -236,10 +246,9 @@ fn setup(
     println!("    expected:          [{expected_shoulder_x:.4}, 0, 0]");
     println!("    error: {zero_config_err:.2e}");
     println!(
-        "    jacp dims: {}x{} (expect 3x{})\n",
+        "    jacp dims: {}x{} (expect 3x{nv})\n",
         jacp_zero.nrows(),
         jacp_zero.ncols(),
-        model.nv
     );
 
     // Correct arm (right side) — solid metal
@@ -299,11 +308,11 @@ fn setup(
     spawn_physics_hud(&mut commands);
 
     commands.insert_resource(JacobianConfig {
-        site_id,
+        site_id: site,
         zero_config_err,
         jacp_rows: jacp_zero.nrows(),
         jacp_cols: jacp_zero.ncols(),
-        nv: model.nv,
+        nv,
         stale_jacp,
     });
     commands.insert_resource(StaleArmData { data: stale_data });
@@ -323,19 +332,19 @@ fn step_and_compute(
     mut prev_correct: Local<Option<[f64; 3]>>,
     mut prev_stale: Local<Option<[f64; 3]>>,
 ) {
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
     let steps_per_frame = (dt.recip() * (1.0 / 60.0)).round() as usize;
     let steps_per_frame = steps_per_frame.max(1);
 
-    let site_id = config.site_id;
-    let nv = model.nv;
+    let site = config.site_id;
+    let nv = dim(model.nv);
 
     for _ in 0..steps_per_frame {
         // ── Correct arm: recompute Jacobian each step ──
-        let ee_before = data.site_xpos[site_id];
+        let ee_before = site_xpos(&data, site);
         let before_c = [ee_before.x, ee_before.y, ee_before.z];
 
-        let (jacp, _) = mj_jac_site(&model, &data, site_id);
+        let (jacp, _) = jac_site(&model, &data, site);
         let mut v_pred_c = [0.0; 3];
         for row in 0..3 {
             for col in 0..nv {
@@ -343,13 +352,14 @@ fn step_and_compute(
             }
         }
 
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
+        forward_checked(&model, &mut data).expect("forward");
 
-        let ee_after = data.site_xpos[site_id];
+        let ee_after = site_xpos(&data, site);
         let after_c = [ee_after.x, ee_after.y, ee_after.z];
 
         // ── Stale arm: same physics, stale Jacobian ──
-        let ee_before_s = stale.data.site_xpos[site_id];
+        let ee_before_s = site_xpos(&stale.data, site);
         let before_s = [ee_before_s.x, ee_before_s.y, ee_before_s.z];
 
         // Use the frozen Jacobian from t=0
@@ -360,9 +370,10 @@ fn step_and_compute(
             }
         }
 
-        stale.data.step(&model).expect("stale step");
+        step_checked(&model, &mut stale.data).expect("stale step");
+        forward_checked(&model, &mut stale.data).expect("stale forward");
 
-        let ee_after_s = stale.data.site_xpos[site_id];
+        let ee_after_s = site_xpos(&stale.data, site);
         let after_s = [ee_after_s.x, ee_after_s.y, ee_after_s.z];
 
         // ── Central FD for correct arm ──
@@ -414,13 +425,14 @@ fn sync_correct_transforms(
     data: Res<PhysicsData>,
     mut query: Query<(&ModelGeomIndex, &mut Transform), With<CorrectArm>>,
 ) {
+    let ngeom = data.0.geom_xpos.len() / 3;
     for (geom_idx, mut transform) in &mut query {
         let idx = geom_idx.0;
-        if idx < data.0.geom_xpos.len() {
-            let mut t = vec3_from_vector(&data.0.geom_xpos[idx]);
+        if idx < ngeom {
+            let mut t = vec3_from_vector(&geom_xpos(&data.0, idx));
             t.x += ARM_SPACING / 2.0;
             transform.translation = t;
-            transform.rotation = quat_from_physics_matrix(&data.0.geom_xmat[idx]);
+            transform.rotation = quat_from_physics_matrix(&geom_xmat(&data.0, idx));
         }
     }
 }
@@ -429,13 +441,14 @@ fn sync_stale_transforms(
     stale: Res<StaleArmData>,
     mut query: Query<(&ModelGeomIndex, &mut Transform), With<StaleArm>>,
 ) {
+    let ngeom = stale.data.geom_xpos.len() / 3;
     for (geom_idx, mut transform) in &mut query {
         let idx = geom_idx.0;
-        if idx < stale.data.geom_xpos.len() {
-            let mut t = vec3_from_vector(&stale.data.geom_xpos[idx]);
+        if idx < ngeom {
+            let mut t = vec3_from_vector(&geom_xpos(&stale.data, idx));
             t.x -= ARM_SPACING / 2.0;
             transform.translation = t;
-            transform.rotation = quat_from_physics_matrix(&stale.data.geom_xmat[idx]);
+            transform.rotation = quat_from_physics_matrix(&geom_xmat(&stale.data, idx));
         }
     }
 }
@@ -484,8 +497,8 @@ fn update_hud(
     hud.clear();
     hud.section("Jacobian");
 
-    let s_pos = data.sensor_scalar(&model, "s_jpos").unwrap_or(0.0);
-    let e_pos = data.sensor_scalar(&model, "e_jpos").unwrap_or(0.0);
+    let s_pos = sensor_scalar(&model, &data, "s_jpos").unwrap_or(0.0);
+    let e_pos = sensor_scalar(&model, &data, "e_jpos").unwrap_or(0.0);
 
     hud.scalar("shoulder", s_pos, 3);
     hud.scalar("elbow", e_pos, 3);

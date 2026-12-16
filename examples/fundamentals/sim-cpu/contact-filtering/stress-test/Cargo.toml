@@ -13,10 +13,10 @@ publish = false
 example_kind = "validator"
 
 [dependencies]
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
-# MJCF scene loader for the example physics scene
-sim-mjcf = { workspace = true }
+# Pure-Rust MuJoCo runtime model/data
+mujoco = { workspace = true }
+# Layer-0 bridge: XML loading, views, and checked stepping
+sim-bridge = { workspace = true }
 # Matrix / vector / rotation primitives for pose math
 nalgebra = { workspace = true }
 

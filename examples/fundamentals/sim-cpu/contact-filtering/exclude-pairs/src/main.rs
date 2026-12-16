@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -31,7 +32,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, dim, load_xml};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -78,6 +80,25 @@ const MJCF: &str = r#"
 </mujoco>
 "#;
 
+/// Count active geom-geom contacts between bodies `b1` and `b2`.
+fn contacts_between_bodies(model: &MjModel, data: &MjData, b1: usize, b2: usize) -> usize {
+    let ncon = dim(i64::from(data.ncon));
+    data.contact
+        .iter()
+        .take(ncon)
+        .filter(|c| {
+            if c.geom[0] < 0 || c.geom[1] < 0 {
+                return false;
+            }
+            let g1 = dim(i64::from(c.geom[0]));
+            let g2 = dim(i64::from(c.geom[1]));
+            let cb1 = dim(i64::from(model.geom_bodyid[g1]));
+            let cb2 = dim(i64::from(model.geom_bodyid[g2]));
+            (cb1 == b1 && cb2 == b2) || (cb1 == b2 && cb2 == b1)
+        })
+        .count()
+}
+
 // ── Bevy App ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -102,8 +123,8 @@ fn main() {
                 .report_at(5.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let ex = d.xpos[m.body_id("sphere_excluded").unwrap()].z;
-                    let nm = d.xpos[m.body_id("sphere_normal").unwrap()].z;
+                    let ex = body_xpos(d, body_id(m, "sphere_excluded").unwrap()).z;
+                    let nm = body_xpos(d, body_id(m, "sphere_normal").unwrap()).z;
                     format!("excluded={ex:.3} normal={nm:.3} ncon={}", d.ncon)
                 }),
         )
@@ -130,8 +151,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     let mat_platform =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
@@ -178,19 +199,19 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Exclude Pairs — Body-Pair Exclusion");
 
-    let pl = model.body_id("plat_left").expect("plat_left");
-    let ex = model.body_id("sphere_excluded").expect("excluded");
-    let pr = model.body_id("plat_right").expect("plat_right");
-    let nm = model.body_id("sphere_normal").expect("normal");
+    let pl = body_id(&model, "plat_left").expect("plat_left");
+    let ex = body_id(&model, "sphere_excluded").expect("excluded");
+    let pr = body_id(&model, "plat_right").expect("plat_right");
+    let nm = body_id(&model, "sphere_normal").expect("normal");
 
     hud.raw(String::from("LEFT (excluded):"));
-    hud.raw(format!("  sphere z={:.3}", data.xpos[ex].z));
-    let ex_con = data.contacts_between_bodies(&model, pl, ex);
+    hud.raw(format!("  sphere z={:.3}", body_xpos(&data, ex).z));
+    let ex_con = contacts_between_bodies(&model, &data, pl, ex);
     hud.raw(format!("  contacts: {ex_con}"));
 
     hud.raw(String::from("RIGHT (normal):"));
-    hud.raw(format!("  sphere z={:.3}", data.xpos[nm].z));
-    let nm_con = data.contacts_between_bodies(&model, pr, nm);
+    hud.raw(format!("  sphere z={:.3}", body_xpos(&data, nm).z));
+    let nm_con = contacts_between_bodies(&model, &data, pr, nm);
     hud.raw(format!("  contacts: {nm_con}"));
 
     hud.scalar("time", data.time, 1);
@@ -211,16 +232,16 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let pl = model.body_id("plat_left").expect("plat_left");
-    let ex = model.body_id("sphere_excluded").expect("excluded");
-    let pr = model.body_id("plat_right").expect("plat_right");
-    let nm = model.body_id("sphere_normal").expect("normal");
+    let pl = body_id(&model, "plat_left").expect("plat_left");
+    let ex = body_id(&model, "sphere_excluded").expect("excluded");
+    let pr = body_id(&model, "plat_right").expect("plat_right");
+    let nm = body_id(&model, "sphere_normal").expect("normal");
 
     state.max_excluded_contacts = state
         .max_excluded_contacts
-        .max(data.contacts_between_bodies(&model, pl, ex));
+        .max(contacts_between_bodies(&model, &data, pl, ex));
 
-    if data.contacts_between_bodies(&model, pr, nm) > 0 {
+    if contacts_between_bodies(&model, &data, pr, nm) > 0 {
         state.normal_ever_collided = true;
     }
 
@@ -229,9 +250,9 @@ fn diagnostics(
     }
     state.reported = true;
 
-    let ex_z = data.xpos[ex].z;
-    let nm_z = data.xpos[nm].z;
-    let plat_z = data.xpos[pl].z; // mocap, should be 0.0
+    let ex_z = body_xpos(&data, ex).z;
+    let nm_z = body_xpos(&data, nm).z;
+    let plat_z = body_xpos(&data, pl).z; // mocap, should be 0.0
 
     let checks = vec![
         Check {
@@ -262,6 +283,8 @@ fn diagnostics(
 
 #[cfg(test)]
 mod tests {
+    use sim_bridge::{body_name, dim, forward_checked, load_xml, step_checked};
+
     use super::MJCF;
 
     /// The settled contact set, pinned against MuJoCo 3.4.0.
@@ -288,24 +311,34 @@ mod tests {
     /// here — the bodies are still falling — and proved nothing.
     #[test]
     fn the_settled_contact_set_matches_mujoco() {
-        let model = sim_mjcf::load_model(MJCF).expect("parse");
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward");
+        let model = load_xml(MJCF).expect("parse");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward");
         for _ in 0..800 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
         }
 
         let name = |b: usize| {
-            model.body_name[b]
-                .clone()
-                .unwrap_or_else(|| "world".to_owned())
+            body_name(&model, b)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("world")
+                .to_owned()
         };
-        let mut got: Vec<String> = (0..data.ncon)
+        let ncon = dim(i64::from(data.ncon));
+        let mut got: Vec<String> = data
+            .contact
+            .iter()
+            .take(ncon)
             .map(|c| {
-                let (g1, g2) = data.contacts[c]
-                    .geoms()
-                    .expect("a rigid scene: geom contacts only");
-                let (mut a, mut b) = (name(model.geom_body[g1]), name(model.geom_body[g2]));
+                assert!(
+                    c.geom[0] >= 0 && c.geom[1] >= 0,
+                    "a rigid scene: geom contacts only"
+                );
+                let g1 = dim(i64::from(c.geom[0]));
+                let g2 = dim(i64::from(c.geom[1]));
+                let b1 = dim(i64::from(model.geom_bodyid[g1]));
+                let b2 = dim(i64::from(model.geom_bodyid[g2]));
+                let (mut a, mut b) = (name(b1), name(b2));
                 if a > b {
                     std::mem::swap(&mut a, &mut b);
                 }

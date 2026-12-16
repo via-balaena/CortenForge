@@ -17,6 +17,10 @@
 )]
 
 use nalgebra::Vector3;
+use sim_bridge::{
+    body_jnt_range, body_xpos, body_xquat, dim, efc_jacobian_row, forward_checked, load_xml,
+    step_checked, total_energy,
+};
 
 fn main() {
     println!("=== Equality Constraints Spec — Stress Test ===\n");
@@ -82,19 +86,20 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_a).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(mjcf_a).expect("parse");
+    let mut data = mujoco::make_data(&model);
     data.qvel[0] = 1.0; // push it
-    data.forward(&model).expect("fwd");
+    forward_checked(&model, &mut data).expect("fwd");
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    let pos1 = body_xpos(&data, 1);
     println!(
         "    pos after 1s: [{:.4}, {:.4}, {:.4}]",
-        data.xpos[1][0], data.xpos[1][1], data.xpos[1][2]
+        pos1[0], pos1[1], pos1[2]
     );
-    println!("    err: {:.4} mm", data.xpos[1].norm() * 1000.0);
-    println!("    ne={}, nefc={}", data.ne, data.efc_force.len());
+    println!("    err: {:.4} mm", pos1.norm() * 1000.0);
+    println!("    ne={}, nefc={}", data.ne, data.nefc);
 
     // B: Single free body, connect to world, WITH gravity
     println!("\n  --- B: Connect to world, with gravity ---");
@@ -112,19 +117,20 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_b).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let model = load_xml(mjcf_b).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
     for i in 0..2000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i == 99 || i == 999 || i == 1999 {
-            let err = data.xpos[1].norm();
+            let p1 = body_xpos(&data, 1);
+            let err = p1.norm();
             println!(
                 "    t={:.1}s: pos=[{:.4}, {:.4}, {:.4}], err={:.2}mm, ne={}, angvel={:.3}",
                 data.time,
-                data.xpos[1][0],
-                data.xpos[1][1],
-                data.xpos[1][2],
+                p1[0],
+                p1[1],
+                p1[2],
                 err * 1000.0,
                 data.ne,
                 Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm()
@@ -148,18 +154,19 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_c).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
-    let init = data.xpos[1];
+    let model = load_xml(mjcf_c).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
+    let init = body_xpos(&data, 1);
     for i in 0..5000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i == 99 || i == 999 || i == 4999 {
-            let disp = (data.xpos[1] - init).norm();
+            let p1 = body_xpos(&data, 1);
+            let disp = (p1 - init).norm();
             println!(
                 "    t={:.1}s: z={:.4}, disp={:.2}mm, ne={}",
                 data.time,
-                data.xpos[1][2],
+                p1[2],
                 disp * 1000.0,
                 data.ne
             );
@@ -182,19 +189,20 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_c2).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
-    let init = data.xpos[1];
+    let model = load_xml(mjcf_c2).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
+    let init = body_xpos(&data, 1);
     for i in 0..5000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i == 99 || i == 999 || i == 4999 {
-            let disp = (data.xpos[1] - init).norm();
+            let p1 = body_xpos(&data, 1);
+            let disp = (p1 - init).norm();
             let angvel = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();
             println!(
                 "    t={:.1}s: z={:.4}, disp={:.2}mm, angvel={:.6}",
                 data.time,
-                data.xpos[1][2],
+                p1[2],
                 disp * 1000.0,
                 angvel
             );
@@ -222,17 +230,17 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_d1).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(mjcf_d1).expect("parse");
+    let mut data = mujoco::make_data(&model);
     data.qvel[4] = 2.0;
-    data.forward(&model).expect("fwd");
+    forward_checked(&model, &mut data).expect("fwd");
     for i in 0..2000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i == 99 || i == 999 || i == 1999 {
-            let pivot1_err = data.xpos[1].norm();
-            let anchor =
-                data.xpos[1] + data.xquat[1].transform_vector(&Vector3::new(0.0, 0.0, -0.5));
-            let pivot2_err = (anchor - data.xpos[2]).norm();
+            let p1 = body_xpos(&data, 1);
+            let pivot1_err = p1.norm();
+            let anchor = p1 + body_xquat(&data, 1).transform_vector(&Vector3::new(0.0, 0.0, -0.5));
+            let pivot2_err = (anchor - body_xpos(&data, 2)).norm();
             let angvel = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();
             println!(
                 "    t={:.1}s: pivot1_err={:.2}mm, pivot2_err={:.2}mm, angvel={:.3}",
@@ -271,39 +279,42 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_d2).expect("parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
-    let init_fixed = data.xpos[3];
+    let model = load_xml(mjcf_d2).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
+    let init_fixed = body_xpos(&data, 3);
     println!("    nv={}, neq={}", model.nv, model.neq);
     println!("    eq_type: {:?}", model.eq_type);
     println!("    eq_obj1id: {:?}", model.eq_obj1id);
     println!("    eq_obj2id: {:?}", model.eq_obj2id);
     // Print which DOFs each body owns
-    for b in 0..model.nbody {
-        let jnt_count = model.body_jnt_num.get(b).copied().unwrap_or(0);
-        if let Some(Some(jnt_start)) = model.body_jnt_adr.get(b).copied() {
-            let dof_start = model.jnt_dof_adr[jnt_start];
+    for b in 0..dim(model.nbody) {
+        let jnt_range = body_jnt_range(&model, b);
+        if !jnt_range.is_empty() {
+            let jnt_start = jnt_range.start;
+            let jnt_count = jnt_range.len();
+            let dof_start = model.jnt_dofadr[jnt_start];
             println!(
                 "    body {b}: jnt_start={jnt_start}, jnt_count={jnt_count}, dof_start={dof_start}"
             );
         }
     }
     for i in 0..5000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i == 0 {
             // After first step: dump constraint assembly
             println!(
                 "    After step 0: ne={}, nefc={}, solver_niter={}",
                 data.ne,
-                data.efc_force.len(),
-                data.solver_niter
+                data.nefc,
+                data.solver_niter.first().copied().unwrap_or(0)
             );
             // Print Jacobian sparsity: which rows touch which DOFs
-            for r in 0..data.ne.min(12) {
+            let ne = usize::try_from(data.ne.max(0)).unwrap_or(0);
+            for r in 0..ne.min(12) {
+                let row = efc_jacobian_row(&model, &data, r);
                 let mut nonzero_dofs = Vec::new();
-                for c in 0..model.nv {
-                    let v = data.efc_J[(r, c)];
+                for (c, &v) in row.iter().enumerate() {
                     if v.abs() > 1e-15 {
                         nonzero_dofs.push(format!("d{}={:.3}", c, v));
                     }
@@ -318,12 +329,14 @@ fn test_diagnostics() {
             }
         }
         if i == 99 || i == 999 || i == 4999 {
-            let fixed_disp = (data.xpos[3] - init_fixed).norm();
-            let weld_pos_err =
-                ((data.xpos[2] - data.xpos[1]) - (Vector3::new(0.0, 0.0, -0.3))).norm();
+            let fixed_disp = (body_xpos(&data, 3) - init_fixed).norm();
+            let weld_pos_err = ((body_xpos(&data, 2) - body_xpos(&data, 1))
+                - (Vector3::new(0.0, 0.0, -0.3)))
+            .norm();
             // Print forces on the fixed body's constraint rows (rows 6-11)
+            let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
             let mut fixed_forces = Vec::new();
-            for r in 6..12.min(data.efc_force.len()) {
+            for r in 6..12.min(nefc) {
                 fixed_forces.push(format!("{:.4}", data.efc_force[r]));
             }
             println!(
@@ -357,16 +370,16 @@ fn test_diagnostics() {
           </equality>
         </mujoco>
     "#;
-    let model = sim_mjcf::load_model(mjcf_d).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(mjcf_d).expect("parse");
+    let mut data = mujoco::make_data(&model);
     data.qvel[3] = 1.0; // spin body a
-    data.forward(&model).expect("fwd");
+    forward_checked(&model, &mut data).expect("fwd");
     for i in 0..2000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i == 99 || i == 999 || i == 1999 {
-            let anchor =
-                data.xpos[1] + data.xquat[1].transform_vector(&Vector3::new(0.0, 0.0, -0.5));
-            let err = (anchor - data.xpos[2]).norm();
+            let anchor = body_xpos(&data, 1)
+                + body_xquat(&data, 1).transform_vector(&Vector3::new(0.0, 0.0, -0.5));
+            let err = (anchor - body_xpos(&data, 2)).norm();
             println!(
                 "    t={:.1}s: err={:.2}mm, angvel_a={:.3}",
                 data.time,
@@ -413,7 +426,7 @@ fn test_connect() -> (usize, usize) {
         </mujoco>
     "#;
 
-    let model = match sim_mjcf::load_model(mjcf) {
+    let model = match load_xml(mjcf) {
         Ok(m) => m,
         Err(e) => {
             println!("  [FAIL] MJCF parse: {e}");
@@ -425,12 +438,12 @@ fn test_connect() -> (usize, usize) {
         model.neq, model.nbody, model.njnt
     );
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     // Angular kick to start swinging (rotation around Y axis)
     data.qvel[4] = 2.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let initial_energy = data.total_energy();
+    let initial_energy = total_energy(&data);
 
     let steps = 5000; // 5 seconds at dt=0.001
     let mut max_pivot1_err = 0.0_f64;
@@ -438,16 +451,17 @@ fn test_connect() -> (usize, usize) {
     let mut link1_max_angvel = 0.0_f64;
 
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
 
         // Pivot 1: link1 origin should stay at world origin (0, 0, 0)
-        let err1 = data.xpos[1].norm();
+        let p1 = body_xpos(&data, 1);
+        let err1 = p1.norm();
         max_pivot1_err = max_pivot1_err.max(err1);
 
         // Pivot 2: anchor at (0,0,-0.5) in link1 frame should match link2 origin
         let anchor_world =
-            data.xpos[1] + data.xquat[1].transform_vector(&Vector3::new(0.0, 0.0, -0.5));
-        let err2 = (anchor_world - data.xpos[2]).norm();
+            p1 + body_xquat(&data, 1).transform_vector(&Vector3::new(0.0, 0.0, -0.5));
+        let err2 = (anchor_world - body_xpos(&data, 2)).norm();
         max_pivot2_err = max_pivot2_err.max(err2);
 
         // Angular velocity of link1 (free joint: qvel[3..6])
@@ -455,7 +469,7 @@ fn test_connect() -> (usize, usize) {
         link1_max_angvel = link1_max_angvel.max(angvel_mag);
     }
 
-    let final_energy = data.total_energy();
+    let final_energy = total_energy(&data);
     let energy_growth = (final_energy - initial_energy) / initial_energy.abs().max(1e-10);
 
     let mut passed = 0;
@@ -531,7 +545,7 @@ fn test_weld() -> (usize, usize) {
         </mujoco>
     "#;
 
-    let model = match sim_mjcf::load_model(mjcf) {
+    let model = match load_xml(mjcf) {
         Ok(m) => m,
         Err(e) => {
             println!("  [FAIL] MJCF parse: {e}");
@@ -543,12 +557,12 @@ fn test_weld() -> (usize, usize) {
         model.neq, model.nbody, model.njnt
     );
 
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
-    let initial_rel_pos = data.xpos[2] - data.xpos[1]; // arm - base
-    let initial_rel_quat = data.xquat[1].inverse() * data.xquat[2];
-    let initial_fixed_pos = data.xpos[3];
+    let initial_rel_pos = body_xpos(&data, 2) - body_xpos(&data, 1); // arm - base
+    let initial_rel_quat = body_xquat(&data, 1).inverse() * body_xquat(&data, 2);
+    let initial_fixed_pos = body_xpos(&data, 3);
 
     let steps = 5000;
     let mut max_weld_pos_err = 0.0_f64;
@@ -557,14 +571,14 @@ fn test_weld() -> (usize, usize) {
     let mut freefall_vel_match = true;
 
     for i in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
 
         // Weld pair: relative pose should stay constant
-        let rel_pos = data.xpos[2] - data.xpos[1];
+        let rel_pos = body_xpos(&data, 2) - body_xpos(&data, 1);
         let pos_err = (rel_pos - initial_rel_pos).norm();
         max_weld_pos_err = max_weld_pos_err.max(pos_err);
 
-        let rel_quat = data.xquat[1].inverse() * data.xquat[2];
+        let rel_quat = body_xquat(&data, 1).inverse() * body_xquat(&data, 2);
         let quat_diff = initial_rel_quat.inverse() * rel_quat;
         let angle_err = 2.0
             * quat_diff
@@ -575,7 +589,7 @@ fn test_weld() -> (usize, usize) {
         max_weld_angle_err = max_weld_angle_err.max(angle_err);
 
         // Fixed body: should stay put
-        let fixed_disp = (data.xpos[3] - initial_fixed_pos).norm();
+        let fixed_disp = (body_xpos(&data, 3) - initial_fixed_pos).norm();
         max_fixed_displacement = max_fixed_displacement.max(fixed_disp);
 
         // During freefall (first 0.3s before ground contact), z-velocities match
@@ -652,7 +666,7 @@ fn test_distance() -> (usize, usize) {
         </mujoco>
     "#;
 
-    let model = match sim_mjcf::load_model(mjcf) {
+    let model = match load_xml(mjcf) {
         Ok(m) => m,
         Err(e) => {
             println!("  [FAIL] MJCF parse: {e}");
@@ -664,12 +678,12 @@ fn test_distance() -> (usize, usize) {
         model.neq, model.nbody, model.njnt
     );
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     // Lateral velocity for tumbling
     data.qvel[0] = 1.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let initial_energy = data.total_energy();
+    let initial_energy = total_energy(&data);
     let target_dist = 0.5;
 
     let steps = 5000;
@@ -677,9 +691,9 @@ fn test_distance() -> (usize, usize) {
     let mut sphere_a_moved = false;
 
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
 
-        let sep = (data.xpos[1] - data.xpos[2]).norm();
+        let sep = (body_xpos(&data, 1) - body_xpos(&data, 2)).norm();
         let err = (sep - target_dist).abs();
         max_dist_err = max_dist_err.max(err);
 
@@ -689,7 +703,7 @@ fn test_distance() -> (usize, usize) {
         }
     }
 
-    let final_energy = data.total_energy();
+    let final_energy = total_energy(&data);
     let energy_growth = (final_energy - initial_energy) / initial_energy.abs().max(1e-10);
 
     let vel_a = Vector3::new(data.qvel[0], data.qvel[1], data.qvel[2]).norm();
@@ -778,7 +792,7 @@ fn test_joint_coupling() -> (usize, usize) {
         </mujoco>
     "#;
 
-    let model = match sim_mjcf::load_model(mjcf) {
+    let model = match load_xml(mjcf) {
         Ok(m) => m,
         Err(e) => {
             println!("  [FAIL] MJCF parse: {e}");
@@ -790,12 +804,12 @@ fn test_joint_coupling() -> (usize, usize) {
         model.neq, model.nbody, model.njnt, model.nu
     );
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     // Mimic: start at different angles to test convergence
     data.qpos[0] = 0.5; // j_a1
     data.qpos[1] = -0.3; // j_a2
     // Gear: start at satisfied position (j_b2 = 2*j_b1 = 0)
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let steps = 5000;
     let mut mimic_converged = false;
@@ -808,7 +822,7 @@ fn test_joint_coupling() -> (usize, usize) {
         let t = data.time;
         data.ctrl[0] = 2.0 * (2.0 * std::f64::consts::PI * t).sin();
 
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
 
         // Mimic: j_a1 ≈ j_a2
         let mimic_err = (data.qpos[0] - data.qpos[1]).abs();

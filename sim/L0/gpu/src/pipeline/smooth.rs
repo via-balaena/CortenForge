@@ -18,7 +18,7 @@ use crate::context::GpuContext;
 use crate::submit::Recording;
 use crate::wgpu_helpers::{buf_entry, create_pipeline, storage_entry};
 
-use sim_core::types::Model;
+use mujoco::MjModel;
 
 /// Minimum uniform buffer offset alignment (`WebGPU` spec: 256 bytes).
 const UNIFORM_ALIGN: u64 = 256;
@@ -195,7 +195,7 @@ impl GpuSmoothPipeline {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
     ) {
         if self.nv == 0 {
             return;
@@ -203,12 +203,12 @@ impl GpuSmoothPipeline {
 
         let base_params = PhysicsParams {
             gravity: [
-                cpu_model.gravity.x as f32,
-                cpu_model.gravity.y as f32,
-                cpu_model.gravity.z as f32,
+                cpu_model.opt.gravity[0] as f32,
+                cpu_model.opt.gravity[1] as f32,
+                cpu_model.opt.gravity[2] as f32,
                 0.0,
             ],
-            timestep: cpu_model.timestep as f32,
+            timestep: cpu_model.opt.timestep as f32,
             nbody: model.nbody,
             njnt: model.njnt,
             nv: model.nv,
@@ -274,7 +274,7 @@ impl GpuSmoothPipeline {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let nv = self.nv;

@@ -20,8 +20,9 @@
 
 use std::sync::Arc;
 
-use sim_core::batch::BatchSim;
-use sim_core::validation::{Check, print_report};
+use mujoco::{MjData, MjModel};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{BatchSim, load_xml, step_checked};
 
 // ── MJCF ─────────────────────────────────────────────────────────────────
 
@@ -43,8 +44,8 @@ const MJCF: &str = r#"
 </mujoco>
 "#;
 
-fn load() -> sim_core::Model {
-    sim_mjcf::load_model(MJCF).expect("MJCF should parse")
+fn load() -> MjModel {
+    load_xml(MJCF).expect("MJCF should parse")
 }
 
 // ── Checks ───────────────────────────────────────────────────────────────
@@ -102,7 +103,7 @@ fn check_independent_state() -> Check {
 fn check_step_all_advances() -> Check {
     let model = Arc::new(load());
     let mut batch = BatchSim::new(Arc::clone(&model), 8);
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
 
     let n_steps = 10;
     for _ in 0..n_steps {
@@ -131,7 +132,7 @@ fn check_no_cross_contamination() -> Check {
     let mut batch = BatchSim::new(Arc::clone(&model), 4);
 
     // Also create a standalone reference for env 1 (no ctrl applied)
-    let mut standalone = model.make_data();
+    let mut standalone = mujoco::make_data(&model);
 
     // Apply ctrl only to env 0
     batch.env_mut(0).expect("env 0").ctrl[0] = 5.0;
@@ -139,7 +140,7 @@ fn check_no_cross_contamination() -> Check {
     let n_steps = 20;
     for _ in 0..n_steps {
         let _errors = batch.step_all();
-        standalone.step(&model).expect("step");
+        step_checked(&model, &mut standalone).expect("step");
     }
 
     // Env 1 (no ctrl) should match standalone exactly (bitwise)
@@ -160,7 +161,7 @@ fn check_batch_matches_sequential() -> Check {
     let n = 4;
 
     let mut batch = BatchSim::new(Arc::clone(&model), n);
-    let mut sequential: Vec<sim_core::Data> = (0..n).map(|_| model.make_data()).collect();
+    let mut sequential: Vec<MjData> = (0..n).map(|_| mujoco::make_data(&model)).collect();
 
     // Set distinct initial states
     let angles = [0.3, 0.7, 1.1, 1.5];
@@ -173,7 +174,7 @@ fn check_batch_matches_sequential() -> Check {
     for _ in 0..50 {
         let _errors = batch.step_all();
         for data in &mut sequential {
-            data.step(&model).expect("step");
+            step_checked(&model, data).expect("step");
         }
     }
 
@@ -198,12 +199,12 @@ fn check_batch_matches_sequential() -> Check {
             mismatch_detail = format!("env {i} time mismatch");
             break;
         }
-        if b.energy_kinetic != s.energy_kinetic {
+        if b.energy[1] != s.energy[1] {
             all_match = false;
             mismatch_detail = format!("env {i} energy_kinetic mismatch");
             break;
         }
-        if b.energy_potential != s.energy_potential {
+        if b.energy[0] != s.energy[0] {
             all_match = false;
             mismatch_detail = format!("env {i} energy_potential mismatch");
             break;
@@ -357,7 +358,7 @@ fn check_shared_model() -> Check {
 fn check_single_env_parity() -> Check {
     let model = Arc::new(load());
     let mut batch = BatchSim::new(Arc::clone(&model), 1);
-    let mut standalone = model.make_data();
+    let mut standalone = mujoco::make_data(&model);
 
     // Same initial tilt
     batch.env_mut(0).expect("env 0").qpos[0] = 0.8;
@@ -366,15 +367,15 @@ fn check_single_env_parity() -> Check {
     // Step both 50 times
     for _ in 0..50 {
         let _errors = batch.step_all();
-        standalone.step(&model).expect("step");
+        step_checked(&model, &mut standalone).expect("step");
     }
 
     let env = batch.env(0).expect("env 0");
     let qpos_match = env.qpos == standalone.qpos;
     let qvel_match = env.qvel == standalone.qvel;
     let time_match = env.time == standalone.time;
-    let ke_match = env.energy_kinetic == standalone.energy_kinetic;
-    let pe_match = env.energy_potential == standalone.energy_potential;
+    let ke_match = env.energy[1] == standalone.energy[1];
+    let pe_match = env.energy[0] == standalone.energy[0];
 
     Check {
         name: "Single-env matches standalone",

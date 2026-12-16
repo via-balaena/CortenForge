@@ -113,10 +113,14 @@ fn experiment_4_pn_guidance() {
 
     // CEM is an evolutionary method — individual epochs are noisy.
     // The best epoch across training is the robust signal.
+    assert!(
+        baseline.is_finite() && metrics.iter().all(|m| m.mean_reward.is_finite()),
+        "non-finite reward observed in experiment 4"
+    );
     let best_reward = metrics
         .iter()
         .map(|m| m.mean_reward)
-        .fold(f64::NEG_INFINITY, f64::max);
+        .fold(f64::NEG_INFINITY, sim_bridge::validation::max_or_nan);
 
     eprintln!("CEM best-epoch mean_reward = {best_reward:.2}");
     eprintln!("Baseline episode total     = {baseline:.2}");
@@ -124,7 +128,7 @@ fn experiment_4_pn_guidance() {
     // ── Gate: CEM beats constant-temperature baseline ────────────────
     // Both are per-episode-total rewards (CEM averages across n_envs).
     assert!(
-        best_reward > baseline,
+        best_reward.is_finite() && best_reward > baseline,
         "CEM best-epoch should beat constant-temperature baseline: \
          best={best_reward:.2} vs baseline={baseline:.2}"
     );

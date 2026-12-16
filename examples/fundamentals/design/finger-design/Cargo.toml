@@ -10,9 +10,11 @@ publish = false
 cf-design = { workspace = true }
 # Shared geometry kernel: SDF primitives and AABBs
 cf-geometry = { workspace = true }
-# Physics Model / Data stepped by the example simulation loop
-sim-core = { workspace = true }
-# Bevy <-> sim-core bridge: Transform sync and debug rendering
+# Pure-Rust MuJoCo Model / Data stepped by the example simulation loop
+mujoco = { workspace = true }
+# Layer-0 bridge helpers (checked forward/step)
+sim-bridge = { workspace = true }
+# Bevy <-> MuJoCo bridge: Transform sync and debug rendering
 sim-bevy = { workspace = true }
 # Bevy engine: rendering, ECS, input, windowing
 bevy = { workspace = true, features = [

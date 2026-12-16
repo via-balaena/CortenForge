@@ -8,7 +8,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use sim_ml_chassis::Tensor;
+use sim_ml_chassis::{Environment, Tensor};
 use sim_therm_env::ThermCircuitEnv;
 
 // ── 1. Build 4-env VecEnv, step all, reset all ────────────────────────
@@ -137,5 +137,51 @@ fn truncation_and_auto_reset() {
     assert!(
         result.terminal_observations[1].is_none(),
         "non-truncated env should not have terminal obs",
+    );
+}
+
+// ── 5. Independent per-env thermostat streams ──────────────────────────
+
+#[test]
+fn per_env_thermostat_streams_are_independent() {
+    let mut env = ThermCircuitEnv::builder(1)
+        .gamma(1.0)
+        .k_b_t(1.0)
+        .seed(42)
+        .sub_steps(5)
+        .reward(|_m, _d| 0.0)
+        .build_vec(2)
+        .unwrap();
+
+    env.reset_all().unwrap();
+    let actions = Tensor::zeros(&[2, 0]);
+    let result = env.step(&actions).unwrap();
+
+    let v0 = result.observations.row(0)[1];
+    let v1 = result.observations.row(1)[1];
+    assert!(
+        v0.is_finite() && v1.is_finite(),
+        "velocities must be finite: v0={v0}, v1={v1}"
+    );
+    assert!(
+        (v0 - v1).abs() > 0.0,
+        "independent per-env thermostats (traj_id 0 vs 1) must produce distinct noise: v0={v0}, v1={v1}"
+    );
+
+    // Env 0 in build_vec(2) must match a single ThermCircuitEnv with the same seed (traj_id = 0).
+    let mut single = ThermCircuitEnv::builder(1)
+        .gamma(1.0)
+        .k_b_t(1.0)
+        .seed(42)
+        .sub_steps(5)
+        .reward(|_m, _d| 0.0)
+        .build()
+        .unwrap();
+    single.reset().unwrap();
+    let single_res = single.step(&Tensor::zeros(&[0])).unwrap();
+    assert_eq!(
+        v0.to_bits(),
+        single_res.observation.as_slice()[1].to_bits(),
+        "env 0 (traj_id = 0) must match single env bit-for-bit"
     );
 }

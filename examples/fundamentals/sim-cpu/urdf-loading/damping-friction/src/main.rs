@@ -34,7 +34,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_xml};
 
 // ── URDF for validation checks ───────────────────────────────────────────
 
@@ -164,17 +165,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(COMBINED_MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(COMBINED_MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // All three start at 45°
     for i in 0..3 {
         data.qpos[i] = INITIAL_ANGLE;
     }
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Verify URDF friction → frictionloss conversion
-    let mjcf = sim_urdf::urdf_to_mjcf(FRICTION_URDF).expect("convert");
+    let spec = mujoco::parse_urdf_str(FRICTION_URDF).expect("parse URDF");
+    let mjcf = mujoco::save_xml_string(&spec).expect("convert");
     println!(
         "  URDF friction → frictionloss: {}\n",
         mjcf.contains("frictionloss")
@@ -246,11 +248,12 @@ fn damping_diagnostics(
     val.reported = true;
 
     // Check URDF conversion
-    let mjcf = sim_urdf::urdf_to_mjcf(FRICTION_URDF).expect("convert");
+    let spec = mujoco::parse_urdf_str(FRICTION_URDF).expect("parse URDF");
+    let mjcf = mujoco::save_xml_string(&spec).expect("convert");
     let has_fl = mjcf.contains("frictionloss");
 
     // Check damping propagated
-    let damping_ok = (model.jnt_damping[1] - 0.5).abs() < 0.001;
+    let damping_ok = (model.dof_damping[1] - 0.5).abs() < 0.001;
 
     // Check frictionloss propagated
     let fl_ok = (model.dof_frictionloss[2] - 0.5).abs() < 0.001;
@@ -269,7 +272,7 @@ fn damping_diagnostics(
         Check {
             name: "Damping=0.5 in model",
             pass: damping_ok,
-            detail: format!("jnt_damping[1]={:.3}", model.jnt_damping[1]),
+            detail: format!("dof_damping[1]={:.3}", model.dof_damping[1]),
         },
         Check {
             name: "Frictionloss=0.5 in model",

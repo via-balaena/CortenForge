@@ -1,15 +1,13 @@
 //! Passive-component trait contracts.
 //!
 //! This module defines the two traits that any passive force injector
-//! installed onto a `Model` via `cb_passive` must implement:
+//! installed onto an `MjModel` via `model.callbacks.passive` must implement:
 //!
-//! - [`PassiveComponent`] gives a component
-//!   immutable access to `Model`/`Data` and a single `&mut DVector<f64>`
-//!   accumulator to write its per-DOF contribution into. Mutable access
-//!   to `Data` is **uncompilable** at this layer, not just discouraged;
-//!   the [`PassiveStack`](crate::PassiveStack) wrapper drives the split-borrow
-//!   dance against the underlying `cb_passive: Fn(&Model, &mut Data)`
-//!   shape so component authors never have to.
+//! - [`PassiveComponent`] gives a component immutable access to
+//!   `MjModel`/`MjData` and a single `&mut [f64]` accumulator slice to write
+//!   its per-DOF contribution into. Mutable access to `MjData` is
+//!   **uncompilable** at this layer, not just discouraged; the engine handles
+//!   the split-borrow of `data.qfrc_passive` before invoking the callback.
 //!
 //! - [`Stochastic`] is the opt-in for gating noise off. A component
 //!   that injects random forces (`LangevinThermostat`) implements
@@ -20,45 +18,41 @@
 //!   noise enters the FD difference even though the component would
 //!   normally be writing FDT noise into `qfrc_passive`.
 //!
-//! Both traits are `Send + Sync` because the resulting `cb_passive`
-//! callback is stored in an `Arc<dyn Fn + Send + Sync>` on `Model`,
-//! and `Model` is itself `Clone + Send + Sync` for `BatchSim` parallel
-//! environments.
+//! Both traits are `Send + Sync` because the resulting `passive` callback is
+//! stored in an `Arc<dyn Fn + Send + Sync>` on `MjModel`, and `MjModel` is
+//! itself `Clone + Send + Sync` for `BatchSim` parallel environments.
 
-use sim_core::{DVector, Data, MjJointType, Model, is_bad};
+use mujoco::{JointType, MjData, MjModel};
+use sim_bridge::{dim, is_bad};
 
 use crate::diagnose::Diagnose;
 use crate::error::ThermostatError;
 
-/// A passive force injector that writes into a per-DOF accumulator.
+/// A passive force injector that writes into a per-DOF accumulator slice.
 ///
-/// Implementors are bolted onto a `Model` indirectly via
-/// [`PassiveStack::try_install`](crate::PassiveStack::try_install). The stack drives the split
-/// from the underlying `Fn(&Model, &mut Data)` `cb_passive` shape into
-/// the trait's `(&Model, &Data, &mut DVector<f64>)` shape, so an
-/// implementor never observes the mutable `Data` borrow.
+/// Implementors are bolted onto an `MjModel` indirectly via
+/// [`PassiveStack::try_install`](crate::PassiveStack::try_install). The engine
+/// hands `model.callbacks.passive` `(&MjModel, &MjData, &mut [f64])`, so an
+/// implementor never observes a mutable `MjData` borrow.
 ///
 /// # The accumulator contract
 ///
 /// `apply` reads `model` and `data` immutably and accumulates its
 /// per-DOF contribution **with `+=`**, never `=`, into `qfrc_out`.
-/// `qfrc_out` is the same vector as `data.qfrc_passive` at runtime —
-/// the stack temporarily takes ownership of it via `std::mem::replace`
-/// across the trait call so this signature is sound, and restores it
-/// before the callback returns. Components must not assume `qfrc_out`
-/// is zero on entry; earlier components in the same stack may have
-/// already written, and `mj_passive` itself populates the buffer with
-/// aggregated spring/damper/fluid/gravcomp contributions before
-/// `cb_passive` fires.
+/// `qfrc_out` is `data.qfrc_passive` at runtime — the engine temporarily takes
+/// ownership of it across the callback and restores it on return or unwind.
+/// Components must not assume `qfrc_out` is zero on entry; earlier components
+/// in the same stack may have already written, and `mj_passive` itself
+/// populates the buffer with aggregated spring/damper/fluid/gravcomp
+/// contributions before `callbacks.passive` fires.
 ///
 /// # Object safety and trait bounds
 ///
 /// `Send + Sync + 'static` are required because the component is
 /// erased into `Arc<dyn PassiveComponent>` inside the stack and that
-/// `Arc` is then captured by the `cb_passive` callback closure, which
-/// is itself stored in `Model::cb_passive: Option<Callback<dyn Fn +
-/// Send + Sync>>`. The full chain is verified by the unit tests in
-/// this file.
+/// `Arc` is then captured by the `callbacks.passive` closure, which
+/// is itself stored in `ModelCallbacks::passive`. The full chain is verified
+/// by the unit tests in this file.
 ///
 /// # Example: a component of your own
 ///
@@ -67,7 +61,7 @@ use crate::error::ThermostatError;
 /// `qpos[dof]`, which is that DOF's position in a model of slide joints.
 ///
 /// ```
-/// use sim_core::{DVector, Data, Model};
+/// use mujoco::{MjData, MjModel};
 /// use sim_thermostat::{PassiveComponent, PassiveStack, ThermostatError};
 ///
 /// struct Spring {
@@ -76,34 +70,47 @@ use crate::error::ThermostatError;
 /// }
 ///
 /// impl PassiveComponent for Spring {
-///     fn apply(&self, _model: &Model, data: &Data, qfrc_out: &mut DVector<f64>) {
+///     fn apply(&self, _model: &MjModel, data: &MjData, qfrc_out: &mut [f64]) {
 ///         qfrc_out[self.dof] += -self.stiffness * data.qpos[self.dof];
 ///     }
 ///
-///     fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
-///         if self.dof < model.nv {
+///     fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
+///         let nv = sim_bridge::dim(model.nv);
+///         if self.dof < nv {
 ///             Ok(())
 ///         } else {
-///             Err(ThermostatError::DofOutOfRange { component: "Spring", dof: self.dof, nv: model.nv })
+///             Err(ThermostatError::DofOutOfRange { component: "Spring", dof: self.dof, nv })
 ///         }
 ///     }
 /// }
 ///
-/// let mut model = sim_core::test_fixtures::bistable_chain(1);
+/// let mut model = sim_bridge::fixtures::bistable_chain(1);
 /// PassiveStack::builder()
 ///     .with(Spring { stiffness: 2.0, dof: 0 })
 ///     .build()
 ///     .try_install(&mut model)?;
-/// let mut data = model.make_data();
+/// let mut data = mujoco::make_data(&model);
 /// data.qpos[0] = 0.5;
-/// data.forward(&model)?;
+/// sim_bridge::forward_checked(&model, &mut data)?;
 /// assert_eq!(data.qfrc_passive[0], -1.0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub trait PassiveComponent: Send + Sync + 'static {
     /// Read `model`/`data` and accumulate the component's per-DOF
     /// contribution into `qfrc_out` with `+=`.
-    fn apply(&self, model: &Model, data: &Data, qfrc_out: &mut DVector<f64>);
+    fn apply(&self, model: &MjModel, data: &MjData, qfrc_out: &mut [f64]);
+
+    /// Optional conservative potential energy contribution `V(q)` at `data`'s
+    /// current state, for replica-exchange / parallel-tempering acceptance
+    /// ratios and energy accounting.
+    ///
+    /// Returns `None` for non-conservative or velocity-dependent components
+    /// (such as [`LangevinThermostat`](crate::LangevinThermostat)) or when the
+    /// component's addressed DOFs/controls do not have a defined potential on
+    /// `model`.
+    fn potential_energy(&self, _model: &MjModel, _data: &MjData) -> Option<f64> {
+        None
+    }
 
     /// Optional introspection hook for the [`Stochastic`] gating
     /// trait. Components that inject randomness override this to
@@ -127,7 +134,7 @@ pub trait PassiveComponent: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns the first [`ThermostatError`] the model fails.
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         let _ = model;
         Ok(())
     }
@@ -141,19 +148,16 @@ pub trait PassiveComponent: Send + Sync + 'static {
 }
 
 /// Check that DOF `dof` exists in `model`.
-pub const fn check_dof(
-    model: &Model,
+pub fn check_dof(
+    model: &MjModel,
     dof: usize,
     component: &'static str,
 ) -> Result<(), ThermostatError> {
-    if dof < model.nv {
+    let nv = dim(model.nv);
+    if dof < nv {
         Ok(())
     } else {
-        Err(ThermostatError::DofOutOfRange {
-            component,
-            dof,
-            nv: model.nv,
-        })
+        Err(ThermostatError::DofOutOfRange { component, dof, nv })
     }
 }
 
@@ -163,22 +167,23 @@ pub const fn check_dof(
 /// each have one (`qpos[adr + k]` for DOF `k < 3` of the joint). A ball joint's DOFs and a
 /// free joint's rotation DOFs move a quaternion, so they have no coordinate of their own.
 /// `qpos` and `qvel` share indices only until the first ball or free joint, so the index is
-/// found through the joint. The caller has checked `dof < model.nv`.
-fn position_index(model: &Model, dof: usize) -> Option<usize> {
-    let joint = model.dof_jnt[dof];
-    let adr = model.jnt_qpos_adr[joint];
-    let k = dof - model.jnt_dof_adr[joint];
-    match model.jnt_type[joint] {
-        MjJointType::Slide | MjJointType::Hinge => Some(adr),
-        MjJointType::Free if k < 3 => Some(adr + k),
-        _ => None,
+/// found through the joint.
+pub fn position_index(model: &MjModel, dof: usize) -> Option<usize> {
+    let joint = usize::try_from(*model.dof_jntid.get(dof)?).ok()?;
+    let adr = usize::try_from(*model.jnt_qposadr.get(joint)?).ok()?;
+    let dof_adr = usize::try_from(*model.jnt_dofadr.get(joint)?).ok()?;
+    let k = dof.checked_sub(dof_adr)?;
+    match JointType::try_from(*model.jnt_type.get(joint)?).ok()? {
+        JointType::Slide | JointType::Hinge => Some(adr),
+        JointType::Free if k < 3 => Some(adr + k),
+        JointType::Free | JointType::Ball => None,
     }
 }
 
 /// Check that DOF `dof` exists in `model` and has its own position coordinate,
 /// `qpos[qpos_index(model, dof)]` (see [`position_index`]).
 pub fn check_position_dof(
-    model: &Model,
+    model: &MjModel,
     dof: usize,
     component: &'static str,
 ) -> Result<(), ThermostatError> {
@@ -191,29 +196,33 @@ pub fn check_position_dof(
 
 /// The `qpos` index of DOF `dof`'s position coordinate. The caller has checked the DOF with
 /// [`check_position_dof`]; for a DOF without one it returns its joint's first coordinate.
-pub fn qpos_index(model: &Model, dof: usize) -> usize {
-    position_index(model, dof).unwrap_or(model.jnt_qpos_adr[model.dof_jnt[dof]])
+pub fn qpos_index(model: &MjModel, dof: usize) -> usize {
+    position_index(model, dof).unwrap_or_else(|| {
+        let joint = usize::try_from(model.dof_jntid[dof]).unwrap_or(0);
+        usize::try_from(model.jnt_qposadr[joint]).unwrap_or(0)
+    })
 }
 
 /// Check that control channel `ctrl` exists in `model`.
-pub const fn check_ctrl(
-    model: &Model,
+pub fn check_ctrl(
+    model: &MjModel,
     ctrl: usize,
     component: &'static str,
 ) -> Result<(), ThermostatError> {
-    if ctrl < model.nu {
+    let nu = dim(model.nu);
+    if ctrl < nu {
         Ok(())
     } else {
         Err(ThermostatError::CtrlOutOfRange {
             component,
             ctrl,
-            nu: model.nu,
+            nu,
         })
     }
 }
 
 /// A control value clamped to `[0, max]`. A bad value (`NaN`, infinite, or beyond ±1e10:
-/// [`sim_core::is_bad`]) reads as 0.
+/// [`sim_bridge::is_bad`]) reads as 0.
 pub fn clamped_ctrl(value: f64, max: f64) -> f64 {
     if is_bad(value) {
         0.0
@@ -266,8 +275,6 @@ pub trait Stochastic: Send + Sync {
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use sim_core::DVector;
-
     use super::*;
 
     /// A no-op deterministic component for trait-shape testing.
@@ -276,7 +283,7 @@ mod tests {
     }
 
     impl PassiveComponent for DummyDeterministic {
-        fn apply(&self, _model: &Model, _data: &Data, _qfrc_out: &mut DVector<f64>) {
+        fn apply(&self, _model: &MjModel, _data: &MjData, _qfrc_out: &mut [f64]) {
             self.call_count.fetch_add(1, Ordering::SeqCst);
         }
         // as_stochastic uses the default — returns None.
@@ -289,7 +296,7 @@ mod tests {
     }
 
     impl PassiveComponent for DummyStochastic {
-        fn apply(&self, _model: &Model, _data: &Data, _qfrc_out: &mut DVector<f64>) {}
+        fn apply(&self, _model: &MjModel, _data: &MjData, _qfrc_out: &mut [f64]) {}
         fn as_stochastic(&self) -> Option<&dyn Stochastic> {
             Some(self)
         }
@@ -346,7 +353,7 @@ mod tests {
     #[test]
     fn send_sync_static_bounds_hold() {
         // Compile-time test: PassiveComponent must be Send + Sync +
-        // 'static so it can be Arc'd into a cb_passive callback.
+        // 'static so it can be Arc'd into a passive callback.
         fn assert_send_sync_static<T: Send + Sync + 'static + ?Sized>() {}
         assert_send_sync_static::<dyn PassiveComponent>();
         assert_send_sync_static::<DummyDeterministic>();

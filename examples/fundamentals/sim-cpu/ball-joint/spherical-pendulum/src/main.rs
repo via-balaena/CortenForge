@@ -32,7 +32,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report, quat_rotation_angle};
+use sim_bridge::validation::{Check, print_report, quat_rotation_angle};
+use sim_bridge::{dim, total_energy};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -107,13 +108,15 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let qpos = d.joint_qpos(m, 0);
-                    let qvel = d.joint_qvel(m, 0);
+                    let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                    let d_adr = dim(i64::from(m.jnt_dofadr[0]));
+                    let qpos = &d.qpos[q_adr..q_adr + 4];
+                    let qvel = &d.qvel[d_adr..d_adr + 3];
                     let omega_mag =
                         (qvel[0].powi(2) + qvel[1].powi(2) + qvel[2].powi(2)).sqrt();
                     let angle_deg =
                         quat_rotation_angle(qpos[0], qpos[1], qpos[2], qpos[3]).to_degrees();
-                    let energy = d.energy_kinetic + d.energy_potential;
+                    let energy = total_energy(d);
                     format!(
                         "q=({:+.3},{:+.3},{:+.3},{:+.3})  |w|={omega_mag:.2}  angle={angle_deg:.1}°  E={energy:.4}J",
                         qpos[0], qpos[1], qpos[2], qpos[3],
@@ -122,7 +125,8 @@ fn main() {
                 .track_quat_norm(
                     "Quat norm",
                     |m, d| {
-                        let q = d.joint_qpos(m, 0);
+                        let q_adr = dim(i64::from(m.jnt_qposadr[0]));
+                        let q = &d.qpos[q_adr..q_adr + 4];
                         (q[0], q[1], q[2], q[3])
                     },
                     1e-10,
@@ -143,20 +147,20 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // ── Initial displacement: 30° tilt about diagonal axis ──────────────
     let angle = 30.0_f64.to_radians();
     let half = angle / 2.0;
     let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = dim(i64::from(model.jnt_qposadr[0]));
     data.qpos[qpos_adr] = half.cos();
     data.qpos[qpos_adr + 1] = half.sin() * inv_sqrt2; // X component
     data.qpos[qpos_adr + 2] = half.sin() * inv_sqrt2; // Y component
     data.qpos[qpos_adr + 3] = 0.0;
 
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} DOFs, {} sensors\n",
@@ -218,14 +222,14 @@ fn sensor_diagnostics(
     mut val: ResMut<SensorValidation>,
 ) {
     // Accumulate sensor errors every frame
-    for sensor_id in 0..model.nsensor {
-        let s_adr = model.sensor_adr[sensor_id];
+    for sensor_id in 0..dim(model.nsensor) {
+        let s_adr = dim(i64::from(model.sensor_adr[sensor_id]));
         let s_dim = model.sensor_dim[sensor_id];
-        let objid = model.sensor_objid[sensor_id];
+        let objid = dim(i64::from(model.sensor_objid[sensor_id]));
 
         if s_dim == 4 {
             // BallQuat: sensor normalizes, so compare against normalized qpos
-            let q_adr = model.jnt_qpos_adr[objid];
+            let q_adr = dim(i64::from(model.jnt_qposadr[objid]));
             let qnorm = (data.qpos[q_adr].powi(2)
                 + data.qpos[q_adr + 1].powi(2)
                 + data.qpos[q_adr + 2].powi(2)
@@ -240,7 +244,7 @@ fn sensor_diagnostics(
             }
         } else if s_dim == 3 {
             // BallAngVel: direct pass-through from qvel
-            let d_adr = model.jnt_dof_adr[objid];
+            let d_adr = dim(i64::from(model.jnt_dofadr[objid]));
             for k in 0..3 {
                 let err = (data.sensordata[s_adr + k] - data.qvel[d_adr + k]).abs();
                 if err > val.sensor_angvel_err {

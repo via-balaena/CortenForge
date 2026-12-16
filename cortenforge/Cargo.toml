@@ -48,6 +48,8 @@ fabrication = [
     "dep:cf-geometry",
     "dep:cf-spatial",
 ]
+# Forward optional serde serialization into the simulation umbrella when enabled.
+serde = ["sim?/serde"]
 
 [dependencies]
 # Each dependency is re-exported verbatim from src/lib.rs — the facade adds no

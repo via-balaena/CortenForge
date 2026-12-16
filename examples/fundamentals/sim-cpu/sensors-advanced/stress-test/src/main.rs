@@ -24,6 +24,8 @@
 
 use std::f64::consts::PI;
 
+use mujoco::{MjData, MjModel};
+
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
 /// Model A — Spinning rod for frame velocity and acceleration checks.
@@ -353,16 +355,18 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
 }
 
 /// Read a 3D sensor by name, returning [x, y, z].
-fn sensor_vec3(
-    data: &sim_core::types::Data,
-    model: &sim_core::types::Model,
-    name: &str,
-) -> [f64; 3] {
-    let id = model
-        .sensor_id(name)
-        .unwrap_or_else(|| panic!("sensor '{name}' not found"));
-    let s = data.sensor_data(model, id);
+fn sensor_vec3(data: &MjData, model: &MjModel, name: &str) -> [f64; 3] {
+    let id =
+        sim_bridge::sensor_id(model, name).unwrap_or_else(|| panic!("sensor '{name}' not found"));
+    let s = sim_bridge::sensor_slice(model, data, id)
+        .unwrap_or_else(|| panic!("sensor '{name}' slice out of bounds"));
     [s[0], s[1], s[2]]
+}
+
+/// Read a scalar sensor by name.
+fn sensor_scalar(data: &MjData, model: &MjModel, name: &str) -> Option<f64> {
+    let id = sim_bridge::sensor_id(model, name)?;
+    sim_bridge::sensor_slice(model, data, id)?.first().copied()
 }
 
 fn vec3_norm(v: &[f64; 3]) -> f64 {
@@ -372,14 +376,14 @@ fn vec3_norm(v: &[f64; 3]) -> f64 {
 // ── Check 1: FrameLinVel spinning tip v = ωR ──────────────────────────────
 
 fn check_01_linvel_spinning() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SPINNING).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_SPINNING).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Drive at ω = 2π for 3 seconds to reach steady state
     let omega = 2.0 * PI;
     for _ in 0..3000 {
-        data.set_ctrl(0, omega);
-        data.step(&model).expect("step");
+        data.ctrl[0] = omega;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let v = sensor_vec3(&data, &model, "tip_linvel");
@@ -398,13 +402,13 @@ fn check_01_linvel_spinning() -> (u32, u32) {
 // ── Check 2: FrameLinVel stationary body v ≈ 0 ────────────────────────────
 
 fn check_02_linvel_stationary() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_STATIC_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_STATIC_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Hold at zero for 3 seconds (overdamped settling)
     for _ in 0..3000 {
-        data.set_ctrl(0, 0.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let v = sensor_vec3(&data, &model, "tip_linvel");
@@ -421,12 +425,12 @@ fn check_02_linvel_stationary() -> (u32, u32) {
 // ── Check 3: FrameLinVel free-fall v_z = -gt ──────────────────────────────
 
 fn check_03_linvel_freefall() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FREE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_FREE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Drop for 1 second
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let v = sensor_vec3(&data, &model, "linvel");
@@ -447,13 +451,13 @@ fn check_03_linvel_freefall() -> (u32, u32) {
 // ── Check 4: FrameAngVel constant spin ω ──────────────────────────────────
 
 fn check_04_angvel_spinning() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SPINNING).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_SPINNING).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let omega = 2.0 * PI;
     for _ in 0..3000 {
-        data.set_ctrl(0, omega);
-        data.step(&model).expect("step");
+        data.ctrl[0] = omega;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let w = sensor_vec3(&data, &model, "tip_angvel");
@@ -480,12 +484,12 @@ fn check_04_angvel_spinning() -> (u32, u32) {
 // ── Check 5: FrameAngVel at rest ω = 0 ───────────────────────────────────
 
 fn check_05_angvel_stationary() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_STATIC_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_STATIC_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..3000 {
-        data.set_ctrl(0, 0.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let w = sensor_vec3(&data, &model, "tip_angvel");
@@ -502,13 +506,13 @@ fn check_05_angvel_stationary() -> (u32, u32) {
 // ── Check 6: FrameLinAcc at rest = [0, 0, +g] ────────────────────────────
 
 fn check_06_linacc_rest() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_STATIC_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_STATIC_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Hold horizontal for 3 seconds (overdamped settling)
     for _ in 0..3000 {
-        data.set_ctrl(0, 0.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let a = sensor_vec3(&data, &model, "tip_linacc");
@@ -531,12 +535,12 @@ fn check_06_linacc_rest() -> (u32, u32) {
 // ── Check 7: FrameLinAcc free fall ≈ 0 (weightless) ──────────────────────
 
 fn check_07_linacc_freefall() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FREE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_FREE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Drop for 0.5 seconds
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let a = sensor_vec3(&data, &model, "linacc");
@@ -553,19 +557,20 @@ fn check_07_linacc_freefall() -> (u32, u32) {
 // ── Check 8: FrameLinAcc centripetal at bottom of swing ───────────────────
 
 fn check_08_linacc_centripetal() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_PENDULUM).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_PENDULUM).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start horizontal (π/2 from hanging)
-    let jid = model.joint_id("hinge").expect("hinge");
-    data.qpos[model.jnt_qpos_adr[jid]] = PI / 2.0;
-    let _ = data.forward(&model);
+    let jid = sim_bridge::joint_id(&model, "hinge").expect("hinge");
+    let qadr = usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0);
+    data.qpos[qadr] = PI / 2.0;
+    mujoco::forward(&model, &mut data);
 
     // Find max |a| during first swing (should exceed g at bottom)
     let g = 9.81;
     let mut max_a = 0.0_f64;
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
         let a = sensor_vec3(&data, &model, "tip_linacc");
         let mag = vec3_norm(&a);
         max_a = max_a.max(mag);
@@ -582,18 +587,19 @@ fn check_08_linacc_centripetal() -> (u32, u32) {
 // ── Check 9: FrameAngAcc constant ω → α ≈ 0 ─────────────────────────────
 
 fn check_09_angacc_constant_omega() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_TORQUE_PULSE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_TORQUE_PULSE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Give initial angular velocity, zero torque → constant ω → α = 0
-    let jid = model.joint_id("hinge").expect("hinge");
-    data.qvel[model.jnt_dof_adr[jid]] = 5.0;
-    let _ = data.forward(&model);
+    let jid = sim_bridge::joint_id(&model, "hinge").expect("hinge");
+    let dof_adr = usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0);
+    data.qvel[dof_adr] = 5.0;
+    mujoco::forward(&model, &mut data);
 
     let mut max_alpha = 0.0_f64;
     for _ in 0..500 {
-        data.set_ctrl(0, 0.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
         let alpha = sensor_vec3(&data, &model, "tip_angacc");
         let mag = vec3_norm(&alpha);
         max_alpha = max_alpha.max(mag);
@@ -610,8 +616,8 @@ fn check_09_angacc_constant_omega() -> (u32, u32) {
 // ── Check 10: FrameAngAcc torque pulse → α = τ/I ─────────────────────────
 
 fn check_10_angacc_torque() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_TORQUE_PULSE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_TORQUE_PULSE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Apply known torque τ = 5.0 N·m. For a rod about one end: I = mL²/3
     // m=1.0, L=0.5 → I = 1.0 * 0.25 / 3 = 0.08333
@@ -619,9 +625,9 @@ fn check_10_angacc_torque() -> (u32, u32) {
     // Expected: α ≈ τ / I_effective
 
     let tau = 5.0;
-    data.set_ctrl(0, tau);
+    data.ctrl[0] = tau;
     // Step once to populate cacc
-    data.step(&model).expect("step");
+    sim_bridge::step_checked(&model, &mut data).expect("step");
 
     let alpha = sensor_vec3(&data, &model, "tip_angacc");
     // α should be about the Y axis (hinge axis)
@@ -649,13 +655,13 @@ fn check_10_angacc_torque() -> (u32, u32) {
 // ── Check 11: Force static beam F_z = mg ─────────────────────────────────
 
 fn check_11_force_static() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_STATIC_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_STATIC_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Hold horizontal for 3 seconds (overdamped settling)
     for _ in 0..3000 {
-        data.set_ctrl(0, 0.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let f = sensor_vec3(&data, &model, "base_force");
@@ -681,12 +687,12 @@ fn check_11_force_static() -> (u32, u32) {
 // ── Check 12: Torque static beam τ = mgL/2 ───────────────────────────────
 
 fn check_12_torque_static() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_STATIC_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_STATIC_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..3000 {
-        data.set_ctrl(0, 0.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let t = sensor_vec3(&data, &model, "base_torque");
@@ -710,12 +716,12 @@ fn check_12_torque_static() -> (u32, u32) {
 // ── Check 13: Force on free body in zero-g ≈ 0 ───────────────────────────
 
 fn check_13_force_free_zerog() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_FREE_ZEROG).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_FREE_ZEROG).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Body at rest in zero-g: no forces at all
-    let _ = data.forward(&model);
-    data.step(&model).expect("step");
+    mujoco::forward(&model, &mut data);
+    sim_bridge::step_checked(&model, &mut data).expect("step");
 
     let f = sensor_vec3(&data, &model, "force");
     let t = sensor_vec3(&data, &model, "torque");
@@ -733,20 +739,21 @@ fn check_13_force_free_zerog() -> (u32, u32) {
 // ── Check 14: Rangefinder distance = height ───────────────────────────────
 
 fn check_14_rangefinder_height() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_RANGEFINDER).expect("parse");
-    let jid = model.joint_id("slide").expect("slide");
+    let model = sim_bridge::load_xml(MODEL_RANGEFINDER).expect("parse");
+    let jid = sim_bridge::joint_id(&model, "slide").expect("slide");
+    let qadr = usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0);
 
     // Test at several heights. Use step() to ensure sensors are evaluated.
     let offsets = [0.0, 0.3, -0.5, 0.8];
     let mut max_err = 0.0_f64;
 
     for &dz in &offsets {
-        let mut data = model.make_data();
-        data.qpos[model.jnt_qpos_adr[jid]] = dz;
-        data.step(&model).expect("step");
+        let mut data = mujoco::make_data(&model);
+        data.qpos[qadr] = dz;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
 
         let height = 1.5 + dz; // body pos Z + slide offset
-        let range = data.sensor_scalar(&model, "down").expect("sensor down");
+        let range = sensor_scalar(&data, &model, "down").expect("sensor down");
         let err = (range - height).abs();
         max_err = max_err.max(err);
     }
@@ -763,11 +770,11 @@ fn check_14_rangefinder_height() -> (u32, u32) {
 // ── Check 15: Rangefinder no-hit = −1 ─────────────────────────────────────
 
 fn check_15_rangefinder_no_hit() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_RANGEFINDER).expect("parse");
-    let mut data = model.make_data();
-    data.step(&model).expect("step");
+    let model = sim_bridge::load_xml(MODEL_RANGEFINDER).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::step_checked(&model, &mut data).expect("step");
 
-    let range = data.sensor_scalar(&model, "side").expect("sensor side");
+    let range = sensor_scalar(&data, &model, "side").expect("sensor side");
 
     let p = check(
         "Rangefinder no-hit = -1",
@@ -780,15 +787,13 @@ fn check_15_rangefinder_no_hit() -> (u32, u32) {
 // ── Check 16: Rangefinder self-exclusion ──────────────────────────────────
 
 fn check_16_rangefinder_self() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_RANGE_SELF).expect("parse");
-    let mut data = model.make_data();
-    data.step(&model).expect("step");
+    let model = sim_bridge::load_xml(MODEL_RANGE_SELF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::step_checked(&model, &mut data).expect("step");
 
     // Ray from site at (0,0,0.6) pointing +Z. Only geom in scene is own box.
     // Should return -1 (self-exclusion).
-    let range = data
-        .sensor_scalar(&model, "self_ray")
-        .expect("sensor self_ray");
+    let range = sensor_scalar(&data, &model, "self_ray").expect("sensor self_ray");
 
     let p = check(
         "Rangefinder self-exclusion → -1",
@@ -801,12 +806,12 @@ fn check_16_rangefinder_self() -> (u32, u32) {
 // ── Check 17: SubtreeLinVel free-fall v_z = -gt ───────────────────────────
 
 fn check_17_subtree_linvel_freefall() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_CHAIN_GRAVITY).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_CHAIN_GRAVITY).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Drop for 1 second
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let v = sensor_vec3(&data, &model, "sub_vel");
@@ -827,18 +832,18 @@ fn check_17_subtree_linvel_freefall() -> (u32, u32) {
 // ── Check 18: SubtreeLinVel constant in zero-g ────────────────────────────
 
 fn check_18_subtree_linvel_linear() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_CHAIN_GRAVITY).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_CHAIN_GRAVITY).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Free-fall: v_z should be linear in t. Sample at t=0.5s and t=1.0s
     // and check that v(1.0) ≈ 2 × v(0.5).
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
     let v_half = sensor_vec3(&data, &model, "sub_vel");
 
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
     let v_full = sensor_vec3(&data, &model, "sub_vel");
 
@@ -859,14 +864,15 @@ fn check_18_subtree_linvel_linear() -> (u32, u32) {
 // ── Check 19: SubtreeAngMom conservation in zero-g ────────────────────────
 
 fn check_19_subtree_angmom_conservation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_ANGMOM).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_ANGMOM).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Single body rotating at constant ω in zero-g: L_com = I_com * ω is
     // exactly constant. No internal DOF exchange, no integrator drift.
-    let jid = model.joint_id("hinge").expect("hinge");
-    data.qvel[model.jnt_dof_adr[jid]] = 5.0;
-    data.step(&model).expect("step");
+    let jid = sim_bridge::joint_id(&model, "hinge").expect("hinge");
+    let dof_adr = usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0);
+    data.qvel[dof_adr] = 5.0;
+    sim_bridge::step_checked(&model, &mut data).expect("step");
 
     let l0 = sensor_vec3(&data, &model, "sub_angmom");
     let l0_mag = vec3_norm(&l0);
@@ -874,7 +880,7 @@ fn check_19_subtree_angmom_conservation() -> (u32, u32) {
     // Run for 5 seconds
     let mut max_drift = 0.0_f64;
     for _ in 0..5_000 {
-        data.step(&model).expect("step");
+        sim_bridge::step_checked(&model, &mut data).expect("step");
         let l = sensor_vec3(&data, &model, "sub_angmom");
         let l_mag = vec3_norm(&l);
         if l0_mag > 1e-12 {
@@ -897,18 +903,18 @@ fn check_19_subtree_angmom_conservation() -> (u32, u32) {
 // ── Check 20: ActuatorPos = gear × JointPos ───────────────────────────────
 
 fn check_20_actuator_pos() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_ACTUATOR_GEAR).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_ACTUATOR_GEAR).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Drive with some control signal
     let mut max_err = 0.0_f64;
     for i in 0..2000 {
         let t = i as f64 * 0.001;
-        data.set_ctrl(0, 0.5 * (2.0 * PI * t / 3.0).sin());
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.5 * (2.0 * PI * t / 3.0).sin();
+        sim_bridge::step_checked(&model, &mut data).expect("step");
 
-        let act_pos = data.sensor_scalar(&model, "act_pos").expect("act_pos");
-        let jnt_pos = data.sensor_scalar(&model, "jnt_pos").expect("jnt_pos");
+        let act_pos = sensor_scalar(&data, &model, "act_pos").expect("act_pos");
+        let jnt_pos = sensor_scalar(&data, &model, "jnt_pos").expect("jnt_pos");
         let err = (act_pos - 2.0 * jnt_pos).abs();
         max_err = max_err.max(err);
     }
@@ -924,17 +930,17 @@ fn check_20_actuator_pos() -> (u32, u32) {
 // ── Check 21: ActuatorVel = gear × JointVel ───────────────────────────────
 
 fn check_21_actuator_vel() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_ACTUATOR_GEAR).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_ACTUATOR_GEAR).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let mut max_err = 0.0_f64;
     for i in 0..2000 {
         let t = i as f64 * 0.001;
-        data.set_ctrl(0, 0.5 * (2.0 * PI * t / 3.0).sin());
-        data.step(&model).expect("step");
+        data.ctrl[0] = 0.5 * (2.0 * PI * t / 3.0).sin();
+        sim_bridge::step_checked(&model, &mut data).expect("step");
 
-        let act_vel = data.sensor_scalar(&model, "act_vel").expect("act_vel");
-        let jnt_vel = data.sensor_scalar(&model, "jnt_vel").expect("jnt_vel");
+        let act_vel = sensor_scalar(&data, &model, "act_vel").expect("act_vel");
+        let jnt_vel = sensor_scalar(&data, &model, "jnt_vel").expect("jnt_vel");
         let err = (act_vel - 2.0 * jnt_vel).abs();
         max_err = max_err.max(err);
     }
@@ -950,13 +956,13 @@ fn check_21_actuator_vel() -> (u32, u32) {
 // ── Check 22: Frame*Axis match rotation matrix columns ────────────────────
 
 fn check_22_frame_axes() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_AXES_MAG).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_AXES_MAG).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Spin for 1.5s to some arbitrary angle
     for _ in 0..1500 {
-        data.set_ctrl(0, 3.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 3.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let xaxis = sensor_vec3(&data, &model, "xaxis");
@@ -964,8 +970,8 @@ fn check_22_frame_axes() -> (u32, u32) {
     let zaxis = sensor_vec3(&data, &model, "zaxis");
 
     // Compare against site_xmat columns
-    let site_id = model.site_name_to_id.get("s1").copied().expect("site s1");
-    let mat = data.site_xmat[site_id];
+    let site_id = sim_bridge::site_id(&model, "s1").expect("site s1");
+    let mat = sim_bridge::site_xmat(&data, site_id);
 
     let err_x = ((xaxis[0] - mat[(0, 0)]).powi(2)
         + (xaxis[1] - mat[(1, 0)]).powi(2)
@@ -992,13 +998,13 @@ fn check_22_frame_axes() -> (u32, u32) {
 // ── Check 23: Magnetometer field in sensor frame ──────────────────────────
 
 fn check_23_magnetometer() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_AXES_MAG).expect("parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MODEL_AXES_MAG).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Spin for 2s
     for _ in 0..2000 {
-        data.set_ctrl(0, 3.0);
-        data.step(&model).expect("step");
+        data.ctrl[0] = 3.0;
+        sim_bridge::step_checked(&model, &mut data).expect("step");
     }
 
     let b = sensor_vec3(&data, &model, "mag");
@@ -1009,8 +1015,8 @@ fn check_23_magnetometer() -> (u32, u32) {
 
     // Also verify it's the global field rotated into sensor frame:
     // B_sensor = R_site^T * B_world
-    let site_id = model.site_name_to_id.get("s1").copied().expect("site s1");
-    let mat = data.site_xmat[site_id];
+    let site_id = sim_bridge::site_id(&model, "s1").expect("site s1");
+    let mat = sim_bridge::site_xmat(&data, site_id);
     let b_world = [0.0, 0.0, -0.5]; // from <option magnetic="0 0 -0.5"/>
     let b_expected = [
         mat[(0, 0)] * b_world[0] + mat[(1, 0)] * b_world[1] + mat[(2, 0)] * b_world[2],
@@ -1033,10 +1039,10 @@ fn check_23_magnetometer() -> (u32, u32) {
 // ── Check 24: Sensor dimensions correct ───────────────────────────────────
 
 fn check_24_sensor_dims() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_DIMS).expect("parse");
+    let model = sim_bridge::load_xml(MODEL_DIMS).expect("parse");
 
     // Expected dimensions for each sensor type in the model
-    let expected: &[(&str, usize)] = &[
+    let expected: &[(&str, i32)] = &[
         ("s_touch", 1),
         ("s_accel", 3),
         ("s_veloc", 3),
@@ -1070,8 +1076,7 @@ fn check_24_sensor_dims() -> (u32, u32) {
 
     let mut failures = Vec::new();
     for &(name, expected_dim) in expected {
-        let id = model
-            .sensor_id(name)
+        let id = sim_bridge::sensor_id(&model, name)
             .unwrap_or_else(|| panic!("sensor '{name}' not found"));
         let actual_dim = model.sensor_dim[id];
         if actual_dim != expected_dim {

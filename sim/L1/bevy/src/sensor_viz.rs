@@ -17,8 +17,12 @@
 #![allow(clippy::module_name_repetitions)]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel, ObjType, SensorType};
 use nalgebra::{Matrix3, Vector3};
-use sim_core::{MjObjectType, MjSensorType, Model};
+use sim_bridge::{
+    body_ximat, body_xipos, body_xmat, body_xpos, dim, geom_xmat, geom_xpos, sensor_name,
+    sensor_slice, site_xmat, site_xpos, subtree_com,
+};
 
 use crate::convert::{quat_from_physics_matrix, vec3_from_vector};
 use crate::model_data::{PhysicsData, PhysicsModel};
@@ -85,7 +89,7 @@ pub struct SensorVizEntry {
     /// Human-readable name (from `model.sensor_name`).
     pub name: String,
     /// The sensor's type enum.
-    pub sensor_type: MjSensorType,
+    pub sensor_type: SensorType,
     /// What to draw.
     pub gizmo: SensorGizmo,
     /// Raw sensor data this frame.
@@ -137,16 +141,23 @@ pub fn update_sensor_visualization(
         return;
     }
 
+    let nsensor = dim(model.nsensor);
     viz.entries.clear();
-    viz.entries.reserve(model.nsensor);
+    viz.entries.reserve(nsensor);
 
-    for sensor_id in 0..model.nsensor {
-        let value = data.sensor_data(&model, sensor_id).to_vec();
+    for sensor_id in 0..nsensor {
+        let value = sensor_slice(&model, &data, sensor_id)
+            .unwrap_or(&[])
+            .to_vec();
         let gizmo = sensor_type_to_gizmo(&model, &data, sensor_id, &value);
+        let sensor_type =
+            SensorType::try_from(model.sensor_type[sensor_id]).unwrap_or(SensorType::User);
         viz.entries.push(SensorVizEntry {
             sensor_id,
-            name: model.sensor_name[sensor_id].clone().unwrap_or_default(),
-            sensor_type: model.sensor_type[sensor_id],
+            name: sensor_name(&model, sensor_id)
+                .unwrap_or_default()
+                .to_owned(),
+            sensor_type,
             gizmo,
             value,
         });
@@ -266,17 +277,20 @@ pub fn draw_sensor_gizmos(
 // Procedural glue code; natural breakpoints are few.
 #[allow(clippy::too_many_lines)]
 pub fn sensor_type_to_gizmo(
-    model: &Model,
-    data: &sim_core::Data,
+    model: &MjModel,
+    data: &MjData,
     sensor_id: usize,
     value: &[f64],
 ) -> SensorGizmo {
-    let stype = model.sensor_type[sensor_id];
-    let objid = model.sensor_objid[sensor_id];
+    let Ok(stype) = SensorType::try_from(model.sensor_type[sensor_id]) else {
+        return SensorGizmo::HudOnly;
+    };
+    let objid = usize::try_from(model.sensor_objid[sensor_id]).unwrap_or(0);
+    let njnt = dim(model.njnt);
 
     match stype {
         // ── Frame gizmos (local-frame sensors) ──────────────────────────
-        MjSensorType::Accelerometer | MjSensorType::Gyro => {
+        SensorType::Accelerometer | SensorType::Gyro => {
             // Site-attached, reading in site local frame → show site frame
             let site_id = objid;
             let pos = site_position(data, site_id);
@@ -287,19 +301,19 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::BallQuat => {
+        SensorType::BallQuat => {
             // 4D quaternion → rotation matrix, displayed at joint body position
             if value.len() >= 4 {
                 let q = nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
                     value[0], value[1], value[2], value[3],
                 ));
-                let body_id = if objid < model.njnt {
-                    model.jnt_body[objid]
+                let body_id = if objid < njnt {
+                    usize::try_from(model.jnt_bodyid[objid]).unwrap_or(0)
                 } else {
                     0
                 };
                 SensorGizmo::Frame {
-                    position: data.xpos[body_id],
+                    position: body_position(data, body_id),
                     orientation: *q.to_rotation_matrix().matrix(),
                 }
             } else {
@@ -307,7 +321,7 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::FrameQuat => {
+        SensorType::FrameQuat => {
             // 4D quaternion from frame sensor
             if value.len() >= 4 {
                 let q = nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
@@ -324,7 +338,7 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── Arrow gizmos (local-frame → rotate by site_xmat) ───────────
-        MjSensorType::Force | MjSensorType::Torque => {
+        SensorType::Force | SensorType::Torque => {
             if value.len() >= 3 {
                 let local = Vector3::new(value[0], value[1], value[2]);
                 let site_id = objid;
@@ -340,7 +354,7 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::Velocimeter => {
+        SensorType::Velocimeter => {
             if value.len() >= 3 {
                 let local = Vector3::new(value[0], value[1], value[2]);
                 let site_id = objid;
@@ -355,7 +369,7 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::Magnetometer => {
+        SensorType::Magnetometer => {
             if value.len() >= 3 {
                 let local = Vector3::new(value[0], value[1], value[2]);
                 let site_id = objid;
@@ -370,18 +384,18 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::BallAngVel => {
+        SensorType::BallAngVel => {
             // Angular velocity of ball joint, in joint local frame
             if value.len() >= 3 {
                 let local = Vector3::new(value[0], value[1], value[2]);
-                let body_id = if objid < model.njnt {
-                    model.jnt_body[objid]
+                let body_id = if objid < njnt {
+                    usize::try_from(model.jnt_bodyid[objid]).unwrap_or(0)
                 } else {
                     0
                 };
-                let world = data.xmat[body_id] * local;
+                let world = body_rotation(data, body_id) * local;
                 SensorGizmo::Arrow {
-                    origin: data.xpos[body_id],
+                    origin: body_position(data, body_id),
                     direction: world,
                     color: Color::srgb(1.0, 0.2, 0.8),
                 }
@@ -391,18 +405,16 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── Arrow gizmos (world-frame or relative-frame) ───────────────
-        MjSensorType::FrameLinVel
-        | MjSensorType::FrameAngVel
-        | MjSensorType::FrameLinAcc
-        | MjSensorType::FrameAngAcc => {
+        SensorType::FrameLinVel
+        | SensorType::FrameAngVel
+        | SensorType::FrameLinAcc
+        | SensorType::FrameAngAcc => {
             if value.len() >= 3 {
                 let raw = Vector3::new(value[0], value[1], value[2]);
                 let world = frame_sensor_to_world(model, data, sensor_id, raw);
                 let pos = object_position(model, data, sensor_id);
                 let color = match stype {
-                    MjSensorType::FrameLinVel | MjSensorType::FrameLinAcc => {
-                        Color::srgb(0.2, 0.8, 1.0)
-                    }
+                    SensorType::FrameLinVel | SensorType::FrameLinAcc => Color::srgb(0.2, 0.8, 1.0),
                     _ => Color::srgb(1.0, 0.2, 0.8),
                 };
                 SensorGizmo::Arrow {
@@ -415,14 +427,14 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::FrameXAxis | MjSensorType::FrameYAxis | MjSensorType::FrameZAxis => {
+        SensorType::FrameXAxis | SensorType::FrameYAxis | SensorType::FrameZAxis => {
             if value.len() >= 3 {
                 // World-frame direction vector
                 let dir = Vector3::new(value[0], value[1], value[2]);
                 let pos = object_position(model, data, sensor_id);
                 let color = match stype {
-                    MjSensorType::FrameXAxis => Color::srgb(1.0, 0.0, 0.0),
-                    MjSensorType::FrameYAxis => Color::srgb(0.0, 1.0, 0.0),
+                    SensorType::FrameXAxis => Color::srgb(1.0, 0.0, 0.0),
+                    SensorType::FrameYAxis => Color::srgb(0.0, 1.0, 0.0),
                     _ => Color::srgb(0.0, 0.0, 1.0),
                 };
                 SensorGizmo::Arrow {
@@ -436,17 +448,13 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── Arrow gizmos (subtree sensors — world vectors at COM) ──────
-        MjSensorType::SubtreeLinVel | MjSensorType::SubtreeAngMom => {
+        SensorType::SubtreeLinVel | SensorType::SubtreeAngMom => {
             if value.len() >= 3 {
                 let dir = Vector3::new(value[0], value[1], value[2]);
                 let body_id = objid;
-                let com = if body_id < data.subtree_com.len() {
-                    data.subtree_com[body_id]
-                } else {
-                    Vector3::zeros()
-                };
+                let com = subtree_com(data, body_id);
                 let color = match stype {
-                    MjSensorType::SubtreeLinVel => Color::srgb(0.2, 0.8, 1.0),
+                    SensorType::SubtreeLinVel => Color::srgb(0.2, 0.8, 1.0),
                     _ => Color::srgb(1.0, 0.2, 0.8),
                 };
                 SensorGizmo::Arrow {
@@ -460,7 +468,7 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── Highlight gizmo (Touch) ────────────────────────────────────
-        MjSensorType::Touch => {
+        SensorType::Touch => {
             let site_id = objid;
             let intensity = if value.is_empty() {
                 0.0
@@ -476,7 +484,7 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── Highlight gizmo (FramePos, SubtreeCom — world position) ───
-        MjSensorType::FramePos | MjSensorType::SubtreeCom => {
+        SensorType::FramePos | SensorType::SubtreeCom => {
             if value.len() >= 3 {
                 SensorGizmo::Highlight {
                     position: Vector3::new(value[0], value[1], value[2]),
@@ -488,7 +496,7 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── Ray gizmo (Rangefinder) ────────────────────────────────────
-        MjSensorType::Rangefinder => {
+        SensorType::Rangefinder => {
             let site_id = objid;
             let pos = site_position(data, site_id);
             let mat = site_rotation(data, site_id);
@@ -503,10 +511,10 @@ pub fn sensor_type_to_gizmo(
         }
 
         // ── DistanceLine gizmo (dual-object geometry sensors) ──────────
-        MjSensorType::GeomDist => {
+        SensorType::GeomDist => {
             // Scalar distance; endpoints from geom centers
             let geom1 = objid;
-            let geom2 = model.sensor_refid[sensor_id];
+            let geom2 = usize::try_from(model.sensor_refid[sensor_id]).unwrap_or(0);
             let p1 = geom_position(data, geom1);
             let p2 = geom_position(data, geom2);
             let dist = if value.is_empty() { 0.0 } else { value[0] };
@@ -517,7 +525,7 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::GeomFromTo => {
+        SensorType::GeomFromTo => {
             // 6D: from_xyz + to_xyz in world coords
             if value.len() >= 6 {
                 let from = Vector3::new(value[0], value[1], value[2]);
@@ -533,13 +541,13 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        MjSensorType::GeomNormal => {
+        SensorType::GeomNormal => {
             // 3D world-frame normal at nearest point
             if value.len() >= 3 {
                 let normal = Vector3::new(value[0], value[1], value[2]);
                 // Position: midpoint between the two geoms
                 let geom1 = objid;
-                let geom2 = model.sensor_refid[sensor_id];
+                let geom2 = usize::try_from(model.sensor_refid[sensor_id]).unwrap_or(0);
                 let p1 = geom_position(data, geom1);
                 let p2 = geom_position(data, geom2);
                 let midpoint = (p1 + p2) * 0.5;
@@ -553,21 +561,31 @@ pub fn sensor_type_to_gizmo(
             }
         }
 
-        // ── HudOnly (scalar sensors) ───────────────────────────────────
-        MjSensorType::JointPos
-        | MjSensorType::JointVel
-        | MjSensorType::TendonPos
-        | MjSensorType::TendonVel
-        | MjSensorType::ActuatorPos
-        | MjSensorType::ActuatorVel
-        | MjSensorType::ActuatorFrc
-        | MjSensorType::JointLimitFrc
-        | MjSensorType::TendonLimitFrc
-        | MjSensorType::JointActuatorFrc
-        | MjSensorType::TendonActuatorFrc
-        | MjSensorType::Clock
-        | MjSensorType::User
-        | MjSensorType::Plugin => SensorGizmo::HudOnly,
+        // ── HudOnly (scalar and aggregate sensors) ─────────────────────
+        SensorType::CamProjection
+        | SensorType::JointPos
+        | SensorType::JointVel
+        | SensorType::TendonPos
+        | SensorType::TendonVel
+        | SensorType::ActuatorPos
+        | SensorType::ActuatorVel
+        | SensorType::ActuatorFrc
+        | SensorType::JointActFrc
+        | SensorType::TendonActFrc
+        | SensorType::JointLimitPos
+        | SensorType::JointLimitVel
+        | SensorType::JointLimitFrc
+        | SensorType::TendonLimitPos
+        | SensorType::TendonLimitVel
+        | SensorType::TendonLimitFrc
+        | SensorType::InsideSite
+        | SensorType::Contact
+        | SensorType::EPotential
+        | SensorType::EKinetic
+        | SensorType::Clock
+        | SensorType::Tactile
+        | SensorType::User
+        | SensorType::Plugin => SensorGizmo::HudOnly,
     }
 }
 
@@ -575,109 +593,117 @@ pub fn sensor_type_to_gizmo(
 // Helpers
 // ============================================================================
 
+/// Get body position in world frame.
+fn body_position(data: &MjData, body_id: usize) -> Vector3<f64> {
+    if body_id < data.xpos.len() / 3 {
+        body_xpos(data, body_id)
+    } else {
+        Vector3::zeros()
+    }
+}
+
+/// Get body rotation matrix in world frame.
+fn body_rotation(data: &MjData, body_id: usize) -> Matrix3<f64> {
+    if body_id < data.xmat.len() / 9 {
+        body_xmat(data, body_id)
+    } else {
+        Matrix3::identity()
+    }
+}
+
 /// Get site position in world frame.
-fn site_position(data: &sim_core::Data, site_id: usize) -> Vector3<f64> {
-    if site_id < data.site_xpos.len() {
-        data.site_xpos[site_id]
+fn site_position(data: &MjData, site_id: usize) -> Vector3<f64> {
+    if site_id < data.site_xpos.len() / 3 {
+        site_xpos(data, site_id)
     } else {
         Vector3::zeros()
     }
 }
 
 /// Get site rotation matrix in world frame.
-fn site_rotation(data: &sim_core::Data, site_id: usize) -> Matrix3<f64> {
-    if site_id < data.site_xmat.len() {
-        data.site_xmat[site_id]
+fn site_rotation(data: &MjData, site_id: usize) -> Matrix3<f64> {
+    if site_id < data.site_xmat.len() / 9 {
+        site_xmat(data, site_id)
     } else {
         Matrix3::identity()
     }
 }
 
 /// Get geom position in world frame.
-fn geom_position(data: &sim_core::Data, geom_id: usize) -> Vector3<f64> {
-    if geom_id < data.geom_xpos.len() {
-        data.geom_xpos[geom_id]
+fn geom_position(data: &MjData, geom_id: usize) -> Vector3<f64> {
+    if geom_id < data.geom_xpos.len() / 3 {
+        geom_xpos(data, geom_id)
     } else {
         Vector3::zeros()
     }
 }
 
 /// Get the world-frame position for the object a sensor is attached to.
-fn object_position(model: &Model, data: &sim_core::Data, sensor_id: usize) -> Vector3<f64> {
-    let objtype = model.sensor_objtype[sensor_id];
-    let objid = model.sensor_objid[sensor_id];
+fn object_position(model: &MjModel, data: &MjData, sensor_id: usize) -> Vector3<f64> {
+    let Ok(objtype) = ObjType::try_from(model.sensor_objtype[sensor_id]) else {
+        return Vector3::zeros();
+    };
+    let objid = usize::try_from(model.sensor_objid[sensor_id]).unwrap_or(0);
     object_xpos(data, objtype, objid)
 }
 
 /// Look up world-frame position for an (objtype, objid) pair.
-fn object_xpos(data: &sim_core::Data, objtype: MjObjectType, objid: usize) -> Vector3<f64> {
+fn object_xpos(data: &MjData, objtype: ObjType, objid: usize) -> Vector3<f64> {
     match objtype {
-        MjObjectType::Body => {
-            if objid < data.xipos.len() {
-                data.xipos[objid]
+        ObjType::Body => {
+            if objid < data.xipos.len() / 3 {
+                body_xipos(data, objid)
             } else {
                 Vector3::zeros()
             }
         }
-        MjObjectType::XBody => {
-            if objid < data.xpos.len() {
-                data.xpos[objid]
-            } else {
-                Vector3::zeros()
-            }
-        }
-        MjObjectType::Geom => geom_position(data, objid),
-        MjObjectType::Site => site_position(data, objid),
+        ObjType::XBody => body_position(data, objid),
+        ObjType::Geom => geom_position(data, objid),
+        ObjType::Site => site_position(data, objid),
         _ => Vector3::zeros(),
     }
 }
 
 /// Look up world-frame rotation matrix for an (objtype, objid) pair.
-fn object_xmat(data: &sim_core::Data, objtype: MjObjectType, objid: usize) -> Matrix3<f64> {
+fn object_xmat(data: &MjData, objtype: ObjType, objid: usize) -> Matrix3<f64> {
     match objtype {
-        MjObjectType::Body => {
-            if objid < data.ximat.len() {
-                data.ximat[objid]
+        ObjType::Body => {
+            if objid < data.ximat.len() / 9 {
+                body_ximat(data, objid)
             } else {
                 Matrix3::identity()
             }
         }
-        MjObjectType::XBody => {
-            if objid < data.xmat.len() {
-                data.xmat[objid]
+        ObjType::XBody => body_rotation(data, objid),
+        ObjType::Geom => {
+            if objid < data.geom_xmat.len() / 9 {
+                geom_xmat(data, objid)
             } else {
                 Matrix3::identity()
             }
         }
-        MjObjectType::Geom => {
-            if objid < data.geom_xmat.len() {
-                data.geom_xmat[objid]
-            } else {
-                Matrix3::identity()
-            }
-        }
-        MjObjectType::Site => site_rotation(data, objid),
+        ObjType::Site => site_rotation(data, objid),
         _ => Matrix3::identity(),
     }
 }
 
 /// Convert a Frame* sensor reading to world frame.
 ///
-/// - If `sensor_reftype == None` → already world-frame, return as-is.
+/// - If `sensor_reftype == Unknown` → already world-frame, return as-is.
 /// - Otherwise → reading is in reference object's frame, rotate by ref xmat.
 fn frame_sensor_to_world(
-    model: &Model,
-    data: &sim_core::Data,
+    model: &MjModel,
+    data: &MjData,
     sensor_id: usize,
     raw: Vector3<f64>,
 ) -> Vector3<f64> {
-    let reftype = model.sensor_reftype[sensor_id];
-    if reftype == MjObjectType::None {
+    let reftype = ObjType::try_from(model.sensor_reftype[sensor_id]).unwrap_or(ObjType::Unknown);
+    if reftype == ObjType::Unknown {
         // World-frame: no rotation needed
         raw
     } else {
         // Relative-frame: rotate by reference object's world rotation
-        let refid = model.sensor_refid[sensor_id];
+        let refid = usize::try_from(model.sensor_refid[sensor_id]).unwrap_or(0);
         let ref_mat = object_xmat(data, reftype, refid);
         ref_mat * raw
     }
@@ -688,191 +714,141 @@ fn frame_sensor_to_world(
 // ============================================================================
 
 #[cfg(test)]
-#[allow(clippy::float_cmp, clippy::panic)]
+#[allow(clippy::float_cmp, clippy::panic, clippy::expect_used)]
 mod tests {
     use super::*;
 
-    /// Build a minimal Model + Data for testing sensor viz.
-    fn test_model_data(sensor_types: &[MjSensorType]) -> (Model, sim_core::Data) {
-        use sim_core::MjSensorDataType;
+    /// Build a minimal `MjModel` + `MjData` for testing sensor viz.
+    fn test_model_data(sensor_types: &[SensorType]) -> (MjModel, MjData) {
+        let mut model = sim_bridge::load_xml(
+            r#"<mujoco><worldbody>
+                <site name="test_site" pos="1 2 3" size="0.01"/>
+                <geom name="test_geom" type="sphere" size="0.1"/>
+            </worldbody></mujoco>"#,
+        )
+        .expect("sensor viz fixture xml");
+
+        let mut data = mujoco::make_data(&model);
+        mujoco::forward(&model, &mut data);
 
         let nsensor = sensor_types.len();
-        // Compute sensor addresses and total data size
         let mut adr = Vec::with_capacity(nsensor);
         let mut dims = Vec::with_capacity(nsensor);
         let mut total = 0usize;
-        for stype in sensor_types {
-            adr.push(total);
-            let dim = sensor_dim(*stype);
-            dims.push(dim);
-            total += dim;
+        for &stype in sensor_types {
+            adr.push(i32::try_from(total).unwrap_or(0));
+            let sdim = sensor_dim(stype);
+            dims.push(i32::try_from(sdim).unwrap_or(1));
+            total += sdim;
         }
 
-        let mut model = Model::empty();
-        model.nsensor = nsensor;
-        model.nsensordata = total;
-        model.sensor_type = sensor_types.to_vec();
+        model.nsensor = i64::try_from(nsensor).unwrap_or(0);
+        model.nsensordata = i64::try_from(total).unwrap_or(0);
+        model.sensor_type = sensor_types.iter().map(|&t| t as i32).collect();
         model.sensor_adr = adr;
         model.sensor_dim = dims;
-        model.sensor_name = vec![Some("test_sensor".to_string()); nsensor];
-        model.sensor_datatype = vec![MjSensorDataType::Position; nsensor];
-        model.sensor_objtype = vec![MjObjectType::Site; nsensor];
+        model.sensor_objtype = vec![ObjType::Site as i32; nsensor];
         model.sensor_objid = vec![0; nsensor];
-        model.sensor_reftype = vec![MjObjectType::None; nsensor];
-        model.sensor_refid = vec![usize::MAX; nsensor];
-        model.sensor_noise = vec![0.0; nsensor];
-        model.sensor_cutoff = vec![0.0; nsensor];
-        model.sensor_nsample = vec![0; nsensor];
-        model.sensor_interp = vec![sim_core::InterpolationType::default(); nsensor];
-        model.sensor_historyadr = vec![0; nsensor];
-        model.sensor_delay = vec![0.0; nsensor];
-        model.sensor_interval = vec![(0.0, 0.0); nsensor];
-        model.sensor_plugin = vec![None; nsensor];
-
-        // Provide 1 site, 1 geom for sensors to attach to
-        model.nsite = 1;
-        model.site_body = vec![0];
-        model.site_pos = vec![Vector3::new(1.0, 2.0, 3.0)];
-        model.site_quat = vec![nalgebra::UnitQuaternion::identity()];
-        model.site_size = vec![Vector3::new(0.01, 0.01, 0.01)];
-        model.site_name = vec![Some("test_site".to_string())];
-        model.site_type = vec![sim_core::GeomType::Sphere];
-        model.site_group = vec![0];
-        model.site_rgba = vec![[1.0, 1.0, 1.0, 1.0]];
-
-        model.ngeom = 1;
-        model.body_geom_adr = vec![Some(0)];
-        model.body_geom_num = vec![1];
-        model.geom_body = vec![0];
-        model.geom_pos = vec![Vector3::zeros()];
-        model.geom_quat = vec![nalgebra::UnitQuaternion::identity()];
-        model.geom_size = vec![Vector3::new(0.1, 0.1, 0.1)];
-        model.geom_type = vec![sim_core::GeomType::Sphere];
-        model.geom_name = vec![Some("test_geom".to_string())];
-        model.geom_rbound = vec![0.1];
-
-        // make_data creates arrays sized for the model
-        let mut data = model.make_data();
-        // Fill sensordata with 1.0 values
-        data.sensordata = nalgebra::DVector::from_element(total, 1.0);
-        // Set site pose
-        if !data.site_xpos.is_empty() {
-            data.site_xpos[0] = Vector3::new(1.0, 2.0, 3.0);
-        }
+        model.sensor_reftype = vec![ObjType::Unknown as i32; nsensor];
+        model.sensor_refid = vec![-1; nsensor];
+        model.name_sensoradr = vec![0; nsensor];
+        data.sensordata = vec![1.0; total];
 
         (model, data)
     }
 
     /// Return the expected sensor dimension for a given type.
-    fn sensor_dim(stype: MjSensorType) -> usize {
+    fn sensor_dim(stype: SensorType) -> usize {
         match stype {
-            MjSensorType::Accelerometer
-            | MjSensorType::Velocimeter
-            | MjSensorType::Gyro
-            | MjSensorType::Force
-            | MjSensorType::Torque
-            | MjSensorType::Magnetometer
-            | MjSensorType::BallAngVel
-            | MjSensorType::FramePos
-            | MjSensorType::FrameXAxis
-            | MjSensorType::FrameYAxis
-            | MjSensorType::FrameZAxis
-            | MjSensorType::FrameLinVel
-            | MjSensorType::FrameAngVel
-            | MjSensorType::FrameLinAcc
-            | MjSensorType::FrameAngAcc
-            | MjSensorType::SubtreeCom
-            | MjSensorType::SubtreeLinVel
-            | MjSensorType::SubtreeAngMom
-            | MjSensorType::GeomNormal => 3,
+            SensorType::Accelerometer
+            | SensorType::Velocimeter
+            | SensorType::Gyro
+            | SensorType::Force
+            | SensorType::Torque
+            | SensorType::Magnetometer
+            | SensorType::BallAngVel
+            | SensorType::FramePos
+            | SensorType::FrameXAxis
+            | SensorType::FrameYAxis
+            | SensorType::FrameZAxis
+            | SensorType::FrameLinVel
+            | SensorType::FrameAngVel
+            | SensorType::FrameLinAcc
+            | SensorType::FrameAngAcc
+            | SensorType::SubtreeCom
+            | SensorType::SubtreeLinVel
+            | SensorType::SubtreeAngMom
+            | SensorType::GeomNormal => 3,
 
-            MjSensorType::BallQuat | MjSensorType::FrameQuat => 4,
-            MjSensorType::GeomFromTo => 6,
-
-            // All 1D sensors (Touch, Rangefinder, JointPos, JointVel, etc.)
-            MjSensorType::Touch
-            | MjSensorType::Rangefinder
-            | MjSensorType::JointPos
-            | MjSensorType::JointVel
-            | MjSensorType::TendonPos
-            | MjSensorType::TendonVel
-            | MjSensorType::ActuatorPos
-            | MjSensorType::ActuatorVel
-            | MjSensorType::ActuatorFrc
-            | MjSensorType::JointLimitFrc
-            | MjSensorType::TendonLimitFrc
-            | MjSensorType::JointActuatorFrc
-            | MjSensorType::TendonActuatorFrc
-            | MjSensorType::GeomDist
-            | MjSensorType::Clock
-            | MjSensorType::User
-            | MjSensorType::Plugin => 1,
+            SensorType::BallQuat | SensorType::FrameQuat => 4,
+            SensorType::GeomFromTo => 6,
+            _ => 1,
         }
     }
 
     #[test]
     fn sensor_type_to_gizmo_all_types_no_panic() {
         let all_types = [
-            MjSensorType::Touch,
-            MjSensorType::Accelerometer,
-            MjSensorType::Velocimeter,
-            MjSensorType::Gyro,
-            MjSensorType::Force,
-            MjSensorType::Torque,
-            MjSensorType::Magnetometer,
-            MjSensorType::Rangefinder,
-            MjSensorType::JointPos,
-            MjSensorType::JointVel,
-            MjSensorType::BallQuat,
-            MjSensorType::BallAngVel,
-            MjSensorType::TendonPos,
-            MjSensorType::TendonVel,
-            MjSensorType::ActuatorPos,
-            MjSensorType::ActuatorVel,
-            MjSensorType::ActuatorFrc,
-            MjSensorType::JointLimitFrc,
-            MjSensorType::TendonLimitFrc,
-            MjSensorType::FramePos,
-            MjSensorType::FrameQuat,
-            MjSensorType::FrameXAxis,
-            MjSensorType::FrameYAxis,
-            MjSensorType::FrameZAxis,
-            MjSensorType::FrameLinVel,
-            MjSensorType::FrameAngVel,
-            MjSensorType::FrameLinAcc,
-            MjSensorType::FrameAngAcc,
-            MjSensorType::SubtreeCom,
-            MjSensorType::SubtreeLinVel,
-            MjSensorType::SubtreeAngMom,
-            MjSensorType::Clock,
-            MjSensorType::JointActuatorFrc,
-            MjSensorType::TendonActuatorFrc,
-            MjSensorType::GeomDist,
-            MjSensorType::GeomNormal,
-            MjSensorType::GeomFromTo,
-            MjSensorType::User,
-            MjSensorType::Plugin,
+            SensorType::Touch,
+            SensorType::Accelerometer,
+            SensorType::Velocimeter,
+            SensorType::Gyro,
+            SensorType::Force,
+            SensorType::Torque,
+            SensorType::Magnetometer,
+            SensorType::Rangefinder,
+            SensorType::JointPos,
+            SensorType::JointVel,
+            SensorType::BallQuat,
+            SensorType::BallAngVel,
+            SensorType::TendonPos,
+            SensorType::TendonVel,
+            SensorType::ActuatorPos,
+            SensorType::ActuatorVel,
+            SensorType::ActuatorFrc,
+            SensorType::JointLimitFrc,
+            SensorType::TendonLimitFrc,
+            SensorType::FramePos,
+            SensorType::FrameQuat,
+            SensorType::FrameXAxis,
+            SensorType::FrameYAxis,
+            SensorType::FrameZAxis,
+            SensorType::FrameLinVel,
+            SensorType::FrameAngVel,
+            SensorType::FrameLinAcc,
+            SensorType::FrameAngAcc,
+            SensorType::SubtreeCom,
+            SensorType::SubtreeLinVel,
+            SensorType::SubtreeAngMom,
+            SensorType::Clock,
+            SensorType::JointActFrc,
+            SensorType::TendonActFrc,
+            SensorType::GeomDist,
+            SensorType::GeomNormal,
+            SensorType::GeomFromTo,
+            SensorType::User,
+            SensorType::Plugin,
         ];
 
         // Test each type individually to get clear failure messages
-        for stype in &all_types {
-            let (model, data) = test_model_data(&[*stype]);
-            let value = data.sensor_data(&model, 0).to_vec();
+        for &stype in &all_types {
+            let (model, data) = test_model_data(&[stype]);
+            let value = sensor_slice(&model, &data, 0).unwrap_or(&[]).to_vec();
             let _gizmo = sensor_type_to_gizmo(&model, &data, 0, &value);
         }
     }
 
     #[test]
     fn local_frame_sensors_produce_rotated_arrows() {
-        // 90° rotation about Z: X→Y, Y→-X
-        let rot_z_90 = Matrix3::new(0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        // 90° rotation about Z (row-major 3×3): X→Y, Y→-X
+        let rot_z_90 = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
-        let (model, mut data) = test_model_data(&[MjSensorType::Force]);
-        data.site_xmat[0] = rot_z_90;
+        let (model, mut data) = test_model_data(&[SensorType::Force]);
+        data.site_xmat[0..9].copy_from_slice(&rot_z_90);
         // Force sensor value: [1, 0, 0] in local frame
-        data.sensordata = nalgebra::DVector::from_vec(vec![1.0, 0.0, 0.0]);
+        data.sensordata = vec![1.0, 0.0, 0.0];
 
-        let value = data.sensor_data(&model, 0).to_vec();
+        let value = sensor_slice(&model, &data, 0).unwrap_or(&[]).to_vec();
         let gizmo = sensor_type_to_gizmo(&model, &data, 0, &value);
 
         match gizmo {
@@ -900,11 +876,11 @@ mod tests {
 
     #[test]
     fn world_frame_sensors_produce_unrotated_arrows() {
-        let (model, mut data) = test_model_data(&[MjSensorType::FrameLinVel]);
-        // reftype = None means world-frame — reading should pass through unrotated
-        data.sensordata = nalgebra::DVector::from_vec(vec![1.0, 2.0, 3.0]);
+        let (model, mut data) = test_model_data(&[SensorType::FrameLinVel]);
+        // reftype = Unknown means world-frame — reading should pass through unrotated
+        data.sensordata = vec![1.0, 2.0, 3.0];
 
-        let value = data.sensor_data(&model, 0).to_vec();
+        let value = sensor_slice(&model, &data, 0).unwrap_or(&[]).to_vec();
         let gizmo = sensor_type_to_gizmo(&model, &data, 0, &value);
 
         match gizmo {
@@ -920,23 +896,29 @@ mod tests {
     #[test]
     fn model_with_multiple_sensors_populates_viz() {
         let types = [
-            MjSensorType::Accelerometer,
-            MjSensorType::Touch,
-            MjSensorType::Rangefinder,
-            MjSensorType::Force,
-            MjSensorType::FrameLinVel,
-            MjSensorType::JointPos,
+            SensorType::Accelerometer,
+            SensorType::Touch,
+            SensorType::Rangefinder,
+            SensorType::Force,
+            SensorType::FrameLinVel,
+            SensorType::JointPos,
         ];
         let (model, data) = test_model_data(&types);
 
         let mut entries = Vec::new();
-        for sensor_id in 0..model.nsensor {
-            let value = data.sensor_data(&model, sensor_id).to_vec();
+        for sensor_id in 0..dim(model.nsensor) {
+            let value = sensor_slice(&model, &data, sensor_id)
+                .unwrap_or(&[])
+                .to_vec();
             let gizmo = sensor_type_to_gizmo(&model, &data, sensor_id, &value);
+            let sensor_type =
+                SensorType::try_from(model.sensor_type[sensor_id]).unwrap_or(SensorType::User);
             entries.push(SensorVizEntry {
                 sensor_id,
-                name: model.sensor_name[sensor_id].clone().unwrap_or_default(),
-                sensor_type: model.sensor_type[sensor_id],
+                name: sensor_name(&model, sensor_id)
+                    .unwrap_or_default()
+                    .to_owned(),
+                sensor_type,
                 gizmo,
                 value,
             });
@@ -955,15 +937,15 @@ mod tests {
     #[test]
     fn relative_frame_sensor_rotated_by_ref() {
         // FrameLinVel with reftype = Body → reading in ref body's frame
-        let (mut model, mut data) = test_model_data(&[MjSensorType::FrameLinVel]);
-        model.sensor_reftype = vec![MjObjectType::Body];
+        let (mut model, mut data) = test_model_data(&[SensorType::FrameLinVel]);
+        model.sensor_reftype = vec![ObjType::Body as i32];
         model.sensor_refid = vec![0];
-        // 90° rotation about Z on the ref body
-        let rot_z_90 = Matrix3::new(0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
-        data.ximat = vec![rot_z_90];
-        data.sensordata = nalgebra::DVector::from_vec(vec![1.0, 0.0, 0.0]);
+        // 90° rotation about Z on the ref body (row-major 3×3)
+        let rot_z_90 = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        data.ximat[0..9].copy_from_slice(&rot_z_90);
+        data.sensordata = vec![1.0, 0.0, 0.0];
 
-        let value = data.sensor_data(&model, 0).to_vec();
+        let value = sensor_slice(&model, &data, 0).unwrap_or(&[]).to_vec();
         let gizmo = sensor_type_to_gizmo(&model, &data, 0, &value);
 
         match gizmo {

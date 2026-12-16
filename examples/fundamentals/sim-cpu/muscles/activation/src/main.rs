@@ -17,6 +17,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -28,7 +29,8 @@ use sim_bevy::model_data::{
     spawn_model_geoms, spawn_muscle_meshes, step_physics_realtime, sync_geom_transforms,
     update_muscle_meshes,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{actuator_name, dim, forward_checked, load_xml, sensor_id, sensor_slice};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -129,6 +131,17 @@ const CTRL_ONSET: f64 = 0.5;
 const CTRL_RELEASE: f64 = 4.0;
 const NUM_MUSCLES: usize = 3;
 
+fn act_adr(model: &MjModel, actuator: usize) -> usize {
+    usize::try_from(model.actuator_actadr[actuator]).expect("the actuator has an activation")
+}
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Muscle attachment (shared building blocks) ───────────────────────────
 
 #[derive(Resource)]
@@ -174,21 +187,9 @@ fn main() {
                 .report_at(8.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let a0 = if m.na > 0 {
-                        d.act[m.actuator_act_adr[0].expect("the actuator has an activation")]
-                    } else {
-                        0.0
-                    };
-                    let a1 = if m.na > 1 {
-                        d.act[m.actuator_act_adr[1].expect("the actuator has an activation")]
-                    } else {
-                        0.0
-                    };
-                    let a2 = if m.na > 2 {
-                        d.act[m.actuator_act_adr[2].expect("the actuator has an activation")]
-                    } else {
-                        0.0
-                    };
+                    let a0 = if m.na > 0 { d.act[act_adr(m, 0)] } else { 0.0 };
+                    let a1 = if m.na > 1 { d.act[act_adr(m, 1)] } else { 0.0 };
+                    let a2 = if m.na > 2 { d.act[act_adr(m, 2)] } else { 0.0 };
                     format!("act: fast={a0:.2}  med={a1:.2}  slow={a2:.2}")
                 }),
         )
@@ -214,24 +215,25 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial FK");
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial FK");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators",
         model.nbody, model.njnt, model.nu
     );
-    for i in 0..model.nu {
-        let name = model.actuator_name[i].as_deref().unwrap_or("?");
-        let tau_a = model.actuator_dynprm[i][0];
-        let tau_d = model.actuator_dynprm[i][1];
+    let nu = dim(model.nu);
+    for i in 0..nu {
+        let name = actuator_name(&model, i).unwrap_or("?");
+        let tau_a = model.actuator_dynprm[10 * i];
+        let tau_d = model.actuator_dynprm[10 * i + 1];
         println!("  actuator[{i}] '{name}': tau_act={tau_a:.3}, tau_deact={tau_d:.3}");
     }
     println!();
 
     // Build attachments for all three muscles
-    let attachments: Vec<MuscleAttachment> = (0..model.nu)
+    let attachments: Vec<MuscleAttachment> = (0..nu)
         .map(|i| MuscleAttachment::from_actuator(&model, i, 1.0))
         .collect();
 
@@ -288,8 +290,8 @@ fn apply_ctrl(mut data: ResMut<PhysicsData>, model: Res<PhysicsModel>) {
     } else {
         0.0
     };
-    for i in 0..model.nu {
-        data.set_ctrl(i, ctrl);
+    for i in 0..dim(model.nu) {
+        data.ctrl[i] = ctrl;
     }
 }
 
@@ -300,12 +302,14 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.section("Activation Dynamics");
 
     let labels = ["fast", "medium", "slow"];
-    for (i, label) in labels.iter().enumerate().take(model.nu.min(NUM_MUSCLES)) {
-        let act = data.act[model.actuator_act_adr[i].expect("the actuator has an activation")];
+    for (i, label) in labels
+        .iter()
+        .enumerate()
+        .take(dim(model.nu).min(NUM_MUSCLES))
+    {
+        let act = data.act[act_adr(&model, i)];
         let force = data.actuator_force[i];
-        let angle = data
-            .sensor_scalar(&model, &format!("jpos_{label}"))
-            .unwrap_or(0.0);
+        let angle = sensor_scalar(&model, &data, &format!("jpos_{label}"));
         hud.scalar(&format!("{label} act"), act, 3);
         hud.scalar(&format!("{label} force"), force, 1);
         hud.scalar(&format!("{label} angle"), angle, 2);
@@ -332,8 +336,8 @@ fn activation_diagnostics(
     let time = data.time;
 
     // Track time to reach 90% activation
-    for i in 0..model.nu.min(NUM_MUSCLES) {
-        let act = data.act[model.actuator_act_adr[i].expect("the actuator has an activation")];
+    for i in 0..dim(model.nu).min(NUM_MUSCLES) {
+        let act = data.act[act_adr(&model, i)];
         if act > 0.9 && !val.rise_found[i] {
             val.rise_time[i] = time - CTRL_ONSET;
             val.rise_found[i] = true;

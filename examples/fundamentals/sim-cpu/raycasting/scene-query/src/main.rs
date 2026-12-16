@@ -28,6 +28,7 @@
 use bevy::gizmos::config::{DefaultGizmoConfigGroup, GizmoConfigStore};
 use bevy::math::Isometry3d;
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, UnitVector3, Vector3};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{vec3_from_point, vec3_from_vector};
@@ -36,8 +37,8 @@ use sim_bevy::examples::{
     validation_system,
 };
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{SceneRayHit, raycast_scene};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{SceneRayHit, raycast_scene};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -76,7 +77,7 @@ fn ray_direction(index: usize) -> UnitVector3<f64> {
 }
 
 /// Cast the full fan and return results.
-fn cast_fan(model: &sim_core::Model, data: &sim_core::Data) -> Vec<Option<SceneRayHit>> {
+fn cast_fan(model: &MjModel, data: &MjData) -> Vec<Option<SceneRayHit>> {
     let origin = eye_origin();
     (0..NUM_RAYS)
         .map(|i| {
@@ -144,9 +145,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!("  Model: {} geoms, {} bodies\n", model.ngeom, model.nbody);
 
@@ -266,17 +267,14 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     }
 }
 
-fn geom_name(model: &sim_core::Model, geom_id: usize) -> String {
-    model
-        .geom_name
-        .get(geom_id)
-        .and_then(|n| n.as_ref())
+fn geom_name(model: &MjModel, geom_id: usize) -> String {
+    sim_bridge::geom_name(model, geom_id)
         .map_or_else(|| format!("geom_{geom_id}"), |s| format!("\"{s}\""))
 }
 
 // ── Validation ──────────────────────────────────────────────────────────────
 
-fn run_validation(model: &sim_core::Model, data: &sim_core::Data) {
+fn run_validation(model: &MjModel, data: &MjData) {
     let results = cast_fan(model, data);
 
     // Check 1: Ray at 0° (toward sphere at x=3) → dist ≈ 2.5
@@ -328,11 +326,8 @@ fn run_validation(model: &sim_core::Model, data: &sim_core::Data) {
     let origin = eye_origin();
     let dir0 = ray_direction(0);
     // Find sphere's body id
-    let sphere_body = model
-        .geom_name
-        .iter()
-        .position(|n| n.as_deref() == Some("sphere"))
-        .map(|gid| model.geom_body[gid]);
+    let sphere_body = sim_bridge::geom_id(model, "sphere")
+        .and_then(|gid| usize::try_from(model.geom_bodyid[gid]).ok());
 
     let check4 = if let Some(body_id) = sphere_body {
         let excluded = raycast_scene(

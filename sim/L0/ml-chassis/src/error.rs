@@ -98,9 +98,13 @@ pub enum EnvError {
         actual: usize,
     },
 
-    /// The model's `Data` cannot be made ([`sim_core::Model::try_make_data`]).
-    #[error("the model's Data cannot be made: {0}")]
-    MakeData(#[from] sim_core::MakeDataError),
+    /// The model's `MjData` cannot be made (`mujoco::try_make_data`).
+    #[error("the model's MjData cannot be made: {0}")]
+    MakeData(#[from] mujoco::ModelLayoutError),
+
+    /// Per-environment batch construction failed (empty model list or mismatched state shapes).
+    #[error("per-env batch construction failed: {0}")]
+    PerEnvBatch(#[from] sim_bridge::PerEnvError<std::convert::Infallible>),
 }
 
 /// Bridge-level error from [`VecEnv::step()`](crate::VecEnv::step).
@@ -126,9 +130,9 @@ pub enum VecStepError {
 /// Indicates that `forward()` failed after reset + `on_reset` hook —
 /// the `on_reset` hook likely put `Data` into an invalid state.
 #[derive(Debug, thiserror::Error)]
-#[error("forward() failed after reset: {source}")]
+#[error("kinematics refresh failed after reset: {source}")]
 pub struct ResetError {
-    /// The underlying physics error from `forward()`.
+    /// The underlying physics error from post-reset refresh.
     #[from]
-    pub source: sim_core::StepError,
+    pub source: sim_bridge::StepError,
 }

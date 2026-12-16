@@ -453,7 +453,17 @@ mod tests {
         assert_eq!(metrics.len(), 10);
 
         let observed = observed.into_inner();
-        let max_observed = observed.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            observed.iter().all(|v| v.is_finite()),
+            "all observed chain-state rewards must be finite"
+        );
+        let max_observed = observed.iter().copied().fold(f64::NEG_INFINITY, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        });
 
         // After training, the checkpoint's `best_reward` must
         // equal the maximum observed chain-state reward — the

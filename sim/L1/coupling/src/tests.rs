@@ -3,9 +3,12 @@
 #![cfg(test)]
 
 use super::*;
-use sim_core::SpatialVector;
-use sim_core::validation::{max_or_nan, min_or_nan};
-use sim_mjcf::load_model;
+use nalgebra::UnitQuaternion;
+use sim_bridge::{
+    DerivativeConfig, body_xipos, body_xpos, dim, forward_checked, geom_id, geom_xpos,
+    load_xml as load_model, max_relative_error, transition_jacobians,
+    validation::{max_or_nan, min_or_nan},
+};
 use sim_ml_chassis::Tensor;
 use sim_ml_chassis::autograd::VjpOp;
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, Solver, Tet4};
@@ -23,8 +26,8 @@ fn centred_freebody(mu: f64, damping: f64) -> StaggeredCoupling {
   <body name="p" pos="0.05 0.05 0.1049"><freejoint/>
 <geom type="box" size="0.06 0.06 0.005" mass="0.2"/></body></worldbody></mujoco>"#;
     let model = load_model(mjcf).expect("load");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, damping,
     )
@@ -36,9 +39,9 @@ fn centred_freebody(mu: f64, damping: f64) -> StaggeredCoupling {
 fn z_grad_via_wrench(mu: f64, n: usize, param_idx: usize, damping: f64) -> f64 {
     let mut c = centred_freebody(mu, damping);
     let (_, dadr) = c.free_joint_adrs();
-    let nv = c.model.nv;
+    let nv = dim(c.model.nv);
     let (mut tape, p_var, _s_final, s_prev) = c.build_freebody_wrench_tape(n, param_idx);
-    let z = c.data.xpos[c.body].z;
+    let z = body_xpos(&c.data, c.body).z;
     // The state's z-translation is the free joint's 3rd linear DOF row, `dadr + 2` (the qpos
     // rows of `s` are DOF-indexed; z-translation is Euclidean, so raw == tangent).
     let obj = tape.push_custom(
@@ -89,7 +92,6 @@ fn wrench_carry_subsumes_scalar_z_carry() {
 /// the real SO(3) integration at several angles (small, moderate, large).
 #[test]
 fn right_jacobian_so3_matches_quaternion_expmap_fd() {
-    use sim_core::UnitQuaternion;
     // exp-map of a rotation vector → unit quaternion (right tangent).
     let expq = |v: Vec3| -> UnitQuaternion<f64> {
         let a = v.norm();
@@ -182,8 +184,8 @@ const PLATEN_MJCF: &str = r#"<mujoco>
 #[allow(clippy::expect_used)]
 fn coupling() -> StaggeredCoupling {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 8.0,
     )
@@ -192,7 +194,7 @@ fn coupling() -> StaggeredCoupling {
 #[test]
 fn coupled_step_is_bounded_and_engages_contact() {
     let mut c = coupling();
-    let z0 = c.data().xpos[1].z;
+    let z0 = body_xpos(c.data(), 1).z;
     let mut last = c.step();
     for _ in 0..150 {
         last = c.step();
@@ -310,7 +312,7 @@ fn trajectory_gradient_smoke() {
     // reference rollout (the gradient call advances its own coupling).
     let (z_tape, grad) = coupling().coupled_trajectory_material_gradient(80, 0);
     let mut c_ref = coupling();
-    let mut z_ref = c_ref.data().xpos[1].z;
+    let mut z_ref = body_xpos(c_ref.data(), 1).z;
     for _ in 0..80 {
         z_ref = c_ref.step().rigid_z;
     }
@@ -349,8 +351,8 @@ fn friction_coeff_trajectory_gradient_smoke() {
 </mujoco>"#;
     let build = || -> StaggeredCoupling {
         let model = load_model(GRIP_MJCF).expect("grip MJCF loads");
-        let mut data = model.make_data();
-        data.forward(&model).expect("initial forward");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("initial forward");
         StaggeredCoupling::new(
             model, data, 1, 0.005, 4, 0.1, 3.0e3, 1.0e-3, 3.0e4, 1.0e-2, 8.0,
         )
@@ -397,13 +399,13 @@ fn material_crossing_smoke() {
 #[test]
 fn rigid_xfrc_column_free_body_smoke() {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
     let col = rigid_xfrc_column(&model, &data, 1);
     assert_eq!(col.shape(), (6, 6)); // free joint: nv=6, 6 spatial-force columns
     // ∂vz'/∂f_z (qvel[2] vs column 5, f_z of [τ; f]) is the free-body dt/m (read from the model,
     // not hardcoded, so it can't go stale if the fixture changes).
-    let dt_over_m = model.timestep / model.body_mass[1];
+    let dt_over_m = model.opt.timestep / model.body_mass[1];
     assert!(
         (col[(2, 5)] - dt_over_m).abs() < 1e-12,
         "free-body ∂vz'/∂f_z must be dt/m, got {}",
@@ -422,8 +424,8 @@ fn articulated_trajectory_smoke() {
     // A free-joint platen with rigid_damping = 0 (the articulated path's scope).
     let build = || {
         let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward");
         StaggeredCoupling::<PenaltyRigidContact>::new(
             model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
         )
@@ -457,10 +459,10 @@ fn analytic_state_jacobian_matches_fd_loaded() {
   </worldbody>
 </mujoco>"#;
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qvel[0] = -1.5; // nonzero velocity exercises the full Jacobian
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     );
@@ -478,7 +480,7 @@ fn analytic_state_jacobian_matches_fd_loaded() {
         let analytic = c
             .analytic_state_jacobian(&wrench)
             .expect("single hinge → analytic");
-        let (err, loc) = sim_core::max_relative_error(&loaded, &analytic, 1e-3);
+        let (err, loc) = max_relative_error(&loaded, &analytic, 1e-3);
         assert!(
             err < 1e-6,
             "analytic J_state must match FD loaded to FD precision, got rel {err:.3e} at {loc:?}"
@@ -487,8 +489,8 @@ fn analytic_state_jacobian_matches_fd_loaded() {
 
     // Free-joint platen: no single hinge ⇒ the analytic path declines (FD fallback).
     let pmodel = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut pdata = pmodel.make_data();
-    pdata.forward(&pmodel).expect("forward");
+    let mut pdata = mujoco::make_data(&pmodel);
+    forward_checked(&pmodel, &mut pdata).expect("forward");
     let pc: StaggeredCoupling = StaggeredCoupling::new(
         pmodel, pdata, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     );
@@ -519,9 +521,9 @@ fn articulated_friction_grip_smoke() {
 </mujoco>"#;
     let build = || -> StaggeredCoupling {
         let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         data.qpos[0] = 0.3;
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
         StaggeredCoupling::new(
             model, data, 1, 0.005, 4, 0.1, 3.0e3, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
         )
@@ -562,9 +564,9 @@ fn actuator_friction_grip_smoke() {
 </mujoco>"#;
     let build = || -> StaggeredCoupling {
         let model = load_model(MOTOR_MJCF).expect("motor MJCF loads");
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         data.qpos[0] = 0.3;
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
         StaggeredCoupling::new(
             model, data, 1, 0.005, 4, 0.1, 3.0e3, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
         )
@@ -647,11 +649,11 @@ fn analytic_state_jacobian_damped_matches_fd() {
   </worldbody>
 </mujoco>"#;
     let model = load_model(DAMPED_HINGE).expect("damped hinge loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
     data.qvel[0] = 0.4; // nonzero velocity so the implicit-damping term is exercised
-    data.forward(&model).expect("forward");
-    assert!(model.implicit_damping[0] > 0.0, "damping must be live");
+    forward_checked(&model, &mut data).expect("forward");
+    assert!(model.dof_damping[0] > 0.0, "damping must be live");
     let c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     );
@@ -676,7 +678,7 @@ fn analytic_state_jacobian_damped_matches_fd() {
 /// differentiates: with the previous step's wrench still held in `xfrc_applied` (the
 /// unloaded transition must not see it; sim-core's hybrid takes an applied wrench's
 /// position dependence by finite differences) and under the damper and eulerdamp flags
-/// (the step then solves with `M` alone, `sim_core::integrate::eulerdamp_applies`).
+/// (the step then solves with `M` alone, `sim_bridge::eulerdamp_applies`).
 /// Against the FD `loaded_state_jacobian`.
 #[test]
 fn analytic_state_jacobian_follows_a_held_wrench_and_the_damper_flags() {
@@ -710,24 +712,22 @@ fn analytic_state_jacobian_follows_a_held_wrench_and_the_damper_flags() {
     ] {
         for (what, mjcf, body, nv) in [("hinge", hinge(flag), 1, 1), ("chain", chain(flag), 2, 2)] {
             let model = load_model(&mjcf).expect("load");
-            let mut data = model.make_data();
+            let mut data = mujoco::make_data(&model);
             let q0 = [0.3, -0.15];
             let v0 = [0.4, 0.8];
-            for i in 0..nv {
-                data.qpos[i] = q0[i];
-                data.qvel[i] = v0[i];
-            }
-            data.forward(&model).expect("forward");
+            data.qpos[..nv].copy_from_slice(&q0[..nv]);
+            data.qvel[..nv].copy_from_slice(&v0[..nv]);
+            forward_checked(&model, &mut data).expect("forward");
             let mut c: StaggeredCoupling = StaggeredCoupling::new(
                 model, data, body, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
             );
             // The previous step's wrench, as `articulated_grad` leaves it.
             let held = SpatialVector::from_row_slice(&[0.2, -0.1, 0.3, 4.0, 2.0, 500.0]);
-            c.data.xfrc_applied[c.body] = xfrc_from_torque_force(&held);
+            write_xfrc_from_torque_force(&mut c.data, c.body, &held);
             let wrench = SpatialVector::from_row_slice(&[0.1, 0.2, 0.0, 5.0, -3.0, 800.0]);
             let analytic = c.analytic_state_jacobian(&wrench).expect("analytic");
             let fd = c.loaded_state_jacobian(&wrench);
-            let (err, loc) = sim_core::max_relative_error(&fd, &analytic, 1e-3);
+            let (err, loc) = max_relative_error(&fd, &analytic, 1e-3);
             if !err.is_finite() || err > 1e-6 {
                 failures.push(format!("{what} {flag}: rel {err:.3e} at {loc:?}"));
             }
@@ -803,14 +803,12 @@ fn chain_state_jacobian_matches_fd_loaded() {
         (THREELINK_MJCF, 3, 3),
     ] {
         let model = load_model(mjcf).expect("chain MJCF loads");
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         let q0 = [0.2, -0.15, 0.1];
         let v0 = [-1.5, 0.8, -1.1]; // nonzero velocities exercise the full transition (Coriolis)
-        for i in 0..nv {
-            data.qpos[i] = q0[i];
-            data.qvel[i] = v0[i];
-        }
-        data.forward(&model).expect("forward");
+        data.qpos[..nv].copy_from_slice(&q0[..nv]);
+        data.qvel[..nv].copy_from_slice(&v0[..nv]);
+        forward_checked(&model, &mut data).expect("forward");
         let c: StaggeredCoupling = StaggeredCoupling::new(
             model, data, body, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
         );
@@ -831,7 +829,7 @@ fn chain_state_jacobian_matches_fd_loaded() {
             // Tolerance is the FD REFERENCE's own central-difference floor (~1e-6, looser
             // on the chain's velocity-velocity block); the analytic form is exact — the
             // end-to-end gradient gate validates machine-exactness against re-rolled FD.
-            let (err, loc) = sim_core::max_relative_error(&loaded, &analytic, 1e-3);
+            let (err, loc) = max_relative_error(&loaded, &analytic, 1e-3);
             assert!(
                 err < 1e-5,
                 "analytic chain J_state (nv={nv}) must match FD loaded to FD precision, \
@@ -872,14 +870,12 @@ fn chain_state_jacobian_damped_matches_fd() {
     for &damp in &[0.0_f64, 0.5, 2.0] {
         for (mjcf, body, nv) in mk(damp) {
             let model = load_model(&mjcf).expect("damped chain MJCF loads");
-            let mut data = model.make_data();
+            let mut data = mujoco::make_data(&model);
             let q0 = [0.2, -0.15, 0.1];
             let v0 = [-1.5, 0.8, -1.1]; // nonzero ⇒ exercises Coriolis
-            for i in 0..nv {
-                data.qpos[i] = q0[i];
-                data.qvel[i] = v0[i];
-            }
-            data.forward(&model).expect("forward");
+            data.qpos[..nv].copy_from_slice(&q0[..nv]);
+            data.qvel[..nv].copy_from_slice(&v0[..nv]);
+            forward_checked(&model, &mut data).expect("forward");
             let c: StaggeredCoupling = StaggeredCoupling::new(
                 model, data, body, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
             );
@@ -888,7 +884,7 @@ fn chain_state_jacobian_damped_matches_fd() {
             let analytic = c
                 .analytic_state_jacobian(&wrench)
                 .expect("damped multi-link chain → analytic chain J_state");
-            let (err, loc) = sim_core::max_relative_error(&loaded, &analytic, 1e-3);
+            let (err, loc) = max_relative_error(&loaded, &analytic, 1e-3);
             assert!(
                 err < 1e-5,
                 "damped analytic chain J_state (nv={nv}, damp={damp}) must match FD loaded, \
@@ -920,12 +916,12 @@ fn loaded_state_jacobian_ball_velocity_block_matches_analytic() {
   </worldbody>
 </mujoco>"#;
     let model = load_model(BALL_MJCF).expect("ball MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     let half = 0.15_f64;
     data.qpos[0] = half.cos();
     data.qpos[2] = half.sin();
     data.qvel[1] = -1.5; // nonzero ang vel exercises the integrator coupling
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     );
@@ -937,11 +933,9 @@ fn loaded_state_jacobian_ball_velocity_block_matches_analytic() {
     //      returned ZERO here (a tiny FD rotation's `w` rounds to 1). The off-diagonals
     //      are O(Δt²) and are not compared.
     let loaded = c.loaded_state_jacobian(&SpatialVector::zeros());
-    let a = c
-        .data
-        .transition_derivatives(&c.model, &sim_core::DerivativeConfig::default())
+    let a = transition_jacobians(&c.model, &c.data, &DerivativeConfig::default())
         .expect("transition derivatives")
-        .A;
+        .a;
     let nv = 3;
     let dt = 1.0e-3;
     for r in nv..2 * nv {
@@ -987,18 +981,18 @@ fn contact_wrench_node_matches_readout_fd() {
   </worldbody>
 </mujoco>"#;
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt → off-COM contact (large moment)
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     );
 
     let height = c.tip_plane_height();
     let positions = c.positions();
-    let com = c.data.xipos[c.body];
+    let com = body_xipos(&c.data, c.body);
     let n_dof = 3 * c.n_vertices;
-    let nv = c.model.nv;
+    let nv = dim(c.model.nv);
 
     // The REAL reaction wrench from the contact readout (recomputed g + r).
     let wrench_of = |h: f64, pos: &[Vec3], cc: Vec3| -> [f64; 6] {
@@ -1082,11 +1076,10 @@ fn contact_wrench_node_matches_readout_fd() {
     // ∂w/∂qpos (the moment's c(q) feedback — perturb xipos via qpos, height held).
     for jq in 0..nv {
         let scratch_com = |dq: f64| -> Vec3 {
-            let mut s = c.model.make_data();
-            s.qpos.copy_from(&c.data.qpos);
+            let mut s = c.data.clone();
             s.qpos[jq] += dq;
-            s.forward(&c.model).expect("forward");
-            s.xipos[c.body]
+            forward_checked(&c.model, &mut s).expect("forward");
+            body_xipos(&s, c.body)
         };
         let wp = wrench_of(height, &positions, scratch_com(d));
         let wm = wrench_of(height, &positions, scratch_com(-d));
@@ -1118,8 +1111,8 @@ fn sphere_center_default_and_override() {
     const SPHERE_R: f64 = 0.08;
     const EDGE: f64 = 0.1;
     let model = load_model(MJCF).expect("MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, EDGE, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1157,13 +1150,13 @@ fn step_articulated_poses_at_contact_geom() {
 </mujoco>"#;
     const FIST_R: f64 = 0.04;
     let model = load_model(MJCF).expect("MJCF loads");
-    let fist_gid = model.geom_id("fist").expect("fist geom");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let fist_gid = geom_id(&model, "fist").expect("fist geom");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
     // The fist's world centre at the (unchanged) start config — what `step_articulated`'s
     // leading FK poses the contact sphere at. (Captured before `data` moves into the coupling;
     // the step's trailing FK then advances the live pose.)
-    let fist0 = data.geom_xpos[fist_gid];
+    let fist0 = geom_xpos(&data, fist_gid);
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1198,8 +1191,8 @@ fn step_kinematic_poses_at_set_center_and_engages() {
     const FIST_R: f64 = 0.04;
     const EDGE: f64 = 0.1;
     let model = load_model(MJCF).expect("MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, EDGE, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1252,9 +1245,9 @@ fn sphere_contact_wrench_node_matches_readout_fd() {
     // vertices yet stays curved enough that f_mag·H is materially nonzero.
     const SPHERE_R: f64 = 0.08;
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt → off-COM contact (large moment) + engaged sphere
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1262,9 +1255,9 @@ fn sphere_contact_wrench_node_matches_readout_fd() {
 
     let height = c.tip_plane_height();
     let positions = c.positions();
-    let com = c.data.xipos[c.body];
+    let com = body_xipos(&c.data, c.body);
     let n_dof = 3 * c.n_vertices;
-    let nv = c.model.nv;
+    let nv = dim(c.model.nv);
 
     // The REAL reaction wrench from the curved-collider readout (recomputed g + r).
     let wrench_of = |h: f64, pos: &[Vec3], cc: Vec3| -> [f64; 6] {
@@ -1350,11 +1343,10 @@ fn sphere_contact_wrench_node_matches_readout_fd() {
     }
     for jq in 0..nv {
         let scratch_com = |dq: f64| -> Vec3 {
-            let mut s = c.model.make_data();
-            s.qpos.copy_from(&c.data.qpos);
+            let mut s = c.data.clone();
             s.qpos[jq] += dq;
-            s.forward(&c.model).expect("forward");
-            s.xipos[c.body]
+            forward_checked(&c.model, &mut s).expect("forward");
+            body_xipos(&s, c.body)
         };
         let wp = wrench_of(height, &positions, scratch_com(d));
         let wm = wrench_of(height, &positions, scratch_com(-d));
@@ -1393,9 +1385,9 @@ fn sphere_contact_wrench_node_centre_matches_readout_fd() {
 </mujoco>"#;
     const SPHERE_R: f64 = 0.08;
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3; // tilt → off-COM contact + engaged sphere
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1411,9 +1403,9 @@ fn sphere_contact_wrench_node_centre_matches_readout_fd() {
     );
     c.set_sphere_center(base);
     let positions = c.positions();
-    let com = c.data.xipos[c.body];
+    let com = body_xipos(&c.data, c.body);
     let n_dof = 3 * c.n_vertices;
-    let nv = c.model.nv;
+    let nv = dim(c.model.nv);
 
     // The curved-collider wrench readout at the current sphere-centre override, soft
     // positions held fixed (the explicit ∂w/∂centre the pose parent carries).
@@ -1522,9 +1514,9 @@ fn friction_wrench_node_centre_matches_readout_fd() {
 </mujoco>"#;
     const SPHERE_R: f64 = 0.08;
     let model = load_model(HINGE_MJCF).expect("hinge MJCF loads");
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.3;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, 3.0e3, 1.2e4, 3.0e4, 1.0e-2, 0.0,
     )
@@ -1534,10 +1526,10 @@ fn friction_wrench_node_centre_matches_readout_fd() {
     let height = c.tip_plane_height();
     let dt = c.cfg.dt;
     let n = c.n_vertices;
-    let nv = c.model.nv;
+    let nv = dim(c.model.nv);
     let drift = Vec3::new(5.0e-4, 0.0, 0.0);
     let drift_dir = Vec3::new(1.0, 0.0, 0.0);
-    let com = c.data.xipos[c.body];
+    let com = body_xipos(&c.data, c.body);
     let x_start = c.x.clone();
     // Off-centroid centre (the moving-EE scenario) so the lateral axes are exercised.
     let base = Vec3::new(c.edge / 2.0 + 0.01, c.edge / 2.0 - 0.008, height + SPHERE_R);
@@ -1834,8 +1826,8 @@ fn bonded_fsu() -> BondedSandwich {
         h = h,
     );
     let model = load_model(&mjcf).expect("FSU mjcf loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("fwd");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("fwd");
     BondedSandwich::new(model, data, 1, 2, 2, edge, 1.0e5, 1.0e3)
 }
 
@@ -2061,5 +2053,59 @@ fn bonded_pose_gradient_is_live_and_physical() {
         grads[1].iter().all(|g| g.is_finite())
             && grads[1].iter().map(|g| g.abs()).fold(0.0, f64::max) > 1e-6,
         "moment-arm pose gradient must be finite and live"
+    );
+}
+
+/// Finite-difference probes clone the live `MjData` rather than rebuilding a fresh
+/// zeroed buffer from `qpos`/`qvel`, so stateful actuators (activation `act`) affect
+/// `rigid_step_probe` and `loaded_state_jacobian` identically to a real step.
+#[test]
+fn fd_probes_preserve_live_actuator_activation_state() {
+    const ACT_PLATEN: &str = r#"<mujoco>
+  <option gravity="0 0 -9.81" timestep="0.001"/>
+  <worldbody>
+    <body name="platen" pos="0 0 0.125">
+      <freejoint/>
+      <geom type="box" size="0.06 0.06 0.005" mass="0.2"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <general name="thruster" joint="platen" dyntype="filter" dynprm="0.05" gainprm="10" gear="0 0 1 0 0 0"/>
+  </actuator>
+</mujoco>"#;
+    // Wait: a freejoint needs an explicit name to be referenced by an actuator.
+    let mjcf = ACT_PLATEN.replace("<freejoint/>", r#"<freejoint name="platen"/>"#);
+    let model = load_model(&mjcf).expect("stateful platen loads");
+    let mut data = mujoco::make_data(&model);
+    data.act[0] = 2.5;
+    data.ctrl[0] = 2.5;
+    forward_checked(&model, &mut data).expect("forward");
+
+    let c_active: StaggeredCoupling = StaggeredCoupling::new(
+        model.clone(),
+        data.clone(),
+        1,
+        0.005,
+        2,
+        0.1,
+        3.0e4,
+        1.0e-3,
+        3.0e4,
+        1.0e-2,
+        0.0,
+    );
+    let mut data_zero = data.clone();
+    data_zero.act[0] = 0.0;
+    forward_checked(&model, &mut data_zero).expect("forward zero");
+    let c_zero: StaggeredCoupling = StaggeredCoupling::new(
+        model, data_zero, 1, 0.005, 2, 0.1, 3.0e4, 1.0e-3, 3.0e4, 1.0e-2, 0.0,
+    );
+
+    let (_, vz_active) = c_active.rigid_step_probe(0.0);
+    let (_, vz_zero) = c_zero.rigid_step_probe(0.0);
+    // Filter actuator force = gain * act = 10 * 2.5 = 25 N on mass 0.2 kg over dt = 0.001 s → Δvz ≈ 0.125 m/s.
+    assert!(
+        (vz_active - vz_zero - 0.125).abs() < 1e-3,
+        "rigid_step_probe must preserve live data.act: vz_active={vz_active}, vz_zero={vz_zero}"
     );
 }

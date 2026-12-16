@@ -25,8 +25,8 @@ use cf_viewer::{UpAxis, setup_camera_and_lighting};
 use mesh_types::Aabb;
 use nalgebra::{Point3, UnitQuaternion, Vector3};
 use sim_bevy_soft::prelude::{apply_soft_positions, build_soft_mesh};
+use sim_bridge::{body_xpos, forward_checked, load_xml};
 use sim_coupling::BondedSandwich;
-use sim_mjcf::load_model;
 use sim_soft::{Vec3, VertexId};
 
 /// Block edge length (m).
@@ -115,11 +115,11 @@ fn plate_corners(center: Point3<f64>, rot: UnitQuaternion<f64>) -> Vec<f64> {
 
 /// Rotate the top plate 0 → peak → 0, capturing the block's deformation + the plate poses.
 fn capture() -> Scene {
-    let model = load_model(&plate_scene_mjcf()).expect("plate scene MJCF");
-    let mut data = model.make_data();
-    data.forward(&model).expect("scene forward");
-    let rest_lower = Point3::from(data.xpos[LOWER]);
-    let rest_upper = Point3::from(data.xpos[UPPER]);
+    let model = load_xml(&plate_scene_mjcf()).expect("plate scene MJCF");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("scene forward");
+    let rest_lower = Point3::from(body_xpos(&data, LOWER));
+    let rest_upper = Point3::from(body_xpos(&data, UPPER));
     let mut sandwich = BondedSandwich::new(model, data, LOWER, UPPER, N_CELLS, EDGE, MU, STATIC_DT);
 
     // Rotate the top plate about the block centre (about the ML/x axis).

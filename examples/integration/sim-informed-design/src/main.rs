@@ -24,12 +24,13 @@ use cf_geometry::IndexedMesh;
 use mesh_lattice::{DensityMap, LatticeParams, generate_lattice};
 use mesh_measure::dimensions;
 use mesh_repair::{RepairParams, repair_mesh};
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, Vector3};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::transform_from_physics;
 use sim_bevy::mesh::spawn_design_mesh;
 use sim_bevy::scene::ExampleScene;
-use sim_core::{Data, Model};
+use sim_bridge::{body_xpos, dim, forward_checked, set_body_xfrc, step_checked};
 
 fn main() {
     App::new()
@@ -69,34 +70,37 @@ fn build_bracket() -> (Mechanism, Solid) {
 /// and contact positions as stress sources. This is a simplified stress
 /// proxy — not FEA — but sufficient for density-grading lattice infill.
 fn build_stress_field(
-    data: &Data,
-    model: &Model,
+    data: &MjData,
+    model: &MjModel,
     sigma: f64,
 ) -> Arc<dyn Fn(Point3<f64>) -> f64 + Send + Sync> {
     let mut stress_sources: Vec<(Point3<f64>, f64)> = Vec::new();
 
     // Body-level forces from cfrc_ext [torque(3), force(3)]
-    for body_id in 1..model.nbody {
-        let force = &data.cfrc_ext[body_id];
+    for body_id in 1..dim(model.nbody) {
+        let force = &data.cfrc_ext[6 * body_id..6 * body_id + 6];
         let linear_mag = Vector3::new(force[3], force[4], force[5]).norm();
         if linear_mag > 1e-6 {
-            let pos = &data.xpos[body_id];
+            let pos = body_xpos(data, body_id);
             stress_sources.push((Point3::new(pos.x, pos.y, pos.z), linear_mag));
         }
     }
 
     // Contact positions (with penetration depth as magnitude proxy)
-    for contact in &data.contacts {
-        if contact.depth > 1e-8 {
+    let ncon = dim(i64::from(data.ncon)).min(data.contact.len());
+    let contacts = &data.contact[..ncon];
+    for contact in contacts {
+        let depth = -contact.dist;
+        if depth > 1e-8 {
             let pos = contact.pos;
-            stress_sources.push((Point3::new(pos.x, pos.y, pos.z), contact.depth * 1000.0));
+            stress_sources.push((Point3::new(pos[0], pos[1], pos[2]), depth * 1000.0));
         }
     }
 
     println!(
         "  Stress sources: {} body forces, {} contacts",
         stress_sources.iter().filter(|(_, m)| *m > 1e-6).count(),
-        data.contacts.len()
+        contacts.len()
     );
 
     if !stress_sources.is_empty() {
@@ -152,32 +156,38 @@ fn run_pipeline() -> (IndexedMesh, IndexedMesh, Vec<(Vector3<f64>, f32)>, f64) {
 
     println!("  Model: {} bodies, {} geoms", model.nbody, model.ngeom);
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
+    let nbody = dim(model.nbody);
 
     // Apply a downward force + torque to the bracket body to simulate loading
-    if model.nbody > 1 {
+    if nbody > 1 {
         // 20 N down and 5 N·m about y, at the body's centre of mass
-        data.xfrc_applied[1] = sim_core::BodyWrench::new(
-            nalgebra::Vector3::new(0.0, 0.0, -20.0),
-            nalgebra::Vector3::new(0.0, 5.0, 0.0),
+        set_body_xfrc(
+            &mut data,
+            1,
+            Vector3::new(0.0, 0.0, -20.0),
+            Vector3::new(0.0, 5.0, 0.0),
         );
     }
 
-    // Run forward kinematics + constraint solver to populate cfrc_ext
-    let _ = data.forward(&model);
+    // Run forward kinematics + constraint solver
+    let _ = forward_checked(&model, &mut data);
 
     // Step a few times to let forces propagate
     let n_steps = 50;
     for _ in 0..n_steps {
-        if model.nbody > 1 {
-            data.xfrc_applied[1] = sim_core::BodyWrench::new(
-                nalgebra::Vector3::new(0.0, 0.0, -20.0),
-                nalgebra::Vector3::new(0.0, 5.0, 0.0),
+        if nbody > 1 {
+            set_body_xfrc(
+                &mut data,
+                1,
+                Vector3::new(0.0, 0.0, -20.0),
+                Vector3::new(0.0, 5.0, 0.0),
             );
         }
-        let _ = data.step(&model);
+        let _ = step_checked(&model, &mut data);
     }
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
+    mujoco::rne_post_constraint(&model, &mut data);
     println!("  Ran {n_steps} steps");
 
     // ── Extract stress field ─────────────────────────────────────────
@@ -230,12 +240,12 @@ fn run_pipeline() -> (IndexedMesh, IndexedMesh, Vec<(Vector3<f64>, f32)>, f64) {
 
     // ── Collect force indicators for visualization ───────────────────
     let mut force_indicators = Vec::new();
-    for body_id in 1..model.nbody {
-        let force = &data.cfrc_ext[body_id];
+    for body_id in 1..nbody {
+        let force = &data.cfrc_ext[6 * body_id..6 * body_id + 6];
         let linear_mag = Vector3::new(force[3], force[4], force[5]).norm();
         if linear_mag > 1e-6 {
-            let pos = &data.xpos[body_id];
-            force_indicators.push((*pos, linear_mag as f32));
+            let pos = body_xpos(&data, body_id);
+            force_indicators.push((pos, linear_mag as f32));
         }
     }
 

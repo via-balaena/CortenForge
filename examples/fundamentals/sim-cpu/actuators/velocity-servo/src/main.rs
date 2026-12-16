@@ -25,6 +25,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -35,7 +36,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -79,6 +80,14 @@ const GRAVITY_TORQUE_PEAK: f64 = 1.0 * 9.81 * 0.25;
 // Max speed deviation ≈ gravity_peak / kv = 2.45 / 20 ≈ 0.12 rad/s
 const MAX_SPEED_RIPPLE: f64 = GRAVITY_TORQUE_PEAK / KV;
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -109,8 +118,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let force = d.sensor_scalar(m, "act_force").unwrap_or(0.0);
-                    let vel = d.sensor_scalar(m, "jvel").unwrap_or(0.0);
+                    let force = sensor_scalar(m, d, "act_force");
+                    let vel = sensor_scalar(m, d, "jvel");
                     let rev = d.qpos[0] / std::f64::consts::TAU;
                     format!("force={force:+.2}  ω={vel:.2}  rev={rev:.1}")
                 }),
@@ -136,8 +145,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors\n",
@@ -173,7 +182,7 @@ fn setup(
 // ── Control ─────────────────────────────────────────────────────────────────
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
-    data.set_ctrl(0, TARGET_VEL);
+    data.ctrl[0] = TARGET_VEL;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -182,8 +191,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Velocity Servo");
 
-    let force = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let force = sensor_scalar(&model, &data, "act_force");
+    let vel = sensor_scalar(&model, &data, "jvel");
     let rev = data.qpos[0] / std::f64::consts::TAU;
 
     hud.scalar("target", TARGET_VEL, 1);
@@ -217,8 +226,8 @@ fn velocity_servo_diagnostics(
     mut val: ResMut<VelocityServoValidation>,
 ) {
     let time = data.time;
-    let force = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let omega = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let force = sensor_scalar(&model, &data, "act_force");
+    let omega = sensor_scalar(&model, &data, "jvel");
     let act_force = data.actuator_force[0];
 
     // Track max velocity deviation (after initial spinup)

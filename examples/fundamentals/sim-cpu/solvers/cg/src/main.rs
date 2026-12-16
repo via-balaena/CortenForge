@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_xml, total_energy};
 
 // ── What the engine computes (CG solver) ───────────────────────────────────
 //
@@ -60,7 +61,7 @@ use sim_core::validation::{Check, print_report};
 //   - No Hessian assembly (cheaper per-iteration than Newton)
 //   - At its iteration cap it keeps its last iterate, as MuJoCo's does
 //
-// Source: sim/L0/core/src/constraint/solver/primal.rs
+// Engine: mujoco::solver (primal-space CG solver)
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -117,7 +118,7 @@ fn main() {
             ValidationHarness::new()
                 .report_at(5.0)
                 .print_every(1.0)
-                .display(|_m, d| format!("iter={} ncon={}", d.solver_niter, d.ncon)),
+                .display(|_m, d| format!("iter={} ncon={}", d.solver_niter[0], d.ncon)),
         )
         .add_systems(Startup, setup)
         .add_systems(Update, step_physics_realtime)
@@ -140,10 +141,10 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
-    data.forward(&model).expect("forward should succeed");
+    forward_checked(&model, &mut data).expect("forward should succeed");
 
     println!(
         "  Model: {} bodies, {} joints, {} geoms\n",
@@ -189,16 +190,17 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.clear();
     hud.section(SOLVER_NAME);
 
-    hud.raw(format!("iter: {}", data.solver_niter));
+    hud.raw(format!("iter: {}", data.solver_niter[0]));
     hud.raw(format!("contacts: {}", data.ncon));
 
-    let max_depth = data.contacts[..data.ncon]
+    let ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
+    let max_depth = data.contact[..ncon]
         .iter()
-        .map(|c| c.depth)
+        .map(|c| -c.dist)
         .fold(0.0_f64, f64::max);
     hud.raw(format!("max depth: {:.4} mm", max_depth * 1000.0));
 
-    hud.scalar("energy", data.total_energy(), 4);
+    hud.scalar("energy", total_energy(&data), 4);
     hud.scalar("time", data.time, 1);
 }
 
@@ -219,7 +221,7 @@ fn solver_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SolverValidation>,
 ) {
-    val.total_iter += data.solver_niter;
+    val.total_iter += usize::try_from(data.solver_niter[0].max(0)).unwrap_or(0);
     val.steps += 1;
 
     let box_a_z = data.qpos[2];

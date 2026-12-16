@@ -29,6 +29,7 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -39,7 +40,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -117,8 +125,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let down = d.sensor_scalar(m, "down").unwrap_or(0.0);
-                    let side = d.sensor_scalar(m, "side").unwrap_or(0.0);
+                    let down = sensor_scalar(m, d, "down");
+                    let side = sensor_scalar(m, d, "side");
                     format!("down={down:.4}  side={side:.0}")
                 }),
         )
@@ -143,8 +151,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -184,15 +193,15 @@ fn drive_servo(mut data: ResMut<PhysicsData>) {
     // Sinusoidal position target: offset from 0 by ±0.5
     let t = data.time;
     let target = AMPLITUDE * (2.0 * PI * t / PERIOD).sin();
-    data.set_ctrl(0, target);
+    data.ctrl[0] = target;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
 
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
-    let down = data.sensor_scalar(&model, "down").unwrap_or(0.0);
-    let side = data.sensor_scalar(&model, "side").unwrap_or(0.0);
-    let offset = data.sensor_scalar(&model, "height_offset").unwrap_or(0.0);
+    let down = sensor_scalar(&model, &data, "down");
+    let side = sensor_scalar(&model, &data, "side");
+    let offset = sensor_scalar(&model, &data, "height_offset");
     let expected = BASE_HEIGHT + offset - SPHERE_RADIUS;
 
     hud.clear();
@@ -240,9 +249,9 @@ fn sensor_diagnostics(
         return;
     }
 
-    let down = data.sensor_scalar(&model, "down").unwrap_or(0.0);
-    let side = data.sensor_scalar(&model, "side").unwrap_or(0.0);
-    let offset = data.sensor_scalar(&model, "height_offset").unwrap_or(0.0);
+    let down = sensor_scalar(&model, &data, "down");
+    let side = sensor_scalar(&model, &data, "side");
+    let offset = sensor_scalar(&model, &data, "height_offset");
 
     // Expected: body center at BASE_HEIGHT + offset, site at -SPHERE_RADIUS,
     // ground top at z=0. Distance = body_z - sphere_radius - 0 = BASE_HEIGHT + offset - SPHERE_RADIUS.

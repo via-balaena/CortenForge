@@ -22,7 +22,7 @@ CortenForge — including the **Cendrillon** application — is general-purpose 
 
 | Domain | Crates | Highlights |
 |--------|--------|-----------|
-| **Rigid-body physics** | sim-core, sim-mjcf, sim-urdf | MuJoCo-aligned dynamics, validated against the MuJoCo 3.4.0 conformance suite; MJCF + URDF import; analytic and finite-difference derivatives |
+| **Rigid-body physics** | cortenforge-mj (`mujoco`), sim-bridge | Pure-Rust MuJoCo 4.1+ dynamics, MJCF + URDF compiler, analytic and finite-difference derivatives, CSG SDF and biomechanical muscle plugins |
 | **Soft-body physics** | sim-soft | Hyperelastic FEM (Neo-Hookean / Yeoh), SDF→tet meshing, contact, differentiable |
 | **ML / RL / Optimization** | sim-ml-chassis, sim-rl, sim-opt | VecEnv, autograd, CEM, REINFORCE, PPO, TD3, SAC, parallel tempering |
 | **Design** | cf-design, cf-geometry, cf-spatial | SDF primitives, smooth booleans, mechanism assembly, MJCF + STL export |
@@ -75,31 +75,16 @@ Licensed under either of
 
 at your option.
 
-Portions of some crates are ported from
-[MuJoCo](https://github.com/google-deepmind/mujoco) and
-[OpenSim](https://github.com/opensim-org/opensim-core), whose source code is
-licensed under the Apache License, Version 2.0, sim-mjcf's OBJ reader from
-[tinyobjloader](https://github.com/tinyobjloader/tinyobjloader), under the MIT
-license (its ear clipping's point-in-polygon test, W. Randolph Franklin's
-PNPOLY, under its own license as well), sim-core's distance to a mesh from
-[TriangleMeshDistance](https://github.com/InteractiveComputerGraphics/TriangleMeshDistance),
-under the MIT license, and sim-core's sort and red-black tree from LLVM's
-[libc++](https://github.com/llvm/llvm-project), under the Apache License v2.0
-with LLVM Exceptions; those portions stay under their licenses whichever license
-you take for the rest. [NOTICE](./NOTICE)'s MUJOCO, OPENSIM, TINYOBJLOADER,
-TRIANGLEMESHDISTANCE and LIBCXX sections name the crates and carry the
-projects' notices. CortenForge is not affiliated with or endorsed by Google
-DeepMind, Stanford University, the OpenSim project, Syoyo Fujita, the
-tinyobjloader project, W. Randolph Franklin, José Antonio Fernández Fernández,
-the TriangleMeshDistance project, the LLVM Foundation or the LLVM Project.
-
-One crate is not under the choice above: cortenforge-sim-qhull (`sim/L0/qhull`),
-a port of [Qhull](http://www.qhull.org), is licensed under Qhull's license
-(`sim/L0/qhull/COPYING.txt`), for the part ported from MuJoCo the Apache
-License, Version 2.0, and for its sort, ported from Apple's Libc, the 3-clause
-BSD license. [NOTICE](./NOTICE)'s QHULL and QSORT sections carry their copyright
-notices. CortenForge is not affiliated with or endorsed by C.B. Barber, The
-Geometry Center, the Qhull project, the University of California or Apple.
+Three crates are licensed under the Apache License, Version 2.0 alone (not
+under the MIT option), because they carry portions ported from Apache-2.0
+upstream code: `cortenforge-geometry` and `sim-gpu` include portions ported
+from [MuJoCo](https://github.com/google-deepmind/mujoco), and
+`cortenforge-sim-bridge` includes portions ported from
+[OpenSim](https://github.com/opensim-org/opensim-core). The pure-Rust rigid-body
+engine crates (`cortenforge-mj*`) are also licensed under the Apache License,
+Version 2.0. [NOTICE](./NOTICE)'s MUJOCO and OPENSIM sections name the crates
+and carry the projects' notices. CortenForge is not affiliated with or endorsed
+by Google DeepMind, Stanford University or the OpenSim project.
 
 ### Contribution
 

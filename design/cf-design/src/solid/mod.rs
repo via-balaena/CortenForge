@@ -23,7 +23,7 @@ pub enum InfillKind {
     SchwarzP,
 }
 
-/// Hint for selecting the appropriate [`sim_core::PhysicsShape`] implementation
+/// Hint for selecting the appropriate [`sim_bridge::PhysicsShape`] implementation
 /// when building a simulation model from a [`Solid`].
 ///
 /// The model builder uses this to wrap SDF grids in the right shape type:

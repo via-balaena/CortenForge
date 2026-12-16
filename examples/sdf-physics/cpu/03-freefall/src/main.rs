@@ -78,7 +78,7 @@ fn main() {
     // ── Verify inertia ──────────────────────────────────────────────
     // I = 2/5 × m × r² for solid sphere. Inertia in kg·mm² (mm-scale positions).
     let expected_i = 0.4 * expected_mass * RADIUS * RADIUS;
-    let actual_i = model.body_inertia[1];
+    let actual_i = sim_bridge::body_inertia(&model, 1);
     eprintln!(
         "  Inertia: ({:.6}, {:.6}, {:.6}) kg·mm²",
         actual_i.x, actual_i.y, actual_i.z
@@ -86,9 +86,9 @@ fn main() {
     eprintln!("           (analytical: {expected_i:.6} for all axes)");
 
     // ── Verify gravity ──────────────────────────────────────────────
-    let g = model.gravity;
-    eprintln!("  Gravity: ({:.1}, {:.1}, {:.1}) mm/s²", g.x, g.y, g.z);
-    eprintln!("  Timestep: {:.4} s", model.timestep);
+    let g = model.opt.gravity;
+    eprintln!("  Gravity: ({:.1}, {:.1}, {:.1}) mm/s²", g[0], g[1], g[2]);
+    eprintln!("  Timestep: {:.4} s", model.opt.timestep);
     eprintln!();
 
     let mut pass = true;
@@ -103,7 +103,7 @@ fn main() {
     );
     pass &= check(
         "gravity = -9810 mm/s² (mm-scale)",
-        (g.z - (-9810.0)).abs() < 1.0,
+        (g[2] - (-9810.0)).abs() < 1.0,
     );
 
     eprintln!();
@@ -114,8 +114,8 @@ fn main() {
     }
     eprintln!();
 
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward kinematics");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data).expect("forward kinematics");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -172,8 +172,8 @@ fn track_freefall(
     mut tracker: ResMut<FreefallTracker>,
 ) {
     let t = data.0.time;
-    let g = -model.0.gravity.z;
-    let h = model.0.timestep;
+    let g = -model.0.opt.gravity[2];
+    let h = model.0.opt.timestep;
     let z_actual = data.0.qpos[2];
     // Semi-implicit Euler for constant acceleration: z = z₀ − ½g(t² + ht)
     // The extra −½ght term is the integrator's systematic error.

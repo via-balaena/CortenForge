@@ -13,10 +13,11 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use bevy::prelude::*;
+use mujoco::EnableFlags;
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::vec3_from_vector;
 use sim_bevy::model_data::{ModelBodyIndex, PhysicsData, PhysicsModel, step_model_data};
-use sim_core::{ENABLE_ENERGY, Model};
+use sim_bridge::{body_xipos, body_xpos, fixtures::n_link_pendulum, forward_checked};
 
 /// Pendulum length in meters
 const PENDULUM_LENGTH: f64 = 1.0;
@@ -49,16 +50,18 @@ fn sync_bob_and_rod(
     mut bobs: Query<(&ModelBodyIndex, &mut Transform), Without<Rod>>,
     mut rods: Query<&mut Transform, With<Rod>>,
 ) {
+    let nbody = data.xipos.len() / 3;
     for (body_idx, mut transform) in &mut bobs {
         let idx = body_idx.0;
-        if idx < data.xipos.len() {
+        if idx < nbody {
             // Use xipos (COM position), not xpos (joint position)
-            transform.translation = vec3_from_vector(&data.xipos[idx]);
+            transform.translation = vec3_from_vector(&body_xipos(&data, idx));
         }
     }
 
     // Update rod to connect pivot (origin) to bob
-    if let Some(bob_pos) = data.xipos.get(1).map(vec3_from_vector) {
+    if nbody > 1 {
+        let bob_pos = vec3_from_vector(&body_xipos(&data, 1));
         let pivot = Vec3::ZERO;
         for mut transform in rods.iter_mut() {
             let midpoint = (pivot + bob_pos) / 2.0;
@@ -82,16 +85,18 @@ fn setup_physics_and_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Create physics model using factory and enable energy tracking
-    let mut model = Model::n_link_pendulum(1, PENDULUM_LENGTH, PENDULUM_MASS);
-    model.enableflags |= ENABLE_ENERGY;
-    let mut data = model.make_data();
+    let mut model = n_link_pendulum(1, PENDULUM_LENGTH, PENDULUM_MASS);
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
+    let mut data = mujoco::make_data(&model);
 
     // Set initial angle
     data.qpos[0] = INITIAL_ANGLE;
 
     // Run forward kinematics to compute initial body poses
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
+    let xp1 = body_xpos(&data, 1);
+    let xip1 = body_xipos(&data, 1);
     println!("========================================");
     println!("Model/Data Architecture Demo");
     println!("========================================");
@@ -109,16 +114,16 @@ fn setup_physics_and_scene(
     );
     println!(
         "  xpos[1]  (joint): [{:.3}, {:.3}, {:.3}]",
-        data.xpos[1].x, data.xpos[1].y, data.xpos[1].z
+        xp1.x, xp1.y, xp1.z
     );
     println!(
         "  xipos[1] (COM):   [{:.3}, {:.3}, {:.3}]",
-        data.xipos[1].x, data.xipos[1].y, data.xipos[1].z
+        xip1.x, xip1.y, xip1.z
     );
     println!("========================================");
 
     // Spawn bob at COM position (xipos), not body frame (xpos)
-    let bob_pos = vec3_from_vector(&data.xipos[1]);
+    let bob_pos = vec3_from_vector(&xip1);
 
     // Bob (red sphere)
     commands.spawn((
@@ -204,7 +209,7 @@ fn debug_info(data: Res<PhysicsData>, mut state: ResMut<DebugPrintState>) {
 
         let qpos = data.qpos[0];
         let qvel = data.qvel[0];
-        let energy = data.energy_kinetic + data.energy_potential;
+        let energy = data.energy[0] + data.energy[1];
 
         println!(
             "t={:.1}s  θ={:+.2}rad ({:+.0}°)  ω={:+.2}rad/s  E={:.4}J",

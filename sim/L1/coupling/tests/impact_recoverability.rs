@@ -39,9 +39,9 @@
 
 #![allow(clippy::expect_used)]
 
-use sim_core::validation::{max_or_nan, min_or_nan};
+use sim_bridge::validation::{max_or_nan, min_or_nan};
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::material::silicone_table::{DRAGON_SKIN_30A, ECOFLEX_00_30_MEASURED};
 
 const MASS: f64 = 1.0; // kg — a ~1 kg limb segment
@@ -84,8 +84,8 @@ fn run_impact(soft_mu: f64, v_impact: f64) -> Metrics {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("limb MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     data.qvel[2] = -v_impact; // free-joint linear z velocity: a downward strike
 
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(

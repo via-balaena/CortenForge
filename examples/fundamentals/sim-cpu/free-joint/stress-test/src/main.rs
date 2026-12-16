@@ -20,7 +20,9 @@
     clippy::cast_lossless
 )]
 
+use mujoco::JointType;
 use nalgebra::{UnitQuaternion, Vector3};
+use sim_bridge::{forward_checked, load_xml, sensor_slice, step_checked, total_energy};
 
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
@@ -103,8 +105,8 @@ fn quat_norm(qpos: &[f64], offset: usize) -> f64 {
 // ── Check 1: Quaternion norm preserved ─────────────────────────────────────
 
 fn check_1_quaternion_norm() -> (u32, u32) {
-    let model = sim_mjcf::load_model(ZERO_G_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(ZERO_G_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qvel[0] = 0.5;
     data.qvel[1] = 0.3;
@@ -113,10 +115,10 @@ fn check_1_quaternion_norm() -> (u32, u32) {
     data.qvel[5] = 0.1;
 
     for _ in 0..10_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let norm = quat_norm(data.qpos.as_slice(), 3);
+    let norm = quat_norm(&data.qpos, 3);
     let drift = (norm - 1.0).abs();
 
     let p = check(
@@ -130,8 +132,8 @@ fn check_1_quaternion_norm() -> (u32, u32) {
 // ── Check 2: Linear momentum conserved (zero-g) ───────────────────────────
 
 fn check_2_linear_momentum() -> (u32, u32) {
-    let model = sim_mjcf::load_model(ZERO_G_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(ZERO_G_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qvel[0] = 0.5;
     data.qvel[1] = 0.3;
@@ -145,7 +147,7 @@ fn check_2_linear_momentum() -> (u32, u32) {
     ];
 
     for _ in 0..10_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let p_final = [
@@ -169,29 +171,24 @@ fn check_2_linear_momentum() -> (u32, u32) {
 // ── Check 3: Angular momentum conserved (zero-g) ──────────────────────────
 
 fn check_3_angular_momentum() -> (u32, u32) {
-    let model = sim_mjcf::load_model(ZERO_G_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(ZERO_G_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qvel[3] = 2.0;
     data.qvel[4] = 0.5;
     data.qvel[5] = 0.1;
 
-    data.forward(&model).expect("forward");
-    let sensor_adr = model.sensor_adr[0];
-    let l0_mag = (data.sensordata[sensor_adr].powi(2)
-        + data.sensordata[sensor_adr + 1].powi(2)
-        + data.sensordata[sensor_adr + 2].powi(2))
-    .sqrt();
+    forward_checked(&model, &mut data).expect("forward");
+    let angmom0 = sensor_slice(&model, &data, 0).expect("angmom sensor");
+    let l0_mag = (angmom0[0].powi(2) + angmom0[1].powi(2) + angmom0[2].powi(2)).sqrt();
 
     for _ in 0..10_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let l_mag = (data.sensordata[sensor_adr].powi(2)
-        + data.sensordata[sensor_adr + 1].powi(2)
-        + data.sensordata[sensor_adr + 2].powi(2))
-    .sqrt();
+    let angmom = sensor_slice(&model, &data, 0).expect("angmom sensor");
+    let l_mag = (angmom[0].powi(2) + angmom[1].powi(2) + angmom[2].powi(2)).sqrt();
     let drift = (l_mag - l0_mag).abs();
 
     let p = check(
@@ -205,8 +202,8 @@ fn check_3_angular_momentum() -> (u32, u32) {
 // ── Check 4: Projectile apex height ────────────────────────────────────────
 
 fn check_4_projectile_apex() -> (u32, u32) {
-    let model = sim_mjcf::load_model(GRAVITY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(GRAVITY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let v0 = 5.0_f64;
     let theta = std::f64::consts::FRAC_PI_4;
@@ -221,7 +218,7 @@ fn check_4_projectile_apex() -> (u32, u32) {
     let mut prev_vz = data.qvel[2];
     let mut z_apex = 0.0_f64;
     for _ in 0..10_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if prev_vz > 0.0 && data.qvel[2] <= 0.0 {
             z_apex = data.qpos[2];
             break;
@@ -242,8 +239,8 @@ fn check_4_projectile_apex() -> (u32, u32) {
 // ── Check 5: Projectile range ──────────────────────────────────────────────
 
 fn check_5_projectile_range() -> (u32, u32) {
-    let model = sim_mjcf::load_model(GRAVITY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(GRAVITY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let v0 = 5.0_f64;
     let theta = std::f64::consts::FRAC_PI_4;
@@ -259,14 +256,14 @@ fn check_5_projectile_range() -> (u32, u32) {
     let mut x_range = 0.0_f64;
     let mut prev_z = 0.0_f64;
     for i in 0..10_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i > 10 && data.qvel[2] < 0.0 {
             passed_apex = true;
         }
         if passed_apex && prev_z >= 0.0 && data.qpos[2] < 0.0 {
             // Linear interpolation for more precise crossing
             let frac = prev_z / (prev_z - data.qpos[2]);
-            x_range = data.qpos[0] - (1.0 - frac) * data.qvel[0] * model.timestep;
+            x_range = data.qpos[0] - (1.0 - frac) * data.qvel[0] * model.opt.timestep;
             break;
         }
         prev_z = data.qpos[2];
@@ -285,13 +282,16 @@ fn check_5_projectile_range() -> (u32, u32) {
 // ── Check 6: Dimensions (nq=7, nv=6) ──────────────────────────────────────
 
 fn check_6_dimensions() -> (u32, u32) {
-    let model = sim_mjcf::load_model(GRAVITY_MJCF).expect("parse");
-    let data = model.make_data();
+    let model = load_xml(GRAVITY_MJCF).expect("parse");
+    let data = mujoco::make_data(&model);
 
     let nq_ok = model.nq == 7;
     let nv_ok = model.nv == 6;
-    let qpos_len = data.joint_qpos(&model, 0).len();
-    let qvel_len = data.joint_qvel(&model, 0).len();
+    let jtype = JointType::try_from(model.jnt_type[0]).expect("joint type");
+    let qpos_adr = usize::try_from(model.jnt_qposadr[0]).expect("qpos adr");
+    let dof_adr = usize::try_from(model.jnt_dofadr[0]).expect("dof adr");
+    let qpos_len = data.qpos[qpos_adr..qpos_adr + jtype.nq()].len();
+    let qvel_len = data.qvel[dof_adr..dof_adr + jtype.nv()].len();
     let qpos_ok = qpos_len == 7;
     let qvel_ok = qvel_len == 6;
 
@@ -311,14 +311,14 @@ fn check_6_dimensions() -> (u32, u32) {
 // ── Check 7: Free joint has no limits ──────────────────────────────────────
 
 fn check_7_no_limits() -> (u32, u32) {
-    let model = sim_mjcf::load_model(GRAVITY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(GRAVITY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Launch at high velocity — should travel arbitrarily far
     data.qvel[0] = 100.0;
 
     for _ in 0..1_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // After 1s at 100 m/s, x should be ~100.0 (gravity only affects z)
@@ -334,10 +334,10 @@ fn check_7_no_limits() -> (u32, u32) {
 // ── Check 8: Gravity acceleration ──────────────────────────────────────────
 
 fn check_8_gravity_acceleration() -> (u32, u32) {
-    let model = sim_mjcf::load_model(GRAVITY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(GRAVITY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let az = data.qacc[2];
     let ax = data.qacc[0];
@@ -363,8 +363,8 @@ fn check_8_gravity_acceleration() -> (u32, u32) {
 // ── Check 9: No interaction without contact ────────────────────────────────
 
 fn check_9_no_interaction() -> (u32, u32) {
-    let model = sim_mjcf::load_model(TWO_BODIES_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(TWO_BODIES_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Body A: linear X velocity. Body B: linear Z velocity.
     // Free joint layout: body A DOFs [0..6], body B DOFs [6..12]
@@ -372,7 +372,7 @@ fn check_9_no_interaction() -> (u32, u32) {
     data.qvel[8] = 0.5; // B: vz (DOF 6+2=8)
 
     for _ in 0..5_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let drift_a = (data.qvel[0] - 1.0).abs();
@@ -406,8 +406,8 @@ const EULER_SYMMETRIC_MJCF: &str = r#"
 "#;
 
 fn check_10_exp_map() -> (u32, u32) {
-    let model = sim_mjcf::load_model(EULER_SYMMETRIC_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(EULER_SYMMETRIC_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let omega = Vector3::new(1.0, 0.5, 0.3);
     data.qvel[3] = omega.x;
@@ -423,7 +423,7 @@ fn check_10_exp_map() -> (u32, u32) {
     ));
 
     // Compute analytical result: q_new = q_old * exp(omega * dt)
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
     let omega_norm = omega.norm();
     let dq = UnitQuaternion::from_axis_angle(
         &nalgebra::Unit::new_normalize(omega / omega_norm),
@@ -432,7 +432,7 @@ fn check_10_exp_map() -> (u32, u32) {
     let q_analytical = q_old * dq;
 
     // One Euler step = exactly one exp map application
-    data.step(&model).expect("step");
+    step_checked(&model, &mut data).expect("step");
 
     let q_engine = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
         data.qpos[3],
@@ -455,8 +455,8 @@ fn check_10_exp_map() -> (u32, u32) {
 // ── Check 11: Energy conservation (zero-g) ─────────────────────────────────
 
 fn check_11_energy_conservation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(ZERO_G_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(ZERO_G_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qvel[0] = 0.5;
     data.qvel[1] = 0.3;
@@ -464,14 +464,15 @@ fn check_11_energy_conservation() -> (u32, u32) {
     data.qvel[4] = 0.5;
     data.qvel[5] = 0.1;
 
-    data.forward(&model).expect("forward");
-    let e0 = data.energy_kinetic + data.energy_potential;
+    forward_checked(&model, &mut data).expect("forward");
+    let e0 = total_energy(&data);
 
     for _ in 0..10_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
-    let e_final = data.energy_kinetic + data.energy_potential;
+    let e_final = total_energy(&data);
     let drift = (e_final - e0).abs();
 
     let p = check(
@@ -485,14 +486,14 @@ fn check_11_energy_conservation() -> (u32, u32) {
 // ── Check 12: Gravity changes momentum at rate mg ──────────────────────────
 
 fn check_12_gravity_momentum() -> (u32, u32) {
-    let model = sim_mjcf::load_model(GRAVITY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(GRAVITY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let mass = model.body_mass[1];
     let g = 9.81;
 
     for _ in 0..1_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // After 1s from rest: p_z = mass * vz, expected = mass * (-g * 1.0)

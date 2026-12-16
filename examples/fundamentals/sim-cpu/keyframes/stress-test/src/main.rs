@@ -19,7 +19,8 @@
     clippy::float_cmp // Intentional: keyframe reset must be bitwise-exact
 )]
 
-use sim_core::ElementType;
+use mujoco::ObjType;
+use sim_bridge::{dim, forward_checked, id2name, load_xml, name2id, step_checked, total_energy};
 
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
@@ -117,28 +118,30 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
 // ── Check 1: qpos exact after reset ───────────────────────────────────────
 
 fn check_1_qpos_exact() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(HINGE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nq = dim(model.nq);
+    let kf_qpos = model.key_qpos[nq];
 
     // Step to mutate qpos away from any keyframe value.
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     assert!(
-        (data.qpos[0] - model.keyframes[1].qpos[0]).abs() > 0.01,
+        (data.qpos[0] - kf_qpos).abs() > 0.01,
         "qpos should have drifted from keyframe value"
     );
 
     // Reset to "horizontal" keyframe (index 1).
-    data.reset_to_keyframe(&model, 1).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 1);
 
-    let drift = (data.qpos[0] - model.keyframes[1].qpos[0]).abs();
+    let drift = (data.qpos[0] - kf_qpos).abs();
     let p = check(
         "qpos exact after reset",
         drift == 0.0,
         &format!(
-            "qpos = {:.15}, kf = {:.15}, drift = {drift:.2e}",
-            data.qpos[0], model.keyframes[1].qpos[0]
+            "qpos = {:.15}, kf = {kf_qpos:.15}, drift = {drift:.2e}",
+            data.qpos[0]
         ),
     );
     (u32::from(p), 1)
@@ -147,23 +150,25 @@ fn check_1_qpos_exact() -> (u32, u32) {
 // ── Check 2: qvel exact after reset ───────────────────────────────────────
 
 fn check_2_qvel_exact() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(HINGE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nv = dim(model.nv);
+    let kf_qvel = model.key_qvel[nv];
 
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Reset to "horizontal" keyframe (qvel = 0.5).
-    data.reset_to_keyframe(&model, 1).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 1);
 
-    let drift = (data.qvel[0] - model.keyframes[1].qvel[0]).abs();
+    let drift = (data.qvel[0] - kf_qvel).abs();
     let p = check(
         "qvel exact after reset",
         drift == 0.0,
         &format!(
-            "qvel = {:.15}, kf = {:.15}, drift = {drift:.2e}",
-            data.qvel[0], model.keyframes[1].qvel[0]
+            "qvel = {:.15}, kf = {kf_qvel:.15}, drift = {drift:.2e}",
+            data.qvel[0]
         ),
     );
     (u32::from(p), 1)
@@ -172,25 +177,26 @@ fn check_2_qvel_exact() -> (u32, u32) {
 // ── Check 3: ctrl exact after reset ───────────────────────────────────────
 
 fn check_3_ctrl_exact() -> (u32, u32) {
-    let model = sim_mjcf::load_model(ACTUATED_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(ACTUATED_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let kf_ctrl = model.key_ctrl[0];
 
     // Step to mutate ctrl away from keyframe.
     data.ctrl[0] = 99.0;
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Reset to "home" keyframe (ctrl = 1.0).
-    data.reset_to_keyframe(&model, 0).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
 
-    let drift = (data.ctrl[0] - model.keyframes[0].ctrl[0]).abs();
+    let drift = (data.ctrl[0] - kf_ctrl).abs();
     let p = check(
         "ctrl exact after reset",
         drift == 0.0,
         &format!(
-            "ctrl = {:.15}, kf = {:.15}, drift = {drift:.2e}",
-            data.ctrl[0], model.keyframes[0].ctrl[0]
+            "ctrl = {:.15}, kf = {kf_ctrl:.15}, drift = {drift:.2e}",
+            data.ctrl[0]
         ),
     );
     (u32::from(p), 1)
@@ -199,13 +205,14 @@ fn check_3_ctrl_exact() -> (u32, u32) {
 // ── Check 4: act exact after reset ────────────────────────────────────────
 
 fn check_4_act_exact() -> (u32, u32) {
-    let model = sim_mjcf::load_model(ACTUATED_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(ACTUATED_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let kf_act = model.key_act[0];
 
     // Step to mutate act (dyntype=integrator integrates ctrl into act).
     data.ctrl[0] = 5.0;
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     assert!(
         data.act[0] != 0.3,
@@ -213,15 +220,15 @@ fn check_4_act_exact() -> (u32, u32) {
     );
 
     // Reset to "home" keyframe (act = 0.3).
-    data.reset_to_keyframe(&model, 0).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
 
-    let drift = (data.act[0] - model.keyframes[0].act[0]).abs();
+    let drift = (data.act[0] - kf_act).abs();
     let p = check(
         "act exact after reset",
         drift == 0.0,
         &format!(
-            "act = {:.15}, kf = {:.15}, drift = {drift:.2e}",
-            data.act[0], model.keyframes[0].act[0]
+            "act = {:.15}, kf = {kf_act:.15}, drift = {drift:.2e}",
+            data.act[0]
         ),
     );
     (u32::from(p), 1)
@@ -230,24 +237,25 @@ fn check_4_act_exact() -> (u32, u32) {
 // ── Check 5: time exact after reset ───────────────────────────────────────
 
 fn check_5_time_exact() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(HINGE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let kf_time = model.key_time[1];
 
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     assert!(data.time > 0.0, "time should have advanced");
 
     // Reset to "horizontal" keyframe (time = 2.5).
-    data.reset_to_keyframe(&model, 1).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 1);
 
-    let drift = (data.time - model.keyframes[1].time).abs();
+    let drift = (data.time - kf_time).abs();
     let p = check(
         "time exact after reset",
         drift == 0.0,
         &format!(
-            "time = {:.15}, kf = {:.15}, drift = {drift:.2e}",
-            data.time, model.keyframes[1].time
+            "time = {:.15}, kf = {kf_time:.15}, drift = {drift:.2e}",
+            data.time
         ),
     );
     (u32::from(p), 1)
@@ -256,18 +264,18 @@ fn check_5_time_exact() -> (u32, u32) {
 // ── Check 6: qacc zeroed after reset ──────────────────────────────────────
 
 fn check_6_qacc_zeroed() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(HINGE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Step so qacc becomes nonzero (gravity drives acceleration).
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     assert!(
         data.qacc[0].abs() > 0.0,
         "qacc should be nonzero after forward"
     );
 
     // Reset to "rest" keyframe.
-    data.reset_to_keyframe(&model, 0).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
 
     let max_qacc: f64 = data.qacc.iter().map(|v| v.abs()).fold(0.0, f64::max);
     let p = check(
@@ -281,12 +289,12 @@ fn check_6_qacc_zeroed() -> (u32, u32) {
 // ── Check 7: contacts cleared after reset ─────────────────────────────────
 
 fn check_7_contacts_cleared() -> (u32, u32) {
-    let model = sim_mjcf::load_model(CONTACT_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(CONTACT_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Step until the ball hits the floor and generates contacts.
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     let ncon_before = data.ncon;
     assert!(
@@ -295,11 +303,11 @@ fn check_7_contacts_cleared() -> (u32, u32) {
     );
 
     // Reset to "above" keyframe (ball at z=0.5, above floor).
-    data.reset_to_keyframe(&model, 0).expect("reset");
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
 
     let p = check(
         "contacts cleared after reset",
-        data.ncon == 0 && data.contacts.is_empty(),
+        data.ncon == 0 && data.contact.is_empty(),
         &format!("ncon before = {ncon_before}, after reset = {}", data.ncon),
     );
     (u32::from(p), 1)
@@ -308,15 +316,17 @@ fn check_7_contacts_cleared() -> (u32, u32) {
 // ── Check 8: 3 keyframes indexed correctly ────────────────────────────────
 
 fn check_8_index_correctness() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(HINGE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
     let mut passed = 0u32;
 
     let names = ["rest", "horizontal", "inverted"];
-    let expected_qpos: Vec<f64> = model.keyframes.iter().map(|kf| kf.qpos[0]).collect();
+    let nkey = dim(model.nkey);
+    let nq = dim(model.nq);
+    let expected_qpos: Vec<f64> = (0..nkey).map(|k| model.key_qpos[k * nq]).collect();
 
     for (i, (name, &expected)) in names.iter().zip(&expected_qpos).enumerate() {
-        data.reset_to_keyframe(&model, i).expect("reset");
+        mujoco::reset_data_keyframe(&model, &mut data, i);
         let drift = (data.qpos[0] - expected).abs();
         let ok = drift == 0.0;
         if ok {
@@ -341,35 +351,36 @@ fn check_8_index_correctness() -> (u32, u32) {
 // ── Check 9: name lookup → correct index → correct state ─────────────────
 
 fn check_9_name_lookup() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(HINGE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nq = dim(model.nq);
     let mut passed = 0u32;
 
     let names = ["rest", "horizontal", "inverted"];
 
     for (expected_idx, name) in names.iter().enumerate() {
-        let idx = model.keyframe_id(name);
+        let idx = name2id(&model, ObjType::Key, name);
         let idx_ok = idx == Some(expected_idx);
 
-        // Also verify via name2id
-        let idx2 = model.name2id(ElementType::Keyframe, name);
-        let unified_ok = idx == idx2;
+        // Also verify reverse lookup via id2name
+        let rev_name = idx.and_then(|i| id2name(&model, ObjType::Key, i));
+        let unified_ok = rev_name == Some(*name);
 
         // Verify state after reset
         if let Some(i) = idx {
-            data.reset_to_keyframe(&model, i).expect("reset");
-            let state_ok = data.qpos[0] == model.keyframes[expected_idx].qpos[0];
+            mujoco::reset_data_keyframe(&model, &mut data, i);
+            let state_ok = data.qpos[0] == model.key_qpos[expected_idx * nq];
             let all_ok = idx_ok && unified_ok && state_ok;
             if all_ok {
                 passed += 1;
             }
             println!(
-                "    [{tag}] \"{name}\": keyframe_id={idx:?}, name2id={idx2:?}, \
+                "    [{tag}] \"{name}\": name2id={idx:?}, id2name={rev_name:?}, \
                       qpos match={state_ok}",
                 tag = if all_ok { "PASS" } else { "FAIL" }
             );
         } else {
-            println!("    [FAIL] \"{name}\": keyframe_id returned None");
+            println!("    [FAIL] \"{name}\": name2id returned None");
         }
     }
 
@@ -385,20 +396,20 @@ fn check_9_name_lookup() -> (u32, u32) {
 // ── Check 10: zero-length act/ctrl fields ─────────────────────────────────
 
 fn check_10_zero_length_fields() -> (u32, u32) {
-    let model = sim_mjcf::load_model(NO_ACTUATOR_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(NO_ACTUATOR_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     assert_eq!(model.na, 0, "model should have no activations");
     assert_eq!(model.nu, 0, "model should have no controls");
 
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Reset should succeed even with zero-length act/ctrl.
-    let result = data.reset_to_keyframe(&model, 0);
+    let ok = dim(model.nkey) > 0;
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
 
-    let ok = result.is_ok();
     let qpos_ok = (data.qpos[0] - 0.5).abs() == 0.0;
     let qvel_ok = (data.qvel[0] - 1.0).abs() == 0.0;
 
@@ -413,25 +424,25 @@ fn check_10_zero_length_fields() -> (u32, u32) {
 // ── Check 11: deterministic replay after mid-sim reset ────────────────────
 
 fn check_11_deterministic_replay() -> (u32, u32) {
-    let model = sim_mjcf::load_model(HINGE_MJCF).expect("parse");
+    let model = load_xml(HINGE_MJCF).expect("parse");
 
     // Run A: fresh data → reset to "horizontal" → step 500.
-    let mut data_a = model.make_data();
-    data_a.reset_to_keyframe(&model, 1).expect("reset");
-    data_a.forward(&model).expect("forward");
+    let mut data_a = mujoco::make_data(&model);
+    mujoco::reset_data_keyframe(&model, &mut data_a, 1);
+    forward_checked(&model, &mut data_a).expect("forward");
     for _ in 0..500 {
-        data_a.step(&model).expect("step");
+        step_checked(&model, &mut data_a).expect("step");
     }
 
     // Run B: step 500 (dirty state) → reset to "horizontal" → step 500.
-    let mut data_b = model.make_data();
+    let mut data_b = mujoco::make_data(&model);
     for _ in 0..500 {
-        data_b.step(&model).expect("step");
+        step_checked(&model, &mut data_b).expect("step");
     }
-    data_b.reset_to_keyframe(&model, 1).expect("reset");
-    data_b.forward(&model).expect("forward");
+    mujoco::reset_data_keyframe(&model, &mut data_b, 1);
+    forward_checked(&model, &mut data_b).expect("forward");
     for _ in 0..500 {
-        data_b.step(&model).expect("step");
+        step_checked(&model, &mut data_b).expect("step");
     }
 
     let qpos_drift = (data_a.qpos[0] - data_b.qpos[0]).abs();
@@ -453,16 +464,17 @@ fn check_11_deterministic_replay() -> (u32, u32) {
 // ── Check 12: simulation runs normally after reset ────────────────────────
 
 fn check_12_post_reset_stability() -> (u32, u32) {
-    let model = sim_mjcf::load_model(CONTACT_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(CONTACT_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Reset to "above" keyframe, then run 1000 steps.
-    data.reset_to_keyframe(&model, 0).expect("reset");
-    data.forward(&model).expect("forward");
+    mujoco::reset_data_keyframe(&model, &mut data, 0);
+    forward_checked(&model, &mut data).expect("forward");
 
     for _ in 0..1_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
+    forward_checked(&model, &mut data).expect("forward");
 
     // Check all qpos values are finite.
     let qpos_finite = data.qpos.iter().all(|v| v.is_finite());
@@ -477,7 +489,7 @@ fn check_12_post_reset_stability() -> (u32, u32) {
     let quat_ok = quat_drift < 1e-10;
 
     // Check energy is finite.
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     let energy_finite = energy.is_finite();
 
     let all_ok = qpos_finite && quat_ok && energy_finite;

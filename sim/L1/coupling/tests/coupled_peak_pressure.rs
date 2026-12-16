@@ -16,8 +16,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::material::silicone_table::ECOFLEX_00_30_MEASURED;
 
 const MASS: f64 = 1.0; // kg — a ~1 kg limb segment
@@ -47,8 +47,8 @@ fn run(sphere_radius: Option<f64>, v_impact: f64) -> (f64, f64) {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("limb MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     data.qvel[2] = -v_impact; // downward strike
 
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(
@@ -91,8 +91,8 @@ fn vertex_pressure_field_is_sparse_and_peaks_to_the_scalar() {
 </mujoco>"#
     );
     let model = load_model(&mjcf).expect("limb MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     data.qvel[2] = -1.0;
     let mut coupling: StaggeredCoupling = StaggeredCoupling::new(
         model,

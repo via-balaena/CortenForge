@@ -35,7 +35,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report, quat_rotation_angle};
+use sim_bridge::{Check, body_xpos, body_xquat, load_xml, print_report, quat_rotation_angle};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -87,7 +87,7 @@ fn main() {
                 .report_at(5.0)
                 .print_every(1.0)
                 .display(|_m, d| {
-                    let z = d.xpos[1][2];
+                    let z = body_xpos(d, BODY_FIXED).z;
                     format!("z={z:.4}")
                 }),
         )
@@ -112,12 +112,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
-    let init_pos = data.xpos[BODY_FIXED];
-    let init_quat = data.xquat[BODY_FIXED];
+    let init_pos = body_xpos(&data, BODY_FIXED);
+    let init_quat = body_xquat(&data, BODY_FIXED);
 
     println!(
         "  Model: {} bodies, {} joints, {} equality constraints",
@@ -169,14 +169,14 @@ fn update_hud(data: Res<PhysicsData>, init: Res<InitialState>, mut hud: ResMut<P
     hud.clear();
     hud.section("Weld to World");
 
-    let disp = (data.xpos[BODY_FIXED] - init.pos).norm() * 1000.0;
+    let disp = (body_xpos(&data, BODY_FIXED) - init.pos).norm() * 1000.0;
     hud.scalar("displacement (mm)", disp, 2);
 
-    let q = (init.quat.inverse() * data.xquat[BODY_FIXED]).into_inner();
+    let q = (init.quat.inverse() * body_xquat(&data, BODY_FIXED)).into_inner();
     let angle = quat_rotation_angle(q.w, q.i, q.j, q.k);
     hud.scalar("rotation err (rad)", angle, 4);
 
-    hud.scalar("z position", data.xpos[BODY_FIXED][2], 4);
+    hud.scalar("z position", body_xpos(&data, BODY_FIXED).z, 4);
 
     if data.ne >= 6 {
         let f: f64 = (0..6).map(|i| data.efc_force[i] * data.efc_force[i]).sum();
@@ -201,10 +201,10 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<Validation>,
 ) {
-    let disp = (data.xpos[BODY_FIXED] - init.pos).norm();
+    let disp = (body_xpos(&data, BODY_FIXED) - init.pos).norm();
     val.max_displacement = val.max_displacement.max(disp);
 
-    let q = (init.quat.inverse() * data.xquat[BODY_FIXED]).into_inner();
+    let q = (init.quat.inverse() * body_xquat(&data, BODY_FIXED)).into_inner();
     let angle = quat_rotation_angle(q.w, q.i, q.j, q.k);
     val.max_angle_err = val.max_angle_err.max(angle);
 

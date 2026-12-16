@@ -1,10 +1,11 @@
 //! GPU pipeline validation tests.
 //!
-//! T1–T7:  FK — compare GPU body poses, cinert, cdof, subtree COM against CPU.
-//! T8–T12: CRBA + velocity FK — compare GPU qM, cvel against CPU.
+//! T1–T7:   FK — body poses, cinert, cdof, subtree COM vs CPU `mujoco`.
+//! T8–T12:  CRBA + velocity FK — qM, cvel vs CPU.
 //! T13–T18: RNE + smooth + integration — bias forces, qacc_smooth, trajectories.
-//! T19–T22: Collision — AABB, SDF-SDF, SDF-plane, full collision pipeline.
-//! T23–T27: Constraint solve — assembly, Newton solver, force mapping, stability.
+//! T19–T22: Collision — AABB, SDF-SDF (including distinct-sphere B→A pose), SDF-plane.
+//! T23–T26: Constraint solve — assembly, Newton solver, stability.
+//! T28–T43: Orchestrator — validation, substeps, batching, weld bodies, saturation.
 
 #![cfg(test)]
 #![allow(
@@ -19,19 +20,28 @@
     clippy::needless_range_loop,
     clippy::cast_sign_loss,
     clippy::doc_markdown,
+    clippy::too_many_lines,
     // `!(diff < tol)` is intentional: it treats NaN as a failure (unlike `>=`).
     clippy::neg_cmp_op_on_partial_ord
 )]
 
-// CI safety scanner: this file is test-only (gated by #[cfg(test)] in mod.rs).
 #[cfg(test)]
 const _: () = ();
 
-use nalgebra::{UnitQuaternion, Vector3};
-use sim_core::validation::max_or_nan;
 use std::f64::consts::PI;
+use std::fmt::Write as _;
+use std::sync::Arc;
 
-use sim_core::types::{Data, MjJointType, Model};
+use cf_geometry::SdfGrid;
+use mujoco::{
+    ConeType, DisableFlags, EnableFlags, Integrator, JointType, MjData, MjModel, SolverType,
+};
+use nalgebra::{Point3, UnitQuaternion, Vector3};
+use sim_bridge::fixtures::{free_body, multi_joint_body, n_link_pendulum, spherical_pendulum};
+use sim_bridge::{
+    PhysicsShape, ShapeConvex, add_ground_plane, add_sdf_geom_on_body, attach_physics_shapes,
+    body_inertia, dense_mass_matrix, dim, max_or_nan, quat_to_mj,
+};
 
 use super::collision::GpuCollisionPipeline;
 use super::constraint::GpuConstraintPipeline;
@@ -39,6 +49,7 @@ use super::crba::GpuCrbaPipeline;
 use super::fk::GpuFkPipeline;
 use super::integrate::GpuIntegratePipeline;
 use super::model_buffers::GpuModelBuffers;
+use super::orchestrator::{GpuPhysicsPipeline, GpuPipelineError};
 use super::rne::GpuRnePipeline;
 use super::smooth::GpuSmoothPipeline;
 use super::state_buffers::GpuStateBuffers;
@@ -46,20 +57,21 @@ use super::types::PipelineContact;
 use super::velocity_fk::GpuVelocityFkPipeline;
 use crate::context::GpuContext;
 use crate::submit::read_buffer;
+use crate::test_support::{action_from_env, pipeline_or_skip, report_missing_adapter};
 
-/// Body `b`'s `cinert` from the GPU's buffer: MuJoCo's 10-vector `[Ixx, Iyy,
-/// Izz, Ixy, Ixz, Iyz, m·dx, m·dy, m·dz, m]`, the CPU's layout, in 3 vec4.
+/// Body `b`'s `cinert` from the GPU buffer: MuJoCo's 10-vector
+/// `[Ixx, Iyy, Izz, Ixy, Ixz, Iyz, m·dx, m·dy, m·dz, m]` packed into 3 `vec4`s.
 fn gpu_cinert(gpu: &[[f32; 4]], b: usize) -> [f32; 10] {
     let c = |k: usize| gpu[b * 3 + k / 4][k % 4];
     std::array::from_fn(c)
 }
 
-/// Spatial vector `i` (`[angular; linear]`) from a GPU buffer of 2 vec4 each.
+/// Spatial vector `i` (`[angular; linear]`) from a GPU buffer of 2 `vec4`s each.
 fn gpu_spatial(gpu: &[[f32; 4]], i: usize) -> [f32; 6] {
     std::array::from_fn(|k| gpu[i * 2 + k / 3][k % 3])
 }
 
-/// Assert every entry of `gpu` within `tol` of the CPU's `cpu`.
+/// Assert every entry of `gpu` is within `tol` of the CPU slice `cpu`.
 fn assert_entries(gpu: &[f32], cpu: &[f64], tol: f32, what: &str) {
     for (k, (&g, &c)) in gpu.iter().zip(cpu).enumerate() {
         let err = (g - c as f32).abs();
@@ -69,8 +81,6 @@ fn assert_entries(gpu: &[f32], cpu: &[f64], tol: f32, what: &str) {
         );
     }
 }
-
-// ── Helpers ───────────────────────────────────────────────────────────
 
 /// Name used in this file's skip line.
 const SUITE: &str = "pipeline tests";
@@ -89,72 +99,67 @@ macro_rules! gpu_or_skip {
     };
 }
 
-/// Compare GPU vec4 readback against CPU Vector3 values (xyz only).
+/// Compare GPU `vec4` readback against flat CPU `[x, y, z]` triples (`3 * nbody`).
 fn compare_xpos(
     ctx: &GpuContext,
     buffer: &wgpu::Buffer,
-    cpu_values: &[Vector3<f64>],
+    cpu_flat: &[f64],
+    nbody: usize,
     label: &str,
     tol: f32,
 ) {
-    let gpu = read_buffer::<[f32; 4]>(ctx, buffer, cpu_values.len());
-    for (i, (g, c)) in gpu.iter().zip(cpu_values.iter()).enumerate() {
-        let dx = (g[0] - c.x as f32).abs();
-        let dy = (g[1] - c.y as f32).abs();
-        let dz = (g[2] - c.z as f32).abs();
-        let max_err = [dx, dy, dz]
-            .into_iter()
-            .map(f64::from)
-            .fold(0.0, max_or_nan);
+    let gpu = read_buffer::<[f32; 4]>(ctx, buffer, nbody);
+    for i in 0..nbody {
+        let g = &gpu[i];
+        let c = &cpu_flat[3 * i..3 * i + 3];
+        let max_err = [
+            (g[0] - c[0] as f32).abs(),
+            (g[1] - c[1] as f32).abs(),
+            (g[2] - c[2] as f32).abs(),
+        ]
+        .into_iter()
+        .map(f64::from)
+        .fold(0.0, max_or_nan);
         assert!(
             max_err < f64::from(tol),
             "{label}[{i}]: GPU=({:.6},{:.6},{:.6}) CPU=({:.6},{:.6},{:.6}) err={max_err:.2e}",
             g[0],
             g[1],
             g[2],
-            c.x,
-            c.y,
-            c.z
+            c[0],
+            c[1],
+            c[2]
         );
     }
 }
 
-/// Compare GPU vec4 readback against CPU UnitQuaternion values (xyzw).
+/// Compare GPU `vec4` quaternion readback (`[x, y, z, w]`) against flat CPU
+/// MuJoCo `[w, x, y, z]` quadruples (`4 * nbody`), sign-aligned on `w`.
 fn compare_xquat(
     ctx: &GpuContext,
     buffer: &wgpu::Buffer,
-    cpu_values: &[UnitQuaternion<f64>],
+    cpu_flat: &[f64],
+    nbody: usize,
     label: &str,
     tol: f32,
 ) {
-    let gpu = read_buffer::<[f32; 4]>(ctx, buffer, cpu_values.len());
-    for (i, (g, c)) in gpu.iter().zip(cpu_values.iter()).enumerate() {
-        let cc = c.as_ref().coords;
-        // Quaternions q and -q represent the same rotation
-        let sign = if g[3] * cc.w as f32 >= 0.0 {
+    let gpu = read_buffer::<[f32; 4]>(ctx, buffer, nbody);
+    for i in 0..nbody {
+        let g = &gpu[i];
+        // MuJoCo [w, x, y, z] → GPU [x, y, z, w].
+        let c = &cpu_flat[4 * i..4 * i + 4];
+        let cc = [c[1], c[2], c[3], c[0]];
+        let sign = if g[3] * cc[3] as f32 >= 0.0 {
             1.0f32
         } else {
             -1.0
         };
-        let dx = (g[0] - sign * cc.x as f32).abs();
-        let dy = (g[1] - sign * cc.y as f32).abs();
-        let dz = (g[2] - sign * cc.z as f32).abs();
-        let dw = (g[3] - sign * cc.w as f32).abs();
-        let max_err = [dx, dy, dz, dw]
-            .into_iter()
-            .map(f64::from)
+        let max_err = (0..4)
+            .map(|k| f64::from((g[k] - sign * cc[k] as f32).abs()))
             .fold(0.0, max_or_nan);
         assert!(
             max_err < f64::from(tol),
-            "{label}[{i}]: GPU=({:.6},{:.6},{:.6},{:.6}) CPU=({:.6},{:.6},{:.6},{:.6}) err={max_err:.2e}",
-            g[0],
-            g[1],
-            g[2],
-            g[3],
-            cc.x,
-            cc.y,
-            cc.z,
-            cc.w
+            "{label}[{i}]: GPU={g:?} CPU={cc:?} err={max_err:.2e}"
         );
     }
 }
@@ -164,24 +169,16 @@ fn compare_xquat(
 #[test]
 fn t1_free_body_poses() {
     let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
-    // Set position to (1, 2, 3) and a non-trivial rotation
+    let model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 1.0;
     data.qpos[1] = 2.0;
     data.qpos[2] = 3.0;
-    // Quaternion (w, x, y, z) = normalized (0.5, 0.5, 0.5, 0.5)
     let q = UnitQuaternion::new_normalize(nalgebra::Quaternion::new(0.5, 0.5, 0.5, 0.5));
-    data.qpos[3] = q.w;
-    data.qpos[4] = q.i;
-    data.qpos[5] = q.j;
-    data.qpos[6] = q.k;
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
 
-    // CPU FK
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
-    // GPU FK
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
     let pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
@@ -192,10 +189,16 @@ fn t1_free_body_poses() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    // Compare
-    compare_xpos(&ctx, &state_buf.body_xpos, &data.xpos, "xpos", 1e-5);
-    compare_xquat(&ctx, &state_buf.body_xquat, &data.xquat, "xquat", 1e-5);
-    eprintln!("  T1 passed: free body xpos/xquat match CPU");
+    let nbody = dim(model.nbody);
+    compare_xpos(&ctx, &state_buf.body_xpos, &data.xpos, nbody, "xpos", 1e-5);
+    compare_xquat(
+        &ctx,
+        &state_buf.body_xquat,
+        &data.xquat,
+        nbody,
+        "xquat",
+        1e-5,
+    );
 }
 
 // ── T2: Deep chain — 7-body hinge chain ───────────────────────────────
@@ -203,22 +206,20 @@ fn t1_free_body_poses() {
 #[test]
 fn t2_deep_hinge_chain() {
     let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(7, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[
+        PI / 4.0,
+        -PI / 6.0,
+        PI / 3.0,
+        0.0,
+        PI / 2.0,
+        -PI / 4.0,
+        PI / 8.0,
+    ]);
 
-    let model = Model::n_link_pendulum(7, 1.0, 1.0);
-    let mut data = model.make_data();
-    // Set various hinge angles
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = -PI / 6.0;
-    data.qpos[2] = PI / 3.0;
-    data.qpos[3] = 0.0;
-    data.qpos[4] = PI / 2.0;
-    data.qpos[5] = -PI / 4.0;
-    data.qpos[6] = PI / 8.0;
+    mujoco::forward(&model, &mut data);
 
-    // CPU FK
-    data.forward(&model).expect("CPU forward failed");
-
-    // GPU FK
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
     let pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
@@ -229,32 +230,32 @@ fn t2_deep_hinge_chain() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    // Looser tolerance for 7-level chain (f32 accumulation)
-    compare_xpos(&ctx, &state_buf.body_xpos, &data.xpos, "xpos", 1e-4);
-    compare_xquat(&ctx, &state_buf.body_xquat, &data.xquat, "xquat", 1e-4);
-    eprintln!("  T2 passed: 7-body hinge chain xpos/xquat match CPU");
+    let nbody = dim(model.nbody);
+    compare_xpos(&ctx, &state_buf.body_xpos, &data.xpos, nbody, "xpos", 1e-4);
+    compare_xquat(
+        &ctx,
+        &state_buf.body_xquat,
+        &data.xquat,
+        nbody,
+        "xquat",
+        1e-4,
+    );
 }
 
-// ── T3: Mixed joints — free + hinge ──────────────────────────────────
+// ── T3: Free body at offset ───────────────────────────────────────────
 
 #[test]
 fn t3_free_body_at_offset() {
     let ctx = gpu_or_skip!();
-
-    // Free body at a specific position with non-trivial quaternion
-    let model = Model::free_body(2.5, Vector3::new(0.5, 0.5, 0.5));
-    let mut data = model.make_data();
+    let model = free_body(2.5, Vector3::new(0.5, 0.5, 0.5));
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 5.0;
     data.qpos[1] = -3.0;
     data.qpos[2] = 7.0;
-    // Rotation: 45° around Z
     let q = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), PI / 4.0);
-    data.qpos[3] = q.w;
-    data.qpos[4] = q.i;
-    data.qpos[5] = q.j;
-    data.qpos[6] = q.k;
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
 
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
@@ -266,9 +267,16 @@ fn t3_free_body_at_offset() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    compare_xpos(&ctx, &state_buf.body_xpos, &data.xpos, "xpos", 1e-5);
-    compare_xquat(&ctx, &state_buf.body_xquat, &data.xquat, "xquat", 1e-5);
-    eprintln!("  T3 passed: free body at offset matches CPU");
+    let nbody = dim(model.nbody);
+    compare_xpos(&ctx, &state_buf.body_xpos, &data.xpos, nbody, "xpos", 1e-5);
+    compare_xquat(
+        &ctx,
+        &state_buf.body_xquat,
+        &data.xquat,
+        nbody,
+        "xquat",
+        1e-5,
+    );
 }
 
 // ── T4: Cinert validation ─────────────────────────────────────────────
@@ -276,19 +284,15 @@ fn t3_free_body_at_offset() {
 #[test]
 fn t4_cinert_matches_cpu() {
     let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
+    let model = free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 1.0;
     data.qpos[1] = 2.0;
     data.qpos[2] = 3.0;
     let q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), PI / 3.0);
-    data.qpos[3] = q.w;
-    data.qpos[4] = q.i;
-    data.qpos[5] = q.j;
-    data.qpos[6] = q.k;
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
 
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
@@ -300,17 +304,16 @@ fn t4_cinert_matches_cpu() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    // Readback cinert (3 vec4 per body), each body's against the CPU's
-    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cinert, model.nbody * 3);
-    for body_id in 0..model.nbody {
+    let nbody = dim(model.nbody);
+    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cinert, nbody * 3);
+    for body_id in 0..nbody {
         assert_entries(
             &gpu_cinert(&gpu, body_id),
-            &data.cinert[body_id],
+            &data.cinert[body_id * 10..body_id * 10 + 10],
             1e-4,
             &format!("body {body_id} cinert"),
         );
     }
-    eprintln!("  T4 passed: cinert matches CPU");
 }
 
 // ── T5: cdof validation ───────────────────────────────────────────────
@@ -318,14 +321,11 @@ fn t4_cinert_matches_cpu() {
 #[test]
 fn t5_cdof_matches_cpu() {
     let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(3, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[PI / 4.0, PI / 6.0, -PI / 3.0]);
 
-    let model = Model::n_link_pendulum(3, 1.0, 1.0);
-    let mut data = model.make_data();
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = PI / 6.0;
-    data.qpos[2] = -PI / 3.0;
-
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
@@ -337,37 +337,28 @@ fn t5_cdof_matches_cpu() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    // Readback cdof (2 vec4 per DOF), each dof's against the CPU's
-    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.cdof, model.nv * 2);
-    for dof in 0..model.nv {
+    let nv = dim(model.nv);
+    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.cdof, nv * 2);
+    for dof in 0..nv {
         assert_entries(
             &gpu_spatial(&gpu, dof),
-            data.cdof[dof].as_slice(),
+            &data.cdof[6 * dof..6 * dof + 6],
             1e-4,
             &format!("dof {dof} cdof"),
         );
     }
-    eprintln!("  T5 passed: cdof matches CPU for 3-link pendulum");
 }
 
-// ── T5b: cdof for a MULTI-JOINT body (partial-frame subspace) ─────────
-// `n_link_pendulum` puts one joint per body, so the cdof loop's final-frame
-// vs partial-frame distinction is invisible. `multi_joint_body` carries
-// hinge→slide→hinge on a single body: the first hinge and the slide are each
-// followed by a later *rotating* joint, so a final-frame cdof over-rotates
-// their subspace. It and `dynamics_conformance_matrix`'s `multi_joint_body`
-// case catch a final-frame cdof in fk.wgsl (by reading).
+// ── T5b: cdof for a multi-joint body ──────────────────────────────────
+
 #[test]
 fn t5b_cdof_multi_joint_body() {
     let ctx = gpu_or_skip!();
+    let model = multi_joint_body();
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[0.4, 0.15, -0.3]);
 
-    let model = Model::multi_joint_body();
-    let mut data = model.make_data();
-    data.qpos[0] = 0.4; // hinge
-    data.qpos[1] = 0.15; // slide
-    data.qpos[2] = -0.3; // hinge
-
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
@@ -379,16 +370,16 @@ fn t5b_cdof_multi_joint_body() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.cdof, model.nv * 2);
-    for dof in 0..model.nv {
+    let nv = dim(model.nv);
+    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.cdof, nv * 2);
+    for dof in 0..nv {
         assert_entries(
             &gpu_spatial(&gpu, dof),
-            data.cdof[dof].as_slice(),
+            &data.cdof[6 * dof..6 * dof + 6],
             1e-4,
             &format!("dof {dof} cdof"),
         );
     }
-    eprintln!("  T5b passed: cdof matches CPU for multi-joint body");
 }
 
 // ── T6: Subtree COM ───────────────────────────────────────────────────
@@ -396,15 +387,11 @@ fn t5b_cdof_multi_joint_body() {
 #[test]
 fn t6_subtree_com_matches_cpu() {
     let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(3, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[PI / 4.0, -PI / 6.0, PI / 3.0]);
 
-    // Use pendulum with different masses via non-uniform inertia
-    let model = Model::n_link_pendulum(3, 1.0, 1.0);
-    let mut data = model.make_data();
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = -PI / 6.0;
-    data.qpos[2] = PI / 3.0;
-
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
@@ -416,28 +403,27 @@ fn t6_subtree_com_matches_cpu() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    let gpu_com = read_buffer::<[f32; 4]>(&ctx, &state_buf.subtree_com, model.nbody);
-    let gpu_mass = read_buffer::<f32>(&ctx, &state_buf.subtree_mass, model.nbody);
+    let nbody = dim(model.nbody);
+    let gpu_com = read_buffer::<[f32; 4]>(&ctx, &state_buf.subtree_com, nbody);
+    let gpu_mass = read_buffer::<f32>(&ctx, &state_buf.subtree_mass, nbody);
 
     let tol = 1e-4;
-    for b in 0..model.nbody {
+    for b in 0..nbody {
         let cm = gpu_mass[b];
-        let cc = data.subtree_mass[b] as f32;
+        let cc = model.body_subtreemass[b] as f32;
         assert!(
             (cm - cc).abs() < tol,
             "body {b} subtree_mass: GPU={cm:.6} CPU={cc:.6}"
         );
-
         for k in 0..3 {
             let g = gpu_com[b][k];
-            let c = data.subtree_com[b][k] as f32;
+            let c = data.subtree_com[3 * b + k] as f32;
             assert!(
                 (g - c).abs() < tol,
                 "body {b} subtree_com[{k}]: GPU={g:.6} CPU={c:.6}"
             );
         }
     }
-    eprintln!("  T6 passed: subtree COM matches CPU");
 }
 
 // ── T7: Cinert for hinge chain ────────────────────────────────────────
@@ -445,14 +431,11 @@ fn t6_subtree_com_matches_cpu() {
 #[test]
 fn t7_cinert_hinge_chain() {
     let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(3, 1.0, 2.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[PI / 4.0, PI / 6.0, -PI / 3.0]);
 
-    let model = Model::n_link_pendulum(3, 1.0, 2.0);
-    let mut data = model.make_data();
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = PI / 6.0;
-    data.qpos[2] = -PI / 3.0;
-
-    data.forward(&model).expect("CPU forward failed");
+    mujoco::forward(&model, &mut data);
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
@@ -464,25 +447,25 @@ fn t7_cinert_hinge_chain() {
     pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
 
-    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cinert, model.nbody * 3);
-    for body_id in 1..model.nbody {
+    let nbody = dim(model.nbody);
+    let gpu = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cinert, nbody * 3);
+    for body_id in 1..nbody {
         assert_entries(
             &gpu_cinert(&gpu, body_id),
-            &data.cinert[body_id],
-            1e-3, // Looser for chain + rotated inertia
+            &data.cinert[body_id * 10..body_id * 10 + 10],
+            1e-3,
             &format!("body {body_id} cinert"),
         );
     }
-    eprintln!("  T7 passed: cinert matches CPU for hinge chain");
 }
 
-// ── Helpers for CRBA / velocity FK tests ─────────────────────────────
+// ── Helpers for CRBA / velocity FK / RNE / smooth ─────────────────────
 
-/// Run FK + CRBA on GPU, return (model_buf, state_buf).
+/// Run FK + CRBA on the GPU, returning `(model_buf, state_buf)`.
 fn run_fk_and_crba(
     ctx: &GpuContext,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
 ) -> (GpuModelBuffers, GpuStateBuffers) {
     let model_buf = GpuModelBuffers::upload(ctx, model);
     let state_buf = GpuStateBuffers::new(ctx, &model_buf, data);
@@ -497,15 +480,14 @@ fn run_fk_and_crba(
     fk_pipeline.dispatch(ctx, &model_buf, &state_buf, &mut encoder);
     crba_pipeline.dispatch(ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
-
     (model_buf, state_buf)
 }
 
-/// Run FK + velocity FK on GPU, return (model_buf, state_buf).
+/// Run FK + velocity FK on the GPU, returning `(model_buf, state_buf)`.
 fn run_fk_and_vel_fk(
     ctx: &GpuContext,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
 ) -> (GpuModelBuffers, GpuStateBuffers) {
     let model_buf = GpuModelBuffers::upload(ctx, model);
     let state_buf = GpuStateBuffers::new(ctx, &model_buf, data);
@@ -520,288 +502,14 @@ fn run_fk_and_vel_fk(
     fk_pipeline.dispatch(ctx, &model_buf, &state_buf, &mut encoder);
     vel_fk_pipeline.dispatch(ctx, &model_buf, &state_buf, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
-
     (model_buf, state_buf)
 }
 
-// ── T8: qM diagonal for free body ───────────────────────────────────
-
-#[test]
-fn t8_qm_diagonal_free_body() {
-    let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
-    data.qpos[0] = 1.0;
-    data.qpos[1] = 2.0;
-    data.qpos[2] = 3.0;
-    let q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), PI / 3.0);
-    data.qpos[3] = q.w;
-    data.qpos[4] = q.i;
-    data.qpos[5] = q.j;
-    data.qpos[6] = q.k;
-
-    // CPU FK + CRBA
-    data.forward(&model).expect("CPU forward failed");
-
-    // GPU FK + CRBA
-    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
-
-    // Readback qM
-    let nv = model.nv;
-    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
-
-    let tol = 1e-4;
-    for i in 0..nv {
-        let gpu_val = gpu_qm[i * nv + i];
-        let cpu_val = data.qM[(i, i)] as f32;
-        assert!(
-            (gpu_val - cpu_val).abs() < tol,
-            "qM[{i},{i}]: GPU={gpu_val:.6} CPU={cpu_val:.6} err={:.2e}",
-            (gpu_val - cpu_val).abs()
-        );
-    }
-    eprintln!("  T8 passed: qM diagonal matches CPU for free body (nv={nv})");
-}
-
-// ── T9: qM for 3-link pendulum (off-diagonal) ────────────────────────
-
-#[test]
-fn t9_qm_pendulum_full_matrix() {
-    let ctx = gpu_or_skip!();
-
-    let model = Model::n_link_pendulum(3, 1.0, 1.0);
-    let mut data = model.make_data();
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = PI / 6.0;
-    data.qpos[2] = -PI / 3.0;
-
-    data.forward(&model).expect("CPU forward failed");
-
-    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
-
-    let nv = model.nv;
-    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
-
-    let tol = 1e-3;
-    for i in 0..nv {
-        for j in 0..nv {
-            let gpu_val = gpu_qm[i * nv + j];
-            let cpu_val = data.qM[(i, j)] as f32;
-            assert!(
-                (gpu_val - cpu_val).abs() < tol,
-                "qM[{i},{j}]: GPU={gpu_val:.6} CPU={cpu_val:.6} err={:.2e}",
-                (gpu_val - cpu_val).abs()
-            );
-        }
-    }
-    eprintln!("  T9 passed: full qM matches CPU for 3-link pendulum (nv={nv})");
-}
-
-// ── T10: qM for flat tree (multiple free bodies) ────────────────────
-
-#[test]
-fn t10_qm_flat_tree_free_bodies() {
-    let ctx = gpu_or_skip!();
-
-    // Build a 3-free-body scene
-    let model = Model::free_body(1.5, Vector3::new(0.2, 0.3, 0.4));
-    let mut data = model.make_data();
-    // Set a non-trivial pose
-    data.qpos[0] = 2.0;
-    data.qpos[1] = -1.0;
-    data.qpos[2] = 3.0;
-    let q = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), PI / 5.0);
-    data.qpos[3] = q.w;
-    data.qpos[4] = q.i;
-    data.qpos[5] = q.j;
-    data.qpos[6] = q.k;
-
-    data.forward(&model).expect("CPU forward failed");
-
-    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
-
-    let nv = model.nv;
-    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
-
-    let tol = 1e-4;
-    for i in 0..nv {
-        for j in 0..nv {
-            let gpu_val = gpu_qm[i * nv + j];
-            let cpu_val = data.qM[(i, j)] as f32;
-            assert!(
-                (gpu_val - cpu_val).abs() < tol,
-                "qM[{i},{j}]: GPU={gpu_val:.6} CPU={cpu_val:.6} err={:.2e}",
-                (gpu_val - cpu_val).abs()
-            );
-        }
-    }
-    eprintln!("  T10 passed: qM matches CPU for free body (flat tree, nv={nv})");
-}
-
-// ── T10b: qM for a MULTI-JOINT body ──────────────────────────────────
-// CRBA's mass-matrix kernel walks the dof_parent chain and projects cdof; the
-// intra-body off-diagonals M[i,j] for two DOFs on the SAME body must use the
-// partial-frame cdof. Guards CRBA on the hinge→slide→hinge single-body fixture.
-#[test]
-fn t10b_qm_multi_joint_body() {
-    let ctx = gpu_or_skip!();
-
-    let model = Model::multi_joint_body();
-    let mut data = model.make_data();
-    data.qpos[0] = 0.4;
-    data.qpos[1] = 0.15;
-    data.qpos[2] = -0.3;
-
-    data.forward(&model).expect("CPU forward failed");
-
-    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
-
-    let nv = model.nv;
-    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
-
-    let tol = 1e-4;
-    for i in 0..nv {
-        for j in 0..nv {
-            let gpu_val = gpu_qm[i * nv + j];
-            let cpu_val = data.qM[(i, j)] as f32;
-            assert!(
-                (gpu_val - cpu_val).abs() < tol,
-                "qM[{i},{j}]: GPU={gpu_val:.6} CPU={cpu_val:.6} err={:.2e}",
-                (gpu_val - cpu_val).abs()
-            );
-        }
-    }
-    eprintln!("  T10b passed: qM matches CPU for multi-joint body (nv={nv})");
-}
-
-// ── T11: cvel for free body with non-zero qvel ──────────────────────
-
-#[test]
-fn t11_cvel_free_body() {
-    let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
-    // Pose
-    data.qpos[0] = 1.0;
-    data.qpos[1] = 2.0;
-    data.qpos[2] = 3.0;
-    let q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), PI / 4.0);
-    data.qpos[3] = q.w;
-    data.qpos[4] = q.i;
-    data.qpos[5] = q.j;
-    data.qpos[6] = q.k;
-
-    // Velocity: linear x=1, angular z=5
-    data.qvel[0] = 1.0;
-    data.qvel[1] = 0.0;
-    data.qvel[2] = 0.0;
-    data.qvel[3] = 0.0;
-    data.qvel[4] = 0.0;
-    data.qvel[5] = 5.0;
-
-    // CPU FK + velocity FK
-    data.forward(&model).expect("CPU forward failed");
-
-    // GPU FK + velocity FK
-    let (_, state_buf) = run_fk_and_vel_fk(&ctx, &model, &data);
-
-    // Readback cvel (2 vec4 per body)
-    let gpu_cvel = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cvel, model.nbody * 2);
-
-    let tol = 1e-5;
-    for b in 0..model.nbody {
-        let gpu_ang = &gpu_cvel[b * 2];
-        let gpu_lin = &gpu_cvel[b * 2 + 1];
-        let cpu = &data.cvel[b];
-
-        for k in 0..3 {
-            let g_a = gpu_ang[k];
-            let c_a = cpu[k] as f32;
-            assert!(
-                (g_a - c_a).abs() < tol,
-                "body {b} cvel_angular[{k}]: GPU={g_a:.6} CPU={c_a:.6}"
-            );
-            let g_l = gpu_lin[k];
-            let c_l = cpu[k + 3] as f32;
-            assert!(
-                (g_l - c_l).abs() < tol,
-                "body {b} cvel_linear[{k}]: GPU={g_l:.6} CPU={c_l:.6}"
-            );
-        }
-    }
-
-    // Verify cvel is non-zero for body 1 (the free body)
-    if model.nbody > 1 {
-        let ang_mag = gpu_cvel[2][0].powi(2) + gpu_cvel[2][1].powi(2) + gpu_cvel[2][2].powi(2);
-        let lin_mag = gpu_cvel[3][0].powi(2) + gpu_cvel[3][1].powi(2) + gpu_cvel[3][2].powi(2);
-        assert!(
-            ang_mag + lin_mag > 1e-6,
-            "cvel for body 1 is zero — velocity FK not working"
-        );
-    }
-
-    eprintln!("  T11 passed: cvel matches CPU for free body with qvel");
-}
-
-// ── T12: cvel for 3-link pendulum at various qvel ───────────────────
-
-#[test]
-fn t12_cvel_pendulum() {
-    let ctx = gpu_or_skip!();
-
-    let model = Model::n_link_pendulum(3, 1.0, 1.0);
-    let mut data = model.make_data();
-    // Pose
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = -PI / 6.0;
-    data.qpos[2] = PI / 3.0;
-    // Velocities
-    data.qvel[0] = 2.0;
-    data.qvel[1] = -1.5;
-    data.qvel[2] = 3.0;
-
-    data.forward(&model).expect("CPU forward failed");
-
-    let (_, state_buf) = run_fk_and_vel_fk(&ctx, &model, &data);
-
-    let gpu_cvel = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cvel, model.nbody * 2);
-
-    let tol = 1e-4;
-    for b in 0..model.nbody {
-        let gpu_ang = &gpu_cvel[b * 2];
-        let gpu_lin = &gpu_cvel[b * 2 + 1];
-        let cpu = &data.cvel[b];
-
-        for k in 0..3 {
-            let g_a = gpu_ang[k];
-            let c_a = cpu[k] as f32;
-            assert!(
-                (g_a - c_a).abs() < tol,
-                "body {b} cvel_angular[{k}]: GPU={g_a:.6} CPU={c_a:.6} err={:.2e}",
-                (g_a - c_a).abs()
-            );
-            let g_l = gpu_lin[k];
-            let c_l = cpu[k + 3] as f32;
-            assert!(
-                (g_l - c_l).abs() < tol,
-                "body {b} cvel_linear[{k}]: GPU={g_l:.6} CPU={c_l:.6} err={:.2e}",
-                (g_l - c_l).abs()
-            );
-        }
-    }
-
-    eprintln!("  T12 passed: cvel matches CPU for 3-link pendulum");
-}
-
-// ── Session 3 helpers ────────────────────────────────────────────────
-
-/// Run FK + CRBA + velocity FK + RNE on GPU, return (model_buf, state_buf).
+/// Run FK + CRBA + velocity FK + RNE on the GPU, returning `(model_buf, state_buf)`.
 fn run_through_rne(
     ctx: &GpuContext,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
 ) -> (GpuModelBuffers, GpuStateBuffers) {
     let model_buf = GpuModelBuffers::upload(ctx, model);
     let state_buf = GpuStateBuffers::new(ctx, &model_buf, data);
@@ -820,15 +528,15 @@ fn run_through_rne(
     vel_fk_pipeline.dispatch(ctx, &model_buf, &state_buf, &mut encoder);
     rne_pipeline.dispatch(ctx, &model_buf, &state_buf, model, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
-
     (model_buf, state_buf)
 }
 
-/// Run FK + CRBA + velocity FK + RNE + smooth on GPU.
+/// Run FK + CRBA + velocity FK + RNE + smooth on the GPU, returning
+/// `(model_buf, state_buf)`.
 fn run_through_smooth(
     ctx: &GpuContext,
-    model: &Model,
-    data: &Data,
+    model: &MjModel,
+    data: &MjData,
 ) -> (GpuModelBuffers, GpuStateBuffers) {
     let model_buf = GpuModelBuffers::upload(ctx, model);
     let state_buf = GpuStateBuffers::new(ctx, &model_buf, data);
@@ -849,308 +557,306 @@ fn run_through_smooth(
     rne_pipeline.dispatch(ctx, &model_buf, &state_buf, model, &mut encoder);
     smooth_pipeline.dispatch(ctx, &model_buf, &state_buf, model, &mut encoder);
     ctx.queue.submit([encoder.finish()]);
-
     (model_buf, state_buf)
 }
 
-// ── T13: qfrc_bias gravity for free body ─────────────────────────────
+// ── T8–T12: CRBA & velocity FK ───────────────────────────────────────
+
+#[test]
+fn t8_qm_diagonal_free_body() {
+    let ctx = gpu_or_skip!();
+    let model = free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
+    data.qpos[0] = 1.0;
+    data.qpos[1] = 2.0;
+    data.qpos[2] = 3.0;
+    let q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), PI / 3.0);
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
+
+    mujoco::forward(&model, &mut data);
+    let cpu_qm = dense_mass_matrix(&model, &data);
+
+    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
+    let nv = dim(model.nv);
+    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
+
+    for i in 0..nv {
+        let g = gpu_qm[i * nv + i];
+        let c = cpu_qm[(i, i)] as f32;
+        assert!((g - c).abs() < 1e-4, "qM[{i},{i}]: GPU={g:.6} CPU={c:.6}");
+    }
+}
+
+#[test]
+fn t9_qm_pendulum_full_matrix() {
+    let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(3, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[PI / 4.0, PI / 6.0, -PI / 3.0]);
+
+    mujoco::forward(&model, &mut data);
+    let cpu_qm = dense_mass_matrix(&model, &data);
+
+    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
+    let nv = dim(model.nv);
+    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
+
+    for i in 0..nv {
+        for j in 0..nv {
+            let g = gpu_qm[i * nv + j];
+            let c = cpu_qm[(i, j)] as f32;
+            assert!((g - c).abs() < 1e-3, "qM[{i},{j}]: GPU={g:.6} CPU={c:.6}");
+        }
+    }
+}
+
+#[test]
+fn t10_qm_flat_tree_free_bodies() {
+    let ctx = gpu_or_skip!();
+    let model = free_body(1.5, Vector3::new(0.2, 0.3, 0.4));
+    let mut data = mujoco::make_data(&model);
+    data.qpos[0] = 2.0;
+    data.qpos[1] = -1.0;
+    data.qpos[2] = 3.0;
+    let q = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), PI / 5.0);
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
+
+    mujoco::forward(&model, &mut data);
+    let cpu_qm = dense_mass_matrix(&model, &data);
+
+    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
+    let nv = dim(model.nv);
+    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
+
+    for i in 0..nv {
+        for j in 0..nv {
+            let g = gpu_qm[i * nv + j];
+            let c = cpu_qm[(i, j)] as f32;
+            assert!((g - c).abs() < 1e-4, "qM[{i},{j}]: GPU={g:.6} CPU={c:.6}");
+        }
+    }
+}
+
+#[test]
+fn t10b_qm_multi_joint_body() {
+    let ctx = gpu_or_skip!();
+    let model = multi_joint_body();
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[0.4, 0.15, -0.3]);
+
+    mujoco::forward(&model, &mut data);
+    let cpu_qm = dense_mass_matrix(&model, &data);
+
+    let (_, state_buf) = run_fk_and_crba(&ctx, &model, &data);
+    let nv = dim(model.nv);
+    let gpu_qm = read_buffer::<f32>(&ctx, &state_buf.qm, nv * nv);
+
+    for i in 0..nv {
+        for j in 0..nv {
+            let g = gpu_qm[i * nv + j];
+            let c = cpu_qm[(i, j)] as f32;
+            assert!((g - c).abs() < 1e-4, "qM[{i},{j}]: GPU={g:.6} CPU={c:.6}");
+        }
+    }
+}
+
+#[test]
+fn t11_cvel_free_body() {
+    let ctx = gpu_or_skip!();
+    let model = free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
+    data.qpos[0] = 1.0;
+    data.qpos[1] = 2.0;
+    data.qpos[2] = 3.0;
+    let q = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), PI / 4.0);
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
+    data.qvel.copy_from_slice(&[1.0, 0.0, 0.0, 0.0, 0.0, 5.0]);
+
+    mujoco::forward(&model, &mut data);
+
+    let (_, state_buf) = run_fk_and_vel_fk(&ctx, &model, &data);
+    let nbody = dim(model.nbody);
+    let gpu_cvel = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cvel, nbody * 2);
+
+    for b in 0..nbody {
+        assert_entries(
+            &gpu_spatial(&gpu_cvel, b),
+            &data.cvel[6 * b..6 * b + 6],
+            1e-5,
+            &format!("body {b} cvel"),
+        );
+    }
+    let ang_mag = gpu_cvel[2][0].powi(2) + gpu_cvel[2][1].powi(2) + gpu_cvel[2][2].powi(2);
+    let lin_mag = gpu_cvel[3][0].powi(2) + gpu_cvel[3][1].powi(2) + gpu_cvel[3][2].powi(2);
+    assert!(ang_mag + lin_mag > 1e-6, "cvel for body 1 is zero");
+}
+
+#[test]
+fn t12_cvel_pendulum() {
+    let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(3, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[PI / 4.0, -PI / 6.0, PI / 3.0]);
+    data.qvel.copy_from_slice(&[2.0, -1.5, 3.0]);
+
+    mujoco::forward(&model, &mut data);
+
+    let (_, state_buf) = run_fk_and_vel_fk(&ctx, &model, &data);
+    let nbody = dim(model.nbody);
+    let gpu_cvel = read_buffer::<[f32; 4]>(&ctx, &state_buf.body_cvel, nbody * 2);
+
+    for b in 0..nbody {
+        assert_entries(
+            &gpu_spatial(&gpu_cvel, b),
+            &data.cvel[6 * b..6 * b + 6],
+            1e-4,
+            &format!("body {b} cvel"),
+        );
+    }
+}
+
+// ── T13–T18: RNE, smooth, and integration ─────────────────────────────
 
 #[test]
 fn t13_qfrc_bias_gravity_free_body() {
     let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
-    data.qpos[0] = 0.0;
-    data.qpos[1] = 0.0;
+    let model = free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 5.0;
-    // Identity quaternion
     data.qpos[3] = 1.0;
 
-    // CPU forward (runs FK + RNE etc.)
-    data.forward(&model).expect("CPU forward failed");
-
-    // GPU through RNE
+    mujoco::forward(&model, &mut data);
     let (_, state_buf) = run_through_rne(&ctx, &model, &data);
-
-    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, model.nv);
-
-    let tol = 1e-4;
-    for d in 0..model.nv {
-        let g = gpu_bias[d];
-        let c = data.qfrc_bias[d] as f32;
-        assert!(
-            (g - c).abs() < tol,
-            "qfrc_bias[{d}]: GPU={g:.6} CPU={c:.6} err={:.2e}",
-            (g - c).abs()
-        );
-    }
-    eprintln!("  T13 passed: qfrc_bias gravity matches CPU for free body");
+    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, dim(model.nv));
+    assert_entries(&gpu_bias, &data.qfrc_bias, 1e-4, "qfrc_bias");
 }
 
-// ── T13b: qfrc_bias gravity for a ROTATED, off-COM free body ──────────
-// T13 uses an identity orientation, so the free joint's ANGULAR gravity frame
-// (the subspace maps body-local ω → world, hence Sᵀ projects the gravity torque
-// into the BODY frame) is untested — a world-frame torque passes T13 anyway.
-// The discriminator requires BOTH a non-identity orientation AND a real COM
-// offset (xipos ≠ body origin) so the gravity torque is non-zero: with the COM
-// at the origin (free_body's default body_ipos = 0) every angular DOF is
-// identically zero regardless of frame, and the world-vs-body bug stays masked.
 #[test]
 fn t13b_qfrc_bias_gravity_rotated_free_body() {
     let ctx = gpu_or_skip!();
+    let mut model = free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
+    model.body_ipos[3..6].copy_from_slice(&[0.08, -0.12, 0.05]);
+    {
+        let mut tmp = mujoco::make_data(&model);
+        mujoco::set_const(&mut model, &mut tmp);
+    }
 
-    let mut model = Model::free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
-    // Genuine COM offset (free_body hardcodes body_ipos = 0). This makes the
-    // subtree COM differ from the joint anchor, so gravity exerts a non-zero
-    // torque whose body-frame vs world-frame projection actually diverges.
-    model.body_ipos[1] = Vector3::new(0.08, -0.12, 0.05);
-    // The CPU copies the body's frame for an inertial frame derived as that
-    // frame (`body_sameframe`), as MuJoCo does: derive it again.
-    model.recompute_derived().expect("recompute");
-
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 5.0;
-    // Non-identity orientation (≈45° about a tilted axis), normalized.
     let q = UnitQuaternion::from_axis_angle(
         &nalgebra::Unit::new_normalize(Vector3::new(0.3, 1.0, 0.5)),
         0.8,
     );
-    let c = q.into_inner().coords; // (x, y, z, w)
-    data.qpos[3] = c[3];
-    data.qpos[4] = c[0];
-    data.qpos[5] = c[1];
-    data.qpos[6] = c[2];
+    data.qpos[3..7].copy_from_slice(&quat_to_mj(&q));
 
-    data.forward(&model).expect("CPU forward failed");
-
+    mujoco::forward(&model, &mut data);
     let (_, state_buf) = run_through_rne(&ctx, &model, &data);
-    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, model.nv);
+    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, dim(model.nv));
+    assert_entries(&gpu_bias, &data.qfrc_bias, 1e-4, "qfrc_bias");
 
-    let tol = 1e-4;
-    for d in 0..model.nv {
-        let g = gpu_bias[d];
-        let cc = data.qfrc_bias[d] as f32;
-        assert!(
-            (g - cc).abs() < tol,
-            "qfrc_bias[{d}]: GPU={g:.6} CPU={cc:.6} err={:.2e}",
-            (g - cc).abs()
-        );
-    }
-    // Guard against silent regression to the zero-torque tautology: the angular
-    // DOFs (3–5) must carry real signal for the frame to be discriminated.
     let angular_signal = (3..6)
         .map(|d| f64::from(gpu_bias[d].abs()))
         .fold(0.0, max_or_nan)
         > f64::from(1e-3_f32);
     assert!(
         angular_signal,
-        "T13b must exercise non-zero angular gravity to test the body-frame projection"
+        "T13b must exercise non-zero angular gravity"
     );
-    eprintln!("  T13b passed: qfrc_bias gravity matches CPU for rotated off-COM free body");
 }
-
-// ── T14: qfrc_bias Coriolis for spinning free body ───────────────────
 
 #[test]
 fn t14_qfrc_bias_coriolis_spinning() {
     let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
-    // Identity pose at origin
+    let model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
     data.qpos[3] = 1.0;
-    // High angular velocity (non-principal axis → gyroscopic torque)
-    data.qvel[0] = 0.0; // linear x
-    data.qvel[1] = 0.0; // linear y
-    data.qvel[2] = 0.0; // linear z
-    data.qvel[3] = 10.0; // angular x
-    data.qvel[4] = 5.0; // angular y
-    data.qvel[5] = 3.0; // angular z
+    data.qvel.copy_from_slice(&[0.0, 0.0, 0.0, 10.0, 5.0, 3.0]);
 
-    data.forward(&model).expect("CPU forward failed");
-
+    mujoco::forward(&model, &mut data);
     let (_, state_buf) = run_through_rne(&ctx, &model, &data);
-    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, model.nv);
+    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, dim(model.nv));
+    assert_entries(&gpu_bias, &data.qfrc_bias, 1e-3, "qfrc_bias");
 
-    let tol = 1e-3;
-    for d in 0..model.nv {
-        let g = gpu_bias[d];
-        let c = data.qfrc_bias[d] as f32;
-        assert!(
-            (g - c).abs() < tol,
-            "qfrc_bias[{d}]: GPU={g:.6} CPU={c:.6} err={:.2e}",
-            (g - c).abs()
-        );
-    }
-
-    // Verify Coriolis is non-zero (angular DOFs should have non-zero bias)
     let has_coriolis = (3..6)
         .map(|d| f64::from(gpu_bias[d].abs()))
         .fold(0.0, max_or_nan)
         > f64::from(1e-6_f32);
     assert!(has_coriolis, "Expected non-zero Coriolis on angular DOFs");
-
-    eprintln!("  T14 passed: qfrc_bias Coriolis matches CPU for spinning body");
 }
-
-// ── T15: qfrc_bias for 3-link pendulum ──────────────────────────────
 
 #[test]
 fn t15_qfrc_bias_pendulum() {
     let ctx = gpu_or_skip!();
+    let model = n_link_pendulum(3, 1.0, 1.0);
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[PI / 4.0, -PI / 6.0, PI / 3.0]);
+    data.qvel.copy_from_slice(&[2.0, -1.5, 3.0]);
 
-    let model = Model::n_link_pendulum(3, 1.0, 1.0);
-    let mut data = model.make_data();
-    data.qpos[0] = PI / 4.0;
-    data.qpos[1] = -PI / 6.0;
-    data.qpos[2] = PI / 3.0;
-    data.qvel[0] = 2.0;
-    data.qvel[1] = -1.5;
-    data.qvel[2] = 3.0;
-
-    data.forward(&model).expect("CPU forward failed");
-
+    mujoco::forward(&model, &mut data);
     let (_, state_buf) = run_through_rne(&ctx, &model, &data);
-    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, model.nv);
-
-    let tol = 1e-3;
-    for d in 0..model.nv {
-        let g = gpu_bias[d];
-        let c = data.qfrc_bias[d] as f32;
-        assert!(
-            (g - c).abs() < tol,
-            "qfrc_bias[{d}]: GPU={g:.6} CPU={c:.6} err={:.2e}",
-            (g - c).abs()
-        );
-    }
-    eprintln!("  T15 passed: qfrc_bias matches CPU for 3-link pendulum");
+    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, dim(model.nv));
+    assert_entries(&gpu_bias, &data.qfrc_bias, 1e-3, "qfrc_bias");
 }
 
-// ── T15b: qfrc_bias for a NON-PARALLEL (spatial) 3-link chain ────────
-// `n_link_pendulum` is an all-Y (planar, parallel-axis) chain: every dof's
-// axis is parallel to the velocity's angular part, so each cdof_dot's angular
-// part, ω × axis, is 0 — and T15 stays green even if the velocity shader drops
-// it. A non-parallel chain makes it material; it is where the CPU bug
-// (fixed alongside an earlier version of this shader) showed up vs MuJoCo.
 #[test]
 fn t15b_qfrc_bias_spatial_chain() {
     let ctx = gpu_or_skip!();
-
-    // Start from the 3-link chain and break parallelism/planarity: cycle the
-    // hinge axes through Y/X/Z and offset the leaf laterally (mirrors the CPU
-    // `three_link_spatial` conformance fixture). Mutating these public fields is
-    // valid here — GPU and CPU consume the identical model, so the test asserts
-    // GPU == CPU, and the CPU path is itself MuJoCo-validated.
-    let mut model = Model::n_link_pendulum(3, 0.2, 0.4);
-    model.jnt_axis[0] = Vector3::new(0.0, 1.0, 0.0);
-    model.jnt_axis[1] = Vector3::new(1.0, 0.0, 0.0);
-    model.jnt_axis[2] = Vector3::new(0.0, 0.0, 1.0);
-    model.body_pos[3] = Vector3::new(0.03, 0.0, -0.2); // lateral offset → non-planar
-
-    let mut data = model.make_data();
-    data.qpos[0] = 0.3;
-    data.qpos[1] = -0.35;
-    data.qpos[2] = 0.25;
-    data.qvel[0] = 0.9;
-    data.qvel[1] = -0.6;
-    data.qvel[2] = 0.7;
-
-    data.forward(&model).expect("CPU forward failed");
-
-    let (_, state_buf) = run_through_rne(&ctx, &model, &data);
-    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, model.nv);
-
-    let tol = 1e-3;
-    for d in 0..model.nv {
-        let g = gpu_bias[d];
-        let c = data.qfrc_bias[d] as f32;
-        assert!(
-            (g - c).abs() < tol,
-            "qfrc_bias[{d}]: GPU={g:.6} CPU={c:.6} err={:.2e}",
-            (g - c).abs()
-        );
+    let mut model = n_link_pendulum(3, 0.2, 0.4);
+    model.jnt_axis[0..3].copy_from_slice(&[0.0, 1.0, 0.0]);
+    model.jnt_axis[3..6].copy_from_slice(&[1.0, 0.0, 0.0]);
+    model.jnt_axis[6..9].copy_from_slice(&[0.0, 0.0, 1.0]);
+    model.body_pos[9..12].copy_from_slice(&[0.03, 0.0, -0.2]);
+    {
+        let mut tmp = mujoco::make_data(&model);
+        mujoco::set_const(&mut model, &mut tmp);
     }
-    eprintln!("  T15b passed: qfrc_bias matches CPU for non-parallel 3-link chain");
+
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[0.3, -0.35, 0.25]);
+    data.qvel.copy_from_slice(&[0.9, -0.6, 0.7]);
+
+    mujoco::forward(&model, &mut data);
+    let (_, state_buf) = run_through_rne(&ctx, &model, &data);
+    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, dim(model.nv));
+    assert_entries(&gpu_bias, &data.qfrc_bias, 1e-3, "qfrc_bias");
 }
 
-// ── T15c: qfrc_bias for a MULTI-JOINT body ───────────────────────────
-// Downstream of T5b: cdof feeds CRBA (qM) and RNE (qfrc_bias), so a corrupted
-// partial-frame subspace propagates here too. Guards the full pipeline on the
-// hinge→slide→hinge single-body fixture, with nonzero qvel to engage the
-// velocity-dependent Coriolis terms.
 #[test]
 fn t15c_qfrc_bias_multi_joint_body() {
     let ctx = gpu_or_skip!();
+    let model = multi_joint_body();
+    let mut data = mujoco::make_data(&model);
+    data.qpos.copy_from_slice(&[0.4, 0.15, -0.3]);
+    data.qvel.copy_from_slice(&[0.8, -0.5, 0.6]);
 
-    let model = Model::multi_joint_body();
-    let mut data = model.make_data();
-    data.qpos[0] = 0.4;
-    data.qpos[1] = 0.15;
-    data.qpos[2] = -0.3;
-    data.qvel[0] = 0.8;
-    data.qvel[1] = -0.5;
-    data.qvel[2] = 0.6;
-
-    data.forward(&model).expect("CPU forward failed");
-
+    mujoco::forward(&model, &mut data);
     let (_, state_buf) = run_through_rne(&ctx, &model, &data);
-    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, model.nv);
-
-    let tol = 1e-3;
-    for d in 0..model.nv {
-        let g = gpu_bias[d];
-        let c = data.qfrc_bias[d] as f32;
-        assert!(
-            (g - c).abs() < tol,
-            "qfrc_bias[{d}]: GPU={g:.6} CPU={c:.6} err={:.2e}",
-            (g - c).abs()
-        );
-    }
-    eprintln!("  T15c passed: qfrc_bias matches CPU for multi-joint body");
+    let gpu_bias = read_buffer::<f32>(&ctx, &state_buf.qfrc_bias, dim(model.nv));
+    assert_entries(&gpu_bias, &data.qfrc_bias, 1e-3, "qfrc_bias");
 }
-
-// ── T16: qacc_smooth for free body under gravity ─────────────────────
 
 #[test]
 fn t16_qacc_smooth_free_body() {
     let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
+    let model = free_body(2.5, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 5.0;
     data.qpos[3] = 1.0;
 
-    data.forward(&model).expect("CPU forward failed");
-
+    mujoco::forward(&model, &mut data);
     let (_, state_buf) = run_through_smooth(&ctx, &model, &data);
-    let gpu_qacc = read_buffer::<f32>(&ctx, &state_buf.qacc_smooth, model.nv);
-
-    let tol = 1e-4;
-    for d in 0..model.nv {
-        let g = gpu_qacc[d];
-        let c = data.qacc_smooth[d] as f32;
-        assert!(
-            (g - c).abs() < tol,
-            "qacc_smooth[{d}]: GPU={g:.6} CPU={c:.6} err={:.2e}",
-            (g - c).abs()
-        );
-    }
-    eprintln!("  T16 passed: qacc_smooth matches CPU for free body under gravity");
+    let gpu_qacc = read_buffer::<f32>(&ctx, &state_buf.qacc_smooth, dim(model.nv));
+    assert_entries(&gpu_qacc, &data.qacc_smooth, 1e-4, "qacc_smooth");
 }
-
-// ── T17: Gravity drop trajectory (2 seconds) ─────────────────────────
 
 #[test]
 fn t17_gravity_drop_trajectory() {
     let ctx = gpu_or_skip!();
+    let model = free_body(1.0, Vector3::new(0.1, 0.1, 0.1));
+    let mut data = mujoco::make_data(&model);
+    data.qpos[2] = 10.0;
+    data.qpos[3] = 1.0;
 
-    let model = Model::free_body(1.0, Vector3::new(0.1, 0.1, 0.1));
-    let mut data = model.make_data();
-    data.qpos[2] = 10.0; // z = 10
-    data.qpos[3] = 1.0; // identity quat
-
-    // Create GPU pipelines
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
     let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
@@ -1160,73 +866,51 @@ fn t17_gravity_drop_trajectory() {
     let smooth_pipeline = GpuSmoothPipeline::new(&ctx, &model_buf, &state_buf);
     let integrate_pipeline = GpuIntegratePipeline::new(&ctx, &model_buf, &state_buf);
 
-    let nv = model.nv as u64;
-    let dt = model.timestep;
-    let nsteps = (2.0 / dt).round() as usize; // ~2 seconds
+    let nv = dim(model.nv) as u64;
+    let dt = model.opt.timestep;
+    let nsteps = (2.0 / dt).round() as usize;
 
-    // Run GPU physics loop
-    for _step in 0..nsteps {
+    for _ in 0..nsteps {
         let mut encoder = ctx
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("step"),
             });
-
         fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         crba_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         vel_fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         rne_pipeline.dispatch(&ctx, &model_buf, &state_buf, &model, &mut encoder);
         smooth_pipeline.dispatch(&ctx, &model_buf, &state_buf, &model, &mut encoder);
-
-        // Gravity-only bridge: copy qacc_smooth → qacc
         encoder.copy_buffer_to_buffer(&state_buf.qacc_smooth, 0, &state_buf.qacc, 0, nv * 4);
-
         integrate_pipeline.dispatch(&ctx, &model_buf, &state_buf, &model, &mut encoder);
-
         ctx.queue.submit([encoder.finish()]);
     }
 
-    // Run CPU physics loop
-    let mut cpu_data = model.make_data();
+    let mut cpu_data = mujoco::make_data(&model);
     cpu_data.qpos[2] = 10.0;
     cpu_data.qpos[3] = 1.0;
-    for _step in 0..nsteps {
-        cpu_data.step(&model).expect("CPU step failed");
+    for _ in 0..nsteps {
+        mujoco::step(&model, &mut cpu_data);
     }
 
-    // Readback GPU qpos
-    let gpu_qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, model.nq);
-
-    // Compare z position (should be close to 10 - 0.5*9.81*4 ≈ -9.62)
-    let gpu_z = gpu_qpos[2];
-    let cpu_z = cpu_data.qpos[2] as f32;
-    let z_err = (gpu_z - cpu_z).abs();
-
-    eprintln!("  T17: GPU z={gpu_z:.4} CPU z={cpu_z:.4} err={z_err:.4}");
+    let gpu_qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, dim(model.nq));
+    let z_err = (gpu_qpos[2] - cpu_data.qpos[2] as f32).abs();
     assert!(
         z_err < 0.05,
-        "Trajectory diverged: GPU z={gpu_z:.4} CPU z={cpu_z:.4} err={z_err:.4}"
+        "Trajectory diverged: GPU z={:.4} CPU z={:.4} err={z_err:.4}",
+        gpu_qpos[2],
+        cpu_data.qpos[2]
     );
-
-    // x and y should stay near 0
-    assert!(gpu_qpos[0].abs() < 0.01, "x drifted: {}", gpu_qpos[0]);
-    assert!(gpu_qpos[1].abs() < 0.01, "y drifted: {}", gpu_qpos[1]);
-
-    eprintln!("  T17 passed: gravity drop trajectory matches CPU over {nsteps} steps");
+    assert!(gpu_qpos[0].abs() < 0.01);
+    assert!(gpu_qpos[1].abs() < 0.01);
 }
-
-// ── T18: Quaternion stability under high angular velocity ────────────
 
 #[test]
 fn t18_quaternion_stability() {
     let ctx = gpu_or_skip!();
-
-    let model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    let mut data = model.make_data();
-    data.qpos[3] = 1.0; // identity quat
-    // High angular velocity around z (50 rad/s)
-    data.qvel[3] = 0.0;
-    data.qvel[4] = 0.0;
+    let model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    let mut data = mujoco::make_data(&model);
+    data.qpos[3] = 1.0;
     data.qvel[5] = 50.0;
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
@@ -1238,7 +922,7 @@ fn t18_quaternion_stability() {
     let smooth_pipeline = GpuSmoothPipeline::new(&ctx, &model_buf, &state_buf);
     let integrate_pipeline = GpuIntegratePipeline::new(&ctx, &model_buf, &state_buf);
 
-    let nv = model.nv as u64;
+    let nv = dim(model.nv) as u64;
     let nsteps = 1000;
 
     for step in 0..nsteps {
@@ -1247,7 +931,6 @@ fn t18_quaternion_stability() {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("quat_step"),
             });
-
         fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         crba_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         vel_fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
@@ -1255,18 +938,13 @@ fn t18_quaternion_stability() {
         smooth_pipeline.dispatch(&ctx, &model_buf, &state_buf, &model, &mut encoder);
         encoder.copy_buffer_to_buffer(&state_buf.qacc_smooth, 0, &state_buf.qacc, 0, nv * 4);
         integrate_pipeline.dispatch(&ctx, &model_buf, &state_buf, &model, &mut encoder);
-
         ctx.queue.submit([encoder.finish()]);
 
-        // Check quaternion norm every 100 steps
         if (step + 1) % 100 == 0 {
-            let qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, model.nq);
-            // Quaternion at qpos[3..7] (w,x,y,z)
-            let w = qpos[3];
-            let x = qpos[4];
-            let y = qpos[5];
-            let z = qpos[6];
-            let norm = (w * w + x * x + y * y + z * z).sqrt();
+            let qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, dim(model.nq));
+            let norm =
+                (qpos[3] * qpos[3] + qpos[4] * qpos[4] + qpos[5] * qpos[5] + qpos[6] * qpos[6])
+                    .sqrt();
             assert!(
                 (norm - 1.0).abs() < 0.01,
                 "Step {}: quaternion norm {norm:.6} deviated from 1.0",
@@ -1274,66 +952,31 @@ fn t18_quaternion_stability() {
             );
         }
     }
-
-    eprintln!("  T18 passed: quaternion stable over {nsteps} steps at 50 rad/s");
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// T19–T23: Collision pipeline
+// T19–T22: Collision pipeline
 // ══════════════════════════════════════════════════════════════════════
 
-/// Add an SDF sphere geom to the specified body.
-fn add_sdf_sphere_geom(model: &mut Model, body_id: usize, radius: f64, grid_res: usize) {
-    use cf_geometry::SdfGrid;
-    use nalgebra::Point3;
-    use sim_core::ShapeConvex;
-    use sim_core::sdf::PhysicsShape;
-    use std::sync::Arc;
+/// Add an SDF sphere geom with identity orientation to `body_id`, returning
+/// its geom index.
+fn add_sdf_sphere_geom(model: &mut MjModel, body_id: usize, radius: f64, grid_res: usize) -> usize {
+    add_sdf_sphere_geom_with_quat(model, body_id, radius, grid_res, [1.0, 0.0, 0.0, 0.0])
+}
 
+fn add_sdf_sphere_geom_with_quat(
+    model: &mut MjModel,
+    body_id: usize,
+    radius: f64,
+    grid_res: usize,
+    quat: [f64; 4],
+) -> usize {
     let grid = SdfGrid::sphere(Point3::origin(), radius, grid_res, 1.0);
     let shape: Arc<dyn PhysicsShape> = Arc::new(ShapeConvex::new(Arc::new(grid)));
-    let shape_id = model.shape_data.len();
-    model.shape_data.push(shape);
-    model.nshape = model.shape_data.len();
-
-    let geom_id = model.ngeom;
-    model.ngeom += 1;
-
-    model.geom_type.push(sim_core::types::GeomType::Sdf);
-    model.geom_body.push(body_id);
-    model.geom_pos.push(Vector3::zeros());
-    model.geom_quat.push(UnitQuaternion::identity());
-    // SDF geom_size = half-extents of the grid's AABB
-    let half = radius + 1.0; // conservative: radius + cell_size margin
-    model.geom_size.push(Vector3::new(half, half, half));
-    model.geom_friction.push(Vector3::new(1.0, 0.005, 0.0001));
-    model.geom_condim.push(3);
-    model.geom_contype.push(1);
-    model.geom_conaffinity.push(1);
-    model.geom_margin.push(1.0); // 1mm margin for SDF
-    model.geom_gap.push(0.0);
-    model.geom_priority.push(0);
-    model.geom_solmix.push(1.0);
-    model.geom_solimp.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-    model.geom_solref.push([0.02, 1.0]);
-    model.geom_fluid.push([0.0; 12]);
-    model.geom_name.push(Some(format!("sdf_sphere_{geom_id}")));
-    model.geom_rbound.push(radius);
-    model.geom_aabb.push([0.0, 0.0, 0.0, half, half, half]);
-    model.geom_mesh.push(None);
-    model.geom_hfield.push(None);
-    model.geom_shape.push(Some(shape_id));
-    model.geom_group.push(0);
-    model.geom_rgba.push([0.7, 0.3, 0.3, 1.0]);
-    model.geom_user.push(vec![]);
-    model.geom_plugin.push(None);
-
-    // Update body geom tracking
-    model.body_geom_adr[body_id].get_or_insert(geom_id);
-    model.body_geom_num[body_id] += 1;
+    add_sdf_geom_on_body(model, body_id, [0.0; 3], quat, shape, 1.0).expect("body_id must be valid")
 }
 
-/// Readback pipeline contacts from GPU buffer.
+/// Read back up to `max_contacts` [`PipelineContact`] entries from GPU buffers.
 fn readback_contacts(
     ctx: &GpuContext,
     contact_buffer: &wgpu::Buffer,
@@ -1345,9 +988,6 @@ fn readback_contacts(
     if count == 0 {
         return vec![];
     }
-
-    // Readback contacts (as f32s, reinterpret as PipelineContact)
-    // PipelineContact = 48 bytes = 12 f32s
     let raw = read_buffer::<f32>(ctx, contact_buffer, count * 12);
     let contacts: &[PipelineContact] = bytemuck::cast_slice(&raw);
     contacts[..count].to_vec()
@@ -1356,25 +996,19 @@ fn readback_contacts(
 #[test]
 fn t19_aabb_matches_cpu() {
     let ctx = gpu_or_skip!();
-
-    // Build a model with a ground plane + one SDF sphere at (0, 0, 5)
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
-    // Place sphere at (0, 0, 5)
-    data.qpos[0] = 0.0;
-    data.qpos[1] = 0.0;
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 5.0;
-    data.qpos[3] = 1.0; // identity quat
+    data.qpos[3] = 1.0;
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
     let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
     let collision_pipeline = GpuCollisionPipeline::new(&ctx, &model, &model_buf, &state_buf);
 
-    // Run FK + AABB
     let mut encoder = ctx
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("t19") });
@@ -1382,62 +1016,36 @@ fn t19_aabb_matches_cpu() {
     collision_pipeline.encode(&mut encoder, &state_buf);
     ctx.queue.submit([encoder.finish()]);
 
-    // Readback AABB for each geom (2×vec4 per geom)
-    let n_aabb_vec4s = model.ngeom * 2;
-    let aabb_data = read_buffer::<[f32; 4]>(&ctx, &state_buf.geom_aabb, n_aabb_vec4s);
+    let ngeom = dim(model.ngeom);
+    let aabb_data = read_buffer::<[f32; 4]>(&ctx, &state_buf.geom_aabb, ngeom * 2);
 
-    // Ground plane (geom 0): should have huge AABB
     let plane_min = &aabb_data[0];
     let plane_max = &aabb_data[1];
-    assert!(
-        plane_max[0] - plane_min[0] > 1e5,
-        "Plane AABB should be huge, got x-range {}",
-        plane_max[0] - plane_min[0]
-    );
+    assert!(plane_max[0] - plane_min[0] > 1e5);
 
-    // SDF sphere (geom 1): should be centered at (0,0,5) with half-extent ~6
     let sphere_min = &aabb_data[2];
     let sphere_max = &aabb_data[3];
     let center_x = (sphere_min[0] + sphere_max[0]) * 0.5;
     let center_z = (sphere_min[2] + sphere_max[2]) * 0.5;
-    assert!(
-        (center_x).abs() < 0.1,
-        "Sphere AABB center x should be ~0, got {center_x}"
-    );
-    assert!(
-        (center_z - 5.0).abs() < 0.1,
-        "Sphere AABB center z should be ~5, got {center_z}"
-    );
+    assert!(center_x.abs() < 0.1, "center_x={center_x}");
+    assert!((center_z - 5.0).abs() < 0.1, "center_z={center_z}");
 
-    // Half-extent should be > radius (5)
     let half_x = (sphere_max[0] - sphere_min[0]) * 0.5;
     assert!(
         (4.5..=8.0).contains(&half_x),
-        "Sphere AABB half-extent should be ~5-6, got {half_x}"
-    );
-
-    eprintln!(
-        "  T19 passed: plane AABB range={:.0}, sphere center=({center_x:.2},{:.2},{center_z:.2}) half={half_x:.2}",
-        plane_max[0] - plane_min[0],
-        (sphere_min[1] + sphere_max[1]) * 0.5,
+        "Sphere AABB half-extent should be ~5-7, got {half_x}"
     );
 }
 
 #[test]
 fn t20_sdf_sdf_contacts_pipeline() {
     let ctx = gpu_or_skip!();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_sdf_sphere_geom(&mut model, 0, 5.0, 16);
+    add_sdf_sphere_geom(&mut model, 1, 5.0, 16);
 
-    // Two overlapping SDF spheres (radius 5, centers 8 apart → overlap)
-    // Body 0 = world, Body 1 = free body
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    add_sdf_sphere_geom(&mut model, 0, 5.0, 16); // geom on world body at origin
-    add_sdf_sphere_geom(&mut model, 1, 5.0, 16); // geom on free body
-
-    let mut data = model.make_data();
-    // Place free body at (8, 0, 0) → spheres overlap by ~2mm
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 8.0;
-    data.qpos[1] = 0.0;
-    data.qpos[2] = 0.0;
     data.qpos[3] = 1.0;
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
@@ -1445,9 +1053,6 @@ fn t20_sdf_sdf_contacts_pipeline() {
     let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
     let collision_pipeline = GpuCollisionPipeline::new(&ctx, &model, &model_buf, &state_buf);
 
-    eprintln!("  T20: {} collision pairs", collision_pipeline.num_pairs());
-
-    // Run FK + collision
     let mut encoder = ctx
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("t20") });
@@ -1455,70 +1060,122 @@ fn t20_sdf_sdf_contacts_pipeline() {
     collision_pipeline.encode(&mut encoder, &state_buf);
     ctx.queue.submit([encoder.finish()]);
 
-    // Readback contacts
     let contacts = readback_contacts(
         &ctx,
         &state_buf.contact_buffer,
         &state_buf.contact_count,
         32768,
     );
+    assert!(!contacts.is_empty(), "SDF-SDF should find contacts");
 
-    eprintln!("  T20: {} contacts found", contacts.len());
-    assert!(
-        !contacts.is_empty(),
-        "SDF-SDF should find contacts (spheres overlap by ~2mm)"
-    );
-
-    // Check contact properties
-    for (i, c) in contacts.iter().take(5).enumerate() {
+    for c in contacts.iter().take(5) {
         let n_len =
             (c.normal[0] * c.normal[0] + c.normal[1] * c.normal[1] + c.normal[2] * c.normal[2])
                 .sqrt();
-        eprintln!(
-            "    [{i}] pos=({:.2},{:.2},{:.2}) depth={:.4} normal=({:.2},{:.2},{:.2}) |n|={n_len:.3}",
-            c.point[0], c.point[1], c.point[2], c.depth, c.normal[0], c.normal[1], c.normal[2],
-        );
-        assert!(c.depth >= 0.0, "Contact depth should be >= 0");
-        assert!(
-            n_len > 0.9 && n_len < 1.1,
-            "Contact normal should be unit length, got {n_len}"
-        );
+        assert!(c.depth >= 0.0);
+        assert!(n_len > 0.9 && n_len < 1.1, "unit normal expected: {n_len}");
     }
-
-    // Some contacts should have nonzero depth and X-normal component.
-    // Note: SDF-SDF symmetric dispatches (A→B, B→A) produce contacts with
-    // opposite normals, so the NET sum cancels. Check individual contacts.
     assert!(
         contacts
             .iter()
-            .all(|c| c.depth.is_finite() && c.normal.iter().all(|n| n.is_finite())),
-        "every contact's depth and normal are finite"
+            .all(|c| c.depth.is_finite() && c.normal.iter().all(|n| n.is_finite()))
     );
     let deep_contacts: Vec<_> = contacts.iter().filter(|c| c.depth > 0.01).collect();
-    eprintln!("  T20: {} contacts with depth > 0.01", deep_contacts.len());
-    assert!(
-        !deep_contacts.is_empty(),
-        "Should have contacts with nonzero depth"
-    );
-    let has_x_normal = deep_contacts.iter().any(|c| c.normal[0].abs() > 0.3);
-    assert!(has_x_normal, "Deep contacts should have X-normal component");
+    assert!(!deep_contacts.is_empty());
+    assert!(deep_contacts.iter().any(|c| c.normal[0] > 0.3));
+}
 
-    eprintln!("  T20 passed: {} SDF-SDF contacts", contacts.len());
+/// Regression probe for SDF–SDF `B → A` pose symmetry: two spheres of distinct
+/// radii (`r_A = 5.0` at origin, `r_B = 3.0` at `x = 6.5`, overlapping across
+/// `x ∈ [3.5, 5.0]`). Verifies that the `B → A` dispatch transforms `B`'s grid
+/// by `geom_b`'s pose (emitting contacts near `x ≈ 3.5` on `B`'s surface) and
+/// keeps every contact normal pointing `A → B` (`normal.x > 0`).
+#[test]
+fn t20b_sdf_sdf_b_to_a_poses_distinct_spheres_accurately() {
+    let ctx = gpu_or_skip!();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    let g_a = add_sdf_sphere_geom(&mut model, 0, 5.0, 20);
+    let g_b = add_sdf_sphere_geom(&mut model, 1, 3.0, 20);
+    // Keep contact margin small so contacts cluster tightly on the overlap cap.
+    model.geom_margin[g_a] = 0.05;
+    model.geom_margin[g_b] = 0.05;
+
+    let mut data = mujoco::make_data(&model);
+    data.qpos[0] = 6.5;
+    data.qpos[3] = 1.0;
+
+    let model_buf = GpuModelBuffers::upload(&ctx, &model);
+    let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
+    let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
+    let collision_pipeline = GpuCollisionPipeline::new(&ctx, &model, &model_buf, &state_buf);
+
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("t20b"),
+        });
+    fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
+    collision_pipeline.encode(&mut encoder, &state_buf);
+    ctx.queue.submit([encoder.finish()]);
+
+    let contacts = readback_contacts(
+        &ctx,
+        &state_buf.contact_buffer,
+        &state_buf.contact_count,
+        32768,
+    );
+    assert!(
+        !contacts.is_empty(),
+        "distinct overlapping spheres must collide"
+    );
+
+    // Contacts from A→B lie on A's surface near x ≈ 5.0; contacts from B→A lie
+    // on B's surface near x ≈ 3.5. Both must be present and bounded in the overlap.
+    let on_first_surface = contacts
+        .iter()
+        .filter(|c| c.point[0] > 4.4 && c.depth > 0.1)
+        .count();
+    let on_second_surface = contacts
+        .iter()
+        .filter(|c| c.point[0] < 4.0 && c.depth > 0.1)
+        .count();
+    assert!(
+        on_first_surface > 0,
+        "expected A→B contacts near A's surface (x > 4.4), got 0 of {}",
+        contacts.len()
+    );
+    assert!(
+        on_second_surface > 0,
+        "expected B→A contacts near B's surface (x < 4.0), got 0 of {} (B→A pose bug?)",
+        contacts.len()
+    );
+
+    // Every deep contact must point A → B (positive X) and lie inside the overlap band.
+    for c in contacts.iter().filter(|c| c.depth > 0.1) {
+        assert_eq!(c.geom1, g_a as u32);
+        assert_eq!(c.geom2, g_b as u32);
+        assert!(
+            c.normal[0] > 0.0,
+            "all SDF–SDF normals must point A→B (+X), got {:?} at {:?}",
+            c.normal,
+            c.point
+        );
+        assert!(
+            c.point[0] > 2.5 && c.point[0] < 5.5,
+            "contact outside overlap slab [2.5, 5.5]: {:?}",
+            c.point
+        );
+    }
 }
 
 #[test]
 fn t21_sdf_plane_contacts() {
     let ctx = gpu_or_skip!();
-
-    // SDF sphere slightly below ground plane → SDF-plane contacts expected
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 16);
 
-    let mut data = model.make_data();
-    // Place sphere center at z=3 → bottom of sphere at z=-2 → penetrates z=0 plane
-    data.qpos[0] = 0.0;
-    data.qpos[1] = 0.0;
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 3.0;
     data.qpos[3] = 1.0;
 
@@ -1527,9 +1184,6 @@ fn t21_sdf_plane_contacts() {
     let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
     let collision_pipeline = GpuCollisionPipeline::new(&ctx, &model, &model_buf, &state_buf);
 
-    eprintln!("  T21: {} collision pairs", collision_pipeline.num_pairs());
-
-    // Run FK + collision
     let mut encoder = ctx
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("t21") });
@@ -1537,65 +1191,31 @@ fn t21_sdf_plane_contacts() {
     collision_pipeline.encode(&mut encoder, &state_buf);
     ctx.queue.submit([encoder.finish()]);
 
-    // Readback contacts
     let contacts = readback_contacts(
         &ctx,
         &state_buf.contact_buffer,
         &state_buf.contact_count,
         32768,
     );
-
-    eprintln!("  T21: {} contacts found", contacts.len());
-    assert!(
-        !contacts.is_empty(),
-        "SDF-plane should find contacts (sphere penetrates ground)"
-    );
-
-    // All contacts should be below the plane (z < margin) with normal ~(0,0,1)
-    for (i, c) in contacts.iter().take(5).enumerate() {
-        eprintln!(
-            "    [{i}] pos=({:.2},{:.2},{:.2}) depth={:.4} normal=({:.2},{:.2},{:.2})",
-            c.point[0], c.point[1], c.point[2], c.depth, c.normal[0], c.normal[1], c.normal[2],
-        );
-        assert!(c.depth >= 0.0, "Contact depth should be >= 0");
-        // Normal should point up (away from plane)
-        assert!(
-            c.normal[2] > 0.9,
-            "SDF-plane normal should point up, got z={:.3}",
-            c.normal[2]
-        );
+    assert!(!contacts.is_empty());
+    for c in contacts.iter().take(5) {
+        assert!(c.depth >= 0.0);
+        assert!(c.normal[2] > 0.9, "normal.z={}", c.normal[2]);
     }
-
-    // Contacts should be in the lower hemisphere (z < 3)
     let avg_z: f32 = contacts.iter().map(|c| c.point[2]).sum::<f32>() / contacts.len() as f32;
-    assert!(
-        avg_z < 1.5,
-        "Contact positions should be near z=0 plane, avg_z={avg_z:.2}"
-    );
-
-    eprintln!(
-        "  T21 passed: {} SDF-plane contacts, avg_z={avg_z:.2}",
-        contacts.len()
-    );
+    assert!(avg_z < 1.5, "avg_z={avg_z:.2}");
 }
 
 #[test]
 fn t22_full_collision_pipeline() {
     let ctx = gpu_or_skip!();
-
-    // Hockey-like scene: plane + 2 SDF spheres
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
-
-    // Sphere A on world body at origin
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 0, 5.0, 12);
-    // Sphere B on free body
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
-    // Free body at (7, 0, 3) → SDF-SDF overlap + SDF-plane overlap
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 7.0;
-    data.qpos[1] = 0.0;
     data.qpos[2] = 3.0;
     data.qpos[3] = 1.0;
 
@@ -1603,12 +1223,8 @@ fn t22_full_collision_pipeline() {
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
     let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
     let collision_pipeline = GpuCollisionPipeline::new(&ctx, &model, &model_buf, &state_buf);
+    assert!(collision_pipeline.num_pairs() > 0);
 
-    let n_pairs = collision_pipeline.num_pairs();
-    eprintln!("  T22: {n_pairs} collision pairs");
-    assert!(n_pairs > 0, "Should have at least one collision pair");
-
-    // Run FK + collision
     let mut encoder = ctx
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("t22") });
@@ -1622,50 +1238,25 @@ fn t22_full_collision_pipeline() {
         &state_buf.contact_count,
         32768,
     );
-
-    eprintln!("  T22: {} total contacts", contacts.len());
-    assert!(
-        !contacts.is_empty(),
-        "Should find contacts (SDF overlap + plane penetration)"
-    );
-
-    // Verify geom indices are valid
+    assert!(!contacts.is_empty());
+    let ngeom = dim(model.ngeom);
     for c in &contacts {
-        assert!(
-            (c.geom1 as usize) < model.ngeom,
-            "geom1={} out of range (ngeom={})",
-            c.geom1,
-            model.ngeom
-        );
-        assert!(
-            (c.geom2 as usize) < model.ngeom,
-            "geom2={} out of range (ngeom={})",
-            c.geom2,
-            model.ngeom
-        );
+        assert!((c.geom1 as usize) < ngeom);
+        assert!((c.geom2 as usize) < ngeom);
+        assert!(c.friction[0] >= 0.0);
+        assert!(c.friction[1] >= 0.0);
     }
-
-    // Verify friction values are non-negative
-    for c in &contacts {
-        assert!(c.friction[0] >= 0.0, "friction[0] should be >= 0");
-        assert!(c.friction[1] >= 0.0, "friction[1] should be >= 0");
-    }
-
-    eprintln!(
-        "  T22 passed: full collision pipeline, {n_pairs} pairs, {} contacts",
-        contacts.len()
-    );
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// T23–T27: Constraint solve
+// T23–T26: Constraint solve
 // ══════════════════════════════════════════════════════════════════════
 
-/// Run full FK → CRBA → vel FK → RNE → smooth → collision → constraint pipeline
-/// and return GPU qacc readback.
+/// Run the full FK → CRBA → velocity-FK → RNE → smooth → collision →
+/// constraint pipeline on the GPU and return the `qacc` readback.
 fn run_full_pipeline_with_constraints(
     ctx: &GpuContext,
-    model: &Model,
+    model: &MjModel,
     model_buf: &GpuModelBuffers,
     state_buf: &GpuStateBuffers,
 ) -> Vec<f32> {
@@ -1682,7 +1273,6 @@ fn run_full_pipeline_with_constraints(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("full_pipeline"),
         });
-
     fk_pipeline.dispatch(ctx, model_buf, state_buf, &mut encoder);
     crba_pipeline.dispatch(ctx, model_buf, state_buf, &mut encoder);
     vel_fk_pipeline.dispatch(ctx, model_buf, state_buf, &mut encoder);
@@ -1690,13 +1280,12 @@ fn run_full_pipeline_with_constraints(
     smooth_pipeline.dispatch(ctx, model_buf, state_buf, model, &mut encoder);
     collision_pipeline.encode(&mut encoder, state_buf);
     constraint_pipeline.encode(&mut encoder, state_buf);
-
     ctx.queue.submit([encoder.finish()]);
 
-    read_buffer::<f32>(ctx, &state_buf.qacc, model.nv)
+    read_buffer::<f32>(ctx, &state_buf.qacc, dim(model.nv))
 }
 
-/// Readback constraint count from GPU.
+/// Read back the scalar constraint row count from the GPU.
 fn readback_constraint_count(ctx: &GpuContext, state_buf: &GpuStateBuffers) -> u32 {
     read_buffer::<u32>(ctx, &state_buf.constraint_count, 1)[0]
 }
@@ -1704,158 +1293,83 @@ fn readback_constraint_count(ctx: &GpuContext, state_buf: &GpuStateBuffers) -> u
 #[test]
 fn t23_constraint_assembly_produces_rows() {
     let ctx = gpu_or_skip!();
-
-    // SDF sphere partially below ground → should produce contacts → constraint rows
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
-    // Place sphere center at z=3 → bottom of sphere at z=-2 → penetrates ground
-    data.qpos[0] = 0.0;
-    data.qpos[1] = 0.0;
+    let mut data = mujoco::make_data(&model);
+    data.qpos[2] = 3.0;
+    data.qpos[3] = 1.0;
+
+    let model_buf = GpuModelBuffers::upload(&ctx, &model);
+    let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
+    let _qacc = run_full_pipeline_with_constraints(&ctx, &model, &model_buf, &state_buf);
+
+    let n_constraints = readback_constraint_count(&ctx, &state_buf);
+    assert!(n_constraints > 0);
+    assert!(n_constraints.is_multiple_of(4));
+
+    let efc_d = read_buffer::<f32>(&ctx, &state_buf.efc_d, n_constraints as usize);
+    assert!(efc_d.iter().all(|&d| d > 0.0));
+}
+
+#[test]
+fn t24_newton_solver_sphere_on_ground() {
+    let ctx = gpu_or_skip!();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
+    add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
+
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 3.0;
     data.qpos[3] = 1.0;
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
 
-    let _qacc = run_full_pipeline_with_constraints(&ctx, &model, &model_buf, &state_buf);
-
-    // Verify constraint rows were produced
-    let n_constraints = readback_constraint_count(&ctx, &state_buf);
-    eprintln!("  T23: constraint_count = {n_constraints}");
-    assert!(
-        n_constraints > 0,
-        "Should produce constraint rows from SDF-plane contacts"
-    );
-
-    // condim=3 → 4 rows per contact
-    assert!(
-        n_constraints.is_multiple_of(4),
-        "Constraint count should be multiple of 4 (condim=3 pyramidal), got {n_constraints}"
-    );
-
-    // Verify efc_D values are positive (regularization)
-    let efc_d = read_buffer::<f32>(&ctx, &state_buf.efc_d, n_constraints as usize);
-    for (i, &d) in efc_d.iter().enumerate() {
-        assert!(
-            d > 0.0,
-            "efc_D[{i}] should be positive (regularization), got {d}"
-        );
-    }
-
-    eprintln!("  T23 passed: {n_constraints} constraint rows, all efc_D > 0");
-}
-
-#[test]
-fn t24_newton_solver_sphere_on_ground() {
-    let ctx = gpu_or_skip!();
-
-    // SDF sphere resting on ground — Newton solver should produce upward constraint force
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
-    add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
-
-    let mut data = model.make_data();
-    data.qpos[2] = 3.0; // partially below ground
-    data.qpos[3] = 1.0;
-
-    let model_buf = GpuModelBuffers::upload(&ctx, &model);
-    let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
-
     let qacc = run_full_pipeline_with_constraints(&ctx, &model, &model_buf, &state_buf);
+    let qacc_smooth = read_buffer::<f32>(&ctx, &state_buf.qacc_smooth, dim(model.nv));
 
-    // Also get qacc_smooth for comparison
-    let qacc_smooth = read_buffer::<f32>(&ctx, &state_buf.qacc_smooth, model.nv);
-
-    eprintln!("  T24: qacc_smooth = {:?}", &qacc_smooth);
-    eprintln!("  T24: qacc        = {:?}", &qacc);
-
-    // qacc_smooth should have negative z (gravity pulling down)
-    assert!(
-        qacc_smooth[2] < -1.0,
-        "qacc_smooth z should be < -1 (gravity), got {}",
-        qacc_smooth[2]
-    );
-
-    // qacc should have z pushed upward relative to qacc_smooth
-    // (constraint force opposes penetration)
-    assert!(
-        qacc[2] > qacc_smooth[2],
-        "Constraint should push qacc z upward: qacc.z={} > qacc_smooth.z={}",
-        qacc[2],
-        qacc_smooth[2]
-    );
-
-    // All values should be finite
-    for (i, &a) in qacc.iter().enumerate() {
-        assert!(a.is_finite(), "qacc[{i}] = {a} is not finite");
-    }
-
-    eprintln!(
-        "  T24 passed: qacc.z={:.4} > qacc_smooth.z={:.4} (constraint pushes up)",
-        qacc[2], qacc_smooth[2]
-    );
+    assert!(qacc_smooth[2] < -1.0);
+    assert!(qacc[2] > qacc_smooth[2]);
+    assert!(qacc.iter().all(|a| a.is_finite()));
 }
 
 #[test]
 fn t25_zero_contacts_qacc_equals_smooth() {
     let ctx = gpu_or_skip!();
-
-    // Sphere well above ground — no contacts
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
-    data.qpos[2] = 100.0; // far above ground
+    let mut data = mujoco::make_data(&model);
+    data.qpos[2] = 100.0;
     data.qpos[3] = 1.0;
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
 
     let qacc = run_full_pipeline_with_constraints(&ctx, &model, &model_buf, &state_buf);
-    let qacc_smooth = read_buffer::<f32>(&ctx, &state_buf.qacc_smooth, model.nv);
-
-    // No contacts → constraint_count should be 0
-    let n_constraints = readback_constraint_count(&ctx, &state_buf);
-    assert_eq!(
-        n_constraints, 0,
-        "Should have 0 constraints far above ground"
-    );
-
-    // qacc should exactly match qacc_smooth (Newton solver cold-starts from qacc_smooth
-    // and with 0 constraints, writes it back unchanged)
-    for i in 0..model.nv {
-        let diff = (qacc[i] - qacc_smooth[i]).abs();
-        assert!(
-            diff < 1e-6,
-            "qacc[{i}]={} should match qacc_smooth[{i}]={}, diff={diff}",
-            qacc[i],
-            qacc_smooth[i]
-        );
+    let qacc_smooth = read_buffer::<f32>(&ctx, &state_buf.qacc_smooth, dim(model.nv));
+    assert_eq!(readback_constraint_count(&ctx, &state_buf), 0);
+    for i in 0..dim(model.nv) {
+        assert!((qacc[i] - qacc_smooth[i]).abs() < 1e-6);
     }
-
-    eprintln!("  T25 passed: zero contacts, qacc == qacc_smooth");
 }
 
 #[test]
 fn t26_multi_substep_stability() {
     let ctx = gpu_or_skip!();
-
-    // SDF sphere dropped onto ground — run 10 substeps, verify no explosion
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
-    data.qpos[2] = 4.0; // sphere center at z=4 → slight penetration
+    let mut data = mujoco::make_data(&model);
+    data.qpos[2] = 4.0;
     data.qpos[3] = 1.0;
 
     let model_buf = GpuModelBuffers::upload(&ctx, &model);
     let state_buf = GpuStateBuffers::new(&ctx, &model_buf, &data);
-
     let fk_pipeline = GpuFkPipeline::new(&ctx, &model_buf, &state_buf);
     let crba_pipeline = GpuCrbaPipeline::new(&ctx, &model_buf, &state_buf);
     let vel_fk_pipeline = GpuVelocityFkPipeline::new(&ctx, &model_buf, &state_buf);
@@ -1865,14 +1379,12 @@ fn t26_multi_substep_stability() {
     let constraint_pipeline = GpuConstraintPipeline::new(&ctx, &model_buf, &state_buf, &model);
     let integrate_pipeline = GpuIntegratePipeline::new(&ctx, &model_buf, &state_buf);
 
-    let n_steps = 10;
-    for step in 0..n_steps {
+    for step in 0..10 {
         let mut encoder = ctx
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("substep"),
             });
-
         fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         crba_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
         vel_fk_pipeline.dispatch(&ctx, &model_buf, &state_buf, &mut encoder);
@@ -1881,49 +1393,30 @@ fn t26_multi_substep_stability() {
         collision_pipeline.encode(&mut encoder, &state_buf);
         constraint_pipeline.encode(&mut encoder, &state_buf);
         integrate_pipeline.dispatch(&ctx, &model_buf, &state_buf, &model, &mut encoder);
-
         ctx.queue.submit([encoder.finish()]);
 
-        // Check stability every step
-        let qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, model.nq);
+        let qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, dim(model.nq));
         for (i, &p) in qpos.iter().enumerate() {
             assert!(
-                p.is_finite(),
-                "Step {step}: qpos[{i}] = {p} is not finite (explosion)"
-            );
-            assert!(
-                p.abs() < 1000.0,
-                "Step {step}: qpos[{i}] = {p} exploded (|val| > 1000)"
+                p.is_finite() && p.abs() < 1000.0,
+                "step {step} qpos[{i}]={p}"
             );
         }
     }
-
-    let final_qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, model.nq);
-    let final_z = final_qpos[2];
-    eprintln!("  T26: after {n_steps} steps, z = {final_z:.4}");
-
-    // Sphere should not have fallen through the ground (z should be > -10)
-    assert!(final_z > -10.0, "Sphere fell through ground: z = {final_z}");
-
-    eprintln!("  T26 passed: {n_steps} substeps stable, final z = {final_z:.4}");
+    let final_qpos = read_buffer::<f32>(&ctx, &state_buf.qpos, dim(model.nq));
+    assert!(final_qpos[2] > -10.0);
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// Session 6: Pipeline orchestration tests
+// T28–T43: Orchestrator validation, stepping, batching, saturation
 // ═══════════════════════════════════════════════════════════════════════
-
-use super::orchestrator::{GpuPhysicsPipeline, GpuPipelineError};
-use crate::test_support::{action_from_env, pipeline_or_skip, report_missing_adapter};
-
-// ── T28: Model validation ─────────────────────────────────────────────
 
 #[test]
 fn t28_model_validation() {
-    // Free-body-only model should succeed
-    let model = Model::free_body(1.0, Vector3::new(0.1, 0.1, 0.1));
-    let data = model.make_data();
+    let model = free_body(1.0, Vector3::new(0.1, 0.1, 0.1));
+    let data = mujoco::make_data(&model);
     match GpuPhysicsPipeline::new(&model, &data) {
-        Ok(_) => eprintln!("  T28: free-body model accepted"),
+        Ok(_) => {}
         Err(GpuPipelineError::NoGpu(err)) => {
             report_missing_adapter("T28", &err, action_from_env());
             return;
@@ -1931,49 +1424,262 @@ fn t28_model_validation() {
         Err(e) => panic!("Free-body model should be accepted, got: {e}"),
     }
 
-    // Hinge joint should be rejected
-    let hinge_model = Model::n_link_pendulum(3, 1.0, 1.0);
-    let hinge_data = hinge_model.make_data();
+    let hinge_model = n_link_pendulum(3, 1.0, 1.0);
+    let hinge_data = mujoco::make_data(&hinge_model);
     match GpuPhysicsPipeline::new(&hinge_model, &hinge_data) {
-        Err(GpuPipelineError::UnsupportedJointType(_, _)) => {
-            eprintln!("  T28: hinge model correctly rejected");
-        }
-        Err(GpuPipelineError::NoGpu(err)) => {
-            report_missing_adapter("T28", &err, action_from_env());
-            return;
-        }
-        Ok(_) => panic!("Hinge model should be rejected, but was accepted"),
+        Err(GpuPipelineError::UnsupportedJointType(_, _)) => {}
         Err(e) => panic!("Hinge model should be rejected with UnsupportedJointType, got: {e}"),
+        Ok(_) => panic!("Hinge model should be rejected"),
     }
-
-    eprintln!("  T28 passed: model validation works");
 }
 
-/// `GpuPhysicsPipeline` refuses a ball joint, before it asks for an adapter:
-/// the GPU kinematics turn a ball about its body's origin, where sim-core
-/// turns it about its `jnt_pos` (divergence row D-GPU-BALL).
+/// `GpuPhysicsPipeline` requires free joints for contact constraint assembly
+/// and refuses ball joints before adapter creation (`GpuFkPipeline` itself
+/// handles ball joints with arbitrary `jnt_pos`).
 #[test]
 fn gpu_pipeline_refuses_a_ball_joint() {
-    let mut model = Model::spherical_pendulum(0.5, 1.0);
-    model.jnt_pos[0] = Vector3::new(0.0, 0.0, 0.2);
-    let data = model.make_data();
+    let mut model = spherical_pendulum(0.5, 1.0);
+    model.jnt_pos[0..3].copy_from_slice(&[0.0, 0.0, 0.2]);
+    let data = mujoco::make_data(&model);
     match GpuPhysicsPipeline::new(&model, &data) {
-        Err(GpuPipelineError::UnsupportedJointType(0, MjJointType::Ball)) => {}
-        Err(e) => panic!("a ball joint should be refused as unsupported, got: {e}"),
-        Ok(_) => panic!("a ball joint should be refused, but was accepted"),
+        Err(GpuPipelineError::UnsupportedJointType(0, JointType::Ball)) => {}
+        Err(e) => panic!("ball joint should be refused as UnsupportedJointType, got: {e}"),
+        Ok(_) => panic!("ball joint should be refused"),
     }
 }
 
-// ── T29: Single substep via orchestrator ──────────────────────────────
+/// Comprehensive refusal audit: every unsupported subsystem, flag, solver/cone/
+/// integrator option, callback, non-default geom parameter, and plugin-less SDF
+/// geom must be rejected deterministically before adapter creation.
+#[test]
+fn t28b_model_validation_refuses_unsupported_subsystems_and_flags() {
+    let base = || free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+
+    // DisableFlags not implemented by GPU shaders
+    for flag in [
+        DisableFlags::GRAVITY,
+        DisableFlags::CONTACT,
+        DisableFlags::CONSTRAINT,
+        DisableFlags::REFSAFE,
+    ] {
+        let mut m = base();
+        m.opt.disableflags |= flag.bits().cast_signed();
+        let d = mujoco::make_data(&m);
+        assert!(
+            matches!(
+                GpuPhysicsPipeline::new(&m, &d),
+                Err(GpuPipelineError::UnsupportedDisableFlags(_))
+            ),
+            "expected refusal for disableflag {flag:?}"
+        );
+    }
+
+    // EnableFlags not implemented by GPU shaders
+    for flag in [
+        EnableFlags::SLEEP,
+        EnableFlags::OVERRIDE,
+        EnableFlags::DIAGEXACT,
+        EnableFlags::ENERGY,
+    ] {
+        let mut m = base();
+        m.opt.enableflags |= flag.bits().cast_signed();
+        let d = mujoco::make_data(&m);
+        assert!(
+            matches!(
+                GpuPhysicsPipeline::new(&m, &d),
+                Err(GpuPipelineError::UnsupportedEnableFlags(_))
+            ),
+            "expected refusal for enableflag {flag:?}"
+        );
+    }
+
+    // Integrator / solver / cone / noslip
+    {
+        let mut m = base();
+        m.opt.integrator = Integrator::Rk4 as i32;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.opt.solver = SolverType::Pgs as i32;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.opt.cone = ConeType::Elliptic as i32;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.opt.noslip_iterations = 2;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+
+    // Stiffness, frictionloss, fluid, gravcomp, callbacks
+    {
+        let mut m = base();
+        m.jnt_stiffness[0] = 5.0;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.dof_frictionloss[0] = 0.5;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.opt.density = 1.2;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.body_gravcomp[1] = 1.0;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.callbacks.contact_filter = Some(Arc::new(|_, _, _| true));
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        m.callbacks.passive = Some(Arc::new(|_, _, _| {}));
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+
+    // Subsystems from XML: actuators, tendons, equalities, sensors, mocap, <pair>, <exclude>
+    for xml in [
+        r#"<mujoco><worldbody><body name="b"><freejoint name="b"/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body></worldbody><actuator><general joint="b"/></actuator></mujoco>"#,
+        r#"<mujoco><worldbody><site name="s0" pos="0 0 0"/><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><site name="s1" pos="0 0 0"/></body></worldbody><tendon><spatial><site site="s0"/><site site="s1"/></spatial></tendon></mujoco>"#,
+        r#"<mujoco><worldbody><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body></worldbody><equality><weld body1="b"/></equality></mujoco>"#,
+        r#"<mujoco><worldbody><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body></worldbody><sensor><framepos objtype="body" objname="b"/></sensor></mujoco>"#,
+        r#"<mujoco><worldbody><body name="m" mocap="true"/><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><geom name="g0" type="plane" size="5 5 0.1"/><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><geom name="g1" type="sphere" size="0.1"/></body></worldbody><contact><pair geom1="g0" geom2="g1"/></contact></mujoco>"#,
+        r#"<mujoco><worldbody><body name="a"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body></worldbody><contact><exclude body1="a" body2="b"/></contact></mujoco>"#,
+    ] {
+        let m = sim_bridge::load_xml(xml).expect("test refusal xml compiles");
+        let d = mujoco::make_data(&m);
+        assert!(
+            matches!(
+                GpuPhysicsPipeline::new(&m, &d),
+                Err(GpuPipelineError::UnsupportedFeature(_))
+            ),
+            "expected refusal for XML: {xml}"
+        );
+    }
+
+    // Per-geom checks: non-default solref/solimp, gap != 0, condim = 6, colliding Sphere, plugin-less SDF
+    {
+        let mut m = base();
+        add_ground_plane(&mut m);
+        m.geom_solref[0] = 0.05;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        add_ground_plane(&mut m);
+        m.geom_solimp[0] = 0.8;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        add_ground_plane(&mut m);
+        m.geom_gap[0] = 0.01;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let mut m = base();
+        add_ground_plane(&mut m);
+        m.geom_condim[0] = 6;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        let m = sim_bridge::load_xml(
+            r#"<mujoco><worldbody><body name="b"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><geom type="sphere" size="0.5"/></body></worldbody></mujoco>"#,
+        )
+        .expect("sphere xml");
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::UnsupportedFeature(_))
+        ));
+    }
+    {
+        // SDF geom without CsgSdfPlugin (e.g. MJCF mesh-octree SDF): must return MissingSdfGrid.
+        let mut m = base();
+        add_ground_plane(&mut m);
+        m.geom_type[0] = mujoco::GeomType::Sdf as i32;
+        let d = mujoco::make_data(&m);
+        assert!(matches!(
+            GpuPhysicsPipeline::new(&m, &d),
+            Err(GpuPipelineError::MissingSdfGrid(0))
+        ));
+    }
+}
 
 #[test]
 fn t29_single_substep_orchestrator() {
-    // Setup: SDF sphere dropped from z=10 onto ground
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 10.0;
     data.qpos[3] = 1.0;
 
@@ -1981,35 +1687,19 @@ fn t29_single_substep_orchestrator() {
         return;
     };
 
-    // Run 1 substep via orchestrator
     pipeline.step(&model, std::slice::from_mut(&mut data), 1);
-
-    // Verify state is updated (z should have decreased slightly due to gravity)
-    eprintln!("  T29: after 1 step, z = {:.6}", data.qpos[2]);
-    assert!(data.qpos[2] < 10.0, "z should decrease under gravity");
-    assert!(data.qpos[2] > 9.9, "z should not jump too far in 1 step");
-    assert!(data.qpos[0].abs() < 0.01, "x should stay near 0");
-    assert!(data.qpos[1].abs() < 0.01, "y should stay near 0");
-
-    // Verify time advanced
-    assert!(
-        (data.time - model.timestep).abs() < 1e-10,
-        "time should advance by dt"
-    );
-
-    eprintln!("  T29 passed: single substep via orchestrator");
+    assert!(data.qpos[2] < 10.0 && data.qpos[2] > 9.9);
+    assert!(data.qpos[0].abs() < 0.01 && data.qpos[1].abs() < 0.01);
+    assert!((data.time - model.opt.timestep).abs() < 1e-10);
 }
-
-// ── T30: Multi-substep single-submit ──────────────────────────────────
 
 #[test]
 fn t30_multi_substep_single_submit() {
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    // Run 10 substeps in ONE submit
-    let mut data_batch = model.make_data();
+    let mut data_batch = mujoco::make_data(&model);
     data_batch.qpos[2] = 10.0;
     data_batch.qpos[3] = 1.0;
 
@@ -2017,74 +1707,37 @@ fn t30_multi_substep_single_submit() {
     else {
         return;
     };
-
     pipeline.step(&model, std::slice::from_mut(&mut data_batch), 10);
 
-    // Run 10 substeps in 10 separate submits
-    let mut data_serial = model.make_data();
+    let mut data_serial = mujoco::make_data(&model);
     data_serial.qpos[2] = 10.0;
     data_serial.qpos[3] = 1.0;
-
     let pipeline2 = GpuPhysicsPipeline::new(&model, &data_serial).unwrap();
     for _ in 0..10 {
         pipeline2.step(&model, std::slice::from_mut(&mut data_serial), 1);
     }
 
-    // Compare final states
-    eprintln!(
-        "  T30: batch z={:.6}, serial z={:.6}",
-        data_batch.qpos[2], data_serial.qpos[2]
-    );
-
-    for i in 0..model.nq {
-        let diff = (data_batch.qpos[i] - data_serial.qpos[i]).abs();
-        assert!(
-            diff < 1e-4,
-            "qpos[{i}] diverged: batch={:.6} serial={:.6} diff={diff:.2e}",
-            data_batch.qpos[i],
-            data_serial.qpos[i]
-        );
+    for i in 0..dim(model.nq) {
+        assert!((data_batch.qpos[i] - data_serial.qpos[i]).abs() < 1e-4);
     }
-    for i in 0..model.nv {
-        let diff = (data_batch.qvel[i] - data_serial.qvel[i]).abs();
-        assert!(
-            diff < 1e-3,
-            "qvel[{i}] diverged: batch={:.6} serial={:.6} diff={diff:.2e}",
-            data_batch.qvel[i],
-            data_serial.qvel[i]
-        );
+    for i in 0..dim(model.nv) {
+        assert!((data_batch.qvel[i] - data_serial.qvel[i]).abs() < 1e-3);
     }
-
-    eprintln!("  T30 passed: multi-substep single-submit matches serial");
 }
-
-// ── T31: GPU vs CPU trajectory comparison (5 seconds) ─────────────────
 
 /// Per-engine physical invariants over a full bouncing-sphere rollout.
 ///
-/// The GPU (SDF-cell collision) and CPU (analytic collision) produce
-/// LEGITIMATELY different trajectories for the same drop — measured over 5 s the
-/// GPU settles to rest by ~step 300 while the CPU is still bouncing at step 1200
-/// (and the GPU rest height carries a coarse-SDF offset, ≠ the analytic radius).
-/// So a cross-engine position match is the wrong gate (the old `z_diff < 1.5 m`
-/// stopgap had to be loosened repeatedly and would mask a real per-engine bug).
-/// Instead, assert the SHARED PHYSICAL TRUTHS each engine must satisfy on its
-/// own — these are measured to hold for both:
-/// - **No energy pumping:** mechanical energy never exceeds the initial value
-///   (a solver injecting energy is a real bug a final-position check misses).
-/// - **Net dissipation:** final energy is well below initial — the contact
-///   actually engaged and removed energy (a vacuity guard: a body that missed
-///   the plane or froze immediately would not dissipate).
-/// - **Penetration bound:** the sphere never sinks more than `PEN_MAX` below the
-///   plane (no tunnelling).
-/// - **No launch / finite:** never rises above the drop height and stays finite.
+/// GPU (SDF-cell collision) and CPU (analytic collision) produce legitimately
+/// different bounce trajectories for the same drop, so each engine is checked
+/// against shared physical invariants instead of a direct position match:
+/// - **No energy pumping:** mechanical energy never exceeds `e0` beyond `1%`.
+/// - **Net dissipation:** final energy drops below `0.95 * e0` (contact engaged).
+/// - **Penetration bound:** maximum sink below the plane stays under `0.5`.
+/// - **No launch / finite:** height stays below drop height and state stays
+///   finite.
 ///
-/// These are PER-ENGINE physical gates: they catch a bug that breaks one engine's
-/// physics (energy injection, tunnelling, divergence), not one that corrupts both
-/// engines identically. Per-step CROSS-engine agreement is covered separately and
-/// exactly by the injected-contact conformance suite (`contact_conformance_tests`,
-/// byte-validated efc/qacc), which removes the collision-divergence this rollout
-/// deliberately lets through.
+/// Exact cross-engine agreement without collision-layer differences is covered
+/// separately by `contact_conformance_tests`.
 struct RolloutInvariants {
     e0: f64,
     max_energy: f64,
@@ -2097,50 +1750,31 @@ struct RolloutInvariants {
 impl RolloutInvariants {
     fn assert(&self, label: &str) {
         const DROP_Z: f64 = 10.0;
-        // Soft analytic contact allows a small, bounded sink (measured CPU max
-        // 0.137 on radius 5); PEN_MAX comfortably bounds it while catching
-        // tunnelling (sinking through the geom).
         const PEN_MAX: f64 = 0.5;
-        // Energy pumping tolerance: 1% of E0. Measured excess is exactly 0 for
-        // both engines (semi-implicit Euler does not pump here); a real
-        // energy-injecting solver adds tens of joules, far outside this.
         let energy_tol = 0.01 * self.e0;
 
-        eprintln!(
-            "  {label}: E0={:.3} maxE={:.3} (excess {:.2e}) finalE={:.3} maxpen={:.4} maxz={:.3}",
-            self.e0,
-            self.max_energy,
-            self.max_energy - self.e0,
-            self.final_energy,
-            self.max_penetration,
-            self.max_z,
-        );
-
-        assert!(self.all_finite, "{label}: non-finite state during rollout");
+        assert!(self.all_finite, "{label}: non-finite state");
         assert!(
             self.max_energy <= self.e0 + energy_tol,
-            "{label}: energy pumped to {:.3} above E0={:.3} (+{:.3} > tol {:.3})",
+            "{label}: energy pumped to {:.3} > {:.3}",
             self.max_energy,
-            self.e0,
-            self.max_energy - self.e0,
-            energy_tol,
+            self.e0 + energy_tol
         );
         assert!(
             self.final_energy < 0.95 * self.e0,
-            "{label}: no net dissipation — finalE={:.3} not below 0.95·E0={:.3} \
-             (contact never engaged?)",
+            "{label}: no net dissipation (finalE={:.3}, E0={:.3})",
             self.final_energy,
-            0.95 * self.e0,
+            self.e0
         );
         assert!(
             self.max_penetration < PEN_MAX,
-            "{label}: sphere sank {:.4} below the plane (limit {PEN_MAX}) — tunnelling",
-            self.max_penetration,
+            "{label}: sank {:.4} below plane",
+            self.max_penetration
         );
         assert!(
             self.max_z < DROP_Z + 0.1,
-            "{label}: rose to z={:.3} above the drop height {DROP_Z} — energy injected",
-            self.max_z,
+            "{label}: rose to z={:.3} above drop height",
+            self.max_z
         );
     }
 }
@@ -2150,17 +1784,13 @@ fn t31_gpu_vs_cpu_trajectory() {
     const RADIUS: f64 = 5.0;
     const DROP_Z: f64 = 10.0;
 
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, RADIUS, 12);
 
-    let g = model.gravity.z.abs();
+    let g = model.opt.gravity[2].abs();
     let mass = model.body_mass[1];
-    let inertia = model.body_inertia[1];
-    // Mechanical energy KE + PE for the single free body. `free_body` sets COM at
-    // the body origin (ipos = 0), so PE = m·g·qpos[2]; the free joint's angular
-    // velocity (qvel[3..6]) is body-frame, matching the body-frame principal
-    // inertia, so rotational KE is ½·Σ Iᵢ·ωᵢ².
+    let inertia = body_inertia(&model, 1);
     let mech_e = |qpos: &[f64], qvel: &[f64]| -> f64 {
         let pe = mass * g * qpos[2];
         let ke_lin = 0.5 * mass * (qvel[0] * qvel[0] + qvel[1] * qvel[1] + qvel[2] * qvel[2]);
@@ -2171,12 +1801,9 @@ fn t31_gpu_vs_cpu_trajectory() {
         pe + ke_lin + ke_ang
     };
     let e0 = mass * g * DROP_Z;
+    let nsteps = (5.0 / model.opt.timestep).round() as usize;
 
-    let dt = model.timestep;
-    let nsteps = (5.0 / dt).round() as usize;
-
-    // ── GPU rollout ──────────────────────────────────────────────────
-    let mut gpu_data = model.make_data();
+    let mut gpu_data = mujoco::make_data(&model);
     gpu_data.qpos[2] = DROP_Z;
     gpu_data.qpos[3] = 1.0;
     let Some(pipeline) = pipeline_or_skip("T31", GpuPhysicsPipeline::new(&model, &gpu_data)) else {
@@ -2193,13 +1820,13 @@ fn t31_gpu_vs_cpu_trajectory() {
     };
     for _ in 0..nsteps {
         pipeline.step(&model, std::slice::from_mut(&mut gpu_data), 1);
-        let finite = (0..model.nq).all(|i| gpu_data.qpos[i].is_finite())
-            && (0..model.nv).all(|i| gpu_data.qvel[i].is_finite());
+        let finite = gpu_data.qpos.iter().all(|v| v.is_finite())
+            && gpu_data.qvel.iter().all(|v| v.is_finite());
         gpu.all_finite &= finite;
         if !finite {
             break;
         }
-        gpu.final_energy = mech_e(gpu_data.qpos.as_slice(), gpu_data.qvel.as_slice());
+        gpu.final_energy = mech_e(&gpu_data.qpos, &gpu_data.qvel);
         gpu.max_energy = gpu.max_energy.max(gpu.final_energy);
         gpu.max_penetration = gpu
             .max_penetration
@@ -2208,8 +1835,7 @@ fn t31_gpu_vs_cpu_trajectory() {
     }
     gpu.assert("GPU");
 
-    // ── CPU rollout ──────────────────────────────────────────────────
-    let mut cpu_data = model.make_data();
+    let mut cpu_data = mujoco::make_data(&model);
     cpu_data.qpos[2] = DROP_Z;
     cpu_data.qpos[3] = 1.0;
     let mut cpu = RolloutInvariants {
@@ -2221,14 +1847,14 @@ fn t31_gpu_vs_cpu_trajectory() {
         all_finite: true,
     };
     for _ in 0..nsteps {
-        cpu_data.step(&model).expect("CPU step failed");
-        let finite = (0..model.nq).all(|i| cpu_data.qpos[i].is_finite())
-            && (0..model.nv).all(|i| cpu_data.qvel[i].is_finite());
+        mujoco::step(&model, &mut cpu_data);
+        let finite = cpu_data.qpos.iter().all(|v| v.is_finite())
+            && cpu_data.qvel.iter().all(|v| v.is_finite());
         cpu.all_finite &= finite;
         if !finite {
             break;
         }
-        cpu.final_energy = mech_e(cpu_data.qpos.as_slice(), cpu_data.qvel.as_slice());
+        cpu.final_energy = mech_e(&cpu_data.qpos, &cpu_data.qvel);
         cpu.max_energy = cpu.max_energy.max(cpu.final_energy);
         cpu.max_penetration = cpu
             .max_penetration
@@ -2238,169 +1864,120 @@ fn t31_gpu_vs_cpu_trajectory() {
     cpu.assert("CPU");
 }
 
-// ── T33: production step() applies implicit joint damping (eulerdamp wiring) ──
-
-/// A damped free body with one geom but NO ground plane: the production
-/// `GpuPhysicsPipeline::step()` runs the eulerdamp stage with zero contacts (no
-/// collision pairs), so GPU and CPU integrate the SAME smooth damped trajectory
-/// (no SDF-vs-analytic divergence). Two assertions:
-/// 1. GPU-damped tracks CPU-damped (the eulerdamp wiring + solve are correct);
-/// 2. GPU-damped differs materially from the UNDAMPED trajectory — proving
-///    `step()` now actually applies damping. Before this wiring, `step()`
-///    silently integrated undamped, so the GPU would have matched (2)'s undamped
-///    reference instead.
+/// A damped free body with one geom and no ground plane: production
+/// [`GpuPhysicsPipeline::step`] runs the eulerdamp stage with zero contacts so
+/// GPU and CPU ([`mujoco::step`]) integrate the same smooth damped trajectory.
 ///
-/// Gravity is zeroed so the test isolates pure damping (exponential velocity
-/// decay from the initial qvel), with no fall confounding the comparison.
+/// Gravity is zeroed to isolate exponential velocity decay from the initial
+/// `qvel`, asserting both that GPU-damped tracks CPU-damped (`< 1e-3`) and
+/// that it differs materially from the undamped reference (`> 0.1`).
 #[test]
 fn t33_step_applies_implicit_damping() {
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    // One geom so the orchestrator's collision/constraint binding is valid; no
-    // ground plane ⇒ no contact pairs ⇒ no collision divergence.
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
     add_sdf_sphere_geom(&mut model, 1, 0.5, 12);
-    model.gravity = Vector3::zeros();
-
-    // Undamped reference = the model before damping is added.
+    model.opt.gravity = [0.0; 3];
     let undamped = model.clone();
 
-    // Add damping the production way: `dof_damping` drives the explicit passive
-    // damper force −D·q̇ (qfrc_passive → qfrc_smooth on the CPU), and
-    // `compute_implicit_params` derives `implicit_damping` (the (M + h·D) term,
-    // and what the GPU uploads as per-DOF damping). Setting only one would make
-    // the CPU and GPU see inconsistent damping.
-    for i in 0..model.nv {
-        model.dof_damping[i] = 3.0;
-    }
-    model.compute_implicit_params();
+    model.dof_damping.fill(3.0);
 
-    let nsteps = 200usize;
-    // Nonzero linear + angular velocity so the damper force −D·q̇ is live.
-    let set_init = |d: &mut Data| {
+    let set_init = |d: &mut MjData| {
         d.qpos[2] = 5.0;
-        d.qpos[3] = 1.0; // identity quaternion [w,x,y,z]
-        for (i, v) in [0.8, -0.5, 0.3, 1.2, -0.7, 0.4].into_iter().enumerate() {
-            d.qvel[i] = v;
-        }
+        d.qpos[3] = 1.0;
+        d.qvel.copy_from_slice(&[0.8, -0.5, 0.3, 1.2, -0.7, 0.4]);
     };
 
-    // GPU damped trajectory via the production step() path.
-    let mut gpu_data = model.make_data();
+    let mut gpu_data = mujoco::make_data(&model);
     set_init(&mut gpu_data);
     let Some(pipeline) = pipeline_or_skip("T33", GpuPhysicsPipeline::new(&model, &gpu_data)) else {
         return;
     };
-    for _ in 0..nsteps {
+    for _ in 0..200 {
         pipeline.step(&model, std::slice::from_mut(&mut gpu_data), 1);
     }
 
-    // CPU damped trajectory (reference).
-    let mut cpu_data = model.make_data();
+    let mut cpu_data = mujoco::make_data(&model);
     set_init(&mut cpu_data);
-    for _ in 0..nsteps {
-        cpu_data.step(&model).expect("CPU damped step");
+    for _ in 0..200 {
+        mujoco::step(&model, &mut cpu_data);
     }
 
-    // CPU UNDAMPED trajectory (the pre-wiring behavior step() used to produce).
-    let mut un_data = undamped.make_data();
+    let mut un_data = mujoco::make_data(&undamped);
     set_init(&mut un_data);
-    for _ in 0..nsteps {
-        un_data.step(&undamped).expect("CPU undamped step");
+    for _ in 0..200 {
+        mujoco::step(&undamped, &mut un_data);
     }
 
-    let qvel_diff = |a: &Data, b: &Data| {
-        (0..model.nv)
-            .map(|i| (a.qvel[i] - b.qvel[i]).abs())
+    let qvel_diff = |a: &MjData, b: &MjData| {
+        a.qvel
+            .iter()
+            .zip(&b.qvel)
+            .map(|(x, y)| (x - y).abs())
             .fold(0.0_f64, max_or_nan)
     };
-
-    // (1) GPU-damped tracks CPU-damped: the eulerdamp solve is correct.
-    let gpu_vs_cpu = qvel_diff(&gpu_data, &cpu_data);
-    // (2) GPU-damped is far from the undamped trajectory: damping actually fired.
-    let damped_vs_undamped = qvel_diff(&gpu_data, &un_data);
-    eprintln!(
-        "  T33: GPU↔CPU damped max|Δqvel|={gpu_vs_cpu:.3e}, GPU-damped↔undamped max|Δqvel|={damped_vs_undamped:.3e}"
-    );
-
-    assert!(
-        gpu_vs_cpu < 1e-3,
-        "GPU step() damped trajectory diverged from CPU: max|Δqvel|={gpu_vs_cpu:.3e}"
-    );
-    assert!(
-        damped_vs_undamped > 0.1,
-        "step() produced ~undamped motion (max|Δqvel| vs undamped only {damped_vs_undamped:.3e}) \
-         — eulerdamp not applied"
-    );
+    assert!(qvel_diff(&gpu_data, &cpu_data) < 1e-3);
+    assert!(qvel_diff(&gpu_data, &un_data) > 0.1);
 }
 
-/// T33b: the damper force and the eulerdamp stage follow the damper flags, as
-/// the CPU step does (`eulerdamp_applies`): with eulerdamp disabled the damper
-/// force is explicit, with dampers disabled there is none. T33's damped free
-/// body, GPU against CPU over 200 steps under each flag.
+/// T33b: the damper force and eulerdamp stage follow [`DisableFlags::EULERDAMP`]
+/// and [`DisableFlags::DAMPER`] just as [`mujoco::step`] does: with eulerdamp
+/// disabled the damper force is explicit, and with dampers disabled no damping
+/// force is applied. Compares GPU against CPU over 200 steps under each flag.
 #[test]
 fn t33b_step_follows_the_damper_flags() {
-    // Measured on an M4 Pro: 2.0e-8 and 4.7e-7 here (f32), 2.1e-3 and 1.4 when
-    // the GPU ignored the flags.
     const TOL: f64 = 1e-5;
     let mut failures = Vec::new();
     for (name, flag) in [
-        ("eulerdamp disabled", sim_core::DISABLE_EULERDAMP),
-        ("damper disabled", sim_core::DISABLE_DAMPER),
+        ("eulerdamp disabled", DisableFlags::EULERDAMP),
+        ("damper disabled", DisableFlags::DAMPER),
     ] {
-        let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+        let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
         add_sdf_sphere_geom(&mut model, 1, 0.5, 12);
-        model.gravity = Vector3::zeros();
-        for i in 0..model.nv {
-            model.dof_damping[i] = 3.0;
-        }
-        model.disableflags |= flag;
-        model.compute_implicit_params();
-        let set_init = |d: &mut Data| {
+        model.opt.gravity = [0.0; 3];
+        model.dof_damping.fill(3.0);
+        model.opt.disableflags |= flag.bits().cast_signed();
+
+        let set_init = |d: &mut MjData| {
             d.qpos[2] = 5.0;
             d.qpos[3] = 1.0;
-            for (i, v) in [0.8, -0.5, 0.3, 1.2, -0.7, 0.4].into_iter().enumerate() {
-                d.qvel[i] = v;
-            }
+            d.qvel.copy_from_slice(&[0.8, -0.5, 0.3, 1.2, -0.7, 0.4]);
         };
 
-        let mut gpu_data = model.make_data();
+        let mut gpu_data = mujoco::make_data(&model);
         set_init(&mut gpu_data);
         let Some(pipeline) = pipeline_or_skip("T33b", GpuPhysicsPipeline::new(&model, &gpu_data))
         else {
             return;
         };
-        let mut cpu_data = model.make_data();
+        let mut cpu_data = mujoco::make_data(&model);
         set_init(&mut cpu_data);
         for _ in 0..200 {
             pipeline.step(&model, std::slice::from_mut(&mut gpu_data), 1);
-            cpu_data.step(&model).expect("CPU step");
+            mujoco::step(&model, &mut cpu_data);
         }
-        // `f64::max` drops a NaN, so non-finite differences are counted apart.
-        let diffs: Vec<f64> = (0..model.nv)
-            .map(|i| (gpu_data.qvel[i] - cpu_data.qvel[i]).abs())
+        let diffs: Vec<f64> = gpu_data
+            .qvel
+            .iter()
+            .zip(&cpu_data.qvel)
+            .map(|(a, b)| (a - b).abs())
             .collect();
         let non_finite = diffs.iter().any(|d| !d.is_finite());
         let gpu_vs_cpu = diffs.into_iter().fold(0.0_f64, f64::max);
-        eprintln!("  T33b {name}: GPU↔CPU max|Δqvel|={gpu_vs_cpu:.3e}, non-finite {non_finite}");
         if non_finite || gpu_vs_cpu >= TOL {
             failures.push(format!(
-                "{name}: GPU↔CPU max|Δqvel|={gpu_vs_cpu:.3e}, non-finite {non_finite}"
+                "{name}: max|Δqvel|={gpu_vs_cpu:.3e}, non_finite={non_finite}"
             ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// ── T32: Sustained multi-substep stress test ──────────────────────────
-
 #[test]
 fn t32_sustained_multi_substep() {
-    // Run many batched substeps over 2 seconds — stress tests the
-    // single-submit pattern over a sustained period.
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 10.0;
     data.qpos[3] = 1.0;
 
@@ -2408,83 +1985,45 @@ fn t32_sustained_multi_substep() {
         return;
     };
 
-    let dt = model.timestep;
-    let total_time = 2.0;
+    let dt = model.opt.timestep;
     let substeps_per_batch: u32 = 10;
-    let num_batches = (total_time / (dt * f64::from(substeps_per_batch))).round() as usize;
+    let num_batches = (2.0 / (dt * f64::from(substeps_per_batch))).round() as usize;
 
     for batch in 0..num_batches {
         pipeline.step(&model, std::slice::from_mut(&mut data), substeps_per_batch);
-
-        // Check stability every batch
-        for i in 0..model.nq {
+        for (i, &p) in data.qpos.iter().enumerate() {
             assert!(
-                data.qpos[i].is_finite(),
-                "Batch {batch}: qpos[{i}] = {} is not finite",
-                data.qpos[i]
-            );
-            assert!(
-                data.qpos[i].abs() < 1000.0,
-                "Batch {batch}: qpos[{i}] = {} exploded",
-                data.qpos[i]
+                p.is_finite() && p.abs() < 1000.0,
+                "batch {batch} qpos[{i}]={p}"
             );
         }
     }
-
-    let final_z = data.qpos[2];
-    eprintln!(
-        "  T32: after {num_batches} batches of {substeps_per_batch} substeps, z = {final_z:.4}"
-    );
-
-    // Sphere should not have fallen through ground
-    assert!(final_z > -1.0, "Sphere fell through ground: z = {final_z}");
-
-    // Time should have advanced correctly
+    assert!(data.qpos[2] > -1.0);
     let expected_time = (num_batches as u32 * substeps_per_batch) as f64 * dt;
-    let time_err = (data.time - expected_time).abs();
-    assert!(
-        time_err < 1e-6,
-        "Time error: {time_err:.2e} (expected {expected_time:.4}, got {:.4})",
-        data.time
-    );
-
-    eprintln!("  T32 passed: sustained multi-substep stable over {total_time}s");
+    assert!((data.time - expected_time).abs() < 1e-6);
 }
 
-// ── T34: Batched (n_env>1) full substep INCLUDING real GPU collision ──────
-//
-// The injected-contact conformance suite (contact_conformance_tests) skips
-// collision because GPU SDF-cell contacts never match CPU analytic contacts. To
-// validate COLLISION batching we use a GPU-only oracle instead: a batched env_k
-// must match a SINGLE-env GPU run of the same state, run through the IDENTICAL
-// substep helper — so n_env=1 is byte-identical and the only difference under test
-// is the env stride. qpos/qvel after one substep are order-independent through the
-// solve, so the non-deterministic per-cell contact ordering washes out.
-
-/// Self-validating allowlist for the batched-collision substep test, keyed by env.
-/// An armed env that suddenly MATCHES fails the test, so a fix that makes a env
-/// conform forces the arm's removal here (mirrors the constraint suite's allowlist).
+/// Self-validating allowlist for the batched-collision substep test, keyed by
+/// `env`. Currently empty (collision is env-strided); an allowlisted `env`
+/// that matches single-env fails the test so stale entries cannot mask a fix.
 fn known_collision_batch_divergence(env: usize) -> Option<&'static str> {
-    // **Empty — collision (aabb + sdf_*_narrow) is now env-strided**, so every env's
-    // batched substep matches its single-env run. Self-validating: re-arm an env here
-    // only if a NEW collision-batch divergence is exposed.
     let _ = env;
     None
 }
 
-/// Run ONE full GPU substep (fk → crba → velFK → rne → smooth → collision →
-/// constraint → integrate) over `datas.len()` environments, returning each env's
-/// (qpos, qvel). Mirrors `orchestrator::encode_substep` with per-env buffer clears
-/// sized ×n_env. The fixture is undamped, so the eulerdamp stage is omitted (as the
-/// orchestrator does when `has_damping` is false).
+/// Run one full GPU substep (FK → CRBA → velocity-FK → RNE → smooth →
+/// collision → constraint → integrate) over `datas.len()` environments,
+/// returning each env's `(qpos, qvel)`. Mirrors `orchestrator::encode_substep`
+/// with per-env buffer clears sized `× n_env`; omits the eulerdamp stage
+/// because the fixture is undamped.
 fn run_one_substep_batched(
     ctx: &GpuContext,
-    model: &Model,
-    datas: &[&Data],
+    model: &MjModel,
+    datas: &[&MjData],
 ) -> Vec<(Vec<f32>, Vec<f32>)> {
     let n_env = datas.len() as u32;
-    let nq = model.nq;
-    let nv = model.nv;
+    let nq = dim(model.nq);
+    let nv = dim(model.nv);
     let model_buf = GpuModelBuffers::upload(ctx, model);
     let state_buf = GpuStateBuffers::new_batched(
         ctx,
@@ -2508,7 +2047,6 @@ fn run_one_substep_batched(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("batched collision substep"),
         });
-    // Per-substep clears (mirror orchestrator::encode_substep, sized ×n_env).
     encoder.clear_buffer(&state_buf.body_cfrc, 0, None);
     encoder.clear_buffer(&state_buf.qfrc_bias, 0, None);
     if nv > 0 {
@@ -2543,28 +2081,22 @@ fn run_one_substep_batched(
 #[test]
 fn t34_gpu_batched_collision_substep_matches_single() {
     let ctx = gpu_or_skip!();
-
-    // SDF sphere on a ground plane; two envs at DISTINCT penetrating heights.
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 16);
 
     let make = |z: f64, vz: f64| {
-        let mut d = model.make_data();
-        d.qpos[2] = z; // sphere centre z; < radius ⇒ penetrates the z=0 plane
-        d.qpos[3] = 1.0; // identity quaternion
+        let mut d = mujoco::make_data(&model);
+        d.qpos[2] = z;
+        d.qpos[3] = 1.0;
         d.qvel[2] = vz;
         d
     };
     let data0 = make(3.0, 0.0);
-    let data1 = make(2.5, -0.5); // deeper + moving ⇒ a distinct result
+    let data1 = make(2.5, -0.5);
 
-    // Single-env GPU oracle: each state run alone through the identical substep.
     let single0 = run_one_substep_batched(&ctx, &model, &[&data0]).remove(0);
     let single1 = run_one_substep_batched(&ctx, &model, &[&data1]).remove(0);
-
-    // Discriminator: the two single-env results must genuinely differ, else a stage
-    // reading env 0's data for env 1 could not be caught (the run would be vacuous).
     let differ = single0
         .0
         .iter()
@@ -2572,94 +2104,47 @@ fn t34_gpu_batched_collision_substep_matches_single() {
         .map(|(a, b)| f64::from((a - b).abs()))
         .fold(0.0, max_or_nan)
         > f64::from(1e-3_f32);
-    assert!(
-        differ,
-        "env 0/1 single-env results are near-identical — the batched check is vacuous"
-    );
+    assert!(differ, "vacuous batched check");
 
-    // Batched run: both envs together on the shared batched buffers.
     let batched = run_one_substep_batched(&ctx, &model, &[&data0, &data1]);
     let oracle = [single0, single1];
+    let nq = dim(model.nq);
+    let nv = dim(model.nv);
 
-    let mut fails: Vec<String> = Vec::new();
+    let mut fails = Vec::new();
     for env in 0..2 {
         let (bq, bv) = &batched[env];
         let (sq, sv) = &oracle[env];
-        let mut env_fails: Vec<String> = Vec::new();
-        for i in 0..model.nq {
-            let d = (bq[i] - sq[i]).abs();
-            if !(d < 1e-4) {
-                env_fails.push(format!(
-                    "env{env} qpos[{i}] batched={:.6} single={:.6} d={d:.2e}",
-                    bq[i], sq[i]
-                ));
+        let mut env_fails = Vec::new();
+        for i in 0..nq {
+            if !((bq[i] - sq[i]).abs() < 1e-4) {
+                env_fails.push(format!("env{env} qpos[{i}]"));
             }
         }
-        for i in 0..model.nv {
-            let d = (bv[i] - sv[i]).abs();
-            if !(d < 1e-3) {
-                env_fails.push(format!(
-                    "env{env} qvel[{i}] batched={:.6} single={:.6} d={d:.2e}",
-                    bv[i], sv[i]
-                ));
+        for i in 0..nv {
+            if !((bv[i] - sv[i]).abs() < 1e-3) {
+                env_fails.push(format!("env{env} qvel[{i}]"));
             }
         }
-        match known_collision_batch_divergence(env) {
-            Some(reason) => {
-                assert!(
-                    !env_fails.is_empty(),
-                    "env{env} is on the collision-batch allowlist ({reason}) but now \
-                     MATCHES — collision was fixed; remove its arm."
-                );
-                eprintln!(
-                    "  env{env}: EXPECTED-DIVERGENT ({} entries, {reason})",
-                    env_fails.len()
-                );
-            }
-            None => {
-                if env_fails.is_empty() {
-                    eprintln!("  env{env}: passed");
-                } else {
-                    fails.extend(env_fails);
-                }
-            }
+        if let Some(reason) = known_collision_batch_divergence(env) {
+            assert!(!env_fails.is_empty(), "env{env} fixed ({reason})");
+        } else {
+            fails.extend(env_fails);
         }
     }
-
-    assert!(
-        fails.is_empty(),
-        "batched collision substep diverged from single-env:\n  {}",
-        fails.join("\n  ")
-    );
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
-// ── T35: Batched orchestrator step() conformance ──────────────────────────
-//
-// Exercises the PRODUCTION `GpuPhysicsPipeline::step()` in batched mode — the
-// write-params-once + `encode_substep` path the orchestrator actually uses, not
-// the hand-rolled `run_one_substep_batched` helper above. Two envs stepped
-// together must each match the same env stepped ALONE through a single-env
-// `step()`, so the only thing under test is the n_env stride threaded through
-// the whole orchestrator: batched upload, per-env buffer clears, multi-substep
-// recording across submits, and per-env readback/writeback.
-//
-// A free-fall fixture (sphere far above the plane, never contacting over the
-// rollout) keeps the dynamics exact and deterministic, isolating the batching
-// plumbing from the non-deterministic per-cell contact ordering that T34 covers
-// separately. With no contact the per-env math is independent and identical, so
-// the gate is tight (1e-6).
 #[test]
 fn t35_orchestrator_batched_step_matches_single() {
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    // Two envs that genuinely differ: distinct heights + velocities, both far
-    // enough above the plane that the rollout never contacts it (pure free fall).
     let make = |z: f64, vz: f64| {
-        let mut d = model.make_data();
+        let mut d = mujoco::make_data(&model);
         d.qpos[2] = z;
-        d.qpos[3] = 1.0; // identity quaternion
+        d.qpos[3] = 1.0;
         d.qvel[2] = vz;
         d
     };
@@ -2667,15 +2152,12 @@ fn t35_orchestrator_batched_step_matches_single() {
     let d1 = make(18.0, -2.0);
     let substeps = 50;
 
-    // Build the batched pipeline first — this doubles as the GPU-availability gate.
     let Some(pipe) = pipeline_or_skip("T35", GpuPhysicsPipeline::new_batched(&model, &[&d0, &d1]))
     else {
         return;
     };
 
-    // Single-env oracle: each env stepped alone through the production step()
-    // (GPU confirmed present by the batched build above).
-    let step_single = |init: &Data| -> Data {
+    let step_single = |init: &MjData| -> MjData {
         let p = GpuPhysicsPipeline::new(&model, init).expect("single-env pipeline");
         let mut d = init.clone();
         p.step(&model, std::slice::from_mut(&mut d), substeps);
@@ -2683,88 +2165,44 @@ fn t35_orchestrator_batched_step_matches_single() {
     };
     let single0 = step_single(&d0);
     let single1 = step_single(&d1);
+    assert!((single0.qpos[2] - single1.qpos[2]).abs() > 1e-3);
 
-    // Discriminator: the two single-env results must differ, else env0 reading
-    // env1's slice (or vice versa) could not be caught — the check would be vacuous.
-    assert!(
-        (single0.qpos[2] - single1.qpos[2]).abs() > 1e-3,
-        "env0/env1 single-env results near-identical — batched check is vacuous"
-    );
-
-    // Batched run: both envs together on the shared batched buffers.
     let mut datas = vec![d0, d1];
     pipe.step(&model, &mut datas, substeps);
-
     let oracle = [single0, single1];
     for env in 0..2 {
-        for i in 0..model.nq {
-            let diff = (datas[env].qpos[i] - oracle[env].qpos[i]).abs();
-            assert!(
-                diff < 1e-6,
-                "env{env} qpos[{i}] batched={:.9} single={:.9} d={diff:.2e}",
-                datas[env].qpos[i],
-                oracle[env].qpos[i]
-            );
+        for i in 0..dim(model.nq) {
+            assert!((datas[env].qpos[i] - oracle[env].qpos[i]).abs() < 1e-6);
         }
-        for i in 0..model.nv {
-            let diff = (datas[env].qvel[i] - oracle[env].qvel[i]).abs();
-            assert!(
-                diff < 1e-6,
-                "env{env} qvel[{i}] batched={:.9} single={:.9} d={diff:.2e}",
-                datas[env].qvel[i],
-                oracle[env].qvel[i]
-            );
+        for i in 0..dim(model.nv) {
+            assert!((datas[env].qvel[i] - oracle[env].qvel[i]).abs() < 1e-6);
         }
-        assert!(
-            (datas[env].time - oracle[env].time).abs() < 1e-12,
-            "env{env} time advanced inconsistently"
-        );
+        assert!((datas[env].time - oracle[env].time).abs() < 1e-12);
     }
-
-    eprintln!("  T35 passed: batched step() matches single-env per env");
 }
 
-// ── T36: Batched orchestrator step() conformance WITH contact ─────────────
-//
-// Closes the gap T35 leaves open: T35 is free-fall, so it never drives the
-// production `step()` / `encode_substep` path with active contacts, and T34
-// exercises contact-batching only through the hand-rolled `run_one_substep_batched`
-// helper — not the real orchestrator. This test runs the PRODUCTION `step()` in
-// batched mode with two spheres penetrating the ground plane at distinct depths,
-// so the per-substep contact + constraint clears and the collision/constraint
-// stages are validated end-to-end across n_env.
-//
-// ONE substep only: per-cell contact ordering is non-deterministic, but qpos/qvel
-// after a single substep are order-independent through the solve (the same property
-// T34 relies on), so the batched env-k vs single-env-k comparison is stable. The
-// gate matches T34's contact tolerances (1e-4 qpos / 1e-3 qvel), looser than T35's
-// exact free-fall gate.
 #[test]
 fn t36_orchestrator_batched_step_with_contact_matches_single() {
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 16);
 
-    // Two envs penetrating the z=0 plane at distinct depths + velocities, so the
-    // contact response genuinely differs between them.
     let make = |z: f64, vz: f64| {
-        let mut d = model.make_data();
-        d.qpos[2] = z; // sphere centre z; < radius ⇒ penetrates the plane
-        d.qpos[3] = 1.0; // identity quaternion
+        let mut d = mujoco::make_data(&model);
+        d.qpos[2] = z;
+        d.qpos[3] = 1.0;
         d.qvel[2] = vz;
         d
     };
     let d0 = make(3.0, 0.0);
-    let d1 = make(2.5, -0.5); // deeper + moving ⇒ a distinct contact result
+    let d1 = make(2.5, -0.5);
 
-    // Batched pipeline first — doubles as the GPU-availability gate.
     let Some(pipe) = pipeline_or_skip("T36", GpuPhysicsPipeline::new_batched(&model, &[&d0, &d1]))
     else {
         return;
     };
 
-    // Single-env oracle: each env stepped alone through the production step().
-    let step_single = |init: &Data| -> Data {
+    let step_single = |init: &MjData| -> MjData {
         let p = GpuPhysicsPipeline::new(&model, init).expect("single-env pipeline");
         let mut d = init.clone();
         p.step(&model, std::slice::from_mut(&mut d), 1);
@@ -2772,130 +2210,66 @@ fn t36_orchestrator_batched_step_with_contact_matches_single() {
     };
     let single0 = step_single(&d0);
     let single1 = step_single(&d1);
+    assert!((single0.qvel[2] - single1.qvel[2]).abs() > 1e-3);
 
-    // Discriminator: the two contact responses must differ, else the cross-env
-    // check would be vacuous.
-    assert!(
-        (single0.qvel[2] - single1.qvel[2]).abs() > 1e-3,
-        "env0/env1 single-env contact results near-identical — batched check is vacuous"
-    );
-
-    // Batched run: both envs together through the production step().
     let mut datas = vec![d0, d1];
     pipe.step(&model, &mut datas, 1);
-
     let oracle = [single0, single1];
     for env in 0..2 {
-        for i in 0..model.nq {
-            let diff = (datas[env].qpos[i] - oracle[env].qpos[i]).abs();
-            assert!(
-                diff < 1e-4,
-                "env{env} qpos[{i}] batched={:.6} single={:.6} d={diff:.2e}",
-                datas[env].qpos[i],
-                oracle[env].qpos[i]
-            );
+        for i in 0..dim(model.nq) {
+            assert!((datas[env].qpos[i] - oracle[env].qpos[i]).abs() < 1e-4);
         }
-        for i in 0..model.nv {
-            let diff = (datas[env].qvel[i] - oracle[env].qvel[i]).abs();
-            assert!(
-                diff < 1e-3,
-                "env{env} qvel[{i}] batched={:.6} single={:.6} d={diff:.2e}",
-                datas[env].qvel[i],
-                oracle[env].qvel[i]
-            );
+        for i in 0..dim(model.nv) {
+            assert!((datas[env].qvel[i] - oracle[env].qvel[i]).abs() < 1e-3);
         }
     }
-
-    eprintln!("  T36 passed: batched step() with contact matches single-env per env");
 }
 
-// ── T37: Large-batch allocation + step (scale wall #3 regression guard) ────
-//
-// Before the batched-capacity fix, the contact + constraint buffers were sized
-// `n_env × MAX_PIPELINE_CONTACTS` (32_768/env) and blew past the GPU's max-buffer
-// limit at n_env ≈ 16–32 — so `new_batched`/`step` PANICKED for any real batch.
-// This guards that a large batch (n_env = 256) both ALLOCATES and STEPS with active
-// contact, producing finite, per-env-distinct results. It would have panicked at
-// construction pre-fix, so it pins the wall open.
 #[test]
 fn t37_large_batch_allocates_and_steps() {
     const N_ENV: usize = 256;
-
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    model.add_ground_plane();
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
     add_sdf_sphere_geom(&mut model, 1, 5.0, 16);
 
-    // Distinct penetration depths per env so the contact responses differ.
-    let datas: Vec<Data> = (0..N_ENV)
+    let mut datas: Vec<MjData> = (0..N_ENV)
         .map(|i| {
-            let mut d = model.make_data();
+            let mut d = mujoco::make_data(&model);
             d.qpos[2] = 3.0 + (i as f64) * 0.001;
             d.qpos[3] = 1.0;
             d
         })
         .collect();
-    let refs: Vec<&Data> = datas.iter().collect();
-
+    let refs: Vec<&MjData> = datas.iter().collect();
     let Some(pipe) = pipeline_or_skip("T37", GpuPhysicsPipeline::new_batched(&model, &refs)) else {
         return;
     };
     drop(refs);
 
-    let mut datas = datas;
     pipe.step(&model, &mut datas, 1);
-
-    // Every env's result must be finite (a dropped/garbage env would NaN).
     for (env, d) in datas.iter().enumerate() {
-        for i in 0..model.nq {
-            assert!(
-                d.qpos[i].is_finite(),
-                "env{env} qpos[{i}] not finite: {}",
-                d.qpos[i]
-            );
-        }
+        assert!(
+            d.qpos.iter().all(|v| v.is_finite()),
+            "env{env} non-finite qpos"
+        );
     }
-    // Distinct inputs → distinct outputs (guards a stage reading env 0 for all envs).
-    assert!(
-        (datas[0].qpos[2] - datas[N_ENV - 1].qpos[2]).abs() > 0.0,
-        "first/last env identical — batching may be collapsed"
-    );
-
-    eprintln!("  T37 passed: n_env={N_ENV} allocates + steps with contact");
+    assert!((datas[0].qpos[2] - datas[N_ENV - 1].qpos[2]).abs() > 0.0);
 }
 
-// ── T38: Substeps across submits (long-rollout hang, wall #2 regression guard) ──
-//
-// This model opens 24 compute passes a substep. On Metal one command buffer of
-// 2 048 compute passes blocks for good inside `finish`, and 2 047 complete
-// (measured; recon §17a); unbounded, `step(150)` blocked. `step()` now records
-// through a `Recorder`, which submits within its pass cap, so `step(150)` spans
-// several submits (seven by arithmetic: 22 substeps reach 512 passes). This
-// guards two things at once:
-//   1. NO-HANG: `step(150)` finishing within a minute is the regression guard.
-//   2. BYTE-IDENTICAL: submit boundaries must not change the trajectory. State lives
-//      in `state_bufs` across the ordered submits, and the f32→f64→f32 round-trip
-//      between per-step uploads is lossless, so a single `step(150)` must match
-//      150× `step(1)` exactly. A contactless free-fall fixture keeps the math the
-//      simplest deterministic path (no contact set, no solver iteration variance).
 #[test]
 fn t38_substeps_across_submits_no_hang_and_byte_identical() {
-    const SUBSTEPS: u32 = 150; // 3 600 passes: past Metal's 2 047; seven submits by arithmetic.
-
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    // One geom (no ground plane) → collision finds no pairs, so the body free-falls
-    // under gravity. The geom still satisfies the orchestrator's geom-buffer needs.
+    const SUBSTEPS: u32 = 150;
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
 
-    let mut init = model.make_data();
+    let mut init = mujoco::make_data(&model);
     init.qpos[2] = 50.0;
-    init.qpos[3] = 1.0; // unit quaternion (w)
+    init.qpos[3] = 1.0;
 
     let Some(pipeline) = pipeline_or_skip("T38", GpuPhysicsPipeline::new(&model, &init)) else {
         return;
     };
 
-    // Run A: one call; Run B: SUBSTEPS single-substep calls (each one submit).
-    // Both inside a minute's limit: finishing is the no-hang guard.
     let (runner, start) = (model.clone(), init.clone());
     let (data_batch, data_iter) = crate::test_support::within_a_minute("T38", move || {
         let mut data_batch = start.clone();
@@ -2907,86 +2281,33 @@ fn t38_substeps_across_submits_no_hang_and_byte_identical() {
         (data_batch, data_iter)
     });
 
-    // Byte-identical: submit-boundary independence (exact f64 equality).
-    for i in 0..model.nq {
-        assert_eq!(
-            data_batch.qpos[i], data_iter.qpos[i],
-            "qpos[{i}] differs: step({SUBSTEPS}) {} vs {SUBSTEPS}× step(1) {}",
-            data_batch.qpos[i], data_iter.qpos[i]
-        );
-    }
-    for i in 0..model.nv {
-        assert_eq!(
-            data_batch.qvel[i], data_iter.qvel[i],
-            "qvel[{i}] differs: step({SUBSTEPS}) {} vs {SUBSTEPS}× step(1) {}",
-            data_batch.qvel[i], data_iter.qvel[i]
-        );
-    }
-
-    // Vacuity: the body must actually have fallen (otherwise the comparison is trivial).
-    assert!(
-        data_batch.qpos[2] < init.qpos[2] - 1.0,
-        "free-fall did not advance: z {} → {}",
-        init.qpos[2],
-        data_batch.qpos[2]
-    );
-
-    eprintln!(
-        "  T38 passed: step({SUBSTEPS}) completes (no hang) and is byte-identical to {SUBSTEPS}× step(1)"
-    );
+    assert_eq!(data_batch.qpos, data_iter.qpos);
+    assert_eq!(data_batch.qvel, data_iter.qvel);
+    assert!(data_batch.qpos[2] < init.qpos[2] - 1.0);
 }
 
-// ── T39: No-geom model steps without a binding panic (wall #1 regression guard) ──
-//
-// `upload_structs` backed an EMPTY struct array (a geom-less model's `geoms`)
-// with a bare 16-byte stub, but the shader binds `array<GeomModel>` whose
-// `min_binding_size` is one element = 96 bytes. So `step()` PANICKED at the
-// first dispatch ("Buffer is bound with size 16 where the shader expects 96")
-// for any model with `ngeom == 0` — a valid model the public API must accept.
-// Every other fixture has geoms, so this was never exercised. The fix backs an
-// empty buffer with one zeroed element; this guards that a geom-less free body
-// constructs AND steps under gravity without panicking.
 #[test]
 fn t39_no_geom_model_steps() {
-    // free_body adds NO geoms (ngeom == 0) — the degenerate-but-valid case.
-    let model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    assert_eq!(model.ngeom, 0, "fixture must be geom-less to guard wall #1");
+    let model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    assert_eq!(model.ngeom, 0);
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[2] = 5.0;
-    data.qpos[3] = 1.0; // unit quaternion (w)
+    data.qpos[3] = 1.0;
 
     let Some(pipeline) = pipeline_or_skip("T39", GpuPhysicsPipeline::new(&model, &data)) else {
         return;
     };
-
-    // Pre-fix this dispatch panicked on the geoms binding (size 16 vs 96).
     let z0 = data.qpos[2];
     pipeline.step(&model, std::slice::from_mut(&mut data), 10);
-
-    // Vacuity: with no contacts the body free-falls, so z must drop.
-    assert!(
-        data.qpos[2] < z0,
-        "no-geom free body did not fall: z {z0} → {}",
-        data.qpos[2]
-    );
-    assert!(data.qpos[2].is_finite(), "qpos[2] not finite");
-
-    eprintln!(
-        "  T39 passed: geom-less model steps (z {z0} → {:.4})",
-        data.qpos[2]
-    );
+    assert!(data.qpos[2] < z0 && data.qpos[2].is_finite());
 }
 
-// ── T40: Zero substeps read the state back ────────────────────────────
-//
-// `step(0)` records no substep and still reads qpos/qvel back, so each value
-// returns rounded to f32 and time does not move.
 #[test]
 fn t40_zero_substeps_read_the_state_back() {
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
     add_sdf_sphere_geom(&mut model, 1, 5.0, 12);
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.1;
     data.qpos[2] = 50.3;
     data.qpos[3] = 1.0;
@@ -2998,38 +2319,57 @@ fn t40_zero_substeps_read_the_state_back() {
     };
     pipeline.step(&model, std::slice::from_mut(&mut data), 0);
 
-    for i in 0..model.nq {
-        assert_eq!(data.qpos[i], f64::from(init.qpos[i] as f32), "qpos[{i}]");
+    for i in 0..dim(model.nq) {
+        assert_eq!(data.qpos[i], f64::from(init.qpos[i] as f32));
     }
-    for i in 0..model.nv {
-        assert_eq!(data.qvel[i], f64::from(init.qvel[i] as f32), "qvel[{i}]");
+    for i in 0..dim(model.nv) {
+        assert_eq!(data.qvel[i], f64::from(init.qvel[i] as f32));
     }
     assert_eq!(data.time, init.time);
-    // 0.1 has no exact f32, so a state that really went through the GPU moved.
-    assert!(
-        (data.qpos[0] - init.qpos[0]).abs() > 0.0,
-        "the state was not read back"
-    );
+    assert!((data.qpos[0] - init.qpos[0]).abs() > 0.0);
 }
 
-// ── T41: A substep past the pass cap runs ─────────────────────────────
-//
-// 1 024 static SDF spheres far from a falling one: the collision stage opens two
-// compute passes for each SDF pair, so every substep opens more passes than one
-// command buffer holds on Metal (2 047; recon §17a). `step()` records with no step
-// values, so its recorder submits inside the substep at the cap, and where it does
-// must not change the trajectory: one `step(2)` is byte-identical to two `step(1)`.
 #[test]
 fn t41_a_substep_past_the_pass_cap_runs() {
-    const STATIC_SPHERES: u32 = 1024;
-    let mut model = Model::free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
-    add_sdf_sphere_geom(&mut model, 1, 5.0, 6);
+    const STATIC_SPHERES: usize = 1024;
+    let dt = 1.0 / 240.0;
+    let mut xml = format!(
+        "<mujoco model=\"pass_cap\">\n\
+         <option timestep=\"{dt}\" gravity=\"0 0 -9.81\" integrator=\"Euler\" solver=\"Newton\" iterations=\"10\" tolerance=\"1e-8\"/>\n\
+         <worldbody>\n"
+    );
     for i in 0..STATIC_SPHERES {
-        add_sdf_sphere_geom(&mut model, 0, 1.0, 6);
-        let geom = model.ngeom - 1;
-        model.geom_pos[geom] = Vector3::new(100.0 + 3.0 * f64::from(i), 0.0, 0.0);
+        let x = 100.0 + 3.0 * (i as f64);
+        writeln!(
+            xml,
+            r#"  <geom name="s{i}" type="sphere" pos="{x} 0 0" size="1" margin="1"/>"#
+        )
+        .ok();
     }
-    let mut init = model.make_data();
+    xml.push_str(
+        "  <body name=\"ball\" pos=\"0 0 0\">\n\
+             <freejoint/>\n\
+             <inertial pos=\"0 0 0\" mass=\"1\" diaginertia=\"0.1 0.2 0.3\"/>\n\
+             <geom name=\"moving\" type=\"sphere\" size=\"5\" margin=\"1\"/>\n\
+           </body>\n\
+         </worldbody>\n</mujoco>",
+    );
+    let mut model = sim_bridge::load_xml(&xml).expect("t41 xml compiles");
+
+    let static_shape: Arc<dyn PhysicsShape> = Arc::new(ShapeConvex::new(Arc::new(
+        SdfGrid::sphere(Point3::origin(), 1.0, 6, 1.0),
+    )));
+    let moving_shape: Arc<dyn PhysicsShape> = Arc::new(ShapeConvex::new(Arc::new(
+        SdfGrid::sphere(Point3::origin(), 5.0, 6, 1.0),
+    )));
+    let mut pairs: Vec<(usize, Arc<dyn PhysicsShape>)> = (0..STATIC_SPHERES)
+        .map(|g| (g, Arc::clone(&static_shape)))
+        .collect();
+    pairs.push((STATIC_SPHERES, moving_shape));
+    let attached = attach_physics_shapes(&mut model, pairs);
+    assert!(attached.iter().all(Option::is_some));
+
+    let mut init = mujoco::make_data(&model);
     init.qpos[2] = 50.0;
     init.qpos[3] = 1.0;
 
@@ -3047,84 +2387,68 @@ fn t41_a_substep_past_the_pass_cap_runs() {
         (one_call, per_substep)
     });
 
-    for i in 0..model.nq {
-        assert_eq!(one_call.qpos[i], per_substep.qpos[i], "qpos[{i}]");
-    }
-    for i in 0..model.nv {
-        assert_eq!(one_call.qvel[i], per_substep.qvel[i], "qvel[{i}]");
-    }
-    assert!(one_call.qpos[2] < init.qpos[2], "the sphere did not fall");
+    assert_eq!(one_call.qpos, per_substep.qpos);
+    assert_eq!(one_call.qvel, per_substep.qvel);
+    assert!(one_call.qpos[2] < init.qpos[2]);
 }
 
-// ── T42: A contact on a body with no dofs moves its weld body ───────────
-//
-// A body with no dofs moves with its weld body, the nearest body at or above
-// it with joints (MuJoCo's `body_weldid`), and a contact on it pushes that
-// body, about that body's origin and its axes. Each case drops the same
-// spheres twice: held by jointless bodies, then by their weld bodies at the
-// same place and turn; the two must move alike. A contact's regularization
-// reads its geoms' bodies' `body_invweight0` (`compute_D_aref`), which for a
-// jointless body off its weld body's origin is not its weld body's (MuJoCo
-// 3.5.0 gives a massless body 1 below a ball of unit mass and inertia 3.67,
-// the ball 1), so every sphere sits at its weld body's origin. Before the
-// contact Jacobian took the weld body, it wrote a jointless body's entries at
-// that body's own dof address, the next body's.
+// ── T42: Contact on a jointless body moves its weld body ──────────────
 
-/// A jointless body under the world, then a free ball.
+/// A jointless body under the world, followed by a free ball.
 const STATIC_UNDER_WORLD: &str = r#"<mujoco><worldbody>
   <body name="base"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
   <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
 </worldbody></mujoco>"#;
 
-/// A free ball holding a jointless body at its origin, turned a quarter
-/// about z, which holds another: the other two's weld body is the ball, two
-/// levels up for the last.
+/// A free ball holding a jointless body (`mid`) at its origin, rotated 90°
+/// about `z`, which holds another jointless body (`cap`): both have the ball
+/// as their weld body.
 const STATIC_UNDER_FREE: &str = r#"<mujoco><worldbody>
   <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 2 3"/>
     <body name="mid" axisangle="0 0 1 90"><body name="cap"/></body>
   </body>
 </worldbody></mujoco>"#;
 
-/// One T42 drop: the spheres on jointless bodies, and the same spheres on
-/// their weld bodies.
+/// One T42 drop configuration comparing spheres on jointless bodies against
+/// the same spheres placed directly on their weld bodies.
 struct WeldDrop {
     label: &'static str,
     doc: &'static str,
-    /// Whether the world holds a plane.
+    /// Whether the world includes a ground plane.
     plane: bool,
-    /// Each radius-5 sphere's body and its turn about z in that body's frame,
-    /// in degrees, at the body's origin.
+    /// Each radius-5 sphere's body index and rotation about `z` in that body's
+    /// frame (degrees), placed at the body's origin.
     on_jointless: &'static [(usize, f64)],
-    /// The same spheres, each on its body's weld body.
+    /// The same spheres placed directly on each body's weld body.
     on_weld: &'static [(usize, f64)],
-    /// The free body's height at the start, at rest but for `push`.
+    /// Initial height of the free body, starting at rest except for `push`.
     z0: f64,
-    /// Below this height the free body's sphere has gone through what it fell
+    /// Height below which the free body's sphere has tunneled through what it fell
     /// onto.
     floor: f64,
-    /// The free body's sideways speed at the start, which makes its contact
-    /// slide, so that friction turns it about the axes its Jacobian takes.
+    /// Initial sideways velocity of the free body so sliding contact engages
+    /// friction torque about the axes taken by the contact Jacobian.
     push: f64,
 }
 
-/// `drop`'s model: its document, the plane if it has one, and `spheres`.
-fn weld_drop_model(drop: &WeldDrop, spheres: &[(usize, f64)]) -> Model {
-    let mut model = sim_mjcf::load_model(drop.doc).expect("the document loads");
+/// Build `drop`'s [`MjModel`]: loads `drop.doc`, optionally adds a ground
+/// plane, and attaches each `(body, turn_deg)` SDF sphere in `spheres`.
+fn weld_drop_model(drop: &WeldDrop, spheres: &[(usize, f64)]) -> MjModel {
+    let mut model = sim_bridge::load_xml(drop.doc).expect("the document loads");
     if drop.plane {
-        model.add_ground_plane();
+        add_ground_plane(&mut model);
     }
     for &(body, turn) in spheres {
-        add_sdf_sphere_geom(&mut model, body, 5.0, 12);
-        model.geom_quat[model.ngeom - 1] =
-            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn.to_radians());
+        let q = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn.to_radians());
+        add_sdf_sphere_geom_with_quat(&mut model, body, 5.0, 12, quat_to_mj(&q));
     }
     model
 }
 
-/// The free joint's state after 600 GPU steps of `drop` on `model`, or `None`
-/// without a GPU.
-fn dropped(drop: &WeldDrop, model: &Model) -> Option<Data> {
-    let mut data = model.make_data();
+/// Step `model` through 600 GPU substeps from `drop`'s initial state,
+/// returning the resulting [`MjData`] or `None` if no GPU is available.
+fn dropped(drop: &WeldDrop, model: &MjModel) -> Option<MjData> {
+    let mut data = mujoco::make_data(model);
     data.qpos[2] = drop.z0;
     data.qpos[3] = 1.0;
     data.qvel[0] = drop.push;
@@ -3137,16 +2461,8 @@ fn dropped(drop: &WeldDrop, model: &Model) -> Option<Data> {
 
 #[test]
 fn t42_a_contact_on_a_body_with_no_dofs_moves_its_weld_body() {
-    // Measured on this Mac's Metal: the first drop's two models agree bit for
-    // bit; the second's within 7e-7 over three runs (one model's runs differ
-    // by up to 2e-7), and its reference sphere turned 1e-5 degrees more, or
-    // pushed 1e-5 faster, moves a coordinate by up to 2.8e-5. On CI's ubuntu
-    // (lavapipe) the second drop's two models differed by 2.6e-5 in qpos[0].
-    // A Jacobian in another body's columns or frame moved a coordinate by 0.1
-    // or more.
     const TOL: f64 = 1e-3;
     let drops = [
-        // The ball (body 2) onto the base's sphere, or the world's.
         WeldDrop {
             label: "T42 under the world",
             doc: STATIC_UNDER_WORLD,
@@ -3157,8 +2473,6 @@ fn t42_a_contact_on_a_body_with_no_dofs_moves_its_weld_body() {
             floor: 10.0,
             push: 0.0,
         },
-        // The cap's sphere (body 3, two levels under the ball) onto the plane,
-        // or the same sphere on the ball, turned as the cap is.
         WeldDrop {
             label: "T42 under the ball",
             doc: STATIC_UNDER_FREE,
@@ -3180,26 +2494,80 @@ fn t42_a_contact_on_a_body_with_no_dofs_moves_its_weld_body() {
         let Some(reference) = dropped(drop, &weld) else {
             return;
         };
-        // Vacuity: the reference fell, and was stopped by what it fell onto.
         assert!(
             reference.qpos[2] > drop.floor && reference.qpos[2] < drop.z0,
             "{label}: the reference was not stopped: z {}",
             reference.qpos[2]
         );
-        // Every coordinate past TOL, so that a failure reads them all.
         let mut past = Vec::new();
-        for i in 0..jointless.nq {
+        for i in 0..dim(jointless.nq) {
             let (m, r) = (moved.qpos[i], reference.qpos[i]);
             if !((m - r).abs() < TOL) {
-                past.push(format!("qpos[{i}] {m} where its weld body's is {r}"));
+                past.push(format!("qpos[{i}] {m} vs {r}"));
             }
         }
-        for i in 0..jointless.nv {
+        for i in 0..dim(jointless.nv) {
             let (m, r) = (moved.qvel[i], reference.qvel[i]);
             if !((m - r).abs() < TOL) {
-                past.push(format!("qvel[{i}] {m} where its weld body's is {r}"));
+                past.push(format!("qvel[{i}] {m} vs {r}"));
             }
         }
         assert!(past.is_empty(), "{label}: {}", past.join("; "));
     }
+}
+
+// ── T43: Contact-buffer saturation is surfaced explicitly ─────────────
+
+#[test]
+fn t43_contact_buffer_saturation_is_surfaced() {
+    let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
+    add_ground_plane(&mut model);
+    add_sdf_sphere_geom(&mut model, 1, 5.0, 16);
+
+    let mut data = mujoco::make_data(&model);
+    data.qpos[2] = 3.0; // deeply penetrating the z=0 plane → dozens of contacts
+    data.qpos[3] = 1.0;
+
+    // Tiny per-env cap (4 contacts): must saturate and report explicitly.
+    let Some(tight_pipe) = pipeline_or_skip(
+        "T43 tight",
+        GpuPhysicsPipeline::new_batched_with_max_contacts(&model, &[&data], 4),
+    ) else {
+        return;
+    };
+    assert_eq!(tight_pipe.max_contacts(), 4);
+
+    let mut d_stats = data.clone();
+    let stats = tight_pipe.step_with_stats(&model, std::slice::from_mut(&mut d_stats), 1);
+    assert!(
+        stats.any_saturated(),
+        "expected contact saturation with cap=4, got counts {:?}",
+        stats.contact_counts
+    );
+    assert_eq!(stats.saturated_envs.len(), 1);
+    assert_eq!(stats.saturated_envs[0].0, 0);
+    assert!(stats.saturated_envs[0].1 > 4);
+    assert!(d_stats.qpos.iter().all(|v| v.is_finite()));
+
+    let mut d_checked = data.clone();
+    let err = tight_pipe
+        .step_checked(&model, std::slice::from_mut(&mut d_checked), 1)
+        .expect_err("step_checked must error on saturation");
+    assert!(matches!(
+        err,
+        GpuPipelineError::ContactBufferSaturated {
+            env: 0,
+            produced,
+            capacity: 4
+        } if produced > 4
+    ));
+
+    // Default capacity: same penetrating state succeeds without saturation.
+    let generous_pipe = GpuPhysicsPipeline::new(&model, &data).expect("default pipeline");
+    let mut d_ok = data;
+    let ok_stats = generous_pipe
+        .step_checked(&model, std::slice::from_mut(&mut d_ok), 1)
+        .expect("default capacity should not saturate");
+    assert!(!ok_stats.any_saturated());
+    assert!(ok_stats.contact_counts[0] > 4);
 }

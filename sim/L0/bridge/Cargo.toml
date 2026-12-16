@@ -1,0 +1,52 @@
+[package]
+name = "cortenforge-sim-bridge"
+description = "Layer-0 adapter bridging the pure-Rust physics engine with CortenForge nalgebra views, CSG SDF plugins, biomechanical muscle plugins, parameter Jacobians, validation trackers, and test fixtures"
+keywords = ["physics", "simulation", "robotics", "dynamics", "sdf"]
+categories = ["simulation", "science::robotics", "mathematics"]
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[package.metadata.cortenforge]
+tier = "L0"
+
+[lib]
+name = "sim_bridge"
+
+[dependencies]
+# Pure-Rust physics engine, MjSpec/MJCF/URDF compiler, and batched rollout runtime
+mujoco = { workspace = true }
+# Foundation types: BodyId, Pose
+sim-types = { workspace = true }
+# Shared geometry kernel: Aabb, SdfGrid, Sdf
+cf-geometry = { workspace = true }
+# Dense vectors/matrices and quaternion/isometry adapters
+nalgebra = { workspace = true }
+# Typed error definitions
+thiserror = { workspace = true }
+# Optional serialization forwarding
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Float-tolerance assertions for bridge tests
+approx = { workspace = true }
+
+[features]
+default = []
+serde = [
+    "dep:serde",
+    "mujoco/serde",
+    "sim-types/serde",
+    "cf-geometry/serde",
+    "nalgebra/serde-serialize",
+]
+# Canonical test-model fixtures built via MjSpec/MJCF for L0 crates
+test-fixtures = []
+# Enable std::thread::scope multi-threaded BatchSim::step_all on native targets
+parallel = []
+
+[lints]
+workspace = true

@@ -56,9 +56,10 @@ guard_unreadable=0
 # which this guard could see. `.xyz` is deliberately EXCLUDED — it collides
 # with ordinary numeric data files, and .gitignore would silently swallow them.
 #
-# ⚠ `.ptx` is ALSO NVIDIA CUDA PTX assembly. There is no CUDA in this workspace
-# (the GPU story is wgpu), so it is guarded as the point-cloud format it is here
-# — but if kernels ever land, this is the line that will silently ignore them.
+# ⚠ `.ptx` is ALSO NVIDIA CUDA PTX assembly. Generated CUDA PTX kernels in this
+# workspace live as `*.ptx.txt` (e.g. `sim/L0/cuda/src/soft/explicit.ptx.txt`,
+# kept fresh by `sim/L0/cuda/tests/soft_module.rs`), so `*.ptx` stays refused as
+# the point-cloud format it is guarded for here.
 #
 # ⚠⚠ THE INSTALLED HOOK CAN BE OLDER THAN THE BRANCH YOU ARE ON. `.git/hooks/`
 # holds ONE hook, written by `xtask/build.rs` at BUILD time — switching branches

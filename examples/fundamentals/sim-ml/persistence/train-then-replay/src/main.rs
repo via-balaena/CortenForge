@@ -29,7 +29,7 @@ use example_ml_shared::{setup_reaching_arms, sync_batch_geoms};
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::examples::{PhysicsHud, ValidationHarness, render_physics_hud, validation_system};
 use sim_bevy::multi_scene::{PhysicsScenes, sync_scene_geom_transforms};
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 use sim_rl::{
     Algorithm, Cem, CemHyperparams, LinearPolicy, Policy, Tensor, TrainingBudget,
     TrainingProvenance, VecEnv, reaching_2dof,
@@ -305,7 +305,7 @@ fn fix_camera(mut q: Query<(&mut OrbitCamera, &mut Transform)>) {
 fn step_replay(mut res: ResMut<ReplayResource>, time: Res<Time>) {
     let wall_dt = time.delta_secs_f64();
     res.accumulator += wall_dt;
-    let dt_action = 5.0 * res.vec_env.model().timestep;
+    let dt_action = 5.0 * res.vec_env.model().opt.timestep;
 
     #[allow(clippy::cast_sign_loss)]
     let budget = ((res.accumulator / dt_action).max(0.0) as u32).min(200);

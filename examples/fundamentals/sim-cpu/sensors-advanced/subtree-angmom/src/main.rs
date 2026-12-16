@@ -33,7 +33,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -121,13 +121,14 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set initial angular velocity
-    let jid = model.joint_id("hinge").expect("hinge");
-    data.qvel[model.jnt_dof_adr[jid]] = INITIAL_OMEGA;
-    let _ = data.forward(&model);
+    let jid = sim_bridge::joint_id(&model, "hinge").expect("hinge");
+    let dof_adr = usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0);
+    data.qvel[dof_adr] = INITIAL_OMEGA;
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",

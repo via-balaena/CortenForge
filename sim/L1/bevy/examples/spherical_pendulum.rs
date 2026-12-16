@@ -25,11 +25,12 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use bevy::prelude::*;
+use mujoco::{EnableFlags, Integrator, MjModel};
 use nalgebra::{UnitQuaternion, Vector3};
 use sim_bevy::camera::{OrbitCamera, OrbitCameraPlugin};
 use sim_bevy::convert::vec3_from_vector;
 use sim_bevy::model_data::{ModelBodyIndex, PhysicsData, PhysicsModel, step_model_data};
-use sim_core::{ENABLE_ENERGY, Integrator, Model};
+use sim_bridge::{body_xipos, body_xquat, fixtures::spherical_pendulum, forward_checked};
 use std::f64::consts::PI;
 
 // ============================================================================
@@ -106,17 +107,17 @@ fn main() {
 ///
 /// For a point mass on a sphere: L_z = m * (x * vy - y * vx)
 /// where (x, y, z) is position and (vx, vy, vz) is velocity.
-fn angular_momentum_z(model: &Model, data: &PhysicsData) -> f64 {
-    let pos = &data.xipos[1]; // COM position, not joint frame
-    let mass = model.body_mass[0]; // First non-world body
+fn angular_momentum_z(model: &MjModel, data: &PhysicsData) -> f64 {
+    let pos = body_xipos(data, 1); // COM position, not joint frame
+    let mass = model.body_mass[1]; // First non-world body
 
     // Get angular velocity in world frame
-    let quat = &data.xquat[1];
+    let quat = body_xquat(data, 1);
     let omega_body = Vector3::new(data.qvel[0], data.qvel[1], data.qvel[2]);
     let omega_world = quat * omega_body;
 
     // Linear velocity = omega × r (for rotation about origin)
-    let vel = omega_world.cross(pos);
+    let vel = omega_world.cross(&pos);
 
     // L_z = m * (x * vy - y * vx)
     mass * (pos.x * vel.y - pos.y * vel.x)
@@ -129,10 +130,10 @@ fn setup_physics_and_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Create the physics model using factory method
-    let mut model = Model::spherical_pendulum(PENDULUM_LENGTH, PENDULUM_MASS);
-    model.enableflags |= ENABLE_ENERGY;
-    model.integrator = Integrator::RungeKutta4;
-    let mut data = model.make_data();
+    let mut model = spherical_pendulum(PENDULUM_LENGTH, PENDULUM_MASS);
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
+    model.opt.integrator = Integrator::Rk4 as i32;
+    let mut data = mujoco::make_data(&model);
 
     // Set initial orientation: tilted 45° from vertical with azimuthal velocity
     // The pendulum hangs down in -Z direction, so we rotate around Y to tilt it
@@ -154,10 +155,10 @@ fn setup_physics_and_scene(
     data.qvel[2] = phi_dot;
 
     // Compute initial body poses via forward kinematics
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Store initial conserved quantities
-    let initial_energy = data.energy_kinetic + data.energy_potential;
+    let initial_energy = data.energy[0] + data.energy[1];
     let initial_lz = angular_momentum_z(&model, &PhysicsData(data.clone()));
 
     // Print system info
@@ -179,7 +180,7 @@ fn setup_physics_and_scene(
     println!("  φ̇ = {:.1} rad/s (azimuthal velocity)", phi_dot);
     println!("  E₀ = {:.4} J", initial_energy);
     println!("  L_z₀ = {:.4} kg⋅m²/s", initial_lz);
-    println!("  dt = {:.5} s", model.timestep);
+    println!("  dt = {:.5} s", model.opt.timestep);
     println!("=============================================");
     println!("Key invariants:");
     println!("  - qpos is quaternion (4D), qvel is angular velocity (3D)");
@@ -190,7 +191,7 @@ fn setup_physics_and_scene(
     println!();
 
     // Get initial bob position
-    let bob_pos = vec3_from_vector(&data.xipos[1]);
+    let bob_pos = vec3_from_vector(&body_xipos(&data, 1));
 
     // Camera with orbit controls
     let orbit = OrbitCamera::new()
@@ -330,15 +331,16 @@ fn sync_rod_and_trail_and_debug(
     mut state: ResMut<DebugPrintState>,
 ) {
     // Sync bob position from xipos (COM), not xpos (joint frame)
+    let nbody = data.xipos.len() / 3;
     for (body_idx, mut transform) in &mut bobs {
         let idx = body_idx.0;
-        if idx < data.xipos.len() {
-            transform.translation = vec3_from_vector(&data.xipos[idx]);
+        if idx < nbody {
+            transform.translation = vec3_from_vector(&body_xipos(&data, idx));
         }
     }
 
     let pivot = Vec3::ZERO;
-    let bob_pos = vec3_from_vector(&data.xipos[1]);
+    let bob_pos = vec3_from_vector(&body_xipos(&data, 1));
 
     // Update rod
     for mut transform in rod_query.iter_mut() {
@@ -387,7 +389,7 @@ fn sync_rod_and_trail_and_debug(
     if data.time - state.last_print_time > interval {
         state.last_print_time = data.time;
 
-        let energy = data.energy_kinetic + data.energy_potential;
+        let energy = data.energy[0] + data.energy[1];
         let lz = angular_momentum_z(&model, &data);
 
         let energy_error = (energy - initial.energy).abs() / initial.energy.abs() * 100.0;
@@ -398,7 +400,7 @@ fn sync_rod_and_trail_and_debug(
         };
 
         // Extract theta and phi from body position
-        let pos = &data.xipos[1];
+        let pos = body_xipos(&data, 1);
         let r = (pos.x * pos.x + pos.y * pos.y + pos.z * pos.z).sqrt();
         let theta = (pos.z / -r).acos();
         let phi = pos.y.atan2(pos.x);

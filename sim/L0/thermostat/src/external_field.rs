@@ -12,7 +12,7 @@
 //! [`PassiveComponent`]: crate::PassiveComponent
 //! [`PairwiseCoupling`]: crate::PairwiseCoupling
 
-use sim_core::{DVector, Data, Model};
+use mujoco::{MjData, MjModel};
 
 use crate::component::{PassiveComponent, check_dof, check_position_dof, qpos_index};
 use crate::diagnose::Diagnose;
@@ -70,7 +70,7 @@ impl ExternalField {
     /// Returns [`ThermostatError::DofOutOfRange`] or [`ThermostatError::NoPositionCoordinate`]
     /// if a DOF the field covers is missing from `model` or has no position coordinate of
     /// its own.
-    pub fn field_energy(&self, model: &Model, data: &Data) -> Result<f64, ThermostatError> {
+    pub fn field_energy(&self, model: &MjModel, data: &MjData) -> Result<f64, ThermostatError> {
         for i in 0..self.field_h.len() {
             check_position_dof(model, i, "ExternalField")?;
         }
@@ -84,10 +84,14 @@ impl ExternalField {
 }
 
 impl PassiveComponent for ExternalField {
-    fn apply(&self, _model: &Model, _data: &Data, qfrc_out: &mut DVector<f64>) {
+    fn apply(&self, _model: &MjModel, _data: &MjData, qfrc_out: &mut [f64]) {
         for (i, &h) in self.field_h.iter().enumerate() {
             qfrc_out[i] += h;
         }
+    }
+
+    fn potential_energy(&self, model: &MjModel, data: &MjData) -> Option<f64> {
+        self.field_energy(model, data).ok()
     }
 
     fn as_diagnose(&self) -> Option<&dyn Diagnose> {
@@ -95,7 +99,7 @@ impl PassiveComponent for ExternalField {
     }
 
     /// Accepts a field shorter than the model's DOF count: it acts on the first DOFs only.
-    fn validate(&self, model: &Model) -> Result<(), ThermostatError> {
+    fn validate(&self, model: &MjModel) -> Result<(), ThermostatError> {
         match self.field_h.len() {
             0 => Ok(()),
             len => check_dof(model, len - 1, "ExternalField"),
@@ -124,9 +128,9 @@ mod tests {
     use super::*;
 
     /// An `n`-slide chain at positions `x`.
-    fn chain_at(x: &[f64]) -> (Model, Data) {
-        let model = sim_core::test_fixtures::bistable_chain(x.len());
-        let mut data = model.make_data();
+    fn chain_at(x: &[f64]) -> (MjModel, MjData) {
+        let model = sim_bridge::fixtures::bistable_chain(x.len());
+        let mut data = mujoco::make_data(&model);
         for (i, &xi) in x.iter().enumerate() {
             data.qpos[i] = xi;
         }

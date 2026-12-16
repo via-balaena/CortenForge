@@ -2,8 +2,9 @@
 //! arm: the material gradient and the two tangential (friction) material / coefficient
 //! gradients, backprop-through-time on one soft↔rigid tape.
 
-use crate::xfrc_from_torque_force;
-use sim_core::{Matrix3, SpatialVector};
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use nalgebra::Matrix3;
+use sim_bridge::{body_xipos, dim, forward_checked, geom_xpos, qvel_vec, step_checked};
 use sim_ml_chassis::autograd::VjpOp;
 use sim_ml_chassis::{Tape, Tensor};
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, RigidTwist, Solver, Tet4, Vec3};
@@ -123,7 +124,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "articulated path requires rigid_damping = 0 (v1 scope)"
         );
         let n = self.n_vertices;
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let dt = self.cfg.dt;
         let dir = Vec3::new(0.0, 0.0, 1.0);
 
@@ -134,10 +135,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
         // Rigid state s = [qpos(nv); qvel(nv)] (raw — hinge scope, no quaternion).
         let mut s0 = vec![0.0_f64; 2 * nv];
-        for i in 0..nv {
-            s0[i] = self.data.qpos[i];
-            s0[nv + i] = self.data.qvel[i];
-        }
+        s0[..nv].copy_from_slice(&self.data.qpos[..nv]);
+        s0[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
         let mut s_var = tape.constant_tensor(Tensor::from_slice(&s0, &[2 * nv]));
 
         for _ in 0..n_steps {
@@ -149,7 +148,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // AND multi-link. (The earlier stale-FK + §8a-position-drop convention was a
             // self-consistent pair that calibrated ONLY for nv=1 — Coriolis/`∂qacc/∂qvel`
             // coupling at nv>1 broke it; see `docs/keystone/moment_residual_recon.md`.)
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the contact sphere at the contact geom (the arm
             // tip) — the centre rides `geom_xpos(q)`, so the pose channel is the 3-vector
             // centre (`PoseCentreVjp`), the lateral generalization of the scalar height.
@@ -162,7 +161,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 self.contact_geom.is_some() && matches!(self.collider, Collider::Sphere { .. });
             if moving_ee {
                 let g = self.contact_geom.expect("moving_ee ⇒ contact geom set");
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             // Pose seam: the contact primitive's pose from the rigid state. FLAT — the
@@ -265,7 +264,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .chunks_exact(3)
                 .map(|c| Vec3::new(c[0], c[1], c[2]))
                 .collect();
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             let pairs = self.active_pair_wrench_data(height, &positions);
             let mut wrench = SpatialVector::zeros();
             // ContactWrenchTrajVjp active list (vertex, g, n̂, cᵥ, d = rᵢ−c) +
@@ -339,29 +338,19 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             let g_vel = self.fresh_xfrc_column();
 
             // (4)+(5) route the wrench and step the real rigid body.
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&wrench);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in articulated trajectory");
 
-            // Position-row wrench response G_pos = D·G_vel (∂(tangent qpos')/∂w). Euclidean
-            // (nq==nv): D = Δt·I, so G_pos = Δt·G_vel — byte-identical to the merged
-            // hinge/chain path. Quaternion (nq≠nv): D carries the SO(3) right Jacobian
-            // J_r(Δt·qvel') at the POST-step velocity (`self.data.qvel`, the ω the
-            // integrator actually integrated). See `docs/keystone/quaternion_joints_recon.md`.
-            // Δt is the RIGID integrator's `model.timestep` (matching G_vel + the real step
-            // + the quaternion branch's `integrator_pos_jacobian`), NOT the soft `cfg.dt`.
             let g_pos = if self.model.nq == self.model.nv {
-                self.model.timestep * &g_vel
+                self.model.opt.timestep * &g_vel
             } else {
                 self.integrator_pos_jacobian(&self.data.qvel) * &g_vel
             };
 
             let mut s_next = vec![0.0_f64; 2 * nv];
-            for i in 0..nv {
-                s_next[i] = self.data.qpos[i];
-                s_next[nv + i] = self.data.qvel[i];
-            }
+            s_next[..nv].copy_from_slice(&self.data.qpos[..nv]);
+            s_next[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
             let s_next_var = tape.push_custom(
                 &[s_var, w_var],
                 Tensor::from_slice(&s_next, &[2 * nv]),
@@ -385,8 +374,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         // FRESH (forward at q_N) — the matched fresh convention the oracle also uses;
         // the stale read's `s_N` attribution relied on ∂qpos'/∂qvel = Δt·I (true for
         // nv=1, false for a chain). See `docs/keystone/moment_residual_recon.md`.
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        let tip_z = self.data.xipos[self.body].z;
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        let tip_z = body_xipos(&self.data, self.body).z;
         let jz_final = self.pose_seam_jz();
         let obj_var = tape.push_custom(
             &[s_var],
@@ -474,7 +463,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "articulated friction gradient is flat-normal only (rotating normal unsupported)"
         );
         let n = self.n_vertices;
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let dt = self.cfg.dt;
         let pose_dir = Vec3::new(0.0, 0.0, 1.0);
         let drift_dir = Vec3::new(1.0, 0.0, 0.0);
@@ -491,14 +480,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
         let mut s0 = vec![0.0_f64; 2 * nv];
-        for i in 0..nv {
-            s0[i] = self.data.qpos[i];
-            s0[nv + i] = self.data.qvel[i];
-        }
+        s0[..nv].copy_from_slice(&self.data.qpos[..nv]);
+        s0[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
         let mut s_var = tape.constant_tensor(Tensor::from_slice(&s0, &[2 * nv]));
 
         for _ in 0..n_steps {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the finite sphere at the contact geom (the arm tip), so
             // the contact centre rides geom_xpos(q) (the 3-vector PoseCentreVjp channel). Sphere
             // only; for the plane/centroid it stays the scalar height channel (byte-identical).
@@ -506,7 +493,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 self.contact_geom.is_some() && matches!(self.collider, Collider::Sphere { .. });
             if moving_ee {
                 let g = self.contact_geom.expect("moving_ee ⇒ contact geom set");
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let jlin = self.com_linear_jacobian();
@@ -514,7 +501,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // Δ_surf from the articulated state: the full 3-vector drives the soft solve; only
             // the differentiated x-component is threaded (the y/z drift carry no μ-sensitivity
             // in the y-symmetric flat scene, as in the free-platen tangential gradient).
-            let v_com = &jlin * &self.data.qvel;
+            let v_com = &jlin * qvel_vec(&self.data);
             let drift = Vec3::new(v_com[0], v_com[1], v_com[2]) * dt;
             let x_start = self.x.clone();
 
@@ -603,7 +590,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .chunks_exact(3)
                 .map(|cc| Vec3::new(cc[0], cc[1], cc[2]))
                 .collect();
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             let pairs = self.active_pair_wrench_data(height, &positions);
             let mut w_normal = SpatialVector::zeros();
             let mut active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)> =
@@ -687,17 +674,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .unwrap_or_else(|| self.loaded_state_jacobian(&w_total));
             let g_vel = self.fresh_xfrc_column();
 
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&w_total);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &w_total);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in articulated friction trajectory");
 
-            let g_pos = self.model.timestep * &g_vel; // Euclidean (nq == nv): D = Δt·I.
+            let g_pos = self.model.opt.timestep * &g_vel; // Euclidean (nq == nv): D = Δt·I.
             let mut s_next = vec![0.0_f64; 2 * nv];
-            for i in 0..nv {
-                s_next[i] = self.data.qpos[i];
-                s_next[nv + i] = self.data.qvel[i];
-            }
+            s_next[..nv].copy_from_slice(&self.data.qpos[..nv]);
+            s_next[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
             let s_next_var = tape.push_custom(
                 &[s_var, w_total_var],
                 Tensor::from_slice(&s_next, &[2 * nv]),
@@ -718,8 +702,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
 
         // Objective: the tip world x after the rollout = (COM x-Jacobian)·δq — the tangential
         // drag. Read fresh (forward at q_N), the matched fresh convention the oracle uses.
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        let tip_x = self.data.xipos[self.body].x;
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        let tip_x = body_xipos(&self.data, self.body).x;
         let jx_final: Vec<f64> = {
             let jlin = self.com_linear_jacobian();
             (0..nv).map(|j| jlin[(0, j)]).collect()
@@ -790,7 +774,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             "articulated friction gradient is flat-normal only (rotating normal unsupported)"
         );
         let n = self.n_vertices;
-        let nv = self.model.nv;
+        let nv = dim(self.model.nv);
         let dt = self.cfg.dt;
         let pose_dir = Vec3::new(0.0, 0.0, 1.0);
         let drift_dir = Vec3::new(1.0, 0.0, 0.0);
@@ -806,26 +790,24 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut x_var = tape.constant_tensor(Tensor::from_slice(&self.x, &[3 * n]));
         let mut v_var = tape.constant_tensor(Tensor::from_slice(&self.v, &[3 * n]));
         let mut s0 = vec![0.0_f64; 2 * nv];
-        for i in 0..nv {
-            s0[i] = self.data.qpos[i];
-            s0[nv + i] = self.data.qvel[i];
-        }
+        s0[..nv].copy_from_slice(&self.data.qpos[..nv]);
+        s0[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
         let mut s_var = tape.constant_tensor(Tensor::from_slice(&s0, &[2 * nv]));
 
         for _ in 0..n_steps {
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the finite sphere at the contact geom (see the material
             // sibling). Sphere only; plane/centroid stays the scalar height channel.
             let moving_ee =
                 self.contact_geom.is_some() && matches!(self.collider, Collider::Sphere { .. });
             if moving_ee {
                 let g = self.contact_geom.expect("moving_ee ⇒ contact geom set");
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             let jlin = self.com_linear_jacobian();
             let jlin_x: Vec<f64> = (0..nv).map(|j| jlin[(0, j)]).collect();
-            let v_com = &jlin * &self.data.qvel;
+            let v_com = &jlin * qvel_vec(&self.data);
             let drift = Vec3::new(v_com[0], v_com[1], v_com[2]) * dt;
             let x_start = self.x.clone();
 
@@ -908,7 +890,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .chunks_exact(3)
                 .map(|cc| Vec3::new(cc[0], cc[1], cc[2]))
                 .collect();
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             let pairs = self.active_pair_wrench_data(height, &positions);
             let mut w_normal = SpatialVector::zeros();
             let mut active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)> =
@@ -995,17 +977,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 .unwrap_or_else(|| self.loaded_state_jacobian(&w_total));
             let g_vel = self.fresh_xfrc_column();
 
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&w_total);
-            self.data
-                .step(&self.model)
+            write_xfrc_from_torque_force(&mut self.data, self.body, &w_total);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in articulated friction-coeff trajectory");
 
-            let g_pos = self.model.timestep * &g_vel;
+            let g_pos = self.model.opt.timestep * &g_vel;
             let mut s_next = vec![0.0_f64; 2 * nv];
-            for i in 0..nv {
-                s_next[i] = self.data.qpos[i];
-                s_next[nv + i] = self.data.qvel[i];
-            }
+            s_next[..nv].copy_from_slice(&self.data.qpos[..nv]);
+            s_next[nv..(2 * nv)].copy_from_slice(&self.data.qvel[..nv]);
             let s_next_var = tape.push_custom(
                 &[s_var, w_total_var],
                 Tensor::from_slice(&s_next, &[2 * nv]),
@@ -1024,8 +1003,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             s_var = s_next_var;
         }
 
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        let tip_x = self.data.xipos[self.body].x;
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        let tip_x = body_xipos(&self.data, self.body).x;
         let jx_final: Vec<f64> = {
             let jlin = self.com_linear_jacobian();
             (0..nv).map(|j| jlin[(0, j)]).collect()

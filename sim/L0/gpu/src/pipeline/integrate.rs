@@ -16,7 +16,7 @@ use crate::context::GpuContext;
 use crate::submit::Recording;
 use crate::wgpu_helpers::{buf_entry, create_pipeline, storage_entry};
 
-use sim_core::types::Model;
+use mujoco::MjModel;
 
 /// GPU integration pipeline.
 pub struct GpuIntegratePipeline {
@@ -151,7 +151,7 @@ impl GpuIntegratePipeline {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
     ) {
         if self.njnt == 0 {
             return;
@@ -159,12 +159,12 @@ impl GpuIntegratePipeline {
 
         let params = PhysicsParams {
             gravity: [
-                cpu_model.gravity.x as f32,
-                cpu_model.gravity.y as f32,
-                cpu_model.gravity.z as f32,
+                cpu_model.opt.gravity[0] as f32,
+                cpu_model.opt.gravity[1] as f32,
+                cpu_model.opt.gravity[2] as f32,
                 0.0,
             ],
-            timestep: cpu_model.timestep as f32,
+            timestep: cpu_model.opt.timestep as f32,
             nbody: model.nbody,
             njnt: model.njnt,
             nv: model.nv,
@@ -200,7 +200,7 @@ impl GpuIntegratePipeline {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         state: &GpuStateBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.write_params(ctx, model, state, cpu_model);

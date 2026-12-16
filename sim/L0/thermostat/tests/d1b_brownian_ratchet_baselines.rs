@@ -17,11 +17,12 @@
 
 use std::sync::Arc;
 
+use nalgebra::DVector;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, Uniform};
-use sim_core::DVector;
-use sim_core::test_fixtures::ratchet;
+use sim_bridge::dim;
+use sim_bridge::fixtures::ratchet;
 use sim_ml_chassis::{
     ActionSpace, Environment, ObservationSpace, SimEnv, Tensor, VecEnv,
     rollout::collect_episodic_rollout,
@@ -51,7 +52,7 @@ fn make_ratchet_env(seed: u64) -> SimEnv {
     let mut model = ratchet();
 
     let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T, seed, 0);
+        LangevinThermostat::new(DVector::from_element(dim(model.nv), GAMMA), K_B_T, seed, 0);
     let ratchet = RatchetPotential::new(V1, V2, PHI, PERIOD, 0, 0);
 
     let stack = PassiveStack::builder()
@@ -276,8 +277,12 @@ fn diffusion_calibration() {
 fn vecenv_construction() {
     let mut model = ratchet();
 
-    let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T, SEED_BASE, 0);
+    let thermostat = LangevinThermostat::new(
+        DVector::from_element(dim(model.nv), GAMMA),
+        K_B_T,
+        SEED_BASE,
+        0,
+    );
     let ratchet = RatchetPotential::new(V1, V2, PHI, PERIOD, 0, 0);
 
     let stack = PassiveStack::builder()

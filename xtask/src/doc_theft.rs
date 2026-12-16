@@ -1247,6 +1247,7 @@ pub struct B;
         g(&dir, &["init", "-q", "-b", "main"]);
         g(&dir, &["config", "user.email", "gate@example.invalid"]);
         g(&dir, &["config", "user.name", "gate"]);
+        g(&dir, &["config", "commit.gpgsign", "false"]);
         dir
     }
 

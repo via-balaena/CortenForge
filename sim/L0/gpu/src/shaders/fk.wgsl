@@ -235,16 +235,17 @@ fn fk_forward(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // Pivot-point rotation
                 pos = world_anchor + quat_rotate(rot, pos - world_anchor);
             } else if (jnt.jtype == JNT_BALL) {
-                // A ball turns about the body's origin here (see
-                // `GpuFkPipeline`), so that is its anchor.
+                let world_anchor = pos + quat_rotate(quat, jnt.pos.xyz);
                 jnt_xaxis[xj] = vec4<f32>(quat_rotate(quat, jnt.axis.xyz), 0.0);
-                jnt_xanchor[xj] = vec4<f32>(pos, 0.0);
+                jnt_xanchor[xj] = vec4<f32>(world_anchor, 0.0);
                 // qpos layout: [w, x, y, z] → GPU layout: (x, y, z, w)
                 let q = quat_normalize(vec4<f32>(
                     qpos[qa + 1u], qpos[qa + 2u], qpos[qa + 3u], qpos[qa + 0u]
                 ));
                 // RIGHT multiply (local-frame rotation) — matches CPU
                 quat = quat_mul(quat, q);
+                // Pivot body origin about the joint anchor (MuJoCo mj_kinematics)
+                pos = world_anchor - quat_rotate(quat, jnt.pos.xyz);
             } else if (jnt.jtype == JNT_SLIDE) {
                 let world_axis = quat_rotate(quat, jnt.axis.xyz);
                 jnt_xaxis[xj] = vec4<f32>(world_axis, 0.0);

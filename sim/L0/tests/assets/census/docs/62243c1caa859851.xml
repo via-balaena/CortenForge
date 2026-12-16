@@ -1,5 +1,0 @@
-<mujoco>
-                <worldbody>
-                    <include file="subdir/part.xml"/>
-                </worldbody>
-            </mujoco>

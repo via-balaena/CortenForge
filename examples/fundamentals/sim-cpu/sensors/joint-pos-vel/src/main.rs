@@ -23,6 +23,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -33,7 +34,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -99,9 +107,9 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let pos = d.sensor_scalar(m, "pos").unwrap_or(0.0);
-                    let vel = d.sensor_scalar(m, "vel").unwrap_or(0.0);
-                    let energy = d.energy_kinetic + d.energy_potential;
+                    let pos = sensor_scalar(m, d, "pos");
+                    let vel = sensor_scalar(m, d, "vel");
+                    let energy = sim_bridge::total_energy(d);
                     format!("pos={pos:+6.3} rad  vel={vel:+6.3} rad/s  E={energy:.4}J")
                 })
                 .track_energy(0.5),
@@ -127,13 +135,13 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial displacement: 45°
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
     data.qpos[qpos_adr] = std::f64::consts::FRAC_PI_4;
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -179,9 +187,9 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("JointPos + JointVel");
-    let pos = data.sensor_scalar(&model, "pos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "vel").unwrap_or(0.0);
-    let energy = data.energy_kinetic + data.energy_potential;
+    let pos = sensor_scalar(&model, &data, "pos");
+    let vel = sensor_scalar(&model, &data, "vel");
+    let energy = sim_bridge::total_energy(&data);
     hud.scalar("pos", pos, 3);
     hud.scalar("vel", vel, 3);
     hud.scalar("E", energy, 4);
@@ -206,19 +214,19 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let jid = model.sensor_objid[0]; // joint index for the pos sensor
+    let jid = usize::try_from(model.sensor_objid[0]).unwrap_or(0); // joint index for the pos sensor
 
     // JointPos pipeline check
-    let pos_sensor = data.sensor_scalar(&model, "pos").unwrap_or(0.0);
-    let pos_state = data.joint_qpos(&model, jid)[0];
+    let pos_sensor = sensor_scalar(&model, &data, "pos");
+    let pos_state = data.qpos[usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)];
     let pos_err = (pos_sensor - pos_state).abs();
     if pos_err > val.pos_max_err {
         val.pos_max_err = pos_err;
     }
 
     // JointVel pipeline check
-    let vel_sensor = data.sensor_scalar(&model, "vel").unwrap_or(0.0);
-    let vel_state = data.joint_qvel(&model, jid)[0];
+    let vel_sensor = sensor_scalar(&model, &data, "vel");
+    let vel_state = data.qvel[usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0)];
     let vel_err = (vel_sensor - vel_state).abs();
     if vel_err > val.vel_max_err {
         val.vel_max_err = vel_err;

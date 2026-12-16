@@ -1,7 +1,7 @@
 # Stress Test — Headless Joint Limits Validation
 
 Exhaustive headless validation of joint limit constraints and solver tuning.
-No window, no Bevy — pure sim-core assertions across purpose-built MJCF models.
+No window, no Bevy — pure `mujoco` + `sim-bridge` assertions across purpose-built MJCF models.
 
 ## Concept
 

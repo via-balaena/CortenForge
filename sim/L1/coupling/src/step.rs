@@ -1,8 +1,8 @@
 //! The forward step drivers and their multi-step forward rollouts — the lockstep
 //! `step` family (free / articulated / kinematic) and the peak-pressure / grip rollouts.
 
-use crate::xfrc_from_torque_force;
-use sim_core::SpatialVector;
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use sim_bridge::{body_xipos, body_xpos, forward_checked, geom_xpos, qvel_vec, step_checked};
 use sim_ml_chassis::Tensor;
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, Solver, Tet4, Vec3, peak_contact_pressure};
 
@@ -96,22 +96,20 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         // eval). Opt-in: an off-centre strike spins the body, but it destabilises the
         // flat-tuned, off-centre-COM keystone scenes — see `with_contact_moment`.
         if self.contact_moment {
-            let c = self.data.xipos[self.body];
+            let c = body_xipos(&self.data, self.body);
             for r in &readouts {
                 add_contact_moment(&mut sf, r.position, -r.force_on_soft, c);
             }
         }
-        self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&sf);
+        write_xfrc_from_torque_force(&mut self.data, self.body, &sf);
 
         // (5) step the rigid body.
-        self.data
-            .step(&self.model)
-            .expect("rigid step diverged in coupled solve");
+        step_checked(&self.model, &mut self.data).expect("rigid step diverged in coupled solve");
 
         (
             CoupledStep {
                 force_on_soft,
-                rigid_z: self.data.xpos[self.body].z,
+                rigid_z: body_xpos(&self.data, self.body).z,
                 peak_pressure,
             },
             field,
@@ -142,11 +140,11 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         // Fresh FK: pose the contact + COM from the CURRENT config (no one-step lag —
         // sim-core's `step` integrates without trailing FK; see
         // `coupled_trajectory_articulated_z`).
-        self.data.forward(&self.model).expect("fresh FK");
+        forward_checked(&self.model, &mut self.data).expect("fresh FK");
         // Pose the finite sphere at the contact end-effector geom (the arm tip), so the
         // fist tracks the striker rather than sitting over the block centroid.
         if let Some(g) = self.contact_geom {
-            self.sphere_center_override = Some(self.data.geom_xpos[g]);
+            self.sphere_center_override = Some(geom_xpos(&self.data, g));
         }
         let height = self.tip_plane_height();
 
@@ -163,19 +161,17 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let readouts = self.pair_readouts_at_height(height);
         let force_on_soft: Vec3 = readouts.iter().map(|r| r.force_on_soft).sum();
         let peak_pressure = peak_contact_pressure(&readouts);
-        self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&self.contact_wrench(height));
-        self.data
-            .step(&self.model)
+        let wrench = self.contact_wrench(height);
+        write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+        step_checked(&self.model, &mut self.data)
             .expect("rigid step diverged in articulated coupled solve");
         // Trailing FK so the post-step pose (`data().xpos` / `geom_xpos`) and `rigid_z` are fresh
-        // for the caller's per-frame capture (sim-core's `step` integrates without trailing FK).
-        self.data
-            .forward(&self.model)
-            .expect("fresh FK (post-step)");
+        // for the caller's per-frame capture (`step` integrates without trailing FK).
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (post-step)");
 
         CoupledStep {
             force_on_soft,
-            rigid_z: self.data.xpos[self.body].z,
+            rigid_z: body_xpos(&self.data, self.body).z,
             peak_pressure,
         }
     }
@@ -195,7 +191,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         // A caller-posed rigid geom (if any) drives the collider; else the explicit
         // `set_sphere_center` override does. No rigid step / FK — the collider is external.
         if let Some(g) = self.contact_geom {
-            self.sphere_center_override = Some(self.data.geom_xpos[g]);
+            self.sphere_center_override = Some(geom_xpos(&self.data, g));
         }
         // The override governs posing, so the `height` arg is ignored (see `sphere_center`).
         let height = 0.0;
@@ -213,7 +209,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let peak_pressure = peak_contact_pressure(&readouts);
         CoupledStep {
             force_on_soft,
-            rigid_z: self.data.xpos[self.body].z,
+            rigid_z: body_xpos(&self.data, self.body).z,
             peak_pressure,
         }
     }
@@ -288,7 +284,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         for _ in 0..n_steps {
             // FRESH FK: pose the contact / COM from the CURRENT config (no one-step lag,
             // matching `coupled_trajectory_articulated_z`).
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             let height = self.plane_height();
             // Step-start soft config xᵗ — captured BEFORE the solve overwrites `self.x`;
             // the friction potential differences the post-step config against it.
@@ -325,13 +321,11 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // COM, plus the contact-axis (z) damping so the platen settles vertically.
             let mut wrench = self.contact_wrench_gripped(height, &friction);
             wrench[5] -= self.rigid_damping * self.data.qvel[2];
-            self.data.xfrc_applied[self.body] = xfrc_from_torque_force(&wrench);
-            self.data
-                .step(&self.model)
-                .expect("rigid step diverged in grip rollout");
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data).expect("rigid step diverged in grip rollout");
         }
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        self.data.xpos[self.body]
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        body_xpos(&self.data, self.body)
     }
 
     /// **Forward-only oracle for the articulated FRICTION (gripped) trajectory gradient.**
@@ -371,12 +365,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         for _ in 0..n_steps {
             // FRESH FK: pose the contact / COM from the CURRENT config (no one-step lag,
             // matching `coupled_trajectory_articulated_z`).
-            self.data.forward(&self.model).expect("fresh FK");
+            forward_checked(&self.model, &mut self.data).expect("fresh FK");
             // MOVING END-EFFECTOR: pose the finite sphere at the contact geom each step — the
             // friction-grip forward companion of the moving-EE friction gradient (its FD oracle),
             // so forward and adjoint share posing. Sphere-only; no-op for the plane/no-geom.
             if let (Some(g), Collider::Sphere { .. }) = (self.contact_geom, self.collider) {
-                self.sphere_center_override = Some(self.data.geom_xpos[g]);
+                self.sphere_center_override = Some(geom_xpos(&self.data, g));
             }
             let height = self.tip_plane_height();
             // Step-start soft config xᵗ — captured BEFORE the solve overwrites `self.x`;
@@ -386,7 +380,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // state — the COM linear velocity `J_lin·qvel` (the multi-DOF successor to the free
             // platen's `qvel[0..3]`), times dt. The friction tangent projects out the normal
             // component (rotation `ω×r` omitted, as in `coupled_trajectory_grip`).
-            let v_com = &self.com_linear_jacobian() * &self.data.qvel;
+            let v_com = &self.com_linear_jacobian() * qvel_vec(&self.data);
             let drift = Vec3::new(v_com[0], v_com[1], v_com[2]) * dt;
             // One friction-aware dynamic soft step with the moving-collider drift.
             let bc = BoundaryConditions::new(self.pinned.clone(), Vec::new());
@@ -414,13 +408,12 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             self.x = x_next;
             // Route the full gripped reaction wrench [τ; f] (normal + friction + off-COM moment)
             // about the fresh-FK COM, then step the articulated body.
-            self.data.xfrc_applied[self.body] =
-                xfrc_from_torque_force(&self.contact_wrench_gripped(height, &friction));
-            self.data
-                .step(&self.model)
+            let wrench = self.contact_wrench_gripped(height, &friction);
+            write_xfrc_from_torque_force(&mut self.data, self.body, &wrench);
+            step_checked(&self.model, &mut self.data)
                 .expect("rigid step diverged in articulated grip rollout");
         }
-        self.data.forward(&self.model).expect("fresh FK (output)");
-        self.data.xipos[self.body]
+        forward_checked(&self.model, &mut self.data).expect("fresh FK (output)");
+        body_xipos(&self.data, self.body)
     }
 }

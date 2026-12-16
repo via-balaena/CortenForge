@@ -22,6 +22,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -32,7 +33,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -77,6 +78,14 @@ const I_EFF: f64 = 0.0825;
 // Expected kv from dampratio=1: kv = 2 * sqrt(kp * I_eff) ~ 5.74
 const EXPECTED_KV: f64 = 5.744_562_646_538_03; // 2 * sqrt(100 * 0.0825)
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -106,9 +115,9 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let force = d.sensor_scalar(m, "act_force").unwrap_or(0.0);
-                    let pos = d.sensor_scalar(m, "jpos").unwrap_or(0.0);
-                    let vel = d.sensor_scalar(m, "jvel").unwrap_or(0.0);
+                    let force = sensor_scalar(m, d, "act_force");
+                    let pos = sensor_scalar(m, d, "jpos");
+                    let vel = sensor_scalar(m, d, "jvel");
                     format!("force={force:.3}  theta={pos:.4}  omega={vel:.4}")
                 }),
         )
@@ -133,8 +142,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors",
@@ -143,8 +152,8 @@ fn setup(
     println!("  na = {} (activation states)\n", model.na);
 
     // Print the converted kv from biasprm
-    let kv = -model.actuator_biasprm[0][2];
-    println!("  biasprm[0] = {:?}", &model.actuator_biasprm[0][..3]);
+    let kv = -model.actuator_biasprm[2];
+    println!("  biasprm[0] = {:?}", &model.actuator_biasprm[..3]);
     println!("  kv (from -biasprm[2]) = {kv:.6}\n");
 
     let mat_rod = materials.add(MetalPreset::BrushedMetal.material());
@@ -181,7 +190,7 @@ const CTRL_DELAY: f64 = 3.0;
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     let target = if data.time < CTRL_DELAY { 0.0 } else { TARGET };
-    data.set_ctrl(0, target);
+    data.ctrl[0] = target;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -190,8 +199,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Position Servo");
 
-    let force = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let pos = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
+    let force = sensor_scalar(&model, &data, "act_force");
+    let pos = sensor_scalar(&model, &data, "jpos");
     let active = data.time >= CTRL_DELAY;
 
     let target_deg = if active { TARGET.to_degrees() } else { 0.0 };
@@ -223,13 +232,13 @@ fn servo_diagnostics(
     mut val: ResMut<ServoValidation>,
 ) {
     let time = data.time;
-    let theta = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
-    let omega = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let theta = sensor_scalar(&model, &data, "jpos");
+    let omega = sensor_scalar(&model, &data, "jvel");
     let act_force = data.actuator_force[0];
 
-    // Read kv once from model (converted from dampratio by compute_actuator_params)
+    // Read kv once from model (converted from dampratio by compiler)
     if val.kv == 0.0 {
-        val.kv = -model.actuator_biasprm[0][2];
+        val.kv = -model.actuator_biasprm[2];
     }
 
     // Only validate after the control delay fires

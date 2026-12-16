@@ -14,8 +14,10 @@
     clippy::suboptimal_flops
 )]
 
-use sim_core::DVector;
-use sim_core::test_fixtures::ratchet as ratchet_model;
+use nalgebra::DVector;
+use sim_bridge::fixtures::ratchet as ratchet_model;
+use sim_bridge::validation::max_or_nan;
+use sim_bridge::{dim, forward_checked, step_checked};
 use sim_thermostat::{LangevinThermostat, PassiveStack, RatchetPotential};
 
 // ─── Central parameters (spec §8) ─────────────────────────────────────────
@@ -41,7 +43,7 @@ fn ratchet_on_produces_bounded_motion() {
     assert_eq!(model.nu, 1, "expected 1 actuator");
 
     let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T, SEED, 0);
+        LangevinThermostat::new(DVector::from_element(dim(model.nv), GAMMA), K_B_T, SEED, 0);
     let ratchet = RatchetPotential::new(V1, V2, PHI, PERIOD, 0, 0);
 
     let stack = PassiveStack::builder()
@@ -50,7 +52,7 @@ fn ratchet_on_produces_bounded_motion() {
         .build();
     stack.try_install(&mut model).unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Set ctrl[0] = 1.0 (potential ON)
     data.ctrl[0] = 1.0;
@@ -59,23 +61,20 @@ fn ratchet_on_produces_bounded_motion() {
     let mut max_abs_x: f64 = 0.0;
 
     for _ in 0..n_steps {
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
         let x = data.qpos[0];
-        max_abs_x = max_abs_x.max(x.abs());
+        max_abs_x = max_or_nan(max_abs_x, x.abs());
     }
 
-    // With kT = 1 and barrier ~ 1.25, the particle should stay within
-    // a few periods. 20 periods is extremely conservative — if the
-    // particle reaches this far, something is wrong.
     assert!(
-        max_abs_x < 20.0 * PERIOD,
+        max_abs_x.is_finite() && max_abs_x < 20.0 * PERIOD,
         "particle drifted too far: |x|_max = {max_abs_x}, expected < {}",
         20.0 * PERIOD,
     );
 
     // Also verify it moved at all (not stuck at zero)
     assert!(
-        max_abs_x > 0.1,
+        max_abs_x.is_finite() && max_abs_x > 0.1,
         "particle didn't move: |x|_max = {max_abs_x}"
     );
 }
@@ -91,7 +90,7 @@ fn ratchet_off_produces_diffusion() {
     let mut model = ratchet_model();
 
     let thermostat =
-        LangevinThermostat::new(DVector::from_element(model.nv, GAMMA), K_B_T, SEED, 0);
+        LangevinThermostat::new(DVector::from_element(dim(model.nv), GAMMA), K_B_T, SEED, 0);
     let ratchet = RatchetPotential::new(V1, V2, PHI, PERIOD, 0, 0);
 
     let stack = PassiveStack::builder()
@@ -100,25 +99,18 @@ fn ratchet_off_produces_diffusion() {
         .build();
     stack.try_install(&mut model).unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // ctrl[0] = 0.0 (potential OFF) — this is the default after make_data
     assert_eq!(data.ctrl[0], 0.0);
 
     let n_steps = 10_000;
     for _ in 0..n_steps {
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
     }
 
     let final_x = data.qpos[0];
-    // Free diffusion: |x| should be non-trivial.
-    // Expected RMS ≈ 4.47 at t=10. A single trajectory can be anywhere,
-    // but |x| < 0.01 after 10k steps would indicate the thermostat isn't
-    // injecting noise.
-    //
-    // We can't assert a tight bound on a single trajectory, but we CAN
-    // assert it moved more than a trivial amount.
-    let _ = final_x; // used for manual inspection if needed
+    let _ = final_x;
 
     // Run 20 independent trajectories and check the mean-squared displacement.
     let n_traj = 20;
@@ -126,7 +118,7 @@ fn ratchet_off_produces_diffusion() {
     for seed_offset in 0..n_traj {
         let mut model_i = ratchet_model();
         let thermostat_i = LangevinThermostat::new(
-            DVector::from_element(model_i.nv, GAMMA),
+            DVector::from_element(dim(model_i.nv), GAMMA),
             K_B_T,
             SEED,
             seed_offset,
@@ -137,10 +129,10 @@ fn ratchet_off_produces_diffusion() {
             .with(ratchet_i)
             .build();
         stack_i.try_install(&mut model_i).unwrap();
-        let mut data_i = model_i.make_data();
+        let mut data_i = mujoco::make_data(&model_i);
         // ctrl stays at 0.0 (potential OFF)
         for _ in 0..n_steps {
-            data_i.step(&model_i).unwrap();
+            step_checked(&model_i, &mut data_i).unwrap();
         }
         sum_x2 += data_i.qpos[0] * data_i.qpos[0];
     }
@@ -168,12 +160,12 @@ fn zero_gain_actuator_produces_no_force() {
     let model = ratchet_model();
 
     // No PassiveStack — just the bare model with the zero-gain actuator.
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Set ctrl to various values — should produce zero force regardless.
     for &ctrl_val in &[0.0, 0.5, 1.0] {
         data.ctrl[0] = ctrl_val;
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
     }
 
     // Particle should not have moved (no forces, no gravity, no noise)
@@ -198,17 +190,17 @@ fn ctrl_persists_across_steps() {
     let stack = PassiveStack::builder().with(ratchet).build();
     stack.try_install(&mut model).unwrap();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     // Place particle at x = 0.1 (non-equilibrium position)
     data.qpos[0] = 0.1;
-    data.forward(&model).unwrap();
+    forward_checked(&model, &mut data).unwrap();
 
     // Set ctrl once
     data.ctrl[0] = 1.0;
 
     // Step multiple times — force should be applied each step
     for _ in 0..100 {
-        data.step(&model).unwrap();
+        step_checked(&model, &mut data).unwrap();
     }
 
     // Particle should have moved from x = 0.1 (ratchet force pushes it)

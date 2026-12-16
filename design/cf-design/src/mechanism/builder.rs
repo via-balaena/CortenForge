@@ -173,10 +173,12 @@ pub enum MechanismError {
         finest_mm: f64,
     },
     /// An actuator's length range, as MuJoCo's compiler computes it
-    /// ([`sim_core::Model::set_length_range`]), refuses the model: a muscle
+    /// ([`mujoco::set_length_range`]), refuses the model: a muscle
     /// whose tendon does not lengthen at the rest pose (its points in line
     /// through the joint), whose run finds an empty range, is one.
-    LengthRange(sim_core::LengthRangeError),
+    LengthRange(mujoco::LengthRangeError),
+    /// Model specification compilation failed ([`mujoco::compile_spec`]).
+    Compile(mujoco::SpecError),
 }
 
 impl fmt::Display for MechanismError {
@@ -244,12 +246,13 @@ impl fmt::Display for MechanismError {
                  check for a joint cycle"
             ),
             Self::LengthRange(error) => write!(f, "{error}"),
+            Self::Compile(error) => write!(f, "{error}"),
         }
     }
 }
 
 /// ⛔ Hand-written rather than derived, matching the workspace's other error
-/// types (`sim_core::StepError`, `sim_gpu::GpuError`): `Display` above carries
+/// types (`sim_bridge::StepError`, `sim_gpu::GpuError`): `Display` above carries
 /// the message, `LengthRange`'s wrapped error's included, so the default
 /// `source()` is kept.
 ///

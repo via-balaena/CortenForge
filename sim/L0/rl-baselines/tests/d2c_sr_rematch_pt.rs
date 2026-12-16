@@ -46,10 +46,11 @@
 
 use std::sync::Arc;
 
+use nalgebra::DVector;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use sim_core::DVector;
-use sim_core::test_fixtures::stochastic_resonance;
+use sim_bridge::dim;
+use sim_bridge::fixtures::stochastic_resonance;
 use sim_opt::{Pt, PtHyperparams, REMATCH_MASTER_SEED, REMATCH_TASK_NAME, run_rematch};
 use sim_rl::{
     ActionSpace, Algorithm, Cem, CemHyperparams, Competition, LinearPolicy, ObservationSpace,
@@ -93,7 +94,7 @@ fn make_training_vecenv(
     let omega = signal_omega();
 
     let thermostat = LangevinThermostat::new(
-        DVector::from_element(model.nv, GAMMA),
+        DVector::from_element(dim(model.nv), GAMMA),
         K_B_T_BASE,
         master_seed,
         0,

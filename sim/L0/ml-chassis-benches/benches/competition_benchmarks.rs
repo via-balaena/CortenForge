@@ -63,7 +63,7 @@ impl Algorithm for RolloutAlgorithm {
             TrainingBudget::Steps(_) => 1,
         };
         let n_envs = env.n_envs();
-        let act_dim = env.model().nu;
+        let act_dim = sim_bridge::dim(env.model().nu);
         let actions = Tensor::zeros(&[n_envs, act_dim]);
         let mut metrics = Vec::with_capacity(n);
         for epoch in 0..n {

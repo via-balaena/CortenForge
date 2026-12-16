@@ -913,6 +913,12 @@ mod tests {
     #[test]
     fn the_file_places_geometry_where_the_model_does() {
         for kind in [JointKind::Fixed, JointKind::Free, JointKind::Revolute] {
+            // MuJoCo only permits a free joint on a top-level body (parented to `"world"`).
+            let parent = if kind == JointKind::Free {
+                "world"
+            } else {
+                "base"
+            };
             let m = Mechanism::builder("g")
                 .part(sphere_part("base"))
                 .part(Part::new(
@@ -921,8 +927,16 @@ mod tests {
                     Material::new("steel", 7850.0),
                 ))
                 .joint(JointDef::new(
-                    "j",
+                    "base_weld",
+                    "world",
                     "base",
+                    JointKind::Fixed,
+                    Point3::origin(),
+                    Vector3::z(),
+                ))
+                .joint(JointDef::new(
+                    "j",
+                    parent,
                     "arm",
                     kind,
                     Point3::new(40.0, 0.0, 0.0),
@@ -944,12 +958,13 @@ mod tests {
                 [v[0], v[1], v[2]]
             });
 
+            let arm_body = sim_bridge::body_id(&model, "arm").unwrap();
             let gid = model
-                .geom_body
+                .geom_bodyid
                 .iter()
-                .position(|&b| model.body_name[b].as_deref() == Some("arm"));
+                .position(|&b| usize::try_from(b).ok() == Some(arm_body));
             assert!(gid.is_some(), "the model has no geom on arm");
-            let in_model = model.geom_pos[gid.unwrap()];
+            let in_model = sim_bridge::geom_pos(&model, gid.unwrap());
 
             for (k, want) in [in_model.x, in_model.y, in_model.z].iter().enumerate() {
                 assert!(
@@ -1046,22 +1061,26 @@ mod tests {
     type Placed = std::collections::HashMap<String, ([f64; 3], String)>;
 
     /// World position and parent name of every body the model holds.
-    fn model_tree(model: &sim_core::Model) -> Placed {
+    fn model_tree(model: &mujoco::MjModel) -> Placed {
         let mut out = Placed::new();
-        for b in 1..model.nbody {
+        for b in 1..sim_bridge::dim(model.nbody) {
             let (mut at, mut i) = (Vector3::zeros(), b);
             while i != 0 {
-                at += model.body_pos[i];
-                i = model.body_parent[i];
+                at += sim_bridge::body_pos(model, i);
+                i = usize::try_from(model.body_parentid[i]).unwrap_or(0);
             }
-            let parent = model.body_parent[b];
+            let parent = usize::try_from(model.body_parentid[b]).unwrap_or(0);
             let parent_name = if parent == 0 {
                 "world".to_owned()
             } else {
-                model.body_name[parent].clone().unwrap_or_default()
+                sim_bridge::body_name(model, parent)
+                    .unwrap_or_default()
+                    .to_owned()
             };
             out.insert(
-                model.body_name[b].clone().unwrap_or_default(),
+                sim_bridge::body_name(model, b)
+                    .unwrap_or_default()
+                    .to_owned(),
                 ([at.x, at.y, at.z], parent_name),
             );
         }
@@ -1198,16 +1217,13 @@ mod tests {
         // oracle that shares the formatter agrees with it by construction.
         let solimp = format!(
             "solimp=\"{} {} {} {} {}\"",
-            model.eq_solimp[0][0],
-            model.eq_solimp[0][1],
-            model.eq_solimp[0][2],
-            model.eq_solimp[0][3],
-            model.eq_solimp[0][4]
+            model.eq_solimp[0],
+            model.eq_solimp[1],
+            model.eq_solimp[2],
+            model.eq_solimp[3],
+            model.eq_solimp[4]
         );
-        let solref = format!(
-            "solref=\"{} {}\"",
-            model.eq_solref[0][0], model.eq_solref[0][1]
-        );
+        let solref = format!("solref=\"{} {}\"", model.eq_solref[0], model.eq_solref[1]);
 
         // ⚠ On the element, not in the sheet. Asking whether the *document*
         // contains these numbers passes with them written into a comment,

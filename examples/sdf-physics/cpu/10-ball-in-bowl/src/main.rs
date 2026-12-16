@@ -80,24 +80,24 @@ fn main() {
     let mut model = mechanism
         .to_model(1.0, 0.3)
         .expect("failed to build sim model");
-    model.add_ground_plane();
+    sim_bridge::add_ground_plane(&mut model);
 
-    model.timestep = 0.002;
-    model.solver_type = sim_core::SolverType::PGS;
+    model.opt.timestep = 0.002;
+    model.opt.solver = mujoco::SolverType::Pgs as i32;
 
     // Ball settled position: cavity bottom z=3, ball R=3 → center z≈6
     eprintln!();
     eprintln!("  Ball in Bowl — SDF Physics 10");
     eprintln!("  ──────────────────────────────");
     eprintln!("  Bodies: {}, Geoms: {}", model.nbody, model.ngeom);
-    eprintln!("  Timestep: {:.4} s", model.timestep);
+    eprintln!("  Timestep: {:.4} s", model.opt.timestep);
     eprintln!("  Bowl: 30x30x20mm block, spherical cavity R=12mm");
     eprintln!("  Ball: R=3mm, starts at ({ball_x}, 0, {ball_z}) on inner wall");
     eprintln!("  Should roll down and settle at ~(0, 0, 6)");
     eprintln!();
 
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward kinematics");
+    let mut data = mujoco::make_data(&model);
+    sim_bridge::forward_checked(&model, &mut data).expect("forward kinematics");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {

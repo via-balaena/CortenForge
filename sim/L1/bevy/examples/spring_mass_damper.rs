@@ -17,10 +17,11 @@
 #![allow(clippy::cast_precision_loss)]
 
 use bevy::prelude::*;
+use mujoco::EnableFlags;
 use sim_bevy::camera::OrbitCamera;
 use sim_bevy::model_data::{ModelDataPlugin, PhysicsData, PhysicsModel};
 use sim_bevy::prelude::{SimViewerPlugin, load_model, spawn_model_geoms};
-use sim_core::ENABLE_ENERGY;
+use sim_bridge::{forward_checked, step_checked, total_energy};
 
 // ============================================================================
 // MJCF Model Definition
@@ -175,16 +176,16 @@ fn setup(
 ) {
     // Load MJCF and enable energy tracking
     let mut model = load_model(SPRING_MASS_MJCF).expect("Failed to load MJCF");
-    model.enableflags |= ENABLE_ENERGY;
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
 
     // Start at Z=1.5 (qpos=0.5 above spring rest at Z=1.0)
     data.qpos[0] = INITIAL_QPOS;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Initial energy
-    let e0 = data.energy_kinetic + data.energy_potential;
+    let e0 = total_energy(&data);
 
     // Equilibrium: qpos where spring force balances gravity
     // F_spring = -k * qpos, F_gravity = -mg → equilibrium at qpos = -mg/k
@@ -251,9 +252,9 @@ fn setup(
 /// Step physics in sync with wall-clock time.
 fn step_realtime(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>, time: Res<Time>) {
     let frame_dt = time.delta_secs_f64();
-    let steps = ((frame_dt / model.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
+    let steps = ((frame_dt / model.opt.timestep).round() as usize).clamp(1, MAX_STEPS_PER_FRAME);
     for _ in 0..steps {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             eprintln!("Physics step failed: {e}");
             return;
         }
@@ -279,10 +280,10 @@ fn restart(
     data.qvel.fill(0.0);
     data.time = 0.0;
     data.qpos[0] = INITIAL_QPOS;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     // Reset energy baseline
-    initial.0 = data.energy_kinetic + data.energy_potential;
+    initial.0 = total_energy(&data);
 
     // Reset oscillation tracker
     *tracker = OscillationTracker::default();
@@ -491,7 +492,7 @@ fn console_hud(
     let qpos = data.qpos[0];
     let qvel = data.qvel[0];
     let body_z = 1.0 + qpos;
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     let energy_drift = if initial.0.abs() > 1e-10 {
         (energy - initial.0) / initial.0.abs() * 100.0
     } else {

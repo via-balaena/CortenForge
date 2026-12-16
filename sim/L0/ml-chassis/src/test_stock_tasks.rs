@@ -21,8 +21,8 @@
 
 use std::sync::Arc;
 
-use sim_core::BatchSim;
-use sim_core::test_fixtures::{reaching_2dof as fixture_2dof, reaching_6dof as fixture_6dof};
+use sim_bridge::fixtures::{reaching_2dof as fixture_2dof, reaching_6dof as fixture_6dof};
+use sim_bridge::{BatchSim, forward_checked, site_xpos};
 
 use crate::error::EnvError;
 use crate::space::{ActionSpace, ObservationSpace};
@@ -80,7 +80,7 @@ pub fn reaching_2dof() -> TaskConfig {
                 -e0.mul_add(e0, e1 * e1)
             })
             .done(move |_m, d| {
-                let tip = d.site_xpos[0];
+                let tip = site_xpos(d, 0);
                 let dist = (tip.x - gp[0]).hypot(tip.z - gp[2]);
                 let vel = d.qvel[0].hypot(d.qvel[1]);
                 dist < 0.05 && vel < 0.5
@@ -145,13 +145,12 @@ pub fn reaching_6dof() -> TaskConfig {
             for (i, &q) in target_joints.iter().enumerate() {
                 data.qpos[i] = q;
             }
-            data.forward(&model)
-                .unwrap_or_else(|e| panic!("6-DOF FK failed: {e}"));
+            forward_checked(&model, data).unwrap_or_else(|e| panic!("6-DOF FK failed: {e}"));
         }
-        let tip = batch
-            .env(0)
-            .unwrap_or_else(|| panic!("6-DOF FK: no env 0"))
-            .site_xpos[0];
+        let tip = site_xpos(
+            batch.env(0).unwrap_or_else(|| panic!("6-DOF FK: no env 0")),
+            0,
+        );
         [tip.x, tip.y, tip.z]
     };
 
@@ -172,7 +171,7 @@ pub fn reaching_6dof() -> TaskConfig {
                 -err_sq
             })
             .done(move |_m, d| {
-                let tip = d.site_xpos[0];
+                let tip = site_xpos(d, 0);
                 let dx = tip.x - gp[0];
                 let dy = tip.y - gp[1];
                 let dz = tip.z - gp[2];

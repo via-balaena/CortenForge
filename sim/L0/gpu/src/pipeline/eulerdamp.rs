@@ -17,7 +17,7 @@ use crate::context::GpuContext;
 use crate::submit::Recording;
 use crate::wgpu_helpers::{buf_entry, storage_entry};
 
-use sim_core::types::Model;
+use mujoco::MjModel;
 
 /// GPU eulerdamp pipeline: implicit damped velocity solve.
 pub struct GpuEulerdampPipeline {
@@ -162,13 +162,13 @@ impl GpuEulerdampPipeline {
     }
 
     /// Write the `PhysicsParams` uniform (needs `timestep`, `nv`, `n_env`).
-    pub fn write_params(&self, ctx: &GpuContext, model: &GpuModelBuffers, cpu_model: &Model) {
+    pub fn write_params(&self, ctx: &GpuContext, model: &GpuModelBuffers, cpu_model: &MjModel) {
         if self.nv == 0 {
             return;
         }
         let params = PhysicsParams {
             gravity: [0.0, 0.0, 0.0, 0.0],
-            timestep: cpu_model.timestep as f32,
+            timestep: cpu_model.opt.timestep as f32,
             nbody: model.nbody,
             njnt: model.njnt,
             nv: model.nv,
@@ -201,7 +201,7 @@ impl GpuEulerdampPipeline {
         &self,
         ctx: &GpuContext,
         model: &GpuModelBuffers,
-        cpu_model: &Model,
+        cpu_model: &MjModel,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.write_params(ctx, model, cpu_model);

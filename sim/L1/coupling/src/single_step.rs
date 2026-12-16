@@ -1,8 +1,8 @@
 //! Single-step contact force, wrench, and the single-step differentiable factors —
 //! the analytic pose/load/material derivatives and the one-step soft-tape `VjpOp` crossings.
 
-use crate::xfrc_from_torque_force;
-use sim_core::SpatialVector;
+use crate::{SpatialVector, write_xfrc_from_torque_force};
+use sim_bridge::{body_xipos, body_xpos, step_checked};
 use sim_ml_chassis::{Tape, Tensor, Var};
 use sim_soft::{
     BoundaryConditions, ContactPair, CpuNewtonSolver, HandBuiltTetMesh, LoadAxis, MaterialField,
@@ -63,7 +63,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// shared forward building block for the articulated oracle and the
     /// moment-routing gradient. Does not re-solve/mutate.
     pub(super) fn contact_wrench(&self, height: f64) -> SpatialVector {
-        let c = self.data.xipos[self.body];
+        let c = body_xipos(&self.data, self.body);
         let mut wrench = SpatialVector::zeros();
         for &(_, g, _, _, r) in &self.active_pair_wrench_data(height, &self.positions()) {
             let f = -g;
@@ -89,7 +89,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         height: f64,
         friction: &[(VertexId, Vec3)],
     ) -> SpatialVector {
-        let c = self.data.xipos[self.body];
+        let c = body_xipos(&self.data, self.body);
         let positions = self.positions();
         let mut wrench = self.contact_wrench(height);
         for &(vid, f_fric) in friction {
@@ -164,14 +164,14 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     #[allow(clippy::expect_used)]
     #[must_use]
     pub fn rigid_step_probe(&self, applied_fz: f64) -> (f64, f64) {
-        let mut scratch = self.model.make_data();
-        scratch.qpos.copy_from(&self.data.qpos);
-        scratch.qvel.copy_from(&self.data.qvel);
+        // Clone the live MjData to preserve act, history, ctrl, and mocap state.
+        let mut scratch = self.data.clone();
+        scratch.xfrc_applied.fill(0.0);
         let mut sf = SpatialVector::zeros();
         sf[5] = applied_fz; // linear z (SpatialVector layout [angular(3), linear(3)])
-        scratch.xfrc_applied[self.body] = xfrc_from_torque_force(&sf);
-        scratch.step(&self.model).expect("probe step");
-        (scratch.xpos[self.body].z, scratch.qvel[2])
+        write_xfrc_from_torque_force(&mut scratch, self.body, &sf);
+        step_checked(&self.model, &mut scratch).expect("probe step");
+        (body_xpos(&scratch, self.body).z, scratch.qvel[2])
     }
 
     /// Non-mutating soft re-solve: build the soft solver with the contact

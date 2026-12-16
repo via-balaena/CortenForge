@@ -26,11 +26,12 @@
     clippy::similar_names
 )]
 
-use std::sync::Arc;
+use std::fmt::Write as _;
 
 use bevy::gizmos::config::{DefaultGizmoConfigGroup, GizmoConfigStore};
 use bevy::math::Isometry3d;
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, UnitVector3, Vector3};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{vec3_from_point, vec3_from_vector};
@@ -39,8 +40,8 @@ use sim_bevy::examples::{
     validation_system,
 };
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{HeightFieldData, raycast_scene};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{RaycastHit, raycast_scene};
 
 // ── Terrain function ────────────────────────────────────────────────────────
 
@@ -67,30 +68,47 @@ const CELL_SIZE: f64 = 2.0 * HALF_EXTENT / 63.0; // full extent 8m, 64 samples �
 const RAY_GRID: usize = 8; // 8×8 grid of rays
 const RAY_Z: f64 = 3.0;
 
-// MJCF with a small placeholder hfield (replaced before spawning geoms): its
-// size, half-extents 4 × 4 and a top of 0.6, is the terrain's.
-const MJCF: &str = r#"
+/// Build the MJCF XML with the 64×64 sinusoidal elevation grid directly in
+/// `<hfield elevation="...">`.
+fn build_mjcf() -> String {
+    let mut elev = String::with_capacity(GRID_SIZE * GRID_SIZE * 10);
+    // MuJoCo flips inline XML `elevation` rows vertically (top-to-bottom image
+    // convention), so iterate rows from +y down to -y.
+    for row in (0..GRID_SIZE).rev() {
+        let y = row as f64 * CELL_SIZE - HALF_EXTENT;
+        for col in 0..GRID_SIZE {
+            let x = col as f64 * CELL_SIZE - HALF_EXTENT;
+            if !elev.is_empty() {
+                elev.push(' ');
+            }
+            let _ = write!(elev, "{:.6}", terrain(x, y));
+        }
+    }
+    format!(
+        r#"
 <mujoco model="heightfield">
   <option gravity="0 0 0" timestep="0.002"/>
   <asset>
-    <hfield name="terrain" nrow="4" ncol="4" size="4 4 0.6 0.1"
-            elevation="0 0 0 0  0 0 0 0  0 0 0 0  0 0 0 0"/>
+    <hfield name="terrain" nrow="{GRID_SIZE}" ncol="{GRID_SIZE}" size="{HALF_EXTENT} {HALF_EXTENT} 0.6 0.1"
+            elevation="{elev}"/>
   </asset>
   <worldbody>
     <geom name="terrain" type="hfield" hfield="terrain"/>
   </worldbody>
 </mujoco>
-"#;
+"#
+    )
+}
 
 // ── Ray casting ─────────────────────────────────────────────────────────────
 
 struct RayResult {
     x: f64,
     y: f64,
-    hit: Option<sim_core::RaycastHit>,
+    hit: Option<RaycastHit>,
 }
 
-fn cast_terrain_rays(model: &sim_core::Model, data: &sim_core::Data) -> Vec<RayResult> {
+fn cast_terrain_rays(model: &MjModel, data: &MjData) -> Vec<RayResult> {
     let dir = UnitVector3::new_normalize(-Vector3::z());
     let margin = 0.5;
     let step = (2.0 * HALF_EXTENT - 2.0 * margin) / (RAY_GRID as f64 - 1.0);
@@ -207,17 +225,10 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mut model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-
-    // Replace placeholder with sinusoidal terrain, sampled from the field's
-    // −x, −y corner (`from_fn`'s origin) at the asset's grid
-    let hfield = HeightFieldData::from_fn(GRID_SIZE, GRID_SIZE, CELL_SIZE, |x, y| {
-        terrain(x - HALF_EXTENT, y - HALF_EXTENT)
-    });
-    model.hfield_data[0] = Arc::new(hfield);
-
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let mjcf = build_mjcf();
+    let model = sim_bridge::load_xml(&mjcf).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Terrain: {}×{} samples, cell_size={CELL_SIZE:.4}m, extent={:.1}m\n",
@@ -319,7 +330,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
 // ── Validation ──────────────────────────────────────────────────────────────
 
-fn run_validation(model: &sim_core::Model, data: &sim_core::Data) {
+fn run_validation(model: &MjModel, data: &MjData) {
     let results = cast_terrain_rays(model, data);
     let total = results.len();
     let hits: Vec<_> = results.iter().filter(|r| r.hit.is_some()).collect();

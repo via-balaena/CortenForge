@@ -27,9 +27,13 @@
 
 use cf_mjcf_emit::emit;
 use cf_osim::{coupled_moment_arm, joint_id, parse_leg_chain, tendon_id};
+use mujoco::MjData;
+use mujoco::types::MJ_NGAIN;
 use serde_json::Value;
-use sim_core::forward::{MillardMuscleParams, default_millard_curves, millard_path_force};
-use sim_mjcf::load_model;
+use sim_bridge::{
+    MillardMuscleParams, actuator_id, attach_millard_muscles_from_gainprm, default_millard_curves,
+    forward_checked, load_xml, millard_path_force,
+};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -47,7 +51,8 @@ fn asset(name: &str) -> String {
 fn muscle_driven_twin_force_and_torque_vs_opensim() {
     let template = parse_leg_chain(&std::fs::read_to_string(asset("gait2392.osim")).unwrap());
     let emitted = emit(&template); // the muscle-driven twin (Millard actuators on tendons)
-    let model = load_model(&emitted.mjcf).expect("emitted muscle-driven MJCF must load");
+    let mut model = load_xml(&emitted.mjcf).expect("emitted muscle-driven MJCF must load");
+    attach_millard_muscles_from_gainprm(&mut model, &emitted.muscles);
     let d: Value = serde_json::from_str(
         &std::fs::read_to_string(asset("muscle_joint_moments_opensim.json")).unwrap(),
     )
@@ -61,7 +66,7 @@ fn muscle_driven_twin_force_and_torque_vs_opensim() {
         .map(|j| {
             (
                 j.joint.clone(),
-                model.jnt_qpos_adr[joint_id(&model, &j.joint)],
+                usize::try_from(model.jnt_qposadr[joint_id(&model, &j.joint)]).unwrap(),
             )
         })
         .collect();
@@ -85,14 +90,11 @@ fn muscle_driven_twin_force_and_torque_vs_opensim() {
 
     for m in MUSCLES {
         let tid = tendon_id(&model, m);
-        let aid = model
-            .actuator_name
-            .iter()
-            .position(|nm| nm.as_deref() == Some(m))
-            .expect("muscle actuator must be emitted");
-        let act_adr = model.actuator_act_adr[aid].expect("a muscle has an activation");
+        let aid = actuator_id(&model, m).expect("muscle actuator must be emitted");
+        let act_adr =
+            usize::try_from(model.actuator_actadr[aid]).expect("a muscle has an activation");
         // The Millard params the emit wired into this actuator's gainprm.
-        let gp = &model.actuator_gainprm[aid];
+        let gp = &model.actuator_gainprm[MJ_NGAIN * aid..MJ_NGAIN * aid + 8];
         let params = MillardMuscleParams {
             f0: gp[2],
             l0: gp[4],
@@ -112,10 +114,10 @@ fn muscle_driven_twin_force_and_torque_vs_opensim() {
                     .as_f64()
                     .unwrap();
 
-                let mut data = model.make_data();
+                let mut data = MjData::new(&model);
                 drive(th, data.qpos.as_mut_slice());
                 data.act[act_adr] = act;
-                data.forward(&model).expect("forward failed");
+                forward_checked(&model, &mut data).expect("forward failed");
                 let force = data.actuator_force[aid]; // ≤ 0 (tension)
 
                 // Gate A: the loaded twin's actuator force IS the validated Millard force

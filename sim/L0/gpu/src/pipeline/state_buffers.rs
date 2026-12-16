@@ -11,7 +11,7 @@
     missing_docs,
 )]
 
-use sim_core::types::Data;
+use mujoco::MjData;
 use wgpu::util::DeviceExt;
 
 use super::model_buffers::GpuModelBuffers;
@@ -129,7 +129,7 @@ impl GpuStateBuffers {
     /// interactive (`n_env = 1`) path — byte-identical to the old single-env
     /// allocator, so every existing caller is unaffected.
     #[must_use]
-    pub fn new(ctx: &GpuContext, model: &GpuModelBuffers, data: &Data) -> Self {
+    pub fn new(ctx: &GpuContext, model: &GpuModelBuffers, data: &MjData) -> Self {
         Self::new_batched(ctx, model, 1, &[data], MAX_PIPELINE_CONTACTS)
     }
 
@@ -161,7 +161,7 @@ impl GpuStateBuffers {
         ctx: &GpuContext,
         model: &GpuModelBuffers,
         n_env: u32,
-        per_env: &[&Data],
+        per_env: &[&MjData],
         max_contacts: u32,
     ) -> Self {
         assert_eq!(
@@ -337,7 +337,7 @@ impl GpuStateBuffers {
     /// change or an RL reset). Env `k`'s block lands at offset `k · nq`, matching
     /// the `env_id * nq` stride the shaders read; at `n_env = 1` this is exactly
     /// the legacy single-env upload.
-    pub fn upload_qpos(&self, ctx: &GpuContext, per_env: &[&Data]) {
+    pub fn upload_qpos(&self, ctx: &GpuContext, per_env: &[&MjData]) {
         let qpos_f32 = concat_env_state(per_env, |d| d.qpos.as_slice());
         ctx.queue
             .write_buffer(&self.qpos, 0, bytemuck::cast_slice(&qpos_f32));
@@ -345,7 +345,7 @@ impl GpuStateBuffers {
 
     /// Re-upload qvel from CPU data for every environment (env-strided, see
     /// [`Self::upload_qpos`]).
-    pub fn upload_qvel(&self, ctx: &GpuContext, per_env: &[&Data]) {
+    pub fn upload_qvel(&self, ctx: &GpuContext, per_env: &[&MjData]) {
         let qvel_f32 = concat_env_state(per_env, |d| d.qvel.as_slice());
         if !qvel_f32.is_empty() {
             ctx.queue
@@ -354,24 +354,22 @@ impl GpuStateBuffers {
     }
 
     /// Upload mocap poses from CPU data.
-    pub fn upload_mocap(&self, ctx: &GpuContext, data: &Data) {
+    pub fn upload_mocap(&self, ctx: &GpuContext, data: &MjData) {
         if !data.mocap_pos.is_empty() {
             let pos: Vec<[f32; 4]> = data
                 .mocap_pos
-                .iter()
-                .map(|v| [v.x as f32, v.y as f32, v.z as f32, 0.0])
+                .chunks_exact(3)
+                .map(|v| [v[0] as f32, v[1] as f32, v[2] as f32, 0.0])
                 .collect();
             ctx.queue
                 .write_buffer(&self.mocap_pos, 0, bytemuck::cast_slice(&pos));
         }
         if !data.mocap_quat.is_empty() {
+            // MuJoCo [w, x, y, z] → GPU WGSL [x, y, z, w].
             let quat: Vec<[f32; 4]> = data
                 .mocap_quat
-                .iter()
-                .map(|q| {
-                    let c = q.as_ref().coords;
-                    [c.x as f32, c.y as f32, c.z as f32, c.w as f32]
-                })
+                .chunks_exact(4)
+                .map(|q| [q[1] as f32, q[2] as f32, q[3] as f32, q[0] as f32])
                 .collect();
             ctx.queue
                 .write_buffer(&self.mocap_quat, 0, bytemuck::cast_slice(&quat));
@@ -385,7 +383,7 @@ impl GpuStateBuffers {
 /// f32 buffer, env 0 first. Env `k`'s block lands at offset `k · len`, matching
 /// the `env_id * n{q,v}` stride the shaders use. At `n_env = 1` this is exactly
 /// the single env's `f64s_to_f32s`, so the legacy layout is preserved.
-fn concat_env_state(per_env: &[&Data], pick: impl Fn(&Data) -> &[f64]) -> Vec<f32> {
+fn concat_env_state(per_env: &[&MjData], pick: impl Fn(&MjData) -> &[f64]) -> Vec<f32> {
     let mut out = Vec::new();
     for data in per_env {
         out.extend(f64s_to_f32s(pick(data)));

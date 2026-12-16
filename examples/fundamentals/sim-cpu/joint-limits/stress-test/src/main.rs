@@ -222,20 +222,33 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
     pass
 }
 
-use sim_core::validation::quat_rotation_angle;
+use mujoco::{ConstraintType, MjData};
+use sim_bridge::{joint_id, load_xml, quat_rotation_angle, step_checked};
+
+fn joint_limit_frc(data: &MjData, jid: usize) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+    let target_type = ConstraintType::LimitJoint as i32;
+    let Ok(target_id) = i32::try_from(jid) else {
+        return 0.0;
+    };
+    (0..nefc)
+        .find(|&r| data.efc_type[r] == target_type && data.efc_id[r] == target_id)
+        .map_or(0.0, |r| data.efc_force[r])
+}
 
 // ── Check 1: Hinge limit activates ─────────────────────────────────────────
 
 fn check_1_hinge_limit_activates() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let jid = model.joint_id("hinge").expect("joint");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
+    let jid = joint_id(&model, "hinge").expect("joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
+    let q = data.qpos[adr];
     let limit_deg = 45.0;
     let tol_deg = 3.0;
     let q_deg = q.to_degrees();
@@ -250,15 +263,16 @@ fn check_1_hinge_limit_activates() -> (u32, u32) {
 // ── Check 2: Slide limit activates ─────────────────────────────────────────
 
 fn check_2_slide_limit_activates() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SLIDE).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SLIDE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let jid = model.joint_id("slide").expect("joint");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
+    let jid = joint_id(&model, "slide").expect("joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
+    let q = data.qpos[adr];
     let limit = 0.3;
     let tol = 0.02;
     let p = check(
@@ -272,12 +286,12 @@ fn check_2_slide_limit_activates() -> (u32, u32) {
 // ── Check 3: Ball cone limit activates ─────────────────────────────────────
 
 fn check_3_ball_cone_activates() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_BALL).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_BALL).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set initial quaternion to ~45° tilt about X (beyond 30° cone)
-    let jid = model.joint_id("ball").expect("joint");
-    let adr = model.jnt_qpos_adr[jid];
+    let jid = joint_id(&model, "ball").expect("joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
     let angle = 45.0_f64.to_radians();
     let half = angle / 2.0;
     data.qpos[adr] = half.cos(); // w
@@ -286,10 +300,10 @@ fn check_3_ball_cone_activates() -> (u32, u32) {
     data.qpos[adr + 3] = 0.0; // z
 
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let q = data.joint_qpos(&model, jid);
+    let q = &data.qpos[adr..adr + 4];
     let deflection = quat_rotation_angle(q[0], q[1], q[2], q[3]).to_degrees();
     let limit_deg = 30.0;
     let tol_deg = 5.0;
@@ -304,16 +318,16 @@ fn check_3_ball_cone_activates() -> (u32, u32) {
 // ── Check 4: JointLimitFrc > 0 at limit ────────────────────────────────────
 
 fn check_4_sensor_positive_at_limit() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Starts at 60° (beyond 45° limit) — limit fires on the very first step.
     // Track peak force over first 10 steps (before pendulum bounces back).
-    let jid = model.joint_id("hinge").expect("joint");
+    let jid = joint_id(&model, "hinge").expect("joint");
     let mut max_frc = 0.0_f64;
     for _ in 0..10 {
-        data.step(&model).expect("step");
-        max_frc = max_frc.max(data.jnt_limit_frc[jid]);
+        step_checked(&model, &mut data).expect("step");
+        max_frc = max_frc.max(joint_limit_frc(&data, jid));
     }
 
     let p = check(
@@ -327,18 +341,19 @@ fn check_4_sensor_positive_at_limit() -> (u32, u32) {
 // ── Check 5: JointLimitFrc == 0 when interior ──────────────────────────────
 
 fn check_5_sensor_zero_interior() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_HINGE_INTERIOR).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_HINGE_INTERIOR).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Starts at 0° (center of ±45° range), heavy damping to kill oscillation.
     // Step enough to settle.
     for _ in 0..2000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let jid = model.joint_id("hinge").expect("joint");
-    let q_deg = data.qpos[model.jnt_qpos_adr[jid]].to_degrees();
-    let frc = data.jnt_limit_frc[jid];
+    let jid = joint_id(&model, "hinge").expect("joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
+    let q_deg = data.qpos[adr].to_degrees();
+    let frc = joint_limit_frc(&data, jid);
     let p = check(
         "JointLimitFrc == 0 when interior",
         frc == 0.0,
@@ -350,18 +365,19 @@ fn check_5_sensor_zero_interior() -> (u32, u32) {
 // ── Check 6: One-sided constraint ──────────────────────────────────────────
 
 fn check_6_one_sided() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_HINGE).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_HINGE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Starts at 60° → upper limit (45°) is violated on the first step.
     // Check immediately after step 1: angle > 0 and force > 0 (upper active),
     // lower limit at -45° is nowhere near active.
-    let jid = model.joint_id("hinge").expect("joint");
+    let jid = joint_id(&model, "hinge").expect("joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
 
-    data.step(&model).expect("step");
+    step_checked(&model, &mut data).expect("step");
 
-    let q_deg = data.qpos[model.jnt_qpos_adr[jid]].to_degrees();
-    let frc = data.jnt_limit_frc[jid];
+    let q_deg = data.qpos[adr].to_degrees();
+    let frc = joint_limit_frc(&data, jid);
 
     let upper_active = q_deg > 40.0 && frc > 0.0;
     let p = check(
@@ -377,20 +393,20 @@ fn check_6_one_sided() -> (u32, u32) {
 // ── Check 7: Solref stiffness scales force ─────────────────────────────────
 
 fn check_7_solref_stiffness() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SOLREF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SOLREF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let stiff_id = model.joint_id("stiff").expect("stiff joint");
-    let soft_id = model.joint_id("soft").expect("soft joint");
+    let stiff_id = joint_id(&model, "stiff").expect("stiff joint");
+    let soft_id = joint_id(&model, "soft").expect("soft joint");
 
     // Track peak limit force over the first 200 steps (initial impact)
     let mut stiff_max = 0.0_f64;
     let mut soft_max = 0.0_f64;
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
-        stiff_max = stiff_max.max(data.jnt_limit_frc[stiff_id]);
-        soft_max = soft_max.max(data.jnt_limit_frc[soft_id]);
+        step_checked(&model, &mut data).expect("step");
+        stiff_max = stiff_max.max(joint_limit_frc(&data, stiff_id));
+        soft_max = soft_max.max(joint_limit_frc(&data, soft_id));
     }
 
     let p = check(
@@ -406,11 +422,11 @@ fn check_7_solref_stiffness() -> (u32, u32) {
 // ── Check 8: Solimp width controls penetration ────────────────────────────
 
 fn check_8_solimp_width() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SOLIMP).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SOLIMP).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let narrow_id = model.joint_id("narrow").expect("narrow joint");
-    let wide_id = model.joint_id("wide").expect("wide joint");
+    let narrow_id = joint_id(&model, "narrow").expect("narrow joint");
+    let wide_id = joint_id(&model, "wide").expect("wide joint");
     let limit = 0.3;
 
     // Push both sliders into the upper limit with equal motor force
@@ -419,11 +435,11 @@ fn check_8_solimp_width() -> (u32, u32) {
 
     // Let them settle (damping=5.0 in zero-gravity)
     for _ in 0..3000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let narrow_q = data.qpos[model.jnt_qpos_adr[narrow_id]];
-    let wide_q = data.qpos[model.jnt_qpos_adr[wide_id]];
+    let narrow_q = data.qpos[usize::try_from(model.jnt_qposadr[narrow_id]).expect("adr")];
+    let wide_q = data.qpos[usize::try_from(model.jnt_qposadr[wide_id]).expect("adr")];
     let narrow_pen = narrow_q - limit;
     let wide_pen = wide_q - limit;
 
@@ -440,19 +456,19 @@ fn check_8_solimp_width() -> (u32, u32) {
 // ── Check 9: Motor cannot push past limit ──────────────────────────────────
 
 fn check_9_motor_vs_limit() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_SLIDE).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_SLIDE).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Reset slider to inside range, then let motor push it into limit
-    let jid = model.joint_id("slide").expect("joint");
-    let adr = model.jnt_qpos_adr[jid];
+    let jid = joint_id(&model, "slide").expect("joint");
+    let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
     data.qpos[adr] = 0.0; // start at center
 
     // Apply constant force pushing into positive limit
     data.ctrl[0] = 10.0;
 
     for _ in 0..2000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let q = data.qpos[adr];
@@ -470,9 +486,8 @@ fn check_9_motor_vs_limit() -> (u32, u32) {
 
 fn check_10_zero_width_range_refused() -> (u32, u32) {
     // MuJoCo refuses a limited hinge whose range is not lower < upper
-    // ("range[0] should be smaller than range[1] in joint"), and sim-mjcf
-    // refuses it at load.
-    let refused = sim_mjcf::load_model(MODEL_LOCKED).is_err();
+    // ("range[0] should be smaller than range[1] in joint").
+    let refused = load_xml(MODEL_LOCKED).is_err();
     let p = check(
         "Zero-width range is refused",
         refused,
@@ -484,19 +499,19 @@ fn check_10_zero_width_range_refused() -> (u32, u32) {
 // ── Check 11: Higher penetration → higher peak force ───────────────────────
 
 fn check_11_force_vs_penetration() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_PENETRATION).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_PENETRATION).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let mild_id = model.joint_id("mild").expect("mild joint");
-    let severe_id = model.joint_id("severe").expect("severe joint");
+    let mild_id = joint_id(&model, "mild").expect("mild joint");
+    let severe_id = joint_id(&model, "severe").expect("severe joint");
 
     let mut mild_max = 0.0_f64;
     let mut severe_max = 0.0_f64;
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
-        mild_max = mild_max.max(data.jnt_limit_frc[mild_id]);
-        severe_max = severe_max.max(data.jnt_limit_frc[severe_id]);
+        step_checked(&model, &mut data).expect("step");
+        mild_max = mild_max.max(joint_limit_frc(&data, mild_id));
+        severe_max = severe_max.max(joint_limit_frc(&data, severe_id));
     }
 
     let p = check(
@@ -516,10 +531,10 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
     let half = angle / 2.0;
 
     // Tilt about X
-    let model_x = sim_mjcf::load_model(MODEL_BALL).expect("parse");
-    let mut data_x = model_x.make_data();
-    let jid = model_x.joint_id("ball").expect("joint");
-    let adr = model_x.jnt_qpos_adr[jid];
+    let model_x = load_xml(MODEL_BALL).expect("parse");
+    let mut data_x = mujoco::make_data(&model_x);
+    let jid = joint_id(&model_x, "ball").expect("joint");
+    let adr = usize::try_from(model_x.jnt_qposadr[jid]).expect("qpos adr");
     data_x.qpos[adr] = half.cos();
     data_x.qpos[adr + 1] = half.sin();
     data_x.qpos[adr + 2] = 0.0;
@@ -527,13 +542,13 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
 
     let mut max_frc_x = 0.0_f64;
     for _ in 0..200 {
-        data_x.step(&model_x).expect("step");
-        max_frc_x = max_frc_x.max(data_x.jnt_limit_frc[jid]);
+        step_checked(&model_x, &mut data_x).expect("step");
+        max_frc_x = max_frc_x.max(joint_limit_frc(&data_x, jid));
     }
 
     // Tilt about Y
-    let model_y = sim_mjcf::load_model(MODEL_BALL).expect("parse");
-    let mut data_y = model_y.make_data();
+    let model_y = load_xml(MODEL_BALL).expect("parse");
+    let mut data_y = mujoco::make_data(&model_y);
     data_y.qpos[adr] = half.cos();
     data_y.qpos[adr + 1] = 0.0;
     data_y.qpos[adr + 2] = half.sin();
@@ -541,8 +556,8 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
 
     let mut max_frc_y = 0.0_f64;
     for _ in 0..200 {
-        data_y.step(&model_y).expect("step");
-        max_frc_y = max_frc_y.max(data_y.jnt_limit_frc[jid]);
+        step_checked(&model_y, &mut data_y).expect("step");
+        max_frc_y = max_frc_y.max(joint_limit_frc(&data_y, jid));
     }
 
     // Both should be positive and within 20% of each other

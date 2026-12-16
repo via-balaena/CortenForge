@@ -1,6 +1,6 @@
 # cortenforge-sim-coupling
 
-Staggered forward soft↔rigid coupling between sim-soft (FEM) and sim-core (rigid). Exchanges rigid pose (→ soft contact) and the soft contact reaction (→ rigid xfrc) once per lockstep step.
+Staggered forward soft↔rigid coupling between sim-soft (FEM) and mujoco (rigid). Exchanges rigid pose (→ soft contact) and the soft contact reaction (→ rigid xfrc) once per lockstep step.
 
 In code, this crate is `sim_coupling`.
 

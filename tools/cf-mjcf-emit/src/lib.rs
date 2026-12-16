@@ -263,10 +263,11 @@ pub fn emit(model: &Model) -> Emitted {
     }
 
     // A driven muscle actuator per muscle that carries Millard force parameters: a
-    // `<general dyntype="millardmuscle">` on the muscle's spatial tendon. gainprm
-    // layout (shared with HillMuscle): [_, _, F0, _, L0, Lts, vmax, penn, _]. The
-    // engine floors the tendon force at 0 in the force model, so no forcerange is
-    // needed. Activation is clamped to [0,1]. Muscles with no force params emit no
+    // standard MuJoCo `<general dyntype="muscle" dynprm="0.01 0.04 0">` on the
+    // muscle's spatial tendon, carrying the Millard parameters in `gainprm` with
+    // layout `[_, _, F0, _, L0, Lts, vmax, penn, _]` so callers attach
+    // `sim_bridge::MillardMusclePlugin` via `attach_millard_muscles_from_gainprm`.
+    // Activation is clamped to [0,1]. Muscles with no force params emit no
     // actuator (the kinematic-only path is unchanged).
     let mut actuator_xml = String::new();
     for m in &model.muscles {
@@ -274,9 +275,9 @@ pub fn emit(model: &Model) -> Emitted {
             let name = &m.name;
             let _ = writeln!(
                 actuator_xml,
-                "    <general name=\"{name}\" tendon=\"{name}\" dyntype=\"millardmuscle\" \
-                 ctrllimited=\"true\" ctrlrange=\"0 1\" actlimited=\"true\" actrange=\"0 1\" \
-                 gainprm=\"0 0 {} 0 {} {} {} {} 0\"/>",
+                "    <general name=\"{name}\" tendon=\"{name}\" dyntype=\"muscle\" \
+                 dynprm=\"0.01 0.04 0\" ctrllimited=\"true\" ctrlrange=\"0 1\" \
+                 actlimited=\"true\" actrange=\"0 1\" gainprm=\"0 0 {} 0 {} {} {} {} 0\"/>",
                 f.f0, f.l0, f.lts, f.vmax, f.penn0
             );
         }

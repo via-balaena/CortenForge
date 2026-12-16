@@ -24,6 +24,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::GeomType;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -34,8 +35,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::GeomType;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{dim, forward_checked, geom_size, load_urdf};
 
 // ── URDF Model ───────────────────────────────────────────────────────────
 
@@ -111,7 +112,7 @@ fn main() {
                 .report_at(6.0)
                 .print_every(2.0)
                 .display(|m, d| {
-                    let a1 = d.joint_qpos(m, 0)[0];
+                    let a1 = d.qpos[usize::try_from(m.jnt_qposadr[0]).unwrap_or(0)];
                     format!("angle={:+5.1}°", a1.to_degrees())
                 }),
         )
@@ -136,13 +137,15 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_urdf::load_urdf_model(GEOMETRY_URDF).expect("URDF should parse");
-    let mut data = model.make_data();
+    let model = load_urdf(GEOMETRY_URDF).expect("URDF should parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = 0.4; // offset for visible swing
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
-    let types: Vec<GeomType> = (0..model.ngeom).map(|i| model.geom_type[i]).collect();
+    let types: Vec<GeomType> = (0..dim(model.ngeom))
+        .filter_map(|i| GeomType::try_from(model.geom_type[i]).ok())
+        .collect();
     println!("  Model: {} geoms, types: {types:?}\n", model.ngeom);
 
     spawn_model_geoms(
@@ -173,17 +176,17 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("URDF Geometry Shapes");
 
-    let types: Vec<&str> = (0..model.ngeom)
-        .map(|i| match model.geom_type[i] {
-            GeomType::Box => "Box",
-            GeomType::Sphere => "Sphere",
-            GeomType::Cylinder => "Cylinder",
+    let types: Vec<&str> = (0..dim(model.ngeom))
+        .map(|i| match GeomType::try_from(model.geom_type[i]) {
+            Ok(GeomType::Box) => "Box",
+            Ok(GeomType::Sphere) => "Sphere",
+            Ok(GeomType::Cylinder) => "Cylinder",
             _ => "Other",
         })
         .collect();
     hud.raw(format!("geoms: {}", types.join(", ")));
 
-    let a1 = data.joint_qpos(&model, 0)[0];
+    let a1 = data.qpos[usize::try_from(model.jnt_qposadr[0]).unwrap_or(0)];
     hud.scalar("angle (deg)", a1.to_degrees(), 1);
     hud.scalar("time", data.time, 1);
 }
@@ -206,31 +209,33 @@ fn geom_diagnostics(
     }
     val.reported = true;
 
-    let types: Vec<GeomType> = (0..model.ngeom).map(|i| model.geom_type[i]).collect();
+    let ngeom = dim(model.ngeom);
+    let types: Vec<GeomType> = (0..ngeom)
+        .filter_map(|i| GeomType::try_from(model.geom_type[i]).ok())
+        .collect();
     let has_sphere = types.contains(&GeomType::Sphere);
     let has_cyl = types.contains(&GeomType::Cylinder);
     let has_box = types.contains(&GeomType::Box);
 
     // Check sphere radius
-    let sphere_ok = (0..model.ngeom)
-        .filter(|&i| model.geom_type[i] == GeomType::Sphere)
-        .any(|i| (model.geom_size[i].x - 0.15).abs() < 0.001);
+    let sphere_ok = (0..ngeom)
+        .filter(|&i| model.geom_type[i] == GeomType::Sphere as i32)
+        .any(|i| (geom_size(&model, i).x - 0.15).abs() < 0.001);
 
     // Check cylinder size
-    let cyl_ok = (0..model.ngeom)
-        .filter(|&i| model.geom_type[i] == GeomType::Cylinder)
+    let cyl_ok = (0..ngeom)
+        .filter(|&i| model.geom_type[i] == GeomType::Cylinder as i32)
         .any(|i| {
-            (model.geom_size[i].x - 0.08).abs() < 0.001
-                && (model.geom_size[i].y - 0.15).abs() < 0.001
+            let sz = geom_size(&model, i);
+            (sz.x - 0.08).abs() < 0.001 && (sz.y - 0.15).abs() < 0.001
         });
 
     // Check box half-extents
-    let box_ok = (0..model.ngeom)
-        .filter(|&i| model.geom_type[i] == GeomType::Box)
+    let box_ok = (0..ngeom)
+        .filter(|&i| model.geom_type[i] == GeomType::Box as i32)
         .any(|i| {
-            (model.geom_size[i].x - 0.1).abs() < 0.001
-                && (model.geom_size[i].y - 0.2).abs() < 0.001
-                && (model.geom_size[i].z - 0.05).abs() < 0.001
+            let sz = geom_size(&model, i);
+            (sz.x - 0.1).abs() < 0.001 && (sz.y - 0.2).abs() < 0.001 && (sz.z - 0.05).abs() < 0.001
         });
 
     let checks = vec![

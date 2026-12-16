@@ -1,9 +1,47 @@
 //! Bevy resources for physics visualization.
 
 use bevy::prelude::*;
-use sim_core::ContactPoint;
 use sim_types::BodyId;
 use std::collections::HashMap;
+
+/// Contact point summary stored in [`CachedContacts`] for debug gizmo rendering.
+#[derive(Debug, Clone)]
+pub struct ContactPoint {
+    /// Position of the contact point in world coordinates.
+    pub position: nalgebra::Point3<f64>,
+    /// Contact normal in world coordinates (unit vector).
+    pub normal: nalgebra::Vector3<f64>,
+    /// Penetration depth in meters (positive when overlapping).
+    pub penetration: f64,
+    /// First body in the contact pair.
+    pub body_a: BodyId,
+    /// Second body in the contact pair.
+    pub body_b: BodyId,
+}
+
+impl ContactPoint {
+    /// Construct a visualization [`ContactPoint`] from a MuJoCo [`mujoco::MjContact`].
+    #[must_use]
+    pub fn from_mj_contact(model: &mujoco::MjModel, contact: &mujoco::MjContact) -> Self {
+        let g1 = usize::try_from(contact.geom[0]).ok();
+        let g2 = usize::try_from(contact.geom[1]).ok();
+        let b1 = g1
+            .and_then(|g| model.geom_bodyid.get(g).copied())
+            .and_then(|b| u64::try_from(b).ok())
+            .unwrap_or(0);
+        let b2 = g2
+            .and_then(|g| model.geom_bodyid.get(g).copied())
+            .and_then(|b| u64::try_from(b).ok())
+            .unwrap_or(0);
+        Self {
+            position: nalgebra::Point3::new(contact.pos[0], contact.pos[1], contact.pos[2]),
+            normal: nalgebra::Vector3::new(contact.frame[0], contact.frame[1], contact.frame[2]),
+            penetration: (-contact.dist).max(0.0),
+            body_a: BodyId::new(b1),
+            body_b: BodyId::new(b2),
+        }
+    }
+}
 
 /// Cached contacts from the physics simulation.
 ///

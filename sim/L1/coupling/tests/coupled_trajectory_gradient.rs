@@ -31,8 +31,8 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_bridge::{body_xpos, forward_checked, load_xml as load_model};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 
 // A platen started already in contact (plane at z−clearance = 0.103, the soft
 // block's top face at z = 0.1) so a short rollout stays firmly engaged before it
@@ -52,8 +52,8 @@ const DAMPING: f64 = 60.0; // settles into contact without a violent rebound
 
 fn build(mu: f64) -> StaggeredCoupling {
     let model = load_model(PLATEN_MJCF).expect("platen MJCF loads");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial forward");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial forward");
     // body=1, clearance, n_per_edge=4, edge=0.1, mu, dt=1e-3, kappa, d_hat, damping.
     StaggeredCoupling::new(
         model, data, 1, 0.005, 4, 0.1, mu, 1.0e-3, 3.0e4, 1.0e-2, DAMPING,
@@ -63,7 +63,7 @@ fn build(mu: f64) -> StaggeredCoupling {
 /// Final platen height after `n_steps` of the REAL coupled dynamics at `mu`.
 fn final_z(mu: f64, n_steps: usize) -> f64 {
     let mut c = build(mu);
-    let mut z = c.data().xpos[1].z;
+    let mut z = body_xpos(c.data(), 1).z;
     for _ in 0..n_steps {
         z = c.step().rigid_z;
     }

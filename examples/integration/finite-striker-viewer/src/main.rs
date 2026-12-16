@@ -30,8 +30,8 @@
     clippy::doc_markdown
 )]
 
+use sim_bridge::load_xml;
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::material::silicone_table::ECOFLEX_00_30_MEASURED;
 use sim_soft::{Vec3, VertexId};
 
@@ -77,7 +77,7 @@ fn run_capture() -> Capture {
     // The striker is KINEMATIC — a scripted vertical path, no dynamic rigid body. A static anchor
     // body just hosts the coupling (which owns the soft buffer); `step_kinematic` poses the fist at
     // `striker_center(k)` via `set_sphere_center` and takes one soft step (no reaction fed back).
-    let model = load_model(
+    let model = load_xml(
         r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
   <worldbody>
@@ -86,7 +86,7 @@ fn run_capture() -> Capture {
 </mujoco>"#,
     )
     .expect("anchor MJCF loads");
-    let data = model.make_data();
+    let data = mujoco::make_data(&model);
     let mu = ECOFLEX_00_30_MEASURED.mu;
     let mut c: StaggeredCoupling = StaggeredCoupling::new(
         model, data, 1, 0.005, N_PER_EDGE, EDGE, mu, DT, KAPPA, D_HAT, 0.0,

@@ -6,15 +6,12 @@ at your option. You may obtain copies in the accompanying LICENSE-APACHE and
 LICENSE-MIT files, or at http://www.apache.org/licenses/LICENSE-2.0 and
 http://opensource.org/licenses/MIT respectively.
 
-This NOTICE accompanies the Apache-2.0 option. The portions ported from MuJoCo,
-OpenSim and LLVM's libc++, named under MUJOCO, OPENSIM and LIBCXX below, are
-licensed under the Apache License, Version 2.0 (libc++'s with the LLVM
-Exceptions), whichever license a recipient takes for the rest;
-for the rest, recipients who take the software under the MIT license instead
-are bound only by that license's terms. cortenforge-sim-qhull, named under
-QHULL below, is under neither choice: Qhull's licence for its Qhull portions,
-the Apache License, Version 2.0, for its MuJoCo portion, and the 3-clause BSD
-licence for its sort, named under QSORT below.
+This NOTICE accompanies the Apache-2.0 license. The crates carrying portions
+ported from MuJoCo (`cortenforge-geometry`, and in this repository `sim-gpu`)
+and OpenSim (`cortenforge-sim-bridge`), named under MUJOCO and OPENSIM below,
+are licensed under the Apache License, Version 2.0 alone (not under the MIT
+option). For the rest of CortenForge, recipients who take the software under
+the MIT license instead are bound only by that license's terms.
 
 ------------------------------------------------------------------------------
 DISCLAIMER
@@ -55,13 +52,11 @@ anything made with it.
 ------------------------------------------------------------------------------
 MUJOCO
 
-cortenforge-geometry, cortenforge-sim-core, cortenforge-sim-mjcf,
-cortenforge-sim-qhull and cortenforge-sim-urdf, and in this repository sim-gpu,
-include portions ported from MuJoCo (https://github.com/google-deepmind/mujoco),
-translated to Rust and changed. MuJoCo's source code is licensed under the
-Apache License, Version 2.0, the text in the accompanying LICENSE-APACHE file.
-The MuJoCo source files those portions cite carry these copyright notices, as
-they stand at MuJoCo 3.5.0, which has no NOTICE file:
+cortenforge-geometry, and in this repository sim-gpu, include portions ported
+from MuJoCo (https://github.com/google-deepmind/mujoco), translated to Rust
+and changed. MuJoCo's source code is licensed under the Apache License,
+Version 2.0, the text in the accompanying LICENSE-APACHE file. The MuJoCo
+source files those portions cite carry these copyright notices:
 
     Copyright 2021 DeepMind Technologies Limited
     Copyright 2022 DeepMind Technologies Limited
@@ -76,7 +71,7 @@ DeepMind.
 ------------------------------------------------------------------------------
 OPENSIM
 
-cortenforge-sim-core includes portions ported from OpenSim
+cortenforge-sim-bridge includes portions ported from OpenSim
 (https://github.com/opensim-org/opensim-core), translated to Rust and changed:
 its Millard2012EquilibriumMuscle (OpenSim/Actuators), with the force-length and
 force-velocity curves built as OpenSim/Common's SmoothSegmentedFunction,
@@ -84,194 +79,19 @@ SegmentedQuinticBezierToolkit and SmoothSegmentedFunctionFactory build them,
 the fiber kinematics of its MuscleFixedWidthPennationModel, its fiber damping,
 its minimum fiber length clamp and its floor on the tendon force. OpenSim's
 source code is licensed under the Apache License, Version 2.0, the text in the
-accompanying LICENSE-APACHE file. Its NOTICE file carries this attribution, as
-it stands at OpenSim 4.6:
+accompanying LICENSE-APACHE file. Its NOTICE and source files carry these
+notices, as they stand at OpenSim 4.6:
 
     OpenSim is developed at Stanford University and supported by the US
     National Institutes of Health (U54 GM072970, P2C HD065690, U54 EB020405)
     and by DARPA through the Warrior Web program.
 
     Copyright (c) 2005-2017 Stanford University and the Authors
+    Copyright (c) 2012 Stanford University and the Authors
+    Author(s): Matthew Millard, Thomas Uchida, Ajay Seth
 
 CortenForge is not affiliated with, sponsored by, or endorsed by Stanford
 University or the OpenSim project.
-
-------------------------------------------------------------------------------
-TINYOBJLOADER
-
-cortenforge-sim-mjcf includes portions ported from tinyobjloader
-(https://github.com/tinyobjloader/tinyobjloader), translated to Rust and
-changed: how its LoadObj reads an OBJ file's lines, numbers and indices, groups
-faces into shapes and ear-clips each polygon, at the commit MuJoCo 3.5.0 builds
-with (1421a10d). tinyobjloader is licensed under the MIT License, the text in
-the accompanying LICENSE-MIT file. Its LICENSE file carries this notice:
-
-    Copyright (c) 2012-2019 Syoyo Fujita and many contributors.
-
-The ear clipping's point-in-polygon test, ported with it, is W. Randolph
-Franklin's PNPOLY (https://wrfranklin.org/Research/Short_Notes/pnpoly.html),
-which carries this notice and licence:
-
-    Copyright (c) 1970-2003, Wm. Randolph Franklin
-
-    Permission is hereby granted, free of charge, to any person obtaining a
-    copy of this software and associated documentation files (the
-    "Software"), to deal in the Software without restriction, including
-    without limitation the rights to use, copy, modify, merge, publish,
-    distribute, sublicense, and/or sell copies of the Software, and to
-    permit persons to whom the Software is furnished to do so, subject to
-    the following conditions:
-
-    Redistributions of source code must retain the above copyright notice,
-    this list of conditions and the following disclaimers.
-
-    Redistributions in binary form must reproduce the above copyright notice
-    in the documentation and/or other materials provided with the
-    distribution.
-
-    The name of W. Randolph Franklin may not be used to endorse or promote
-    products derived from this Software without specific prior written
-    permission.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
-    NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
-    USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-CortenForge is not affiliated with, sponsored by, or endorsed by Syoyo Fujita,
-the tinyobjloader project or W. Randolph Franklin.
-
-------------------------------------------------------------------------------
-QHULL
-
-cortenforge-sim-qhull (sim/L0/qhull) is a port of Qhull
-(http://www.qhull.org), translated to Rust and changed: the 3-d convex hull as
-MuJoCo 3.5.0 runs it, at the commit MuJoCo 3.5.0 builds with (62ccc56a). Its
-Qhull portions are licensed under Qhull's licence, the text in
-sim/L0/qhull/COPYING.txt, not under the choice of licences above; the crate's
-README.md carries the notice of its modification. Qhull's COPYING.txt carries
-this notice:
-
-    Qhull, Copyright (c) 1993-2020 C.B. Barber, Arlington, MA, and The
-    National Science and Technology Research Center for Computation and
-    Visualization of Geometric Structures (The Geometry Center), University
-    of Minnesota.
-
-CortenForge is not affiliated with, sponsored by, or endorsed by C.B. Barber,
-The Geometry Center or the Qhull project.
-
-------------------------------------------------------------------------------
-QSORT
-
-cortenforge-sim-qhull's sort (sim/L0/qhull/src/qsort.rs) is a port of the
-qsort and heapsort of Apple's Libc (stdlib/FreeBSD/qsort.c and heapsort.c),
-translated to Rust and changed to sort a slice through a Rust comparator, so
-that qhull's merges are left in the order macOS's qsort leaves them. It is
-licensed under the 3-clause BSD licence, not under the choice of licences
-above. The two files carry these notices:
-
-    qsort.c:
-    Copyright (c) 1992, 1993
-    The Regents of the University of California.  All rights reserved.
-
-    Redistribution and use in source and binary forms, with or without
-    modification, are permitted provided that the following conditions
-    are met:
-    1. Redistributions of source code must retain the above copyright
-       notice, this list of conditions and the following disclaimer.
-    2. Redistributions in binary form must reproduce the above copyright
-       notice, this list of conditions and the following disclaimer in the
-       documentation and/or other materials provided with the distribution.
-    3. Neither the name of the University nor the names of its contributors
-       may be used to endorse or promote products derived from this software
-       without specific prior written permission.
-
-    THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
-    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-    ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
-    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-    OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-    HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-    LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-    OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-    SUCH DAMAGE.
-
-    heapsort.c:
-    Copyright (c) 1991, 1993
-    The Regents of the University of California.  All rights reserved.
-
-    This code is derived from software contributed to Berkeley by
-    Ronnie Kon at Mindcraft Inc., Kevin Lew and Elmer Yglesias.
-
-    Redistribution and use in source and binary forms, with or without
-    modification, are permitted provided that the following conditions
-    are met:
-    1. Redistributions of source code must retain the above copyright
-       notice, this list of conditions and the following disclaimer.
-    2. Redistributions in binary form must reproduce the above copyright
-       notice, this list of conditions and the following disclaimer in the
-       documentation and/or other materials provided with the distribution.
-    4. Neither the name of the University nor the names of its contributors
-       may be used to endorse or promote products derived from this software
-       without specific prior written permission.
-
-    THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
-    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-    ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
-    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-    OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-    HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-    LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-    OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-    SUCH DAMAGE.
-
-CortenForge is not affiliated with, sponsored by, or endorsed by the
-University of California or Apple.
-
-------------------------------------------------------------------------------
-TRIANGLEMESHDISTANCE
-
-cortenforge-sim-core includes portions ported from TriangleMeshDistance
-(https://github.com/InteractiveComputerGraphics/TriangleMeshDistance),
-translated to Rust and changed: its signed distance from a point to a triangle
-mesh, as MuJoCo 3.5.0's compiler asks it for a mesh's octree, at the commit
-MuJoCo 3.5.0 builds with (2cb643de). TriangleMeshDistance is licensed under the
-MIT License, the text in the accompanying LICENSE-MIT file. Its header carries
-this notice:
-
-    Copyright (c) 2021 José Antonio Fernández Fernández
-
-CortenForge is not affiliated with, sponsored by, or endorsed by José Antonio
-Fernández Fernández or the TriangleMeshDistance project.
-
-------------------------------------------------------------------------------
-LIBCXX
-
-cortenforge-sim-core's sort for the octree's distance field
-(sim/L0/core/src/mesh_octree/cxx_sort.rs) and the red-black tree its mesh
-polygons are merged in (sim/L0/core/src/mesh_polygons.rs) are ported from
-LLVM's libc++ (https://github.com/llvm/llvm-project, its libcxx directory) as
-macOS's SDK ships it, translated to Rust and changed, so that they leave
-elements as the libc++ MuJoCo 3.5.0 is built against there leaves them:
-std::sort (__algorithm/sort.h and the heap functions it falls back to) and
-std::set's insertion (__tree). libc++ is licensed under the Apache License
-v2.0 with LLVM Exceptions (https://llvm.org/LICENSE.txt); the Apache License
-2.0 text is in the accompanying LICENSE-APACHE file. Its files carry this
-notice, and no copyright line of their own:
-
-    Part of the LLVM Project, under the Apache License v2.0 with LLVM
-    Exceptions. See https://llvm.org/LICENSE.txt for license information.
-    SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-
-CortenForge is not affiliated with, sponsored by, or endorsed by the LLVM
-Foundation or the LLVM Project.
 
 ------------------------------------------------------------------------------
 THIRD-PARTY DATA

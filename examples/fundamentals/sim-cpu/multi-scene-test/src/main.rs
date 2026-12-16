@@ -85,13 +85,13 @@ fn setup(
     ];
 
     for (i, label) in LABELS.iter().enumerate() {
-        let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-        let mut data = model.make_data();
+        let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+        let mut data = mujoco::make_data(&model);
 
         // Same initial displacement for all — they should stay in sync
-        let qpos_adr = model.jnt_qpos_adr[0];
+        let qpos_adr = usize::try_from(model.jnt_qposadr[0]).expect("hinge qposadr");
         data.qpos[qpos_adr] = std::f64::consts::FRAC_PI_4;
-        let _ = data.forward(&model);
+        mujoco::forward(&model, &mut data);
 
         let id = scenes.add(*label, model, data);
 

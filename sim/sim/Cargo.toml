@@ -1,10 +1,11 @@
 # Unified Simulation & Co-design Library
 #
 # This umbrella crate re-exports the headless CortenForge simulation spine —
-# rigid (sim-core), soft-FEM (sim-soft), the L1 soft↔rigid coupling keystone,
-# model I/O (mjcf/urdf), and the learning/optimization stack (ml-chassis/rl/opt/
-# thermostat). Users depend on this single crate to get the full headless sim
-# toolkit. Bevy/GUI/GPU crates are deliberately excluded so this stays headless.
+# pure-Rust MuJoCo rigid dynamics (`mujoco`) + Layer-0 bridge (`sim-bridge`),
+# soft-FEM (`sim-soft`), the L1 soft↔rigid coupling keystone (`sim-coupling`),
+# and the learning/optimization stack (`ml-chassis`/`rl`/`opt`/`thermostat`).
+# Users depend on this single crate to get the full headless sim toolkit.
+# Bevy/GUI/GPU crates are deliberately excluded so this stays headless.
 
 [package]
 name = "cortenforge-sim"
@@ -31,21 +32,23 @@ name = "sim"
 [lints]
 workspace = true
 
+[features]
+default = []
+# Forward optional serde serialization through MuJoCo and Layer-0 types.
+serde = ["mujoco/serde", "sim-bridge/serde", "sim-types/serde"]
+
 [dependencies]
 # Foundation
 sim-types = { workspace = true }
 
-# Rigid + soft physics engines
-sim-core = { workspace = true }
+# Rigid + soft physics engines (pure-Rust MuJoCo 4.1+ + Layer-0 adapter + FEM)
+mujoco = { workspace = true }
+sim-bridge = { workspace = true }
 sim-soft = { workspace = true }
 
 # L1 keystone: staggered forward soft↔rigid coupling (the mission's named
 # open problem — one tape.backward across both engines).
 sim-coupling = { workspace = true }
-
-# Model I/O
-sim-mjcf = { workspace = true }
-sim-urdf = { workspace = true }
 
 # Learning & optimization stack
 sim-ml-chassis = { workspace = true }

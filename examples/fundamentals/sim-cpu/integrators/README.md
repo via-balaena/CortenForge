@@ -12,19 +12,18 @@ the actual math the engine executes.
 | **RK4** | 4th-order Runge-Kutta | Good for smooth | 4 evals | None |
 | **Implicit** | Full backward Euler + Coriolis | Unconditional | 1 eval + LU | Sparse LU |
 | **ImplicitFast** | Backward Euler, no Coriolis | Unconditional | 1 eval + LDL | LDL on M's pattern |
-| **ImplicitSpringDamper** | Velocity-level, diagonal K/D | Unconditional (springs) | 1 eval + Cholesky | Cholesky |
+| **Discrete** | Effective-metric `M + K` discrete step map | Unconditional | 1 eval + metric solve | Sparse Cholesky / PCG |
 
 ## Examples
 
 | Example | Type | What it shows |
 |---------|------|---------------|
 | [`stress-test/`](stress-test/) | Headless | All 5 integrators on the same pendulum, formatted table + 7 pass/fail checks (validator) |
-| [`comparison-visual/`](comparison-visual/) | Bevy | 3 double pendulums (Euler, RK4, Implicit) side by side with energy HUD |
+| [`comparison-visual/`](comparison-visual/) | Bevy | 3 double pendulums (Euler, RK4, ImplicitFast) side by side with energy HUD |
 | [`euler/`](euler/) | Bevy | Semi-implicit Euler — visible energy drift at dt=0.005 |
 | [`rk4/`](rk4/) | Bevy | 4th-order Runge-Kutta — near-zero energy drift |
 | [`implicit/`](implicit/) | Bevy | Full implicit with Coriolis — unconditionally stable |
 | [`implicit-fast/`](implicit-fast/) | Bevy | Simplified implicit, no Coriolis |
-| [`implicit-spring-damper/`](implicit-spring-damper/) | Bevy | Diagonal spring/damper implicit treatment |
 
 ## Run
 
@@ -35,5 +34,4 @@ cargo run -p example-integrator-euler --release
 cargo run -p example-integrator-rk4 --release
 cargo run -p example-integrator-implicit --release
 cargo run -p example-integrator-implicit-fast --release
-cargo run -p example-integrator-implicit-spring-damper --release
 ```

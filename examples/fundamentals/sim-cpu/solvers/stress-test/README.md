@@ -64,7 +64,7 @@ start at their rest positions (box_a center z=0.1, box_b center z=0.3) to
 minimize initial transient. The upper box is 1 cm off the lower one's axis
 in x and in y: an exactly aligned stack of equal boxes is a tie for
 MuJoCo's box–box (`mjc_BoxBox`), which under Newton then lists a contact
-190 mm deep and drifts the stack 1.04 mm (MuJoCo 3.5.0 and sim-core alike,
+190 mm deep and drifts the stack 1.04 mm (MuJoCo's `mjc_BoxBox` behavior,
 measured) — an artifact of the box pair, not of the solvers.
 
 ## Metrics
@@ -74,8 +74,8 @@ measured) — an artifact of the box pair, not of the solvers.
 | Avg iterations | `data.solver_niter` | Mean iterations per step over 2500 steps |
 | Max iterations | `data.solver_niter` | Peak iteration count (100 = budget exhausted) |
 | Stack drift | `data.qpos[2]` | Max z-displacement of box_a after 0.5s settling |
-| Max depth | `data.contacts[i].depth` | Max penetration depth (post-settling) |
-| Energy drift | `data.total_energy()` | Drift from settled energy baseline |
+| Max depth | `-data.contact[i].dist` | Max penetration depth (post-settling) |
+| Energy drift | `sim_bridge::total_energy(&data)` | Drift from settled energy baseline |
 | At cap | `data.solver_niter` | Steps that used the whole iteration budget |
 
 ## Validation (7 checks)

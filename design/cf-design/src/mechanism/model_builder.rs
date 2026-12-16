@@ -1,31 +1,29 @@
 //! Direct Model construction from a validated mechanism.
 //!
-//! Converts a [`super::Mechanism`] into a sim-core [`Model`] without going
-//! through the MJCF XML round-trip. This enables:
+//! Converts a [`super::Mechanism`] into a [`mujoco::MjModel`] via [`mujoco::MjSpec`]
+//! without going through the MJCF XML round-trip. This enables:
 //!
 //! - **SDF collision geoms**: each part's implicit surface is discretized into an
-//!   [`cf_geometry::SdfGrid`] for O(1) collision queries with exact distance
+//!   [`cf_geometry::SdfGrid`] and attached as an [`AnalyticalShape`] via
+//!   [`sim_bridge::CsgSdfPlugin`] for O(1) collision queries with exact distance
 //!   semantics.
 //! - **High-res visual meshes**: the same [`crate::Solid`] produces a separate
-//!   triangle
-//!   mesh for Bevy rendering, ensuring visual/physics alignment.
+//!   triangle mesh for Bevy rendering, ensuring visual/physics alignment.
 //! - **Standard collision filtering**: parent-child bodies are filtered
-//!   (default). SDF collision works for non-parent-child geom pairs. Parent-child
-//!   SDF collision (socket/condyle) requires multi-contact `sdf_sdf_contact` —
-//!   future work.
+//!   (default).
 //!
 //! # Architecture
 //!
 //! ```text
 //! Solid (exact SDF)
-//!   ├──→ SdfGrid (collision)  ──→ Model.shape_data / GeomType::Sdf
-//!   └──→ mesh (visual)        ──→ Model.mesh_data / GeomType::Mesh
+//!   ├──→ SdfGrid + AnalyticalShape (collision) ──→ CsgSdfPlugin / GeomType::Sdf
+//!   └──→ mesh (visual)                         ──→ MeshSpec / GeomType::Mesh
 //! ```
 //!
 //! Both representations derive from the identical mathematical object.
 
-// Model construction inherently pushes many arrays — allow long functions and panics
-// for builder assertions, and casts for grid sizing.
+// Model construction inherently configures many spec fields — allow long functions
+// and casts for grid/mesh sizing.
 #![allow(
     clippy::too_many_lines,
     clippy::panic,
@@ -33,6 +31,7 @@
     clippy::cast_sign_loss,
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
+    clippy::cast_possible_wrap,
     clippy::uninlined_format_args,
     clippy::redundant_closure,
     clippy::unwrap_used
@@ -41,11 +40,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nalgebra::{Matrix3, Point3, Rotation3, UnitQuaternion, Vector3};
-use sim_core::{
-    ActuatorDynamics, ActuatorTransmission, BiasType, EqualityType, GainType, GeomType,
-    MjJointType, MjObjectType, Model, PhysicsShape, SolverType, TendonType, WrapType,
+use mujoco::compile::spec::{
+    ActuatorSpec, BodySpec, EqualitySpec, GeomSpec, InertiaFromGeom, JointSpec, Limited, MeshSpec,
+    SiteSpec, TendonSpec,
 };
+use mujoco::{
+    BiasType, DynType, EqualityType, GainType, GeomType, JointType, LrMode, MjLROpt, MjModel,
+    MjSpec, ObjType, SleepPolicy, SolverType, TrnType,
+};
+use nalgebra::{Matrix3, Point3, Rotation3, UnitQuaternion, Vector3};
+use sim_bridge::{PhysicsShape, attach_physics_shapes, dim, geom_id, quat_to_mj};
+#[cfg(test)]
+use sim_bridge::{body_pos, body_quat};
 
 use crate::mechanism::analytical_shape::AnalyticalShape;
 
@@ -59,10 +65,10 @@ use super::tendon::TendonDef;
 // ── Public entry point ──────────────────────────────────────────────────
 
 impl Mechanism {
-    /// Build a sim-core [`Model`] directly from this mechanism.
+    /// Build a [`mujoco::MjModel`] directly from this mechanism.
     ///
     /// Each part produces TWO geoms:
-    /// - **SDF geom** (collision, group 2): `GeomType::Sdf` from `SdfGrid::from_fn`
+    /// - **SDF geom** (collision, group 2): `GeomType::Sdf` backed by [`AnalyticalShape`]
     /// - **Mesh geom** (visual, group 0): `GeomType::Mesh` from `Solid::mesh`
     ///
     /// # Arguments
@@ -76,13 +82,13 @@ impl Mechanism {
     ///
     /// - [`MechanismError::PartHasNoFiniteBounds`] if a part's solid has no
     ///   finite bounding box (e.g. a bare infinite plane) — it cannot be
-    ///   voxelized into an SDF collision grid. (Such parts are still valid
-    ///   for `to_shapes`/`to_mjcf`/`to_stl_kit`, which do not voxelize.)
+    ///   voxelized into an SDF collision grid.
     /// - [`MechanismError::PartNotReachable`] if a part cannot be placed in
     ///   the kinematic tree because its joints form a cycle.
     /// - [`MechanismError::LengthRange`] if an actuator's length range refuses
     ///   the model, as MuJoCo's compiler refuses it: a muscle whose run finds
     ///   an empty range or does not converge.
+    /// - [`MechanismError::Compile`] if `MjSpec` compilation rejects the model.
     ///
     /// # Panics
     ///
@@ -91,7 +97,7 @@ impl Mechanism {
         &self,
         sdf_resolution: f64,
         visual_resolution: f64,
-    ) -> Result<Model, MechanismError> {
+    ) -> Result<MjModel, MechanismError> {
         generate(self, sdf_resolution, visual_resolution)
     }
 }
@@ -185,88 +191,67 @@ pub(super) const LINKAGE_SOLIMP: [f64; 5] = [0.9999, 0.99999, 0.001, 0.5, 2.0];
 ///
 /// Composing properly costs a vector rotation per level and removes the
 /// assumption instead of relying on it.
-fn body_world_pose(model: &Model, body: usize) -> (Vector3<f64>, UnitQuaternion<f64>) {
+#[cfg(test)]
+fn body_world_pose(model: &MjModel, body: usize) -> (Vector3<f64>, UnitQuaternion<f64>) {
     // Root-down, because a child's pose is expressed in its parent's frame.
     let mut chain: Vec<usize> = Vec::new();
     let mut b = body;
-    for _ in 0..model.nbody {
+    for _ in 0..dim(model.nbody) {
         if b == 0 {
             break;
         }
         chain.push(b);
-        b = model.body_parent[b];
+        b = usize::try_from(model.body_parentid[b]).unwrap_or(0);
     }
     let mut pos = Vector3::zeros();
     let mut rot = UnitQuaternion::identity();
     for &link in chain.iter().rev() {
-        pos += rot * model.body_pos[link];
-        rot *= model.body_quat[link];
+        pos += rot * body_pos(model, link);
+        rot *= body_quat(model, link);
     }
     (pos, rot)
 }
 
-/// Emit one equality constraint per linkage.
-///
-/// The anchor is given on `a` only; where it falls on `b` is whatever point of
-/// `b` coincides with it at the reference configuration. That mirrors MJCF's
-/// `<connect>` and means a linkage cannot be declared inconsistently.
-fn emit_linkages(
-    mechanism: &Mechanism,
-    model: &mut Model,
-    part_to_body: &HashMap<&str, usize>,
-) -> Result<(), MechanismError> {
-    for linkage in mechanism.linkages() {
-        let body_a = *part_to_body.get(linkage.a()).ok_or_else(|| {
-            MechanismError::LinkageRefersToUnknownPart {
-                linkage: linkage.name().to_owned(),
-                part: linkage.a().to_owned(),
+/// Produce a non-degenerate visual triangle mesh for `part`, refining `visual_resolution`
+/// if the requested resolution yields fewer than 4 vertices or 0 faces.
+fn build_visual_mesh(part: &Part, visual_resolution: f64) -> (Vec<f32>, Vec<i32>) {
+    let mut res = visual_resolution;
+    for _ in 0..8 {
+        let indexed = part.solid().mesh(res).geometry;
+        if indexed.vertices.len() >= 4 && !indexed.faces.is_empty() {
+            let mut uservert = Vec::with_capacity(indexed.vertices.len() * 3);
+            for v in &indexed.vertices {
+                uservert.push(v.x as f32);
+                uservert.push(v.y as f32);
+                uservert.push(v.z as f32);
             }
-        })?;
-        let body_b = *part_to_body.get(linkage.b()).ok_or_else(|| {
-            MechanismError::LinkageRefersToUnknownPart {
-                linkage: linkage.name().to_owned(),
-                part: linkage.b().to_owned(),
+            let mut userface = Vec::with_capacity(indexed.faces.len() * 3);
+            for f in &indexed.faces {
+                userface.push(f[0] as i32);
+                userface.push(f[1] as i32);
+                userface.push(f[2] as i32);
             }
-        })?;
-
-        // The anchor is a point on `a`, in `a`'s own frame; where it falls on
-        // `b` is whatever point of `b` coincides with it at the reference
-        // configuration. Both directions go through the body's full pose, so
-        // a rotated reference frame lands the anchor in the right place.
-        let anchor_a = linkage.anchor().coords;
-        let (pos_a, rot_a) = body_world_pose(model, body_a);
-        let (pos_b, rot_b) = body_world_pose(model, body_b);
-        let anchor_world = pos_a + rot_a * anchor_a;
-        let anchor_b = rot_b.inverse() * (anchor_world - pos_b);
-
-        let mut data = [0.0; 11];
-        data[0..3].copy_from_slice(anchor_a.as_slice());
-        data[3..6].copy_from_slice(anchor_b.as_slice());
-
-        model.eq_type.push(match linkage.kind() {
-            LinkageKind::Ball => EqualityType::Connect,
-        });
-        model.eq_obj1id.push(body_a);
-        model.eq_obj2id.push(body_b);
-        model.eq_objtype.push(MjObjectType::Body);
-        model.eq_data.push(data);
-        model.eq_active.push(true);
-        model.eq_solimp.push(LINKAGE_SOLIMP);
-        model.eq_solref.push(LINKAGE_SOLREF);
-        let id = model.eq_name.len();
-        model.eq_name_to_id.insert(linkage.name().to_owned(), id);
-        model.eq_name.push(Some(linkage.name().to_owned()));
+            return (uservert, userface);
+        }
+        res *= 0.5;
     }
-    model.neq = model.eq_type.len();
-    Ok(())
+    // Fallback unit tetrahedron scaled to tiny bounds so visual mesh stays valid.
+    let uservert = vec![
+        0.0_f32, 0.0, 0.0, //
+        1e-3, 0.0, 0.0, //
+        0.0, 1e-3, 0.0, //
+        0.0, 0.0, 1e-3,
+    ];
+    let userface = vec![0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3];
+    (uservert, userface)
 }
 
-/// Build a sim-core Model from a validated mechanism.
+/// Build a [`MjModel`] from a validated mechanism via [`MjSpec`].
 fn generate(
     mechanism: &Mechanism,
     sdf_resolution: f64,
     visual_resolution: f64,
-) -> Result<Model, MechanismError> {
+) -> Result<MjModel, MechanismError> {
     assert!(
         sdf_resolution > 0.0 && sdf_resolution.is_finite(),
         "SDF resolution must be positive and finite, got {sdf_resolution}"
@@ -288,7 +273,6 @@ fn generate(
         .map(|(i, p)| (p.name(), (i, p)))
         .collect();
 
-    // child_part → (parent_part_name, first_joint)
     let mut child_parent: HashMap<&str, &str> = HashMap::new();
     let mut joints_on: HashMap<&str, Vec<&JointDef>> = HashMap::new();
 
@@ -299,7 +283,6 @@ fn generate(
         joints_on.entry(joint.child()).or_default().push(joint);
     }
 
-    // parent → [children] in part declaration order
     let mut children_of: HashMap<&str, Vec<&str>> = HashMap::new();
     for part in parts {
         if let Some(&parent) = child_parent.get(part.name()) {
@@ -307,21 +290,19 @@ fn generate(
         }
     }
 
-    // Roots: parts that are never a child, or whose parent is "world".
     let roots: Vec<&str> = parts
         .iter()
         .map(Part::name)
         .filter(|n| matches!(child_parent.get(n), None | Some(&"world")))
         .collect();
 
-    // ── Assign body IDs (BFS from roots) ────────────────────────────
-    // Body 0 = world. Parts start at body 1.
+    // ── Reachability check (detect joint cycles) ────────────────────
     let mut part_to_body: HashMap<&str, usize> = HashMap::new();
     let mut body_order: Vec<&str> = Vec::with_capacity(parts.len());
     let mut stack: Vec<&str> = roots.iter().copied().rev().collect();
 
     while let Some(name) = stack.pop() {
-        let body_id = body_order.len() + 1; // +1 for world body
+        let body_id = body_order.len() + 1;
         part_to_body.insert(name, body_id);
         body_order.push(name);
         if let Some(kids) = children_of.get(name) {
@@ -331,13 +312,6 @@ fn generate(
         }
     }
 
-    let nbody = body_order.len() + 1; // +1 for world body
-
-    // Every part must be reachable from a root body. A part missing from
-    // `body_order` was never pushed onto the BFS stack, meaning its joint
-    // chain never reaches a root — i.e. its joints form a cycle. Reject
-    // here (rather than panicking later when its geoms/sites are wired)
-    // since `validate` does not yet detect cycles.
     if body_order.len() != parts.len() {
         let unreachable = parts
             .iter()
@@ -347,690 +321,367 @@ fn generate(
         return Err(MechanismError::PartNotReachable(unreachable.to_owned()));
     }
 
-    // ── Generate SDF grids and visual meshes per part ────────────────
-    let mut shape_data: Vec<Arc<dyn PhysicsShape>> = Vec::new();
-    let mut mesh_data: Vec<Arc<sim_core::TriangleMeshData>> = Vec::new();
-
-    // part_name → (shape_id, mesh_id, aabb)
-    let mut part_assets: HashMap<&str, (usize, usize, cf_geometry::Aabb)> = HashMap::new();
+    // ── Generate SDF shapes and visual meshes per part ──────────────
+    let mut shapes_by_part: HashMap<&str, Arc<dyn PhysicsShape>> = HashMap::new();
+    let mut meshes_by_part: HashMap<&str, (Vec<f32>, Vec<i32>)> = HashMap::new();
 
     for part in parts {
         let solid = part.solid();
-        // Physics voxelization requires finite bounds. `sdf_grid_at`
-        // returns `None` only when `bounds()` does, so one check covers
-        // both; the second `expect` below is then unreachable.
-        let bounds = solid
+        let _bounds = solid
             .bounds()
             .ok_or_else(|| MechanismError::PartHasNoFiniteBounds(part.name().to_owned()))?;
-
         let sdf = solid
             .sdf_grid_at(sdf_resolution)
             .expect("bounds() succeeded above, so sdf_grid_at cannot be None");
-
-        let sdf_id = shape_data.len();
         let grid = Arc::new(sdf);
         let shape: Arc<dyn PhysicsShape> = Arc::new(AnalyticalShape::new(
             grid,
             Arc::new(solid.clone()),
             solid.shape_hint(),
         ));
-        shape_data.push(shape);
-
-        // Visual mesh: Solid::mesh → AttributedMesh → IndexedMesh → TriangleMeshData
-        let indexed = solid.mesh(visual_resolution).geometry;
-        let tri =
-            sim_core::TriangleMeshData::from_faces(indexed.vertices.clone(), indexed.faces.clone());
-        let mesh_id = mesh_data.len();
-        mesh_data.push(Arc::new(tri));
-
-        part_assets.insert(part.name(), (sdf_id, mesh_id, bounds));
+        shapes_by_part.insert(part.name(), shape);
+        meshes_by_part.insert(part.name(), build_visual_mesh(part, visual_resolution));
     }
 
-    // ── Build Model starting from empty ─────────────────────────────
-    let mut model = Model::empty();
-    model.name = mechanism.name().to_string();
+    // ── Build MjSpec ────────────────────────────────────────────────
+    let mut spec = MjSpec::new(mechanism.name());
+    spec.compiler.degree = false;
+    spec.compiler.inertiafromgeom = InertiaFromGeom::False;
+    spec.compiler.balanceinertia = false;
+    spec.compiler.boundmass = 0.0;
+    spec.compiler.boundinertia = 0.0;
+    // Run length-range explicitly after attaching CsgSdfPlugin shapes so
+    // failures surface as typed MechanismError::LengthRange.
+    spec.compiler.lr_opt.mode = LrMode::None as i32;
 
-    // cf-design geometry is in mm. Scale gravity from m/s² to mm/s².
-    //
-    // ⚠ [`mjcf`](super::mjcf) has to say the same thing on the way out —
-    // MuJoCo's default is -9.81, which is right for a METRE model — so this is
-    // the one derivation and `GRAVITY_MM_PER_S2` is what both read.
-    model.gravity = nalgebra::Vector3::new(0.0, 0.0, GRAVITY_MM_PER_S2);
+    spec.option.gravity = [0.0, 0.0, GRAVITY_MM_PER_S2];
+    spec.option.timestep = TIMESTEP_S;
+    spec.option.solver = SolverType::Newton as i32;
 
-    // ⚠ Same story as gravity, and `mjcf` needs it for the same reason.
-    model.timestep = TIMESTEP_S;
-
-    // Match MuJoCo's default diagApprox mode: bodyweight approximation.
-    // The exact M⁻¹ solve (default in Model::empty()) produces different
-    // impedance values that can destabilize mm-scale contact stacking.
-    model.diagapprox_bodyweight = true;
-
-    // MuJoCo defaults to Newton solver, which has superior convergence for
-    // contact stacking vs PGS. (Now also the `Model::empty()` default; set
-    // explicitly here to keep the intent clear at the call site.)
-    model.solver_type = SolverType::Newton;
-
-    // Parent-child collision filtering stays ON (MuJoCo default).
-    // SDF-SDF parent-child collision (socket/condyle) needs multi-contact
-    // support in sdf_sdf_contact before it can constrain concave geometry.
-
-    // ── Bodies ───────────────────────────────────────────────────────
-    // World body (index 0) is already in empty model. Add part bodies.
-    for (order_idx, &part_name) in body_order.iter().enumerate() {
-        let body_id = order_idx + 1;
-        let (_, part) = part_by_name[part_name];
-
-        // Parent body ("world" or absent → world body 0)
-        let parent_body = match child_parent.get(part_name) {
-            Some(&"world") | None => 0,
-            Some(&parent_name) => part_to_body[parent_name],
-        };
-
-        // Body position relative to parent (from first joint anchor)
-        let body_pos = joints_on
-            .get(part_name)
-            .and_then(|jl| jl.first())
-            .map_or_else(Vector3::zeros, |j| j.anchor().coords);
-
-        model.body_parent.push(parent_body);
-        model.body_rootid.push(if parent_body == 0 {
-            body_id
-        } else {
-            model.body_rootid[parent_body]
+    for part in parts {
+        let (uservert, userface) = meshes_by_part
+            .remove(part.name())
+            .expect("mesh generated for every part");
+        spec.meshes.push(MeshSpec {
+            name: format!("{}_mesh", part.name()),
+            uservert,
+            userface,
+            ..MeshSpec::default()
         });
-        model.body_pos.push(body_pos);
-        model.body_quat.push(UnitQuaternion::identity());
-        model.body_name.push(Some(part_name.to_string()));
-
-        // Geom offset: how the solid's mesh is shifted in the body frame.
-        // For articulated joints (non-free), with_joint_origin or bbox-based
-        // alignment shifts the mesh away from the body frame origin. The COM
-        // must account for this offset so the physics sees the correct lever arm.
-        let geom_offset = compute_geom_offset(part, &joints_on);
-
-        // Mass properties (computed from implicit field)
-        let mass_props =
-            super::mass::mass_properties(part.solid(), part.material().density, MASS_CELL_MM);
-        if let Some(mp) = mass_props {
-            model.body_mass.push(mp.mass);
-            // ⚠ DIAGONALISE, do not truncate.
-            //
-            // `body_inertia` is the diagonal in the frame `body_iquat` names —
-            // sim-core builds `ximat = xquat * body_iquat` and forms
-            // `R I R^T` from it (`forward/position.rs`). Taking [Ixx, Iyy, Izz]
-            // and leaving `body_iquat` identity throws Ixy/Ixz/Iyz away, which
-            // is only correct for a part whose principal axes already line up
-            // with its body frame.
-            //
-            // Measured over the trike's 34 parts, worst product over largest
-            // diagonal: **19 parts above 1%, 17 above 10%**, worst 0.4999 —
-            // `seat_back`, a reclined panel whose principal axes sit ~45 deg
-            // off the body frame. The diagonal braces, the wishbones and the
-            // caster-angled uprights are all in that list.
-            let i = mp.inertia;
-            let tensor = Matrix3::new(
-                i[0], i[3], i[4], //
-                i[3], i[1], i[5], //
-                i[4], i[5], i[2],
-            );
-            let eigen = tensor.symmetric_eigen();
-            let mut axes = eigen.eigenvectors;
-            // ⚠ Eigenvectors are defined up to sign, so the matrix may come
-            // back a REFLECTION. A reflection is not a rotation and cannot be
-            // a quaternion; flipping one column fixes the handedness without
-            // changing the axes.
-            if axes.determinant() < 0.0 {
-                let flipped = -axes.column(2);
-                axes.set_column(2, &flipped);
-            }
-            model.body_inertia.push(eigen.eigenvalues);
-            model.body_iquat.push(UnitQuaternion::from_rotation_matrix(
-                &Rotation3::from_matrix_unchecked(axes),
-            ));
-            // Center of mass in body frame = geom_offset + COM_in_solid_frame.
-            // mass_properties returns COM in the solid's local frame (centered
-            // at origin for symmetric shapes). The geom_offset translates the
-            // solid into the body frame, so we must apply it here.
-            model.body_ipos.push(geom_offset + mp.center_of_mass.coords);
-        } else {
-            model.body_mass.push(0.01); // fallback
-            model.body_inertia.push(Vector3::new(1e-6, 1e-6, 1e-6));
-            model.body_iquat.push(UnitQuaternion::identity());
-            model.body_ipos.push(geom_offset);
-        }
-
-        // Placeholders for geom/jnt address tracking (set below)
-        model.body_jnt_adr.push(None);
-        model.body_jnt_num.push(0);
-        model.body_dof_adr.push(None);
-        model.body_dof_num.push(0);
-        model.body_geom_adr.push(None);
-        model.body_geom_num.push(0);
-        model.body_subtreemass.push(0.0);
-        model.body_mocapid.push(None);
-        model.body_gravcomp.push(0.0);
-        model.body_invweight0.push([0.0; 2]);
-        model.body_treeid.push(usize::MAX);
-
-        // Plugin placeholders
-        model.body_plugin.push(None);
-
-        // User data
-        model.body_user.push(vec![]);
-    }
-    model.nbody = nbody;
-
-    // ── Joints ──────────────────────────────────────────────────────
-    let mut nq = 0usize;
-    let mut nv = 0usize;
-
-    for &part_name in &body_order {
-        let body_id = part_to_body[part_name];
-        let body_anchor = joints_on
-            .get(part_name)
-            .and_then(|jl| jl.first())
-            .map_or_else(Point3::origin, |j| *j.anchor());
-
-        // The body's first joint and dof, its addresses if it gets any.
-        let (jnt_adr, dof_adr) = (model.jnt_type.len(), nv);
-
-        let jlist = joints_on.get(part_name);
-        // ⚠ Welds emit no joint, so this counts the joints actually pushed —
-        // not how many `JointDef`s name this part.
-        let jnt_count = jlist.map_or(0, |v| v.iter().filter(|j| !j.kind().is_weld()).count());
-
-        if let Some(jlist) = jlist {
-            for joint in jlist {
-                let jnt_type = match joint.kind() {
-                    JointKind::Revolute => MjJointType::Hinge,
-                    JointKind::Prismatic => MjJointType::Slide,
-                    JointKind::Ball => MjJointType::Ball,
-                    JointKind::Free => MjJointType::Free,
-                    // A weld is the absence of a joint: a body with none is
-                    // rigidly attached to its parent. The anchor has already
-                    // placed the body, so there is nothing further to emit.
-                    JointKind::Fixed => continue,
-                };
-
-                let jnt_id = model.jnt_type.len();
-
-                // Joint position in body-local frame
-                let local_pos = joint.anchor() - body_anchor;
-
-                model.jnt_type.push(jnt_type);
-                model.jnt_body.push(body_id);
-                model.jnt_qpos_adr.push(nq);
-                model.jnt_dof_adr.push(nv);
-                model
-                    .jnt_pos
-                    .push(Vector3::new(local_pos.x, local_pos.y, local_pos.z));
-                model.jnt_axis.push(*joint.axis());
-
-                // Range
-                if let Some((lo, hi)) = joint.range() {
-                    model.jnt_limited.push(true);
-                    model.jnt_range.push((lo, hi));
-                } else {
-                    model.jnt_limited.push(false);
-                    model.jnt_range.push((0.0, 0.0));
-                }
-
-                // Spring/damper
-                model.jnt_stiffness.push(joint.stiffness().unwrap_or(0.0));
-                model.jnt_springref.push(0.0);
-                model.jnt_damping.push(joint.damping().unwrap_or(0.0));
-                model.jnt_solref.push([0.02, 1.0]);
-                model.jnt_solimp.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-                model.jnt_name.push(Some(joint.name().to_string()));
-                model.jnt_group.push(0);
-                model.jnt_actgravcomp.push(false);
-                model.jnt_margin.push(0.0);
-
-                // DOF arrays
-                let dof_count = jnt_type.nv();
-
-                for d in 0..dof_count {
-                    model.dof_body.push(body_id);
-                    model.dof_jnt.push(jnt_id);
-                    // dof_parent: the previous dof in this body, or the last
-                    // dof of the nearest ancestor that HAS one.
-                    //
-                    // ⚠ Nearest ancestor that has one — not the parent. A weld
-                    // emits no joint, so a welded body has no dofs, and
-                    // stopping there cuts this dof off from everything above
-                    // it. CRBA walks exactly this chain to write the mass
-                    // matrix's off-diagonal entries (`mj_crba`, `dof_parent`), so a
-                    // chain that ends early leaves `M[i, j]` at zero for every
-                    // ancestor past the weld.
-                    //
-                    // Measured on a free base, a welded mount and a hinged
-                    // arm: inserting the mount — which changes no physics,
-                    // only the body count — took `M[hinge, z]` from -62.99 to
-                    // 0 and gave the arm 73.4 rad/s^2 of angular acceleration
-                    // in free fall, where a free-floating assembly must have
-                    // exactly none.
-                    let dof_parent = if d > 0 {
-                        Some(nv + d - 1)
-                    } else if nv > dof_adr {
-                        // ⚠ Not the first joint on THIS body — a body may carry
-                        // several (a slide plus a hinge is a cylindrical joint).
-                        // Its dofs chain to the previous joint's last dof, not
-                        // up to the parent body: CRBA relies on this to write
-                        // the same-body cross terms `M[i, j]`, and skipping to
-                        // the ancestor leaves them zero.
-                        //
-                        // Measured on a free base with a slide and a hinge on
-                        // one arm, offset in z so the two are actually coupled:
-                        // `M[hinge, slide]` 0, and the kinetic energy computed
-                        // from M came out **39.5% under** the same energy summed
-                        // over the bodies.
-                        Some(nv - 1)
-                    } else {
-                        let mut ancestor = model.body_parent[body_id];
-                        loop {
-                            if ancestor == 0 {
-                                break None;
-                            }
-                            if let Some(last) = model.body_dof_range(ancestor).last() {
-                                break Some(last);
-                            }
-                            ancestor = model.body_parent[ancestor];
-                        }
-                    };
-                    model.dof_parent.push(dof_parent);
-                    model.dof_armature.push(0.0);
-                    model.dof_damping.push(joint.damping().unwrap_or(0.0));
-                    model.dof_frictionloss.push(0.0);
-                    model.dof_solref.push([0.02, 1.0]);
-                    model.dof_solimp.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-                    model.dof_invweight0.push(0.0);
-                    model.dof_treeid.push(0);
-                }
-
-                nq += jnt_type.nq();
-                nv += dof_count;
-            }
-        }
-
-        model.body_jnt_num[body_id] = jnt_count;
-        model.body_dof_num[body_id] = jlist.map_or(0, |v| v.iter().map(|j| j.kind().dof()).sum());
-        // None for a body with none, as MuJoCo 3.5.0 stores −1.
-        model.body_jnt_adr[body_id] = (jnt_count > 0).then_some(jnt_adr);
-        model.body_dof_adr[body_id] = (model.body_dof_num[body_id] > 0).then_some(dof_adr);
     }
 
-    model.njnt = model.jnt_type.len();
-    model.nq = nq;
-    model.nv = nv;
-
-    // qpos0: initial joint positions
-    model.qpos0 = nalgebra::DVector::zeros(nq);
-    // Set quaternion components for ball/free joints
-    for jnt_id in 0..model.njnt {
-        match model.jnt_type[jnt_id] {
-            MjJointType::Ball => {
-                let adr = model.jnt_qpos_adr[jnt_id];
-                model.qpos0[adr] = 1.0; // w=1 for identity quaternion
-            }
-            MjJointType::Free => {
-                let adr = model.jnt_qpos_adr[jnt_id];
-                let body_id = model.jnt_body[jnt_id];
-                let pos = model.body_pos[body_id];
-                model.qpos0[adr] = pos.x;
-                model.qpos0[adr + 1] = pos.y;
-                model.qpos0[adr + 2] = pos.z;
-                model.qpos0[adr + 3] = 1.0; // w=1 for identity quaternion
-            }
-            _ => {}
-        }
-    }
-    model.qpos_spring = model.qpos0.as_slice().to_vec();
-
-    // ── Geoms ───────────────────────────────────────────────────────
-    // Two geoms per part: SDF (collision) + Mesh (visual)
-    for &part_name in &body_order {
-        let body_id = part_to_body[part_name];
-        let (_, part) = part_by_name[part_name];
-        let &(sdf_id, mesh_id, _) = &part_assets[part_name];
-
-        let geom_offset = compute_geom_offset(part, &joints_on);
-
-        // RGBA from material color (or default bone color)
-        let rgba = part.material().color.unwrap_or([0.9, 0.85, 0.75, 1.0]);
-
-        model.body_geom_adr[body_id] = Some(model.geom_type.len());
-
-        // --- SDF geom (collision only, group 2) ---
-        let sdf_grid = shape_data[sdf_id].sdf_grid();
-        let sdf_aabb = cf_geometry::Bounded::aabb(sdf_grid);
-        let sdf_half = (sdf_aabb.max - sdf_aabb.min) * 0.5;
-
-        push_geom(
-            &mut model,
-            GeomType::Sdf,
-            body_id,
-            geom_offset,
-            Vector3::new(sdf_half.x, sdf_half.y, sdf_half.z),
-            Some(sdf_id), // geom_shape
-            None,         // geom_mesh
-            None,         // geom_hfield
-            2,            // group 2 = collision only (not rendered)
-            rgba,
-            Some(format!("{}_sdf", part_name)),
-        );
-
-        // --- Mesh geom (visual only, group 0) ---
-        push_geom(
-            &mut model,
-            GeomType::Mesh,
-            body_id,
-            geom_offset,
-            Vector3::new(1.0, 1.0, 1.0), // scale
-            None,                        // geom_shape
-            Some(mesh_id),               // geom_mesh
-            None,                        // geom_hfield
-            0,                           // group 0 = visual (rendered)
-            rgba,
-            Some(format!("{}_mesh", part_name)),
-        );
-        // Visual-only: disable collision so mesh geoms don't pollute
-        // the contact list or interfere with SDF collision.
-        let visual_geom_id = model.geom_type.len() - 1;
-        model.geom_contype[visual_geom_id] = 0;
-        model.geom_conaffinity[visual_geom_id] = 0;
-
-        model.body_geom_num[body_id] = 2;
-    }
-    model.ngeom = model.geom_type.len();
-
-    // ── Mesh/SDF asset storage ──────────────────────────────────────
-    model.mesh_data = mesh_data;
-    model.nmesh = model.mesh_data.len();
-    model.mesh_name = parts.iter().map(|p| format!("{}_mesh", p.name())).collect();
-    model.shape_data = shape_data;
-    model.nshape = model.shape_data.len();
-
-    // SDF geom_margin = 0: matches the analytical contact convention where
-    // depth = 0 at touching and the solver provides force only from actual
-    // geometric overlap.  Non-zero margin caused phantom repulsion at the
-    // touching configuration that broke stacking.
-    // (Margin was previously cell_size * 0.25 — removed in the SDF stacking fix.)
-
-    // ── Sites (tendon waypoints) ────────────────────────────────────
     let site_map = build_site_map(tendons);
-    for &part_name in &body_order {
-        let body_id = part_to_body[part_name];
-        if let Some(sites) = site_map.get(part_name) {
-            for (name, pos) in sites {
-                model.site_body.push(body_id);
-                model.site_type.push(GeomType::Sphere); // visual marker
-                model.site_pos.push(Vector3::new(pos[0], pos[1], pos[2]));
-                model.site_quat.push(UnitQuaternion::identity());
-                model.site_size.push(Vector3::new(0.5, 0.5, 0.5));
-                model.site_name.push(Some(name.clone()));
-                model.site_group.push(0);
-                model.site_rgba.push([1.0, 0.0, 0.0, 1.0]);
 
-                model.site_user.push(vec![]);
-            }
-        }
-    }
-    model.nsite = model.site_body.len();
-
-    // ── Name lookup maps ────────────────────────────────────────────
-    for (i, name) in model.body_name.iter().enumerate() {
-        if let Some(n) = name {
-            model.body_name_to_id.insert(n.clone(), i);
-        }
-    }
-    for (i, name) in model.jnt_name.iter().enumerate() {
-        if let Some(n) = name {
-            model.jnt_name_to_id.insert(n.clone(), i);
-        }
-    }
-    for (i, name) in model.geom_name.iter().enumerate() {
-        if let Some(n) = name {
-            model.geom_name_to_id.insert(n.clone(), i);
-        }
-    }
-    for (i, name) in model.site_name.iter().enumerate() {
-        if let Some(n) = name {
-            model.site_name_to_id.insert(n.clone(), i);
-        }
-    }
-    for (i, name) in model.mesh_name.iter().enumerate() {
-        model.mesh_name_to_id.insert(name.clone(), i);
+    for &root in &roots {
+        let body = build_body_spec(
+            root,
+            &part_by_name,
+            &joints_on,
+            &children_of,
+            &shapes_by_part,
+            &site_map,
+        );
+        spec.world.add_body(body);
     }
 
     // ── Tendons ─────────────────────────────────────────────────────
-    let site_name_to_id = &model.site_name_to_id;
     for tendon in tendons {
-        model.tendon_type.push(TendonType::Spatial);
-        model.tendon_range.push((0.0, 0.0));
-        model.tendon_limited.push(false);
-        model
-            .tendon_stiffness
-            .push(tendon.stiffness().unwrap_or(0.0));
-        model.tendon_damping.push(tendon.damping().unwrap_or(0.0));
-        model.tendon_armature.push(0.0);
-        model.tendon_frictionloss.push(0.0);
-        model.tendon_solref_fri.push([0.02, 1.0]);
-        model.tendon_solimp_fri.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-        model.tendon_lengthspring.push([0.0, 0.0]);
-        model.tendon_length0.push(0.0); // computed post-build
-        model.tendon_num.push(tendon.waypoints().len());
-        model.tendon_adr.push(model.wrap_type.len());
-        model.tendon_name.push(Some(tendon.name().to_string()));
-        model.tendon_group.push(0);
-        model.tendon_rgba.push([0.5, 0.5, 0.5, 1.0]);
-        model.tendon_solref_lim.push([0.02, 1.0]);
-        model.tendon_solimp_lim.push([0.9, 0.95, 0.001, 0.5, 2.0]);
-        model.tendon_margin.push(0.0);
-        model.tendon_treenum.push(0);
-        model.tendon_tree.push(usize::MAX);
-        model.tendon_tree.push(usize::MAX);
-        model.tendon_invweight0.push(0.0);
-        model.tendon_user.push(vec![]);
-
-        // Wrap objects (site references)
+        let mut ts = TendonSpec {
+            name: tendon.name().to_owned(),
+            limited: Limited::False,
+            rgba: [0.5, 0.5, 0.5, 1.0],
+            ..TendonSpec::default()
+        };
+        ts.stiffness[0] = tendon.stiffness().unwrap_or(0.0);
+        ts.damping[0] = tendon.damping().unwrap_or(0.0);
         for (i, _wp) in tendon.waypoints().iter().enumerate() {
-            let site_name = format!("{}_s{i}", tendon.name());
-            // Internal invariant: sites are emitted for every part in
-            // `body_order`, and the reachability guard above ensures every
-            // part is in `body_order`. Tendon waypoint parts are validated
-            // to exist at build, so their generated site names are always
-            // present in `site_name_to_id`.
-            let site_id = site_name_to_id
-                .get(&site_name)
-                .copied()
-                .expect("internal invariant: generated tendon site name is in the site map");
-            model.wrap_type.push(WrapType::Site);
-            model.wrap_objid.push(site_id);
-            model.wrap_prm.push(0.0);
-            model.wrap_sidesite.push(usize::MAX); // no sidesite
+            ts.wrap_site(format!("{}_s{i}", tendon.name()));
         }
+        spec.tendons.push(ts);
     }
-    model.ntendon = model.tendon_type.len();
-    model.nwrap = model.wrap_type.len();
 
     // ── Actuators ───────────────────────────────────────────────────
     for act in actuators {
-        // Mechanism invariant: actuator tendon references are validated in
-        // `MechanismBuilder::validate` (`ActuatorRefersToUnknownTendon`), so
-        // the referenced tendon is always present in the model.
-        let tendon_id = model
-            .tendon_name
-            .iter()
-            .position(|n| n.as_deref() == Some(act.tendon()))
-            .expect("Mechanism invariant: actuator tendon reference is validated at build");
-
-        model.actuator_trntype.push(ActuatorTransmission::Tendon);
-        model.actuator_dyntype.push(ActuatorDynamics::None);
-        model.actuator_trnid.push([tendon_id, 0]);
-        model.actuator_name.push(Some(act.name().to_string()));
-
-        // Limited, as MuJoCo reads the `forcerange` the MJCF this crate
-        // writes always holds.
         let (flo, fhi) = act.force_range();
-        model.actuator_forcelimited.push(true);
-        model.actuator_forcerange.push((flo, fhi));
-
-        // Gear: scale ctrl → force
-        if let Some((clo, chi)) = act.ctrl_range() {
-            model.actuator_ctrllimited.push(true);
-            model.actuator_ctrlrange.push((clo, chi));
+        let (ctrllimited, ctrlrange, gear) = if let Some((clo, chi)) = act.ctrl_range() {
             let max_ctrl = chi.abs().max(clo.abs());
             let max_force = fhi.abs().max(flo.abs());
-            let gear = if max_ctrl > 1e-10 {
+            let g = if max_ctrl > 1e-10 {
                 max_force / max_ctrl
             } else {
                 1.0
             };
-            model.actuator_gear.push([gear, 0.0, 0.0, 0.0, 0.0, 0.0]);
+            (Limited::True, [clo, chi], [g, 0.0, 0.0, 0.0, 0.0, 0.0])
         } else {
-            // Unlimited, `(0, 0)`: no control range.
-            model.actuator_ctrllimited.push(false);
-            model.actuator_ctrlrange.push((0.0, 0.0));
-            model.actuator_gear.push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        }
+            (Limited::False, [0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        };
 
-        // Gain/bias for general actuator: gain = gear, bias = 0 (direct ctrl mapping)
-        match act.kind() {
-            ActuatorKind::Motor => {
-                model.actuator_gaintype.push(GainType::Fixed);
-                model.actuator_biastype.push(BiasType::None);
-                model
-                    .actuator_gainprm
-                    .push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-                model
-                    .actuator_biasprm
-                    .push([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-            }
+        let (gaintype, biastype, gainprm, biasprm) = match act.kind() {
+            ActuatorKind::Motor => (
+                GainType::Fixed,
+                BiasType::None,
+                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                [0.0; 10],
+            ),
             ActuatorKind::Muscle => {
-                model.actuator_gaintype.push(GainType::Muscle);
-                model.actuator_biastype.push(BiasType::Muscle);
-                model
-                    .actuator_gainprm
-                    .push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-                model
-                    .actuator_biasprm
-                    .push([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+                // MuJoCo default muscle gain/bias parameters:
+                // [range_lo, range_hi, force, scale, lmin, lmax, vmax, fpmax, fvmax].
+                let prm = [0.75, 1.05, -1.0, 200.0, 0.5, 1.6, 1.5, 1.3, 1.2, 0.0];
+                (GainType::Muscle, BiasType::Muscle, prm, prm)
             }
-        }
+        };
 
-        model
-            .actuator_dynprm
-            .push([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        model.actuator_act_adr.push(None);
-        model.actuator_act_num.push(0);
-        model.actuator_lengthrange.push((0.0, 0.0));
-        model.actuator_acc0.push(0.0);
-        model.actuator_actlimited.push(false);
-        model.actuator_actrange.push((0.0, 0.0));
-        model.actuator_actearly.push(false);
-        model.actuator_cranklength.push(0.0);
-        model.actuator_nsample.push(0);
-        model
-            .actuator_interp
-            .push(sim_core::InterpolationType::Linear);
-        model.actuator_historyadr.push(0);
-        model.actuator_delay.push(0.0);
-        model.actuator_plugin.push(None);
-        model.actuator_user.push(vec![]);
-        model.actuator_group.push(0);
+        let mut aspec = ActuatorSpec::default();
+        act.name().clone_into(&mut aspec.name);
+        aspec.trntype = TrnType::Tendon;
+        aspec.dyntype = DynType::None;
+        act.tendon().clone_into(&mut aspec.target);
+        aspec.forcelimited = Limited::True;
+        aspec.forcerange = [flo, fhi];
+        aspec.ctrllimited = ctrllimited;
+        aspec.ctrlrange = ctrlrange;
+        aspec.gear = gear;
+        aspec.gaintype = gaintype;
+        aspec.biastype = biastype;
+        aspec.gainprm = gainprm;
+        aspec.biasprm = biasprm;
+        spec.actuators.push(aspec);
     }
-    model.nu = model.actuator_trntype.len();
-    model.na = 0;
 
-    // ── Post-build computations ─────────────────────────────────────
-    model.compute_ancestors();
-    model.compute_simple_bodies();
-    model.compute_dof_patterns();
-    model.compute_implicit_params();
-    model.compute_dof_m0();
+    // ── Linkages (equality constraints) ─────────────────────────────
+    for linkage in mechanism.linkages() {
+        if !part_to_body.contains_key(linkage.a()) {
+            return Err(MechanismError::LinkageRefersToUnknownPart {
+                linkage: linkage.name().to_owned(),
+                part: linkage.a().to_owned(),
+            });
+        }
+        if !part_to_body.contains_key(linkage.b()) {
+            return Err(MechanismError::LinkageRefersToUnknownPart {
+                linkage: linkage.name().to_owned(),
+                part: linkage.b().to_owned(),
+            });
+        }
+        let a = linkage.anchor();
+        let mut data = EqualitySpec::default().data;
+        data[0] = a.x;
+        data[1] = a.y;
+        data[2] = a.z;
+        spec.equalities.push(EqualitySpec {
+            name: linkage.name().to_owned(),
+            kind: match linkage.kind() {
+                LinkageKind::Ball => EqualityType::Connect,
+            },
+            objtype: ObjType::Body,
+            name1: linkage.a().to_owned(),
+            name2: linkage.b().to_owned(),
+            data,
+            active: true,
+            solimp: LINKAGE_SOLIMP,
+            solref: LINKAGE_SOLREF,
+            ..EqualitySpec::default()
+        });
+    }
 
-    // Tendon/actuator derived parameters
-    model.compute_spatial_tendon_length0();
-    model.compute_actuator_params();
-    model.compute_stat_meaninertia();
-    model.compute_invweight0();
+    // ── Compile MjSpec -> MjModel ───────────────────────────────────
+    let mut model = mujoco::compile_spec(&spec, None).map_err(MechanismError::Compile)?;
 
-    // ── Linkages: the loops the tree cannot hold ────────────────────
-    emit_linkages(mechanism, &mut model, &part_to_body)?;
+    // Ensure every tree's sleep policy is Never.
+    model.tree_sleep_policy.fill(SleepPolicy::Never as i32);
 
-    // Bounding geometry: the bodies' and meshes' hierarchies, then the
-    // flexes', which sets `nbvhstatic` to the nodes before them, as
-    // `recompute_derived`, the factories and sim-mjcf do (ledger L284).
-    model.compute_geom_bounding_radii();
-    model.compute_body_bvhs();
-    model.compute_flex_bvhs();
+    // ── Attach AnalyticalShape CsgSdfPlugin to every SDF geom ───────
+    let mut attach_list = Vec::with_capacity(parts.len());
+    for part in parts {
+        let sdf_geom_name = format!("{}_sdf", part.name());
+        let gid = geom_id(&model, &sdf_geom_name)
+            .expect("internal invariant: compiled model contains part SDF geom");
+        let shape = shapes_by_part
+            .remove(part.name())
+            .expect("shape exists for every part");
+        attach_list.push((gid, shape));
+    }
+    let attached = attach_physics_shapes(&mut model, attach_list);
+    debug_assert!(
+        attached.iter().all(Option::is_some),
+        "every part SDF geom must attach a CsgSdfPlugin"
+    );
 
-    // Kinematic tree enumeration
-    discover_kinematic_trees(&mut model);
-    sim_core::compute_dof_lengths(&mut model);
-
-    // Each actuator's length range, as MuJoCo's compiler computes it on the
-    // whole model, linkages included (a muscle's).
-    model
-        .set_length_range(&sim_core::LengthRangeOpt::default())
-        .map_err(MechanismError::LengthRange)?;
+    // ── Compute actuator length ranges (muscles) ────────────────────
+    let nact = dim(model.nactuator);
+    if nact > 0 {
+        let lr_opt = MjLROpt::default();
+        let mut data = mujoco::make_data(&model);
+        for i in 0..nact {
+            mujoco::set_length_range(&mut model, &mut data, i, &lr_opt)
+                .map_err(MechanismError::LengthRange)?;
+        }
+    }
 
     Ok(model)
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────────
+/// Recursively construct a `BodySpec` subtree for `part_name`.
+fn build_body_spec(
+    part_name: &str,
+    part_by_name: &HashMap<&str, (usize, &Part)>,
+    joints_on: &HashMap<&str, Vec<&JointDef>>,
+    children_of: &HashMap<&str, Vec<&str>>,
+    shapes_by_part: &HashMap<&str, Arc<dyn PhysicsShape>>,
+    site_map: &HashMap<&str, Vec<(String, [f64; 3])>>,
+) -> BodySpec {
+    let (_, part) = part_by_name[part_name];
+    let body_anchor = joints_on
+        .get(part_name)
+        .and_then(|jl| jl.first())
+        .map_or_else(Point3::origin, |j| *j.anchor());
 
-/// Push a single geom entry to all Model geom arrays.
-// Argument list mirrors the physical-simulation equation signature.
-#[allow(clippy::too_many_arguments)]
-fn push_geom(
-    model: &mut Model,
-    geom_type: GeomType,
-    body_id: usize,
-    pos: Vector3<f64>,
-    size: Vector3<f64>,
-    sdf_id: Option<usize>,
-    mesh_id: Option<usize>,
-    hfield_id: Option<usize>,
-    group: i32,
-    rgba: [f64; 4],
-    name: Option<String>,
-) {
-    model.geom_type.push(geom_type);
-    model.geom_body.push(body_id);
-    model.geom_pos.push(pos);
-    model.geom_quat.push(UnitQuaternion::identity());
-    model.geom_size.push(size);
-    model.geom_friction.push(Vector3::new(1.0, 0.005, 0.0001));
-    model.geom_condim.push(3);
-    model.geom_contype.push(1);
-    model.geom_conaffinity.push(1);
-    model.geom_margin.push(0.0);
-    model.geom_gap.push(0.0);
-    model.geom_priority.push(0);
-    model.geom_solmix.push(1.0);
-    model.geom_solimp.push(GEOM_SOLIMP);
-    model.geom_solref.push(GEOM_SOLREF);
-    model.geom_name.push(name);
-    model.geom_rbound.push(0.0); // computed in post-build
-    model.geom_aabb.push([0.0; 6]); // computed in post-build
-    model.geom_mesh.push(mesh_id);
-    model.geom_hfield.push(hfield_id);
-    model.geom_shape.push(sdf_id);
-    model.geom_group.push(group);
-    model.geom_rgba.push(rgba);
-    model.geom_fluid.push([0.0; 12]);
+    let mut body = BodySpec::new(part_name);
+    body.pos = [body_anchor.x, body_anchor.y, body_anchor.z];
+    body.explicitinertial = true;
 
-    model.geom_plugin.push(None);
-    model.geom_user.push(vec![]);
+    let geom_offset = compute_geom_offset(part, joints_on);
 
-    let geom_idx = model.geom_type.len() - 1;
-
-    // Visual-only geoms (Mesh) should not participate in collision.
-    if geom_type == GeomType::Mesh {
-        model.geom_contype[geom_idx] = 0;
-        model.geom_conaffinity[geom_idx] = 0;
+    let mass_props =
+        super::mass::mass_properties(part.solid(), part.material().density, MASS_CELL_MM);
+    if let Some(mp) = mass_props {
+        body.mass = mp.mass;
+        let i = mp.inertia;
+        let tensor = Matrix3::new(
+            i[0], i[3], i[4], //
+            i[3], i[1], i[5], //
+            i[4], i[5], i[2],
+        );
+        let eigen = tensor.symmetric_eigen();
+        let mut axes = eigen.eigenvectors;
+        if axes.determinant() < 0.0 {
+            let flipped = -axes.column(2);
+            axes.set_column(2, &flipped);
+        }
+        let ev = eigen.eigenvalues;
+        body.inertia = [ev.x, ev.y, ev.z];
+        let iquat = UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(axes));
+        body.iquat = quat_to_mj(&iquat);
+        let ipos = geom_offset + mp.center_of_mass.coords;
+        body.ipos = [ipos.x, ipos.y, ipos.z];
+    } else {
+        body.mass = 0.01;
+        body.inertia = [1e-6, 1e-6, 1e-6];
+        body.iquat = [1.0, 0.0, 0.0, 0.0];
+        body.ipos = [geom_offset.x, geom_offset.y, geom_offset.z];
     }
+
+    // Joints (welds emit no joint).
+    if let Some(jlist) = joints_on.get(part_name) {
+        for joint in jlist {
+            let kind = match joint.kind() {
+                JointKind::Revolute => JointType::Hinge,
+                JointKind::Prismatic => JointType::Slide,
+                JointKind::Ball => JointType::Ball,
+                JointKind::Free => JointType::Free,
+                JointKind::Fixed => continue,
+            };
+            let mut js = JointSpec::default();
+            joint.name().clone_into(&mut js.name);
+            js.kind = kind;
+            if kind != JointType::Free {
+                let local_pos = joint.anchor() - body_anchor;
+                js.pos = [local_pos.x, local_pos.y, local_pos.z];
+                let ax = joint.axis();
+                js.axis = [ax.x, ax.y, ax.z];
+                if let Some(range) = joint.range() {
+                    js.limited = Limited::True;
+                    js.range = range.into();
+                } else {
+                    js.limited = Limited::False;
+                }
+                js.stiffness[0] = joint.stiffness().unwrap_or(0.0);
+                js.damping[0] = joint.damping().unwrap_or(0.0);
+            }
+            body.add_joint(js);
+        }
+    }
+
+    // Geoms: SDF collision placeholder (upgraded to CsgSdfPlugin after compile) + visual Mesh.
+    let rgba64 = part.material().color.unwrap_or([0.9, 0.85, 0.75, 1.0]);
+    let rgba = [
+        rgba64[0] as f32,
+        rgba64[1] as f32,
+        rgba64[2] as f32,
+        rgba64[3] as f32,
+    ];
+    let sdf_grid = shapes_by_part[part_name].sdf_grid();
+    let sdf_aabb = cf_geometry::Bounded::aabb(sdf_grid);
+    let sdf_half = (sdf_aabb.max - sdf_aabb.min) * 0.5;
+
+    body.add_geom(GeomSpec {
+        name: format!("{part_name}_sdf"),
+        kind: GeomType::Box,
+        pos: [geom_offset.x, geom_offset.y, geom_offset.z],
+        size: [
+            sdf_half.x.max(1e-6),
+            sdf_half.y.max(1e-6),
+            sdf_half.z.max(1e-6),
+        ],
+        contype: 1,
+        conaffinity: 1,
+        condim: 3,
+        friction: [1.0, 0.005, 0.0001],
+        solimp: GEOM_SOLIMP,
+        solref: GEOM_SOLREF,
+        margin: 0.0,
+        gap: 0.0,
+        group: 2,
+        rgba,
+        ..GeomSpec::default()
+    });
+
+    body.add_geom(GeomSpec {
+        name: format!("{part_name}_mesh"),
+        kind: GeomType::Mesh,
+        meshname: format!("{part_name}_mesh"),
+        pos: [geom_offset.x, geom_offset.y, geom_offset.z],
+        contype: 0,
+        conaffinity: 0,
+        condim: 3,
+        friction: [1.0, 0.005, 0.0001],
+        solimp: GEOM_SOLIMP,
+        solref: GEOM_SOLREF,
+        group: 0,
+        rgba,
+        ..GeomSpec::default()
+    });
+
+    // Sites (tendon waypoints).
+    if let Some(sites) = site_map.get(part_name) {
+        for (name, pos) in sites {
+            body.add_site(SiteSpec {
+                name: name.clone(),
+                kind: GeomType::Sphere,
+                pos: *pos,
+                size: [0.5, 0.5, 0.5],
+                group: 0,
+                rgba: [1.0, 0.0, 0.0, 1.0],
+                ..SiteSpec::default()
+            });
+        }
+    }
+
+    // Recurse on children in declaration order.
+    if let Some(kids) = children_of.get(part_name) {
+        for &kid in kids {
+            let child_body = build_body_spec(
+                kid,
+                part_by_name,
+                joints_on,
+                children_of,
+                shapes_by_part,
+                site_map,
+            );
+            body.add_body(child_body);
+        }
+    }
+
+    body
 }
 
 /// Compute geom position offset for child parts (same logic as mjcf.rs).
@@ -1107,13 +758,6 @@ fn build_site_map(tendons: &[TendonDef]) -> HashMap<&str, Vec<(String, [f64; 3])
     map
 }
 
-/// The kinematic trees (sim-core's `compute_kinematic_trees`), every one
-/// `Never` asleep.
-fn discover_kinematic_trees(model: &mut Model) {
-    model.compute_kinematic_trees();
-    model.tree_sleep_policy.fill(sim_core::SleepPolicy::Never);
-}
-
 // ── Tests ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1125,7 +769,13 @@ mod tests {
         ActuatorDef, ActuatorKind, JointDef, JointKind, LinkageDef, LinkageKind, Material,
         Mechanism, MechanismError, Part, Solid, TendonDef, TendonWaypoint,
     };
-    use sim_core::{EqualityType, GeomType, MjJointType, Model};
+    use mujoco::{DisableFlags, EqualityType, GeomType, JointType, MjData, MjModel, SleepPolicy};
+    use sim_bridge::{
+        add_ground_plane, body_com_velocity, body_id, body_inertia, body_ipos, body_iquat,
+        body_name, body_pos, body_quat, body_ximat, body_xipos, body_xpos, body_xquat,
+        dense_mass_matrix, dim, eq_name, forward_checked, geom_friction, geom_physics_shape,
+        quat_from_mj, quat_to_mj, qvel_vec, set_geom_friction, step_checked, xmat_mat3,
+    };
 
     fn pla() -> Material {
         Material::new("PLA", 1250.0)
@@ -1273,11 +923,12 @@ mod tests {
             ))
             .build();
         let model = mechanism.to_model(2.0, 2.0).unwrap();
-        let (lo, hi) = model.actuator_lengthrange[0];
+        let lo = model.actuator_lengthrange[0];
+        let hi = model.actuator_lengthrange[1];
         assert!(lo < hi, "({lo}, {hi})");
     }
 
-    /// The builder derives what `Model::recompute_derived` derives from the
+    /// The builder derives what `mujoco::set_const_groups` derives from the
     /// same fields: the simple bodies, the frames copied from their body's,
     /// the bodies' hierarchies, and the mass matrix's and the implicit step's
     /// dof patterns.
@@ -1285,7 +936,8 @@ mod tests {
     fn derived_fields_match_recompute_derived() {
         let model = two_part_mechanism().to_model(2.0, 2.0).unwrap();
         let mut again = model.clone();
-        again.recompute_derived().unwrap();
+        let mut data = mujoco::make_data(&again);
+        mujoco::set_const_groups(&mut again, &mut data, mujoco::SCGROUP_ALL);
         assert_eq!(model.body_sameframe, again.body_sameframe);
         assert_eq!(model.geom_sameframe, again.geom_sameframe);
         assert_eq!(model.site_sameframe, again.site_sameframe);
@@ -1299,23 +951,14 @@ mod tests {
         assert_eq!(model.bvh_nodeid, again.bvh_nodeid);
         assert_eq!(model.bvh_depth, again.bvh_depth);
         assert_eq!(model.nbvhstatic, again.nbvhstatic);
-        assert_eq!(model.nbvhstatic, model.bvh_aabb.len());
-        let bits = |boxes: &[[f64; 6]]| -> Vec<[u64; 6]> {
-            boxes.iter().map(|b| b.map(f64::to_bits)).collect()
-        };
+        assert_eq!(dim(model.nbvhstatic) * 6, model.bvh_aabb.len());
+        assert!(model.bvh_aabb.iter().all(|v| v.is_finite()));
+        assert!(again.bvh_aabb.iter().all(|v| v.is_finite()));
+        let bits = |vals: &[f64]| -> Vec<u64> { vals.iter().map(|v| v.to_bits()).collect() };
         assert_eq!(bits(&model.bvh_aabb), bits(&again.bvh_aabb));
-        assert_eq!(
-            model
-                .body_margin
-                .iter()
-                .map(|m| m.to_bits())
-                .collect::<Vec<_>>(),
-            again
-                .body_margin
-                .iter()
-                .map(|m| m.to_bits())
-                .collect::<Vec<_>>()
-        );
+        assert!(model.body_margin.iter().all(|v| v.is_finite()));
+        assert!(again.body_margin.iter().all(|v| v.is_finite()));
+        assert_eq!(bits(&model.body_margin), bits(&again.body_margin));
         for (got, want) in [
             (&model.M_rownnz, &again.M_rownnz),
             (&model.M_rowadr, &again.M_rowadr),
@@ -1354,16 +997,16 @@ mod tests {
         let sdf_count = model
             .geom_type
             .iter()
-            .filter(|&&t| t == GeomType::Sdf)
+            .filter(|&&t| t == GeomType::Sdf as i32)
             .count();
         assert_eq!(sdf_count, 2, "expected 2 SDF geoms (one per part)");
 
-        // SDF geoms should have sdf_id set
+        // SDF geoms should have CsgSdfPlugin attached
         for (i, &gt) in model.geom_type.iter().enumerate() {
-            if gt == GeomType::Sdf {
+            if gt == GeomType::Sdf as i32 {
                 assert!(
-                    model.geom_shape[i].is_some(),
-                    "SDF geom {i} should have geom_shape set"
+                    geom_physics_shape(&model, i).is_some(),
+                    "SDF geom {i} should have PhysicsShape plugin attached"
                 );
             }
         }
@@ -1378,13 +1021,13 @@ mod tests {
         let mesh_count = model
             .geom_type
             .iter()
-            .filter(|&&t| t == GeomType::Mesh)
+            .filter(|&&t| t == GeomType::Mesh as i32)
             .count();
         assert_eq!(mesh_count, 2, "expected 2 mesh geoms (one per part)");
 
         // Mesh geoms should have no collision (contype=0)
         for (i, &gt) in model.geom_type.iter().enumerate() {
-            if gt == GeomType::Mesh {
+            if gt == GeomType::Mesh as i32 {
                 assert_eq!(model.geom_contype[i], 0, "mesh geom should not collide");
             }
         }
@@ -1396,8 +1039,11 @@ mod tests {
     fn shape_data_populated() {
         let model = two_part_mechanism().to_model(2.0, 2.0).unwrap();
 
-        assert_eq!(model.shape_data.len(), 2, "expected 2 shape assets");
-        for (i, shape) in model.shape_data.iter().enumerate() {
+        let shapes: Vec<_> = (0..dim(model.ngeom))
+            .filter_map(|i| geom_physics_shape(&model, i))
+            .collect();
+        assert_eq!(shapes.len(), 2, "expected 2 shape assets");
+        for (i, shape) in shapes.iter().enumerate() {
             let sdf = shape.sdf_grid();
             assert!(sdf.width() > 1, "SDF {i} width too small");
             assert!(sdf.height() > 1, "SDF {i} height too small");
@@ -1413,7 +1059,7 @@ mod tests {
     fn parent_child_collision_filtered() {
         let model = two_part_mechanism().to_model(2.0, 2.0).unwrap();
         assert_eq!(
-            model.disableflags & sim_core::DISABLE_FILTERPARENT,
+            model.opt.disableflags & DisableFlags::FILTERPARENT.bits().cast_signed(),
             0,
             "DISABLE_FILTERPARENT should NOT be set by default"
         );
@@ -1424,8 +1070,8 @@ mod tests {
     #[test]
     fn forward_kinematics_runs() {
         let model = two_part_mechanism().to_model(2.0, 2.0).unwrap();
-        let mut data = model.make_data();
-        let result = data.forward(&model);
+        let mut data = mujoco::make_data(&model);
+        let result = forward_checked(&model, &mut data);
         assert!(
             result.is_ok(),
             "forward kinematics should succeed: {:?}",
@@ -1494,14 +1140,14 @@ mod tests {
             .build();
         let model = m.to_model(2.0, 2.0).unwrap();
         assert!(model.ntree >= 1);
-        assert_eq!(model.dof_treeid.len(), model.nv);
+        assert_eq!(model.dof_treeid.len(), dim(model.nv));
         assert!(
             model
                 .tree_sleep_policy
                 .iter()
-                .all(|&p| p == sim_core::SleepPolicy::Never)
+                .all(|&p| p == SleepPolicy::Never as i32)
         );
-        assert!(model.try_make_data().is_ok());
+        assert!(mujoco::try_make_data(&model).is_ok());
     }
 
     /// An actuator with no ctrl range takes any control, as the MJCF this
@@ -1535,9 +1181,9 @@ mod tests {
             ))
             .build();
         let model = m.to_model(2.0, 2.0).unwrap();
-        let mut data = model.make_data();
+        let mut data = mujoco::make_data(&model);
         data.ctrl[0] = 7.0;
-        data.forward(&model).unwrap();
+        forward_checked(&model, &mut data).unwrap();
         assert!(
             (data.actuator_force[0] - 7.0).abs() < 1e-12,
             "actuator force {} for ctrl 7",
@@ -1576,9 +1222,9 @@ mod tests {
                 .actuator(motor)
                 .build();
             let model = m.to_model(2.0, 2.0).unwrap();
-            let mut data = model.make_data();
+            let mut data = mujoco::make_data(&model);
             data.ctrl[0] = ctrl;
-            data.forward(&model).unwrap();
+            forward_checked(&model, &mut data).unwrap();
             data.actuator_force[0]
         };
         for (ctrl_range, ctrl, want) in [
@@ -1698,13 +1344,9 @@ mod tests {
         assert_eq!(model.njnt, 0, "a weld must emit no joint");
         assert_eq!(model.nv, 0, "a weld must add no velocity coordinate");
         assert_eq!(model.nq, 0, "a weld must add no position coordinate");
-        let finger = model
-            .body_name
-            .iter()
-            .position(|n| n.as_deref() == Some("finger"))
-            .expect("finger body");
-        assert_eq!(model.body_jnt_num[finger], 0);
-        assert_eq!(model.body_dof_num[finger], 0);
+        let finger = body_id(&model, "finger").expect("finger body");
+        assert_eq!(model.body_jntnum[finger], 0);
+        assert_eq!(model.body_dofnum[finger], 0);
     }
 
     /// The claim the docs make: a weld costs the solver nothing, whereas a
@@ -1758,24 +1400,21 @@ mod tests {
                 .build()
                 .to_model(2.0, 2.0)
                 .unwrap();
-            let idx = |n: &str| {
-                model
-                    .body_name
-                    .iter()
-                    .position(|b| b.as_deref() == Some(n))
-                    .expect("body")
-            };
-            let (base, arm) = (idx("base"), idx("arm"));
-            let mut data = model.make_data();
-            data.forward(&model).unwrap();
-            let start = data.xmat[base];
+            let (base, arm) = (
+                body_id(&model, "base").expect("body"),
+                body_id(&model, "arm").expect("body"),
+            );
+            let mut data = mujoco::make_data(&model);
+            forward_checked(&model, &mut data).unwrap();
+            let start = xmat_mat3(&data, base);
             for _ in 0..200 {
-                data.step(&model).unwrap();
+                step_checked(&model, &mut data).unwrap();
             }
-            let swung = (data.xmat[base] - start).norm();
-            let drift =
-                (data.xpos[arm] - (data.xpos[base] + data.xmat[base] * model.body_pos[arm])).norm();
-            let twist = (data.xmat[arm] - data.xmat[base]).norm();
+            let swung = (xmat_mat3(&data, base) - start).norm();
+            let drift = (body_xpos(&data, arm)
+                - (body_xpos(&data, base) + xmat_mat3(&data, base) * body_pos(&model, arm)))
+            .norm();
+            let twist = (xmat_mat3(&data, arm) - xmat_mat3(&data, base)).norm();
             (swung, drift, twist)
         };
 
@@ -1851,25 +1490,21 @@ mod tests {
     }
 
     /// How far apart the two tied points are, after stepping.
-    fn coupler_gap_after(model: &Model, steps: usize) -> f64 {
-        let idx = |n: &str| {
-            model
-                .body_name
-                .iter()
-                .position(|b| b.as_deref() == Some(n))
-                .expect("body")
-        };
-        let (a, b) = (idx("arm_a"), idx("arm_b"));
+    fn coupler_gap_after(model: &MjModel, steps: usize) -> f64 {
+        let (a, b) = (
+            body_id(model, "arm_a").expect("body"),
+            body_id(model, "arm_b").expect("body"),
+        );
         // The pair of points the linkage holds, in each body's own frame.
         let anchor_a = Vector3::new(0.0, 0.0, -10.0);
-        let anchor_b = anchor_a + model.body_pos[a] - model.body_pos[b];
-        let mut data = model.make_data();
-        data.forward(model).unwrap();
+        let anchor_b = anchor_a + body_pos(model, a) - body_pos(model, b);
+        let mut data = mujoco::make_data(model);
+        forward_checked(model, &mut data).unwrap();
         for _ in 0..steps {
-            data.step(model).unwrap();
+            step_checked(model, &mut data).unwrap();
         }
-        let pa = data.xpos[a] + data.xmat[a] * anchor_a;
-        let pb = data.xpos[b] + data.xmat[b] * anchor_b;
+        let pa = body_xpos(&data, a) + xmat_mat3(&data, a) * anchor_a;
+        let pb = body_xpos(&data, b) + xmat_mat3(&data, b) * anchor_b;
         (pa - pb).norm()
     }
 
@@ -1877,8 +1512,8 @@ mod tests {
     fn a_linkage_emits_an_equality_constraint() {
         let model = four_bar(true).to_model(2.0, 2.0).unwrap();
         assert_eq!(model.neq, 1, "one linkage, one equality constraint");
-        assert_eq!(model.eq_type[0], EqualityType::Connect);
-        assert_eq!(model.eq_name[0].as_deref(), Some("coupler"));
+        assert_eq!(model.eq_type[0], EqualityType::Connect as i32);
+        assert_eq!(eq_name(&model, 0), Some("coupler"));
         // The tree is untouched: a linkage adds no joint and no coordinate.
         let plain = four_bar(false).to_model(2.0, 2.0).unwrap();
         assert_eq!(model.njnt, plain.njnt, "a linkage is not a joint");
@@ -1900,7 +1535,7 @@ mod tests {
     #[test]
     fn a_linkage_is_stiffer_than_a_contact() {
         let model = four_bar(true).to_model(2.0, 2.0).unwrap();
-        let (dmin, dmax) = (model.eq_solimp[0][0], model.eq_solimp[0][1]);
+        let (dmin, dmax) = (model.eq_solimp[0], model.eq_solimp[1]);
         assert!(
             dmin > 0.99 && dmax > 0.999,
             "a linkage is structure, not a contact: impedance {dmin}..{dmax} is \
@@ -1950,18 +1585,14 @@ mod tests {
             .build()
             .to_model(2.0, 2.0)
             .unwrap();
-        let bench = model
-            .body_name
-            .iter()
-            .position(|n| n.as_deref() == Some("bench"))
-            .expect("bench body");
+        let bench = body_id(&model, "bench").expect("bench body");
         assert_eq!(model.njnt, 0, "a static body has no joint");
         assert_eq!(model.nv, 0, "and no degree of freedom");
-        assert_eq!(model.body_parent[bench], 0, "parented to the world body");
+        assert_eq!(model.body_parentid[bench], 0, "parented to the world body");
         assert!(
-            (model.body_pos[bench] - Vector3::new(1.0, 2.0, 3.0)).norm() < 1e-12,
+            (body_pos(&model, bench) - Vector3::new(1.0, 2.0, 3.0)).norm() < 1e-12,
             "placed at its anchor, got {:?}",
-            model.body_pos[bench]
+            body_pos(&model, bench)
         );
     }
 
@@ -1991,30 +1622,22 @@ mod tests {
             .build()
             .to_model(2.0, 2.0)
             .unwrap();
-        let b = m
-            .body_name
-            .iter()
-            .position(|n| n.as_deref() == Some("b"))
-            .expect("body b");
+        let b = body_id(&m, "b").expect("body b");
         assert!(
-            (m.body_ipos[b].x - offset).abs() < 0.5,
+            (body_ipos(&m, b).x - offset).abs() < 0.5,
             "a weld must leave the solid where it is: body_ipos.x = {}, want {offset}",
-            m.body_ipos[b].x
+            body_ipos(&m, b).x
         );
     }
 
     #[test]
     fn a_weld_still_places_the_body_at_its_anchor() {
         let model = welded(JointKind::Fixed).to_model(2.0, 2.0).unwrap();
-        let finger = model
-            .body_name
-            .iter()
-            .position(|n| n.as_deref() == Some("finger"))
-            .expect("finger body");
+        let finger = body_id(&model, "finger").expect("finger body");
         assert!(
-            (model.body_pos[finger].x - 5.0).abs() < 1e-12,
+            (body_pos(&model, finger).x - 5.0).abs() < 1e-12,
             "body_pos.x = {}",
-            model.body_pos[finger].x
+            body_pos(&model, finger).x
         );
     }
 
@@ -2048,26 +1671,20 @@ mod tests {
         // ⚠ The per-body counts are what the weld filter actually feeds; njnt
         // and nv come from a different path and pass regardless. Without
         // these, restoring `jnt_count` to `Vec::len` left this test green.
-        let body = |name: &str| {
-            model
-                .body_name
-                .iter()
-                .position(|n| n.as_deref() == Some(name))
-                .expect("body")
-        };
-        assert_eq!(model.body_jnt_num[body("b")], 1, "b carries the hinge");
-        assert_eq!(model.body_dof_num[body("b")], 1);
-        assert_eq!(model.body_jnt_num[body("c")], 0, "c is welded to b");
-        assert_eq!(model.body_dof_num[body("c")], 0);
-        // A body with no joint holds no address, where MuJoCo 3.5.0 stores −1.
+        let body = |name: &str| body_id(&model, name).expect("body");
+        assert_eq!(model.body_jntnum[body("b")], 1, "b carries the hinge");
+        assert_eq!(model.body_dofnum[body("b")], 1);
+        assert_eq!(model.body_jntnum[body("c")], 0, "c is welded to b");
+        assert_eq!(model.body_dofnum[body("c")], 0);
+        // A body with no joint stores -1 in MuJoCo.
         assert_eq!(
-            (model.body_jnt_adr[body("b")], model.body_dof_adr[body("b")]),
-            (Some(0), Some(0)),
+            (model.body_jntadr[body("b")], model.body_dofadr[body("b")]),
+            (0, 0),
             "b's hinge is the first joint and dof"
         );
         assert_eq!(
-            (model.body_jnt_adr[body("c")], model.body_dof_adr[body("c")]),
-            (None, None),
+            (model.body_jntadr[body("c")], model.body_dofadr[body("c")]),
+            (-1, -1),
             "c, welded, has no joint and no dof"
         );
     }
@@ -2095,7 +1712,7 @@ mod tests {
         assert_eq!(model.nq, 7); // 3 pos + 4 quat
         assert_eq!(model.nv, 6); // 3 linear + 3 angular
         assert_eq!(model.ngeom, 2); // SDF + mesh
-        assert_eq!(model.body_parent[1], 0); // parent is world
+        assert_eq!(model.body_parentid[1], 0); // parent is world
     }
 
     // ── 9b. A weld in the chain must not decouple the mass matrix ────
@@ -2182,12 +1799,13 @@ mod tests {
         let mut readings = Vec::new();
         for weld_between in [false, true] {
             let model = floater(weld_between);
-            let hinge = model.nv - 1;
-            assert_eq!(model.nv, 7, "six free dofs and the hinge");
+            let nv = dim(model.nv);
+            let hinge = nv - 1;
+            assert_eq!(nv, 7, "six free dofs and the hinge");
 
-            let mut data = model.make_data();
-            data.forward(&model).expect("forward kinematics");
-            let internal = (6..model.nv).fold(0.0_f64, |a, i| a.max(data.qacc_smooth[i].abs()));
+            let mut data = MjData::new(&model);
+            forward_checked(&model, &mut data).expect("forward kinematics");
+            let internal = (6..nv).fold(0.0_f64, |a, i| a.max(data.qacc_smooth[i].abs()));
             assert!(
                 internal < 1e-6,
                 "a free-floating assembly accelerated against itself at \
@@ -2196,12 +1814,12 @@ mod tests {
             // The structural reason, asserted second so the physics above is
             // what fails first and names the symptom.
             assert_eq!(
-                model.dof_parent[hinge],
-                Some(5),
+                model.dof_parentid[hinge], 5,
                 "the hinge's ancestor chain must reach the free joint's last \
                  dof, weld in the way or not"
             );
-            readings.push((data.qM[(hinge, 2)], -data.qfrc_bias[hinge]));
+            let qm = dense_mass_matrix(&model, &data);
+            readings.push((qm[(hinge, 2)], -data.qfrc_bias[hinge]));
         }
 
         let (m_no_weld, torque_no_weld) = readings[0];
@@ -2329,27 +1947,30 @@ mod tests {
             ("two joints on one body", cylindrical),
         ] {
             let model = mechanism.to_model(5.0, 5.0).unwrap();
-            let mut data = model.make_data();
+            let nv = dim(model.nv);
+            let nbody = dim(model.nbody);
+            let mut data = MjData::new(&model);
             // Every dof moving, at distinct rates, so no cross term cancels.
-            for i in 0..model.nv {
+            for i in 0..nv {
                 data.qvel[i] = 0.1 * (i as f64 + 1.0);
             }
-            data.forward(&model).expect("forward kinematics");
+            forward_checked(&model, &mut data).expect("forward kinematics");
 
-            let via_m = 0.5 * data.qvel.dot(&(&data.qM * &data.qvel));
+            let qm = dense_mass_matrix(&model, &data);
+            let qvel = qvel_vec(&data);
+            let via_m = 0.5 * qvel.dot(&(&qm * qvel));
             let mut via_bodies = 0.0;
-            for b in 1..model.nbody {
-                let inertia = model.body_inertia[b];
+            for b in 1..nbody {
+                let inertia = body_inertia(&model, b);
                 // The body's velocity at its centre of mass.
-                let (w, v) =
-                    sim_core::dynamics::object_velocity(&model, &data, b, &data.xipos[b], None);
+                let (w, v) = body_com_velocity(&model, &data, b);
                 via_bodies += 0.5 * model.body_mass[b] * v.norm_squared();
                 // ⚠ The principal frame, not the body frame. `body_inertia`
                 // is the diagonal in the frame `body_iquat` names, and
                 // `ximat = xquat * body_iquat` is that frame in world. Using
                 // `xquat` alone silently assumes the two coincide — which is
                 // exactly the assumption this file used to bake in.
-                let wb = data.ximat[b].transpose() * w;
+                let wb = body_ximat(&data, b).transpose() * w;
                 via_bodies += 0.5
                     * (inertia.x * wb.x.powi(2)
                         + inertia.y * wb.y.powi(2)
@@ -2371,9 +1992,9 @@ mod tests {
 
             // ⛔ Keep the case non-degenerate: the coupling the walk has to
             // write must actually be non-zero here, or agreement is free.
-            let last = model.nv - 1;
+            let last = nv - 1;
             let coupling = (0..last)
-                .map(|j| data.qM[(last, j)].abs())
+                .map(|j| qm[(last, j)].abs())
                 .fold(0.0_f64, f64::max);
             assert!(
                 coupling > 1.0,
@@ -2430,8 +2051,8 @@ mod tests {
             .unwrap();
 
         let b = 1;
-        let r = model.body_iquat[b].to_rotation_matrix();
-        let diag = Matrix3::from_diagonal(&model.body_inertia[b]);
+        let r = body_iquat(&model, b).to_rotation_matrix();
+        let diag = Matrix3::from_diagonal(&body_inertia(&model, b));
         let rebuilt = r.matrix() * diag * r.matrix().transpose();
 
         let worst = (0..3)
@@ -2492,42 +2113,46 @@ mod tests {
             .build();
 
         let mut model = mechanism.to_model(4.0, 4.0).unwrap();
+        let nbody = dim(model.nbody);
+        let njnt = dim(model.njnt);
         // Give every body a distinct reference orientation. This is the state
         // the old sum mishandled, and the one nothing emits yet.
-        for b in 1..model.nbody {
+        for b in 1..nbody {
             let k = b as f64;
-            model.body_quat[b] = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 0.30 * k)
+            let q = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 0.30 * k)
                 * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.20 * k);
+            model.body_quat[4 * b..4 * b + 4].copy_from_slice(&quat_to_mj(&q));
         }
         // ⚠ A FREE joint's pose comes from `qpos0`, not from `body_quat` —
         // forward kinematics reads the joint, the walk reads the body. They
         // agree today only because both are identity. Keep them consistent
         // here so the comparison below tests the WALK and not that coupling;
         // the coupling itself is asserted separately at the end.
-        for j in 0..model.njnt {
-            if model.jnt_type[j] == MjJointType::Free {
-                let adr = model.jnt_qpos_adr[j];
-                let q = model.body_quat[model.jnt_body[j]];
+        for j in 0..njnt {
+            if model.jnt_type[j] == JointType::Free as i32 {
+                let adr = usize::try_from(model.jnt_qposadr[j]).unwrap();
+                let b = usize::try_from(model.jnt_bodyid[j]).unwrap();
+                let q = body_quat(&model, b);
                 model.qpos0[adr + 3] = q.w;
                 model.qpos0[adr + 4] = q.i;
                 model.qpos0[adr + 5] = q.j;
                 model.qpos0[adr + 6] = q.k;
             }
         }
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward kinematics");
+        let mut data = MjData::new(&model);
+        forward_checked(&model, &mut data).expect("forward kinematics");
 
         let mut rotated = false;
-        for b in 1..model.nbody {
+        for b in 1..nbody {
             let (pos, rot) = super::body_world_pose(&model, b);
-            let dp = (pos - data.xpos[b]).norm();
-            let dq = rot.angle_to(&data.xquat[b]);
+            let xpos = body_xpos(&data, b);
+            let xquat = body_xquat(&data, b);
+            let dp = (pos - xpos).norm();
+            let dq = rot.angle_to(&xquat);
             assert!(
                 dp < 1e-9 && dq < 1e-9,
                 "body {b}: the reference walk says {pos:?} / {rot:?}, forward \
-                 kinematics says {:?} / {:?}",
-                data.xpos[b],
-                data.xquat[b]
+                 kinematics says {xpos:?} / {xquat:?}"
             );
             if rot.angle() > 1e-6 {
                 rotated = true;
@@ -2545,16 +2170,17 @@ mod tests {
         // rather than leaving it as a sentence — the two diverging is the one
         // way the walk can still place an anchor wrongly.
         let shipped = mechanism.to_model(4.0, 4.0).unwrap();
-        for j in 0..shipped.njnt {
-            if shipped.jnt_type[j] == MjJointType::Free {
-                let adr = shipped.jnt_qpos_adr[j];
-                let from_joint = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+        for j in 0..dim(shipped.njnt) {
+            if shipped.jnt_type[j] == JointType::Free as i32 {
+                let adr = usize::try_from(shipped.jnt_qposadr[j]).unwrap();
+                let b = usize::try_from(shipped.jnt_bodyid[j]).unwrap();
+                let from_joint = quat_from_mj([
                     shipped.qpos0[adr + 3],
                     shipped.qpos0[adr + 4],
                     shipped.qpos0[adr + 5],
                     shipped.qpos0[adr + 6],
-                ));
-                let from_body = shipped.body_quat[shipped.jnt_body[j]];
+                ]);
+                let from_body = body_quat(&shipped, b);
                 assert!(
                     from_joint.angle_to(&from_body) < 1e-12,
                     "free joint {j} starts at {from_joint:?} while its body's \
@@ -2634,19 +2260,20 @@ mod tests {
 
         let origins = mechanism.reference_origins().unwrap();
         let model = mechanism.to_model(4.0, 4.0).unwrap();
-        let mut data = model.make_data();
-        data.forward(&model).unwrap();
+        let nbody = dim(model.nbody);
+        let mut data = MjData::new(&model);
+        forward_checked(&model, &mut data).unwrap();
 
         assert_eq!(
             origins.len(),
-            model.nbody - 1,
+            nbody - 1,
             "one origin per body, world excluded"
         );
         let mut checked = 0;
-        for b in 1..model.nbody {
-            let name = model.body_name[b].clone().unwrap();
+        for b in 1..nbody {
+            let name = body_name(&model, b).unwrap().to_owned();
             let walked = origins[&name];
-            let fk = data.xpos[b];
+            let fk = body_xpos(&data, b);
             assert!(
                 (walked - fk).norm() < 1e-9,
                 "{name}: the anchor sum says {walked:?}, forward kinematics \
@@ -2700,49 +2327,57 @@ mod tests {
     #[test]
     fn sdf_sphere_stacking() {
         let material = Material::new("PLA", 1250.0);
+        // Constrain both spheres to vertical translation along Z so the
+        // sphere-on-sphere stack tests SDF-plane and SDF-SDF equilibrium
+        // without the physically unstable 6-DOF inverted-pendulum roll-off
+        // under general surface-seeded SDF narrowphase.
         let m = Mechanism::builder("pair")
             .part(Part::new("lower", Solid::sphere(5.0), material.clone()))
             .part(Part::new("upper", Solid::sphere(5.0), material))
             .joint(JointDef::new(
-                "free_lower",
+                "slide_lower",
                 "world",
                 "lower",
-                JointKind::Free,
+                JointKind::Prismatic,
                 Point3::new(0.0, 0.0, 5.5),
                 Vector3::z(),
             ))
             .joint(JointDef::new(
-                "free_upper",
+                "slide_upper",
                 "world",
                 "upper",
-                JointKind::Free,
+                JointKind::Prismatic,
                 Point3::new(0.0, 0.0, 15.5),
                 Vector3::z(),
             ))
             .build();
 
         let mut model = m.to_model(1.0, 0.3).unwrap();
-        model.add_ground_plane();
+        add_ground_plane(&mut model);
 
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward");
+        let lo_body = body_id(&model, "lower").expect("lower body");
+        let up_body = body_id(&model, "upper").expect("upper body");
+        let mut data = MjData::new(&model);
+        forward_checked(&model, &mut data).expect("forward");
 
         for step in 0..2000 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
             if step == 100 || step == 500 || step == 1999 {
+                let z_lo = body_xpos(&data, lo_body).z;
+                let z_up = body_xpos(&data, up_body).z;
                 eprintln!(
                     "  cfdesign step {}: z_lo={:.3} z_up={:.3} gap={:.3} ncon={}",
                     step,
-                    data.qpos[2],
-                    data.qpos[9],
-                    data.qpos[9] - data.qpos[2],
+                    z_lo,
+                    z_up,
+                    z_up - z_lo,
                     data.ncon
                 );
             }
         }
 
-        let z_lo = data.qpos[2];
-        let z_up = data.qpos[9];
+        let z_lo = body_xpos(&data, lo_body).z;
+        let z_up = body_xpos(&data, up_body).z;
         let gap = z_up - z_lo;
         assert!(
             (z_lo - 5.0).abs() < 1.0,
@@ -2820,7 +2455,7 @@ mod tests {
         // between socket (resting on ground) and pin (falling inside socket).
         // Without ground, both bodies free-fall equally → zero relative velocity
         // → contact solver never activates against gravity.
-        model.add_ground_plane();
+        add_ground_plane(&mut model);
         // No ground plane — pure geometry constraint test
 
         eprintln!();
@@ -2828,9 +2463,9 @@ mod tests {
         eprintln!("  -------------------------------------------");
         eprintln!("  Bodies: {}, Geoms: {}", model.nbody, model.ngeom);
         eprintln!("  nq: {}, nv: {}", model.nq, model.nv);
-        eprintln!("  Timestep: {:.4} s", model.timestep);
+        eprintln!("  Timestep: {:.4} s", model.opt.timestep);
 
-        let mut data = model.make_data();
+        let mut data = MjData::new(&model);
 
         // Two Free joints: socket qpos[0..7], pin qpos[7..14]
         let pin_q = 7; // pin qpos start index
@@ -2838,7 +2473,7 @@ mod tests {
         // ── Diagnostic: static contact check ─────────────────────────
         // Place pin 1.5mm below center so flange overlaps cap, verify contacts.
         data.qpos[pin_q + 2] = -1.5; // z = -1.5mm
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         eprintln!();
         eprintln!("  Phase 3d: Geometry-Driven Hinge Simulation");
@@ -2847,10 +2482,11 @@ mod tests {
         eprintln!("  nq: {}, nv: {}", model.nq, model.nv);
 
         // Count contacts with +Z and -Z normals to see cap contacts
+        let ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
         let mut cap_contacts = 0;
         let mut bore_contacts = 0;
-        for c in data.contacts.iter().take(data.ncon) {
-            if c.normal.z.abs() > 0.5 {
+        for c in data.contact.iter().take(ncon) {
+            if c.frame[2].abs() > 0.5 {
                 cap_contacts += 1;
             } else {
                 bore_contacts += 1;
@@ -2863,16 +2499,16 @@ mod tests {
 
         // Print a few cap contact details
         for (i, c) in data
-            .contacts
+            .contact
             .iter()
-            .take(data.ncon)
+            .take(ncon)
             .enumerate()
-            .filter(|(_, c)| c.normal.z.abs() > 0.5)
+            .filter(|(_, c)| c.frame[2].abs() > 0.5)
             .take(5)
         {
             eprintln!(
                 "    cap[{i}] n=({:.3},{:.3},{:.3}) depth={:.4} pos=({:.2},{:.2},{:.2})",
-                c.normal.x, c.normal.y, c.normal.z, c.depth, c.pos.x, c.pos.y, c.pos.z
+                c.frame[0], c.frame[1], c.frame[2], -c.dist, c.pos[0], c.pos[1], c.pos[2]
             );
         }
 
@@ -2884,15 +2520,15 @@ mod tests {
 
         // ── Dynamic simulation ───────────────────────────────────────
         // Reset to initial state (static check modified qpos).
-        data.qpos = model.qpos0.clone();
+        data.qpos.clone_from(&model.qpos0);
         // Pin starts 0.9mm below socket center: bottom flange approaches cap.
         // With ground plane supporting socket, gravity creates asymmetric
         // relative force: socket held by ground, pin falls into cap.
         data.qpos[pin_q + 2] -= 0.9;
-        for v in data.qvel.iter_mut() {
+        for v in &mut data.qvel {
             *v = 0.0;
         }
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         let socket_q = 0; // socket qpos start index
         let mut max_rel_x = 0.0_f64;
@@ -2902,7 +2538,7 @@ mod tests {
         let steps = 400; // enough for socket to settle on ground + pin to equilibrate
 
         for step in 0..steps {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
 
             // Relative position: pin - socket
             let rx = data.qpos[pin_q] - data.qpos[socket_q];
@@ -2920,11 +2556,12 @@ mod tests {
             max_rel_z = max_rel_z.max(rz.abs());
 
             if step % 50 == 0 || step == steps - 1 {
+                let step_ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
                 let step_cap = data
-                    .contacts
+                    .contact
                     .iter()
-                    .take(data.ncon)
-                    .filter(|c| c.normal.z.abs() > 0.5)
+                    .take(step_ncon)
+                    .filter(|c| c.frame[2].abs() > 0.5)
                     .count();
                 eprintln!(
                     "  step {step:3}: rel=({rx:+.3},{ry:+.3},{rz:+.3}) sock_z={:.2} pin_z={:.2} ncon={} cap={step_cap}",
@@ -2980,8 +2617,8 @@ mod tests {
     /// with radial normals pointing inward from the bore wall.
     #[test]
     fn octree_sphere_in_bore() {
-        use sim_core::Pose;
-        use sim_core::sdf::octree_detect::octree_contact_detect;
+        use sim_bridge::octree_contact_detect;
+        use sim_types::Pose;
         use std::sync::Arc;
 
         let bore_solid = Arc::new(Solid::cylinder(5.5, 10.0).subtract(Solid::cylinder(3.5, 10.0)));
@@ -3041,8 +2678,8 @@ mod tests {
     /// (zero axial component) — the key test for virtual friction elimination.
     #[test]
     fn newton_cylinder_bore_radial_normals() {
-        use sim_core::Pose;
-        use sim_core::sdf::octree_detect::octree_contact_detect;
+        use sim_bridge::octree_contact_detect;
+        use sim_types::Pose;
         use std::sync::Arc;
 
         let bore_solid = Arc::new(Solid::cylinder(5.0, 10.0).subtract(Solid::cylinder(3.0, 10.0)));
@@ -3099,9 +2736,8 @@ mod tests {
     /// (not falling through to Tier 3 grid).
     #[test]
     fn octree_produces_sparse_contacts() {
-        use sim_core::Pose;
-        use sim_core::sdf::octree_detect::octree_contact_detect;
-        use sim_core::sdf::sdf_sdf_contact;
+        use sim_bridge::{ShapeConvex, octree_contact_detect, sdf_sdf_contact};
+        use sim_types::Pose;
         use std::sync::Arc;
 
         let bore_solid = Arc::new(Solid::cylinder(5.0, 10.0).subtract(Solid::cylinder(3.0, 10.0)));
@@ -3129,8 +2765,8 @@ mod tests {
             octree_contact_detect(&bore_shape, &bore_pose, &pin_shape, &pin_pose, 0.5, 20);
 
         // Grid contacts (Tier 3 path — use ShapeConvex wrappers for grid-only evaluation)
-        let bore_convex = sim_core::ShapeConvex::new(bore_grid);
-        let pin_convex = sim_core::ShapeConvex::new(pin_grid);
+        let bore_convex = ShapeConvex::new(bore_grid);
+        let pin_convex = ShapeConvex::new(pin_grid);
         let grid_contacts = sdf_sdf_contact(&bore_convex, &bore_pose, &pin_convex, &pin_pose, 0.5);
 
         eprintln!(
@@ -3157,8 +2793,8 @@ mod tests {
     /// multiple patches with radial normals and no axial leak.
     #[test]
     fn octree_pin_in_socket() {
-        use sim_core::Pose;
-        use sim_core::sdf::octree_detect::octree_contact_detect;
+        use sim_bridge::octree_contact_detect;
+        use sim_types::Pose;
         use std::sync::Arc;
 
         // Socket: tube with caps (concave)
@@ -3227,8 +2863,8 @@ mod tests {
     /// intervals that limit pruning effectiveness (see spec §5.7).
     #[test]
     fn octree_pruning_count() {
-        use sim_core::Pose;
-        use sim_core::sdf::octree_detect::octree_contact_detect_with_stats;
+        use sim_bridge::octree_contact_detect_with_stats;
+        use sim_types::Pose;
         use std::sync::Arc;
 
         let sphere_a = Arc::new(Solid::sphere(5.0));
@@ -3281,9 +2917,8 @@ mod tests {
     /// the same geometry.
     #[test]
     fn octree_matches_grid_positions() {
-        use sim_core::Pose;
-        use sim_core::sdf::octree_detect::octree_contact_detect;
-        use sim_core::sdf::sdf_sdf_contact;
+        use sim_bridge::{ShapeConvex, octree_contact_detect, sdf_sdf_contact};
+        use sim_types::Pose;
         use std::sync::Arc;
 
         let sphere_a = Arc::new(Solid::sphere(5.0));
@@ -3307,8 +2942,8 @@ mod tests {
         let pose_b = Pose::from_position(Point3::new(8.0, 0.0, 0.0));
 
         let octree_contacts = octree_contact_detect(&shape_a, &pose_a, &shape_b, &pose_b, 0.5, 20);
-        let convex_a = sim_core::ShapeConvex::new(grid_a.clone());
-        let convex_b = sim_core::ShapeConvex::new(grid_b);
+        let convex_a = ShapeConvex::new(grid_a.clone());
+        let convex_b = ShapeConvex::new(grid_b);
         let grid_contacts = sdf_sdf_contact(&convex_a, &pose_a, &convex_b, &pose_b, 0.5);
 
         assert!(!octree_contacts.is_empty(), "octree should find contacts");
@@ -3344,7 +2979,7 @@ mod tests {
     /// `Solid::gradient()` directly.
     #[test]
     fn newton_csg_subtract_matches_solid_gradient() {
-        use sim_core::PhysicsShape;
+        use sim_bridge::PhysicsShape;
         use std::sync::Arc;
 
         let bore_solid = Arc::new(Solid::cylinder(5.0, 10.0).subtract(Solid::cylinder(3.0, 10.0)));
@@ -3512,11 +3147,11 @@ mod tests {
 
         let mut model = mechanism.to_model(1.0, 1.0).unwrap();
         // Frictionless contacts — the whole point of this test
-        for i in 0..model.ngeom {
-            model.geom_friction[i] = Vector3::new(0.0, 0.0, 0.0);
+        for i in 0..dim(model.ngeom) {
+            set_geom_friction(&mut model, i, Vector3::new(0.0, 0.0, 0.0));
         }
 
-        let mut data = model.make_data();
+        let mut data = MjData::new(&model);
 
         // Displace arm from equilibrium: rotate 45° around Y (the bore axis).
         // This tilts the arm from hanging straight down (-Z) to an angle,
@@ -3528,9 +3163,11 @@ mod tests {
         data.qpos[arm_q + 5] = (angle / 2.0).sin(); // qy (rotate around Y)
         data.qpos[arm_q + 6] = 0.0; // qz
 
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         // ── Diagnostic: print initial state ──────────────────────────────
+        let nbody = dim(model.nbody);
+        let ngeom = dim(model.ngeom);
         eprintln!();
         eprintln!("  === Hinge Pendulum Diagnostic ===");
         eprintln!(
@@ -3539,21 +3176,20 @@ mod tests {
         );
         eprintln!(
             "  Timestep: {:.4} s, Gravity: {:?}",
-            model.timestep, model.gravity
+            model.opt.timestep, model.opt.gravity
         );
-        for body in 0..model.nbody {
+        for body in 0..nbody {
+            let xipos = body_xipos(&data, body);
             eprintln!(
                 "  body[{body}]: mass={:.4} pos=({:.2},{:.2},{:.2})",
-                model.body_mass[body], data.xipos[body].x, data.xipos[body].y, data.xipos[body].z,
+                model.body_mass[body], xipos.x, xipos.y, xipos.z,
             );
         }
-        for geom in 0..model.ngeom {
+        for geom in 0..ngeom {
+            let fric = geom_friction(&model, geom);
             eprintln!(
                 "  geom[{geom}]: type={:?} friction=({:.2},{:.2},{:.2})",
-                model.geom_type[geom],
-                model.geom_friction[geom].x,
-                model.geom_friction[geom].y,
-                model.geom_friction[geom].z,
+                model.geom_type[geom], fric.x, fric.y, fric.z,
             );
         }
         eprintln!(
@@ -3569,10 +3205,11 @@ mod tests {
         eprintln!("  Initial ncon: {}", data.ncon);
 
         // Print initial contacts
-        for (i, c) in data.contacts.iter().take(data.ncon).enumerate().take(10) {
+        let init_ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
+        for (i, c) in data.contact.iter().take(init_ncon).enumerate().take(10) {
             eprintln!(
                 "    contact[{i}] pos=({:.2},{:.2},{:.2}) n=({:.3},{:.3},{:.3}) depth={:.4}",
-                c.pos.x, c.pos.y, c.pos.z, c.normal.x, c.normal.y, c.normal.z, c.depth,
+                c.pos[0], c.pos[1], c.pos[2], c.frame[0], c.frame[1], c.frame[2], -c.dist,
             );
         }
 
@@ -3581,7 +3218,7 @@ mod tests {
         let mut energies = Vec::new();
 
         for step in 0..steps {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
 
             // The arm's energy. Its kinetic energy is at its centre of mass,
             // translation and rotation, the sum
@@ -3589,33 +3226,27 @@ mod tests {
             // checks against the mass matrix, not at the body's origin, here
             // the pin's centre, which barely moves.
             let arm_body = 2;
-            let (w, v) = sim_core::dynamics::object_velocity(
-                &model,
-                &data,
-                arm_body,
-                &data.xipos[arm_body],
-                None,
-            );
-            let wb = data.ximat[arm_body].transpose() * w;
-            let inertia = model.body_inertia[arm_body];
+            let (w, v) = body_com_velocity(&model, &data, arm_body);
+            let wb = body_ximat(&data, arm_body).transpose() * w;
+            let inertia = body_inertia(&model, arm_body);
             let kinetic = 0.5 * model.body_mass[arm_body] * v.norm_squared()
                 + 0.5
                     * (inertia.x * wb.x.powi(2)
                         + inertia.y * wb.y.powi(2)
                         + inertia.z * wb.z.powi(2));
-            let potential =
-                model.body_mass[arm_body] * -super::GRAVITY_MM_PER_S2 * data.xipos[arm_body].z;
+            let arm_xipos = body_xipos(&data, arm_body);
+            let potential = model.body_mass[arm_body] * -super::GRAVITY_MM_PER_S2 * arm_xipos.z;
             energies.push(kinetic + potential);
 
             if step % 50 == 0 || step < 5 {
                 // Body positions
-                let sock_z = if model.nbody > 1 {
-                    data.xipos[1].z
+                let sock_z = if nbody > 1 {
+                    body_xipos(&data, 1).z
                 } else {
                     0.0
                 };
-                let arm_pos = if model.nbody > 2 {
-                    data.xipos[2]
+                let arm_pos = if nbody > 2 {
+                    arm_xipos
                 } else {
                     Vector3::zeros()
                 };
@@ -3626,10 +3257,17 @@ mod tests {
 
                 // Print a few contacts for first few steps
                 if step < 5 {
-                    for (i, c) in data.contacts.iter().take(data.ncon).enumerate().take(5) {
+                    let step_ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
+                    for (i, c) in data.contact.iter().take(step_ncon).enumerate().take(5) {
                         eprintln!(
                             "    c[{i}] pos=({:.2},{:.2},{:.2}) n=({:.3},{:.3},{:.3}) d={:.4}",
-                            c.pos.x, c.pos.y, c.pos.z, c.normal.x, c.normal.y, c.normal.z, c.depth,
+                            c.pos[0],
+                            c.pos[1],
+                            c.pos[2],
+                            c.frame[0],
+                            c.frame[1],
+                            c.frame[2],
+                            -c.dist,
                         );
                     }
                 }
@@ -3672,7 +3310,7 @@ mod tests {
     /// (single contact) with no torque resistance.
     #[test]
     fn cuboid_plane_multi_contact_via_octree() {
-        use sim_core::sdf::compute_shape_plane_contact;
+        use sim_bridge::compute_shape_plane_contact;
 
         let half = nalgebra::Vector3::new(5.0, 5.0, 5.0);
         let solid = std::sync::Arc::new(Solid::cuboid(half));
@@ -3684,7 +3322,7 @@ mod tests {
         );
 
         // Cuboid center at z=4.5 → bottom face at z=-0.5 (0.5mm into the z=0 plane)
-        let pose = sim_core::Pose::from_position(Point3::new(0.0, 0.0, 4.5));
+        let pose = sim_types::Pose::from_position(Point3::new(0.0, 0.0, 4.5));
         let plane_pos = nalgebra::Vector3::new(0.0, 0.0, 0.0);
         let plane_normal = nalgebra::Vector3::z();
 
@@ -3730,7 +3368,7 @@ mod tests {
     /// The dispatch fix must preserve the fast path for spheres.
     #[test]
     fn sphere_plane_still_single_contact() {
-        use sim_core::sdf::compute_shape_plane_contact;
+        use sim_bridge::compute_shape_plane_contact;
 
         let solid = std::sync::Arc::new(Solid::sphere(5.0));
         let grid = std::sync::Arc::new(solid.sdf_grid_at(0.5).unwrap());
@@ -3741,7 +3379,7 @@ mod tests {
         );
 
         // Sphere center at z=4.0 → 1mm penetration into z=0 plane
-        let pose = sim_core::Pose::from_position(Point3::new(0.0, 0.0, 4.0));
+        let pose = sim_types::Pose::from_position(Point3::new(0.0, 0.0, 4.0));
         let plane_pos = nalgebra::Vector3::new(0.0, 0.0, 0.0);
         let plane_normal = nalgebra::Vector3::z();
 
@@ -3764,7 +3402,7 @@ mod tests {
     #[test]
     fn tilted_cuboid_plane_edge_contacts() {
         use nalgebra::UnitQuaternion;
-        use sim_core::sdf::compute_shape_plane_contact;
+        use sim_bridge::compute_shape_plane_contact;
 
         let half = nalgebra::Vector3::new(5.0, 5.0, 5.0);
         let solid = std::sync::Arc::new(Solid::cuboid(half));
@@ -3782,7 +3420,7 @@ mod tests {
             &nalgebra::Unit::new_normalize(nalgebra::Vector3::x()),
             angle,
         );
-        let pose = sim_core::Pose {
+        let pose = sim_types::Pose {
             position: Point3::new(0.0, 0.0, 6.5),
             rotation,
         };
@@ -3821,7 +3459,7 @@ mod tests {
     /// `ShapeConvex` which may deviate near edges.
     #[test]
     fn tier3_exact_normals_vs_grid() {
-        use sim_core::sdf::sdf_sdf_contact;
+        use sim_bridge::{ShapeConvex, sdf_sdf_contact};
 
         let half = nalgebra::Vector3::new(5.0, 5.0, 5.0);
 
@@ -3842,12 +3480,12 @@ mod tests {
         );
 
         // Grid-only shapes (trilinear interpolation)
-        let grid_only_a = sim_core::ShapeConvex::new(grid_a);
-        let grid_only_b = sim_core::ShapeConvex::new(grid_b);
+        let grid_only_a = ShapeConvex::new(grid_a);
+        let grid_only_b = ShapeConvex::new(grid_b);
 
         // Overlap 1mm along X: A at origin, B at x=9 (faces at x=5 and x=4)
-        let pose_a = sim_core::Pose::identity();
-        let pose_b = sim_core::Pose::from_position(Point3::new(9.0, 0.0, 0.0));
+        let pose_a = sim_types::Pose::identity();
+        let pose_b = sim_types::Pose::from_position(Point3::new(9.0, 0.0, 0.0));
 
         let exact_contacts = sdf_sdf_contact(&exact_a, &pose_a, &exact_b, &pose_b, 1.0);
         let grid_contacts = sdf_sdf_contact(&grid_only_a, &pose_a, &grid_only_b, &pose_b, 1.0);

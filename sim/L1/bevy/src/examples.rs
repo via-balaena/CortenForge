@@ -19,12 +19,13 @@
 //! - [`draw_cylinder_arc`] — helical geodesic for cylinder wrapping
 
 use bevy::prelude::*;
+use mujoco::{ConstraintType, MjData, MjModel, SleepState};
 use nalgebra::{Matrix3, Vector3};
-use sim_core::validation::{
+use sim_bridge::validation::{
     Check, EnergyConservationTracker, EnergyMonotonicityTracker, EquilibriumTracker, LimitTracker,
     PeriodTracker, QuaternionNormTracker, print_report,
 };
-use sim_core::{ConstraintType, Data, Model};
+use sim_bridge::{sensor_id, sensor_slice, wrap_xpos};
 
 use cf_bevy_common::camera::OrbitCamera;
 
@@ -154,7 +155,7 @@ pub fn spawn_example_camera(
 enum TrackerKind {
     Period {
         tracker: PeriodTracker,
-        sampler: fn(&Model, &Data) -> (f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64),
         expected: f64,
         tolerance_pct: f64,
     },
@@ -168,17 +169,17 @@ enum TrackerKind {
     },
     Limit {
         tracker: LimitTracker,
-        sampler: fn(&Model, &Data) -> (f64, f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64, f64),
         tolerance: f64,
     },
     QuatNorm {
         tracker: QuaternionNormTracker,
-        sampler: fn(&Model, &Data) -> (f64, f64, f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64, f64, f64),
         tolerance: f64,
     },
     Equilibrium {
         tracker: EquilibriumTracker,
-        sampler: fn(&Model, &Data) -> (f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64),
         expected: f64,
         tolerance_pct: f64,
     },
@@ -218,7 +219,7 @@ pub struct ValidationHarness {
     reported: bool,
     custom_reported: bool,
     last_print: f64,
-    display: Option<fn(&Model, &Data) -> String>,
+    display: Option<fn(&MjModel, &MjData) -> String>,
     use_wall_clock: bool,
 }
 
@@ -259,7 +260,7 @@ impl ValidationHarness {
     /// Called once per `print_interval` to produce a status line. The harness
     /// prepends `t={time:5.1}s  ` automatically.
     #[must_use]
-    pub fn display(mut self, f: fn(&Model, &Data) -> String) -> Self {
+    pub fn display(mut self, f: fn(&MjModel, &MjData) -> String) -> Self {
         self.display = Some(f);
         self
     }
@@ -291,7 +292,7 @@ impl ValidationHarness {
     pub fn track_period(
         mut self,
         name: &'static str,
-        sampler: fn(&Model, &Data) -> (f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64),
         expected: f64,
         tolerance_pct: f64,
     ) -> Self {
@@ -345,7 +346,7 @@ impl ValidationHarness {
     pub fn track_limit(
         mut self,
         name: &'static str,
-        sampler: fn(&Model, &Data) -> (f64, f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64, f64),
         tolerance: f64,
     ) -> Self {
         self.entries.push(ValidationEntry {
@@ -365,7 +366,7 @@ impl ValidationHarness {
     pub fn track_quat_norm(
         mut self,
         name: &'static str,
-        sampler: fn(&Model, &Data) -> (f64, f64, f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64, f64, f64),
         tolerance: f64,
     ) -> Self {
         self.entries.push(ValidationEntry {
@@ -385,7 +386,7 @@ impl ValidationHarness {
     pub fn track_equilibrium(
         mut self,
         name: &'static str,
-        sampler: fn(&Model, &Data) -> (f64, f64),
+        sampler: fn(&MjModel, &MjData) -> (f64, f64),
         expected: f64,
         tolerance_pct: f64,
         window: f64,
@@ -456,8 +457,8 @@ pub fn validation_system(
     } else {
         data.time
     };
-    let model_ref: &Model = &model;
-    let data_ref: &Data = &data;
+    let model_ref: &MjModel = &model;
+    let data_ref: &MjData = &data;
 
     // Phase 1: Sample each tracker
     for entry in &mut harness.entries {
@@ -472,10 +473,10 @@ pub fn validation_system(
                 tracker.sample(val, t);
             }
             TrackerKind::EnergyConservation { tracker, .. } => {
-                tracker.sample(data_ref.energy_kinetic + data_ref.energy_potential);
+                tracker.sample(data_ref.energy[0] + data_ref.energy[1]);
             }
             TrackerKind::EnergyMonotonicity { tracker, .. } => {
-                tracker.sample(data_ref.energy_kinetic + data_ref.energy_potential);
+                tracker.sample(data_ref.energy[0] + data_ref.energy[1]);
             }
             TrackerKind::Limit {
                 tracker, sampler, ..
@@ -599,7 +600,7 @@ impl ContactForceAccumulator {
     ///
     /// Returns 0.0 if no samples were collected.
     #[must_use]
-    pub fn avg_force_ratio(&self, model: &Model) -> f64 {
+    pub fn avg_force_ratio(&self, model: &MjModel) -> f64 {
         if self.sample_count == 0 {
             return 0.0;
         }
@@ -619,12 +620,12 @@ impl ContactForceAccumulator {
 pub fn accumulate_contact_force(data: Res<PhysicsData>, mut acc: ResMut<ContactForceAccumulator>) {
     let time = data.time;
     if time > acc.start && time < acc.end {
-        for (i, ct) in data.efc_type.iter().enumerate() {
+        for (i, &ct) in data.efc_type.iter().enumerate() {
             if matches!(
-                ct,
-                ConstraintType::ContactFrictionless
+                ConstraintType::try_from(ct),
+                Ok(ConstraintType::ContactFrictionless
                     | ConstraintType::ContactPyramidal
-                    | ConstraintType::ContactElliptic
+                    | ConstraintType::ContactElliptic)
             ) {
                 acc.force_sum += data.efc_force[i].abs();
             }
@@ -781,9 +782,9 @@ pub fn spawn_physics_hud_at(commands: &mut Commands, position: HudPosition) {
 ///
 /// The caller must keep `PhysicsData.time` in sync with the batch
 /// simulation time each frame (e.g. `data.0.time = sim_time`).
-pub fn insert_batch_validation_dummies(commands: &mut Commands, model: &Model) {
+pub fn insert_batch_validation_dummies(commands: &mut Commands, model: &MjModel) {
     let m = model.clone();
-    let d = m.make_data();
+    let d = mujoco::make_data(&m);
     commands.insert_resource(PhysicsModel(m));
     commands.insert_resource(PhysicsData(d));
 }
@@ -835,12 +836,12 @@ pub fn render_physics_hud(
 /// elements. Useful for `FrameLinVel`, `FrameAngVel`, `Force`, `Torque`,
 /// `SubtreeLinVel`, `SubtreeAngMom`, and other 3D sensor types.
 #[must_use]
-pub fn sensor_vec3(data: &Data, model: &Model, name: &str) -> [f64; 3] {
-    if let Some(id) = model.sensor_id(name) {
-        let s = data.sensor_data(model, id);
-        if s.len() >= 3 {
-            return [s[0], s[1], s[2]];
-        }
+pub fn sensor_vec3(data: &MjData, model: &MjModel, name: &str) -> [f64; 3] {
+    if let Some(id) = sensor_id(model, name)
+        && let Some(s) = sensor_slice(model, data, id)
+        && s.len() >= 3
+    {
+        return [s[0], s[1], s[2]];
     }
     [0.0, 0.0, 0.0]
 }
@@ -897,23 +898,23 @@ pub fn tendon_color_ramp(t: f32) -> Color {
 /// Coordinates are converted from physics (Z-up) to Bevy (Y-up).
 pub fn draw_tendon_segments(
     gizmos: &mut Gizmos,
-    data: &Data,
+    data: &MjData,
     tendon_id: usize,
     color: Color,
     dot_radius: f32,
 ) {
-    let adr = data.ten_wrapadr[tendon_id];
-    let num = data.ten_wrapnum[tendon_id];
+    let adr = usize::try_from(data.ten_wrapadr[tendon_id]).unwrap_or(0);
+    let num = usize::try_from(data.ten_wrapnum[tendon_id]).unwrap_or(0);
     if num < 2 {
         return;
     }
     for i in 0..num - 1 {
-        let start = vec3_from_vector(&data.wrap_xpos[adr + i]);
-        let end = vec3_from_vector(&data.wrap_xpos[adr + i + 1]);
+        let start = vec3_from_vector(&wrap_xpos(data, adr + i));
+        let end = vec3_from_vector(&wrap_xpos(data, adr + i + 1));
         gizmos.line(start, end, color);
     }
     for i in 0..num {
-        let pos = vec3_from_vector(&data.wrap_xpos[adr + i]);
+        let pos = vec3_from_vector(&wrap_xpos(data, adr + i));
         gizmos.sphere(Isometry3d::from_translation(pos), dot_radius, color);
     }
 }
@@ -1049,10 +1050,16 @@ pub fn update_sleep_colors(
     mut query: Query<(&GeomBodyId, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     for (body_id, mut mat_handle) in &mut query {
-        match data.0.body_sleep_state[body_id.0] {
-            sim_core::SleepState::Awake => *mat_handle = MeshMaterial3d(mats.awake.clone()),
-            sim_core::SleepState::Asleep => *mat_handle = MeshMaterial3d(mats.asleep.clone()),
-            sim_core::SleepState::Static => {}
+        let state = data
+            .0
+            .body_awake
+            .get(body_id.0)
+            .copied()
+            .and_then(|s| SleepState::try_from(s).ok());
+        match state {
+            Some(SleepState::Awake) => *mat_handle = MeshMaterial3d(mats.awake.clone()),
+            Some(SleepState::Asleep) => *mat_handle = MeshMaterial3d(mats.asleep.clone()),
+            Some(SleepState::Static) | None => {}
         }
     }
 }
@@ -1108,13 +1115,13 @@ mod tests {
 
     #[test]
     fn harness_multiple_trackers() {
-        fn sampler_2(_m: &Model, _d: &Data) -> (f64, f64) {
+        fn sampler_2(_m: &MjModel, _d: &MjData) -> (f64, f64) {
             (0.0, 0.0)
         }
-        fn sampler_3(_m: &Model, _d: &Data) -> (f64, f64, f64) {
+        fn sampler_3(_m: &MjModel, _d: &MjData) -> (f64, f64, f64) {
             (0.0, 0.0, 0.0)
         }
-        fn sampler_4(_m: &Model, _d: &Data) -> (f64, f64, f64, f64) {
+        fn sampler_4(_m: &MjModel, _d: &MjData) -> (f64, f64, f64, f64) {
             (0.0, 0.0, 0.0, 0.0)
         }
 
@@ -1137,7 +1144,7 @@ mod tests {
 
     #[test]
     fn harness_display_function() {
-        fn my_display(_m: &Model, _d: &Data) -> String {
+        fn my_display(_m: &MjModel, _d: &MjData) -> String {
             "test".to_string()
         }
         let h = ValidationHarness::new().display(my_display);

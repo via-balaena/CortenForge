@@ -12,15 +12,12 @@
 //! ## Foundation
 //! - [`types`] — shared simulation types: `BodyId`, `Pose`.
 //!
-//! ## Physics engines
-//! - [`core`] — rigid-body dynamics (MuJoCo-compatible forward/inverse).
+//! ## Physics engines & model I/O
+//! - [`mujoco`] — pure-Rust MuJoCo 4.1+ rigid/flex/tendon dynamics and MJCF/URDF compiler.
+//! - [`bridge`] — Layer-0 adapter: `nalgebra` views, CSG SDF plugins, muscle plugins, parameter Jacobians, and validation trackers.
 //! - [`soft`] — backward-Euler soft-body FEM with implicit-function-theorem gradients.
 //! - [`coupling`] — staggered forward soft↔rigid coupling with one
 //!   `tape.backward` across both engines.
-//!
-//! ## Model I/O
-//! - [`mjcf`] — MJCF (MuJoCo XML) model loading.
-//! - [`urdf`] — URDF model loading.
 //!
 //! ## Learning & optimization
 //! - [`ml_chassis`] — autograd / `Policy` / `VecEnv` training chassis.
@@ -32,10 +29,10 @@
 //! # Quick Start
 //!
 //! ```
-//! use sim::core::MjStage;
 //! use sim::coupling::StaggeredCoupling;
-//! // Reach every engine through one dependency: `sim::core`, `sim::soft`,
-//! // `sim::coupling`, `sim::rl`, …
+//! use sim::mujoco::MjModel;
+//! // Reach every engine through one dependency: `sim::mujoco`, `sim::bridge`,
+//! // `sim::soft`, `sim::coupling`, `sim::rl`, …
 //! ```
 //!
 //! # Annealing a QUBO on a thermodynamic circuit
@@ -47,8 +44,9 @@
 //! picked together cost 2, so the answer is `x = (1, 0, 1)` at `E = −2`.
 //!
 //! ```
-//! use sim::core::DVector;
-//! use sim::mjcf::load_model;
+//! use sim::bridge::nalgebra::DVector;
+//! use sim::bridge::{load_xml, step_checked};
+//! use sim::mujoco;
 //! use sim::therm_env::generate_mjcf;
 //! use sim::thermostat::{IsingProblem, LangevinThermostat, PassiveStack, SpinLatch};
 //!
@@ -56,20 +54,20 @@
 //!     IsingProblem::from_qubo(&[-1.0, -1.0, -1.0], &[(0, 1), (1, 2)], &[2.0, 2.0]);
 //!
 //! // Three slide particles, a 1 ms step, and one control channel for the temperature.
-//! let mut model = load_model(&generate_mjcf(3, 1, 0.001, (0.0, 10.0)))?;
+//! let mut model = load_xml(&generate_mjcf(3, 1, 0.001, (0.0, 10.0)))?;
 //! problem
 //!     .add_components(PassiveStack::builder(), 3.0, 1.0)
 //!     .with(LangevinThermostat::new(DVector::from_element(3, 1.0), 1.0, 7, 0).with_ctrl_temperature(0))
 //!     .build()
 //!     .try_install(&mut model)?;
 //!
-//! let mut data = model.make_data();
+//! let mut data = mujoco::make_data(&model);
 //! let mut latch = SpinLatch::new(problem, 0.5);
 //! let steps = 100_000;
 //! for step in 0..steps {
 //!     // Cool linearly from 5 kT toward 0.
 //!     data.ctrl[0] = 5.0 * f64::from(steps - step) / f64::from(steps);
-//!     data.step(&model)?;
+//!     step_checked(&model, &mut data)?;
 //!     latch.observe(&model, &data)?;
 //! }
 //!
@@ -87,20 +85,17 @@
 /// Shared simulation types: `BodyId`, `Pose`.
 pub use sim_types as types;
 
-/// Rigid-body dynamics (MuJoCo-compatible forward/inverse).
-pub use sim_core as core;
+/// Pure-Rust MuJoCo 4.1+ rigid/flex/tendon physics engine and MJCF/URDF compiler.
+pub use mujoco;
+
+/// Layer-0 bridge: `nalgebra` views, CSG SDF plugins, muscle plugins, parameter Jacobians.
+pub use sim_bridge as bridge;
 
 /// Backward-Euler soft-body FEM with implicit-function-theorem gradients.
 pub use sim_soft as soft;
 
 /// The L1 keystone: staggered forward soft↔rigid coupling.
 pub use sim_coupling as coupling;
-
-/// MJCF (MuJoCo XML) model loading.
-pub use sim_mjcf as mjcf;
-
-/// URDF model loading.
-pub use sim_urdf as urdf;
 
 /// Autograd / `Policy` / `VecEnv` training chassis.
 pub use sim_ml_chassis as ml_chassis;
@@ -129,6 +124,15 @@ pub use sim_therm_env as therm_env;
 /// use sim::prelude::*;
 /// ```
 pub mod prelude {
+    // Pure-Rust MuJoCo core entry points
+    pub use mujoco::{
+        MjBatch, MjData, MjModel, MjSpec, compile_spec, forward, load_model_urdf_str,
+        load_model_xml_str, make_data, reset_data, step,
+    };
+
+    // Checked stepping & XML/URDF loaders
+    pub use sim_bridge::{forward_checked, load_urdf, load_xml, step_checked};
+
     // Foundation types
     pub use sim_types::{BodyId, Pose};
 
@@ -146,10 +150,9 @@ mod tests {
 
     #[test]
     fn module_reexports_are_accessible() {
-        // Zero-assumption reachability: naming the re-exported type paths is
-        // enough to prove the umbrella wires every crate through. Note the
-        // `sim_core as core` re-export shadows `::core`, so use `std::mem`.
         assert!(std::mem::size_of::<types::Pose>() < usize::MAX);
+        assert!(std::mem::size_of::<mujoco::MjModel>() < usize::MAX);
+        assert!(std::mem::size_of::<bridge::DerivativeConfig>() < usize::MAX);
         assert!(std::mem::size_of::<coupling::CoupledStep>() < usize::MAX);
     }
 
@@ -158,5 +161,7 @@ mod tests {
         use prelude::*;
         assert!(std::mem::size_of::<Pose>() < usize::MAX);
         assert!(std::mem::size_of::<BodyId>() < usize::MAX);
+        assert!(std::mem::size_of::<MjModel>() < usize::MAX);
+        assert!(std::mem::size_of::<MjData>() < usize::MAX);
     }
 }

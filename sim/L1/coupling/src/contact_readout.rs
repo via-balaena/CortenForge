@@ -1,6 +1,7 @@
 //! Contact readout and pressure observables — the per-pair contact geometry, force, and
 //! peak/vertex pressure fields sampled at a plane height (no gradients).
 
+use sim_bridge::{body_xipos, body_xquat};
 use sim_soft::{
     ContactPair, ContactPairReadout, HandBuiltTetMesh, RigidPlane, Vec3, peak_contact_pressure,
 };
@@ -67,8 +68,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // plane vertically by varying it) AND reduces to the flat `((0,0,−1),
             // −height)` at `R = I`. In the coupled path `height = xipos.z − clearance`, so
             // `p_ref = xipos` exactly (byte-identical to reading the live COM pose).
-            let n = self.data.xquat[self.body] * Vec3::new(0.0, 0.0, -1.0);
-            let com = self.data.xipos[self.body];
+            let n = body_xquat(&self.data, self.body) * Vec3::new(0.0, 0.0, -1.0);
+            let com = body_xipos(&self.data, self.body);
             let p_ref = Vec3::new(com.x, com.y, height + self.contact_clearance);
             let offset = p_ref.dot(&n) + self.contact_clearance;
             RigidPlane::new(n, offset)

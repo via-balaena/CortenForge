@@ -20,7 +20,7 @@ mesh-lattice = { workspace = true }
 mesh-printability = { workspace = true }
 # Mesh metrology: volume, area, genus checks
 mesh-measure = { workspace = true }
-# Bevy <-> sim-core bridge: Transform sync and debug rendering
+# Bevy <-> MuJoCo bridge: Transform sync and debug rendering
 sim-bevy = { workspace = true }
 # Bevy engine: rendering, ECS, input, windowing
 bevy = { workspace = true, features = [

@@ -1,5 +1,5 @@
 //! Rung 3b of the de-escalation visualization ladder — **two-way coupling**: the striker arm is now
-//! a DYNAMIC articulated body (sim-core) that FEELS the buffer's reaction. In Rungs 2/3 the striker
+//! a DYNAMIC articulated body (MuJoCo) that FEELS the buffer's reaction. In Rungs 2/3 the striker
 //! was kinematic (the buffer felt the contact; the striker did not feel anything back). Here the
 //! buffer's reaction wrench is routed back to the arm, so the arm **decelerates and rebounds** off
 //! the soft agent instead of plowing through — the first genuinely two-way finite-contact
@@ -35,8 +35,8 @@
     clippy::too_many_lines
 )]
 
+use sim_bridge::{body_id, body_xpos, forward_checked, geom_id, geom_xpos, load_xml};
 use sim_coupling::StaggeredCoupling;
-use sim_mjcf::load_model;
 use sim_soft::material::silicone_table::ECOFLEX_00_30_MEASURED;
 use sim_soft::{Vec3, VertexId};
 
@@ -89,12 +89,12 @@ fn run_capture() -> Capture {
   </worldbody>
 </mujoco>"#
     );
-    let model = load_model(&mjcf).expect("arm MJCF loads");
-    let arm_bid = model.body_id("arm").expect("arm body");
-    let fist_gid = model.geom_id("fist").expect("fist geom");
-    let mut data = model.make_data();
+    let model = load_xml(&mjcf).expect("arm MJCF loads");
+    let arm_bid = body_id(&model, "arm").expect("arm body");
+    let fist_gid = geom_id(&model, "fist").expect("fist geom");
+    let mut data = mujoco::make_data(&model);
     data.qvel[0] = INIT_QVEL;
-    data.forward(&model).expect("initial forward");
+    forward_checked(&model, &mut data).expect("initial forward");
 
     // The keystone coupling owns BOTH halves of the two-way loop: per `step_articulated` it poses
     // the soft contact sphere at the fist geom (`with_contact_geom` → the arm tip), takes one
@@ -117,8 +117,10 @@ fn run_capture() -> Capture {
 
     let pt = |p: Vec3| [p.x, p.y, p.z];
     let mut soft_frames: Vec<Vec<f64>> = vec![c.soft_positions().to_vec()];
-    let mut joints: Vec<[[f64; 3]; 2]> =
-        vec![[pt(c.data().xpos[arm_bid]), pt(c.data().geom_xpos[fist_gid])]];
+    let mut joints: Vec<[[f64; 3]; 2]> = vec![[
+        pt(body_xpos(c.data(), arm_bid)),
+        pt(geom_xpos(c.data(), fist_gid)),
+    ]];
     let mut qvel: Vec<f64> = vec![c.data().qvel[0]];
     let mut peak_force = 0.0_f64;
     let mut max_indent_reached = 0.0_f64;
@@ -137,7 +139,10 @@ fn run_capture() -> Capture {
         max_indent_reached = max_indent_reached.max(deepest_push);
 
         soft_frames.push(c.soft_positions().to_vec());
-        joints.push([pt(c.data().xpos[arm_bid]), pt(c.data().geom_xpos[fist_gid])]);
+        joints.push([
+            pt(body_xpos(c.data(), arm_bid)),
+            pt(geom_xpos(c.data(), fist_gid)),
+        ]);
         qvel.push(c.data().qvel[0]);
     }
 

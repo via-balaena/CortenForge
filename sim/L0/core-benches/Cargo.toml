@@ -1,6 +1,6 @@
 [package]
 name = "sim-core-benches"
-description = "Criterion benchmarks for sim-core (collision detection + batched simulation throughput)"
+description = "Criterion benchmarks for pure-Rust MuJoCo simulation, batched throughput, and collision detection"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -13,14 +13,22 @@ rust-version.workspace = true
 tier = "L1"
 
 [dependencies]
+# Geometry primitives and BVH under bench in collision_benchmarks
+cf-geometry = { workspace = true }
 # Criterion harness for the bench targets below
 criterion = { workspace = true }
-# Vector / matrix types used by collision_benchmarks (Point3, UnitQuaternion, Vector3)
+# Pure-Rust MuJoCo physics engine under bench (step, collision, MjBatch)
+mujoco = { workspace = true }
+# Vector / matrix types used by collision_benchmarks (Point3, Vector3)
 nalgebra = { workspace = true }
-# Random input generation for collision pair stress tests
+# Random input generation for collision and BVH stress tests
 rand = { workspace = true }
-# Crate under bench: Model, Aabb, Pose, batch::BatchSim, mesh::*, mid_phase::*
-sim-core = { workspace = true }
+# Simulation bridge (BatchSim, canonical fixtures)
+sim-bridge = { workspace = true, features = ["test-fixtures"] }
+
+[features]
+default = []
+parallel = ["sim-bridge/parallel"]
 
 [[bench]]
 name = "batch_benchmarks"

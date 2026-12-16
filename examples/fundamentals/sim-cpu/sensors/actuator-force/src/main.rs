@@ -23,6 +23,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -33,11 +34,18 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
 const CTRL_VALUE: f64 = 5.0;
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 const MJCF: &str = r#"
 <mujoco model="actuator_force">
@@ -102,9 +110,10 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let afrc = d.sensor_scalar(m, "afrc").unwrap_or(0.0);
-                    let jfrc = d.sensor_scalar(m, "jfrc").unwrap_or(0.0);
-                    let angle = d.joint_qpos(m, 0)[0].to_degrees();
+                    let afrc = sensor_scalar(m, d, "afrc");
+                    let jfrc = sensor_scalar(m, d, "jfrc");
+                    let qadr = usize::try_from(m.jnt_qposadr[0]).unwrap_or(0);
+                    let angle = d.qpos[qadr].to_degrees();
                     format!(
                         "angle={angle:+6.1}°  afrc={afrc:+6.3}  jfrc={jfrc:+6.3}  diff={:.2e}",
                         (afrc - jfrc).abs()
@@ -130,7 +139,7 @@ fn main() {
 
 /// Apply constant control input every frame.
 fn set_control(mut data: ResMut<PhysicsData>) {
-    data.set_ctrl(0, CTRL_VALUE);
+    data.ctrl[0] = CTRL_VALUE;
 }
 
 fn setup(
@@ -138,9 +147,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors\n",
@@ -187,9 +196,10 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("Actuator Force");
-    let afrc = data.sensor_scalar(&model, "afrc").unwrap_or(0.0);
-    let jfrc = data.sensor_scalar(&model, "jfrc").unwrap_or(0.0);
-    let angle = data.joint_qpos(&model, 0)[0].to_degrees();
+    let afrc = sensor_scalar(&model, &data, "afrc");
+    let jfrc = sensor_scalar(&model, &data, "jfrc");
+    let qadr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
+    let angle = data.qpos[qadr].to_degrees();
     hud.scalar("angle", angle, 1);
     hud.scalar("afrc", afrc, 3);
     hud.scalar("jfrc", jfrc, 3);
@@ -213,8 +223,8 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let afrc_sensor = data.sensor_scalar(&model, "afrc").unwrap_or(0.0);
-    let jfrc_sensor = data.sensor_scalar(&model, "jfrc").unwrap_or(0.0);
+    let afrc_sensor = sensor_scalar(&model, &data, "afrc");
+    let jfrc_sensor = sensor_scalar(&model, &data, "jfrc");
 
     // Pipeline check: sensor == actuator_force[0]
     let afrc_data = data.actuator_force.first().copied().unwrap_or(0.0);

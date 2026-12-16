@@ -1,7 +1,8 @@
 //! Construction, configuration builders, and simple accessors for [`StaggeredCoupling`](crate::StaggeredCoupling).
 
-use nalgebra::Point3;
-use sim_core::{Data, Matrix3, Model};
+use mujoco::{MjData, MjModel};
+use nalgebra::{Matrix3, Point3};
+use sim_bridge::body_xpos;
 use sim_soft::{HandBuiltTetMesh, MaterialField, Mesh, Sdf, SolverConfig, Vec3, VertexId};
 use std::marker::PhantomData;
 
@@ -27,8 +28,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // params); a config-struct bundle is a deferred ergonomics refactor.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        model: Model,
-        data: Data,
+        model: MjModel,
+        data: MjData,
         body: usize,
         contact_clearance: f64,
         n_per_edge: usize,
@@ -202,7 +203,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
 
     /// Read-only access to the rigid engine state.
     #[must_use]
-    pub fn data(&self) -> &Data {
+    pub fn data(&self) -> &MjData {
         &self.data
     }
 
@@ -228,7 +229,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// half-space whose surface sits at the rigid body's reference point minus
     /// the clearance).
     pub(super) fn plane_height(&self) -> f64 {
-        self.data.xpos[self.body].z - self.contact_clearance
+        body_xpos(&self.data, self.body).z - self.contact_clearance
     }
 
     /// The finite sphere collider's world centre for a given `radius` and scalar

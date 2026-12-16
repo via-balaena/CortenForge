@@ -15,5 +15,5 @@ mod wgpu_helpers;
 mod test_support;
 
 pub use context::{GpuContext, GpuError};
-pub use pipeline::{GpuPhysicsPipeline, GpuPipelineError};
+pub use pipeline::{GpuPhysicsPipeline, GpuPipelineError, GpuStepStats};
 pub use submit::{Recorder, Recording};
