@@ -1,6 +1,6 @@
 [package]
 name = "sim-conformance-tests"
-description = "Domain integration tests for CortenForge simulation crates (bridge, thermostat, plugins, extensions, batch)"
+description = "Domain integration tests for CortenForge simulation crates (bridge, plugins, extensions, batch)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -29,8 +29,6 @@ sim-types = { workspace = true }
 [dev-dependencies]
 # Reads OpenSim reference JSON curves for Millard2012 cross-checks
 serde_json = { workspace = true }
-# Exercises BatchSim::new_per_env with LangevinThermostat and mixed joint layouts
-sim-thermostat = { workspace = true }
 
 [[test]]
 name = "integration"
@@ -38,8 +36,8 @@ path = "integration/mod.rs"
 
 [features]
 default = []
-# Forwards to sim-bridge's parallel feature so the Langevin scheduler-independence
-# regression exercises both the rayon parallel path and the sequential path.
+# Forwards to sim-bridge's parallel feature so the per-env batch determinism
+# regression exercises both the parallel path and the sequential path.
 parallel = ["sim-bridge/parallel"]
 
 [lints]

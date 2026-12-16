@@ -15,7 +15,16 @@
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sim_ml_chassis::{Algorithm, Competition, CompetitionResult, EnvError, TaskConfig};
-use sim_thermostat::prf::splitmix64;
+
+/// `SplitMix64` — counter-to-stream hash for deriving uncorrelated `u64` seeds
+/// from one master seed (Sebastiano Vigna's public-domain reference formula).
+#[must_use]
+const fn splitmix64(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E7B5);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
 
 // ── Rematch constants ────────────────────────────────────────────────────
 
@@ -452,9 +461,8 @@ fn emit_metric_block(
 /// This is the public driver: it runs `N_INITIAL` replicates,
 /// classifies the result, expands to `N_EXPANDED` if ambiguous,
 /// and returns the final classified outcome. Seeds are derived
-/// from [`REMATCH_MASTER_SEED`] via
-/// [`sim_thermostat::prf::splitmix64`], matching the
-/// `sim-rl-baselines/tests/d2c_cem_training.rs` `SEED_BASE` pattern.
+/// from [`REMATCH_MASTER_SEED`] via `splitmix64`, matching the
+/// `SEED_BASE` pattern.
 ///
 /// # Parameters
 ///
@@ -1021,5 +1029,10 @@ mod tests {
             1,
             "metric-sensitivity fixture should not trigger the N=20 expansion"
         );
+    }
+
+    #[test]
+    fn splitmix64_matches_vigna_formula_at_zero() {
+        assert_eq!(splitmix64(0), 0x8B57_DAFC_A0CE_E644);
     }
 }

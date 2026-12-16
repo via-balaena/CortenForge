@@ -23,8 +23,6 @@ rand = { workspace = true }
 serde = { workspace = true }
 # Algorithm chassis — Algorithm trait, VecEnv, Policy, Competition, ArtifactError, ...
 sim-ml-chassis = { workspace = true }
-# SR task primitives used by analysis.rs (REMATCH_TASK_NAME, prf::splitmix64 helpers)
-sim-thermostat = { workspace = true }
 # Error types for ArtifactError construction in SA/richer-SA/PT
 thiserror = { workspace = true }
 

@@ -1,14 +1,14 @@
 //! Integration tests for batched simulation (`BatchSim` and `MjBatch`).
 //!
 //! Verifies end-to-end determinism with contacts, `NaN` auto-reset, per-env control,
-//! selective reset, and Langevin thermostat scheduler-independence under both
-//! sequential and rayon `--features parallel` execution.
+//! selective reset, and per-env callback scheduler-independence under both
+//! sequential and `--features parallel` execution.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
-use nalgebra::DVector;
-use sim_bridge::{BatchSim, data_diverged, dim, load_xml, step_checked};
-use sim_thermostat::{LangevinThermostat, PassiveStack};
+use mujoco::MjModel;
+use sim_bridge::{BatchSim, PerEnvStack, data_diverged, load_xml, step_checked};
 
 /// Pendulum with ground plane contact: body can collide with the ground.
 const fn pendulum_with_contact_mjcf() -> &'static str {
@@ -174,9 +174,9 @@ fn reset_restores_initial_state_mjcf() {
     assert!(errors[0].is_none(), "env 0 should step after reset");
 }
 
-/// 1-DOF simple harmonic oscillator MJCF used for Langevin batch determinism tests.
+/// 1-DOF simple harmonic oscillator MJCF used for per-env batch determinism tests.
 const SHO_1D_XML: &str = r#"
-<mujoco model="sho_1d_langevin_regression">
+<mujoco model="sho_1d_per_env_regression">
   <option timestep="0.001" gravity="0 0 0" integrator="Euler"/>
   <worldbody>
     <body name="particle">
@@ -187,19 +187,47 @@ const SHO_1D_XML: &str = r#"
   </worldbody>
 </mujoco>"#;
 
-/// Bit-identical Langevin trajectories across repeated runs with 32 envs × 1000
-/// steps at three master seeds under both sequential and rayon parallel paths.
+/// Deterministic per-env passive callback stack keyed by `(master_seed, env_idx)`.
+struct DeterministicDriveStack {
+    master_seed: u64,
+    env_idx: u64,
+    gamma: f64,
+}
+
+impl PerEnvStack for DeterministicDriveStack {
+    type Error = Infallible;
+
+    fn install_on(self: &Arc<Self>, model: &mut MjModel) -> Result<(), Self::Error> {
+        let this = Arc::clone(self);
+        model.callbacks.passive = Some(Arc::new(move |_model, data, qfrc_passive| {
+            // Deterministic per-step drive combining seed, env index, and state.
+            let step_bits = data.time.to_bits();
+            let mut z = this
+                .master_seed
+                .wrapping_add(this.env_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                .wrapping_add(step_bits);
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E7B5);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            let hash = z ^ (z >> 31);
+            let drive = ((hash >> 11) as f64) * (1.0 / ((1_u64 << 53) as f64)) - 0.5;
+            qfrc_passive[0] += drive - this.gamma * data.qvel[0];
+        }));
+        Ok(())
+    }
+}
+
+/// Bit-identical per-env trajectories across repeated runs with 32 envs × 1000
+/// steps at three master seeds under both sequential and parallel paths.
 #[test]
-fn parallel_matches_sequential_with_langevin() {
+fn parallel_matches_sequential_with_per_env_callback() {
     const N_ENVS: usize = 32;
     const N_STEPS: usize = 1_000;
     const GAMMA: f64 = 0.1;
-    const K_B_T: f64 = 1.0;
     const SEEDS: [u64; 3] = [0_u64, 0xD_06F0_0D42_u64, u64::MAX];
 
     for master_seed in SEEDS {
-        let state_a = run_langevin_batch(master_seed, N_ENVS, N_STEPS, GAMMA, K_B_T);
-        let state_b = run_langevin_batch(master_seed, N_ENVS, N_STEPS, GAMMA, K_B_T);
+        let state_a = run_per_env_batch(master_seed, N_ENVS, N_STEPS, GAMMA);
+        let state_b = run_per_env_batch(master_seed, N_ENVS, N_STEPS, GAMMA);
         assert_eq!(state_a.len(), N_ENVS);
         assert_eq!(state_b.len(), N_ENVS);
         for (env_idx, (a, b)) in state_a.iter().zip(state_b.iter()).enumerate() {
@@ -215,25 +243,21 @@ fn parallel_matches_sequential_with_langevin() {
     }
 }
 
-/// Run `n_envs` independent Langevin-thermostatted 1D SHO trajectories for
-/// `n_steps` and return each environment's final `(qpos, qvel)`.
-fn run_langevin_batch(
+/// Run `n_envs` independent driven 1D SHO trajectories for `n_steps` and return
+/// each environment's final `(qpos, qvel)`.
+fn run_per_env_batch(
     master_seed: u64,
     n_envs: usize,
     n_steps: usize,
     gamma: f64,
-    k_b_t: f64,
 ) -> Vec<(Vec<f64>, Vec<f64>)> {
     let factory = |env_idx: usize| {
         let model = load_xml(SHO_1D_XML).expect("SHO MJCF loads");
-        let stack = PassiveStack::builder()
-            .with(LangevinThermostat::new(
-                DVector::from_element(dim(model.nv), gamma),
-                k_b_t,
-                master_seed,
-                env_idx as u64,
-            ))
-            .build();
+        let stack = Arc::new(DeterministicDriveStack {
+            master_seed,
+            env_idx: env_idx as u64,
+            gamma,
+        });
         (model, stack)
     };
 
