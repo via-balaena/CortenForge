@@ -12,7 +12,7 @@ publish = false
 # SolverConfig + Tet4 + Vec3 + VertexId + referenced_vertices.
 sim-soft = { workspace = true }
 # Tensor for solver.replay_step inputs (x_prev, v_prev, theta).
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # Trajectory + SoftBodyVisualPlugin + build_soft_mesh — Bevy replay path
 # (CF_VISUAL=1 visual mode). Row 12 is the first user of sim-bevy-soft.
 sim-bevy-soft = { workspace = true }

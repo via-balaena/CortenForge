@@ -23,7 +23,7 @@ example_kind = "validator"
 sim-soft = { workspace = true }
 # single_tet + multi_element: Tape + Tensor for the theta_var registration /
 # replay_step (ml-chassis is sim-soft's tape backend).
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # neo_hookean + multi_element: Matrix3 (+ Vector3) for hand-crafting F and
 # reading first_piola results directly.
 nalgebra = { workspace = true }

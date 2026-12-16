@@ -64,7 +64,7 @@
 mod common;
 
 use common::assert_neo_hookean_bit_equal;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, Field, HandBuiltTetMesh,
     LayeredScalarField, LoadAxis, MaterialField, Mesh, NeoHookean, NullContact, Solver,

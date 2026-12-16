@@ -71,7 +71,7 @@ cf-viewer = { workspace = true }
 # The soft FEM solver the examples drive headlessly to capture a deformation.
 sim-soft = { workspace = true }
 # `Tensor` — the solver's `replay_step` input/warm-start type.
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # `BondedSandwich` — the two-rigid-body soft bond the disc uses (ladder step 2+).
 sim-coupling = { workspace = true }
 # `load_xml` + `forward_checked` + `body_xpos` — build the two-plate MJCF scene.

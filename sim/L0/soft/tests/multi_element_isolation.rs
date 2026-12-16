@@ -51,7 +51,7 @@
     clippy::float_cmp
 )]
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, LoadAxis,
     MaterialField, Mesh, NullContact, SkeletonSolver, SoftScene, Solver, SolverConfig, Tet4,

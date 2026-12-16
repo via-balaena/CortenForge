@@ -265,7 +265,7 @@
     clippy::expect_used
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::element::{TET10_EDGE_NODES, Tet10};
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, CpuTet10NHSolver,

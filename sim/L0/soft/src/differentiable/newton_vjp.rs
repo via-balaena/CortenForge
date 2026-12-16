@@ -77,7 +77,7 @@
 use std::fmt;
 
 use nalgebra::{Matrix3, Vector3};
-use sim_ml_chassis::{Tensor, autograd::VjpOp};
+use sim_autograd::{Tensor, VjpOp};
 
 use super::{Differentiable, TapeNodeKey};
 use crate::readout::GradientEstimate;

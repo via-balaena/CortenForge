@@ -44,7 +44,7 @@
 )]
 
 use nalgebra::Matrix3;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, Material,
     MaterialField, Mesh, NeoHookean, NullContact, Solver, SolverConfig, Tet4, Vec3, VertexId,

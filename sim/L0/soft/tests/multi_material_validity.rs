@@ -82,7 +82,7 @@
 // `unwrap`/`expect` on the `Result` is unavailable) — the standard allow for a test file.
 #![allow(clippy::panic)]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, LoadAxis,
     MaterialField, Mesh, NullContact, SingleTetMesh, SkeletonSolver, Solver, SolverConfig,

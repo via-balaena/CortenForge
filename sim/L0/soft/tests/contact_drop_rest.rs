@@ -104,7 +104,7 @@
     clippy::too_many_lines
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     CpuNewtonSolver, MaterialField, Mesh, PenaltyRigidContactSolver, SceneInitial,
     SdfMeshedTetMesh, SoftScene, Solver, SolverConfig, Tet4, VertexId, referenced_vertices,

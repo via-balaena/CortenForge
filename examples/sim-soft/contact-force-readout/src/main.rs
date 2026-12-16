@@ -271,10 +271,10 @@ use cf_bevy_common::scale::RenderScale;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use serde_json::{Value, json};
+use sim_autograd::Tensor;
 use sim_bevy_soft::mesh::build_soft_mesh;
 use sim_bevy_soft::plugin::SoftBodyVisualPlugin;
 use sim_bevy_soft::trajectory::Trajectory;
-use sim_ml_chassis::Tensor;
 use sim_soft::{
     ContactPair, ContactPairReadout, CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh,
     NewtonStep, PenaltyRigidContact, PenaltyRigidContactSolver, RigidPlane, SceneInitial,

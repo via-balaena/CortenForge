@@ -207,10 +207,10 @@ use cf_bevy_common::camera::{OrbitCamera, OrbitCameraPlugin};
 use cf_bevy_common::scale::RenderScale;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
+use sim_autograd::Tensor;
 use sim_bevy_soft::mesh::build_soft_mesh;
 use sim_bevy_soft::plugin::SoftBodyVisualPlugin;
 use sim_bevy_soft::trajectory::Trajectory;
-use sim_ml_chassis::Tensor;
 use sim_soft::{
     CpuNewtonSolver, MaterialField, Mesh, NewtonStep, PenaltyRigidContactSolver, SceneInitial,
     SdfMeshedTetMesh, SoftScene, Solver, SolverConfig, Tet4, Vec3, VertexId, referenced_vertices,

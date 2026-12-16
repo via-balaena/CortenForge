@@ -31,7 +31,7 @@
     clippy::float_cmp
 )]
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::readout::scene::pick_vertices_by_predicate;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, LoadAxis, MaterialField, Mesh,

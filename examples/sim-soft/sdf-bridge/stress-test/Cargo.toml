@@ -22,7 +22,7 @@ cf-design = { workspace = true }
 # SphereSdf / referenced_vertices + the LAYERED_SPHERE_* geometry re-exports).
 sim-soft = { workspace = true }
 # solid_to_sim: Tensor for solver.replay_step inputs.
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # mesh_scan: Signed<TriMeshDistance, PseudoNormalSign> mesh-derived SDF.
 mesh-sdf = { workspace = true }
 # mesh_scan: save_stl + load_mesh for the runtime STL round-trip; both modules:

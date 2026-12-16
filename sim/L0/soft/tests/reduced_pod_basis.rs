@@ -55,7 +55,7 @@
     clippy::many_single_char_names
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::solver::backward_euler::reduced::{Inner, PodBasis, SnapshotSet};
 use sim_soft::{
     BoundaryConditions, CpuTet4NHSolver, HandBuiltTetMesh, LoadAxis, MaterialField, Mesh,

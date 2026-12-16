@@ -559,11 +559,9 @@ jobs:
           # `example-sim-soft-explicit-tube-live` is a bevy binary too; its tests
           # (command line, pacing, colours) need no CUDA device.
           - id: 1
-            crates: cf-bevy-common sim-bevy-soft cf-viewer sim-ml-chassis-bevy cf-spine-studio
+            crates: cf-bevy-common sim-bevy-soft cf-viewer cf-spine-studio
               sim-bevy cf-mesh-paint cf-studio-gui
               cf-sim-research cf-scan-prep cf-device-design cf-device-geometry
-              example-ml-6dof-cem-linear example-ml-vec-env-ppo example-ml-vec-env-auto-reset
-              example-ml-vec-env-reinforce example-ml-vec-env-sac example-ml-vec-env-td3
               example-sim-soft-explicit-tube-live
           # shard 2 = NO giant tree. This shard existed to isolate Slint; with
           # `cf-studio-gui` gone to shard 1 what remains is 233 unique packages
@@ -599,7 +597,7 @@ jobs:
           # ✅ Measured (`e0935ea0`): 17.5 min at 34 crates — 13.3 compile, 4.2
           # execute. The "cheap per crate" expectation held.
           - id: 3
-            crates: cortenforge-sim-soft sim-gpu cortenforge-sim-types cortenforge-sim-bridge
+            crates: cortenforge-sim-autograd cortenforge-sim-soft sim-gpu cortenforge-sim-types cortenforge-sim-bridge
               sim-truss sim-gpu-benches cortenforge-sim-soft-explicit sim-wgsl-gen sim-cuda
               cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cf-cast-cli cortenforge-sim
               cortenforge-mesh-types cortenforge-mesh-io cortenforge-mesh-repair cortenforge-mesh-loft cortenforge-mesh-select cortenforge-mesh-sdf cortenforge-mesh-offset
@@ -734,9 +732,9 @@ jobs:
               example-contact-filtering-exclude-pairs
               example-contact-filtering-ghost-layers
           - id: 2
-            crates: cortenforge-sim-opt cortenforge-mesh-printability cortenforge-sim-soft-explicit
+            crates: cortenforge-mesh-printability cortenforge-sim-soft-explicit
           - id: 3
-            crates: cortenforge-sim-ml-chassis cortenforge-sim-rl cf-codesign
+            crates: cf-codesign
     steps:
       - uses: actions/checkout@v7
 

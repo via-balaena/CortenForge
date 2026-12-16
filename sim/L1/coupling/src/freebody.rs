@@ -4,8 +4,8 @@
 use crate::{SpatialVector, write_xfrc_from_torque_force};
 use mujoco::JointType;
 use nalgebra::Matrix3;
+use sim_autograd::{Tape, Tensor, Var};
 use sim_bridge::{body_jnt_range, body_xipos, body_xpos, dim, step_checked};
-use sim_ml_chassis::{Tape, Tensor, Var};
 use sim_soft::Vec3;
 
 use crate::StaggeredCoupling;

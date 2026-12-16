@@ -74,7 +74,7 @@ use mesh_types::IndexedMesh;
 use nalgebra::{
     Isometry3, Matrix3, Point3, Rotation3, SMatrix, Translation3, Unit, UnitQuaternion, Vector3,
 };
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::element::Tet10;
 use sim_soft::material::silicone_table::{
     DRAGON_SKIN_10A, DRAGON_SKIN_15, DRAGON_SKIN_20A, DRAGON_SKIN_30A, ECOFLEX_00_10,

@@ -65,7 +65,7 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use sim_ml_chassis::{Tape, Tensor, Var};
+use sim_autograd::{Tape, Tensor, Var};
 use sim_soft::solver::backward_euler::reduced::{
     Inner, PodBasis, ReducedNewtonSolver, SnapshotSet,
 };

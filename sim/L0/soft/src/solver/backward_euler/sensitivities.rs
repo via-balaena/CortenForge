@@ -1,7 +1,7 @@
 //! Equilibrium sensitivities + reverse-mode VJP family for
 //! [`CpuNewtonSolver`](super::CpuNewtonSolver) — keystone differentiable path.
 
-use sim_ml_chassis::{Tensor, Var};
+use sim_autograd::{Tensor, Var};
 
 use crate::Vec3;
 use crate::contact::{ActivePairsFor, ContactModel, RigidTwist};

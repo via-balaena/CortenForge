@@ -79,7 +79,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     CpuNewtonSolver, HandBuiltTetMesh, MaterialField, PenaltyRigidContact,
     PenaltyRigidContactSolver, RigidPlane, SceneInitial, SoftScene, Solver, SolverConfig, Tet4,

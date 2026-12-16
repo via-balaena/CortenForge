@@ -1,0 +1,28 @@
+[package]
+name = "cortenforge-sim-autograd"
+description = "Core tensor, reverse-mode tape autograd, and Adam optimizer primitives for differentiable simulation"
+keywords = ["autograd", "differentiable", "tensor", "optimization", "simulation"]
+categories = ["mathematics", "science", "simulation"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[package.metadata.cortenforge]
+tier = "L0"
+
+[lib]
+name = "sim_autograd"
+
+[dependencies]
+# Generic numeric traits (Float, Zero, One, NumCast) used by Tensor<T>
+num-traits = { workspace = true }
+# Serialization for OptimizerConfig and OptimizerSnapshot
+serde = { workspace = true }
+# Error derive for TensorError
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -103,7 +103,7 @@ fn sphere_fixture() -> (
     SdfMeshedTetMesh,
     sim_soft::BoundaryConditions,
     SceneInitial,
-    sim_ml_chassis::Tensor<f64>,
+    sim_autograd::Tensor<f64>,
 ) {
     let field = MaterialField::uniform(MU, LAMBDA);
     let (mesh, bc, initial, _scene_contact, theta) =

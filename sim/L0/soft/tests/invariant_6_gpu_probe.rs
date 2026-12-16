@@ -6,7 +6,7 @@
 //!
 //! Scope §1 I-6 clarification: this probe validates wgpu build-graph
 //! tractability and round-trip correctness only. It does NOT exercise
-//! `sim_ml_chassis::gpu` (B.5 ungated), GPU sparse linalg, GPU autograd,
+//! `sim_autograd::gpu` (B.5 ungated), GPU sparse linalg, GPU autograd,
 //! or any chassis↔GPU state sharing — all Phase E. If no adapter is
 //! available (headless CI), the test `eprintln!`s a skip message and
 //! returns; libtest treats the clean return as pass.

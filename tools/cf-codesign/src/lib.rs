@@ -8,7 +8,7 @@
 //!
 //! The optimizer is generic over a [`CoDesignProblem`] (a differentiable design
 //! objective) and reuses the chassis Adam optimizer
-//! ([`sim_ml_chassis::OptimizerConfig`]) rather than reinventing one. The mission
+//! ([`sim_autograd::OptimizerConfig`]) rather than reinventing one. The mission
 //! aims at "one outer loop differentiating w.r.t. **both** design and policy
 //! parameters"; the concrete problems here exercise each axis separately (a single
 //! design parameter, a control schedule, or a closed-loop policy) AND **jointly**
@@ -155,8 +155,8 @@
 //! assert_eq!(result.stop_reason, StopReason::LossTol);
 //! ```
 
+use sim_autograd::OptimizerConfig;
 use sim_coupling::{DiffPolicy, LinearFeedback, RolloutError, StaggeredCoupling};
-use sim_ml_chassis::OptimizerConfig;
 use std::fmt;
 
 mod lattice;
@@ -524,7 +524,7 @@ fn backtrack_to_feasible(
 /// Each iteration evaluates `(loss, gradient)` at the current parameters,
 /// records them, checks the stopping criteria, then takes one Adam descent step
 /// (`ascent = false`) and clamps to [`CoDesignProblem::lower_bounds`]. Reuses
-/// the chassis [`sim_ml_chassis::OptimizerConfig::adam`] — Adam's per-parameter
+/// the chassis [`sim_autograd::OptimizerConfig::adam`] — Adam's per-parameter
 /// adaptive scaling handles the design parameters' wide magnitude range (e.g.
 /// `μ ~ 3e4` with a gradient `~1e-5`).
 ///

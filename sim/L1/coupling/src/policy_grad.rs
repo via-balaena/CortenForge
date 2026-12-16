@@ -4,8 +4,8 @@
 
 use crate::{SpatialVector, write_xfrc_from_torque_force};
 use nalgebra::{DMatrix, Matrix3};
+use sim_autograd::{Tape, Tensor, Var};
 use sim_bridge::{body_xipos, body_xpos, dim, forward_checked, geom_xpos, qvel_vec, step_checked};
-use sim_ml_chassis::{Tape, Tensor, Var};
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, Solver, Tet4, Vec3};
 
 use crate::RolloutError;

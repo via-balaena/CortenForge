@@ -279,7 +279,7 @@ use mesh_io::save_ply_attributed;
 use mesh_types::{Point3, Vector3};
 use nalgebra::Matrix3;
 use serde_json::{Value, json};
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::material::silicone_table::{
     DRAGON_SKIN_10A, DRAGON_SKIN_15, DRAGON_SKIN_20A, DRAGON_SKIN_30A, ECOFLEX_00_20, ECOFLEX_00_30,
 };

@@ -5,7 +5,7 @@
 //! solver's `NewtonStep<Tape>` into readout code. Skeleton ships
 //! `BasicObservable` (impl `type Step = NewtonStep<CpuTape>`).
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 
 use crate::readout::RewardBreakdown;
 

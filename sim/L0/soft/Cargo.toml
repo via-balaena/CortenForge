@@ -108,7 +108,7 @@ phase-timing = []
 
 [dependencies]
 # Chassis tape, VjpOp, Tensor<f64> — shipped in PR #213.
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # Sdf trait — sim-soft's `sdf_bridge::Sdf` re-exports `cf_geometry::Sdf`
 # so cf-design's design surface (`Solid`), mesh-sdf's adapter impls
 # (`Signed<D, S>`, `CachedGridSdf`), and sim-soft's simulation surface
@@ -238,8 +238,7 @@ approx = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-# wasm_js backend opt-in for getrandom (transitively pulled via
-# rand_chacha → rand_core through sim-ml-chassis). Paired with the
+# wasm_js backend opt-in for getrandom on wasm32 targets. Paired with the
 # workspace `.cargo/config.toml` rustflag; native builds are unaffected
 # by the target-conditional block.
 getrandom = { workspace = true }

@@ -27,7 +27,7 @@ sim-bridge = { workspace = true }
 # Vec/quat math at the coupling seam.
 nalgebra = { workspace = true }
 # Tensor<f64> for the soft solver's step interface.
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 
 [dev-dependencies]
 # Canonical model fixtures (e.g., n_link_pendulum) for rigid-factor tests.

@@ -32,7 +32,7 @@
 use faer::sparse::Triplet;
 use nalgebra::SMatrix;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 
 use super::helpers::{deformation_gradient, element_node_ids};
 use crate::Vec3;
@@ -446,7 +446,7 @@ fn factor_free_tangent_lm_bump_rescues_non_pd() {
 /// `contact_stability` augment.
 #[test]
 fn try_step_returns_err_on_newton_iter_cap() {
-    use sim_ml_chassis::Tape;
+    use sim_autograd::Tape;
     let mut cfg = SolverConfig::skeleton();
     cfg.max_newton_iter = 1;
     // LM enabled — NewtonIterCap is an unconditional `Err` on the
@@ -466,10 +466,10 @@ fn try_step_returns_err_on_newton_iter_cap() {
 
     let rest = [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1];
     let zero = [0.0_f64; 12];
-    let x_prev = sim_ml_chassis::Tensor::from_slice(&rest, &[12]);
-    let v_prev = sim_ml_chassis::Tensor::from_slice(&zero, &[12]);
+    let x_prev = sim_autograd::Tensor::from_slice(&rest, &[12]);
+    let v_prev = sim_autograd::Tensor::from_slice(&zero, &[12]);
     let mut tape = Tape::new();
-    let theta_var = tape.param_tensor(sim_ml_chassis::Tensor::from_slice(&[1.0_f64], &[1]));
+    let theta_var = tape.param_tensor(sim_autograd::Tensor::from_slice(&[1.0_f64], &[1]));
 
     match solver.try_step(&mut tape, &x_prev, &v_prev, theta_var, 1e-2) {
         Err(SolverFailure::NewtonIterCap { max_iter, .. }) => {
@@ -487,7 +487,7 @@ fn try_step_returns_err_on_newton_iter_cap() {
 #[test]
 #[should_panic(expected = "F-bar differentiable gradients are not yet supported")]
 fn fbar_differentiable_step_panics() {
-    use sim_ml_chassis::Tape;
+    use sim_autograd::Tape;
     let mut cfg = SolverConfig::skeleton();
     cfg.fbar = true;
     let mut solver = CpuNewtonSolver::new(
@@ -504,10 +504,10 @@ fn fbar_differentiable_step_panics() {
 
     let rest = [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1];
     let zero = [0.0_f64; 12];
-    let x_prev = sim_ml_chassis::Tensor::from_slice(&rest, &[12]);
-    let v_prev = sim_ml_chassis::Tensor::from_slice(&zero, &[12]);
+    let x_prev = sim_autograd::Tensor::from_slice(&rest, &[12]);
+    let v_prev = sim_autograd::Tensor::from_slice(&zero, &[12]);
     let mut tape = Tape::new();
-    let theta_var = tape.param_tensor(sim_ml_chassis::Tensor::from_slice(&[1.0_f64], &[1]));
+    let theta_var = tape.param_tensor(sim_autograd::Tensor::from_slice(&[1.0_f64], &[1]));
 
     // Differentiable path → factors the adjoint → guard fires.
     let _ = solver.step(&mut tape, &x_prev, &v_prev, theta_var, 1e-2);
@@ -619,7 +619,7 @@ fn compressive_block_stall_scene() -> (Vec<f64>, Vec<f64>, SolverConfig, Boundar
 #[test]
 fn try_step_returns_err_on_armijo_stall() {
     use crate::mesh::HandBuiltTetMesh;
-    use sim_ml_chassis::Tape;
+    use sim_autograd::Tape;
     let (rest, zerov, cfg, bc) = compressive_block_stall_scene();
     let n = 2usize;
     let mut solver = CpuNewtonSolver::new(
@@ -657,7 +657,7 @@ fn try_step_returns_err_on_armijo_stall() {
 #[should_panic(expected = "Armijo line-search stalled")]
 fn step_panics_on_armijo_stall() {
     use crate::mesh::HandBuiltTetMesh;
-    use sim_ml_chassis::Tape;
+    use sim_autograd::Tape;
     let (rest, zerov, cfg, bc) = compressive_block_stall_scene();
     let n = 2usize;
     let mut solver = CpuNewtonSolver::new(
@@ -697,11 +697,11 @@ fn try_solve_impl_returns_err_on_newton_iter_cap() {
 
     let rest = [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1];
     let zero = [0.0_f64; 12];
-    let x_prev = sim_ml_chassis::Tensor::from_slice(&rest, &[12]);
-    let v_prev = sim_ml_chassis::Tensor::from_slice(&zero, &[12]);
+    let x_prev = sim_autograd::Tensor::from_slice(&rest, &[12]);
+    let v_prev = sim_autograd::Tensor::from_slice(&zero, &[12]);
     // Non-zero θ → r > 0 at iter 0 → must do real Newton work →
     // iter 1 needed for convergence → cap forces Err.
-    let theta = sim_ml_chassis::Tensor::from_slice(&[1.0_f64], &[1]);
+    let theta = sim_autograd::Tensor::from_slice(&[1.0_f64], &[1]);
 
     match solver.try_solve_impl(&x_prev, &v_prev, &theta, 1e-2) {
         Err(SolverFailure::NewtonIterCap {
@@ -735,7 +735,7 @@ fn try_solve_impl_returns_err_on_newton_iter_cap() {
 #[test]
 #[should_panic(expected = "Newton failed to converge within 1 iterations")]
 fn solver_step_panics_on_newton_iter_cap_via_solve_impl_translation() {
-    use sim_ml_chassis::Tape;
+    use sim_autograd::Tape;
     let mut cfg = SolverConfig::skeleton();
     cfg.max_newton_iter = 1;
     let mut solver = CpuNewtonSolver::new(
@@ -752,10 +752,10 @@ fn solver_step_panics_on_newton_iter_cap_via_solve_impl_translation() {
 
     let rest = [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1];
     let zero = [0.0_f64; 12];
-    let x_prev = sim_ml_chassis::Tensor::from_slice(&rest, &[12]);
-    let v_prev = sim_ml_chassis::Tensor::from_slice(&zero, &[12]);
+    let x_prev = sim_autograd::Tensor::from_slice(&rest, &[12]);
+    let v_prev = sim_autograd::Tensor::from_slice(&zero, &[12]);
     let mut tape = Tape::new();
-    let theta_var = tape.param_tensor(sim_ml_chassis::Tensor::from_slice(&[1.0_f64], &[1]));
+    let theta_var = tape.param_tensor(sim_autograd::Tensor::from_slice(&[1.0_f64], &[1]));
 
     // Should panic with the pre-F3 NewtonIterCap message preserved.
     let _ = solver.step(&mut tape, &x_prev, &v_prev, theta_var, 1e-2);
@@ -802,9 +802,9 @@ fn gated_lm_enabled_happy_path_converges_same_as_pre_f3() {
 
     let rest = [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1];
     let zero = [0.0_f64; 12];
-    let x_prev = sim_ml_chassis::Tensor::from_slice(&rest, &[12]);
-    let v_prev = sim_ml_chassis::Tensor::from_slice(&zero, &[12]);
-    let theta = sim_ml_chassis::Tensor::from_slice(&[1.0_f64], &[1]);
+    let x_prev = sim_autograd::Tensor::from_slice(&rest, &[12]);
+    let v_prev = sim_autograd::Tensor::from_slice(&zero, &[12]);
+    let theta = sim_autograd::Tensor::from_slice(&[1.0_f64], &[1]);
     let dt = 1e-2;
 
     let (baseline_step, _baseline_lambda) = baseline_solver

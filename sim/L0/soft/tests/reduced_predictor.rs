@@ -78,7 +78,7 @@
 
 mod refbox;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::solver::backward_euler::reduced::{
     Inner, PodBasis, ReducedNewtonSolver, SnapshotSet,
 };

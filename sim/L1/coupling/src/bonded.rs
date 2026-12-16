@@ -41,10 +41,10 @@
 use crate::{SpatialVector, write_xfrc_from_torque_force};
 use mujoco::{JointType, MjData, MjModel};
 use nalgebra::UnitQuaternion;
+use sim_autograd::Tensor;
 use sim_bridge::{
     body_jnt_range, body_xipos, body_xpos, body_xquat, forward_checked, step_checked,
 };
-use sim_ml_chassis::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, Element, HandBuiltTetMesh, MaterialField, Mesh,
     NeoHookean, NullContact, Solver, SolverConfig, Tet4, Vec3, VertexId,

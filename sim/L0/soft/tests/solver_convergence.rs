@@ -25,7 +25,7 @@
 //! `K ~ μV/L²` undercounts the constrained-modulus coefficient
 //! `(2μ + λ) = 6μ` for our `λ = 4μ`. Drift noted as scope §13 `SD-3`.
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::{
     CpuNewtonSolver, NullContact, SkeletonSolver, SoftScene, Solver, SolverConfig, Tet4,
 };

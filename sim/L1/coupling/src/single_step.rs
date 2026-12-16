@@ -2,8 +2,8 @@
 //! the analytic pose/load/material derivatives and the one-step soft-tape `VjpOp` crossings.
 
 use crate::{SpatialVector, write_xfrc_from_torque_force};
+use sim_autograd::{Tape, Tensor, Var};
 use sim_bridge::{body_xipos, body_xpos, step_checked};
-use sim_ml_chassis::{Tape, Tensor, Var};
 use sim_soft::{
     BoundaryConditions, ContactPair, CpuNewtonSolver, HandBuiltTetMesh, LoadAxis, MaterialField,
     RigidTwist, Solver, Tet4, Vec3, VertexId,

@@ -63,7 +63,7 @@
 
 use std::time::Instant;
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::mesh::referenced_vertices;
 use sim_soft::readout::scene::pick_vertices_by_predicate;
 use sim_soft::sdf_bridge::{Aabb3, MeshingHints, SdfMeshedTetMesh, SphereSdf};

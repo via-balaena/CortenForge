@@ -3,7 +3,7 @@
 # This umbrella crate re-exports the headless CortenForge simulation spine —
 # pure-Rust MuJoCo rigid dynamics (`mujoco`) + Layer-0 bridge (`sim-bridge`),
 # soft-FEM (`sim-soft`), the L1 soft↔rigid coupling keystone (`sim-coupling`),
-# and the learning/optimization stack (`ml-chassis`/`rl`/`opt`).
+# and the shared tape autograd / optimizer primitives (`sim-autograd`).
 # Users depend on this single crate to get the full headless sim toolkit.
 # Bevy/GUI/GPU crates are deliberately excluded so this stays headless.
 
@@ -15,7 +15,7 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
-description = "Headless simulation & differentiable co-design toolkit: rigid + soft-FEM physics, soft↔rigid coupling, model I/O, and the RL/optimization stack"
+description = "Headless simulation & differentiable co-design toolkit: rigid + soft-FEM physics, soft↔rigid coupling, model I/O, and tape autograd"
 keywords = ["simulation", "physics", "robotics", "differentiable", "rl"]
 categories = ["science", "simulation"]
 
@@ -39,6 +39,7 @@ serde = ["mujoco/serde", "sim-bridge/serde", "sim-types/serde"]
 
 [dependencies]
 # Foundation
+sim-autograd = { workspace = true }
 sim-types = { workspace = true }
 
 # Rigid + soft physics engines (pure-Rust MuJoCo 4.1+ + Layer-0 adapter + FEM)
@@ -49,8 +50,3 @@ sim-soft = { workspace = true }
 # L1 keystone: staggered forward soft↔rigid coupling (the mission's named
 # open problem — one tape.backward across both engines).
 sim-coupling = { workspace = true }
-
-# Learning & optimization stack
-sim-ml-chassis = { workspace = true }
-sim-rl = { workspace = true }
-sim-opt = { workspace = true }

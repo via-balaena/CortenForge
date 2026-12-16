@@ -197,7 +197,7 @@ mod refbox;
 
 use std::time::Instant;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::profile::{self, Phase};
 use sim_soft::solver::backward_euler::reduced::{
     Inner, PodBasis, ReducedNewtonSolver, ReducedStep, SnapshotSet,

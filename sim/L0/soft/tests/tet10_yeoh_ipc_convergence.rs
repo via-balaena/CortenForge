@@ -273,7 +273,7 @@
 use std::sync::OnceLock;
 
 use nalgebra::Point3;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::Material;
 use sim_soft::element::{Tet4, Tet10};
 use sim_soft::material::silicone_table::{

@@ -75,7 +75,7 @@
     clippy::expect_used
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh, PenaltyRigidContact,
     PenaltyRigidContactSolver, RigidPlane, SceneInitial, SdfMeshedTetMesh, SoftScene, Solver,

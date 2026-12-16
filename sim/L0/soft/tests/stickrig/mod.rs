@@ -35,7 +35,7 @@
 // `tests/common` friction, and the same allowance that module carries.
 #![allow(dead_code)]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::mesh::HandBuiltTetMesh;
 use sim_soft::{
     BoundaryConditions, LoadAxis, MaterialField, Mesh, NewtonStep, Solver, SolverConfig,

@@ -51,7 +51,7 @@ sim-soft = { workspace = true }
 # (this row's loading is fully penalty-mediated through contact; no
 # distributed pressure on cavity walls). Same idiom as row 18
 # `contact-force-readout`.
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # `Point3` + `IndexedMesh` for the programmatic 12-tri cube scan
 # fixture (mirrors row 15 `mesh-scan-as-solid::unit_cube`). The
 # pre-F1.5 z-slab centroid PLY was retired; the analysis-mesh + design

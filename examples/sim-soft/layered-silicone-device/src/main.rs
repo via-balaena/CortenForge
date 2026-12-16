@@ -242,7 +242,7 @@ type ScanSdf = Signed<TriMeshDistance, PseudoNormalSign>;
 use mesh_types::{IndexedMesh, Point3};
 use nalgebra::Matrix3;
 use serde_json::{Value, json};
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::material::silicone_table::{DRAGON_SKIN_10A, ECOFLEX_00_30};
 use sim_soft::{
     Aabb3, BoundaryConditions, CpuNewtonSolver, Field, LayeredScalarField, Material, MaterialField,

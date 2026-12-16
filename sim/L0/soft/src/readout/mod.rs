@@ -6,7 +6,7 @@
 //! Phase B wires `SkeletonForwardMap` (concrete impl) to compose the
 //! solver + differentiable + observable stack.
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 
 pub mod conformity;
 pub mod edit_result;

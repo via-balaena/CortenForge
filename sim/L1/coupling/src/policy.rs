@@ -2,7 +2,7 @@
 //! smallest impl [`LinearFeedback`] (`u = w_z·z + w_vz·vz + b`).
 
 use crate::types::PolicyState;
-use sim_ml_chassis::{Tape, Var};
+use sim_autograd::{Tape, Var};
 
 /// A differentiable closed-loop feedback policy `u_k = π_θ(state_k)`: it maps the
 /// per-step platen state to a vertical **control force** on the platen, with

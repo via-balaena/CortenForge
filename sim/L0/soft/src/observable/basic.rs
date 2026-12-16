@@ -34,7 +34,7 @@
 // override so the grader's per-file safety scan stays green.
 #![allow(clippy::unimplemented)]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 
 use super::{Observable, PressureField, StressField, TemperatureField};
 use crate::readout::RewardBreakdown;

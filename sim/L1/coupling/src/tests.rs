@@ -4,13 +4,13 @@
 
 use super::*;
 use nalgebra::UnitQuaternion;
+use sim_autograd::Tensor;
+use sim_autograd::VjpOp;
 use sim_bridge::{
     DerivativeConfig, body_xipos, body_xpos, dim, forward_checked, geom_id, geom_xpos,
     load_xml as load_model, max_relative_error, transition_jacobians,
     validation::{max_or_nan, min_or_nan},
 };
-use sim_ml_chassis::Tensor;
-use sim_ml_chassis::autograd::VjpOp;
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, Solver, Tet4};
 
 use crate::contact::SoftSolver;

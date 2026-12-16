@@ -1,6 +1,6 @@
 # cortenforge-sim
 
-Headless simulation & differentiable co-design toolkit: rigid + soft-FEM physics, soft↔rigid coupling, model I/O, and the RL/optimization stack
+Headless simulation & differentiable co-design toolkit: rigid + soft-FEM physics, soft↔rigid coupling, model I/O, and tape autograd
 
 In code, this crate is `sim`.
 
