@@ -24,6 +24,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::MjData;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -35,7 +36,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, dim, geom_id, load_xml};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -85,6 +87,19 @@ const MJCF: &str = r#"
 </mujoco>
 "#;
 
+/// Count active contacts between geoms `g1` and `g2`.
+fn contacts_between_geoms(data: &MjData, g1: usize, g2: usize) -> usize {
+    let ncon = dim(i64::from(data.ncon));
+    let (Ok(g1_i32), Ok(g2_i32)) = (i32::try_from(g1), i32::try_from(g2)) else {
+        return 0;
+    };
+    data.contact
+        .iter()
+        .take(ncon)
+        .filter(|c| c.geom == [g1_i32, g2_i32] || c.geom == [g2_i32, g1_i32])
+        .count()
+}
+
 // ── Bevy App ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -110,8 +125,8 @@ fn main() {
                 .report_at(5.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let gaz = d.xpos[m.body_id("ghost_a").unwrap()].z;
-                    let gbz = d.xpos[m.body_id("ghost_b").unwrap()].z;
+                    let gaz = body_xpos(d, body_id(m, "ghost_a").unwrap()).z;
+                    let gbz = body_xpos(d, body_id(m, "ghost_b").unwrap()).z;
                     format!("ghost_a={gaz:.3} ghost_b={gbz:.3} ncon={}", d.ncon)
                 }),
         )
@@ -138,8 +153,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     let mat_sa = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
     let mat_sb = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.85, 0.7, 0.2)));
@@ -184,22 +199,22 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Ghost Layers — Collision Layers");
 
-    let sa = model.body_id("solid_a").expect("solid_a");
-    let sb = model.body_id("solid_b").expect("solid_b");
-    let ga = model.body_id("ghost_a").expect("ghost_a");
-    let gb = model.body_id("ghost_b").expect("ghost_b");
+    let sa = body_id(&model, "solid_a").expect("solid_a");
+    let sb = body_id(&model, "solid_b").expect("solid_b");
+    let ga = body_id(&model, "ghost_a").expect("ghost_a");
+    let gb = body_id(&model, "ghost_b").expect("ghost_b");
 
-    hud.raw(format!("solid_a (blue): z={:.3}", data.xpos[sa].z));
-    hud.raw(format!("solid_b (gold): z={:.3}", data.xpos[sb].z));
-    hud.raw(format!("ghost_a (green): z={:.3}", data.xpos[ga].z));
-    hud.raw(format!("ghost_b (green): z={:.3}", data.xpos[gb].z));
+    hud.raw(format!("solid_a (blue): z={:.3}", body_xpos(&data, sa).z));
+    hud.raw(format!("solid_b (gold): z={:.3}", body_xpos(&data, sb).z));
+    hud.raw(format!("ghost_a (green): z={:.3}", body_xpos(&data, ga).z));
+    hud.raw(format!("ghost_b (green): z={:.3}", body_xpos(&data, gb).z));
 
-    let ga_geom = model.geom_id("ga_geom").expect("ga_geom");
-    let gb_geom = model.geom_id("gb_geom").expect("gb_geom");
-    let ghost_ghost = data.contacts_between_geoms(ga_geom, gb_geom);
+    let ga_geom = geom_id(&model, "ga_geom").expect("ga_geom");
+    let gb_geom = geom_id(&model, "gb_geom").expect("gb_geom");
+    let ghost_ghost = contacts_between_geoms(&data, ga_geom, gb_geom);
     hud.raw(format!("ghost<>ghost: {ghost_ghost} contacts"));
 
-    hud.scalar("ncon", data.ncon as f64, 0);
+    hud.scalar("ncon", f64::from(data.ncon), 0);
     hud.scalar("time", data.time, 1);
 }
 
@@ -217,9 +232,9 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let ga_geom = model.geom_id("ga_geom").expect("ga_geom");
-    let gb_geom = model.geom_id("gb_geom").expect("gb_geom");
-    let gg = data.contacts_between_geoms(ga_geom, gb_geom);
+    let ga_geom = geom_id(&model, "ga_geom").expect("ga_geom");
+    let gb_geom = geom_id(&model, "gb_geom").expect("gb_geom");
+    let gg = contacts_between_geoms(&data, ga_geom, gb_geom);
     state.max_ghost_ghost_contacts = state.max_ghost_ghost_contacts.max(gg);
 
     if !harness.reported() || state.reported {
@@ -227,15 +242,15 @@ fn diagnostics(
     }
     state.reported = true;
 
-    let sa = model.body_id("solid_a").expect("solid_a");
-    let sb = model.body_id("solid_b").expect("solid_b");
-    let ga = model.body_id("ghost_a").expect("ghost_a");
-    let gb = model.body_id("ghost_b").expect("ghost_b");
+    let sa = body_id(&model, "solid_a").expect("solid_a");
+    let sb = body_id(&model, "solid_b").expect("solid_b");
+    let ga = body_id(&model, "ghost_a").expect("ghost_a");
+    let gb = body_id(&model, "ghost_b").expect("ghost_b");
 
-    let sa_z = data.xpos[sa].z;
-    let sb_z = data.xpos[sb].z;
-    let ga_z = data.xpos[ga].z;
-    let gb_z = data.xpos[gb].z;
+    let sa_z = body_xpos(&data, sa).z;
+    let sb_z = body_xpos(&data, sb).z;
+    let ga_z = body_xpos(&data, ga).z;
+    let gb_z = body_xpos(&data, gb).z;
 
     let checks = vec![
         Check {
@@ -271,6 +286,8 @@ fn diagnostics(
 
 #[cfg(test)]
 mod tests {
+    use sim_bridge::{body_name, dim, forward_checked, load_xml, step_checked};
+
     use super::MJCF;
 
     /// The settled contact set, pinned against MuJoCo 3.4.0.
@@ -297,24 +314,34 @@ mod tests {
     /// here — the bodies are still falling — and proved nothing.
     #[test]
     fn the_settled_contact_set_matches_mujoco() {
-        let model = sim_mjcf::load_model(MJCF).expect("parse");
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward");
+        let model = load_xml(MJCF).expect("parse");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward");
         for _ in 0..200 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
         }
 
         let name = |b: usize| {
-            model.body_name[b]
-                .clone()
-                .unwrap_or_else(|| "world".to_owned())
+            body_name(&model, b)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("world")
+                .to_owned()
         };
-        let mut got: Vec<String> = (0..data.ncon)
+        let ncon = dim(i64::from(data.ncon));
+        let mut got: Vec<String> = data
+            .contact
+            .iter()
+            .take(ncon)
             .map(|c| {
-                let (g1, g2) = data.contacts[c]
-                    .geoms()
-                    .expect("a rigid scene: geom contacts only");
-                let (mut a, mut b) = (name(model.geom_body[g1]), name(model.geom_body[g2]));
+                assert!(
+                    c.geom[0] >= 0 && c.geom[1] >= 0,
+                    "a rigid scene: geom contacts only"
+                );
+                let g1 = dim(i64::from(c.geom[0]));
+                let g2 = dim(i64::from(c.geom[1]));
+                let b1 = dim(i64::from(model.geom_bodyid[g1]));
+                let b2 = dim(i64::from(model.geom_bodyid[g2]));
+                let (mut a, mut b) = (name(b1), name(b2));
                 if a > b {
                     std::mem::swap(&mut a, &mut b);
                 }

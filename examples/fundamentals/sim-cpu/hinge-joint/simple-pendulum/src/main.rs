@@ -30,6 +30,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
+use sim_bridge::{forward_checked, load_xml, total_energy};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -117,10 +118,10 @@ fn main() {
             ValidationHarness::new()
                 .report_at(15.0)
                 .print_every(1.0)
-                .display(|m, d| {
-                    let angle = d.joint_qpos(m, 0)[0];
-                    let vel = d.joint_qvel(m, 0)[0];
-                    let energy = d.energy_kinetic + d.energy_potential;
+                .display(|_m, d| {
+                    let angle = d.qpos[0];
+                    let vel = d.qvel[0];
+                    let energy = total_energy(d);
                     format!(
                         "angle={:+6.1}°  vel={vel:+.2} rad/s  E={energy:.4}J",
                         angle.to_degrees(),
@@ -128,7 +129,7 @@ fn main() {
                 })
                 .track_period(
                     "Period",
-                    |m, d| (d.joint_qpos(m, 0)[0], d.time),
+                    |_m, d| (d.qpos[0], d.time),
                     analytical_period(),
                     2.0,
                 )
@@ -145,12 +146,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at 30° from vertical
     data.qpos[0] = INITIAL_ANGLE;
-    let _ = data.forward(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} DOFs\n",

@@ -18,6 +18,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -29,7 +30,10 @@ use sim_bevy::model_data::{
     spawn_model_geoms, spawn_muscle_meshes, step_physics_realtime, sync_geom_transforms,
     update_muscle_meshes,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{
+    actuator_name, dim, forward_checked, load_xml, muscle_f0, sensor_id, sensor_slice,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -116,6 +120,17 @@ fn phase_label(time: f64) -> &'static str {
     }
 }
 
+fn act_adr(model: &MjModel, actuator: usize) -> usize {
+    usize::try_from(model.actuator_actadr[actuator]).expect("the actuator has an activation")
+}
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Muscle attachment (shared building blocks) ───────────────────────────
 
 #[derive(Resource)]
@@ -160,9 +175,9 @@ fn main() {
                 .report_at(12.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let ago = d.sensor_scalar(m, "ago_force").unwrap_or(0.0);
-                    let ant = d.sensor_scalar(m, "ant_force").unwrap_or(0.0);
-                    let angle = d.sensor_scalar(m, "jpos").unwrap_or(0.0);
+                    let ago = sensor_scalar(m, d, "ago_force");
+                    let ant = sensor_scalar(m, d, "ant_force");
+                    let angle = sensor_scalar(m, d, "jpos");
                     let phase = phase_label(d.time);
                     format!("[{phase:^11}]  ago={ago:.1}  ant={ant:.1}  angle={angle:.2}")
                 }),
@@ -189,18 +204,21 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial FK");
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial FK");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators",
         model.nbody, model.njnt, model.nu
     );
-    for i in 0..model.nu {
-        let name = model.actuator_name[i].as_deref().unwrap_or("?");
-        let gear = model.actuator_gear[i][0];
-        let f0 = sim_core::forward::muscle_f0(&model.actuator_gainprm[i], model.actuator_acc0[i]);
+    for i in 0..dim(model.nu) {
+        let name = actuator_name(&model, i).unwrap_or("?");
+        let gear = model.actuator_gear[6 * i];
+        let f0 = muscle_f0(
+            &model.actuator_gainprm[10 * i..10 * i + 10],
+            model.actuator_acc0[i],
+        );
         println!("  actuator[{i}] '{name}': gear={gear:.0}, F0={f0:.1}");
     }
     println!();
@@ -245,8 +263,8 @@ fn setup(
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     let (ago, ant) = ctrl_schedule(data.time);
-    data.set_ctrl(0, ago);
-    data.set_ctrl(1, ant);
+    data.ctrl[0] = ago;
+    data.ctrl[1] = ant;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -256,12 +274,12 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.section("Cocontraction");
 
     let phase = phase_label(data.time);
-    let ago_force = data.sensor_scalar(&model, "ago_force").unwrap_or(0.0);
-    let ant_force = data.sensor_scalar(&model, "ant_force").unwrap_or(0.0);
-    let angle = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
-    let ago_act = data.act[model.actuator_act_adr[0].expect("the actuator has an activation")];
-    let ant_act = data.act[model.actuator_act_adr[1].expect("the actuator has an activation")];
+    let ago_force = sensor_scalar(&model, &data, "ago_force");
+    let ant_force = sensor_scalar(&model, &data, "ant_force");
+    let angle = sensor_scalar(&model, &data, "jpos");
+    let vel = sensor_scalar(&model, &data, "jvel");
+    let ago_act = data.act[act_adr(&model, 0)];
+    let ant_act = data.act[act_adr(&model, 1)];
 
     hud.raw(format!("  phase: {phase}"));
     hud.scalar("agonist act", ago_act, 2);

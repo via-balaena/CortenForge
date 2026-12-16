@@ -30,6 +30,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -40,7 +41,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 /// Marker for the visual connecting rod entity.
 #[derive(Component)]
@@ -151,9 +152,9 @@ fn main() {
                 .report_at(17.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let angle = crank_deg(d.sensor_scalar(m, "crank_angle").unwrap_or(0.0));
-                    let slider = d.sensor_scalar(m, "slider_pos").unwrap_or(0.0);
-                    let arm = d.actuator_moment_val(2, 0);
+                    let angle = crank_deg(sensor_scalar(m, d, "crank_angle"));
+                    let slider = sensor_scalar(m, d, "slider_pos");
+                    let arm = actuator_moment_val(m, d, LINKAGE_IDX, 0);
                     format!("crank={angle:5.1} deg  slider={slider:+.4} m  arm={arm:.4}")
                 }),
         )
@@ -179,8 +180,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors\n",
@@ -247,9 +248,46 @@ fn setup(
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
+/// Read `(act_idx, dof_idx)` from the sparse CSR actuator moment matrix.
+fn actuator_moment_val(model: &MjModel, data: &MjData, act_idx: usize, dof_idx: usize) -> f64 {
+    let Some(&out_i32) = model.actuator_outadr.get(act_idx) else {
+        return 0.0;
+    };
+    let Ok(out) = usize::try_from(out_i32) else {
+        return 0.0;
+    };
+    let Some(&adr_i32) = data.moment_rowadr.get(out) else {
+        return 0.0;
+    };
+    let Some(&nnz_i32) = data.moment_rownnz.get(out) else {
+        return 0.0;
+    };
+    let (Ok(adr), Ok(nnz), Ok(target)) = (
+        usize::try_from(adr_i32),
+        usize::try_from(nnz_i32),
+        i32::try_from(dof_idx),
+    ) else {
+        return 0.0;
+    };
+    for k in 0..nnz {
+        if data.moment_colind.get(adr + k) == Some(&target) {
+            return data.actuator_moment.get(adr + k).copied().unwrap_or(0.0);
+        }
+    }
+    0.0
+}
+
 /// Read the linkage transmission's moment arm on the crank joint.
-fn linkage_moment(data: &PhysicsData) -> f64 {
-    data.actuator_moment_val(LINKAGE_IDX, 0)
+fn linkage_moment(model: &MjModel, data: &MjData) -> f64 {
+    actuator_moment_val(model, data, LINKAGE_IDX, 0)
 }
 
 /// Read the linkage transmission's actuator length.
@@ -279,7 +317,7 @@ fn kinematic_slider_pos(theta: f64) -> f64 {
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     // Actuator 0: motor torque to spin the crank
-    data.set_ctrl(0, MOTOR_TORQUE);
+    data.ctrl[0] = MOTOR_TORQUE;
 
     // Actuator 1: servo drives piston along kinematic curve
     let theta = if data.qpos.is_empty() {
@@ -287,10 +325,10 @@ fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     } else {
         data.qpos[0]
     };
-    data.set_ctrl(1, kinematic_slider_pos(theta));
+    data.ctrl[1] = kinematic_slider_pos(theta);
 
     // Actuator 2: linkage force (creates speed wobble on crank)
-    data.set_ctrl(2, LINKAGE_CTRL);
+    data.ctrl[2] = LINKAGE_CTRL;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -299,8 +337,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Slider-Crank");
 
-    let crank_angle = data.sensor_scalar(&model, "crank_angle").unwrap_or(0.0);
-    let slider_pos = data.sensor_scalar(&model, "slider_pos").unwrap_or(0.0);
+    let crank_angle = sensor_scalar(&model, &data, "crank_angle");
+    let slider_pos = sensor_scalar(&model, &data, "slider_pos");
     let crank_speed = if data.qvel.is_empty() {
         0.0
     } else {
@@ -311,7 +349,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.scalar("linkage force (N)", LINKAGE_GAIN, 1);
     hud.scalar("crank angle (deg)", crank_deg(crank_angle), 1);
     hud.scalar("crank speed (rad/s)", crank_speed, 2);
-    hud.scalar("moment arm (varies)", linkage_moment(&data), 4);
+    hud.scalar("moment arm (varies)", linkage_moment(&model, &data), 4);
     hud.scalar("slider position (m)", slider_pos, 4);
     hud.scalar("act. length (m)", linkage_length(&data), 4);
     hud.scalar("time (s)", data.time, 2);
@@ -323,12 +361,12 @@ fn update_connecting_rod(
     data: Res<PhysicsData>,
     mut query: Query<&mut Transform, With<ConnectingRod>>,
 ) {
-    if data.site_xpos.len() < 2 {
+    if data.site_xpos.len() < 6 {
         return;
     }
     // Site 0 = crank_pin, Site 1 = slider_pin (MuJoCo Z-up → Bevy Y-up)
-    let cp = &data.site_xpos[0];
-    let sp = &data.site_xpos[1];
+    let cp = sim_bridge::site_xpos(&data, 0);
+    let sp = sim_bridge::site_xpos(&data, 1);
     let crank = Vec3::new(cp[0] as f32, cp[2] as f32, cp[1] as f32);
     let slider = Vec3::new(sp[0] as f32, sp[2] as f32, sp[1] as f32);
 
@@ -377,12 +415,12 @@ fn slider_crank_diagnostics(
         || val.length_samples.len() < (((time - 3.0) / sample_interval) as usize);
 
     if should_sample {
-        let crank_angle = data.sensor_scalar(&model, "crank_angle").unwrap_or(0.0);
-        let slider_q = data.sensor_scalar(&model, "slider_pos").unwrap_or(0.0);
+        let crank_angle = sensor_scalar(&model, &data, "crank_angle");
+        let slider_q = sensor_scalar(&model, &data, "slider_pos");
         val.length_samples
             .push((crank_angle, slider_q, linkage_length(&data)));
         val.moment_samples
-            .push((crank_angle, linkage_moment(&data).abs()));
+            .push((crank_angle, linkage_moment(&model, &data).abs()));
     }
 
     // Final report

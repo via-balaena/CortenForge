@@ -37,7 +37,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -83,7 +83,7 @@ const MJCF: &str = r#"
 //   are finalized. Pipeline: step() → forward() → constraint_solve() →
 //   forward_acceleration() → body_accumulators(cacc) → sensor_acc().
 //
-// Source: sim/L0/core/src/sensor/acceleration.rs (object_acceleration)
+// Evaluated in mujoco::sensor_acc (object_acceleration)
 
 const G: f64 = 9.81;
 const START_DELAY: f32 = 1.0; // seconds before physics starts (visual pause)
@@ -118,7 +118,7 @@ fn main() {
                 .report_at(15.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let a = d.sensor_data(m, 0);
+                    let a = sim_bridge::sensor_slice(m, d, 0).unwrap_or(&[0.0; 3]);
                     let mag = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
                     format!(
                         "accel=({:+6.2},{:+6.2},{:+6.2})  |a|={mag:.2}  expected={G:.2}",
@@ -147,9 +147,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -188,7 +188,7 @@ fn setup(
 
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
-    let a = data.sensor_data(&model, 0);
+    let a = sim_bridge::sensor_slice(&model, &data, 0).unwrap_or(&[0.0; 3]);
     let mag = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
     let phase = if mag < 1.0 { "FREE-FALL" } else { "AT REST" };
     hud.section(&format!("Accelerometer — {phase}"));
@@ -219,7 +219,7 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let accel = data.sensor_data(&model, 0);
+    let accel = sim_bridge::sensor_slice(&model, &data, 0).unwrap_or(&[0.0; 3]);
     let t = data.time;
 
     // Free-fall phase: t < 0.7s (impact at ~0.89s from z=4.0, leave margin)

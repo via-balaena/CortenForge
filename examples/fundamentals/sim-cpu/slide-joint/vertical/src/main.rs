@@ -153,15 +153,17 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let pos = d.joint_qpos(m, 0)[0];
+                    let qadr = usize::try_from(m.jnt_qposadr[0]).unwrap_or(0);
+                    let pos = d.qpos[qadr];
                     let x_eq = analytical_equilibrium();
-                    let energy = d.energy_kinetic + d.energy_potential;
+                    let energy = sim_bridge::total_energy(d);
                     format!("pos={pos:+.4}m  x_eq={x_eq:+.4}m  E={energy:.4}J")
                 })
                 .track_period(
                     "Period",
                     |m, d| {
-                        let pos = d.joint_qpos(m, 0)[0];
+                        let qadr = usize::try_from(m.jnt_qposadr[0]).unwrap_or(0);
+                        let pos = d.qpos[qadr];
                         (pos - analytical_equilibrium(), d.time)
                     },
                     analytical_period(),
@@ -171,15 +173,20 @@ fn main() {
                 .track_limit(
                     "Limits",
                     |m, d| {
-                        let pos = d.joint_qpos(m, 0)[0];
-                        let (lo, hi) = m.jnt_range[0];
+                        let qadr = usize::try_from(m.jnt_qposadr[0]).unwrap_or(0);
+                        let pos = d.qpos[qadr];
+                        let lo = m.jnt_range[0];
+                        let hi = m.jnt_range[1];
                         (pos, lo, hi)
                     },
                     0.001,
                 )
                 .track_equilibrium(
                     "Equilibrium",
-                    |m, d| (d.joint_qpos(m, 0)[0], d.time),
+                    |m, d| {
+                        let qadr = usize::try_from(m.jnt_qposadr[0]).unwrap_or(0);
+                        (d.qpos[qadr], d.time)
+                    },
                     analytical_equilibrium(),
                     5.0,
                     5.0,
@@ -199,11 +206,11 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = INITIAL_DISP;
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} DOFs\n",

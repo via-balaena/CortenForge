@@ -4,8 +4,8 @@
 //! zero medium, viscous linearity), ellipsoid fluid model (activation, shape
 //! dependence, interaction coefficient), wind (stationary body, cancellation,
 //! direction), spring mechanics (restoring force, springref, gravity equilibrium),
-//! damper mechanics (dissipation, proportionality), ImplicitSpringDamper
-//! suppression, and DISABLE_SPRING / DISABLE_DAMPER flags.
+//! damper mechanics (dissipation, proportionality), implicit-integrator passive
+//! force summation, and DISABLE_SPRING / DISABLE_DAMPER flags.
 //!
 //! Run: `cargo run -p example-passive-stress-test --release`
 
@@ -20,6 +20,11 @@
     clippy::cast_sign_loss,
     clippy::cast_lossless
 )]
+
+use mujoco::MjModel;
+use sim_bridge::{
+    body_id, body_inertia, forward_checked, geom_id, joint_id, load_xml, step_checked, total_energy,
+};
 
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
@@ -197,13 +202,13 @@ const MODEL_I: &str = r#"
 </mujoco>
 "#;
 
-/// Model J — ImplicitSpringDamper suppression (check 16).
-/// Spring + damper + fluid. In implicitspringdamper mode, qfrc_spring and
-/// qfrc_damper should be zero, but qfrc_fluid should be nonzero.
+/// Model J — Implicit integrator passive force summation (check 16).
+/// Spring + damper + fluid. In MuJoCo 4.1 `implicit` mode, qfrc_spring,
+/// qfrc_damper, and qfrc_fluid are all computed and sum into qfrc_passive.
 const MODEL_J: &str = r#"
-<mujoco model="implicit-suppression">
+<mujoco model="implicit-passive">
   <option gravity="0 0 -9.81" timestep="0.001"
-          integrator="implicitspringdamper" density="1.2" viscosity="0.01"/>
+          integrator="implicit" density="1.2" viscosity="0.01"/>
   <worldbody>
     <body name="slider" pos="0 0 1">
       <joint name="slide_j" type="slide" axis="0 0 1"
@@ -256,6 +261,18 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
     pass
 }
 
+fn body_dof(model: &MjModel, body: usize) -> usize {
+    usize::try_from(model.body_dofadr[body]).expect("the body has dofs")
+}
+
+fn jnt_qpos(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_qposadr[jid]).expect("joint qposadr")
+}
+
+fn jnt_dof(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_dofadr[jid]).expect("joint dofadr")
+}
+
 /// Compute equivalent box side length from body inertia along one axis.
 /// bx = sqrt((Iy + Iz - Ix) / m * 6), etc.
 fn inertia_box_dim(inertia: &nalgebra::Vector3<f64>, mass: f64, axis: usize) -> f64 {
@@ -268,28 +285,28 @@ fn inertia_box_dim(inertia: &nalgebra::Vector3<f64>, mass: f64, axis: usize) -> 
 // ── Check 1: Terminal velocity magnitude ───────────────────────────────────
 
 fn check_01_terminal_velocity() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let body_id = model.body_id("sphere").expect("sphere body");
-    let mass = model.body_mass[body_id];
-    let inertia = &model.body_inertia[body_id];
-    let rho = model.density;
+    let bid = body_id(&model, "sphere").expect("sphere body");
+    let mass = model.body_mass[bid];
+    let inertia = body_inertia(&model, bid);
+    let rho = model.opt.density;
     let g = 9.81;
 
     // Equivalent box face area for Z-axis drag
-    let bx = inertia_box_dim(inertia, mass, 0);
-    let by = inertia_box_dim(inertia, mass, 1);
+    let bx = inertia_box_dim(&inertia, mass, 0);
+    let by = inertia_box_dim(&inertia, mass, 1);
     let v_t_analytical = (2.0 * mass * g / (rho * bx * by)).sqrt();
 
     // Simulate for 20 seconds (20000 steps at dt=0.001)
     for _ in 0..20_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Free joint: DOF 0-2 = translational, DOF 3-5 = rotational
     // Z velocity is DOF index 2 (but for free joint, dof_adr + 2 is the z vel)
-    let dof_adr = model.body_dof_adr[body_id].expect("the body has dofs");
+    let dof_adr = body_dof(&model, bid);
     let vz = -data.qvel[dof_adr + 2]; // negate: falling is negative z
     let err_pct = ((vz - v_t_analytical) / v_t_analytical * 100.0).abs();
 
@@ -306,23 +323,23 @@ fn check_01_terminal_velocity() -> (u32, u32) {
 fn check_02_drag_v_squared() -> (u32, u32) {
     // Instead of simulating to a specific velocity, directly set velocity and
     // read the instantaneous drag force. This avoids timing / drift issues.
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
+    let model = load_xml(MODEL_A).expect("parse");
 
-    let body_id = model.body_id("sphere").expect("sphere body");
-    let dof_adr = model.body_dof_adr[body_id].expect("the body has dofs");
+    let bid = body_id(&model, "sphere").expect("sphere body");
+    let dof_adr = body_dof(&model, bid);
 
     // Measure drag at v1 and v2 = 2*v1. Expect F(2v)/F(v) = 4 (quadratic).
     let v1 = 5.0;
     let v2 = 10.0;
 
-    let mut data1 = model.make_data();
+    let mut data1 = mujoco::make_data(&model);
     data1.qvel[dof_adr + 2] = -v1; // downward
-    data1.forward(&model).expect("forward");
+    forward_checked(&model, &mut data1).expect("forward");
     let f1 = data1.qfrc_fluid[dof_adr + 2]; // positive = upward drag
 
-    let mut data2 = model.make_data();
+    let mut data2 = mujoco::make_data(&model);
     data2.qvel[dof_adr + 2] = -v2;
-    data2.forward(&model).expect("forward");
+    forward_checked(&model, &mut data2).expect("forward");
     let f2 = data2.qfrc_fluid[dof_adr + 2];
 
     // Quadratic drag: F ∝ v². F(2v)/F(v) should be 4.0.
@@ -343,15 +360,15 @@ fn check_02_drag_v_squared() -> (u32, u32) {
 // ── Check 3: Zero medium = zero drag ──────────────────────────────────────
 
 fn check_03_zero_medium() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_B).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_B).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Step a few times so body has velocity
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let max_fluid = data
         .qfrc_fluid
@@ -369,24 +386,23 @@ fn check_03_zero_medium() -> (u32, u32) {
 // ── Check 4: Viscous drag linear in velocity ──────────────────────────────
 
 fn check_04_viscous_linearity() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_C).expect("parse");
+    let model = load_xml(MODEL_C).expect("parse");
 
     // Test at two velocities: v and 2v
-    let dof_adr =
-        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
+    let dof_adr = body_dof(&model, body_id(&model, "sphere").expect("sphere"));
     let v1 = 1.0;
     let v2 = 2.0;
 
     // Measure force at v1
-    let mut data1 = model.make_data();
+    let mut data1 = mujoco::make_data(&model);
     data1.qvel[dof_adr + 2] = v1; // z velocity
-    data1.forward(&model).expect("forward");
+    forward_checked(&model, &mut data1).expect("forward");
     let f1 = data1.qfrc_fluid[dof_adr + 2];
 
     // Measure force at v2
-    let mut data2 = model.make_data();
+    let mut data2 = mujoco::make_data(&model);
     data2.qvel[dof_adr + 2] = v2;
-    data2.forward(&model).expect("forward");
+    forward_checked(&model, &mut data2).expect("forward");
     let f2 = data2.qfrc_fluid[dof_adr + 2];
 
     // Linear: doubling v should double force. Ratio f2/f1 ≈ 2.0.
@@ -404,22 +420,21 @@ fn check_04_viscous_linearity() -> (u32, u32) {
 // ── Check 5: Ellipsoid activates on fluidshape ────────────────────────────
 
 fn check_05_ellipsoid_activates() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_D).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_D).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Step so the sphere gains velocity
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let dof_adr =
-        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
+    let dof_adr = body_dof(&model, body_id(&model, "sphere").expect("sphere"));
     let fluid_z = data.qfrc_fluid[dof_adr + 2];
 
     // Also verify geom_fluid[0] was set to 1.0 (ellipsoid activated)
-    let geom_id = model.geom_id("sphere_geom").expect("sphere_geom");
-    let interaction_coef = model.geom_fluid[geom_id][0];
+    let gid = geom_id(&model, "sphere_geom").expect("sphere_geom");
+    let interaction_coef = model.geom_fluid[12 * gid];
 
     let p = check(
         "Ellipsoid activates on fluidshape",
@@ -432,18 +447,18 @@ fn check_05_ellipsoid_activates() -> (u32, u32) {
 // ── Check 6: Shape dependence ─────────────────────────────────────────────
 
 fn check_06_shape_dependence() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_D).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_D).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let sphere_body = model.body_id("sphere").expect("sphere");
-    let cyl_body = model.body_id("cylinder").expect("cylinder");
-    let sphere_dof = model.body_dof_adr[sphere_body].expect("the body has dofs");
-    let cyl_dof = model.body_dof_adr[cyl_body].expect("the body has dofs");
+    let sphere_body = body_id(&model, "sphere").expect("sphere");
+    let cyl_body = body_id(&model, "cylinder").expect("cylinder");
+    let sphere_dof = body_dof(&model, sphere_body);
+    let cyl_dof = body_dof(&model, cyl_body);
 
     // Give both the same downward velocity
     data.qvel[sphere_dof + 2] = -5.0;
     data.qvel[cyl_dof + 2] = -5.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Flat cylinder (r=0.3, h=0.05) has larger frontal area than sphere (r=0.15)
     // when falling in Z → higher drag magnitude
@@ -461,23 +476,23 @@ fn check_06_shape_dependence() -> (u32, u32) {
 // ── Check 7: Interaction coefficient scaling ──────────────────────────────
 
 fn check_07_interaction_scaling() -> (u32, u32) {
-    let mut model = sim_mjcf::load_model(MODEL_D).expect("parse");
-    let geom_id = model.geom_id("sphere_geom").expect("sphere_geom");
-    let body_id = model.body_id("sphere").expect("sphere");
-    let dof_adr = model.body_dof_adr[body_id].expect("the body has dofs");
+    let mut model = load_xml(MODEL_D).expect("parse");
+    let gid = geom_id(&model, "sphere_geom").expect("sphere_geom");
+    let bid = body_id(&model, "sphere").expect("sphere");
+    let dof_adr = body_dof(&model, bid);
 
     // Measure force with interaction_coef = 1.0
-    model.geom_fluid[geom_id][0] = 1.0;
-    let mut data1 = model.make_data();
+    model.geom_fluid[12 * gid] = 1.0;
+    let mut data1 = mujoco::make_data(&model);
     data1.qvel[dof_adr + 2] = -5.0;
-    data1.forward(&model).expect("forward");
+    forward_checked(&model, &mut data1).expect("forward");
     let f1 = data1.qfrc_fluid[dof_adr + 2];
 
     // Measure force with interaction_coef = 0.5
-    model.geom_fluid[geom_id][0] = 0.5;
-    let mut data2 = model.make_data();
+    model.geom_fluid[12 * gid] = 0.5;
+    let mut data2 = mujoco::make_data(&model);
     data2.qvel[dof_adr + 2] = -5.0;
-    data2.forward(&model).expect("forward");
+    forward_checked(&model, &mut data2).expect("forward");
     let f2 = data2.qfrc_fluid[dof_adr + 2];
 
     let ratio = if f1.abs() > 1e-15 { f2 / f1 } else { 0.0 };
@@ -494,14 +509,13 @@ fn check_07_interaction_scaling() -> (u32, u32) {
 // ── Check 8: Wind on stationary body ──────────────────────────────────────
 
 fn check_08_wind_stationary() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_E).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_E).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Body at rest, wind = [10, 0, 0]. Forward computes fluid forces.
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let dof_adr =
-        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
+    let dof_adr = body_dof(&model, body_id(&model, "sphere").expect("sphere"));
     let fx = data.qfrc_fluid[dof_adr]; // x-component
 
     let p = check(
@@ -515,16 +529,15 @@ fn check_08_wind_stationary() -> (u32, u32) {
 // ── Check 9: Wind cancellation ────────────────────────────────────────────
 
 fn check_09_wind_cancellation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_E).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_E).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Wind = [10, 0, 0]. Set body velocity to match wind.
     // Free joint DOF order: [vx, vy, vz, wx, wy, wz]
-    let dof_adr =
-        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
+    let dof_adr = body_dof(&model, body_id(&model, "sphere").expect("sphere"));
     data.qvel[dof_adr] = 10.0; // vx = wind_x
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Effective velocity = body_vel - wind = [0, 0, 0] → zero drag
     // Note: translational x-component should be ~0. Other components may have
@@ -542,13 +555,12 @@ fn check_09_wind_cancellation() -> (u32, u32) {
 // ── Check 10: Wind direction ──────────────────────────────────────────────
 
 fn check_10_wind_direction() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_E2).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_E2).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let dof_adr =
-        model.body_dof_adr[model.body_id("sphere").expect("sphere")].expect("the body has dofs");
+    let dof_adr = body_dof(&model, body_id(&model, "sphere").expect("sphere"));
     let fx = data.qfrc_fluid[dof_adr]; // x-component
     let fy = data.qfrc_fluid[dof_adr + 1]; // y-component
 
@@ -564,17 +576,17 @@ fn check_10_wind_direction() -> (u32, u32) {
 // ── Check 11: Spring restoring force ──────────────────────────────────────
 
 fn check_11_spring_force() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_F).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_F).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Displace slide joint by 0.1 from springref=0
-    let jid = model.joint_id("slide_j").expect("slide_j");
-    let qadr = model.jnt_qpos_adr[jid];
-    let dof_adr = model.jnt_dof_adr[jid];
+    let jid = joint_id(&model, "slide_j").expect("slide_j");
+    let qadr = jnt_qpos(&model, jid);
+    let dof_adr = jnt_dof(&model, jid);
     data.qpos[qadr] = 0.1;
     data.qvel[dof_adr] = 0.0; // zero velocity → no damper force
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // F_spring = -k * (q - springref) = -100 * (0.1 - 0) = -10.0
     let f_spring = data.qfrc_spring[dof_adr];
@@ -592,15 +604,15 @@ fn check_11_spring_force() -> (u32, u32) {
 // ── Check 12: Springref != qpos0 ─────────────────────────────────────────
 
 fn check_12_springref_offset() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_F2).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_F2).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // qpos=0 (initial), springref=0.5 → spring pulls toward +0.5
     // F_spring = -100 * (0 - 0.5) = +50.0 (positive = toward springref)
-    let jid = model.joint_id("slide_j").expect("slide_j");
-    let dof_adr = model.jnt_dof_adr[jid];
+    let jid = joint_id(&model, "slide_j").expect("slide_j");
+    let dof_adr = jnt_dof(&model, jid);
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let f_spring = data.qfrc_spring[dof_adr];
 
@@ -615,11 +627,11 @@ fn check_12_springref_offset() -> (u32, u32) {
 // ── Check 13: Spring + gravity equilibrium ────────────────────────────────
 
 fn check_13_spring_gravity_equilibrium() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_G).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_G).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let jid = model.joint_id("slide_j").expect("slide_j");
-    let qadr = model.jnt_qpos_adr[jid];
+    let jid = joint_id(&model, "slide_j").expect("slide_j");
+    let qadr = jnt_qpos(&model, jid);
     let mass = 1.0;
     let g = 9.81;
     let k = 200.0;
@@ -631,7 +643,7 @@ fn check_13_spring_gravity_equilibrium() -> (u32, u32) {
 
     // Simulate long enough to settle (damping = 5.0 helps)
     for _ in 0..20_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let q_eq = data.qpos[qadr];
@@ -648,12 +660,12 @@ fn check_13_spring_gravity_equilibrium() -> (u32, u32) {
 // ── Check 14: Damper dissipation ──────────────────────────────────────────
 
 fn check_14_damper_dissipation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_H).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_H).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Displace pendulum so it has energy
-    let jid = model.joint_id("hinge_j").expect("hinge_j");
-    let qadr = model.jnt_qpos_adr[jid];
+    let jid = joint_id(&model, "hinge_j").expect("hinge_j");
+    let qadr = jnt_qpos(&model, jid);
     data.qpos[qadr] = 0.8; // ~45 degrees
 
     // Track total energy every 100 steps. Should be monotonically decreasing.
@@ -662,9 +674,9 @@ fn check_14_damper_dissipation() -> (u32, u32) {
     let mut samples = 0;
 
     for i in 0..5000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         if i % 100 == 99 {
-            let total_e = data.energy_kinetic + data.energy_potential;
+            let total_e = total_energy(&data);
             if total_e > prev_energy + 1e-10 {
                 monotonic = false;
             }
@@ -684,18 +696,18 @@ fn check_14_damper_dissipation() -> (u32, u32) {
 // ── Check 15: Damper force proportional to velocity ───────────────────────
 
 fn check_15_damper_proportional() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_I).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_I).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let jid = model.joint_id("hinge_j").expect("hinge_j");
-    let dof_adr = model.jnt_dof_adr[jid];
+    let jid = joint_id(&model, "hinge_j").expect("hinge_j");
+    let dof_adr = jnt_dof(&model, jid);
     let damping = 5.0;
 
     // Set known velocity
     let qvel = 2.5;
     data.qvel[dof_adr] = qvel;
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // qfrc_damper = -damping * qvel = -5.0 * 2.5 = -12.5
     let f_damper = data.qfrc_damper[dof_adr];
@@ -710,37 +722,38 @@ fn check_15_damper_proportional() -> (u32, u32) {
     (u32::from(p), 1)
 }
 
-// ── Check 16: ImplicitSpringDamper suppression ────────────────────────────
+// ── Check 16: Implicit integrator passive force summation ─────────────────
 
-fn check_16_implicit_suppression() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_J).expect("parse");
-    let mut data = model.make_data();
+fn check_16_implicit_passive_forces() -> (u32, u32) {
+    let model = load_xml(MODEL_J).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    // Give the slider some velocity so damper would normally produce force
-    let jid = model.joint_id("slide_j").expect("slide_j");
-    let qadr = model.jnt_qpos_adr[jid];
-    let dof_adr = model.jnt_dof_adr[jid];
+    // Displace slider and give velocity so spring, damper, and fluid are all active
+    let jid = joint_id(&model, "slide_j").expect("slide_j");
+    let qadr = jnt_qpos(&model, jid);
+    let dof_adr = jnt_dof(&model, jid);
     data.qpos[qadr] = 0.5; // displaced from springref=0
     data.qvel[dof_adr] = 1.0; // nonzero velocity
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let f_spring = data.qfrc_spring[dof_adr];
     let f_damper = data.qfrc_damper[dof_adr];
     let f_fluid = data.qfrc_fluid[dof_adr];
     let f_passive = data.qfrc_passive[dof_adr];
 
-    // In ImplicitSpringDamper mode: spring and damper are handled implicitly,
-    // so qfrc_spring and qfrc_damper remain zero. But fluid still computed.
-    let spring_zero = f_spring.abs() < 1e-15;
-    let damper_zero = f_damper.abs() < 1e-15;
+    // In MuJoCo 4.1 `implicit` mode, spring, damper, and fluid passive forces
+    // are all computed and sum into qfrc_passive.
+    let spring_nonzero = f_spring.abs() > 1e-6;
+    let damper_nonzero = f_damper.abs() > 1e-6;
     let fluid_nonzero = f_fluid.abs() > 1e-10;
+    let sum_err = (f_passive - (f_spring + f_damper + f_fluid)).abs();
 
     let p = check(
-        "ImplicitSpringDamper suppression",
-        spring_zero && damper_zero && fluid_nonzero,
+        "Implicit integrator passive forces",
+        spring_nonzero && damper_nonzero && fluid_nonzero && sum_err < 1e-10,
         &format!(
-            "spring={f_spring:.2e}, damper={f_damper:.2e}, fluid={f_fluid:.6}, passive={f_passive:.6}"
+            "spring={f_spring:.4}, damper={f_damper:.4}, fluid={f_fluid:.6}, passive={f_passive:.6}, sum_err={sum_err:.2e}"
         ),
     );
     (u32::from(p), 1)
@@ -749,18 +762,18 @@ fn check_16_implicit_suppression() -> (u32, u32) {
 // ── Check 17: DISABLE_SPRING ──────────────────────────────────────────────
 
 fn check_17_disable_spring() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_K).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_K).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let jid = model.joint_id("slide_j").expect("slide_j");
-    let qadr = model.jnt_qpos_adr[jid];
-    let dof_adr = model.jnt_dof_adr[jid];
+    let jid = joint_id(&model, "slide_j").expect("slide_j");
+    let qadr = jnt_qpos(&model, jid);
+    let dof_adr = jnt_dof(&model, jid);
 
     // Displace from springref and give velocity
     data.qpos[qadr] = 0.3;
     data.qvel[dof_adr] = 1.0;
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let f_spring = data.qfrc_spring[dof_adr];
     let f_damper = data.qfrc_damper[dof_adr];
@@ -776,18 +789,18 @@ fn check_17_disable_spring() -> (u32, u32) {
 // ── Check 18: DISABLE_DAMPER ──────────────────────────────────────────────
 
 fn check_18_disable_damper() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_L).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_L).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let jid = model.joint_id("slide_j").expect("slide_j");
-    let qadr = model.jnt_qpos_adr[jid];
-    let dof_adr = model.jnt_dof_adr[jid];
+    let jid = joint_id(&model, "slide_j").expect("slide_j");
+    let qadr = jnt_qpos(&model, jid);
+    let dof_adr = jnt_dof(&model, jid);
 
     // Displace from springref and give velocity
     data.qpos[qadr] = 0.3;
     data.qvel[dof_adr] = 1.0;
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let f_spring = data.qfrc_spring[dof_adr];
     let f_damper = data.qfrc_damper[dof_adr];
@@ -837,8 +850,8 @@ fn main() {
             check_15_damper_proportional,
         ),
         (
-            "ImplicitSpringDamper suppression",
-            check_16_implicit_suppression,
+            "Implicit integrator passive forces",
+            check_16_implicit_passive_forces,
         ),
         ("DISABLE_SPRING", check_17_disable_spring),
         ("DISABLE_DAMPER", check_18_disable_damper),

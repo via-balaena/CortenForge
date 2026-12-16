@@ -33,7 +33,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -113,10 +113,10 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let pos_id = m.sensor_id("tip_pos").unwrap_or(0);
-                    let pos = d.sensor_data(m, pos_id);
+                    let pos_id = sim_bridge::sensor_id(m, "tip_pos").unwrap_or(0);
+                    let pos = sim_bridge::sensor_slice(m, d, pos_id).unwrap_or(&[0.0; 3]);
                     let r_xy = pos[0].hypot(pos[1]);
-                    let energy = d.energy_kinetic + d.energy_potential;
+                    let energy = sim_bridge::total_energy(d);
                     format!(
                         "pos=({:+.3},{:+.3},{:+.3})  r={r_xy:.3}m  E={energy:.4}J",
                         pos[0], pos[1], pos[2],
@@ -145,12 +145,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial tilt: 30° about X axis → quaternion [cos(θ/2), sin(θ/2), 0, 0]
     let half = TILT / 2.0;
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
     data.qpos[qpos_adr] = half.cos();
     data.qpos[qpos_adr + 1] = half.sin();
     data.qpos[qpos_adr + 2] = 0.0;
@@ -159,16 +159,16 @@ fn setup(
     // Initial angular velocity: Ω about world Z, expressed in body frame.
     // Body tilted θ about X → world Z in body frame = [0, sin(θ), cos(θ)]
     let omega = conical_omega();
-    let dof_adr = model.jnt_dof_adr[0];
+    let dof_adr = usize::try_from(model.jnt_dofadr[0]).unwrap_or(0);
     data.qvel[dof_adr] = 0.0;
     data.qvel[dof_adr + 1] = omega * TILT.sin();
     data.qvel[dof_adr + 2] = omega * TILT.cos();
 
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     // Analytical t=0: tilt θ about X maps (0,0,-L) → (0, L·sin(θ), -L·cos(θ))
-    let pos_id = model.sensor_id("tip_pos").unwrap_or(0);
-    let pos = data.sensor_data(&model, pos_id);
+    let pos_id = sim_bridge::sensor_id(&model, "tip_pos").unwrap_or(0);
+    let pos = sim_bridge::sensor_slice(&model, &data, pos_id).unwrap_or(&[0.0; 3]);
     let expected_y = L * TILT.sin();
     let expected_z = -L * TILT.cos();
     println!(
@@ -221,10 +221,10 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("FramePos + FrameQuat");
-    let pos_id = model.sensor_id("tip_pos").unwrap_or(0);
-    let quat_id = model.sensor_id("tip_quat").unwrap_or(0);
-    let pos = data.sensor_data(&model, pos_id);
-    let quat = data.sensor_data(&model, quat_id);
+    let pos_id = sim_bridge::sensor_id(&model, "tip_pos").unwrap_or(0);
+    let quat_id = sim_bridge::sensor_id(&model, "tip_quat").unwrap_or(0);
+    let pos = sim_bridge::sensor_slice(&model, &data, pos_id).unwrap_or(&[0.0; 3]);
+    let quat = sim_bridge::sensor_slice(&model, &data, quat_id).unwrap_or(&[1.0, 0.0, 0.0, 0.0]);
     let r_xy = pos[0].hypot(pos[1]);
     hud.vec3("pos", pos, 4);
     hud.quat("quat", quat);
@@ -259,12 +259,12 @@ fn sensor_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<SensorValidation>,
 ) {
-    let site_id = model.sensor_objid[0];
+    let site_id = usize::try_from(model.sensor_objid[0]).unwrap_or(0);
 
     // FramePos pipeline check
-    let pos_id = model.sensor_id("tip_pos").unwrap_or(0);
-    let pos_sensor = data.sensor_data(&model, pos_id);
-    let pos_state = &data.site_xpos[site_id];
+    let pos_id = sim_bridge::sensor_id(&model, "tip_pos").unwrap_or(0);
+    let pos_sensor = sim_bridge::sensor_slice(&model, &data, pos_id).unwrap_or(&[0.0; 3]);
+    let pos_state = sim_bridge::site_xpos(&data, site_id);
     let pos_err = ((pos_sensor[0] - pos_state.x).powi(2)
         + (pos_sensor[1] - pos_state.y).powi(2)
         + (pos_sensor[2] - pos_state.z).powi(2))
@@ -274,11 +274,11 @@ fn sensor_diagnostics(
     }
 
     // FrameQuat rotation-distance check
-    let quat_id = model.sensor_id("tip_quat").unwrap_or(0);
-    let quat_sensor = data.sensor_data(&model, quat_id);
-    let q_data = &data.site_xquat[site_id];
-    let quat_data = [q_data.w, q_data.i, q_data.j, q_data.k];
-    let rot_err = quat_rotation_distance(quat_sensor, &quat_data);
+    let quat_id = sim_bridge::sensor_id(&model, "tip_quat").unwrap_or(0);
+    let quat_sensor =
+        sim_bridge::sensor_slice(&model, &data, quat_id).unwrap_or(&[1.0, 0.0, 0.0, 0.0]);
+    let quat_data = &data.site_xquat[4 * site_id..4 * site_id + 4];
+    let rot_err = quat_rotation_distance(quat_sensor, quat_data);
     if rot_err > val.quat_max_rot_err {
         val.quat_max_rot_err = rot_err;
     }

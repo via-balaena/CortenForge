@@ -1,4 +1,4 @@
-//! Stress test — headless validation of the entire sim-urdf pipeline.
+//! Stress test — headless validation of the entire URDF loading pipeline.
 //!
 //! Tests every URDF feature against the engine: joint types, geometry conversion,
 //! inertia, limits, damping, frictionloss, mimic joints, planar joints, dynamic
@@ -22,7 +22,15 @@
     clippy::approx_constant
 )]
 
-use sim_core::{GeomType, MjJointType};
+use mujoco::{GeomType, JointType};
+use sim_bridge::{
+    body_inertia, body_iquat, dim, forward_checked, geom_size, load_urdf, load_xml, step_checked,
+};
+
+fn urdf_to_mjcf(urdf: &str) -> Result<String, mujoco::XmlError> {
+    let spec = mujoco::parse_urdf_str(urdf)?;
+    mujoco::save_xml_string(&spec)
+}
 
 // ============================================================================
 // URDF Models
@@ -471,11 +479,11 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
 // ============================================================================
 
 fn check_1_single_link_loads() -> (u32, u32) {
-    let result = sim_urdf::load_urdf_model(SINGLE_LINK_URDF);
+    let result = load_urdf(SINGLE_LINK_URDF);
     let ok = result.is_ok();
     let detail = if ok {
         let m = result.expect("just checked");
-        format!("name={}, nbody={}", m.name, m.nbody)
+        format!("nbody={}", m.nbody)
     } else {
         format!("ERROR: {}", result.unwrap_err())
     };
@@ -484,13 +492,13 @@ fn check_1_single_link_loads() -> (u32, u32) {
 }
 
 fn check_2_arm_loads() -> (u32, u32) {
-    let result = sim_urdf::load_urdf_model(ARM_URDF);
+    let result = load_urdf(ARM_URDF);
     let ok = result.is_ok();
     let detail = if ok {
         let m = result.expect("just checked");
         format!(
-            "name={}, nbody={}, njnt={}, nv={}, ngeom={}",
-            m.name, m.nbody, m.njnt, m.nv, m.ngeom
+            "nbody={}, njnt={}, nv={}, ngeom={}",
+            m.nbody, m.njnt, m.nv, m.ngeom
         )
     } else {
         format!("ERROR: {}", result.unwrap_err())
@@ -500,14 +508,14 @@ fn check_2_arm_loads() -> (u32, u32) {
 }
 
 fn check_3_arm_steps() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(ARM_URDF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_urdf(ARM_URDF).expect("parse");
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5; // shoulder at 0.5 rad
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let mut ok = true;
     for i in 0..500 {
-        if let Err(e) = data.step(&model) {
+        if let Err(e) = step_checked(&model, &mut data) {
             let p = check("Arm steps 500", false, &format!("failed at step {i}: {e}"));
             return (u32::from(p), 1);
         }
@@ -534,52 +542,55 @@ fn check_3_arm_steps() -> (u32, u32) {
 // ============================================================================
 
 fn check_4_revolute_joint() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(ARM_URDF).expect("parse");
+    let model = load_urdf(ARM_URDF).expect("parse");
 
     // First joint should be hinge
-    let is_hinge = model.jnt_type[0] == MjJointType::Hinge;
+    let is_hinge = model.jnt_type[0] == JointType::Hinge as i32;
     let is_limited = model.jnt_limited[0];
-    let range = model.jnt_range[0];
-    let range_ok = (range.0 - (-3.14)).abs() < 0.01 && (range.1 - 3.14).abs() < 0.01;
+    let (lo, hi) = (model.jnt_range[0], model.jnt_range[1]);
+    let range_ok = (lo - (-3.14)).abs() < 0.01 && (hi - 3.14).abs() < 0.01;
 
     let pass = is_hinge && is_limited && range_ok;
     let p = check(
         "Revolute → hinge",
         pass,
         &format!(
-            "type={:?}, limited={is_limited}, range=({:.2}, {:.2})",
-            model.jnt_type[0], range.0, range.1
+            "type={:?}, limited={is_limited}, range=({lo:.2}, {hi:.2})",
+            JointType::try_from(model.jnt_type[0]).ok()
         ),
     );
     (u32::from(p), 1)
 }
 
 fn check_5_prismatic_joint() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(ARM_URDF).expect("parse");
+    let model = load_urdf(ARM_URDF).expect("parse");
 
     // Third joint (index 2) should be slide
     let jnt_idx = 2;
-    let is_slide = model.jnt_type[jnt_idx] == MjJointType::Slide;
+    let is_slide = model.jnt_type[jnt_idx] == JointType::Slide as i32;
     let is_limited = model.jnt_limited[jnt_idx];
-    let range = model.jnt_range[jnt_idx];
-    let range_ok = (range.0).abs() < 0.001 && (range.1 - 0.05).abs() < 0.001;
+    let (lo, hi) = (
+        model.jnt_range[2 * jnt_idx],
+        model.jnt_range[2 * jnt_idx + 1],
+    );
+    let range_ok = lo.abs() < 0.001 && (hi - 0.05).abs() < 0.001;
 
     let pass = is_slide && is_limited && range_ok;
     let p = check(
         "Prismatic → slide",
         pass,
         &format!(
-            "type={:?}, limited={is_limited}, range=({:.4}, {:.4})",
-            model.jnt_type[jnt_idx], range.0, range.1
+            "type={:?}, limited={is_limited}, range=({lo:.4}, {hi:.4})",
+            JointType::try_from(model.jnt_type[jnt_idx]).ok()
         ),
     );
     (u32::from(p), 1)
 }
 
 fn check_6_continuous_joint() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(CONTINUOUS_URDF).expect("parse");
+    let model = load_urdf(CONTINUOUS_URDF).expect("parse");
 
-    let is_hinge = model.jnt_type[0] == MjJointType::Hinge;
+    let is_hinge = model.jnt_type[0] == JointType::Hinge as i32;
     let is_unlimited = !model.jnt_limited[0];
 
     let pass = is_hinge && is_unlimited;
@@ -588,14 +599,15 @@ fn check_6_continuous_joint() -> (u32, u32) {
         pass,
         &format!(
             "type={:?}, limited={}",
-            model.jnt_type[0], model.jnt_limited[0]
+            JointType::try_from(model.jnt_type[0]).ok(),
+            model.jnt_limited[0]
         ),
     );
     (u32::from(p), 1)
 }
 
 fn check_7_fixed_joint_fuses() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(FIXED_URDF).expect("parse");
+    let model = load_urdf(FIXED_URDF).expect("parse");
 
     // URDF has 3 links: base, sensor_mount (fixed), arm
     // With fusestatic=true, sensor_mount should fuse into base.
@@ -618,9 +630,9 @@ fn check_7_fixed_joint_fuses() -> (u32, u32) {
 }
 
 fn check_8_floating_joint() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(FLOATING_URDF).expect("parse");
+    let model = load_urdf(FLOATING_URDF).expect("parse");
 
-    let is_free = model.jnt_type[0] == MjJointType::Free;
+    let is_free = model.jnt_type[0] == JointType::Free as i32;
     // Free joint: nq=7 (pos3 + quat4), nv=6 (lin3 + ang3)
     let dof_ok = model.nv >= 6;
 
@@ -630,7 +642,9 @@ fn check_8_floating_joint() -> (u32, u32) {
         pass,
         &format!(
             "type={:?}, nv={}, nq={}",
-            model.jnt_type[0], model.nv, model.nq
+            JointType::try_from(model.jnt_type[0]).ok(),
+            model.nv,
+            model.nq
         ),
     );
     (u32::from(p), 1)
@@ -641,8 +655,8 @@ fn check_8_floating_joint() -> (u32, u32) {
 // ============================================================================
 
 fn check_9_structural_equivalence() -> (u32, u32) {
-    let urdf_model = sim_urdf::load_urdf_model(ARM_URDF).expect("urdf parse");
-    let mjcf_model = sim_mjcf::load_model(ARM_MJCF).expect("mjcf parse");
+    let urdf_model = load_urdf(ARM_URDF).expect("urdf parse");
+    let mjcf_model = load_xml(ARM_MJCF).expect("mjcf parse");
 
     let nbody_eq = urdf_model.nbody == mjcf_model.nbody;
     let njnt_eq = urdf_model.njnt == mjcf_model.njnt;
@@ -673,26 +687,26 @@ fn check_9_structural_equivalence() -> (u32, u32) {
 // ============================================================================
 
 fn check_10_dynamic_equivalence_qpos() -> (u32, u32) {
-    let urdf_model = sim_urdf::load_urdf_model(ARM_URDF).expect("urdf parse");
-    let mjcf_model = sim_mjcf::load_model(ARM_MJCF).expect("mjcf parse");
+    let urdf_model = load_urdf(ARM_URDF).expect("urdf parse");
+    let mjcf_model = load_xml(ARM_MJCF).expect("mjcf parse");
 
-    let mut urdf_data = urdf_model.make_data();
-    let mut mjcf_data = mjcf_model.make_data();
+    let mut urdf_data = mujoco::make_data(&urdf_model);
+    let mut mjcf_data = mujoco::make_data(&mjcf_model);
 
     // Same initial conditions
     urdf_data.qpos[0] = 0.5;
     mjcf_data.qpos[0] = 0.5;
-    urdf_data.forward(&urdf_model).expect("forward");
-    mjcf_data.forward(&mjcf_model).expect("forward");
+    forward_checked(&urdf_model, &mut urdf_data).expect("forward");
+    forward_checked(&mjcf_model, &mut mjcf_data).expect("forward");
 
     // Step 500 times (1 second at dt=0.002)
     for _ in 0..500 {
-        urdf_data.step(&urdf_model).expect("step");
-        mjcf_data.step(&mjcf_model).expect("step");
+        step_checked(&urdf_model, &mut urdf_data).expect("step");
+        step_checked(&mjcf_model, &mut mjcf_data).expect("step");
     }
 
     let mut max_diff: f64 = 0.0;
-    let nq = urdf_model.nq.min(mjcf_model.nq);
+    let nq = dim(urdf_model.nq.min(mjcf_model.nq));
     for i in 0..nq {
         let diff = (urdf_data.qpos[i] - mjcf_data.qpos[i]).abs();
         max_diff = max_diff.max(diff);
@@ -708,24 +722,24 @@ fn check_10_dynamic_equivalence_qpos() -> (u32, u32) {
 }
 
 fn check_11_dynamic_equivalence_qvel() -> (u32, u32) {
-    let urdf_model = sim_urdf::load_urdf_model(ARM_URDF).expect("urdf parse");
-    let mjcf_model = sim_mjcf::load_model(ARM_MJCF).expect("mjcf parse");
+    let urdf_model = load_urdf(ARM_URDF).expect("urdf parse");
+    let mjcf_model = load_xml(ARM_MJCF).expect("mjcf parse");
 
-    let mut urdf_data = urdf_model.make_data();
-    let mut mjcf_data = mjcf_model.make_data();
+    let mut urdf_data = mujoco::make_data(&urdf_model);
+    let mut mjcf_data = mujoco::make_data(&mjcf_model);
 
     urdf_data.qpos[0] = 0.5;
     mjcf_data.qpos[0] = 0.5;
-    urdf_data.forward(&urdf_model).expect("forward");
-    mjcf_data.forward(&mjcf_model).expect("forward");
+    forward_checked(&urdf_model, &mut urdf_data).expect("forward");
+    forward_checked(&mjcf_model, &mut mjcf_data).expect("forward");
 
     for _ in 0..500 {
-        urdf_data.step(&urdf_model).expect("step");
-        mjcf_data.step(&mjcf_model).expect("step");
+        step_checked(&urdf_model, &mut urdf_data).expect("step");
+        step_checked(&mjcf_model, &mut mjcf_data).expect("step");
     }
 
     let mut max_diff: f64 = 0.0;
-    let nv = urdf_model.nv.min(mjcf_model.nv);
+    let nv = dim(urdf_model.nv.min(mjcf_model.nv));
     for i in 0..nv {
         let diff = (urdf_data.qvel[i] - mjcf_data.qvel[i]).abs();
         max_diff = max_diff.max(diff);
@@ -745,12 +759,12 @@ fn check_11_dynamic_equivalence_qvel() -> (u32, u32) {
 // ============================================================================
 
 fn check_12_box_half_extents() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(GEOMETRY_URDF).expect("parse");
+    let model = load_urdf(GEOMETRY_URDF).expect("parse");
 
     // Find box geom (base link collision)
-    for i in 0..model.ngeom {
-        if model.geom_type[i] == GeomType::Box {
-            let s = model.geom_size[i];
+    for i in 0..dim(model.ngeom) {
+        if model.geom_type[i] == GeomType::Box as i32 {
+            let s = geom_size(&model, i);
             // URDF box size="0.2 0.4 0.6" → MJCF half-extents 0.1, 0.2, 0.3
             let pass =
                 (s.x - 0.1).abs() < 0.001 && (s.y - 0.2).abs() < 0.001 && (s.z - 0.3).abs() < 0.001;
@@ -770,11 +784,11 @@ fn check_12_box_half_extents() -> (u32, u32) {
 }
 
 fn check_13_sphere_radius() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(GEOMETRY_URDF).expect("parse");
+    let model = load_urdf(GEOMETRY_URDF).expect("parse");
 
-    for i in 0..model.ngeom {
-        if model.geom_type[i] == GeomType::Sphere {
-            let r = model.geom_size[i].x;
+    for i in 0..dim(model.ngeom) {
+        if model.geom_type[i] == GeomType::Sphere as i32 {
+            let r = geom_size(&model, i).x;
             let pass = (r - 0.15).abs() < 0.001;
             let p = check("Sphere radius", pass, &format!("r={r:.3}, expect 0.15"));
             return (u32::from(p), 1);
@@ -785,11 +799,11 @@ fn check_13_sphere_radius() -> (u32, u32) {
 }
 
 fn check_14_cylinder_conversion() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(GEOMETRY_URDF).expect("parse");
+    let model = load_urdf(GEOMETRY_URDF).expect("parse");
 
-    for i in 0..model.ngeom {
-        if model.geom_type[i] == GeomType::Cylinder {
-            let s = model.geom_size[i];
+    for i in 0..dim(model.ngeom) {
+        if model.geom_type[i] == GeomType::Cylinder as i32 {
+            let s = geom_size(&model, i);
             // URDF cylinder radius=0.08 length=0.3 → MJCF size="0.08 0.15" (radius, half_length)
             let r_ok = (s.x - 0.08).abs() < 0.001;
             let hl_ok = (s.y - 0.15).abs() < 0.001;
@@ -811,19 +825,19 @@ fn check_14_cylinder_conversion() -> (u32, u32) {
 // ============================================================================
 
 fn check_15_diagonal_inertia() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(DIAG_INERTIA_URDF).expect("parse");
+    let model = load_urdf(DIAG_INERTIA_URDF).expect("parse");
 
-    // body 0 is world, body 1 is "body". As MuJoCo 3.5.0's URDF import
+    // body 0 is world, body 1 is "body". As MuJoCo's URDF import
     // makes it, the tensor's principal axes are the inertial frame and the
     // moments come largest first, (0.3, 0.2, 0.1); that frame turns them back
     // into the written diagonal tensor in the link's frame.
     let mass = model.body_mass[1];
-    let inertia = model.body_inertia[1];
+    let inertia = body_inertia(&model, 1);
     let mass_ok = (mass - 2.0).abs() < 0.001;
     let i_ok = (inertia.x - 0.3).abs() < 0.001
         && (inertia.y - 0.2).abs() < 0.001
         && (inertia.z - 0.1).abs() < 0.001;
-    let turn = model.body_iquat[1].to_rotation_matrix();
+    let turn = body_iquat(&model, 1).to_rotation_matrix();
     let r = turn.matrix();
     let moments = [inertia.x, inertia.y, inertia.z];
     let written = [[0.1, 0.0, 0.0], [0.0, 0.2, 0.0], [0.0, 0.0, 0.3]];
@@ -847,13 +861,14 @@ fn check_15_diagonal_inertia() -> (u32, u32) {
 }
 
 fn check_16_full_inertia_loads() -> (u32, u32) {
-    let result = sim_urdf::load_urdf_model(FULL_INERTIA_URDF);
+    let result = load_urdf(FULL_INERTIA_URDF);
     let ok = result.is_ok();
     let detail = if ok {
         let m = result.expect("just checked");
+        let inertia = body_inertia(&m, 1);
         format!(
             "mass={:.3}, diaginertia=({:.3}, {:.3}, {:.3})",
-            m.body_mass[1], m.body_inertia[1].x, m.body_inertia[1].y, m.body_inertia[1].z
+            m.body_mass[1], inertia.x, inertia.y, inertia.z
         )
     } else {
         format!("ERROR: {}", result.unwrap_err())
@@ -863,10 +878,9 @@ fn check_16_full_inertia_loads() -> (u32, u32) {
 }
 
 fn check_17_full_inertia_mjcf_has_fullinertia() -> (u32, u32) {
-    let mjcf = sim_urdf::urdf_to_mjcf(FULL_INERTIA_URDF).expect("convert");
-    // A tensor in an unturned origin is written as `fullinertia` (MuJoCo
-    // 3.5.0's importer's): its six moments, the off-diagonal three included,
-    // as written.
+    let mjcf = urdf_to_mjcf(FULL_INERTIA_URDF).expect("convert");
+    // A tensor in an unturned origin is written as `fullinertia`:
+    // its six moments, the off-diagonal three included, as written.
     let has_full = mjcf.contains(r#"fullinertia="0.2 0.25 0.3 0.02 0.01 0.03""#);
     let p = check(
         "Full inertia → its six moments in MJCF",
@@ -881,24 +895,24 @@ fn check_17_full_inertia_mjcf_has_fullinertia() -> (u32, u32) {
 // ============================================================================
 
 fn check_18_limits_propagate() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(ARM_URDF).expect("parse");
+    let model = load_urdf(ARM_URDF).expect("parse");
 
     // Check elbow joint (index 1): range should be [-2.0, 2.0]
     let limited = model.jnt_limited[1];
-    let range = model.jnt_range[1];
-    let pass = limited && (range.0 - (-2.0)).abs() < 0.01 && (range.1 - 2.0).abs() < 0.01;
+    let (lo, hi) = (model.jnt_range[2], model.jnt_range[3]);
+    let pass = limited && (lo - (-2.0)).abs() < 0.01 && (hi - 2.0).abs() < 0.01;
     let p = check(
         "Joint limits propagate",
         pass,
-        &format!("limited={limited}, range=({:.2}, {:.2})", range.0, range.1),
+        &format!("limited={limited}, range=({lo:.2}, {hi:.2})"),
     );
     (u32::from(p), 1)
 }
 
 fn check_19_damping_propagates() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(DAMPING_URDF).expect("parse");
+    let model = load_urdf(DAMPING_URDF).expect("parse");
 
-    let damping = model.jnt_damping[0];
+    let damping = model.dof_damping[0];
     let pass = (damping - 0.5).abs() < 0.001;
     let p = check(
         "Joint damping propagates",
@@ -909,23 +923,23 @@ fn check_19_damping_propagates() -> (u32, u32) {
 }
 
 fn check_20_damping_dissipates_energy() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(DAMPING_URDF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_urdf(DAMPING_URDF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at 45 degrees
     data.qpos[0] = std::f64::consts::FRAC_PI_4;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     let vel_initial_after_100steps;
 
     // Step 100 times to get moving
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     vel_initial_after_100steps = data.qvel[0].abs();
 
     // Step 1000 more — damping should reduce velocity
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     let vel_final = data.qvel[0].abs();
 
@@ -942,7 +956,7 @@ fn check_20_damping_dissipates_energy() -> (u32, u32) {
 
 fn check_21_frictionloss_maps() -> (u32, u32) {
     // Check that URDF friction appears as frictionloss in MJCF output
-    let mjcf = sim_urdf::urdf_to_mjcf(FRICTION_URDF).expect("convert");
+    let mjcf = urdf_to_mjcf(FRICTION_URDF).expect("convert");
     let has_frictionloss = mjcf.contains("frictionloss");
 
     let p = check(
@@ -954,7 +968,7 @@ fn check_21_frictionloss_maps() -> (u32, u32) {
 }
 
 fn check_22_frictionloss_in_model() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(FRICTION_URDF).expect("parse");
+    let model = load_urdf(FRICTION_URDF).expect("parse");
 
     // dof_frictionloss should have the friction value
     let fl = model.dof_frictionloss[0];
@@ -968,19 +982,17 @@ fn check_22_frictionloss_in_model() -> (u32, u32) {
 }
 
 // ============================================================================
-// Group 8: Mimic joints (Fix 3 — expected to fail before implementation)
+// Group 8: Mimic joints
 // ============================================================================
 
 fn check_23_mimic_parses() -> (u32, u32) {
-    // Just check that the URDF loads without error.
-    // The mimic element is currently ignored, so this should still load.
-    let result = sim_urdf::load_urdf_model(MIMIC_URDF);
+    let result = load_urdf(MIMIC_URDF);
     let ok = result.is_ok();
     let p = check(
         "Mimic URDF loads",
         ok,
         &if ok {
-            "loaded (mimic may be ignored)".into()
+            "loaded".into()
         } else {
             format!("ERROR: {}", result.unwrap_err())
         },
@@ -989,7 +1001,7 @@ fn check_23_mimic_parses() -> (u32, u32) {
 }
 
 fn check_24_mimic_creates_equality() -> (u32, u32) {
-    let mjcf = sim_urdf::urdf_to_mjcf(MIMIC_URDF).expect("convert");
+    let mjcf = urdf_to_mjcf(MIMIC_URDF).expect("convert");
     let has_equality = mjcf.contains("<equality>");
     let has_joint_eq = mjcf.contains("polycoef");
 
@@ -1003,7 +1015,7 @@ fn check_24_mimic_creates_equality() -> (u32, u32) {
 }
 
 fn check_25_mimic_tracks() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(MIMIC_URDF).expect("parse");
+    let model = load_urdf(MIMIC_URDF).expect("parse");
 
     // Check if equality constraints exist
     if model.neq == 0 {
@@ -1015,14 +1027,14 @@ fn check_25_mimic_tracks() -> (u32, u32) {
         return (u32::from(p), 1);
     }
 
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(&model);
     // Drive leader joint to 0.5 rad
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Step to let constraint settle
     for _ in 0..1000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Follower should be at multiplier * leader + offset = 2.0 * 0.5 + 0.1 = 1.1
@@ -1044,14 +1056,13 @@ fn check_25_mimic_tracks() -> (u32, u32) {
 }
 
 // ============================================================================
-// Group 9: Planar joints (Fix 4 — expected to fail before implementation)
+// Group 9: Planar joints
 // ============================================================================
 
 fn check_26_planar_dof() -> (u32, u32) {
-    let model = sim_urdf::load_urdf_model(PLANAR_URDF).expect("parse");
+    let model = load_urdf(PLANAR_URDF).expect("parse");
 
     // Planar should be 3 DOF (2 slide + 1 hinge)
-    // Currently approximated as 1 DOF hinge
     let pass = model.nv == 3;
     let p = check(
         "Planar joint → 3 DOF",
@@ -1062,11 +1073,11 @@ fn check_26_planar_dof() -> (u32, u32) {
 }
 
 // ============================================================================
-// Group 10: Mesh geometry (Fix 2 — expected to fail before implementation)
+// Group 10: Mesh geometry
 // ============================================================================
 
 fn check_27_mesh_not_silently_dropped() -> (u32, u32) {
-    let mjcf = sim_urdf::urdf_to_mjcf(MESH_URDF).expect("convert");
+    let mjcf = urdf_to_mjcf(MESH_URDF).expect("convert");
 
     // Check that mesh generates an <asset> section and a mesh geom
     let has_asset = mjcf.contains("<asset>");
@@ -1086,7 +1097,7 @@ fn check_27_mesh_not_silently_dropped() -> (u32, u32) {
 // ============================================================================
 
 fn check_28_error_missing_robot() -> (u32, u32) {
-    let result = sim_urdf::parse_urdf_str("<link name='test'/>");
+    let result = mujoco::parse_urdf_str("<link name='test'/>");
     let pass = result.is_err();
     let p = check(
         "Missing <robot> → error",
@@ -1101,7 +1112,7 @@ fn check_28_error_missing_robot() -> (u32, u32) {
 }
 
 fn check_29_error_unknown_joint_type() -> (u32, u32) {
-    let result = sim_urdf::parse_urdf_str(
+    let result = mujoco::parse_urdf_str(
         r#"
         <robot name="test">
             <link name="a"/>
@@ -1113,11 +1124,9 @@ fn check_29_error_unknown_joint_type() -> (u32, u32) {
         </robot>
     "#,
     );
-    // Assert the exact error variant, not merely that some error occurred — a
-    // bare `is_err()` would pass even if the parser returned the wrong error.
-    let pass = matches!(&result, Err(sim_urdf::UrdfError::UnknownJointType(_)));
+    let pass = matches!(&result, Err(e) if e.message.contains("invalid joint type"));
     let p = check(
-        "Unknown joint type → UnknownJointType",
+        "Unknown joint type → error",
         pass,
         &match &result {
             Err(e) => format!("correct: {e}"),
@@ -1128,19 +1137,20 @@ fn check_29_error_unknown_joint_type() -> (u32, u32) {
 }
 
 fn check_30_error_undefined_link() -> (u32, u32) {
-    let robot = sim_urdf::UrdfRobot::new("test")
-        .with_link(sim_urdf::UrdfLink::new("base"))
-        .with_joint(sim_urdf::UrdfJoint::new(
-            "j1",
-            sim_urdf::UrdfJointType::Fixed,
-            "base",
-            "nonexistent",
-        ));
-    let result = sim_urdf::validate(&robot);
-    // Assert the exact error variant, not merely that some error occurred.
-    let pass = matches!(&result, Err(sim_urdf::UrdfError::UndefinedLink { .. }));
+    let result = mujoco::parse_urdf_str(
+        r#"
+        <robot name="test">
+            <link name="base"/>
+            <joint name="j1" type="fixed">
+                <parent link="base"/>
+                <child link="nonexistent"/>
+            </joint>
+        </robot>
+    "#,
+    );
+    let pass = matches!(&result, Err(e) if e.message.contains("missing"));
     let p = check(
-        "Undefined link → UndefinedLink",
+        "Undefined link → error",
         pass,
         &match &result {
             Err(e) => format!("correct: {e}"),
@@ -1151,13 +1161,17 @@ fn check_30_error_undefined_link() -> (u32, u32) {
 }
 
 fn check_31_error_duplicate_link() -> (u32, u32) {
-    let robot = sim_urdf::UrdfRobot::new("test")
-        .with_link(sim_urdf::UrdfLink::new("same_name"))
-        .with_link(sim_urdf::UrdfLink::new("same_name"));
-    let result = sim_urdf::validate(&robot);
-    let pass = matches!(&result, Err(sim_urdf::UrdfError::DuplicateLink(_)));
+    let result = mujoco::parse_urdf_str(
+        r#"
+        <robot name="test">
+            <link name="same_name"/>
+            <link name="same_name"/>
+        </robot>
+    "#,
+    );
+    let pass = matches!(&result, Err(e) if e.message.contains("repeated") && e.message.contains("same_name"));
     let p = check(
-        "Duplicate link → DuplicateLink",
+        "Duplicate link → error",
         pass,
         &match &result {
             Err(e) => format!("correct: {e}"),
@@ -1168,7 +1182,7 @@ fn check_31_error_duplicate_link() -> (u32, u32) {
 }
 
 fn check_32_error_malformed_xml() -> (u32, u32) {
-    let result = sim_urdf::parse_urdf_str("<not valid xml");
+    let result = mujoco::parse_urdf_str("<not valid xml");
     let pass = result.is_err();
     let p = check(
         "Malformed XML → error (no panic)",
@@ -1183,7 +1197,7 @@ fn check_32_error_malformed_xml() -> (u32, u32) {
 }
 
 fn check_33_error_empty_string() -> (u32, u32) {
-    let result = sim_urdf::parse_urdf_str("");
+    let result = mujoco::parse_urdf_str("");
     let pass = result.is_err();
     let p = check(
         "Empty string → error (no panic)",
@@ -1198,15 +1212,27 @@ fn check_33_error_empty_string() -> (u32, u32) {
 }
 
 fn check_34_error_message_context() -> (u32, u32) {
-    // A good error names the offending link and joint, not just "invalid".
-    let err = sim_urdf::UrdfError::undefined_link("arm_link", "shoulder_joint");
-    let msg = err.to_string();
-    let pass = msg.contains("arm_link") && msg.contains("shoulder_joint");
-    let p = check(
-        "Error message includes context",
-        pass,
-        &format!("msg=\"{msg}\""),
+    // A good error names the offending link, element, and line number.
+    let result = mujoco::parse_urdf_str(
+        r#"
+        <robot name="test">
+            <link name="arm_link"/>
+            <joint name="shoulder_joint" type="fixed">
+                <parent link="arm_link"/>
+                <child link="arm_link"/>
+            </joint>
+        </robot>
+    "#,
     );
+    let (pass, detail) = match result {
+        Err(e) => {
+            let msg = e.to_string();
+            let ok = msg.contains("arm_link") && msg.contains("joint") && msg.contains("line");
+            (ok, format!("msg=\"{msg}\""))
+        }
+        Ok(_) => (false, "BUG: should have failed".to_string()),
+    };
+    let p = check("Error message includes context", pass, &detail);
     (u32::from(p), 1)
 }
 
@@ -1215,7 +1241,7 @@ fn check_34_error_message_context() -> (u32, u32) {
 // ============================================================================
 
 fn check_35_urdf_to_mjcf_inspectable() -> (u32, u32) {
-    let mjcf = sim_urdf::urdf_to_mjcf(ARM_URDF).expect("convert");
+    let mjcf = urdf_to_mjcf(ARM_URDF).expect("convert");
 
     // Verify the intermediate MJCF is well-formed and inspectable
     let has_mujoco = mjcf.contains("<mujoco");
@@ -1337,15 +1363,15 @@ fn main() {
         check_28_error_missing_robot()
     );
     run!(
-        "29. Unknown joint type → UnknownJointType",
+        "29. Unknown joint type → error",
         check_29_error_unknown_joint_type()
     );
     run!(
-        "30. Undefined link → UndefinedLink",
+        "30. Undefined link → error",
         check_30_error_undefined_link()
     );
     run!(
-        "31. Duplicate link → DuplicateLink",
+        "31. Duplicate link → error",
         check_31_error_duplicate_link()
     );
     run!("32. Malformed XML → error", check_32_error_malformed_xml());

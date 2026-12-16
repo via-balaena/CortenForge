@@ -7,7 +7,7 @@
 //!
 //! - **Euler** (orange) — first-order, drifts fastest
 //! - **RK4** (blue) — fourth-order, tracks the true trajectory longest
-//! - **ImplicitSpringDamper** (gold) — different code path, diverges differently
+//! - **ImplicitFast** (gold) — velocity-implicit without Coriolis, diverges differently
 //!
 //! Run with: `cargo run -p example-integrator-comparison-visual --release`
 
@@ -26,6 +26,7 @@ use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::multi_scene::{MultiScenePlugin, PhysicsScenes, spawn_scene_geoms};
+use sim_bridge::{forward_checked, load_xml, total_energy};
 
 // ── Config ──────────────────────────────────────────────────────────────────
 
@@ -49,8 +50,8 @@ const INTEGRATORS: [IntegratorDef; 3] = [
         tip_color: Color::srgb(0.2, 0.6, 0.85),
     },
     IntegratorDef {
-        label: "ImplSpDmp",
-        mjcf_name: "implicitspringdamper",
+        label: "ImplicitFast",
+        mjcf_name: "implicitfast",
         tip_color: Color::srgb(0.85, 0.75, 0.15),
     },
 ];
@@ -101,7 +102,7 @@ const THETA2: f64 = 1.571; // ~90 degrees
 
 fn main() {
     println!("=== CortenForge: Integrator Comparison (Visual) ===");
-    println!("  3 double pendulums: Euler (orange) | RK4 (blue) | ImplSpDmp (gold)");
+    println!("  3 double pendulums: Euler (orange) | RK4 (blue) | ImplicitFast (gold)");
     println!("  Chaotic system — identical start, watch them diverge");
     println!("  Orbit: left-drag | Pan: right-drag | Zoom: scroll\n");
 
@@ -130,13 +131,13 @@ fn setup(
 
     for (i, def) in INTEGRATORS.iter().enumerate() {
         let xml = mjcf(def.mjcf_name);
-        let model = sim_mjcf::load_model(&xml).expect("MJCF should parse");
-        let mut data = model.make_data();
+        let model = load_xml(&xml).expect("MJCF should parse");
+        let mut data = mujoco::make_data(&model);
 
         // Same initial angles for all three
         data.qpos[0] = THETA1;
         data.qpos[1] = THETA2;
-        data.forward(&model).expect("forward should succeed");
+        forward_checked(&model, &mut data).expect("forward should succeed");
 
         let id = scenes.add(def.label, model, data);
 
@@ -159,7 +160,9 @@ fn setup(
     println!(
         "  {} scenes, E₀ = {:.4} J\n",
         scenes.len(),
-        scenes.get(0).map_or(0.0, |s| s.data.energy_initial)
+        scenes
+            .get(0)
+            .map_or(0.0, |s| s.data.energy_initial.unwrap_or(0.0))
     );
 
     commands.insert_resource(scenes);
@@ -182,11 +185,11 @@ fn update_hud(scenes: Res<PhysicsScenes>, mut hud: ResMut<PhysicsHud>) {
     hud.section("Integrators");
 
     for scene in scenes.iter() {
-        let energy = scene.data.total_energy();
-        let drift_j = energy - scene.data.energy_initial;
+        let energy = total_energy(&scene.data);
+        let drift_j = energy - scene.data.energy_initial.unwrap_or(0.0);
         hud.raw(format!(
-            "{:<10} E={:+.4}J  dE={:+.4}J",
-            scene.label, energy, drift_j
+            "{:<12} E={energy:+.4}J  dE={drift_j:+.4}J",
+            scene.label
         ));
     }
 

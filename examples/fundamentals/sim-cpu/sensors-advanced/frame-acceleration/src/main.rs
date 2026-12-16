@@ -25,6 +25,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, sensor_vec3, spawn_example_camera,
@@ -35,7 +36,14 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -138,8 +146,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -178,16 +187,16 @@ fn setup(
 fn drive_motor(mut data: ResMut<PhysicsData>, model: Res<PhysicsModel>) {
     if data.time < RELEASE_TIME {
         // Manual PD control: hold at θ = 0 (horizontal)
-        let jid = model.joint_id("hinge").unwrap_or(0);
-        let theta = data.qpos[model.jnt_qpos_adr[jid]];
-        let omega = data.qvel[model.jnt_dof_adr[jid]];
+        let jid = sim_bridge::joint_id(&model, "hinge").unwrap_or(0);
+        let theta = data.qpos[usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)];
+        let omega = data.qvel[usize::try_from(model.jnt_dofadr[jid]).unwrap_or(0)];
         let kp = 5000.0;
         let kd = 100.0;
         let torque = -kp * theta - kd * omega;
-        data.set_ctrl(0, torque);
+        data.ctrl[0] = torque;
     } else {
         // Clean release: zero torque, arm swings freely under gravity
-        data.set_ctrl(0, 0.0);
+        data.ctrl[0] = 0.0;
     }
 }
 
@@ -197,7 +206,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     let a = sensor_vec3(&data, &model, "tip_linacc");
     let alpha = sensor_vec3(&data, &model, "tip_angacc");
     let a_mag = vec3_magnitude(&a);
-    let theta = data.sensor_scalar(&model, "theta").unwrap_or(0.0);
+    let theta = sensor_scalar(&model, &data, "theta");
 
     let phase = if data.time < RELEASE_TIME {
         "HOLD (motor)"
@@ -242,7 +251,7 @@ fn sensor_diagnostics(
     let alpha = sensor_vec3(&data, &model, "tip_angacc");
     let a_mag = vec3_magnitude(&a);
     let alpha_mag = vec3_magnitude(&alpha);
-    let theta = data.sensor_scalar(&model, "theta").unwrap_or(0.0);
+    let theta = sensor_scalar(&model, &data, "theta");
 
     // Rest phase: t = 1–2.5s (skip first second for settling, stop before release)
     if data.time > 1.0 && data.time < 2.5 {

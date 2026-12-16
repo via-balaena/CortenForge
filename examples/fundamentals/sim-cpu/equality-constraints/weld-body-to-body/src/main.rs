@@ -35,7 +35,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report, quat_rotation_angle};
+use sim_bridge::{Check, body_xpos, body_xquat, load_xml, print_report, quat_rotation_angle};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -94,8 +94,8 @@ fn main() {
                 .report_at(5.0)
                 .print_every(1.0)
                 .display(|_m, d| {
-                    let base_z = d.xpos[1][2];
-                    let arm_z = d.xpos[2][2];
+                    let base_z = body_xpos(d, BODY_BASE).z;
+                    let arm_z = body_xpos(d, BODY_ARM).z;
                     format!("base_z={base_z:.3}  arm_z={arm_z:.3}")
                 }),
         )
@@ -120,12 +120,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
-    let init_rel_pos = data.xpos[BODY_ARM] - data.xpos[BODY_BASE];
-    let init_rel_quat = data.xquat[BODY_BASE].inverse() * data.xquat[BODY_ARM];
+    let init_rel_pos = body_xpos(&data, BODY_ARM) - body_xpos(&data, BODY_BASE);
+    let init_rel_quat = body_xquat(&data, BODY_BASE).inverse() * body_xquat(&data, BODY_ARM);
 
     println!(
         "  Model: {} bodies, {} joints, {} equality constraints\n",
@@ -175,17 +175,19 @@ fn update_hud(data: Res<PhysicsData>, init: Res<InitialState>, mut hud: ResMut<P
     hud.clear();
     hud.section("Weld Body-to-Body");
 
-    let rel_pos = data.xpos[BODY_ARM] - data.xpos[BODY_BASE];
+    let rel_pos = body_xpos(&data, BODY_ARM) - body_xpos(&data, BODY_BASE);
     let pos_err = (rel_pos - init.rel_pos).norm() * 1000.0;
     hud.scalar("pos err (mm)", pos_err, 2);
 
-    let q = (init.rel_quat.inverse() * data.xquat[BODY_BASE].inverse() * data.xquat[BODY_ARM])
-        .into_inner();
+    let q = (init.rel_quat.inverse()
+        * body_xquat(&data, BODY_BASE).inverse()
+        * body_xquat(&data, BODY_ARM))
+    .into_inner();
     let angle_err = quat_rotation_angle(q.w, q.i, q.j, q.k);
     hud.scalar("angle err (rad)", angle_err, 4);
 
-    hud.scalar("base z", data.xpos[BODY_BASE][2], 3);
-    hud.scalar("arm z", data.xpos[BODY_ARM][2], 3);
+    hud.scalar("base z", body_xpos(&data, BODY_BASE).z, 3);
+    hud.scalar("arm z", body_xpos(&data, BODY_ARM).z, 3);
     hud.scalar("time", data.time, 1);
 }
 
@@ -211,12 +213,14 @@ fn diagnostics(
         val.freefall_checked = true;
     }
 
-    let rel_pos = data.xpos[BODY_ARM] - data.xpos[BODY_BASE];
+    let rel_pos = body_xpos(&data, BODY_ARM) - body_xpos(&data, BODY_BASE);
     let pos_err = (rel_pos - init.rel_pos).norm();
     val.max_pos_err = val.max_pos_err.max(pos_err);
 
-    let q = (init.rel_quat.inverse() * data.xquat[BODY_BASE].inverse() * data.xquat[BODY_ARM])
-        .into_inner();
+    let q = (init.rel_quat.inverse()
+        * body_xquat(&data, BODY_BASE).inverse()
+        * body_xquat(&data, BODY_ARM))
+    .into_inner();
     let angle_err = quat_rotation_angle(q.w, q.i, q.j, q.k);
     val.max_angle_err = val.max_angle_err.max(angle_err);
 

@@ -20,9 +20,9 @@ Exits with code 1 if any check fails.
 | 8 | FD convergence | Centered: halving eps quarters error (O(eps^2)) | ratio < 0.4 |
 | 9 | FD convergence | Forward: halving eps halves error (O(eps)) | ratio < 0.7 |
 | 10 | FD convergence | `fd_convergence_check()` returns true | exact |
-| 11 | Hybrid vs FD | A agreement for 3-link pendulum | < 1e-4 |
-| 12 | Hybrid vs FD | `validate_analytical_vs_fd()` A+B for actuated | < 1e-3 |
-| 13 | Hybrid vs FD | `validate_analytical_vs_fd()` for unactuated | < 1e-3 |
+| 11 | Analytical vs FD | `smooth_vel` vs `smooth_vel_fd` for 3-link pendulum | < 1e-4 |
+| 12 | Analytical vs FD | `smooth_vel` + centered vs forward A+B for actuated | < 1e-4 / 1e-3 |
+| 13 | Analytical vs FD | `smooth_vel` + centered vs forward A for 2-link pendulum | < 1e-4 / 1e-3 |
 | 14 | Sensors | C is Some when requested | exact |
 | 15 | Sensors | D is Some when requested | exact |
 | 16 | Sensors | C, D are None by default | exact |
@@ -30,12 +30,12 @@ Exits with code 1 if any check fails.
 | 18 | Inverse dynamics | DfDa ~ mass matrix M | < 1e-5 |
 | 19 | Inverse dynamics | DfDv has damping on diagonal | qualitative |
 | 20 | Integrators | Euler computes without error | no panic |
-| 21 | Integrators | ImplicitSpringDamper computes without error | no panic |
+| 21 | Integrators | Implicit computes without error | no panic |
 | 22 | Integrators | ImplicitFast computes without error | no panic |
-| 23 | Integrators | RK4 is refused (`StepError::UnsupportedIntegrator`), as MuJoCo refuses it | refused |
+| 23 | Integrators | RK4 is refused (`DerivativeFdError::Rk4NotSupported`), as MuJoCo refuses it | refused |
 | 24 | Quaternions | Ball joint A is 6x6 (tangent, not 8x8) | exact |
 | 25 | Quaternions | Free joint A is 12x12 (tangent, not 14x14) | exact |
-| 26 | Quaternions | Ball joint hybrid vs FD A agreement | < 2e-3 |
+| 26 | Quaternions | Ball joint `smooth_vel` + centered vs forward A agreement | < 2e-3 |
 | 27 | Actuators | B column count equals nu | exact |
 | 28 | Actuators | Activation filter entries in A diagonal | qualitative |
 | 29 | Actuators | Zero-control matches passive dynamics | < 1e-10 |

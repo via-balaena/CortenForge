@@ -187,7 +187,6 @@ members = [
     "examples/fundamentals/sim-cpu/integrators/rk4",
     "examples/fundamentals/sim-cpu/integrators/implicit",
     "examples/fundamentals/sim-cpu/integrators/implicit-fast",
-    "examples/fundamentals/sim-cpu/integrators/implicit-spring-damper",
 
     # Examples — fundamentals / sim-cpu / equality-constraints
     "examples/fundamentals/sim-cpu/equality-constraints/connect-to-world",

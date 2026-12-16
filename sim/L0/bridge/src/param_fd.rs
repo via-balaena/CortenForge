@@ -88,6 +88,38 @@ pub struct TransitionJacobians {
     pub b: DMatrix<f64>,
 }
 
+/// Full one-step transition and optional sensor derivatives (`A, B, C, D`)
+/// computed via `mujoco::transition_fd`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransitionDerivatives {
+    /// State Jacobian `A = ∂x⁺/∂x`, shape `(2*nv + na) × (2*nv + na)`.
+    pub a: DMatrix<f64>,
+    /// Control Jacobian `B = ∂x⁺/∂u`, shape `(2*nv + na) × nu`.
+    pub b: DMatrix<f64>,
+    /// Optional sensor-state Jacobian `C = ∂s/∂x`, shape `nsensordata × (2*nv + na)`.
+    pub c: Option<DMatrix<f64>>,
+    /// Optional sensor-control Jacobian `D = ∂s/∂u`, shape `nsensordata × nu`.
+    pub d: Option<DMatrix<f64>>,
+}
+
+/// Finite-difference inverse-dynamics Jacobians (`∂qfrc_inverse / ∂(q, v, a)`)
+/// and optional sensor Jacobians computed via `mujoco::inverse_fd`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InverseDerivatives {
+    /// `∂qfrc_inverse / ∂qpos`, shape `nv × nv`.
+    pub df_dq: DMatrix<f64>,
+    /// `∂qfrc_inverse / ∂qvel`, shape `nv × nv`.
+    pub df_dv: DMatrix<f64>,
+    /// `∂qfrc_inverse / ∂qacc`, shape `nv × nv`.
+    pub df_da: DMatrix<f64>,
+    /// Optional `∂sensordata / ∂qpos`, shape `nsensordata × nv`.
+    pub ds_dq: Option<DMatrix<f64>>,
+    /// Optional `∂sensordata / ∂qvel`, shape `nsensordata × nv`.
+    pub ds_dv: Option<DMatrix<f64>>,
+    /// Optional `∂sensordata / ∂qacc`, shape `nsensordata × nv`.
+    pub ds_da: Option<DMatrix<f64>>,
+}
+
 /// Trajectory sensitivity of a rollout with respect to per-DOF joint damping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DampingTrajectoryJacobian {
@@ -181,6 +213,221 @@ pub fn transition_jacobians(
         a: DMatrix::from_row_slice(nx, nx, &a_flat),
         b: DMatrix::from_row_slice(nx, nu, &b_flat),
     })
+}
+
+/// Compute linearized transition matrices `(A, B)` and optional sensor
+/// Jacobians `(C, D)` at `(model, data)` using `mujoco::transition_fd`.
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `cfg.eps` is invalid or `mujoco::transition_fd`
+/// rejects the model configuration.
+pub fn transition_derivatives_fd(
+    model: &MjModel,
+    data: &MjData,
+    cfg: &DerivativeConfig,
+    compute_sensors: bool,
+) -> Result<TransitionDerivatives, ParamJacobianError> {
+    validate_eps(cfg.eps)?;
+    let nv = dim(model.nv);
+    let na = dim(model.na);
+    let nu = dim(model.nu);
+    let ns = dim(model.nsensordata);
+    let nx = 2 * nv + na;
+
+    let mut scratch = data.clone();
+    let mut a_flat = vec![0.0; nx * nx];
+    let mut b_flat = vec![0.0; nx * nu];
+    let want_sensors = compute_sensors && ns > 0;
+    let mut c_flat = if want_sensors {
+        vec![0.0; ns * nx]
+    } else {
+        Vec::new()
+    };
+    let mut d_flat = if want_sensors {
+        vec![0.0; ns * nu]
+    } else {
+        Vec::new()
+    };
+
+    mujoco::transition_fd(
+        model,
+        &mut scratch,
+        cfg.eps,
+        cfg.centered,
+        Some(&mut a_flat),
+        Some(&mut b_flat),
+        if want_sensors {
+            Some(&mut c_flat)
+        } else {
+            None
+        },
+        if want_sensors {
+            Some(&mut d_flat)
+        } else {
+            None
+        },
+    )?;
+
+    Ok(TransitionDerivatives {
+        a: DMatrix::from_row_slice(nx, nx, &a_flat),
+        b: DMatrix::from_row_slice(nx, nu, &b_flat),
+        c: want_sensors.then(|| DMatrix::from_row_slice(ns, nx, &c_flat)),
+        d: want_sensors.then(|| DMatrix::from_row_slice(ns, nu, &d_flat)),
+    })
+}
+
+/// Compute inverse-dynamics Jacobians (`df_dq`, `df_dv`, `df_da`) and optional
+/// sensor derivatives at `(model, data)` using `mujoco::inverse_fd`.
+///
+/// Note: `mujoco::inverse_fd` writes outputs in transposed `(input_dim × output_dim)`
+/// row-major layout; this helper transposes them into standard `(output_dim × input_dim)`
+/// Jacobian orientation (`nv × nv` and `nsensordata × nv`).
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `cfg.eps` is invalid or `mujoco::inverse_fd`
+/// rejects the model configuration.
+#[allow(clippy::similar_names)]
+pub fn inverse_derivatives_fd(
+    model: &MjModel,
+    data: &MjData,
+    cfg: &DerivativeConfig,
+    compute_sensors: bool,
+) -> Result<InverseDerivatives, ParamJacobianError> {
+    validate_eps(cfg.eps)?;
+    let nv = dim(model.nv);
+    let ns = dim(model.nsensordata);
+    let want_sensors = compute_sensors && ns > 0;
+
+    let mut scratch = data.clone();
+    let mut df_dq_t = vec![0.0; nv * nv];
+    let mut df_dv_t = vec![0.0; nv * nv];
+    let mut df_da_t = vec![0.0; nv * nv];
+    let mut ds_dq_t = if want_sensors {
+        vec![0.0; nv * ns]
+    } else {
+        Vec::new()
+    };
+    let mut ds_dv_t = if want_sensors {
+        vec![0.0; nv * ns]
+    } else {
+        Vec::new()
+    };
+    let mut ds_da_t = if want_sensors {
+        vec![0.0; nv * ns]
+    } else {
+        Vec::new()
+    };
+
+    mujoco::inverse_fd(
+        model,
+        &mut scratch,
+        cfg.eps,
+        cfg.centered,
+        mujoco::InverseFdOut {
+            df_dq: Some(&mut df_dq_t),
+            df_dv: Some(&mut df_dv_t),
+            df_da: Some(&mut df_da_t),
+            ds_dq: if want_sensors {
+                Some(&mut ds_dq_t)
+            } else {
+                None
+            },
+            ds_dv: if want_sensors {
+                Some(&mut ds_dv_t)
+            } else {
+                None
+            },
+            ds_da: if want_sensors {
+                Some(&mut ds_da_t)
+            } else {
+                None
+            },
+            dm_dq: None,
+        },
+    )?;
+
+    Ok(InverseDerivatives {
+        df_dq: DMatrix::from_row_slice(nv, nv, &df_dq_t).transpose(),
+        df_dv: DMatrix::from_row_slice(nv, nv, &df_dv_t).transpose(),
+        df_da: DMatrix::from_row_slice(nv, nv, &df_da_t).transpose(),
+        ds_dq: want_sensors.then(|| DMatrix::from_row_slice(nv, ns, &ds_dq_t).transpose()),
+        ds_dv: want_sensors.then(|| DMatrix::from_row_slice(nv, ns, &ds_dv_t).transpose()),
+        ds_da: want_sensors.then(|| DMatrix::from_row_slice(nv, ns, &ds_da_t).transpose()),
+    })
+}
+
+/// Check whether centered finite-difference transition Jacobian `A` is converged
+/// at perturbation step `eps` by comparing `eps` against `eps / 2.0`.
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `eps` is invalid or `mujoco::transition_fd` fails.
+pub fn fd_convergence_check(
+    model: &MjModel,
+    data: &MjData,
+    eps: f64,
+    tol: f64,
+) -> Result<bool, ParamJacobianError> {
+    let d1 = transition_jacobians(
+        model,
+        data,
+        &DerivativeConfig {
+            eps,
+            centered: true,
+        },
+    )?;
+    let d2 = transition_jacobians(
+        model,
+        data,
+        &DerivativeConfig {
+            eps: eps * 0.5,
+            centered: true,
+        },
+    )?;
+    let (err, _) = crate::validation::max_relative_error(&d1.a, &d2.a, 1e-10);
+    Ok(err.is_finite() && err < tol)
+}
+
+fn unpack_qderiv_dense(model: &MjModel, data: &MjData) -> DMatrix<f64> {
+    let nv = dim(model.nv);
+    let mut out = DMatrix::zeros(nv, nv);
+    for row in 0..nv {
+        let start = usize::try_from(model.D_rowadr[row]).unwrap_or(0);
+        let nnz = usize::try_from(model.D_rownnz[row]).unwrap_or(0);
+        for adr in start..start + nnz {
+            if let (Some(&col_raw), Some(&val)) = (model.D_colind.get(adr), data.qDeriv.get(adr))
+                && let Ok(col) = usize::try_from(col_raw)
+                && col < nv
+            {
+                out[(row, col)] = val;
+            }
+        }
+    }
+    out
+}
+
+/// Evaluate analytical velocity derivative `∂(qfrc_actuator + qfrc_passive - qfrc_bias)/∂qvel`
+/// via `mujoco::smooth_vel` and unpack the sparse `qDeriv` matrix into a dense `nv × nv` matrix.
+#[must_use]
+pub fn smooth_vel_dense(model: &MjModel, data: &MjData) -> DMatrix<f64> {
+    let mut scratch = data.clone();
+    mujoco::smooth_vel(model, &mut scratch, true);
+    unpack_qderiv_dense(model, &scratch)
+}
+
+/// Evaluate finite-difference velocity derivative `∂(qfrc_actuator + qfrc_passive - qfrc_bias)/∂qvel`
+/// via `mujoco::smooth_vel_fd` and unpack the sparse `qDeriv` matrix into a dense `nv × nv` matrix.
+///
+/// # Errors
+/// Returns [`ParamJacobianError`] if `eps` is invalid or `mujoco::smooth_vel_fd` fails.
+pub fn smooth_vel_fd_dense(
+    model: &MjModel,
+    data: &MjData,
+    eps: f64,
+) -> Result<DMatrix<f64>, ParamJacobianError> {
+    validate_eps(eps)?;
+    let mut scratch = data.clone();
+    mujoco::smooth_vel_fd(model, &mut scratch, eps)?;
+    Ok(unpack_qderiv_dense(model, &scratch))
 }
 
 fn validate_eps(eps: f64) -> Result<(), ParamJacobianError> {
@@ -828,5 +1075,57 @@ mod tests {
         mujoco::forward(&model, &mut data);
         let j = damping_jacobian(&model, &data, &DerivativeConfig::default()).expect("ok");
         assert!(j[(1, 0)] < 0.0);
+    }
+
+    #[test]
+    fn transition_inverse_and_smooth_vel_helpers_match_fd() {
+        let xml = r#"
+<mujoco model="deriv_helpers">
+  <compiler angle="radian"/>
+  <option timestep="0.005" gravity="0 0 -9.81" integrator="Euler"/>
+  <worldbody>
+    <body name="link" pos="0 0 0">
+      <joint name="h" type="hinge" axis="0 1 0" damping="1.5" stiffness="4.0"/>
+      <inertial pos="0 0 -0.5" mass="1.0" diaginertia="0.1 0.1 0.01"/>
+      <site name="tip" pos="0 0 -1.0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="m" joint="h" gear="1"/>
+  </actuator>
+  <sensor>
+    <jointpos name="s_pos" joint="h"/>
+    <jointvel name="s_vel" joint="h"/>
+  </sensor>
+</mujoco>
+"#;
+        let model = mujoco::load_model_xml_str(xml, None).expect("compile");
+        let mut data = mujoco::make_data(&model);
+        data.qpos[0] = 0.4;
+        data.qvel[0] = 0.7;
+        data.ctrl[0] = 0.2;
+        mujoco::forward(&model, &mut data);
+
+        let cfg = DerivativeConfig::default();
+        let td = transition_derivatives_fd(&model, &data, &cfg, true).expect("td");
+        assert_eq!(td.a.nrows(), 2);
+        assert_eq!(td.b.ncols(), 1);
+        assert_eq!(td.c.as_ref().expect("C").nrows(), 2);
+        assert_eq!(td.d.as_ref().expect("D").nrows(), 2);
+        assert!(fd_convergence_check(&model, &data, 1e-6, 1e-2).expect("conv"));
+
+        let inv = inverse_derivatives_fd(&model, &data, &cfg, true).expect("inv");
+        assert!((inv.df_dv[(0, 0)] - 1.5).abs() < 1e-4);
+        assert!(inv.ds_dq.is_some());
+
+        let sv = smooth_vel_dense(&model, &data);
+        let sv_fd = smooth_vel_fd_dense(&model, &data, 1e-6).expect("sv_fd");
+        assert!((sv[(0, 0)] - sv_fd[(0, 0)]).abs() < 1e-5);
+        assert!((sv[(0, 0)] + 1.5).abs() < 1e-5);
+
+        let (jp, jr) = crate::views::jac_site(&model, &data, 0);
+        assert_eq!(jp.nrows(), 3);
+        assert_eq!(jr.nrows(), 3);
+        assert!(jp.norm() > 0.5);
     }
 }

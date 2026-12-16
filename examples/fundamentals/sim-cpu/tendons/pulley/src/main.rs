@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, joint_id, load_xml, site_id, site_xpos, tendon_id, wrap_xpos};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -117,10 +118,10 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let jt = m.joint_id("j_top").unwrap();
-                    let jb = m.joint_id("j_bot").unwrap();
-                    let qt = d.qpos[m.jnt_qpos_adr[jt]];
-                    let qb = d.qpos[m.jnt_qpos_adr[jb]];
+                    let jt = joint_id(m, "j_top").unwrap();
+                    let jb = joint_id(m, "j_bot").unwrap();
+                    let qt = d.qpos[usize::try_from(m.jnt_qposadr[jt]).unwrap_or(0)];
+                    let qb = d.qpos[usize::try_from(m.jnt_qposadr[jb]).unwrap_or(0)];
                     format!("top={qt:+.3}  bot={qb:+.3}  ratio={:.2}", qt / qb.max(1e-6))
                 }),
         )
@@ -169,9 +170,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("forward");
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_top = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
     let mat_bot =
@@ -264,18 +265,18 @@ fn draw_tendon_path(
     data: Res<PhysicsData>,
     mut band: Local<BandState>,
 ) {
-    let tid = model.tendon_id("pulley_tendon").expect("tendon");
-    let adr = data.ten_wrapadr[tid];
-    let num = data.ten_wrapnum[tid];
+    let tid = tendon_id(&model, "pulley_tendon").expect("tendon");
+    let adr = usize::try_from(data.ten_wrapadr[tid]).unwrap_or(0);
+    let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
     if num >= 2 {
         // -- Branch lengths for band width --
-        let s1 = model.site_id("s1").expect("s1");
-        let s2 = model.site_id("s2").expect("s2");
-        let s3 = model.site_id("s3").expect("s3");
-        let s4 = model.site_id("s4").expect("s4");
-        let b1 = (data.site_xpos[s1] - data.site_xpos[s2]).norm() as f32;
-        let b2 = (data.site_xpos[s3] - data.site_xpos[s4]).norm() as f32;
+        let s1 = site_id(&model, "s1").expect("s1");
+        let s2 = site_id(&model, "s2").expect("s2");
+        let s3 = site_id(&model, "s3").expect("s3");
+        let s4 = site_id(&model, "s4").expect("s4");
+        let b1 = (site_xpos(&data, s1) - site_xpos(&data, s2)).norm() as f32;
+        let b2 = (site_xpos(&data, s3) - site_xpos(&data, s4)).norm() as f32;
         if !band.init {
             band.b1_min = b1;
             band.b1_max = b1;
@@ -291,12 +292,14 @@ fn draw_tendon_path(
         let b2_hw = band_half_width(b2, band.b2_min, band.b2_max);
 
         // -- 4-color scheme --
-        let jt = model.joint_id("j_top").expect("j_top");
-        let jb = model.joint_id("j_bot").expect("j_bot");
-        let top_vel = data.qvel[model.jnt_dof_adr[jt]];
-        let bot_vel = data.qvel[model.jnt_dof_adr[jb]];
-        let top_mag = (data.qpos[model.jnt_qpos_adr[jt]].abs() / 0.15).clamp(0.1, 1.0) as f32;
-        let bot_mag = (data.qpos[model.jnt_qpos_adr[jb]].abs() / 0.15).clamp(0.1, 1.0) as f32;
+        let jt = joint_id(&model, "j_top").expect("j_top");
+        let jb = joint_id(&model, "j_bot").expect("j_bot");
+        let top_vel = data.qvel[usize::try_from(model.jnt_dofadr[jt]).unwrap_or(0)];
+        let bot_vel = data.qvel[usize::try_from(model.jnt_dofadr[jb]).unwrap_or(0)];
+        let top_mag = (data.qpos[usize::try_from(model.jnt_qposadr[jt]).unwrap_or(0)].abs() / 0.15)
+            .clamp(0.1, 1.0) as f32;
+        let bot_mag = (data.qpos[usize::try_from(model.jnt_qposadr[jb]).unwrap_or(0)].abs() / 0.15)
+            .clamp(0.1, 1.0) as f32;
 
         let load_color = if top_vel > 0.005 {
             Color::srgb(0.95 * top_mag, 0.2 * top_mag, 0.1)
@@ -330,8 +333,8 @@ fn draw_tendon_path(
             let is_branch1 = pulley_idx.is_some_and(|pi| i < pi);
             let color = if is_branch1 { load_color } else { pull_color };
             let hw = if is_branch1 { b1_hw } else { b2_hw };
-            let start = vec3_from_vector(&data.wrap_xpos[adr + i]);
-            let end = vec3_from_vector(&data.wrap_xpos[adr + i + 1]);
+            let start = vec3_from_vector(&wrap_xpos(&data, adr + i));
+            let end = vec3_from_vector(&wrap_xpos(&data, adr + i + 1));
             draw_ribbon(&mut gizmos, start, end, hw, color);
         }
 
@@ -343,7 +346,7 @@ fn draw_tendon_path(
                 } else {
                     pull_color
                 };
-                let pos = vec3_from_vector(&data.wrap_xpos[adr + i]);
+                let pos = vec3_from_vector(&wrap_xpos(&data, adr + i));
                 gizmos.sphere(Isometry3d::from_translation(pos), 0.008, color);
             }
         }
@@ -375,10 +378,10 @@ fn update_hud(
     mut hud: ResMut<PhysicsHud>,
     mut range: ResMut<RangeTracker>,
 ) {
-    let jt = model.joint_id("j_top").expect("j_top");
-    let jb = model.joint_id("j_bot").expect("j_bot");
-    let qt = data.qpos[model.jnt_qpos_adr[jt]];
-    let qb = data.qpos[model.jnt_qpos_adr[jb]];
+    let jt = joint_id(&model, "j_top").expect("j_top");
+    let jb = joint_id(&model, "j_bot").expect("j_bot");
+    let qt = data.qpos[usize::try_from(model.jnt_qposadr[jt]).unwrap_or(0)];
+    let qb = data.qpos[usize::try_from(model.jnt_qposadr[jb]).unwrap_or(0)];
 
     // Update range tracker
     range.top_min = range.top_min.min(qt);
@@ -428,15 +431,15 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let tid = model.tendon_id("pulley_tendon").expect("tendon");
+    let tid = tendon_id(&model, "pulley_tendon").expect("tendon");
     let length = data.ten_length[tid];
 
-    let s1 = model.site_id("s1").expect("s1");
-    let s2 = model.site_id("s2").expect("s2");
-    let s3 = model.site_id("s3").expect("s3");
-    let s4 = model.site_id("s4").expect("s4");
-    let manual = (data.site_xpos[s1] - data.site_xpos[s2]).norm()
-        + (data.site_xpos[s3] - data.site_xpos[s4]).norm() / 2.0;
+    let s1 = site_id(&model, "s1").expect("s1");
+    let s2 = site_id(&model, "s2").expect("s2");
+    let s3 = site_id(&model, "s3").expect("s3");
+    let s4 = site_id(&model, "s4").expect("s4");
+    let manual = (site_xpos(&data, s1) - site_xpos(&data, s2)).norm()
+        + (site_xpos(&data, s3) - site_xpos(&data, s4)).norm() / 2.0;
     let err = (length - manual).abs();
     state.max_err = state.max_err.max(err);
 

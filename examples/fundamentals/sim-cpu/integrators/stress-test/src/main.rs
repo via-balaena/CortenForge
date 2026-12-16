@@ -4,7 +4,7 @@
 //! then prints a formatted comparison table with energy drift, period accuracy,
 //! and pass/fail checks.
 //!
-//! No Bevy window — pure sim-core + sim-mjcf.
+//! No Bevy window — pure `mujoco` + `sim-bridge`.
 //!
 //! Energy drift is normalized by m*g*d (the characteristic PE swing of the
 //! pendulum), not by E₀, because E₀ ≈ 0 when starting from horizontal.
@@ -18,7 +18,7 @@
 //! 2. RK4 near-perfect (<0.001% of m*g*d)
 //! 3. Implicit stable (<0.5% of m*g*d)
 //! 4. `ImplicitFast` stable (<0.5% of m*g*d)
-//! 5. `ImplicitSpringDamper` bounded (<5% of m*g*d)
+//! 5. `Discrete` bounded (<5% of m*g*d)
 //! 6. RK4 >> Euler (10× better)
 //! 7. All periods within 2% of RK4's measured period
 //!
@@ -34,6 +34,8 @@
 )]
 
 use std::f64::consts::FRAC_PI_2;
+
+use sim_bridge::{forward_checked, load_xml, step_checked, total_energy};
 
 const SIM_TIME: f64 = 15.0;
 const DT: f64 = 0.005;
@@ -79,13 +81,13 @@ struct IntegratorResult {
 
 fn run_integrator(name: &'static str, mjcf_integrator: &str) -> IntegratorResult {
     let xml = mjcf(mjcf_integrator);
-    let model = sim_mjcf::load_model(&xml).expect("MJCF should parse");
-    // MJCF <flag energy="enable"/> should set ENABLE_ENERGY automatically
-    let mut data = model.make_data();
+    let model = load_xml(&xml).expect("MJCF should parse");
+    // MJCF <flag energy="enable"/> sets EnableFlags::ENERGY automatically
+    let mut data = mujoco::make_data(&model);
 
     // Initial condition: horizontal (θ = π/2)
     data.qpos[0] = FRAC_PI_2;
-    data.forward(&model).expect("forward should succeed");
+    forward_checked(&model, &mut data).expect("forward should succeed");
 
     // Track zero-crossings for period measurement
     let mut prev_sign: i8 = if data.qpos[0] > 0.0 { 1 } else { -1 };
@@ -93,7 +95,7 @@ fn run_integrator(name: &'static str, mjcf_integrator: &str) -> IntegratorResult
 
     // Step simulation
     for _ in 0..STEPS {
-        data.step(&model).expect("step should succeed");
+        step_checked(&model, &mut data).expect("step should succeed");
 
         let sign = if data.qpos[0] > 0.0 { 1 } else { -1 };
         if sign != prev_sign && sign > 0 {
@@ -102,9 +104,11 @@ fn run_integrator(name: &'static str, mjcf_integrator: &str) -> IntegratorResult
         prev_sign = sign;
     }
 
-    let energy_final = data.total_energy();
+    forward_checked(&model, &mut data).expect("forward should succeed");
+    let energy_initial = data.energy_initial.unwrap_or(0.0);
+    let energy_final = total_energy(&data);
     // Normalize drift by characteristic energy scale, not E₀ (which is ≈ 0)
-    let drift_pct = (energy_final - data.energy_initial) / M_G_D * 100.0;
+    let drift_pct = (energy_final - energy_initial) / M_G_D * 100.0;
 
     let measured_period = if zero_cross_times.len() >= 2 {
         let n = zero_cross_times.len();
@@ -115,7 +119,7 @@ fn run_integrator(name: &'static str, mjcf_integrator: &str) -> IntegratorResult
 
     IntegratorResult {
         name,
-        energy_initial: data.energy_initial,
+        energy_initial,
         energy_final,
         drift_pct,
         measured_period,
@@ -130,7 +134,7 @@ fn main() {
         run_integrator("RK4", "RK4"),
         run_integrator("Implicit", "implicit"),
         run_integrator("ImplicitFast", "implicitfast"),
-        run_integrator("ImplSpDmp", "implicitspringdamper"),
+        run_integrator("Discrete", "discrete"),
     ];
 
     // Use RK4's measured period as reference (most accurate integrator)
@@ -164,7 +168,7 @@ fn main() {
     let rk4 = &results[1];
     let implicit = &results[2];
     let implicit_fast = &results[3];
-    let impl_sp_dmp = &results[4];
+    let discrete = &results[4];
 
     let checks: Vec<(&str, bool, String)> = vec![
         (
@@ -200,11 +204,11 @@ fn main() {
             ),
         ),
         (
-            "ImplSpDmp bounded",
-            impl_sp_dmp.drift_pct.abs() < 5.0,
+            "Discrete bounded",
+            discrete.drift_pct.abs() < 5.0,
             format!(
                 "|drift|={:.4}% of m*g*d (expect <5%, Euler-like with zero K/D)",
-                impl_sp_dmp.drift_pct.abs()
+                discrete.drift_pct.abs()
             ),
         ),
         (

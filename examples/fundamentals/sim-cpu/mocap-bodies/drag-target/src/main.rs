@@ -34,7 +34,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, mocap_pos};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -73,6 +74,11 @@ const FREQ: f64 = 0.3;
 /// Height of the path (Z).
 const PATH_Z: f64 = 1.0;
 
+/// Resolve the mocap index of a mocap body.
+fn mocap_index(model: &mujoco::MjModel, body: usize) -> usize {
+    usize::try_from(model.body_mocapid[body]).expect("body is mocap")
+}
+
 // ── Bevy App ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -97,11 +103,11 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let tid = m.body_id("target").expect("target exists");
-                    let fid = m.body_id("follower").expect("follower exists");
-                    let mocap_idx = m.body_mocapid[tid].expect("target is mocap");
-                    let target = d.mocap_pos[mocap_idx];
-                    let follower = d.xpos[fid];
+                    let tid = body_id(m, "target").expect("target exists");
+                    let fid = body_id(m, "follower").expect("follower exists");
+                    let mocap_idx = mocap_index(m, tid);
+                    let target = mocap_pos(d, mocap_idx);
+                    let follower = body_xpos(d, fid);
                     let sep = (follower - target).norm();
                     format!(
                         "target=[{:.2}, {:.2}, {:.2}]  sep={sep:.3}",
@@ -132,8 +138,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} DOFs, {} mocap, {} eq constraints",
@@ -175,12 +182,14 @@ fn setup(
 
 /// Update mocap_pos to follow a sinusoidal path before stepping.
 fn drive_mocap(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>) {
-    let tid = model.body_id("target").expect("target exists");
-    let mocap_idx = model.body_mocapid[tid].expect("target is mocap");
+    let tid = body_id(&model, "target").expect("target exists");
+    let mocap_idx = mocap_index(&model, tid);
     let t = data.time;
     let phase = 2.0 * std::f64::consts::PI * FREQ * t;
-    data.mocap_pos[mocap_idx] =
-        nalgebra::Vector3::new(AMP * phase.sin(), AMP * phase.cos(), PATH_Z);
+    let base = 3 * mocap_idx;
+    data.mocap_pos[base] = AMP * phase.sin();
+    data.mocap_pos[base + 1] = AMP * phase.cos();
+    data.mocap_pos[base + 2] = PATH_Z;
 }
 
 // ── HUD ───────────────────────────────────────────────────────────────────
@@ -189,11 +198,11 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Drag Target — Soft Weld Tracking");
 
-    let tid = model.body_id("target").expect("target exists");
-    let fid = model.body_id("follower").expect("follower exists");
-    let mocap_idx = model.body_mocapid[tid].expect("target is mocap");
-    let target = data.mocap_pos[mocap_idx];
-    let follower = data.xpos[fid];
+    let tid = body_id(&model, "target").expect("target exists");
+    let fid = body_id(&model, "follower").expect("follower exists");
+    let mocap_idx = mocap_index(&model, tid);
+    let target = mocap_pos(&data, mocap_idx);
+    let follower = body_xpos(&data, fid);
     let sep = (follower - target).norm();
 
     hud.raw(format!(
@@ -223,15 +232,15 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let tid = model.body_id("target").expect("target exists");
-    let fid = model.body_id("follower").expect("follower exists");
-    let mocap_idx = model.body_mocapid[tid].expect("target is mocap");
-    let target = data.mocap_pos[mocap_idx];
-    let follower = data.xpos[fid];
+    let tid = body_id(&model, "target").expect("target exists");
+    let fid = body_id(&model, "follower").expect("follower exists");
+    let mocap_idx = mocap_index(&model, tid);
+    let target = mocap_pos(&data, mocap_idx);
+    let follower = body_xpos(&data, fid);
     let sep = (follower - target).norm();
 
     // Track the mocap body's actual xpos vs what we set.
-    let mocap_xpos = data.xpos[tid];
+    let mocap_xpos = body_xpos(&data, tid);
     let mocap_err = (mocap_xpos - target).norm();
     if mocap_err > state.mocap_drift {
         state.mocap_drift = mocap_err;

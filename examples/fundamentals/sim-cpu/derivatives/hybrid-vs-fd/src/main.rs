@@ -1,11 +1,14 @@
-//! Hybrid vs FD — Analytical+FD Comparison
+//! Analytical vs FD — Velocity Derivative Comparison
 //!
-//! Compares `mjd_transition_hybrid()` (analytical columns where it can, FD
-//! for the rest) against pure `mjd_transition_fd()`. Same output, lower
-//! cost. A 3-link pendulum at non-trivial angles shows the two methods agree
-//! to < 1e-4 relative error while hybrid is faster.
+//! Compares MuJoCo's native analytical velocity derivative (`mujoco::smooth_vel`,
+//! via `sim_bridge::smooth_vel_dense`) against finite-difference velocity
+//! derivatives (`mujoco::smooth_vel_fd`, via `sim_bridge::smooth_vel_fd_dense`),
+//! plus centered vs one-sided `transition_derivatives_fd` for `A`. Same output,
+//! lower cost. A 3-link damped pendulum at non-trivial angles and velocities
+//! shows the two methods agree to < 1e-4 relative error while analytical is
+//! faster.
 //!
-//! The HUD stages the comparison as a race: FD computes first, then hybrid,
+//! The HUD stages the comparison as a race: FD computes first, then analytical,
 //! then the winner is declared with speedup and error analysis.
 //!
 //! Run: `cargo run -p example-derivatives-hybrid-vs-fd --release`
@@ -30,8 +33,10 @@ use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, max_relative_error, mjd_transition_fd, mjd_transition_hybrid};
+use sim_bridge::{
+    Check, DerivativeConfig, forward_checked, load_xml, max_relative_error, print_report,
+    smooth_vel_dense, smooth_vel_fd_dense, transition_derivatives_fd,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -46,19 +51,19 @@ const MJCF: &str = r#"
 
   <worldbody>
     <body name="link1" pos="0 0 0">
-      <joint name="j1" type="hinge" axis="0 1 0"/>
+      <joint name="j1" type="hinge" axis="0 1 0" damping="0.2"/>
       <inertial pos="0 0 -0.5" mass="1.0" diaginertia="0.1 0.1 0.001"/>
       <geom name="rod1" type="capsule" size="0.025"
             fromto="0 0 0  0 0 -1" rgba="0.48 0.48 0.50 1"/>
 
       <body name="link2" pos="0 0 -1">
-        <joint name="j2" type="hinge" axis="0 1 0"/>
+        <joint name="j2" type="hinge" axis="0 1 0" damping="0.2"/>
         <inertial pos="0 0 -0.5" mass="1.0" diaginertia="0.1 0.1 0.001"/>
         <geom name="rod2" type="capsule" size="0.025"
               fromto="0 0 0  0 0 -1" rgba="0.48 0.48 0.50 1"/>
 
         <body name="link3" pos="0 0 -1">
-          <joint name="j3" type="hinge" axis="0 1 0"/>
+          <joint name="j3" type="hinge" axis="0 1 0" damping="0.2"/>
           <inertial pos="0 0 -0.5" mass="1.0" diaginertia="0.1 0.1 0.001"/>
           <geom name="rod3" type="capsule" size="0.025"
                 fromto="0 0 0  0 0 -1" rgba="0.48 0.48 0.50 1"/>
@@ -79,7 +84,7 @@ enum Phase {
     Ready,        // Show pose, countdown
     ComputingFd,  // Flash "Computing FD..."
     FdDone,       // Show FD result, pause
-    ComputingHyb, // Flash "Computing Hybrid..."
+    ComputingAna, // Flash "Computing Analytical..."
     Done,         // Show everything + winner
 }
 
@@ -89,29 +94,30 @@ struct RaceState {
     phase_start: f64,
     // Results (filled as phases complete)
     fd_time_us: f64,
-    hyb_time_us: f64,
-    a_fd: Option<DMatrix<f64>>,
-    a_diff: Option<DMatrix<f64>>,
+    ana_time_us: f64,
+    qderiv_fd: Option<DMatrix<f64>>,
+    qderiv_diff: Option<DMatrix<f64>>,
+    err_qderiv: f64,
     err_a: f64,
-    err_b: f64,
 }
 
 const READY_DURATION: f64 = 3.0;
 const COMPUTING_FLASH: f64 = 0.5;
 const RESULT_PAUSE: f64 = 2.0;
+const BENCH_ITERS: u32 = 200;
 
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 fn main() {
-    println!("=== CortenForge: Hybrid vs FD ===");
-    println!("  mjd_transition_hybrid vs mjd_transition_fd");
-    println!("  3-link pendulum at non-trivial angles");
+    println!("=== CortenForge: Analytical vs FD ===");
+    println!("  mujoco::smooth_vel vs mujoco::smooth_vel_fd (+ transition_fd A)");
+    println!("  3-link pendulum at non-trivial angles and velocities");
     println!("  Orbit: left-drag | Pan: right-drag | Zoom: scroll\n");
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "CortenForge — Hybrid vs FD".into(),
+                title: "CortenForge — Analytical vs FD".into(),
                 ..default()
             }),
             ..default()
@@ -122,11 +128,11 @@ fn main() {
             phase: Phase::Ready,
             phase_start: 0.0,
             fd_time_us: 0.0,
-            hyb_time_us: 0.0,
-            a_fd: None,
-            a_diff: None,
+            ana_time_us: 0.0,
+            qderiv_fd: None,
+            qderiv_diff: None,
+            err_qderiv: 0.0,
             err_a: 0.0,
-            err_b: 0.0,
         })
         .add_systems(Startup, setup)
         .add_systems(Update, race_driver)
@@ -139,12 +145,15 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
     data.qpos[0] = 0.5;
     data.qpos[1] = -0.8;
     data.qpos[2] = 1.2;
-    data.forward(&model).expect("forward");
+    data.qvel[0] = 0.8;
+    data.qvel[1] = -0.6;
+    data.qvel[2] = 0.4;
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, nv={}",
@@ -202,20 +211,18 @@ fn race_driver(
         }
         Phase::ComputingFd => {
             if in_phase >= COMPUTING_FLASH {
-                // Actually compute FD now
                 let (Some(model), Some(data)) = (model, data) else {
                     return;
                 };
-                let config = DerivativeConfig {
-                    use_analytical: false,
-                    ..Default::default()
-                };
                 let t0 = Instant::now();
-                let fd = mjd_transition_fd(&model, &data, &config).expect("fd");
-                race.fd_time_us = t0.elapsed().as_secs_f64() * 1e6;
-                race.a_fd = Some(fd.A);
+                let mut fd = DMatrix::zeros(0, 0);
+                for _ in 0..BENCH_ITERS {
+                    fd = smooth_vel_fd_dense(&model, &data, 1e-6).expect("smooth_vel_fd");
+                }
+                race.fd_time_us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(BENCH_ITERS);
+                race.qderiv_fd = Some(fd);
 
-                println!("  FD time: {:.0} us", race.fd_time_us);
+                println!("  smooth_vel_fd time: {:.1} us/eval", race.fd_time_us);
 
                 race.phase = Phase::FdDone;
                 race.phase_start = wall.elapsed_secs_f64();
@@ -223,77 +230,104 @@ fn race_driver(
         }
         Phase::FdDone => {
             if in_phase >= RESULT_PAUSE {
-                race.phase = Phase::ComputingHyb;
+                race.phase = Phase::ComputingAna;
                 race.phase_start = t;
             }
         }
-        Phase::ComputingHyb => {
+        Phase::ComputingAna => {
             if in_phase >= COMPUTING_FLASH {
                 let (Some(model), Some(data)) = (model, data) else {
                     return;
                 };
-                let config = DerivativeConfig {
-                    use_analytical: true,
-                    ..Default::default()
-                };
                 let t0 = Instant::now();
-                let hyb = mjd_transition_hybrid(&model, &data, &config).expect("hybrid");
-                race.hyb_time_us = t0.elapsed().as_secs_f64() * 1e6;
+                let mut ana = DMatrix::zeros(0, 0);
+                for _ in 0..BENCH_ITERS {
+                    ana = smooth_vel_dense(&model, &data);
+                }
+                race.ana_time_us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(BENCH_ITERS);
 
-                // Compare — clone a_fd out to avoid borrow conflict
-                let a_fd = race.a_fd.clone().expect("FD should be done");
-                let (err_a, loc_a) = max_relative_error(&a_fd, &hyb.A, 1e-10);
+                // Compare analytical vs FD qDeriv
+                let q_fd = race.qderiv_fd.clone().expect("FD should be done");
+                let (err_qderiv, loc_q) = max_relative_error(&q_fd, &ana, 1e-10);
+                race.err_qderiv = err_qderiv;
+
+                // Also compare centered vs one-sided transition_derivatives_fd for A
+                let t_centered = transition_derivatives_fd(
+                    &model,
+                    &data,
+                    &DerivativeConfig {
+                        eps: 1e-6,
+                        centered: true,
+                    },
+                    false,
+                )
+                .expect("centered transition_fd");
+                let t_forward = transition_derivatives_fd(
+                    &model,
+                    &data,
+                    &DerivativeConfig {
+                        eps: 1e-6,
+                        centered: false,
+                    },
+                    false,
+                )
+                .expect("forward transition_fd");
+                let (err_a, _) = max_relative_error(&t_centered.a, &t_forward.a, 1e-10);
                 race.err_a = err_a;
-                race.err_b = 0.0; // both B are 6×0, trivially equal
 
                 // Difference matrix
-                let n = a_fd.nrows();
+                let n = q_fd.nrows();
                 let mut diff = DMatrix::zeros(n, n);
                 for r in 0..n {
                     for c in 0..n {
-                        diff[(r, c)] = (a_fd[(r, c)] - hyb.A[(r, c)]).abs();
+                        diff[(r, c)] = (q_fd[(r, c)] - ana[(r, c)]).abs();
                     }
                 }
-                race.a_diff = Some(diff);
+                race.qderiv_diff = Some(diff);
 
-                println!("  Hybrid time: {:.0} us", race.hyb_time_us);
-                println!("  Max |A| err: {err_a:.2e} at ({}, {})", loc_a.0, loc_a.1);
+                println!("  smooth_vel time: {:.1} us/eval", race.ana_time_us);
+                println!(
+                    "  Max |qDeriv| err: {err_qderiv:.2e} at ({}, {})",
+                    loc_q.0, loc_q.1
+                );
+                println!("  Max |A| centered vs forward err: {err_a:.2e}");
 
                 // Validation checks
-                let dims_ok = a_fd.nrows() == 6 && hyb.A.nrows() == 6;
-                let timing_ok = race.hyb_time_us <= race.fd_time_us * 1.2;
+                let dims_ok =
+                    q_fd.nrows() == 3 && q_fd.ncols() == 3 && ana.nrows() == 3 && ana.ncols() == 3;
+                let timing_ok = race.ana_time_us <= race.fd_time_us * 1.2;
                 let checks = vec![
                     Check {
-                        name: "A dimensions match (6x6)",
+                        name: "qDeriv dimensions match (3x3)",
                         pass: dims_ok,
                         detail: format!(
-                            "fd={}x{}, hyb={}x{}",
-                            a_fd.nrows(),
-                            a_fd.ncols(),
-                            hyb.A.nrows(),
-                            hyb.A.ncols()
+                            "fd={}x{}, ana={}x{}",
+                            q_fd.nrows(),
+                            q_fd.ncols(),
+                            ana.nrows(),
+                            ana.ncols()
                         ),
                     },
                     Check {
-                        name: "A agreement < 1e-4",
-                        pass: err_a < 1e-4,
+                        name: "qDeriv agreement < 1e-4",
+                        pass: err_qderiv < 1e-4,
+                        detail: format!("max rel err = {err_qderiv:.2e}"),
+                    },
+                    Check {
+                        name: "Transition A centered vs forward < 1e-3",
+                        pass: err_a < 1e-3,
                         detail: format!("max rel err = {err_a:.2e}"),
                     },
                     Check {
-                        name: "B agreement < 1e-4",
-                        pass: true,
-                        detail: "both 6x0, trivially equal".into(),
-                    },
-                    Check {
-                        name: "Hybrid not slower (within 20%)",
+                        name: "Analytical not slower (within 20%)",
                         pass: timing_ok,
                         detail: format!(
-                            "fd={:.0}us, hyb={:.0}us",
-                            race.fd_time_us, race.hyb_time_us
+                            "fd={:.1}us, ana={:.1}us",
+                            race.fd_time_us, race.ana_time_us
                         ),
                     },
                 ];
-                let _ = print_report("Hybrid vs FD", &checks);
+                let _ = print_report("Analytical vs FD", &checks);
 
                 race.phase = Phase::Done;
                 race.phase_start = wall.elapsed_secs_f64();
@@ -307,8 +341,9 @@ fn race_driver(
 
 fn update_hud(race: Res<RaceState>, wall: Res<Time>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
-    hud.section("Hybrid vs FD Race");
+    hud.section("Analytical vs FD Race");
     hud.raw("3-link pendulum, qpos=[0.5, -0.8, 1.2]".into());
+    hud.raw("                 qvel=[0.8, -0.6, 0.4]".into());
     hud.raw(String::new());
 
     match race.phase {
@@ -318,35 +353,35 @@ fn update_hud(race: Res<RaceState>, wall: Res<Time>, mut hud: ResMut<PhysicsHud>
             hud.raw(format!("Starting race in {remaining:.1}s..."));
         }
         Phase::ComputingFd => {
-            hud.raw("  Pure FD:  computing...".into());
-            hud.raw("  Hybrid:   waiting".into());
+            hud.raw("  smooth_vel_fd: computing...".into());
+            hud.raw("  smooth_vel:    waiting".into());
         }
         Phase::FdDone => {
-            hud.raw(format!("  Pure FD:  {:>6.0} us", race.fd_time_us));
-            hud.raw("  Hybrid:   waiting...".into());
+            hud.raw(format!("  smooth_vel_fd: {:>6.1} us", race.fd_time_us));
+            hud.raw("  smooth_vel:    waiting...".into());
         }
-        Phase::ComputingHyb => {
-            hud.raw(format!("  Pure FD:  {:>6.0} us", race.fd_time_us));
-            hud.raw("  Hybrid:   computing...".into());
+        Phase::ComputingAna => {
+            hud.raw(format!("  smooth_vel_fd: {:>6.1} us", race.fd_time_us));
+            hud.raw("  smooth_vel:    computing...".into());
         }
         Phase::Done => {
-            let speedup = race.fd_time_us / race.hyb_time_us;
-            let winner = if race.hyb_time_us < race.fd_time_us {
-                "HYBRID WINS"
+            let speedup = race.fd_time_us / race.ana_time_us.max(1e-6);
+            let winner = if race.ana_time_us < race.fd_time_us {
+                "ANALYTICAL WINS"
             } else {
                 "FD WINS"
             };
 
-            hud.raw(format!("  Pure FD:  {:>6.0} us", race.fd_time_us));
-            hud.raw(format!("  Hybrid:   {:>6.0} us", race.hyb_time_us));
+            hud.raw(format!("  smooth_vel_fd: {:>6.1} us", race.fd_time_us));
+            hud.raw(format!("  smooth_vel:    {:>6.1} us", race.ana_time_us));
             hud.raw(String::new());
             hud.raw(format!("  >>> {winner} ({speedup:.1}x speedup) <<<"));
             hud.raw(String::new());
 
             // Agreement
-            hud.raw(format!("Max |A| error: {:.2e}", race.err_a));
-            hud.raw(format!("Max |B| error: {:.2e}", race.err_b));
-            hud.raw(if race.err_a < 1e-4 {
+            hud.raw(format!("Max |qDeriv| error: {:.2e}", race.err_qderiv));
+            hud.raw(format!("Max |A| (c vs f):   {:.2e}", race.err_a));
+            hud.raw(if race.err_qderiv < 1e-4 {
                 "Same answer? YES".into()
             } else {
                 "Same answer? NO (disagreement!)".into()
@@ -354,8 +389,8 @@ fn update_hud(race: Res<RaceState>, wall: Res<Time>, mut hud: ResMut<PhysicsHud>
             hud.raw(String::new());
 
             // Difference matrix
-            if let Some(ref diff) = race.a_diff {
-                hud.raw("|A_fd - A_hyb|:".into());
+            if let Some(ref diff) = race.qderiv_diff {
+                hud.raw("|qDeriv_fd - qDeriv_ana|:".into());
                 for row in 0..diff.nrows() {
                     let vals: Vec<String> = (0..diff.ncols())
                         .map(|c| {

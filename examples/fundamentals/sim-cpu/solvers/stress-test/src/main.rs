@@ -5,10 +5,10 @@
 //! with convergence speed, constraint satisfaction, and stability metrics.
 //! The upper box sits 1 cm off the lower one's axis: an exactly aligned
 //! stack of equal boxes is a tie for MuJoCo's box–box, which under Newton
-//! then lists a contact 190 mm deep and drifts 1.04 mm (MuJoCo 3.5.0 and
-//! sim-core alike, measured), a box–box artifact, not the solvers'.
+//! then lists a contact 190 mm deep and drifts 1.04 mm (MuJoCo's `mjc_BoxBox`
+//! behavior, measured), a box–box artifact, not the solvers'.
 //!
-//! No Bevy window — pure sim-core + sim-mjcf.
+//! No Bevy window — pure mujoco + sim-bridge.
 //!
 //! Validates (7 checks):
 //! 1. All solvers stable: max z-drift of `box_a` < 1mm
@@ -29,6 +29,8 @@
     clippy::cast_sign_loss,
     clippy::too_many_lines
 )]
+
+use sim_bridge::{forward_checked, load_xml, step_checked, total_energy};
 
 const SIM_TIME: f64 = 5.0;
 const DT: f64 = 0.002;
@@ -81,11 +83,12 @@ struct SolverResult {
 
 fn run_solver(name: &'static str, mjcf_solver: &str) -> SolverResult {
     let xml = mjcf(mjcf_solver);
-    let model = sim_mjcf::load_model(&xml).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(&xml).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Forward to compute initial contacts and energy baseline
-    data.forward(&model).expect("forward should succeed");
+    forward_checked(&model, &mut data).expect("forward should succeed");
+    let energy_initial = total_energy(&data);
 
     let mut total_iter: usize = 0;
     let mut max_iter: usize = 0;
@@ -101,19 +104,22 @@ fn run_solver(name: &'static str, mjcf_solver: &str) -> SolverResult {
     let mut capped: usize = 0;
 
     for step in 0..STEPS {
-        data.step(&model).expect("step should succeed");
+        step_checked(&model, &mut data).expect("step should succeed");
 
         // Solver iteration stats
-        total_iter += data.solver_niter;
-        if data.solver_niter > max_iter {
-            max_iter = data.solver_niter;
+        let niter = usize::try_from(data.solver_niter[0].max(0)).unwrap_or(0);
+        total_iter += niter;
+        if niter > max_iter {
+            max_iter = niter;
         }
 
         // Contact penetration depth (only post-settling to exclude transient)
         if step >= SETTLE_STEPS {
-            for contact in &data.contacts[..data.ncon] {
-                if contact.depth > max_depth {
-                    max_depth = contact.depth;
+            let ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
+            for contact in &data.contact[..ncon] {
+                let depth = -contact.dist;
+                if depth > max_depth {
+                    max_depth = depth;
                 }
             }
         }
@@ -123,7 +129,7 @@ fn run_solver(name: &'static str, mjcf_solver: &str) -> SolverResult {
 
         if step == SETTLE_STEPS {
             rest_z = Some(box_a_z);
-            energy_settled = Some(data.total_energy());
+            energy_settled = Some(total_energy(&data));
         }
         if step > SETTLE_STEPS
             && let Some(rz) = rest_z
@@ -134,13 +140,13 @@ fn run_solver(name: &'static str, mjcf_solver: &str) -> SolverResult {
             }
         }
 
-        if data.solver_niter >= model.solver_iterations {
+        if data.solver_niter[0] >= model.opt.iterations {
             capped += 1;
         }
     }
 
-    let energy_final = data.total_energy();
-    let energy_base = energy_settled.unwrap_or(data.energy_initial);
+    let energy_final = total_energy(&data);
+    let energy_base = energy_settled.unwrap_or(energy_initial);
     let energy_drift_pct = if energy_base.abs() > 1e-15 {
         (energy_final - energy_base) / energy_base.abs() * 100.0
     } else {

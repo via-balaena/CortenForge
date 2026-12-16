@@ -32,6 +32,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -42,7 +43,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::body_id;
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -84,6 +86,10 @@ const MJCF: &str = r#"
 
 const REPORT_TIME: f64 = 10.0;
 
+fn body_dof(model: &MjModel, body: usize) -> usize {
+    usize::try_from(model.body_dofadr[body]).expect("the body has dofs")
+}
+
 // ── Bevy app ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -109,12 +115,9 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let t = d.time;
-                    let dof_c =
-                        m.body_dof_adr[m.body_id("capsule").unwrap()].expect("the body has dofs");
-                    let dof_s =
-                        m.body_dof_adr[m.body_id("sphere").unwrap()].expect("the body has dofs");
-                    let dof_y =
-                        m.body_dof_adr[m.body_id("cylinder").unwrap()].expect("the body has dofs");
+                    let dof_c = body_dof(m, body_id(m, "capsule").unwrap());
+                    let dof_s = body_dof(m, body_id(m, "sphere").unwrap());
+                    let dof_y = body_dof(m, body_id(m, "cylinder").unwrap());
                     let vc = -d.qvel[dof_c + 2];
                     let vs = -d.qvel[dof_s + 2];
                     let vy = -d.qvel[dof_y + 2];
@@ -144,8 +147,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     let mat_cap = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.2, 0.7, 0.3)));
     let mat_sph = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.9)));
@@ -200,8 +204,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.raw("              speed    drag/wt".to_string());
 
     for (name, body_name) in &shapes {
-        let bid = m.body_id(body_name).expect(body_name);
-        let dof = m.body_dof_adr[bid].expect("the body has dofs");
+        let bid = body_id(m, body_name).expect(body_name);
+        let dof = body_dof(m, bid);
         let vz = -d.qvel[dof + 2];
         let fz = d.qfrc_fluid[dof + 2];
         let weight = m.body_mass[bid] * 9.81;
@@ -212,8 +216,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
     hud.raw(String::new());
     hud.raw("  All shapes: 2.0 kg, same medium".to_string());
-    hud.scalar("density (kg/m3)", m.density, 0);
-    hud.scalar("viscosity (Pa s)", m.viscosity, 2);
+    hud.scalar("density (kg/m3)", m.opt.density, 0);
+    hud.scalar("viscosity (Pa s)", m.opt.viscosity, 2);
     hud.scalar("time (s)", d.time, 1);
 }
 
@@ -238,13 +242,13 @@ fn ellipsoid_diagnostics(
     let m = &model.0;
     let d = &data.0;
 
-    let bid_cap = m.body_id("capsule").expect("capsule");
-    let bid_sph = m.body_id("sphere").expect("sphere");
-    let bid_cyl = m.body_id("cylinder").expect("cylinder");
+    let bid_cap = body_id(m, "capsule").expect("capsule");
+    let bid_sph = body_id(m, "sphere").expect("sphere");
+    let bid_cyl = body_id(m, "cylinder").expect("cylinder");
 
-    let dof_cap = m.body_dof_adr[bid_cap].expect("the body has dofs");
-    let dof_sph = m.body_dof_adr[bid_sph].expect("the body has dofs");
-    let dof_cyl = m.body_dof_adr[bid_cyl].expect("the body has dofs");
+    let dof_cap = body_dof(m, bid_cap);
+    let dof_sph = body_dof(m, bid_sph);
+    let dof_cyl = body_dof(m, bid_cyl);
 
     let v_cap = -d.qvel[dof_cap + 2];
     let v_sph = -d.qvel[dof_sph + 2];

@@ -24,6 +24,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::ObjType;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -35,7 +36,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, dim, forward_checked, load_xml, name2id, print_report};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -163,19 +164,17 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     let keyframe_ids: [usize; 3] = std::array::from_fn(|i| {
-        model
-            .keyframe_id(KEYFRAME_NAMES[i])
+        name2id(&model, ObjType::Key, KEYFRAME_NAMES[i])
             .unwrap_or_else(|| panic!("keyframe '{}' not found", KEYFRAME_NAMES[i]))
     });
 
     // Start from home.
-    data.reset_to_keyframe(&model, keyframe_ids[0])
-        .expect("reset");
-    data.forward(&model).expect("forward");
+    mujoco::reset_data_keyframe(&model, &mut data, keyframe_ids[0]);
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} DOFs",
@@ -183,7 +182,7 @@ fn setup(
     );
     println!(
         "  Keyframes: {} ({})\n",
-        model.nkeyframe,
+        model.nkey,
         KEYFRAME_NAMES.join(", ")
     );
 
@@ -239,8 +238,8 @@ fn reset_cycle(
         let kf_idx = state.keyframe_ids[state.current_idx];
         let name = KEYFRAME_NAMES[state.current_idx];
 
-        data.reset_to_keyframe(&model, kf_idx).expect("reset");
-        data.forward(&model).expect("forward");
+        mujoco::reset_data_keyframe(&model, &mut data, kf_idx);
+        forward_checked(&model, &mut data).expect("forward");
         state.last_reset = data.time;
 
         println!(
@@ -296,9 +295,12 @@ fn arm_diagnostics(
         let t_since = data.time - state.last_reset;
         if t_since < 0.01 {
             let kf_idx = state.keyframe_ids[state.current_idx];
-            let kf = &model.keyframes[kf_idx];
-            let qpos_ok = data.qpos[0] == kf.qpos[0] && data.qpos[1] == kf.qpos[1];
-            let ctrl_ok = data.ctrl[0] == kf.ctrl[0] && data.ctrl[1] == kf.ctrl[1];
+            let nq = dim(model.nq);
+            let nu = dim(model.nu);
+            let kf_qpos = &model.key_qpos[kf_idx * nq..(kf_idx + 1) * nq];
+            let kf_ctrl = &model.key_ctrl[kf_idx * nu..(kf_idx + 1) * nu];
+            let qpos_ok = data.qpos[0] == kf_qpos[0] && data.qpos[1] == kf_qpos[1];
+            let ctrl_ok = data.ctrl[0] == kf_ctrl[0] && data.ctrl[1] == kf_ctrl[1];
             if qpos_ok && ctrl_ok {
                 val.exact_resets += 1;
             }

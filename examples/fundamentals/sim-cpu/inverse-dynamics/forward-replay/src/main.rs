@@ -28,6 +28,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{quat_from_physics_matrix, vec3_from_vector};
 use sim_bevy::examples::{
@@ -38,7 +39,16 @@ use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{
     ModelGeomIndex, PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{
+    Check, dense_mass_matrix, dim, forward_checked, geom_xmat, geom_xpos, load_xml, print_report,
+    sensor_id, sensor_slice, step_checked,
+};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -113,10 +123,11 @@ struct TorqueProfile {
     max_residual: f64,
 }
 
-fn compute_torque_profile(model: &sim_core::Model) -> TorqueProfile {
-    let dt = model.timestep;
+fn compute_torque_profile(model: &MjModel) -> TorqueProfile {
+    let dt = model.opt.timestep;
+    let nv = dim(model.nv);
     let steps = (DURATION / dt).round() as usize;
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(model);
     let mut torques = Vec::with_capacity(steps);
     let mut max_residual: f64 = 0.0;
 
@@ -130,20 +141,21 @@ fn compute_torque_profile(model: &sim_core::Model) -> TorqueProfile {
         data.qvel[1] = qvel[1];
 
         // forward() computes M, qfrc_bias, kinematics
-        data.forward(model).expect("forward");
+        forward_checked(model, &mut data).expect("forward");
 
         // Overwrite qacc with desired, then inverse()
         data.qacc[0] = qacc[0];
         data.qacc[1] = qacc[1];
-        data.inverse(model).expect("inverse");
+        mujoco::inverse(model, &mut data);
 
         torques.push([data.qfrc_inverse[0], data.qfrc_inverse[1]]);
 
         // Verify formula: qfrc_inverse = M*qacc + bias - passive - constraint
-        for dof in 0..model.nv {
+        let qm = dense_mass_matrix(model, &data);
+        for dof in 0..nv {
             let mut m_qacc_dof = 0.0;
-            for j in 0..model.nv {
-                m_qacc_dof += data.qM[(dof, j)] * data.qacc[j];
+            for j in 0..nv {
+                m_qacc_dof += qm[(dof, j)] * data.qacc[j];
             }
             let formula = m_qacc_dof + data.qfrc_bias[dof]
                 - data.qfrc_passive[dof]
@@ -172,7 +184,7 @@ struct GhostArm;
 
 #[derive(Resource)]
 struct GhostData {
-    data: sim_core::Data,
+    data: MjData,
 }
 
 // ── Bevy App ────────────────────────────────────────────────────────────────
@@ -202,8 +214,8 @@ fn main() {
                 .report_at(DURATION - 0.1)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let s = d.sensor_scalar(m, "s_jpos").unwrap_or(0.0);
-                    let e = d.sensor_scalar(m, "e_jpos").unwrap_or(0.0);
+                    let s = sensor_scalar(m, d, "s_jpos").unwrap_or(0.0);
+                    let e = sensor_scalar(m, d, "e_jpos").unwrap_or(0.0);
                     if d.time > DURATION {
                         format!("DISENGAGED  shoulder={s:.3}  elbow={e:.3}")
                     } else {
@@ -240,19 +252,19 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
+    let model = load_xml(MJCF).expect("MJCF should parse");
 
     // Phase 1: compute the full torque profile
     let profile = compute_torque_profile(&model);
 
     // Replay arm (right side) — driven by motors
-    let mut replay_data = model.make_data();
+    let mut replay_data = mujoco::make_data(&model);
     let (qpos0, qvel0, _) = trajectory(0.0);
     replay_data.qpos[0] = qpos0[0];
     replay_data.qpos[1] = qpos0[1];
     replay_data.qvel[0] = qvel0[0];
     replay_data.qvel[1] = qvel0[1];
-    replay_data.forward(&model).expect("forward");
+    forward_checked(&model, &mut replay_data).expect("forward");
 
     let mat_rod = materials.add(MetalPreset::BrushedMetal.material());
     let mat_tip = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.85, 0.3, 0.2)));
@@ -274,10 +286,10 @@ fn setup(
     );
 
     // Ghost arm (left side) — follows prescribed trajectory directly
-    let mut ghost_data = model.make_data();
+    let mut ghost_data = mujoco::make_data(&model);
     ghost_data.qpos[0] = qpos0[0];
     ghost_data.qpos[1] = qpos0[1];
-    ghost_data.forward(&model).expect("forward");
+    forward_checked(&model, &mut ghost_data).expect("forward");
 
     let ghost_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.3, 0.6, 0.9, 0.4),
@@ -344,7 +356,7 @@ fn step_replay(
     mut val: ResMut<ReplayValidation>,
     mut state: ResMut<TorqueState>,
 ) {
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
     let steps_per_frame = (dt.recip() * (1.0 / 60.0)).round() as usize;
     let steps_per_frame = steps_per_frame.max(1);
 
@@ -354,8 +366,8 @@ fn step_replay(
         if step_idx < profile.torques.len() {
             // Phase 1: Apply inverse-computed torques
             let tau = profile.torques[step_idx];
-            data.set_ctrl(0, tau[0]);
-            data.set_ctrl(1, tau[1]);
+            data.ctrl[0] = tau[0];
+            data.ctrl[1] = tau[1];
         } else {
             // Phase 2: Disengaged — zero torque, arm falls under gravity
             if !state.disengaged {
@@ -366,12 +378,12 @@ fn step_replay(
                     data.time
                 );
             }
-            data.set_ctrl(0, 0.0);
-            data.set_ctrl(1, 0.0);
+            data.ctrl[0] = 0.0;
+            data.ctrl[1] = 0.0;
         }
 
         // Forward step (forward + integrate)
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
 
         // Track error against prescribed trajectory (only during profile)
         if !state.disengaged {
@@ -386,9 +398,10 @@ fn step_replay(
             let (qd, _, _) = trajectory(data.time);
             ghost.data.qpos[0] = qd[0];
             ghost.data.qpos[1] = qd[1];
-            ghost.data.forward(&model).expect("ghost forward");
+            forward_checked(&model, &mut ghost.data).expect("ghost forward");
         }
     }
+    forward_checked(&model, &mut data).expect("forward");
 }
 
 // ── Transform sync (two arms, two data sources, with offsets) ───────────────
@@ -397,13 +410,14 @@ fn sync_replay_transforms(
     data: Res<PhysicsData>,
     mut query: Query<(&ModelGeomIndex, &mut Transform), With<ReplayArm>>,
 ) {
+    let ngeom = data.0.geom_xpos.len() / 3;
     for (geom_idx, mut transform) in &mut query {
         let idx = geom_idx.0;
-        if idx < data.0.geom_xpos.len() {
-            let mut t = vec3_from_vector(&data.0.geom_xpos[idx]);
+        if idx < ngeom {
+            let mut t = vec3_from_vector(&geom_xpos(&data.0, idx));
             t.x += ARM_SPACING / 2.0;
             transform.translation = t;
-            transform.rotation = quat_from_physics_matrix(&data.0.geom_xmat[idx]);
+            transform.rotation = quat_from_physics_matrix(&geom_xmat(&data.0, idx));
         }
     }
 }
@@ -412,13 +426,14 @@ fn sync_ghost_transforms(
     ghost: Res<GhostData>,
     mut query: Query<(&ModelGeomIndex, &mut Transform), With<GhostArm>>,
 ) {
+    let ngeom = ghost.data.geom_xpos.len() / 3;
     for (geom_idx, mut transform) in &mut query {
         let idx = geom_idx.0;
-        if idx < ghost.data.geom_xpos.len() {
-            let mut t = vec3_from_vector(&ghost.data.geom_xpos[idx]);
+        if idx < ngeom {
+            let mut t = vec3_from_vector(&geom_xpos(&ghost.data, idx));
             t.x -= ARM_SPACING / 2.0;
             transform.translation = t;
-            transform.rotation = quat_from_physics_matrix(&ghost.data.geom_xmat[idx]);
+            transform.rotation = quat_from_physics_matrix(&geom_xmat(&ghost.data, idx));
         }
     }
 }
@@ -440,8 +455,8 @@ fn update_hud(
         hud.section("Forward Replay");
     }
 
-    let s_pos = data.sensor_scalar(&model, "s_jpos").unwrap_or(0.0);
-    let e_pos = data.sensor_scalar(&model, "e_jpos").unwrap_or(0.0);
+    let s_pos = sensor_scalar(&model, &data, "s_jpos").unwrap_or(0.0);
+    let e_pos = sensor_scalar(&model, &data, "e_jpos").unwrap_or(0.0);
 
     hud.scalar("shoulder", s_pos, 4);
     hud.scalar("elbow", e_pos, 4);

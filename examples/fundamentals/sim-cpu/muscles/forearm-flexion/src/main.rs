@@ -16,6 +16,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -27,7 +28,8 @@ use sim_bevy::model_data::{
     spawn_model_geoms, spawn_muscle_meshes, step_physics_realtime, sync_geom_transforms,
     update_muscle_meshes,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_xml, muscle_f0, sensor_id, sensor_slice};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -78,6 +80,13 @@ const MJCF: &str = r#"
 const CTRL_ONSET: f64 = 0.5;
 const CTRL_RELEASE: f64 = 3.0;
 
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 #[derive(Resource)]
@@ -106,8 +115,8 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let force = d.sensor_scalar(m, "act_force").unwrap_or(0.0);
-                    let angle = d.sensor_scalar(m, "jpos").unwrap_or(0.0);
+                    let force = sensor_scalar(m, d, "act_force");
+                    let angle = sensor_scalar(m, d, "jpos");
                     let act = if m.na > 0 { d.act[0] } else { 0.0 };
                     format!("act={act:.2}  force={force:.1}  angle={angle:.2}")
                 }),
@@ -134,9 +143,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    data.forward(&model).expect("initial FK");
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("initial FK");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators",
@@ -144,7 +153,7 @@ fn setup(
     );
     println!(
         "  F0 (auto): {:.1} N\n",
-        sim_core::forward::muscle_f0(&model.actuator_gainprm[0], model.actuator_acc0[0])
+        muscle_f0(&model.actuator_gainprm[0..10], model.actuator_acc0[0])
     );
 
     let mat_upper = materials.add(MetalPreset::CastIron.material());
@@ -183,7 +192,7 @@ fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     } else {
         0.0
     };
-    data.set_ctrl(0, ctrl);
+    data.ctrl[0] = ctrl;
 }
 
 // ── Muscle mesh update (delegates to building block) ────────────────────────
@@ -207,9 +216,9 @@ fn update_muscles(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("Forearm Flexion");
-    let force = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let angle = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let force = sensor_scalar(&model, &data, "act_force");
+    let angle = sensor_scalar(&model, &data, "jpos");
+    let vel = sensor_scalar(&model, &data, "jvel");
     let act = if model.na > 0 { data.act[0] } else { 0.0 };
     hud.scalar("activation", act, 3);
     hud.scalar("force (N)", force, 1);

@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -31,7 +32,19 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{
+    forward_checked, joint_id, load_xml, sensor_id, sensor_slice, site_id, site_xpos, tendon_id,
+};
+
+fn qpos_adr(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)
+}
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sensor_id(model, name)?;
+    sensor_slice(model, data, id)?.first().copied()
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -101,10 +114,10 @@ fn main() {
                 .report_at(10.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let sh = m.joint_id("shoulder").unwrap();
-                    let el = m.joint_id("elbow").unwrap();
-                    let sa = d.qpos[m.jnt_qpos_adr[sh]].to_degrees();
-                    let ea = d.qpos[m.jnt_qpos_adr[el]].to_degrees();
+                    let sh = joint_id(m, "shoulder").unwrap();
+                    let el = joint_id(m, "elbow").unwrap();
+                    let sa = d.qpos[qpos_adr(m, sh)].to_degrees();
+                    let ea = d.qpos[qpos_adr(m, el)].to_degrees();
                     format!("shoulder={sa:+6.1}\u{00b0}  elbow={ea:+6.1}\u{00b0}")
                 }),
         )
@@ -132,13 +145,13 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start with arm horizontal (shoulder at −90°), hold briefly, then drop.
-    let sh = model.joint_id("shoulder").expect("shoulder");
-    data.qpos[model.jnt_qpos_adr[sh]] = -std::f64::consts::FRAC_PI_2;
-    data.forward(&model).expect("forward");
+    let sh = joint_id(&model, "shoulder").expect("shoulder");
+    data.qpos[qpos_adr(&model, sh)] = -std::f64::consts::FRAC_PI_2;
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_upper =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.55, 0.55, 0.65)));
@@ -200,7 +213,7 @@ fn draw_tendon_path(
     data: Res<PhysicsData>,
     mut range: Local<LenRange>,
 ) {
-    let tid = model.tendon_id("path").expect("tendon");
+    let tid = tendon_id(&model, "path").expect("tendon");
     let length = data.ten_length[tid];
 
     if !range.init {
@@ -228,19 +241,19 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Spatial Path \u{2014} 3-site tendon on 2-link arm");
 
-    let sh = model.joint_id("shoulder").expect("shoulder");
-    let el = model.joint_id("elbow").expect("elbow");
-    let qa = data.qpos[model.jnt_qpos_adr[sh]];
-    let qb = data.qpos[model.jnt_qpos_adr[el]];
+    let sh = joint_id(&model, "shoulder").expect("shoulder");
+    let el = joint_id(&model, "elbow").expect("elbow");
+    let qa = data.qpos[qpos_adr(&model, sh)];
+    let qb = data.qpos[qpos_adr(&model, el)];
 
-    let sensor_l = data.sensor_scalar(&model, "ten_pos").unwrap_or(0.0);
+    let sensor_l = sensor_scalar(&model, &data, "ten_pos").unwrap_or(0.0);
 
     // Compute manual length from site positions
-    let s1 = model.site_id("s_origin").expect("s1");
-    let s2 = model.site_id("s_mid").expect("s2");
-    let s3 = model.site_id("s_insert").expect("s3");
-    let d12 = (data.site_xpos[s1] - data.site_xpos[s2]).norm();
-    let d23 = (data.site_xpos[s2] - data.site_xpos[s3]).norm();
+    let s1 = site_id(&model, "s_origin").expect("s1");
+    let s2 = site_id(&model, "s_mid").expect("s2");
+    let s3 = site_id(&model, "s_insert").expect("s3");
+    let d12 = (site_xpos(&data, s1) - site_xpos(&data, s2)).norm();
+    let d23 = (site_xpos(&data, s2) - site_xpos(&data, s3)).norm();
     let manual_l = d12 + d23;
     let match_ok = (sensor_l - manual_l).abs() < 1e-8;
 
@@ -252,7 +265,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
         "Match:       {}",
         if match_ok { "\u{2713}" } else { "\u{2717}" }
     ));
-    let vel = data.sensor_scalar(&model, "ten_vel").unwrap_or(0.0);
+    let vel = sensor_scalar(&model, &data, "ten_vel").unwrap_or(0.0);
     hud.raw(format!("Tendon V:    {vel:+.6}"));
     hud.scalar("time", data.time, 1);
 }
@@ -271,12 +284,12 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let sensor_l = data.sensor_scalar(&model, "ten_pos").unwrap_or(0.0);
-    let s1 = model.site_id("s_origin").expect("s1");
-    let s2 = model.site_id("s_mid").expect("s2");
-    let s3 = model.site_id("s_insert").expect("s3");
-    let manual_l = (data.site_xpos[s1] - data.site_xpos[s2]).norm()
-        + (data.site_xpos[s2] - data.site_xpos[s3]).norm();
+    let sensor_l = sensor_scalar(&model, &data, "ten_pos").unwrap_or(0.0);
+    let s1 = site_id(&model, "s_origin").expect("s1");
+    let s2 = site_id(&model, "s_mid").expect("s2");
+    let s3 = site_id(&model, "s_insert").expect("s3");
+    let manual_l = (site_xpos(&data, s1) - site_xpos(&data, s2)).norm()
+        + (site_xpos(&data, s2) - site_xpos(&data, s3)).norm();
     let err = (sensor_l - manual_l).abs();
     state.max_err = state.max_err.max(err);
 

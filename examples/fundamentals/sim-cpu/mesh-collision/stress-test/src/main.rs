@@ -17,8 +17,8 @@
     clippy::let_underscore_must_use
 )]
 
-use sim_core::ConstraintType;
-use sim_mjcf::load_model;
+use mujoco::{ConstraintType, MjModel};
+use sim_bridge::{load_xml, step_checked};
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -70,12 +70,12 @@ fn box_mesh_verts_faces(hx: f64, hy: f64, hz: f64) -> (String, String) {
 /// `n_steps - settle_steps` steps.
 /// Returns (avg_contact_force, final_body_z, final_body_vz, final_ncon).
 fn settle_and_measure(
-    model: &sim_core::Model,
+    model: &MjModel,
     body_id: usize,
     n_steps: usize,
     settle_steps: usize,
 ) -> (f64, f64, f64, usize) {
-    let mut data = model.make_data();
+    let mut data = mujoco::make_data(model);
     let mut total_contact_force = 0.0_f64;
     let measure_steps = n_steps - settle_steps;
     let mut final_z = 0.0_f64;
@@ -83,15 +83,16 @@ fn settle_and_measure(
     let mut final_ncon = 0_usize;
 
     for step in 0..n_steps {
-        data.step(model).expect("step failed");
+        step_checked(model, &mut data).expect("step failed");
 
         if step >= settle_steps {
-            for (i, ct) in data.efc_type.iter().enumerate() {
+            let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+            for (i, &ct) in data.efc_type.iter().take(nefc).enumerate() {
                 if matches!(
-                    ct,
-                    ConstraintType::ContactFrictionless
+                    ConstraintType::try_from(ct),
+                    Ok(ConstraintType::ContactFrictionless
                         | ConstraintType::ContactPyramidal
-                        | ConstraintType::ContactElliptic
+                        | ConstraintType::ContactElliptic)
                 ) {
                     total_contact_force += data.efc_force[i].abs();
                 }
@@ -99,9 +100,9 @@ fn settle_and_measure(
         }
 
         if step == n_steps - 1 {
-            final_z = data.xpos[body_id].z;
-            final_vz = data.cvel[body_id][5];
-            final_ncon = data.contacts.len();
+            final_z = data.xpos[3 * body_id + 2];
+            final_vz = data.cvel[6 * body_id + 5];
+            final_ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
         }
     }
 
@@ -142,7 +143,7 @@ fn check_mesh_plane() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, _vz, ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -206,7 +207,7 @@ fn check_mesh_sphere() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, _vz, _ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -266,7 +267,7 @@ fn check_mesh_box() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, _vz, _ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -326,7 +327,7 @@ fn check_mesh_capsule() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, _vz, _ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -385,7 +386,7 @@ fn check_mesh_cylinder() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, _vz, ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -446,7 +447,7 @@ fn check_mesh_ellipsoid() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, _vz, _ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -524,7 +525,7 @@ fn check_mesh_mesh() -> (u32, u32) {
 </mujoco>"#
     );
 
-    let model = load_model(&mjcf).expect("model should load");
+    let model = load_xml(&mjcf).expect("model should load");
     let weight = model.body_mass[1] * gravity;
     let (avg_force, z, vz, _ncon) = settle_and_measure(&model, 1, 3000, 2500);
     let force_ratio = avg_force / weight;
@@ -592,11 +593,11 @@ fn check_edge_cases() -> (u32, u32) {
 </mujoco>"#
         );
 
-        let model = load_model(&mjcf).expect("model should load");
-        let mut data = model.make_data();
+        let model = load_xml(&mjcf).expect("model should load");
+        let mut data = mujoco::make_data(&model);
         // Single step — they're far apart, no gravity settling needed
-        data.step(&model).expect("step failed");
-        let ncon = data.contacts.len();
+        step_checked(&model, &mut data).expect("step failed");
+        let ncon = data.ncon;
 
         total += 1;
         if check("19. Separated meshes", ncon == 0, &format!("ncon={ncon}")) {
@@ -606,10 +607,8 @@ fn check_edge_cases() -> (u32, u32) {
 
     // Check 20: a single-triangle mesh is refused
     {
-        // 3 vertices, 1 face: MuJoCo 3.5.0 refuses a mesh of fewer than 4
-        // vertices ("at least 4 vertices required"); this crate refuses it
-        // for its volume, which is none (book Rigid-loading L35; ledger L405
-        // holds the vertex count).
+        // 3 vertices, 1 face: MuJoCo refuses a mesh of fewer than 4 vertices
+        // ("at least 4 vertices required"; a valid 3D hull needs positive volume).
         let tri_v = "-0.5 -0.5 0.0  0.5 -0.5 0.0  0.0 0.5 0.0";
         let tri_f = "0 1 2";
 
@@ -629,7 +628,7 @@ fn check_edge_cases() -> (u32, u32) {
 </mujoco>"#
         );
 
-        let detail = match load_model(&mjcf) {
+        let detail = match load_xml(&mjcf) {
             Ok(_) => "loaded".to_string(),
             Err(err) => format!("refused: {err}"),
         };

@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::body_xpos;
+use sim_bridge::validation::{Check, print_report};
 
 // ── Geometry Constants ─────────────────────────────────────────────────────
 //
@@ -107,8 +108,8 @@ fn main() {
                 .report_at(5.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let z = d.xpos[1].z;
-                    let ncon = d.contacts.len();
+                    let z = body_xpos(d, 1).z;
+                    let ncon = d.ncon;
                     let _ = m;
                     format!("z={z:.4}  ncon={ncon}")
                 }),
@@ -135,14 +136,15 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} geoms, mesh has {} vertices\n",
         model.nbody,
         model.ngeom,
-        model.mesh_data.first().map_or(0, |m| m.vertices().len())
+        model.mesh_vertnum.first().copied().unwrap_or(0)
     );
 
     let mat_tetra = materials.add(MetalPreset::Anodized(Color::srgb(0.72, 0.45, 0.20)).material());
@@ -176,13 +178,13 @@ fn update_hud(data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("Mesh-on-Plane");
 
-    let z = data.xpos[1].z;
-    let vz = data.cvel[1][5];
-    let ncon = data.contacts.len();
+    let z = body_xpos(&data, 1).z;
+    let vz = data.cvel[6 + 5];
+    let ncon = data.ncon;
 
     hud.scalar("z", z, 3);
     hud.scalar("vz", vz, 4);
-    hud.scalar("ncon", ncon as f64, 0);
+    hud.scalar("ncon", f64::from(ncon), 0);
     hud.scalar("time", data.time, 1);
 }
 
@@ -198,9 +200,9 @@ fn diagnostics(
         return;
     }
 
-    let z = data.xpos[1].z;
-    let vz = data.cvel[1][5];
-    let ncon = data.contacts.len();
+    let z = body_xpos(&data, 1).z;
+    let vz = data.cvel[6 + 5];
+    let ncon = data.ncon;
     let force_ratio = acc.avg_force_ratio(&model);
 
     let checks = vec![

@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::JointType;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -30,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, joint_axis, load_urdf, refresh_model_const};
 
 // ── URDF Model ───────────────────────────────────────────────────────────
 
@@ -102,8 +104,8 @@ fn main() {
                 .report_at(10.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let pos = d.joint_qpos(m, 0)[0];
-                    let vel = d.joint_qvel(m, 0)[0];
+                    let pos = d.qpos[usize::try_from(m.jnt_qposadr[0]).unwrap_or(0)];
+                    let vel = d.qvel[usize::try_from(m.jnt_dofadr[0]).unwrap_or(0)];
                     format!("x={pos:+.3}m  v={vel:+.3}m/s")
                 }),
         )
@@ -128,25 +130,26 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // URDF has no stiffness attribute, so inject it on the MJCF joint
-    let mjcf = sim_urdf::urdf_to_mjcf(SLIDER_URDF).expect("URDF→MJCF");
-    let mjcf = mjcf.replace(
-        r#"type="slide""#,
-        &format!(r#"type="slide" stiffness="{SPRING_K}""#),
-    );
-    let model = sim_mjcf::load_model(&mjcf).expect("MJCF should parse");
-    let mut data = model.make_data();
+    // URDF has no stiffness attribute, so set it on the compiled model
+    let mut model = load_urdf(SLIDER_URDF).expect("URDF should parse");
+    model.jnt_stiffness[0] = SPRING_K;
+    refresh_model_const(&mut model);
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = INITIAL_DISP;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
+    let axis = joint_axis(&model, 0);
     println!(
         "  Model: {} bodies, {} joints, {} geoms, {} DOFs",
         model.nbody, model.njnt, model.ngeom, model.nv
     );
     println!(
         "  Joint type: {:?}, axis: ({:.1}, {:.1}, {:.1})\n",
-        model.jnt_type[0], model.jnt_axis[0].x, model.jnt_axis[0].y, model.jnt_axis[0].z
+        JointType::try_from(model.jnt_type[0]).ok(),
+        axis.x,
+        axis.y,
+        axis.z
     );
 
     spawn_model_geoms(
@@ -177,8 +180,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("URDF Prismatic Slider");
 
-    let pos = data.joint_qpos(&model, 0)[0];
-    let vel = data.joint_qvel(&model, 0)[0];
+    let pos = data.qpos[usize::try_from(model.jnt_qposadr[0]).unwrap_or(0)];
+    let vel = data.qvel[usize::try_from(model.jnt_dofadr[0]).unwrap_or(0)];
     let spring_f = -SPRING_K * pos;
 
     hud.scalar("position (m)", pos, 3);
@@ -226,8 +229,8 @@ fn slider_diagnostics(
     }
     val.reported = true;
 
-    let is_slide = model.jnt_type[0] == sim_core::MjJointType::Slide;
-    let axis = model.jnt_axis[0];
+    let is_slide = model.jnt_type[0] == JointType::Slide as i32;
+    let axis = joint_axis(&model, 0);
     let axis_ok = (axis.x - 1.0).abs() < 0.01 && axis.y.abs() < 0.01 && axis.z.abs() < 0.01;
 
     let (period_pass, period_detail) = match (val.first_crossing, val.second_crossing) {
@@ -250,7 +253,7 @@ fn slider_diagnostics(
         Check {
             name: "Prismatic → slide",
             pass: is_slide,
-            detail: format!("type={:?}", model.jnt_type[0]),
+            detail: format!("type={:?}", JointType::try_from(model.jnt_type[0]).ok()),
         },
         Check {
             name: "Axis maps to X",

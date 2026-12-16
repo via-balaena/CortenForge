@@ -20,7 +20,7 @@ No window — headless analysis. The output is the table.
 | **RK4** | Classic 4-stage Runge-Kutta | 4th |
 | **Implicit** | Full implicit with Coriolis, sparse LU | 1st (L-stable) |
 | **ImplicitFast** | No Coriolis, on the mass matrix's pattern | 1st (L-stable) |
-| **ImplicitSpringDamper** | Diagonal spring/damper, Cholesky | 1st (L-stable) |
+| **Discrete** | Discrete step map in the effective metric `M + K` | 1st (L-stable) |
 
 ## What to expect
 
@@ -34,7 +34,7 @@ No window — headless analysis. The output is the table.
   RK4                      +0.00%      ← near-perfect conservation
   Implicit                 +0.24%      ← same as Euler (zero K/D)
   ImplicitFast             +0.24%      ← same as Euler (zero K/D)
-  ImplSpDmp                +0.36%      ← slightly worse (different path)
+  Discrete                 +0.24%      ← Euler-like with zero K/D
 ```
 
 **Key insight:** On this zero-damping, zero-stiffness pendulum, the three
@@ -73,7 +73,7 @@ drift over 15 seconds).
 | 2 | RK4 near-perfect | \|drift\| < 0.001% of m*g*d |
 | 3 | Implicit stable | \|drift\| < 0.5% of m*g*d |
 | 4 | ImplicitFast stable | \|drift\| < 0.5% of m*g*d |
-| 5 | ImplSpDmp bounded | \|drift\| < 5% of m*g*d |
+| 5 | Discrete bounded | \|drift\| < 5% of m*g*d |
 | 6 | RK4 >> Euler | RK4 drift < Euler drift / 10 |
 | 7 | All periods match | Within 2% of RK4's measured period |
 
@@ -87,7 +87,6 @@ cargo run -p example-integrator-euler --release
 cargo run -p example-integrator-rk4 --release
 cargo run -p example-integrator-implicit --release
 cargo run -p example-integrator-implicit-fast --release
-cargo run -p example-integrator-implicit-spring-damper --release
 ```
 
 ## Run

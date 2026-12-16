@@ -27,6 +27,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -37,7 +38,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -85,6 +86,14 @@ fn current_target(time: f64) -> f64 {
     let t = time - DELAY;
     let cycle = t % (2.0 * HALF_PERIOD);
     if cycle < HALF_PERIOD { TARGET } else { -TARGET }
+}
+
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
 }
 
 /// Read `data.act[0]`, returning 0.0 if the vector is empty.
@@ -136,7 +145,7 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let act_deg = (if d.act.is_empty() { 0.0 } else { d.act[0] }).to_degrees();
-                    let theta_deg = d.sensor_scalar(m, "jpos").unwrap_or(0.0).to_degrees();
+                    let theta_deg = sensor_scalar(m, d, "jpos").to_degrees();
                     let lag_deg = act_deg - theta_deg;
                     format!(
                         "act={act_deg:.1}\u{00b0}  \u{03b8}={theta_deg:.1}\u{00b0}  lag={lag_deg:.1}\u{00b0}"
@@ -164,8 +173,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors",
@@ -203,7 +212,7 @@ fn setup(
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     let target = current_target(data.time);
-    data.set_ctrl(0, target);
+    data.ctrl[0] = target;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -212,10 +221,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Activation Filter");
 
-    let theta_deg = data
-        .sensor_scalar(&model, "jpos")
-        .unwrap_or(0.0)
-        .to_degrees();
+    let theta_deg = sensor_scalar(&model, &data, "jpos").to_degrees();
     let act_deg = read_act(&data).to_degrees();
     let target_deg = current_target(data.time).to_degrees();
     let lag_deg = target_deg - act_deg;

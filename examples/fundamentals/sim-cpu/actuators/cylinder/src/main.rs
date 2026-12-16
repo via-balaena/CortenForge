@@ -30,6 +30,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -40,7 +41,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -86,6 +87,14 @@ const TAU: f64 = 0.5;
 const DAMPING: f64 = 0.5; // the joint's viscous damping
 const HALF_PERIOD: f64 = 3.0; // seconds per half-cycle
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 /// Read `data.act[0]`, returning 0.0 if the vector is empty.
 fn read_act(data: &PhysicsData) -> f64 {
     if data.act.is_empty() {
@@ -125,8 +134,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let force = d.sensor_scalar(m, "act_force").unwrap_or(0.0);
-                    let pos = d.sensor_scalar(m, "jpos").unwrap_or(0.0);
+                    let force = sensor_scalar(m, d, "act_force");
+                    let pos = sensor_scalar(m, d, "jpos");
                     let act = if d.act.is_empty() { 0.0 } else { d.act[0] };
                     format!("act={act:.3}  x={pos:.4}m  F={force:.4}")
                 }),
@@ -152,14 +161,14 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors, na={}",
         model.nbody, model.njnt, model.nu, model.nsensor, model.na
     );
-    println!("  gainprm[0] = {:.10}\n", model.actuator_gainprm[0][0]);
+    println!("  gainprm[0] = {:.10}\n", model.actuator_gainprm[0]);
 
     let mat_cap = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.4, 0.4, 0.45)));
     let mat_housing = materials.add(StandardMaterial {
@@ -230,7 +239,7 @@ fn current_pressure(time: f64) -> f64 {
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     let pressure = current_pressure(data.time);
-    data.set_ctrl(0, pressure);
+    data.ctrl[0] = pressure;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -239,8 +248,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Cylinder Actuator");
 
-    let force = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let pos = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
+    let force = sensor_scalar(&model, &data, "act_force");
+    let pos = sensor_scalar(&model, &data, "jpos");
     let act = read_act(&data);
 
     let pressure = current_pressure(data.time);
@@ -267,9 +276,9 @@ fn cylinder_diagnostics(
     mut val: ResMut<CylinderValidation>,
 ) {
     let time = data.time;
-    let force_sensor = data.sensor_scalar(&model, "act_force").unwrap_or(0.0);
-    let pos = data.sensor_scalar(&model, "jpos").unwrap_or(0.0);
-    let vel = data.sensor_scalar(&model, "jvel").unwrap_or(0.0);
+    let force_sensor = sensor_scalar(&model, &data, "act_force");
+    let pos = sensor_scalar(&model, &data, "jpos");
+    let vel = sensor_scalar(&model, &data, "jvel");
     let act = read_act(&data);
 
     let dist_to_tau = (time - TAU).abs();
@@ -310,7 +319,7 @@ fn cylinder_diagnostics(
             }
         }
 
-        let gainprm_area = model.actuator_gainprm[0][0];
+        let gainprm_area = model.actuator_gainprm[0];
         let area_err = (gainprm_area - AREA).abs();
 
         let checks = vec![

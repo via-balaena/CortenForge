@@ -40,7 +40,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -133,9 +133,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} geoms, ncon after fwd={}\n",
@@ -188,7 +188,7 @@ fn update_hud(data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.scalar("low mu=0.1 vel (m/s)", low_v, 3);
     hud.scalar("med mu=0.5 vel (m/s)", med_v, 4);
     hud.scalar("high mu=1.0 vel (m/s)", high_v, 4);
-    hud.scalar("contacts", data.ncon as f64, 0);
+    hud.scalar("contacts", f64::from(data.ncon), 0);
     hud.scalar("time", data.time, 1);
 }
 

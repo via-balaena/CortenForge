@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{ConstraintType, MjData};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -31,7 +32,18 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, joint_id, load_xml, print_report};
+
+fn joint_limit_frc(data: &MjData, jid: usize) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+    let target_type = ConstraintType::LimitJoint as i32;
+    let Ok(target_id) = i32::try_from(jid) else {
+        return 0.0;
+    };
+    (0..nefc)
+        .find(|&r| data.efc_type[r] == target_type && data.efc_id[r] == target_id)
+        .map_or(0.0, |r| data.efc_force[r])
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -137,12 +149,12 @@ fn main() {
                 .report_at(5.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let sid = m.joint_id("stiff").unwrap();
-                    let did = m.joint_id("default").unwrap();
-                    let fid = m.joint_id("soft").unwrap();
-                    let sa = d.qpos[m.jnt_qpos_adr[sid]].to_degrees();
-                    let da = d.qpos[m.jnt_qpos_adr[did]].to_degrees();
-                    let fa = d.qpos[m.jnt_qpos_adr[fid]].to_degrees();
+                    let sid = joint_id(m, "stiff").unwrap();
+                    let did = joint_id(m, "default").unwrap();
+                    let fid = joint_id(m, "soft").unwrap();
+                    let sa = d.qpos[usize::try_from(m.jnt_qposadr[sid]).unwrap()].to_degrees();
+                    let da = d.qpos[usize::try_from(m.jnt_qposadr[did]).unwrap()].to_degrees();
+                    let fa = d.qpos[usize::try_from(m.jnt_qposadr[fid]).unwrap()].to_degrees();
                     format!("stiff={sa:.1}° default={da:.1}° soft={fa:.1}°")
                 }),
         )
@@ -169,8 +181,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     // Materials
     let mat_blue =
@@ -224,9 +237,10 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     let solrefs = ["[0.005, 1.0]", "[0.02,  1.0]", "[0.08,  1.0]"];
 
     for ((name, label), sr) in joints.iter().zip(labels.iter()).zip(solrefs.iter()) {
-        let jid = model.joint_id(name).expect("joint exists");
-        let angle = data.qpos[model.jnt_qpos_adr[jid]].to_degrees();
-        let frc = data.jnt_limit_frc[jid];
+        let jid = joint_id(&model, name).expect("joint exists");
+        let adr = usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr");
+        let angle = data.qpos[adr].to_degrees();
+        let frc = joint_limit_frc(&data, jid);
         hud.raw(format!(
             "{label}: angle={angle:6.1}\u{00b0}  limit_frc={frc:7.2}  solref={sr}"
         ));
@@ -250,22 +264,25 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let stiff_id = model.joint_id("stiff").expect("stiff");
-    let soft_id = model.joint_id("soft").expect("soft");
+    let stiff_id = joint_id(&model, "stiff").expect("stiff");
+    let soft_id = joint_id(&model, "soft").expect("soft");
 
-    state.stiff_max_frc = state.stiff_max_frc.max(data.jnt_limit_frc[stiff_id]);
-    state.soft_max_frc = state.soft_max_frc.max(data.jnt_limit_frc[soft_id]);
+    state.stiff_max_frc = state.stiff_max_frc.max(joint_limit_frc(&data, stiff_id));
+    state.soft_max_frc = state.soft_max_frc.max(joint_limit_frc(&data, soft_id));
 
     if !harness.reported() || state.reported {
         return;
     }
     state.reported = true;
 
-    let default_id = model.joint_id("default").expect("default");
+    let default_id = joint_id(&model, "default").expect("default");
 
-    let stiff_deg = data.qpos[model.jnt_qpos_adr[stiff_id]].to_degrees();
-    let default_deg = data.qpos[model.jnt_qpos_adr[default_id]].to_degrees();
-    let soft_deg = data.qpos[model.jnt_qpos_adr[soft_id]].to_degrees();
+    let stiff_deg =
+        data.qpos[usize::try_from(model.jnt_qposadr[stiff_id]).expect("adr")].to_degrees();
+    let default_deg =
+        data.qpos[usize::try_from(model.jnt_qposadr[default_id]).expect("adr")].to_degrees();
+    let soft_deg =
+        data.qpos[usize::try_from(model.jnt_qposadr[soft_id]).expect("adr")].to_degrees();
     let limit = 45.0;
     let tol = 5.0;
 

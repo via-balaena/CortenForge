@@ -36,7 +36,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, body_xpos, body_xquat, load_xml, print_report, total_energy};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -106,7 +106,7 @@ fn main() {
                 .print_every(1.0)
                 .track_energy(5.0)
                 .display(|_m, d| {
-                    let e = d.energy_kinetic + d.energy_potential;
+                    let e = total_energy(d);
                     let w1 = Vector3::new(d.qvel[3], d.qvel[4], d.qvel[5]).norm();
                     let w2 = Vector3::new(d.qvel[9], d.qvel[10], d.qvel[11]).norm();
                     format!("w1={w1:.2}  w2={w2:.2}  E={e:.3}J")
@@ -133,12 +133,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Angular kick to start swinging
     data.qvel[4] = 2.0;
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} equality constraints\n",
@@ -186,12 +186,12 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.clear();
     hud.section("Connect Body-to-Body");
 
-    let pivot1_err = data.xpos[BODY_LINK1].norm() * 1000.0;
+    let pivot1_err = body_xpos(&data, BODY_LINK1).norm() * 1000.0;
     hud.scalar("pivot1 err (mm)", pivot1_err, 2);
 
-    let anchor_world =
-        data.xpos[BODY_LINK1] + data.xquat[BODY_LINK1].transform_vector(&ANCHOR_LOCAL);
-    let pivot2_err = (anchor_world - data.xpos[BODY_LINK2]).norm() * 1000.0;
+    let anchor_world = body_xpos(&data, BODY_LINK1)
+        + body_xquat(&data, BODY_LINK1).transform_vector(&ANCHOR_LOCAL);
+    let pivot2_err = (anchor_world - body_xpos(&data, BODY_LINK2)).norm() * 1000.0;
     hud.scalar("pivot2 err (mm)", pivot2_err, 2);
 
     let w1 = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();
@@ -199,7 +199,7 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.scalar("w1 (rad/s)", w1, 2);
     hud.scalar("w2 (rad/s)", w2, 2);
 
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     hud.scalar("energy (J)", energy, 3);
     hud.scalar("time", data.time, 1);
 }
@@ -221,12 +221,12 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<Validation>,
 ) {
-    let err1 = data.xpos[BODY_LINK1].norm();
+    let err1 = body_xpos(&data, BODY_LINK1).norm();
     val.max_pivot1_err = val.max_pivot1_err.max(err1);
 
-    let anchor_world =
-        data.xpos[BODY_LINK1] + data.xquat[BODY_LINK1].transform_vector(&ANCHOR_LOCAL);
-    let err2 = (anchor_world - data.xpos[BODY_LINK2]).norm();
+    let anchor_world = body_xpos(&data, BODY_LINK1)
+        + body_xquat(&data, BODY_LINK1).transform_vector(&ANCHOR_LOCAL);
+    let err2 = (anchor_world - body_xpos(&data, BODY_LINK2)).norm();
     val.max_pivot2_err = val.max_pivot2_err.max(err2);
 
     let w1 = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();

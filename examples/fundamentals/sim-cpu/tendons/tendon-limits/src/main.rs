@@ -21,6 +21,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{ConstraintType, MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -32,7 +33,24 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, joint_id, load_xml, sensor_id, sensor_slice, tendon_id};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    let id = sensor_id(model, name)?;
+    sensor_slice(model, data, id)?.first().copied()
+}
+
+fn tendon_limit_force(data: &MjData, tid: usize) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+    let tid_i32 = i32::try_from(tid).unwrap_or(-1);
+    (0..nefc)
+        .filter(|&r| {
+            data.efc_type[r] == ConstraintType::LimitTendon as i32 && data.efc_id[r] == tid_i32
+        })
+        .map(|r| data.efc_force[r])
+        .sum()
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -108,8 +126,8 @@ fn main() {
                 .report_at(10.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let l = d.sensor_scalar(m, "ten_pos").unwrap_or(0.0);
-                    let f = d.ten_limit_frc[0];
+                    let l = sensor_scalar(m, d, "ten_pos").unwrap_or(0.0);
+                    let f = tendon_limit_force(d, 0);
                     let at = if f > 0.0 { " TAUT" } else { "" };
                     format!("L={l:.3} frc={f:.1}{at}")
                 }),
@@ -138,10 +156,10 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
     // Initialize positions so the scene renders correctly during the delay.
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_arm = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
     let mat_ball =
@@ -195,9 +213,9 @@ fn delayed_step(
 /// Draw the tendon from anchor to tip, colored by proximity to the limit.
 /// Green when slack, red when at the limit.
 fn draw_tendon_path(mut gizmos: Gizmos, model: Res<PhysicsModel>, data: Res<PhysicsData>) {
-    let tid = model.tendon_id("tether").expect("tendon");
+    let tid = tendon_id(&model, "tether").expect("tendon");
     let length = data.ten_length[tid];
-    let (_, hi) = model.tendon_range[tid];
+    let hi = model.tendon_range[2 * tid + 1];
 
     // 0 = fully slack, 1 = at limit
     let color = tendon_color_ramp((length / hi) as f32);
@@ -211,13 +229,13 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Tendon Limits \u{2014} tether (max length 0.40)");
 
-    let jid = model.joint_id("hinge").expect("hinge");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
+    let jid = joint_id(&model, "hinge").expect("hinge");
+    let q = data.qpos[usize::try_from(model.jnt_qposadr[jid]).unwrap_or(0)];
 
-    let tid = model.tendon_id("tether").expect("tendon");
+    let tid = tendon_id(&model, "tether").expect("tendon");
     let length = data.ten_length[tid];
-    let (_, hi) = model.tendon_range[tid];
-    let frc = data.ten_limit_frc[tid];
+    let hi = model.tendon_range[2 * tid + 1];
+    let frc = tendon_limit_force(&data, tid);
 
     let status = if frc > 0.0 { "TAUT" } else { "slack" };
 
@@ -243,8 +261,8 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let tid = model.tendon_id("tether").expect("tendon");
-    let frc = data.ten_limit_frc[tid];
+    let tid = tendon_id(&model, "tether").expect("tendon");
+    let frc = tendon_limit_force(&data, tid);
 
     if frc > 0.0 {
         state.saw_limit = true;

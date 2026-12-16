@@ -28,6 +28,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -38,7 +39,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::body_id;
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -78,6 +80,10 @@ const MJCF: &str = r#"
 
 const REPORT_TIME: f64 = 10.0;
 
+fn body_dof(model: &MjModel, body: usize) -> usize {
+    usize::try_from(model.body_dofadr[body]).expect("the body has dofs")
+}
+
 // ── Bevy app ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -103,12 +109,9 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let t = d.time;
-                    let dof_l =
-                        m.body_dof_adr[m.body_id("light").unwrap()].expect("the body has dofs");
-                    let dof_m =
-                        m.body_dof_adr[m.body_id("medium").unwrap()].expect("the body has dofs");
-                    let dof_h =
-                        m.body_dof_adr[m.body_id("heavy").unwrap()].expect("the body has dofs");
+                    let dof_l = body_dof(m, body_id(m, "light").unwrap());
+                    let dof_m = body_dof(m, body_id(m, "medium").unwrap());
+                    let dof_h = body_dof(m, body_id(m, "heavy").unwrap());
                     let vz_l = -d.qvel[dof_l + 2];
                     let vz_m = -d.qvel[dof_m + 2];
                     let vz_h = -d.qvel[dof_h + 2];
@@ -138,8 +141,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     let mat_light =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.6, 1.0)));
@@ -199,8 +203,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.raw("           speed    drag/wt".to_string());
 
     for (name, mass_label, body_name) in &bodies {
-        let bid = m.body_id(body_name).expect(body_name);
-        let dof = m.body_dof_adr[bid].expect("the body has dofs");
+        let bid = body_id(m, body_name).expect(body_name);
+        let dof = body_dof(m, bid);
         let vz = -d.qvel[dof + 2];
         let fz = d.qfrc_fluid[dof + 2];
         let weight = m.body_mass[bid] * 9.81;
@@ -211,8 +215,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
     hud.raw(String::new());
     hud.section("Medium Properties");
-    hud.scalar("density (kg/m3)", m.density, 0);
-    hud.scalar("viscosity (Pa s)", m.viscosity, 2);
+    hud.scalar("density (kg/m3)", m.opt.density, 0);
+    hud.scalar("viscosity (Pa s)", m.opt.viscosity, 2);
     hud.scalar("time (s)", d.time, 1);
 }
 
@@ -241,12 +245,12 @@ fn drag_diagnostics(
     }
 
     // Light sphere z-velocity (downward speed, positive)
-    let bid_l = m.body_id("light").expect("light");
-    let dof_light = m.body_dof_adr[bid_l].expect("the body has dofs");
+    let bid_l = body_id(m, "light").expect("light");
+    let dof_light = body_dof(m, bid_l);
     let vz_light = -d.qvel[dof_light + 2];
 
     // Check if acceleration is small (velocity plateau)
-    let dt = m.timestep;
+    let dt = m.opt.timestep;
     let dvdt = (vz_light - val.prev_vz_light) / dt;
     val.prev_vz_light = vz_light;
 
@@ -263,10 +267,10 @@ fn drag_diagnostics(
     if harness.reported() && !val.reported {
         val.reported = true;
 
-        let bid_m = m.body_id("medium").expect("medium");
-        let bid_h = m.body_id("heavy").expect("heavy");
-        let dof_medium = m.body_dof_adr[bid_m].expect("the body has dofs");
-        let dof_heavy = m.body_dof_adr[bid_h].expect("the body has dofs");
+        let bid_m = body_id(m, "medium").expect("medium");
+        let bid_h = body_id(m, "heavy").expect("heavy");
+        let dof_medium = body_dof(m, bid_m);
+        let dof_heavy = body_dof(m, bid_h);
         let vz_medium = -d.qvel[dof_medium + 2];
         let vz_heavy = -d.qvel[dof_heavy + 2];
 

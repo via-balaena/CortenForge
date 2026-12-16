@@ -20,6 +20,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{ConstraintType, MjData};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -31,7 +32,18 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, joint_id, load_xml, print_report};
+
+fn joint_limit_frc(data: &MjData, jid: usize) -> f64 {
+    let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
+    let target_type = ConstraintType::LimitJoint as i32;
+    let Ok(target_id) = i32::try_from(jid) else {
+        return 0.0;
+    };
+    (0..nefc)
+        .find(|&r| data.efc_type[r] == target_type && data.efc_id[r] == target_id)
+        .map_or(0.0, |r| data.efc_force[r])
+}
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -100,9 +112,9 @@ fn main() {
                 .report_at(5.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let jid = m.joint_id("slide").unwrap();
-                    let q = d.qpos[m.jnt_qpos_adr[jid]];
-                    let frc = d.jnt_limit_frc[jid];
+                    let jid = joint_id(m, "slide").unwrap();
+                    let q = d.qpos[usize::try_from(m.jnt_qposadr[jid]).unwrap()];
+                    let frc = joint_limit_frc(d, jid);
                     format!("pos={q:.3} limit_frc={frc:.2}")
                 }),
         )
@@ -129,8 +141,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_blue =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
@@ -182,9 +195,9 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Joint Limits \u{2014} Slide Limit + Motor");
 
-    let jid = model.joint_id("slide").expect("slide");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
-    let frc = data.jnt_limit_frc[jid];
+    let jid = joint_id(&model, "slide").expect("slide");
+    let q = data.qpos[usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr")];
+    let frc = joint_limit_frc(&data, jid);
     let at_limit = q > 0.29;
 
     hud.raw(format!("position= {q:7.3}  (range: -0.30 .. 0.30)"));
@@ -212,9 +225,9 @@ fn diagnostics(
     }
     state.reported = true;
 
-    let jid = model.joint_id("slide").expect("slide");
-    let q = data.qpos[model.jnt_qpos_adr[jid]];
-    let frc = data.jnt_limit_frc[jid];
+    let jid = joint_id(&model, "slide").expect("slide");
+    let q = data.qpos[usize::try_from(model.jnt_qposadr[jid]).expect("qpos adr")];
+    let frc = joint_limit_frc(&data, jid);
     let limit = 0.3;
 
     let checks = vec![

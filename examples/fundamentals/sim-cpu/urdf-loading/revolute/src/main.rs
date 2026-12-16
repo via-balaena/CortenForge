@@ -22,6 +22,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{EnableFlags, JointType};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::physics_pos;
 use sim_bevy::examples::{
@@ -32,7 +33,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_urdf, total_energy};
 
 // ── URDF Model ───────────────────────────────────────────────────────────
 
@@ -120,13 +122,18 @@ fn main() {
                 .report_at(12.0)
                 .print_every(2.0)
                 .display(|m, d| {
-                    let angle = d.joint_qpos(m, 0)[0];
-                    let vel = d.joint_qvel(m, 0)[0];
+                    let angle = d.qpos[usize::try_from(m.jnt_qposadr[0]).unwrap_or(0)];
+                    let vel = d.qvel[usize::try_from(m.jnt_dofadr[0]).unwrap_or(0)];
                     format!("angle={:+6.1}°  vel={vel:+.2} rad/s", angle.to_degrees())
                 })
                 .track_period(
                     "Period",
-                    |m, d| (d.joint_qpos(m, 0)[0], d.time),
+                    |m, d| {
+                        (
+                            d.qpos[usize::try_from(m.jnt_qposadr[0]).unwrap_or(0)],
+                            d.time,
+                        )
+                    },
                     analytical_period(),
                     2.0,
                 )
@@ -156,13 +163,13 @@ fn setup(
     // Load via the URDF pipeline: URDF → MJCF → Model. A URDF's model, as
     // MuJoCo's import makes it, does not compute energy, which the
     // validation tracks: turned on here.
-    let mut model = sim_urdf::load_urdf_model(PENDULUM_URDF).expect("URDF should parse");
-    model.enableflags |= sim_core::ENABLE_ENERGY;
-    let mut data = model.make_data();
+    let mut model = load_urdf(PENDULUM_URDF).expect("URDF should parse");
+    model.opt.enableflags |= EnableFlags::ENERGY.bits().cast_signed();
+    let mut data = mujoco::make_data(&model);
 
     // Start at 30° from vertical
     data.qpos[0] = INITIAL_ANGLE;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} geoms, {} DOFs",
@@ -170,11 +177,14 @@ fn setup(
     );
     println!(
         "  Joint type: {:?}, limited: {}, range: ({:.2}, {:.2})\n",
-        model.jnt_type[0], model.jnt_limited[0], model.jnt_range[0].0, model.jnt_range[0].1
+        JointType::try_from(model.jnt_type[0]).ok(),
+        model.jnt_limited[0],
+        model.jnt_range[0],
+        model.jnt_range[1],
     );
 
     // Snapshot initial energy
-    let e0 = data.energy_kinetic + data.energy_potential;
+    let e0 = total_energy(&data);
     commands.insert_resource(InitialEnergy(e0));
 
     // Spawn geoms (URDF geoms don't have names, so no material overrides)
@@ -218,9 +228,9 @@ fn update_hud(
     hud.clear();
     hud.section("URDF Revolute Pendulum");
 
-    let angle = data.joint_qpos(&model, 0)[0];
-    let vel = data.joint_qvel(&model, 0)[0];
-    let energy = data.energy_kinetic + data.energy_potential;
+    let angle = data.qpos[usize::try_from(model.jnt_qposadr[0]).unwrap_or(0)];
+    let vel = data.qvel[usize::try_from(model.jnt_dofadr[0]).unwrap_or(0)];
+    let energy = total_energy(&data);
     let drift = ((energy - initial.0) / initial.0.abs().max(1e-10)).abs();
 
     hud.scalar("angle (deg)", angle.to_degrees(), 1);
@@ -249,25 +259,26 @@ fn pendulum_diagnostics(
     val.reported = true;
 
     // Check joint type
-    let is_hinge = model.jnt_type[0] == sim_core::MjJointType::Hinge;
+    let is_hinge = model.jnt_type[0] == JointType::Hinge as i32;
     let is_limited = model.jnt_limited[0];
 
-    // Check URDF → MJCF intermediate
-    let mjcf = sim_urdf::urdf_to_mjcf(PENDULUM_URDF).expect("convert");
-    let has_hinge = mjcf.contains(r#"type="hinge""#);
+    // Check URDF → MJCF intermediate (MJCF omits `type="hinge"` as the default)
+    let spec = mujoco::parse_urdf_str(PENDULUM_URDF).expect("parse URDF");
+    let mjcf = mujoco::save_xml_string(&spec).expect("convert");
+    let has_hinge = mjcf.contains(r#"<joint name="hinge""#) && !mjcf.contains(r#"type="slide""#);
 
     let checks = vec![
         Check {
             name: "Revolute → hinge",
             pass: is_hinge,
-            detail: format!("type={:?}", model.jnt_type[0]),
+            detail: format!("type={:?}", JointType::try_from(model.jnt_type[0]).ok()),
         },
         Check {
             name: "Joint is limited",
             pass: is_limited,
             detail: format!(
                 "range=({:.2}, {:.2})",
-                model.jnt_range[0].0, model.jnt_range[0].1
+                model.jnt_range[0], model.jnt_range[1]
             ),
         },
         Check {

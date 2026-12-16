@@ -1,7 +1,7 @@
 # Inverse Dynamics
 
-Five examples covering inverse dynamics (`data.inverse()`) and the
-analytical Jacobian (`mj_jac_site`). Each example demonstrates one
+Five examples covering inverse dynamics (`mujoco::inverse`) and the
+analytical Jacobian (`sim_bridge::jac_site`). Each example demonstrates one
 concept, building from the simplest use case to a comprehensive
 headless validation.
 
@@ -22,11 +22,11 @@ joints, motor actuators with gear=1, no contacts).
 
 ```rust
 // Inverse dynamics: what forces produce the current accelerations?
-data.inverse(&model)?; // returns Result<(), StepError>
+mujoco::inverse(&model, &mut data);
 // Output: data.qfrc_inverse (length nv)
 
 // Site Jacobian: 3×nv translational + 3×nv rotational
-let (jacp, jacr) = sim_core::mj_jac_site(&model, &data, site_id);
+let (jacp, jacr) = sim_bridge::jac_site(&model, &data, site_id);
 
 // Cartesian velocity from Jacobian
 // v_linear = jacp * qvel

@@ -35,7 +35,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, body_xpos, load_xml, print_report, total_energy};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -97,7 +97,7 @@ fn main() {
                 .print_every(1.0)
                 .track_energy(5.0)
                 .display(|_m, d| {
-                    let err = d.xpos[1].norm() * 1000.0;
+                    let err = body_xpos(d, BODY_LINK).norm() * 1000.0;
                     let w = Vector3::new(d.qvel[3], d.qvel[4], d.qvel[5]).norm();
                     format!("pivot_err={err:.2}mm  w={w:.2}rad/s")
                 }),
@@ -123,12 +123,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Angular kick to start swinging
     data.qvel[4] = 2.0;
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} equality constraints\n",
@@ -168,13 +168,13 @@ fn update_hud(_model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut
     hud.clear();
     hud.section("Connect to World");
 
-    let pivot_err = data.xpos[BODY_LINK].norm() * 1000.0;
+    let pivot_err = body_xpos(&data, BODY_LINK).norm() * 1000.0;
     hud.scalar("pivot err (mm)", pivot_err, 2);
 
     let angvel = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();
     hud.scalar("angvel (rad/s)", angvel, 2);
 
-    let energy = data.energy_kinetic + data.energy_potential;
+    let energy = total_energy(&data);
     hud.scalar("energy (J)", energy, 3);
 
     if data.ne >= 3 {
@@ -200,7 +200,7 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<Validation>,
 ) {
-    let err = data.xpos[BODY_LINK].norm();
+    let err = body_xpos(&data, BODY_LINK).norm();
     val.max_pivot_err = val.max_pivot_err.max(err);
 
     let angvel = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();

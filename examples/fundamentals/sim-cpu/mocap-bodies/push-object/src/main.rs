@@ -33,7 +33,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, mocap_pos};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -68,6 +69,11 @@ const START_X: f64 = -1.5;
 /// Paddle Z height (center of capsule).
 const PADDLE_Z: f64 = 0.15;
 
+/// Resolve the mocap index of a mocap body.
+fn mocap_index(model: &mujoco::MjModel, body: usize) -> usize {
+    usize::try_from(model.body_mocapid[body]).expect("body is mocap")
+}
+
 // ── Bevy App ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -92,11 +98,11 @@ fn main() {
                 .report_at(8.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let pid = m.body_id("paddle").expect("paddle exists");
-                    let bid = m.body_id("ball").expect("ball exists");
-                    let mocap_idx = m.body_mocapid[pid].expect("paddle is mocap");
-                    let paddle_x = d.mocap_pos[mocap_idx].x;
-                    let ball_x = d.xpos[bid].x;
+                    let pid = body_id(m, "paddle").expect("paddle exists");
+                    let bid = body_id(m, "ball").expect("ball exists");
+                    let mocap_idx = mocap_index(m, pid);
+                    let paddle_x = mocap_pos(d, mocap_idx).x;
+                    let ball_x = body_xpos(d, bid).x;
                     format!("paddle_x={paddle_x:.2}  ball_x={ball_x:.2}")
                 }),
         )
@@ -123,8 +129,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} DOFs, {} mocap",
@@ -162,11 +169,14 @@ fn setup(
 
 /// Sweep the paddle along +X at constant speed.
 fn drive_paddle(model: Res<PhysicsModel>, mut data: ResMut<PhysicsData>) {
-    let pid = model.body_id("paddle").expect("paddle exists");
-    let mocap_idx = model.body_mocapid[pid].expect("paddle is mocap");
+    let pid = body_id(&model, "paddle").expect("paddle exists");
+    let mocap_idx = mocap_index(&model, pid);
     let t = data.time;
     let x = START_X + SWEEP_SPEED * t;
-    data.mocap_pos[mocap_idx] = nalgebra::Vector3::new(x, 0.0, PADDLE_Z);
+    let base = 3 * mocap_idx;
+    data.mocap_pos[base] = x;
+    data.mocap_pos[base + 1] = 0.0;
+    data.mocap_pos[base + 2] = PADDLE_Z;
 }
 
 // ── HUD ───────────────────────────────────────────────────────────────────
@@ -175,19 +185,18 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Push Object — Mocap Contact");
 
-    let pid = model.body_id("paddle").expect("paddle exists");
-    let bid = model.body_id("ball").expect("ball exists");
-    let mocap_idx = model.body_mocapid[pid].expect("paddle is mocap");
-    let paddle_x = data.mocap_pos[mocap_idx].x;
-    let ball_pos = data.xpos[bid];
+    let pid = body_id(&model, "paddle").expect("paddle exists");
+    let bid = body_id(&model, "ball").expect("ball exists");
+    let mocap_idx = mocap_index(&model, pid);
+    let paddle_x = mocap_pos(&data, mocap_idx).x;
+    let ball_pos = body_xpos(&data, bid);
 
     hud.scalar("paddle X", paddle_x, 3);
     hud.raw(format!(
         "ball: [{:.3}, {:.3}, {:.3}]",
         ball_pos.x, ball_pos.y, ball_pos.z
     ));
-    #[allow(clippy::cast_precision_loss)]
-    hud.scalar("contacts", data.ncon as f64, 0);
+    hud.scalar("contacts", f64::from(data.ncon), 0);
     hud.scalar("time", data.time, 1);
 }
 
@@ -206,17 +215,17 @@ fn diagnostics(
     harness: Res<ValidationHarness>,
     mut state: Local<DiagState>,
 ) {
-    let pid = model.body_id("paddle").expect("paddle exists");
-    let bid = model.body_id("ball").expect("ball exists");
+    let pid = body_id(&model, "paddle").expect("paddle exists");
+    let bid = body_id(&model, "ball").expect("ball exists");
 
     // Record ball's initial X on first frame.
     if state.ball_initial_x.is_none() {
-        state.ball_initial_x = Some(data.xpos[bid].x);
+        state.ball_initial_x = Some(body_xpos(&data, bid).x);
     }
 
     // Track FK invariant: xpos must match mocap_pos exactly.
-    let mocap_idx = model.body_mocapid[pid].expect("paddle is mocap");
-    let fk_err = (data.xpos[pid] - data.mocap_pos[mocap_idx]).norm();
+    let mocap_idx = mocap_index(&model, pid);
+    let fk_err = (body_xpos(&data, pid) - mocap_pos(&data, mocap_idx)).norm();
     if fk_err > state.paddle_drift {
         state.paddle_drift = fk_err;
     }
@@ -224,7 +233,7 @@ fn diagnostics(
     if harness.reported() && !state.reported {
         state.reported = true;
 
-        let ball_x = data.xpos[bid].x;
+        let ball_x = body_xpos(&data, bid).x;
         let initial_x = state.ball_initial_x.unwrap_or(0.0);
         let ball_moved = ball_x - initial_x;
 

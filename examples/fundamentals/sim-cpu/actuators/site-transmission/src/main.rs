@@ -30,6 +30,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -40,7 +41,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -94,6 +95,43 @@ const PERIOD: f64 = 10.0;
 /// Site force magnitude: gain * ctrl = 10 N.
 const FORCE_N: f64 = 10.0;
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
+/// Read `(act_idx, dof_idx)` from the sparse CSR actuator moment matrix.
+fn actuator_moment_val(model: &MjModel, data: &MjData, act_idx: usize, dof_idx: usize) -> f64 {
+    let Some(&out_i32) = model.actuator_outadr.get(act_idx) else {
+        return 0.0;
+    };
+    let Ok(out) = usize::try_from(out_i32) else {
+        return 0.0;
+    };
+    let Some(&adr_i32) = data.moment_rowadr.get(out) else {
+        return 0.0;
+    };
+    let Some(&nnz_i32) = data.moment_rownnz.get(out) else {
+        return 0.0;
+    };
+    let (Ok(adr), Ok(nnz), Ok(target)) = (
+        usize::try_from(adr_i32),
+        usize::try_from(nnz_i32),
+        i32::try_from(dof_idx),
+    ) else {
+        return 0.0;
+    };
+    for k in 0..nnz {
+        if data.moment_colind.get(adr + k) == Some(&target) {
+            return data.actuator_moment.get(adr + k).copied().unwrap_or(0.0);
+        }
+    }
+    0.0
+}
+
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -120,9 +158,9 @@ fn main() {
                 .report_at(17.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let q_shoulder = d.sensor_scalar(m, "q_shoulder").unwrap_or(0.0);
-                    let q_elbow = d.sensor_scalar(m, "q_elbow").unwrap_or(0.0);
-                    let sh_moment = d.actuator_moment_val(1, 0);
+                    let q_shoulder = sensor_scalar(m, d, "q_shoulder");
+                    let q_elbow = sensor_scalar(m, d, "q_elbow");
+                    let sh_moment = actuator_moment_val(m, d, SITE_ACT_IDX, 0);
                     format!(
                         "q_sh={:+6.1} deg  q_el={:5.1} deg  arm_sh={sh_moment:.4}",
                         q_shoulder.to_degrees(),
@@ -151,8 +189,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors\n",
@@ -199,10 +237,10 @@ fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     // Actuator 0: elbow servo — oscillate 0 to pi/2 with period PERIOD
     let target_elbow =
         std::f64::consts::FRAC_PI_4 * (1.0 - (2.0 * std::f64::consts::PI * time / PERIOD).cos());
-    data.set_ctrl(0, target_elbow);
+    data.ctrl[0] = target_elbow;
 
     // Actuator 1: site force — constant ctrl = 1.0
-    data.set_ctrl(1, 1.0);
+    data.ctrl[1] = 1.0;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -211,11 +249,11 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Site Transmission");
 
-    let q_shoulder = data.sensor_scalar(&model, "q_shoulder").unwrap_or(0.0);
-    let q_elbow = data.sensor_scalar(&model, "q_elbow").unwrap_or(0.0);
+    let q_shoulder = sensor_scalar(&model, &data, "q_shoulder");
+    let q_elbow = sensor_scalar(&model, &data, "q_elbow");
 
-    let shoulder_moment = data.actuator_moment_val(SITE_ACT_IDX, 0);
-    let elbow_moment = data.actuator_moment_val(SITE_ACT_IDX, 1);
+    let shoulder_moment = actuator_moment_val(&model, &data, SITE_ACT_IDX, 0);
+    let elbow_moment = actuator_moment_val(&model, &data, SITE_ACT_IDX, 1);
 
     hud.scalar("site force (N)", FORCE_N, 1);
     hud.scalar("moment arm -> shoulder (varies)", shoulder_moment, 4);
@@ -243,7 +281,7 @@ struct SiteTransmissionValidation {
 }
 
 fn site_diagnostics(
-    _model: Res<PhysicsModel>,
+    model: Res<PhysicsModel>,
     data: Res<PhysicsData>,
     harness: Res<ValidationHarness>,
     mut val: ResMut<SiteTransmissionValidation>,
@@ -259,8 +297,8 @@ fn site_diagnostics(
     }
 
     // Read moment arms for the site force actuator
-    let sh_moment = data.actuator_moment_val(SITE_ACT_IDX, 0);
-    let el_moment = data.actuator_moment_val(SITE_ACT_IDX, 1);
+    let sh_moment = actuator_moment_val(&model, &data, SITE_ACT_IDX, 0);
+    let el_moment = actuator_moment_val(&model, &data, SITE_ACT_IDX, 1);
 
     // Sample when elbow is near straight (second cycle, t ~ 10s)
     if val.shoulder_moment_straight.is_none() && (9.5..10.5).contains(&time) {

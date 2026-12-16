@@ -19,6 +19,11 @@
     clippy::cast_lossless
 )]
 
+use mujoco::{MjData, MjModel};
+use sim_bridge::{
+    body_id, body_jnt_range, body_xpos, dim, forward_checked, geom_id, load_xml, step_checked,
+};
+
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
 /// Model A — Bitmask basics (checks 1–3).
@@ -197,19 +202,61 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
     pass
 }
 
+fn contacts_between_bodies(model: &MjModel, data: &MjData, b1: usize, b2: usize) -> usize {
+    let ncon = dim(i64::from(data.ncon));
+    data.contact
+        .iter()
+        .take(ncon)
+        .filter(|c| {
+            if c.geom[0] < 0 || c.geom[1] < 0 {
+                return false;
+            }
+            let g1 = dim(i64::from(c.geom[0]));
+            let g2 = dim(i64::from(c.geom[1]));
+            let cb1 = dim(i64::from(model.geom_bodyid[g1]));
+            let cb2 = dim(i64::from(model.geom_bodyid[g2]));
+            (cb1 == b1 && cb2 == b2) || (cb1 == b2 && cb2 == b1)
+        })
+        .count()
+}
+
+fn contacts_between_geoms(data: &MjData, g1: usize, g2: usize) -> usize {
+    let ncon = dim(i64::from(data.ncon));
+    let (Ok(g1_i32), Ok(g2_i32)) = (i32::try_from(g1), i32::try_from(g2)) else {
+        return 0;
+    };
+    data.contact
+        .iter()
+        .take(ncon)
+        .filter(|c| c.geom == [g1_i32, g2_i32] || c.geom == [g2_i32, g1_i32])
+        .count()
+}
+
+fn contacts_involving_geom(data: &MjData, geom: usize) -> usize {
+    let ncon = dim(i64::from(data.ncon));
+    let Ok(geom_i32) = i32::try_from(geom) else {
+        return 0;
+    };
+    data.contact
+        .iter()
+        .take(ncon)
+        .filter(|c| c.geom[0] == geom_i32 || c.geom[1] == geom_i32)
+        .count()
+}
+
 // ── Check 1: contype=0 falls through ground ──────────────────────────────
 
 fn check_1_ghost_falls_through() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let ghost_id = model.body_id("ghost").expect("ghost body");
+    let ghost_id = body_id(&model, "ghost").expect("ghost body");
 
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let z = data.xpos[ghost_id].z;
+    let z = body_xpos(&data, ghost_id).z;
     let p = check(
         "contype=0 falls through ground",
         z < -1.0,
@@ -221,16 +268,16 @@ fn check_1_ghost_falls_through() -> (u32, u32) {
 // ── Check 2: Default bitmask collides ────────────────────────────────────
 
 fn check_2_default_collides() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let collider_id = model.body_id("collider").expect("collider body");
+    let collider_id = body_id(&model, "collider").expect("collider body");
 
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let z = data.xpos[collider_id].z;
+    let z = body_xpos(&data, collider_id).z;
     let radius = 0.1;
     let tol = 0.02;
     let p = check(
@@ -244,17 +291,17 @@ fn check_2_default_collides() -> (u32, u32) {
 // ── Check 3: ncon=0 for ghost ────────────────────────────────────────────
 
 fn check_3_ghost_no_contacts() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let ghost_geom = model.geom_id("ghost_geom").expect("ghost_geom");
+    let ghost_geom = geom_id(&model, "ghost_geom").expect("ghost_geom");
 
     // Step a few times so collision detection runs
     for _ in 0..50 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let ghost_contacts = data.contacts_involving_geom(ghost_geom);
+    let ghost_contacts = contacts_involving_geom(&data, ghost_geom);
     let p = check(
         "ncon=0 for ghost",
         ghost_contacts == 0,
@@ -266,16 +313,16 @@ fn check_3_ghost_no_contacts() -> (u32, u32) {
 // ── Check 4: OR rule — contype=0 still collides if conaffinity matches ──
 
 fn check_4_or_rule() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_A2).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_A2).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let ball_id = model.body_id("ball").expect("ball body");
+    let ball_id = body_id(&model, "ball").expect("ball body");
 
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let z = data.xpos[ball_id].z;
+    let z = body_xpos(&data, ball_id).z;
     let radius = 0.1;
     let tol = 0.02;
     let p = check(
@@ -289,20 +336,20 @@ fn check_4_or_rule() -> (u32, u32) {
 // ── Check 5: Cross-layer bitmask collides ────────────────────────────────
 
 fn check_5_cross_layer_collides() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_B).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_B).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let a_geom = model.geom_id("a_geom").expect("a_geom");
-    let b_geom = model.geom_id("b_geom").expect("b_geom");
+    let a_geom = geom_id(&model, "a_geom").expect("a_geom");
+    let b_geom = geom_id(&model, "b_geom").expect("b_geom");
 
     // Spheres A (z=0.15) and B (z=0.35) are stacked, both radius 0.1.
     // Gap = 0.35 - 0.15 = 0.20, sum of radii = 0.20 → touching.
     // Let them settle under gravity.
     for _ in 0..500 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let ab_contacts = data.contacts_between_geoms(a_geom, b_geom);
+    let ab_contacts = contacts_between_geoms(&data, a_geom, b_geom);
     let p = check(
         "Cross-layer bitmask collides",
         ab_contacts > 0,
@@ -316,20 +363,26 @@ fn check_5_cross_layer_collides() -> (u32, u32) {
 // ── Check 6: Disjoint layers no contact ──────────────────────────────────
 
 fn check_6_disjoint_no_contact() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_B).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_B).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let b_geom = model.geom_id("b_geom").expect("b_geom");
-    let c_geom = model.geom_id("c_geom").expect("c_geom");
+    let b_geom = geom_id(&model, "b_geom").expect("b_geom");
+    let c_geom = geom_id(&model, "c_geom").expect("c_geom");
 
     // B and C start at different X positions (0 vs 0.5), so they don't
     // initially overlap. Move them together to force potential overlap.
-    let b_body = model.body_id("sphere_b").expect("sphere_b");
-    let c_body = model.body_id("sphere_c").expect("sphere_c");
+    let b_body = body_id(&model, "sphere_b").expect("sphere_b");
+    let c_body = body_id(&model, "sphere_c").expect("sphere_c");
 
     // Set both at same position via qpos (freejoint: 3 pos + 4 quat)
-    let b_qadr = model.jnt_qpos_adr[model.body_jnt_adr[b_body].expect("the body has a joint")];
-    let c_qadr = model.jnt_qpos_adr[model.body_jnt_adr[c_body].expect("the body has a joint")];
+    let b_jnt = body_jnt_range(&model, b_body)
+        .next()
+        .expect("the body has a joint");
+    let c_jnt = body_jnt_range(&model, c_body)
+        .next()
+        .expect("the body has a joint");
+    let b_qadr = dim(i64::from(model.jnt_qposadr[b_jnt]));
+    let c_qadr = dim(i64::from(model.jnt_qposadr[c_jnt]));
     data.qpos[b_qadr] = 0.25; // x
     data.qpos[b_qadr + 1] = 0.0;
     data.qpos[b_qadr + 2] = 0.15;
@@ -337,10 +390,10 @@ fn check_6_disjoint_no_contact() -> (u32, u32) {
     data.qpos[c_qadr + 1] = 0.0;
     data.qpos[c_qadr + 2] = 0.15;
 
-    data.forward(&model).expect("forward");
-    data.step(&model).expect("step");
+    forward_checked(&model, &mut data).expect("forward");
+    step_checked(&model, &mut data).expect("step");
 
-    let bc_contacts = data.contacts_between_geoms(b_geom, c_geom);
+    let bc_contacts = contacts_between_geoms(&data, b_geom, c_geom);
     let p = check(
         "Disjoint layers no contact",
         bc_contacts == 0,
@@ -354,24 +407,24 @@ fn check_6_disjoint_no_contact() -> (u32, u32) {
 // ── Check 7: Parent-child auto-excluded ──────────────────────────────────
 
 fn check_7_parent_child_excluded() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_C).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_C).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let parent_body = model.body_id("parent_body").expect("parent_body");
-    let child_body = model.body_id("child_body").expect("child_body");
+    let parent_body = body_id(&model, "parent_body").expect("parent_body");
+    let child_body = body_id(&model, "child_body").expect("child_body");
 
     // Confirm parent-child relationship
-    let child_parent = model.body_parent[child_body];
+    let child_parent = dim(i64::from(model.body_parentid[child_body]));
     assert_eq!(
         child_parent, parent_body,
         "child's parent should be parent_body"
     );
     assert_ne!(parent_body, 0, "parent_body should not be world body");
 
-    data.forward(&model).expect("forward");
-    data.step(&model).expect("step");
+    forward_checked(&model, &mut data).expect("forward");
+    step_checked(&model, &mut data).expect("step");
 
-    let pc_contacts = data.contacts_between_bodies(&model, parent_body, child_body);
+    let pc_contacts = contacts_between_bodies(&model, &data, parent_body, child_body);
     let p = check(
         "Parent-child auto-excluded",
         pc_contacts == 0,
@@ -385,25 +438,27 @@ fn check_7_parent_child_excluded() -> (u32, u32) {
 // ── Check 8: World body exempt from auto-exclusion ───────────────────────
 
 fn check_8_world_body_exempt() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_C).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_C).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let parent_body = model.body_id("parent_body").expect("parent_body");
-    let ground_geom = model.geom_id("ground").expect("ground");
+    let parent_body = body_id(&model, "parent_body").expect("parent_body");
+    let ground_geom = geom_id(&model, "ground").expect("ground");
 
     // Drop the parent body so it reaches the ground plane
-    let jnt_idx = model.body_jnt_adr[parent_body].expect("the body has a joint");
-    let qadr = model.jnt_qpos_adr[jnt_idx];
+    let jnt_idx = body_jnt_range(&model, parent_body)
+        .next()
+        .expect("the body has a joint");
+    let qadr = dim(i64::from(model.jnt_qposadr[jnt_idx]));
     data.qpos[qadr + 2] = 0.25; // low enough to hit ground
 
     for _ in 0..200 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     // Check for contacts between ground (body 0) and the parent or child.
     // body_parent[parent_body] = 0 (world), but world is exempt from
     // parent-child filter, so ground plane should collide.
-    let ground_contacts = data.contacts_involving_geom(ground_geom);
+    let ground_contacts = contacts_involving_geom(&data, ground_geom);
     let p = check(
         "World body exempt from auto-exclusion",
         ground_contacts > 0,
@@ -417,21 +472,21 @@ fn check_8_world_body_exempt() -> (u32, u32) {
 // ── Check 9: Exclude suppresses contact ──────────────────────────────────
 
 fn check_9_exclude_suppresses() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_D).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_D).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let body_a = model.body_id("box_a").expect("box_a");
-    let body_b = model.body_id("box_b").expect("box_b");
-    let body_c = model.body_id("box_c").expect("box_c");
+    let body_a = body_id(&model, "box_a").expect("box_a");
+    let body_b = body_id(&model, "box_b").expect("box_b");
+    let body_c = body_id(&model, "box_c").expect("box_c");
 
     // box_a (z=0.5) and box_b (z=0.7) overlap (half-size 0.15 each,
     // gap = 0.2, sum of half-sizes = 0.3 > 0.2 → overlapping).
     for _ in 0..10 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let ab_contacts = data.contacts_between_bodies(&model, body_a, body_b);
-    let ac_contacts = data.contacts_between_bodies(&model, body_a, body_c);
+    let ab_contacts = contacts_between_bodies(&model, &data, body_a, body_b);
+    let ac_contacts = contacts_between_bodies(&model, &data, body_a, body_c);
 
     // box_a ↔ box_c should be 0 because they're at different X (0 vs 0.5)
     // and don't overlap. We mainly care that ab = 0.
@@ -446,17 +501,17 @@ fn check_9_exclude_suppresses() -> (u32, u32) {
 // ── Check 10: Exclude is bidirectional ───────────────────────────────────
 
 fn check_10_exclude_bidirectional() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_D2).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_D2).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let body_a = model.body_id("box_a").expect("box_a");
-    let body_b = model.body_id("box_b").expect("box_b");
+    let body_a = body_id(&model, "box_a").expect("box_a");
+    let body_b = body_id(&model, "box_b").expect("box_b");
 
     for _ in 0..10 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let ab_contacts = data.contacts_between_bodies(&model, body_a, body_b);
+    let ab_contacts = contacts_between_bodies(&model, &data, body_a, body_b);
     let p = check(
         "Exclude is bidirectional",
         ab_contacts == 0,
@@ -470,18 +525,18 @@ fn check_10_exclude_bidirectional() -> (u32, u32) {
 // ── Check 11: Pair bypasses bitmask ──────────────────────────────────────
 
 fn check_11_pair_bypasses_bitmask() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_E).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_E).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let left_geom = model.geom_id("left_geom").expect("left_geom");
-    let right_geom = model.geom_id("right_geom").expect("right_geom");
+    let left_geom = geom_id(&model, "left_geom").expect("left_geom");
+    let right_geom = geom_id(&model, "right_geom").expect("right_geom");
 
     // Spheres at x=-0.05 and x=0.05, radius 0.1 each → overlapping.
     // Bitmask: (1&0)||(1&0) = false, but <pair> bypasses bitmask.
-    data.forward(&model).expect("forward");
-    data.step(&model).expect("step");
+    forward_checked(&model, &mut data).expect("forward");
+    step_checked(&model, &mut data).expect("step");
 
-    let lr_contacts = data.contacts_between_geoms(left_geom, right_geom);
+    let lr_contacts = contacts_between_geoms(&data, left_geom, right_geom);
     let p = check(
         "Pair bypasses bitmask",
         lr_contacts > 0,
@@ -493,28 +548,32 @@ fn check_11_pair_bypasses_bitmask() -> (u32, u32) {
 // ── Check 12: Pair overrides condim ──────────────────────────────────────
 
 fn check_12_pair_condim() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MODEL_E).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MODEL_E).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    let left_geom = model.geom_id("left_geom").expect("left_geom");
-    let right_geom = model.geom_id("right_geom").expect("right_geom");
+    let left_geom = geom_id(&model, "left_geom").expect("left_geom");
+    let right_geom = geom_id(&model, "right_geom").expect("right_geom");
 
-    data.forward(&model).expect("forward");
-    data.step(&model).expect("step");
+    forward_checked(&model, &mut data).expect("forward");
+    step_checked(&model, &mut data).expect("step");
 
     // Find the contact between left and right, check its dim
-    let pair_contact = data.contacts.iter().find(|c| {
-        c.geom == [Some(left_geom), Some(right_geom)]
-            || c.geom == [Some(right_geom), Some(left_geom)]
-    });
+    let ncon = dim(i64::from(data.ncon));
+    let left_i32 = i32::try_from(left_geom).expect("geom id fits in i32");
+    let right_i32 = i32::try_from(right_geom).expect("geom id fits in i32");
+    let pair_contact = data
+        .contact
+        .iter()
+        .take(ncon)
+        .find(|c| c.geom == [left_i32, right_i32] || c.geom == [right_i32, left_i32]);
 
-    let (found, dim) = pair_contact.map_or((false, 0), |c| (true, c.dim));
+    let (found, condim) = pair_contact.map_or((false, 0), |c| (true, c.dim));
 
     let p = check(
         "Pair overrides condim",
-        found && dim == 1,
+        found && condim == 1,
         &format!(
-            "contact found = {found}, dim = {dim} (expected 1 = frictionless from <pair condim=\"1\">)"
+            "contact found = {found}, dim = {condim} (expected 1 = frictionless from <pair condim=\"1\">)"
         ),
     );
     (u32::from(p), 1)

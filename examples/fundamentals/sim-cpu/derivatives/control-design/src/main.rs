@@ -22,13 +22,16 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
+use mujoco::MjData;
 use nalgebra::DMatrix;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, mjd_transition_fd};
+use sim_bridge::{
+    Check, DerivativeConfig, forward_checked, load_xml, print_report, step_checked,
+    transition_derivatives_fd,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -162,12 +165,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Upright equilibrium: qpos[1] = 0 (pole geom points +Z, so 0 = up)
     data.qpos[1] = 0.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, nv={}",
@@ -175,13 +178,11 @@ fn setup(
     );
 
     // Compute transition derivatives at upright
-    let config = DerivativeConfig {
-        use_analytical: false,
-        ..Default::default()
-    };
-    let derivs = mjd_transition_fd(&model, &data, &config).expect("mjd_transition_fd");
-    let a = &derivs.A;
-    let b = &derivs.B;
+    let config = DerivativeConfig::default();
+    let derivs = transition_derivatives_fd(&model, &data, &config, false)
+        .expect("transition_derivatives_fd");
+    let a = &derivs.a;
+    let b = &derivs.b;
 
     println!(
         "  A: {}x{}, B: {}x{}",
@@ -213,14 +214,14 @@ fn setup(
     let dim_ok = a.nrows() == 4 && a.ncols() == 4 && b.nrows() == 4 && b.ncols() == 1;
 
     // Check 2: 500 closed-loop steps, pole stays within ±0.1 rad
-    let mut d2 = model.make_data();
+    let mut d2 = mujoco::make_data(&model);
     d2.qpos[1] = 0.05; // small tilt from upright (0)
-    d2.forward(&model).expect("forward");
+    forward_checked(&model, &mut d2).expect("forward");
     let mut balanced = true;
     for _ in 0..500 {
         let x_err = state_error(&d2);
         d2.ctrl[0] = lqr_control(&k, &x_err)[0];
-        d2.step(&model).expect("step");
+        step_checked(&model, &mut d2).expect("step");
         if d2.qpos[1].abs() > 0.1 {
             balanced = false;
             break;
@@ -231,13 +232,13 @@ fn setup(
     let k_size_ok = k.len() == 4;
 
     // Check 4: without control, pole exceeds π/4 within 100 steps
-    let mut d3 = model.make_data();
+    let mut d3 = mujoco::make_data(&model);
     d3.qpos[1] = 0.05; // small tilt from upright (0)
-    d3.forward(&model).expect("forward");
+    forward_checked(&model, &mut d3).expect("forward");
     let mut fell = false;
     for _ in 0..100 {
         d3.ctrl[0] = 0.0;
-        d3.step(&model).expect("step");
+        step_checked(&model, &mut d3).expect("step");
         if d3.qpos[1].abs() > PI / 4.0 {
             fell = true;
             break;
@@ -280,7 +281,7 @@ fn setup(
     data.qpos[1] = 0.0; // upright
     data.qvel[0] = 0.0;
     data.qvel[1] = 0.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let mat_cart = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.7, 0.7, 0.2)));
     let mat_pole = materials.add(MetalPreset::BrushedMetal.with_color(Color::srgb(0.2, 0.6, 0.9)));
@@ -324,7 +325,7 @@ fn setup(
 
 /// Compute state error relative to upright equilibrium (qpos\[1\] = 0).
 /// x_err = [cart_pos, pole_angle, cart_vel, pole_vel]
-fn state_error(data: &sim_core::Data) -> nalgebra::DVector<f64> {
+fn state_error(data: &MjData) -> nalgebra::DVector<f64> {
     nalgebra::DVector::from_vec(vec![data.qpos[0], data.qpos[1], data.qvel[0], data.qvel[1]])
 }
 
@@ -355,16 +356,16 @@ fn gated_step(
     if !release.released {
         release.released = true;
         data.qpos[1] = INITIAL_TILT;
-        data.forward(&model).expect("forward after tilt");
+        forward_checked(&model, &mut data).expect("forward after tilt");
     }
 
     // Step physics with LQR control
     release.accumulator += time.delta_secs_f64();
-    while release.accumulator >= model.timestep {
-        release.accumulator -= model.timestep;
+    while release.accumulator >= model.opt.timestep {
+        release.accumulator -= model.opt.timestep;
         let x_err = state_error(&data);
         data.ctrl[0] = lqr_control(&lqr.k, &x_err)[0];
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 }
 

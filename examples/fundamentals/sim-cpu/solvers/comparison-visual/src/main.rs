@@ -25,6 +25,7 @@ use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::multi_scene::{MultiScenePlugin, PhysicsScenes, spawn_scene_geoms};
+use sim_bridge::{forward_checked, load_xml, total_energy};
 
 // ── Config ──────────────────────────────────────────────────────────────────
 
@@ -118,9 +119,9 @@ fn setup(
 
     for (i, def) in SOLVERS.iter().enumerate() {
         let xml = mjcf(def.mjcf_name);
-        let model = sim_mjcf::load_model(&xml).expect("MJCF should parse");
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward should succeed");
+        let model = load_xml(&xml).expect("MJCF should parse");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward should succeed");
 
         let id = scenes.add(def.label, model, data);
 
@@ -169,12 +170,12 @@ fn update_hud(scenes: Res<PhysicsScenes>, mut hud: ResMut<PhysicsHud>) {
     for scene in scenes.iter() {
         hud.raw(format!(
             "{:<8} iter={:<3} ncon={}",
-            scene.label, scene.data.solver_niter, scene.data.ncon,
+            scene.label, scene.data.solver_niter[0], scene.data.ncon,
         ));
     }
 
     if let Some(s) = scenes.get(0) {
-        hud.scalar("energy", s.data.total_energy(), 4);
+        hud.scalar("energy", total_energy(&s.data), 4);
         hud.scalar("time", s.data.time, 1);
     }
 }

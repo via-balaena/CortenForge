@@ -33,7 +33,7 @@ use sim_bevy::examples::{
 };
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 //
@@ -142,15 +142,17 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Bend the chain slightly so the links visibly flex during fall
-    let j2 = model.joint_id("j2").expect("j2");
-    let j3 = model.joint_id("j3").expect("j3");
-    data.qpos[model.jnt_qpos_adr[j2]] = 0.3;
-    data.qpos[model.jnt_qpos_adr[j3]] = -0.2;
-    let _ = data.forward(&model);
+    let j2 = sim_bridge::joint_id(&model, "j2").expect("j2");
+    let j3 = sim_bridge::joint_id(&model, "j3").expect("j3");
+    let q2 = usize::try_from(model.jnt_qposadr[j2]).unwrap_or(0);
+    let q3 = usize::try_from(model.jnt_qposadr[j3]).unwrap_or(0);
+    data.qpos[q2] = 0.3;
+    data.qpos[q3] = -0.2;
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -199,13 +201,16 @@ fn delayed_step(
     if state.0 < DROP_DELAY {
         return; // hold: don't step physics
     }
-    let dt = model.0.timestep;
+    let dt = model.0.opt.timestep;
     state.1 += time.delta_secs_f64();
     let mut steps = 0;
     while state.1 >= dt && steps < 200 {
-        let _ = data.0.step(&model.0);
+        let _ = sim_bridge::step_checked(&model.0, &mut data.0);
         state.1 -= dt;
         steps += 1;
+    }
+    if steps > 0 {
+        let _ = sim_bridge::forward_checked(&model.0, &mut data.0);
     }
 }
 

@@ -21,6 +21,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, SleepState};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     GeomBodyId, PhysicsHud, SleepMaterials, ValidationHarness, render_physics_hud,
@@ -31,8 +32,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::SleepState;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -56,6 +56,14 @@ const MJCF: &str = r#"
 "#;
 
 const REPORT_TIME: f64 = 15.0;
+
+fn nbody_awake(data: &MjData) -> usize {
+    usize::try_from(data.nbody_awake.max(0)).unwrap_or(0)
+}
+
+fn body_sleep_state(data: &MjData, id: usize) -> SleepState {
+    SleepState::try_from(data.body_awake[id]).unwrap_or(SleepState::Awake)
+}
 
 // ── Resources ─────────────────────────────────────────────────────────────
 
@@ -98,7 +106,7 @@ fn main() {
                     format!(
                         "t={:.2}s  awake={}/2  contacts={}",
                         d.time,
-                        d.nbody_awake().saturating_sub(1),
+                        nbody_awake(d).saturating_sub(1),
                         d.ncon,
                     )
                 }),
@@ -127,11 +135,11 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
-    let box_id = model.body_id("box").expect("box");
-    let ball_id = model.body_id("ball").expect("ball");
+    let box_id = sim_bridge::body_id(&model, "box").expect("box");
+    let ball_id = sim_bridge::body_id(&model, "ball").expect("ball");
 
     let awake_mat = materials.add(MetalPreset::Anodized(Color::srgb(0.95, 0.45, 0.15)).material());
     let asleep_mat = materials.add(MetalPreset::Anodized(Color::srgb(0.35, 0.50, 0.70)).material());
@@ -154,7 +162,9 @@ fn setup(
             ("ball_geom", awake_mat),
         ],
         |cmds, geom_id, _name| {
-            cmds.insert(GeomBodyId(model.geom_body[geom_id]));
+            cmds.insert(GeomBodyId(
+                usize::try_from(model.geom_bodyid[geom_id]).unwrap_or(0),
+            ));
         },
     );
 
@@ -194,25 +204,25 @@ fn track_validation(
 
     // Check initial states (first frame)
     if val.box_starts_asleep.is_none() && t > 0.0 {
-        val.box_starts_asleep = Some(data.0.body_sleep_state[val.box_id] == SleepState::Asleep);
-        val.ball_starts_awake = Some(data.0.body_sleep_state[val.ball_id] == SleepState::Awake);
+        val.box_starts_asleep = Some(body_sleep_state(&data.0, val.box_id) == SleepState::Asleep);
+        val.ball_starts_awake = Some(body_sleep_state(&data.0, val.ball_id) == SleepState::Awake);
     }
 
     // Check box is frozen at t=0.3 (before impact)
     if val.box_frozen.is_none() && t >= 0.3 {
-        let box_z = data.0.xpos[val.box_id].z;
+        let box_z = sim_bridge::body_xpos(&data.0, val.box_id).z;
         val.box_frozen = Some((box_z - 0.15).abs() < 1e-12);
     }
 
     // Track impact: box transitions from asleep to awake
-    if val.impact_time.is_none() && data.0.body_sleep_state[val.box_id] == SleepState::Awake {
+    if val.impact_time.is_none() && body_sleep_state(&data.0, val.box_id) == SleepState::Awake {
         val.impact_time = Some(t);
         val.box_woke = Some(true);
     }
 
     // Check both re-sleep by t=14
     if val.both_resleep.is_none() && t >= 14.0 {
-        val.both_resleep = Some(data.0.nbody_awake() == 1);
+        val.both_resleep = Some(nbody_awake(&data.0) == 1);
     }
 
     // Print report
@@ -258,12 +268,12 @@ fn update_hud(data: Res<PhysicsData>, val: Res<ContactValidation>, mut hud: ResM
     hud.clear();
     hud.section("Wake-on-Contact");
     hud.scalar("time", data.0.time, 2);
-    let box_state = match data.0.body_sleep_state[val.box_id] {
+    let box_state = match body_sleep_state(&data.0, val.box_id) {
         SleepState::Awake => "Awake",
         SleepState::Asleep => "Asleep",
         SleepState::Static => "Static",
     };
-    let ball_state = match data.0.body_sleep_state[val.ball_id] {
+    let ball_state = match body_sleep_state(&data.0, val.ball_id) {
         SleepState::Awake => "Awake",
         SleepState::Asleep => "Asleep",
         SleepState::Static => "Static",

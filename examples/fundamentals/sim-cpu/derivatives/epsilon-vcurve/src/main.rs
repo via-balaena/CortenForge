@@ -1,9 +1,9 @@
 //! Epsilon V-Curve — Finding the Optimal Perturbation Size
 //!
 //! Sweeps epsilon from 1e-2 down to 1e-10, comparing centered FD results
-//! against the hybrid analytical reference. Error first decreases (truncation-
-//! dominated), then increases (roundoff-dominated). The minimum reveals the
-//! optimal epsilon for this model.
+//! against the exact analytical transition matrix. Error first decreases
+//! (truncation-dominated), then increases (roundoff-dominated). The minimum
+//! reveals the optimal epsilon for this model.
 //!
 //! The pendulum ticks like a clock hand, recomputing the V-curve at each
 //! position to show that the optimal epsilon is configuration-independent.
@@ -27,13 +27,16 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
+use nalgebra::DMatrix;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::derivatives::max_relative_error;
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, mjd_transition_fd, mjd_transition_hybrid};
+use sim_bridge::{
+    Check, DerivativeConfig, dense_mass_matrix, forward_checked, load_xml, max_relative_error,
+    print_report, transition_derivatives_fd,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -75,25 +78,29 @@ struct VcurveRow {
     error: f64,
 }
 
-/// Compute V-curve: error of centered FD at each eps vs hybrid analytical.
-fn compute_vcurve(model: &sim_core::Model, data: &sim_core::Data) -> Vec<VcurveRow> {
-    // Reference: hybrid analytical (velocity columns are epsilon-independent)
-    let ref_config = DerivativeConfig {
-        use_analytical: true,
-        ..Default::default()
-    };
-    let reference = mjd_transition_hybrid(model, data, &ref_config).expect("hybrid");
+/// Exact closed-form semi-implicit Euler transition matrix A for the 1-DOF undamped pendulum.
+fn exact_pendulum_a(model: &MjModel, data: &MjData) -> DMatrix<f64> {
+    let i_eff = dense_mass_matrix(model, data)[(0, 0)];
+    let mass = model.body_mass[1];
+    let gravity = -model.opt.gravity[2];
+    let com_len = -model.body_ipos[5]; // body 1 local CoM offset z = -0.5
+    let dt = model.opt.timestep;
+    let alpha = -(mass * gravity * com_len / i_eff) * data.qpos[0].cos();
+    DMatrix::from_row_slice(2, 2, &[1.0 + dt * dt * alpha, dt, dt * alpha, 1.0])
+}
+
+/// Compute V-curve: error of centered FD at each eps vs exact analytical A.
+fn compute_vcurve(model: &MjModel, data: &MjData) -> Vec<VcurveRow> {
+    let reference = exact_pendulum_a(model, data);
 
     let mut rows = Vec::new();
     for &eps in &SWEEP_EPS {
         let fd_config = DerivativeConfig {
             eps,
             centered: true,
-            use_analytical: false,
-            compute_sensor_derivatives: false,
         };
-        let fd = mjd_transition_fd(model, data, &fd_config).expect("fd");
-        let (err, _) = max_relative_error(&fd.A, &reference.A, 1e-14);
+        let fd = transition_derivatives_fd(model, data, &fd_config, false).expect("fd");
+        let (err, _) = max_relative_error(&fd.a, &reference, 1e-14);
         rows.push(VcurveRow { eps, error: err });
     }
     rows
@@ -161,12 +168,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at 1 o'clock (hour 7 internally) — avoids equilibria
     data.qpos[0] = hour_angle(7);
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, nv={}, nu={}",
@@ -177,7 +184,7 @@ fn setup(
     let rows = compute_vcurve(&model, &data);
     let (optimal_idx, optimal_eps, optimal_err) = find_optimal(&rows);
 
-    println!("\n  {:>10}  {:>12}", "eps", "error vs hybrid");
+    println!("\n  {:>10}  {:>12}", "eps", "error vs exact");
     println!("  {:>10}  {:>12}", "---", "--------------");
     for (i, row) in rows.iter().enumerate() {
         let marker = if i == optimal_idx { " <-- best" } else { "" };
@@ -291,7 +298,7 @@ fn clock_tick(
         data.qpos[0] = hour_angle(next_hour);
         data.qvel[0] = 0.0;
         data.ctrl[0] = 0.0;
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         result.rows = compute_vcurve(&model, &data);
         let (opt_idx, opt_eps, opt_err) = find_optimal(&result.rows);

@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_urdf};
 
 // ── URDF Model ───────────────────────────────────────────────────────────
 
@@ -159,14 +160,14 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_urdf::load_urdf_model(MIMIC_URDF).expect("URDF should parse");
-    let mut data = model.make_data();
+    let model = load_urdf(MIMIC_URDF).expect("URDF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Leader starts at 30°, follower near expected position
     let leader_angle = std::f64::consts::FRAC_PI_6;
     data.qpos[0] = leader_angle;
     data.qpos[1] = 2.0 * leader_angle + 0.1;
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} equality constraints\n",

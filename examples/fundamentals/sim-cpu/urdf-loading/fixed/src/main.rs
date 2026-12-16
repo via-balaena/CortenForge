@@ -32,7 +32,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{forward_checked, load_urdf};
 
 // ── URDF Model ───────────────────────────────────────────────────────────
 
@@ -112,7 +113,7 @@ fn main() {
                 .report_at(8.0)
                 .print_every(2.0)
                 .display(|m, d| {
-                    let angle = d.joint_qpos(m, 0)[0];
+                    let angle = d.qpos[usize::try_from(m.jnt_qposadr[0]).unwrap_or(0)];
                     format!("angle={:+6.1}°", angle.to_degrees())
                 }),
         )
@@ -137,11 +138,11 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_urdf::load_urdf_model(FIXED_URDF).expect("URDF should parse");
-    let mut data = model.make_data();
+    let model = load_urdf(FIXED_URDF).expect("URDF should parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = std::f64::consts::FRAC_PI_6; // 30°
-    let _ = data.forward(&model);
+    let _ = forward_checked(&model, &mut data);
 
     println!("  URDF: 3 links, 2 joints (1 fixed, 1 revolute)");
     println!(
@@ -177,8 +178,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("URDF Fixed Joint Fusion");
 
-    let angle = data.joint_qpos(&model, 0)[0];
-    let vel = data.joint_qvel(&model, 0)[0];
+    let angle = data.qpos[usize::try_from(model.jnt_qposadr[0]).unwrap_or(0)];
+    let vel = data.qvel[usize::try_from(model.jnt_dofadr[0]).unwrap_or(0)];
 
     hud.raw("URDF: 3 links (base→fixed→arm)".into());
     hud.raw(format!(

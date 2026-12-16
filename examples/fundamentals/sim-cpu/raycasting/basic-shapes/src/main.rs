@@ -27,6 +27,7 @@
 
 use bevy::math::Isometry3d;
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use nalgebra::{Point3, UnitVector3, Vector3};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::convert::{vec3_from_point, vec3_from_vector};
@@ -36,8 +37,8 @@ use sim_bevy::examples::{
 };
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::validation::{Check, print_report};
-use sim_core::{RaycastHit, raycast_scene};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{RaycastHit, raycast_scene};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -76,10 +77,7 @@ const TARGETS: &[(&str, f64, f64)] = &[
 const RAY_Z: f64 = 3.0;
 
 /// Cast all 6 rays and return results.
-fn cast_rays(
-    model: &sim_core::Model,
-    data: &sim_core::Data,
-) -> Vec<(&'static str, f64, Option<RaycastHit>)> {
+fn cast_rays(model: &MjModel, data: &MjData) -> Vec<(&'static str, f64, Option<RaycastHit>)> {
     let dir = UnitVector3::new_normalize(-Vector3::z());
     TARGETS
         .iter()
@@ -135,9 +133,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
-    let _ = data.forward(&model);
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     println!("  Model: {} geoms, {} bodies\n", model.ngeom, model.nbody);
 
@@ -231,7 +229,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
 
 // ── Validation ──────────────────────────────────────────────────────────────
 
-fn run_validation(model: &sim_core::Model, data: &sim_core::Data) {
+fn run_validation(model: &MjModel, data: &MjData) {
     let results = cast_rays(model, data);
     let dir = -Vector3::z();
 

@@ -30,7 +30,7 @@
 )]
 
 use bevy::prelude::*;
-use nalgebra::Vector3;
+use mujoco::MjModel;
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -41,7 +41,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, joint_id};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -84,6 +85,18 @@ const DELAY_WIND: f64 = 3.25;
 const WIND_OFF: f64 = 6.0;
 const REPORT_TIME: f64 = 13.0;
 
+fn body_dof(model: &MjModel, body: usize) -> usize {
+    usize::try_from(model.body_dofadr[body]).expect("the body has dofs")
+}
+
+fn jnt_qpos(model: &MjModel, jid: usize) -> usize {
+    usize::try_from(model.jnt_qposadr[jid]).expect("joint qposadr")
+}
+
+fn vec3_is_zero(v: [f64; 3]) -> bool {
+    v.iter().all(|c| c.abs() < 1e-12)
+}
+
 // ── Bevy app ──────────────────────────────────────────────────────────────
 
 fn main() {
@@ -109,12 +122,11 @@ fn main() {
                 .print_every(1.0)
                 .display(|m, d| {
                     let t = d.time;
-                    let dof_d =
-                        m.body_dof_adr[m.body_id("drifter").unwrap()].expect("the body has dofs");
+                    let dof_d = body_dof(m, body_id(m, "drifter").unwrap());
                     let vx = d.qvel[dof_d];
                     let vz = -d.qvel[dof_d + 2];
-                    let jid = m.joint_id("hinge").unwrap();
-                    let qadr = m.jnt_qpos_adr[jid];
+                    let jid = joint_id(m, "hinge").unwrap();
+                    let qadr = jnt_qpos(m, jid);
                     let angle_deg = d.qpos[qadr].to_degrees();
                     format!("t={t:.1}s  drift vx={vx:.3} vz={vz:.3}  pend={angle_deg:.1} deg")
                 }),
@@ -142,8 +154,9 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
+    mujoco::forward(&model, &mut data);
 
     let mat_drift =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.6, 1.0)));
@@ -181,14 +194,14 @@ fn setup(
 
 fn activate_wind(mut model: ResMut<PhysicsModel>, data: Res<PhysicsData>) {
     let t = data.0.time;
-    if t >= DELAY_GRAVITY && model.0.gravity.norm() == 0.0 {
-        model.0.gravity = Vector3::new(0.0, 0.0, -9.81);
+    if t >= DELAY_GRAVITY && vec3_is_zero(model.0.opt.gravity) {
+        model.0.opt.gravity = [0.0, 0.0, -9.81];
     }
-    if (DELAY_WIND..WIND_OFF).contains(&t) && model.0.wind.norm() == 0.0 {
-        model.0.wind = Vector3::new(5.0, 0.0, 0.0);
+    if (DELAY_WIND..WIND_OFF).contains(&t) && vec3_is_zero(model.0.opt.wind) {
+        model.0.opt.wind = [5.0, 0.0, 0.0];
     }
-    if t >= WIND_OFF && model.0.wind.norm() > 0.0 {
-        model.0.wind = Vector3::zeros();
+    if t >= WIND_OFF && !vec3_is_zero(model.0.opt.wind) {
+        model.0.opt.wind = [0.0; 3];
     }
 }
 
@@ -201,14 +214,14 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     let d = &data.0;
 
     hud.section("Drifter (free sphere)");
-    let dof_d = m.body_dof_adr[m.body_id("drifter").expect("drifter")].expect("the body has dofs");
+    let dof_d = body_dof(m, body_id(m, "drifter").expect("drifter"));
     hud.scalar("vx (m/s)", d.qvel[dof_d], 3);
     hud.scalar("vz (m/s)", -d.qvel[dof_d + 2], 3);
 
     hud.raw(String::new());
 
-    let jid = m.joint_id("hinge").expect("hinge");
-    let qadr = m.jnt_qpos_adr[jid];
+    let jid = joint_id(m, "hinge").expect("hinge");
+    let qadr = jnt_qpos(m, jid);
     let angle_deg = d.qpos[qadr].to_degrees();
 
     hud.section("Pendulum");
@@ -221,12 +234,12 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     } else if d.time < WIND_OFF {
         hud.raw(format!(
             "  [{:.1}, {:.1}, {:.1}] m/s  (off at {WIND_OFF:.0}s)",
-            m.wind.x, m.wind.y, m.wind.z
+            m.opt.wind[0], m.opt.wind[1], m.opt.wind[2]
         ));
     } else {
         hud.raw("  off".to_string());
     }
-    hud.scalar("density (kg/m3)", m.density, 0);
+    hud.scalar("density (kg/m3)", m.opt.density, 0);
     hud.scalar("time (s)", d.time, 1);
 }
 
@@ -255,12 +268,12 @@ fn wind_diagnostics(
     }
 
     // Track peak values during wind-on period
-    let dof_d = m.body_dof_adr[m.body_id("drifter").expect("drifter")].expect("the body has dofs");
+    let dof_d = body_dof(m, body_id(m, "drifter").expect("drifter"));
     let vx = d.qvel[dof_d];
     val.max_vx = val.max_vx.max(vx);
 
-    let jid = m.joint_id("hinge").expect("hinge");
-    let qadr = m.jnt_qpos_adr[jid];
+    let jid = joint_id(m, "hinge").expect("hinge");
+    let qadr = jnt_qpos(m, jid);
     let angle_deg = d.qpos[qadr].to_degrees().abs();
     val.peak_angle_deg = val.peak_angle_deg.max(angle_deg);
 

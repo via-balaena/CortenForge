@@ -1,12 +1,12 @@
 # URDF Loading — URDF-to-Model Pipeline
 
-Nine examples covering the full `sim-urdf` pipeline: parsing URDF XML,
-converting to MJCF, and compiling to a `sim-core::Model`. Each example
+Nine examples covering the full URDF loading pipeline: parsing URDF XML,
+converting to MJCF, and compiling to a `mujoco::MjModel`. Each example
 isolates a single URDF feature.
 
-The pipeline is: URDF XML → `urdf_to_mjcf()` → MJCF XML → sim-mjcf's compiler → Model/Data
-(`load_urdf_model` from the URDF's text, `load_urdf_model_from_file` from its file, which finds each mesh's
-file against the URDF's directory).
+The pipeline is: URDF XML → `mujoco::parse_urdf_str()` → `MjSpec` → `mujoco::compile()` → `MjModel`/`MjData`
+(`sim_bridge::load_urdf` from URDF text, or `mujoco::load_model_urdf_file` from disk, which resolves
+mesh files relative to the URDF directory).
 
 ## Examples
 

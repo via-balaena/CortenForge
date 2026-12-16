@@ -28,6 +28,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -38,7 +39,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -89,6 +90,14 @@ const I_EFF: f64 = 0.0825;
 const GEAR_B: f64 = 5.0;
 const FORCE_LIMIT: f64 = 3.0;
 
+/// Read a scalar sensor reading by name, returning 0.0 if absent.
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> f64 {
+    sim_bridge::sensor_id(model, name)
+        .and_then(|id| sim_bridge::sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+        .unwrap_or(0.0)
+}
+
 // ── Bevy App ────────────────────────────────────────────────────────────────
 
 fn main() {
@@ -118,10 +127,10 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let force_a = d.sensor_scalar(m, "force_a").unwrap_or(0.0);
-                    let force_b = d.sensor_scalar(m, "force_b").unwrap_or(0.0);
-                    let vel_a = d.sensor_scalar(m, "vel_a").unwrap_or(0.0);
-                    let vel_b = d.sensor_scalar(m, "vel_b").unwrap_or(0.0);
+                    let force_a = sensor_scalar(m, d, "force_a");
+                    let force_b = sensor_scalar(m, d, "force_b");
+                    let vel_a = sensor_scalar(m, d, "vel_a");
+                    let vel_b = sensor_scalar(m, d, "vel_b");
                     format!("fA={force_a:.3}  fB={force_b:.3}  vA={vel_a:.3}  vB={vel_b:.3}")
                 }),
         )
@@ -146,8 +155,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     println!(
         "  Model: {} bodies, {} joints, {} actuators, {} sensors\n",
@@ -193,8 +202,8 @@ fn setup(
 
 fn apply_ctrl(mut data: ResMut<PhysicsData>) {
     let ctrl_val = if data.time < 5.0 { 1.0 } else { 5.0 };
-    data.set_ctrl(0, ctrl_val);
-    data.set_ctrl(1, ctrl_val);
+    data.ctrl[0] = ctrl_val;
+    data.ctrl[1] = ctrl_val;
 }
 
 // ── HUD ─────────────────────────────────────────────────────────────────────
@@ -203,10 +212,10 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     hud.clear();
     hud.section("Gear & Limits");
 
-    let force_a = data.sensor_scalar(&model, "force_a").unwrap_or(0.0);
-    let force_b = data.sensor_scalar(&model, "force_b").unwrap_or(0.0);
-    let vel_a = data.sensor_scalar(&model, "vel_a").unwrap_or(0.0);
-    let vel_b = data.sensor_scalar(&model, "vel_b").unwrap_or(0.0);
+    let force_a = sensor_scalar(&model, &data, "force_a");
+    let force_b = sensor_scalar(&model, &data, "force_b");
+    let vel_a = sensor_scalar(&model, &data, "vel_a");
+    let vel_b = sensor_scalar(&model, &data, "vel_b");
     let ctrl_val = if data.time < 5.0 { 1.0 } else { 5.0 };
 
     let torque_a = force_a; // gear=1
@@ -251,10 +260,10 @@ fn gear_diagnostics(
 ) {
     let time = data.time;
 
-    let force_a = data.sensor_scalar(&model, "force_a").unwrap_or(0.0);
-    let _force_b = data.sensor_scalar(&model, "force_b").unwrap_or(0.0);
-    let vel_a = data.sensor_scalar(&model, "vel_a").unwrap_or(0.0);
-    let vel_b = data.sensor_scalar(&model, "vel_b").unwrap_or(0.0);
+    let force_a = sensor_scalar(&model, &data, "force_a");
+    let _force_b = sensor_scalar(&model, &data, "force_b");
+    let vel_a = sensor_scalar(&model, &data, "vel_a");
+    let vel_b = sensor_scalar(&model, &data, "vel_b");
     let act_force_a = data.actuator_force[0];
     let act_force_b = data.actuator_force[1];
 

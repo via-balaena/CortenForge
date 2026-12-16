@@ -22,6 +22,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, SleepState};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     GeomBodyId, PhysicsHud, SleepMaterials, ValidationHarness, render_physics_hud,
@@ -32,8 +33,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms_with, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::SleepState;
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── MJCF ──────────────────────────────────────────────────────────────────
 
@@ -69,6 +69,14 @@ const IMPULSE_TIME: f64 = 7.0;
 const IMPULSE_DURATION: f64 = 0.05;
 const IMPULSE_FORCE: f64 = 60.0;
 const REPORT_TIME: f64 = 15.0;
+
+fn nbody_awake(data: &MjData) -> usize {
+    usize::try_from(data.nbody_awake.max(0)).unwrap_or(0)
+}
+
+fn body_sleep_state(data: &MjData, id: usize) -> SleepState {
+    SleepState::try_from(data.body_awake[id]).unwrap_or(SleepState::Awake)
+}
 
 // ── Resources ─────────────────────────────────────────────────────────────
 
@@ -115,9 +123,9 @@ fn main() {
                     format!(
                         "t={:.1}s  awake={}/{}  islands={}",
                         d.time,
-                        d.nbody_awake().saturating_sub(1),
+                        nbody_awake(d).saturating_sub(1),
                         NUM_BODIES,
-                        d.nisland(),
+                        d.nisland,
                     )
                 }),
         )
@@ -145,18 +153,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     let a = [
-        model.body_id("a1").expect("a1"),
-        model.body_id("a2").expect("a2"),
-        model.body_id("a3").expect("a3"),
+        sim_bridge::body_id(&model, "a1").expect("a1"),
+        sim_bridge::body_id(&model, "a2").expect("a2"),
+        sim_bridge::body_id(&model, "a3").expect("a3"),
     ];
     let b = [
-        model.body_id("b1").expect("b1"),
-        model.body_id("b2").expect("b2"),
-        model.body_id("b3").expect("b3"),
+        sim_bridge::body_id(&model, "b1").expect("b1"),
+        sim_bridge::body_id(&model, "b2").expect("b2"),
+        sim_bridge::body_id(&model, "b3").expect("b3"),
     ];
 
     let awake_mat = materials.add(MetalPreset::Anodized(Color::srgb(0.95, 0.45, 0.15)).material());
@@ -184,7 +192,9 @@ fn setup(
             ("gb3", awake_mat),
         ],
         |cmds, geom_id, _name| {
-            cmds.insert(GeomBodyId(model.geom_body[geom_id]));
+            cmds.insert(GeomBodyId(
+                usize::try_from(model.geom_bodyid[geom_id]).unwrap_or(0),
+            ));
         },
     );
 
@@ -209,9 +219,9 @@ fn apply_impulse(mut data: ResMut<PhysicsData>, bodies: Res<BodyIds>) {
     let t = data.0.time;
     let a3 = bodies.a[2];
     if (IMPULSE_TIME..IMPULSE_TIME + IMPULSE_DURATION).contains(&t) {
-        data.0.xfrc_applied[a3].force[2] = IMPULSE_FORCE; // upward force on top of Stack A
+        data.0.xfrc_applied[6 * a3 + 2] = IMPULSE_FORCE; // upward force on top of Stack A
     } else {
-        data.0.xfrc_applied[a3].force[2] = 0.0;
+        data.0.xfrc_applied[6 * a3 + 2] = 0.0;
     }
 }
 
@@ -227,12 +237,12 @@ fn track_validation(
 
     // All asleep by t=6
     if val.all_asleep_by_6.is_none() && t >= 6.0 {
-        val.all_asleep_by_6 = Some(data.0.nbody_awake() == 1);
+        val.all_asleep_by_6 = Some(nbody_awake(&data.0) == 1);
     }
 
     // Islands == 0 just before impulse (all sleeping)
     if val.islands_zero_pre.is_none() && t >= 6.5 {
-        val.islands_zero_pre = Some(data.0.nisland() == 0);
+        val.islands_zero_pre = Some(data.0.nisland == 0);
     }
 
     // Stack A woke, Stack B stayed asleep at t=7.1
@@ -240,11 +250,11 @@ fn track_validation(
         let a_awake = bodies
             .a
             .iter()
-            .all(|&id| data.0.body_sleep_state[id] == SleepState::Awake);
+            .all(|&id| body_sleep_state(&data.0, id) == SleepState::Awake);
         let b_asleep = bodies
             .b
             .iter()
-            .all(|&id| data.0.body_sleep_state[id] == SleepState::Asleep);
+            .all(|&id| body_sleep_state(&data.0, id) == SleepState::Asleep);
         val.stack_a_woke = Some(a_awake);
         val.stack_b_stayed = Some(b_asleep);
     }
@@ -254,7 +264,7 @@ fn track_validation(
         let a_asleep = bodies
             .a
             .iter()
-            .all(|&id| data.0.body_sleep_state[id] == SleepState::Asleep);
+            .all(|&id| body_sleep_state(&data.0, id) == SleepState::Asleep);
         val.stack_a_resleep = Some(a_asleep);
     }
 
@@ -300,12 +310,12 @@ fn update_hud(data: Res<PhysicsData>, bodies: Res<BodyIds>, mut hud: ResMut<Phys
     hud.scalar("time", data.0.time, 1);
     hud.raw(format!(
         "awake  {} / {}",
-        data.0.nbody_awake().saturating_sub(1),
+        nbody_awake(&data.0).saturating_sub(1),
         NUM_BODIES,
     ));
-    hud.raw(format!("islands  {}", data.0.nisland()));
+    hud.raw(format!("islands  {}", data.0.nisland));
 
-    let state_str = |id: usize| match data.0.body_sleep_state[id] {
+    let state_str = |id: usize| match body_sleep_state(&data.0, id) {
         SleepState::Awake => "Awake",
         SleepState::Asleep => "Asleep",
         SleepState::Static => "Static",

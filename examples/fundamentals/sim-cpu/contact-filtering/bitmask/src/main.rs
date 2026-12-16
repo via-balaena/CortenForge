@@ -31,7 +31,8 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
+use sim_bridge::{body_id, body_xpos, load_xml};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -106,10 +107,10 @@ fn main() {
                 .report_at(5.0)
                 .print_every(0.5)
                 .display(|m, d| {
-                    let az = d.xpos[m.body_id("full").unwrap()].z;
-                    let bz = d.xpos[m.body_id("layer2").unwrap()].z;
-                    let cz = d.xpos[m.body_id("off").unwrap()].z;
-                    let dz = d.xpos[m.body_id("type_only").unwrap()].z;
+                    let az = body_xpos(d, body_id(m, "full").unwrap()).z;
+                    let bz = body_xpos(d, body_id(m, "layer2").unwrap()).z;
+                    let cz = body_xpos(d, body_id(m, "off").unwrap()).z;
+                    let dz = body_xpos(d, body_id(m, "type_only").unwrap()).z;
                     format!("A={az:.2} B={bz:.2} C={cz:.2} D={dz:.2}")
                 }),
         )
@@ -136,8 +137,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let data = mujoco::make_data(&model);
 
     let mat_full =
         materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.3, 0.5, 0.85)));
@@ -195,8 +196,8 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
     ];
 
     for (name, label) in bodies.iter().zip(labels.iter()) {
-        let bid = model.body_id(name).expect("body exists");
-        let z = data.xpos[bid].z;
+        let bid = body_id(&model, name).expect("body exists");
+        let z = body_xpos(&data, bid).z;
         let status = if z > RADIUS - 0.05 {
             "RESTING"
         } else {
@@ -205,7 +206,7 @@ fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<
         hud.raw(format!("{label}: z={z:.3} [{status}]"));
     }
 
-    hud.scalar("ncon", data.ncon as f64, 0);
+    hud.scalar("ncon", f64::from(data.ncon), 0);
     hud.scalar("time", data.time, 1);
 }
 
@@ -227,10 +228,10 @@ fn diagnostics(
     }
     state.reported = true;
 
-    let az = data.xpos[model.body_id("full").expect("full")].z;
-    let bz = data.xpos[model.body_id("layer2").expect("layer2")].z;
-    let cz = data.xpos[model.body_id("off").expect("off")].z;
-    let dz = data.xpos[model.body_id("type_only").expect("type_only")].z;
+    let az = body_xpos(&data, body_id(&model, "full").expect("full")).z;
+    let bz = body_xpos(&data, body_id(&model, "layer2").expect("layer2")).z;
+    let cz = body_xpos(&data, body_id(&model, "off").expect("off")).z;
+    let dz = body_xpos(&data, body_id(&model, "type_only").expect("type_only")).z;
 
     let tol = 0.03;
     let checks = vec![
@@ -262,6 +263,8 @@ fn diagnostics(
 
 #[cfg(test)]
 mod tests {
+    use sim_bridge::{body_name, dim, forward_checked, load_xml, step_checked};
+
     use super::MJCF;
 
     /// The settled contact set, pinned against MuJoCo 3.4.0.
@@ -289,24 +292,34 @@ mod tests {
     /// here — the bodies are still falling — and proved nothing.
     #[test]
     fn the_settled_contact_set_matches_mujoco() {
-        let model = sim_mjcf::load_model(MJCF).expect("parse");
-        let mut data = model.make_data();
-        data.forward(&model).expect("forward");
+        let model = load_xml(MJCF).expect("parse");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward");
         for _ in 0..800 {
-            data.step(&model).expect("step");
+            step_checked(&model, &mut data).expect("step");
         }
 
         let name = |b: usize| {
-            model.body_name[b]
-                .clone()
-                .unwrap_or_else(|| "world".to_owned())
+            body_name(&model, b)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("world")
+                .to_owned()
         };
-        let mut got: Vec<String> = (0..data.ncon)
+        let ncon = dim(i64::from(data.ncon));
+        let mut got: Vec<String> = data
+            .contact
+            .iter()
+            .take(ncon)
             .map(|c| {
-                let (g1, g2) = data.contacts[c]
-                    .geoms()
-                    .expect("a rigid scene: geom contacts only");
-                let (mut a, mut b) = (name(model.geom_body[g1]), name(model.geom_body[g2]));
+                assert!(
+                    c.geom[0] >= 0 && c.geom[1] >= 0,
+                    "a rigid scene: geom contacts only"
+                );
+                let g1 = dim(i64::from(c.geom[0]));
+                let g2 = dim(i64::from(c.geom[1]));
+                let b1 = dim(i64::from(model.geom_bodyid[g1]));
+                let b2 = dim(i64::from(model.geom_bodyid[g2]));
+                let (mut a, mut b) = (name(b1), name(b2));
                 if a > b {
                     std::mem::swap(&mut a, &mut b);
                 }

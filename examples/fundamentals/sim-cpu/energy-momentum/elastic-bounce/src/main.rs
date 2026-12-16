@@ -36,7 +36,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, total_energy};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -96,9 +96,9 @@ fn main() {
                     format!(
                         "t={:.1}  z={z:.4}  vz={vz:.3}  KE={:.4}  PE={:.4}  total={:.4}",
                         d.time,
-                        d.energy_kinetic,
-                        d.energy_potential,
-                        d.total_energy()
+                        d.energy[1],
+                        d.energy[0],
+                        total_energy(d)
                     )
                 }),
         )
@@ -131,18 +131,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let total = data.total_energy();
+    let total = total_energy(&data);
     let drop_z = data.qpos[2];
 
     println!("  Initial state:");
     println!("    height   = {drop_z:.4} m (COM)");
-    println!("    KE       = {:.6} J", data.energy_kinetic);
-    println!("    PE       = {:.6} J", data.energy_potential);
+    println!("    KE       = {:.6} J", data.energy[1]);
+    println!("    PE       = {:.6} J", data.energy[0]);
     println!("    total    = {total:.6} J");
     println!();
 
@@ -189,9 +189,9 @@ fn update_hud(
 
     let z = data.qpos[2];
     let vz = data.qvel[2];
-    let ke = data.energy_kinetic;
-    let pe = data.energy_potential;
-    let total = data.total_energy();
+    let ke = data.energy[1];
+    let pe = data.energy[0];
+    let total = total_energy(&data);
 
     hud.scalar("height", z, 4);
     hud.scalar("velocity_z", vz, 3);
@@ -272,7 +272,7 @@ fn bounce_diagnostics(
         val.bounce_count += 1;
         if val.bounce_count == 1 {
             val.first_apex_z = z;
-            val.first_apex_energy = data.total_energy();
+            val.first_apex_energy = total_energy(&data);
         }
         // Reset for next bounce
         val.hit_ground = false;

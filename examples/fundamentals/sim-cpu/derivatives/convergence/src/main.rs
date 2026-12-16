@@ -28,13 +28,15 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{PhysicsHud, render_physics_hud, spawn_example_camera, spawn_physics_hud};
 use sim_bevy::materials::MetalPreset;
 use sim_bevy::model_data::{PhysicsData, PhysicsModel, spawn_model_geoms, sync_geom_transforms};
-use sim_core::derivatives::{fd_convergence_check, max_relative_error};
-use sim_core::validation::{Check, print_report};
-use sim_core::{DerivativeConfig, mjd_transition_fd};
+use sim_bridge::{
+    Check, DerivativeConfig, fd_convergence_check, forward_checked, load_xml, max_relative_error,
+    print_report, transition_derivatives_fd,
+};
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -78,35 +80,31 @@ struct ConvergenceRow {
 }
 
 /// Compute convergence table at current state.
-fn compute_table(model: &sim_core::Model, data: &sim_core::Data) -> Vec<ConvergenceRow> {
+fn compute_table(model: &MjModel, data: &MjData) -> Vec<ConvergenceRow> {
     let truth_config = DerivativeConfig {
         eps: EPSILONS[2],
         centered: true,
-        use_analytical: false,
-        compute_sensor_derivatives: false,
     };
-    let truth = mjd_transition_fd(model, data, &truth_config).expect("ground truth");
+    let truth = transition_derivatives_fd(model, data, &truth_config, false).expect("ground truth");
 
     let mut rows = Vec::new();
     for &eps in &EPSILONS[..2] {
         let centered_config = DerivativeConfig {
             eps,
             centered: true,
-            use_analytical: false,
-            compute_sensor_derivatives: false,
         };
         let forward_config = DerivativeConfig {
             eps,
             centered: false,
-            use_analytical: false,
-            compute_sensor_derivatives: false,
         };
 
-        let a_centered = mjd_transition_fd(model, data, &centered_config).expect("centered");
-        let a_forward = mjd_transition_fd(model, data, &forward_config).expect("forward");
+        let a_centered =
+            transition_derivatives_fd(model, data, &centered_config, false).expect("centered");
+        let a_forward =
+            transition_derivatives_fd(model, data, &forward_config, false).expect("forward");
 
-        let (centered_err, _) = max_relative_error(&a_centered.A, &truth.A, 1e-14);
-        let (forward_err, _) = max_relative_error(&a_forward.A, &truth.A, 1e-14);
+        let (centered_err, _) = max_relative_error(&a_centered.a, &truth.a, 1e-14);
+        let (forward_err, _) = max_relative_error(&a_forward.a, &truth.a, 1e-14);
 
         rows.push(ConvergenceRow {
             eps,
@@ -171,13 +169,13 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at hour 7 (1 o'clock / 210 deg) — avoids 0 and pi equilibria
     // where centered/forward give identical trivial results
     data.qpos[0] = hour_angle(7);
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     println!(
         "  Model: {} bodies, {} joints, nv={}, nu={}",
@@ -304,7 +302,7 @@ fn clock_tick(
         data.qpos[0] = hour_angle(next_hour);
         data.qvel[0] = 0.0;
         data.ctrl[0] = 0.0;
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
 
         // Recompute convergence table at this configuration
         result.rows = compute_table(&model, &data);

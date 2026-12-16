@@ -129,7 +129,6 @@ CPU physics fundamentals — joints, sensors, MJCF, sim-core.
 | `integrators/rk4` | `example-integrator-rk4` | Working | 4th-order Runge-Kutta, near-perfect |
 | `integrators/implicit` | `example-integrator-implicit` | Working | Full implicit, L-stable |
 | `integrators/implicit-fast` | `example-integrator-implicit-fast` | Working | Simplified implicit, no Coriolis |
-| `integrators/implicit-spring-damper` | `example-integrator-implicit-spring-damper` | Working | Diagonal spring/damper path |
 
 ### Solvers
 

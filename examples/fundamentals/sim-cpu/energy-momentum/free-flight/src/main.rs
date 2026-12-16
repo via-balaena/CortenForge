@@ -40,7 +40,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{Check, forward_checked, load_xml, print_report, sensor_slice};
 
 // ── MJCF Model ────────────────────────────────────────────────────────────
 
@@ -99,7 +99,7 @@ fn main() {
                     format!(
                         "t={:.1}  KE={:.10}  |v|={:.10}",
                         d.time,
-                        d.energy_kinetic,
+                        d.energy[1],
                         (d.qvel[0].powi(2) + d.qvel[1].powi(2) + d.qvel[2].powi(2)).sqrt()
                     )
                 }),
@@ -135,8 +135,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Set initial velocities
     for i in 0..3 {
@@ -145,10 +145,10 @@ fn setup(
     }
 
     // Forward to compute energy and sensors
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     let mass = model.body_mass[1];
-    let ke = data.energy_kinetic;
+    let ke = data.energy[1];
     let lin_momentum = [
         mass * data.qvel[0],
         mass * data.qvel[1],
@@ -156,7 +156,7 @@ fn setup(
     ];
 
     // Angular momentum from sensor (triggers mj_subtree_vel)
-    let angmom_data = data.sensor_data(&model, 0);
+    let angmom_data = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let ang_momentum_mag =
         (angmom_data[0].powi(2) + angmom_data[1].powi(2) + angmom_data[2].powi(2)).sqrt();
 
@@ -219,14 +219,14 @@ fn update_hud(
     hud.clear();
     hud.section("Free Flight — Conservation");
 
-    let ke = data.energy_kinetic;
+    let ke = data.energy[1];
     hud.scalar("KE", ke, 8);
     hud.scalar("KE_drift", (ke - initial.ke).abs(), 2);
 
-    let p_drift = momentum_drift(initial.mass, data.qvel.as_slice(), &initial.lin_momentum);
+    let p_drift = momentum_drift(initial.mass, &data.qvel, &initial.lin_momentum);
     hud.scalar("|p| drift", p_drift, 2);
 
-    let angmom_data = data.sensor_data(&model, 0);
+    let angmom_data = sensor_slice(&model, &data, 0).expect("angmom sensor");
     let l_mag = angmom_magnitude(angmom_data);
     hud.scalar("|L|", l_mag, 10);
     hud.scalar("|L| drift", (l_mag - initial.ang_momentum_mag).abs(), 2);
@@ -259,13 +259,13 @@ fn conservation_diagnostics(
         return;
     }
 
-    let ke_drift = (data.energy_kinetic - initial.ke).abs();
+    let ke_drift = (data.energy[1] - initial.ke).abs();
     val.max_ke_drift = val.max_ke_drift.max(ke_drift);
 
-    let p_drift = momentum_drift(initial.mass, data.qvel.as_slice(), &initial.lin_momentum);
+    let p_drift = momentum_drift(initial.mass, &data.qvel, &initial.lin_momentum);
     val.max_p_drift = val.max_p_drift.max(p_drift);
 
-    let l_mag = angmom_magnitude(data.sensor_data(&model, 0));
+    let l_mag = angmom_magnitude(sensor_slice(&model, &data, 0).expect("angmom sensor"));
     let l_drift = (l_mag - initial.ang_momentum_mag).abs();
     val.max_l_drift = val.max_l_drift.max(l_drift);
 

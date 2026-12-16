@@ -38,7 +38,7 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::validation::{Check, print_report};
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -123,8 +123,8 @@ fn main() {
                 .report_at(15.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let gyro = d.sensor_data(m, 0);
-                    let vel = d.sensor_data(m, 1);
+                    let gyro = sim_bridge::sensor_slice(m, d, 0).unwrap_or(&[0.0; 3]);
+                    let vel = sim_bridge::sensor_slice(m, d, 1).unwrap_or(&[0.0; 3]);
                     let gyro_mag =
                         (gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2]).sqrt();
                     let vel_mag = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
@@ -156,12 +156,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = sim_bridge::load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial tilt: 30° about X axis → quaternion [cos(θ/2), sin(θ/2), 0, 0]
     let half = TILT / 2.0;
-    let qpos_adr = model.jnt_qpos_adr[0];
+    let qpos_adr = usize::try_from(model.jnt_qposadr[0]).unwrap_or(0);
     data.qpos[qpos_adr] = half.cos();
     data.qpos[qpos_adr + 1] = half.sin();
     data.qpos[qpos_adr + 2] = 0.0;
@@ -170,12 +170,12 @@ fn setup(
     // Initial angular velocity: Ω about world Z, expressed in body frame.
     // Body tilted θ about X → world Z in body frame = [0, sin(θ), cos(θ)]
     let omega = conical_omega();
-    let dof_adr = model.jnt_dof_adr[0];
+    let dof_adr = usize::try_from(model.jnt_dofadr[0]).unwrap_or(0);
     data.qvel[dof_adr] = 0.0;
     data.qvel[dof_adr + 1] = omega * TILT.sin();
     data.qvel[dof_adr + 2] = omega * TILT.cos();
 
-    let _ = data.forward(&model);
+    mujoco::forward(&model, &mut data);
 
     println!(
         "  Model: {} bodies, {} joints, {} sensors\n",
@@ -222,8 +222,8 @@ fn setup(
 fn update_hud(model: Res<PhysicsModel>, data: Res<PhysicsData>, mut hud: ResMut<PhysicsHud>) {
     hud.clear();
     hud.section("Gyro + Velocimeter");
-    let gyro = data.sensor_data(&model, 0);
-    let vel = data.sensor_data(&model, 1);
+    let gyro = sim_bridge::sensor_slice(&model, &data, 0).unwrap_or(&[0.0; 3]);
+    let vel = sim_bridge::sensor_slice(&model, &data, 1).unwrap_or(&[0.0; 3]);
     let gyro_mag = (gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2]).sqrt();
     let vel_mag = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
     hud.vec3("gyro", gyro, 3);
@@ -256,8 +256,9 @@ fn sensor_diagnostics(
     // Gyro == joint_qvel: 3D component-wise cross-check.
     // For a ball joint, qvel is angular velocity in body frame — same frame
     // the gyro reads in (site has no rotation offset).
-    let gyro = data.sensor_data(&model, 0);
-    let qvel = data.joint_qvel(&model, 0);
+    let gyro = sim_bridge::sensor_slice(&model, &data, 0).unwrap_or(&[0.0; 3]);
+    let dof_adr = usize::try_from(model.jnt_dofadr[0]).unwrap_or(0);
+    let qvel = &data.qvel[dof_adr..dof_adr + 3];
     let gyro_err =
         ((gyro[0] - qvel[0]).powi(2) + (gyro[1] - qvel[1]).powi(2) + (gyro[2] - qvel[2]).powi(2))
             .sqrt();
@@ -273,7 +274,7 @@ fn sensor_diagnostics(
     }
 
     // |velocimeter| ≈ Ω·L·sin(θ): analytical tip speed
-    let vel = data.sensor_data(&model, 1);
+    let vel = sim_bridge::sensor_slice(&model, &data, 1).unwrap_or(&[0.0; 3]);
     let vel_mag = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
     let vel_err = (vel_mag - expected_tip_speed).abs();
     if vel_err > val.vel_mag_max_err {

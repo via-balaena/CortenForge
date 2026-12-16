@@ -19,7 +19,8 @@
     clippy::cast_lossless
 )]
 
-use sim_core::ENABLE_ENERGY;
+use mujoco::EnableFlags;
+use sim_bridge::{forward_checked, load_xml, sensor_slice, step_checked, total_energy};
 
 // ── MJCF Models ────────────────────────────────────────────────────────────
 
@@ -159,8 +160,8 @@ fn check(name: &str, pass: bool, detail: &str) -> bool {
 // ── Check 1: Free-flight KE conservation ───────────────────────────────────
 
 fn check_1_free_flight_ke() -> (u32, u32) {
-    let model = sim_mjcf::load_model(FREE_FLIGHT_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(FREE_FLIGHT_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Initial velocity: linear [0.5, 0.3, 0] + angular [0.2, 0.1, 0.4]
     data.qvel[0] = 0.5;
@@ -170,16 +171,16 @@ fn check_1_free_flight_ke() -> (u32, u32) {
     data.qvel[4] = 0.1;
     data.qvel[5] = 0.4;
 
-    data.forward(&model).expect("forward");
-    let ke_initial = data.energy_kinetic;
+    forward_checked(&model, &mut data).expect("forward");
+    let ke_initial = data.energy[1];
 
     // Simulate 10 seconds
     let steps = 10_000; // 10s at dt=0.001
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let ke_final = data.energy_kinetic;
+    let ke_final = data.energy[1];
     let drift = (ke_final - ke_initial).abs();
 
     let p = check(
@@ -193,8 +194,8 @@ fn check_1_free_flight_ke() -> (u32, u32) {
 // ── Check 2: Free-flight linear momentum ───────────────────────────────────
 
 fn check_2_free_flight_linear_momentum() -> (u32, u32) {
-    let model = sim_mjcf::load_model(FREE_FLIGHT_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(FREE_FLIGHT_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qvel[0] = 0.5;
     data.qvel[1] = 0.3;
@@ -212,7 +213,7 @@ fn check_2_free_flight_linear_momentum() -> (u32, u32) {
 
     let steps = 10_000;
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let p_final = [
@@ -240,8 +241,8 @@ fn check_2_free_flight_linear_momentum() -> (u32, u32) {
 // ── Check 3: Free-flight angular momentum ──────────────────────────────────
 
 fn check_3_free_flight_angular_momentum() -> (u32, u32) {
-    let model = sim_mjcf::load_model(FREE_FLIGHT_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(FREE_FLIGHT_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qvel[0] = 0.5;
     data.qvel[1] = 0.3;
@@ -251,27 +252,20 @@ fn check_3_free_flight_angular_momentum() -> (u32, u32) {
     data.qvel[5] = 0.4;
 
     // Run forward to populate sensor data (triggers mj_subtree_vel)
-    data.forward(&model).expect("forward");
-    let sensor_adr = model.sensor_adr[0]; // subtreeangmom sensor
-    let l_initial = [
-        data.sensordata[sensor_adr],
-        data.sensordata[sensor_adr + 1],
-        data.sensordata[sensor_adr + 2],
-    ];
+    forward_checked(&model, &mut data).expect("forward");
+    let l_slice = sensor_slice(&model, &data, 0).expect("subtreeangmom sensor");
+    let l_initial = [l_slice[0], l_slice[1], l_slice[2]];
     let l_initial_mag = (l_initial[0].powi(2) + l_initial[1].powi(2) + l_initial[2].powi(2)).sqrt();
 
     let steps = 10_000;
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
     // Need a forward() to recompute sensors after final step
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let l_final = [
-        data.sensordata[sensor_adr],
-        data.sensordata[sensor_adr + 1],
-        data.sensordata[sensor_adr + 2],
-    ];
+    let l_slice = sensor_slice(&model, &data, 0).expect("subtreeangmom sensor");
+    let l_final = [l_slice[0], l_slice[1], l_slice[2]];
     let l_final_mag = (l_final[0].powi(2) + l_final[1].powi(2) + l_final[2].powi(2)).sqrt();
 
     let drift = (l_final_mag - l_initial_mag).abs();
@@ -305,17 +299,15 @@ const SYMMETRIC_MJCF: &str = r#"
 "#;
 
 fn check_4_free_flight_velocity_components() -> (u32, u32) {
-    let model = sim_mjcf::load_model(SYMMETRIC_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(SYMMETRIC_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let init_vel = [0.5, 0.3, 0.0, 0.2, 0.1, 0.4];
-    for i in 0..6 {
-        data.qvel[i] = init_vel[i];
-    }
+    data.qvel[..6].copy_from_slice(&init_vel);
 
     let steps = 10_000;
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let mut max_drift: f64 = 0.0;
@@ -338,19 +330,19 @@ fn check_4_free_flight_velocity_components() -> (u32, u32) {
 // ── Check 5: Undamped pendulum energy conservation ─────────────────────────
 
 fn check_5_pendulum_energy_conservation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(PENDULUM_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(PENDULUM_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at 45 degrees
     data.qpos[0] = std::f64::consts::FRAC_PI_4;
-    data.forward(&model).expect("forward");
-    let e_initial = data.total_energy();
+    forward_checked(&model, &mut data).expect("forward");
+    let e_initial = total_energy(&data);
 
     let steps = 10_000; // 10s
     let mut max_drift_pct: f64 = 0.0;
     for _ in 0..steps {
-        data.step(&model).expect("step");
-        let drift_pct = ((data.total_energy() - e_initial) / e_initial.abs()).abs() * 100.0;
+        step_checked(&model, &mut data).expect("step");
+        let drift_pct = ((total_energy(&data) - e_initial) / e_initial.abs()).abs() * 100.0;
         max_drift_pct = max_drift_pct.max(drift_pct);
     }
 
@@ -359,7 +351,7 @@ fn check_5_pendulum_energy_conservation() -> (u32, u32) {
         max_drift_pct < 0.5,
         &format!(
             "E_init={e_initial:.6}, E_final={:.6}, max_drift={max_drift_pct:.4}%",
-            data.total_energy()
+            total_energy(&data)
         ),
     );
     (u32::from(p), 1)
@@ -368,19 +360,19 @@ fn check_5_pendulum_energy_conservation() -> (u32, u32) {
 // ── Check 6: Pendulum energy partition ─────────────────────────────────────
 
 fn check_6_pendulum_energy_partition() -> (u32, u32) {
-    let model = sim_mjcf::load_model(PENDULUM_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(PENDULUM_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Start at 90 degrees (horizontal) for large energy partition
     data.qpos[0] = std::f64::consts::FRAC_PI_2;
-    data.forward(&model).expect("forward");
-    let pe_initial = data.energy_potential;
+    forward_checked(&model, &mut data).expect("forward");
+    let pe_initial = data.energy[0];
 
     // Simulate until pendulum reaches bottom (qpos crosses 0 going negative)
     let mut prev_qpos = data.qpos[0];
     let mut found_bottom = false;
     for _ in 0..5_000 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         let q = data.qpos[0];
         if prev_qpos > 0.0 && q <= 0.0 {
             found_bottom = true;
@@ -390,9 +382,9 @@ fn check_6_pendulum_energy_partition() -> (u32, u32) {
     }
 
     // At bottom: all PE drop should have converted to KE
-    let pe_drop = pe_initial - data.energy_potential;
+    let pe_drop = pe_initial - data.energy[0];
     let ke_ratio = if pe_drop.abs() > 1e-12 {
-        data.energy_kinetic / pe_drop
+        data.energy[1] / pe_drop
     } else {
         0.0
     };
@@ -402,7 +394,7 @@ fn check_6_pendulum_energy_partition() -> (u32, u32) {
         found_bottom && ke_ratio > 0.9,
         &format!(
             "at bottom: KE={:.6}, PE_drop={pe_drop:.6}, KE/PE_drop={ke_ratio:.4} (need >0.9)",
-            data.energy_kinetic,
+            data.energy[1],
         ),
     );
     (u32::from(p), 1)
@@ -411,11 +403,11 @@ fn check_6_pendulum_energy_partition() -> (u32, u32) {
 // ── Check 7: Elastic bounce energy ─────────────────────────────────────────
 
 fn check_7_elastic_bounce_energy() -> (u32, u32) {
-    let model = sim_mjcf::load_model(BOUNCE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(BOUNCE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
-    data.forward(&model).expect("forward");
-    let e_initial = data.total_energy();
+    forward_checked(&model, &mut data).expect("forward");
+    let e_initial = total_energy(&data);
 
     // Simulate to the apex after first bounce (vz crosses zero going negative).
     // Energy measured at apex is in free flight — no contact spring artifacts.
@@ -427,7 +419,7 @@ fn check_7_elastic_bounce_energy() -> (u32, u32) {
 
     for _ in 0..40_000 {
         // 20s at dt=0.0005
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         let z = data.qpos[2];
         let vz = data.qvel[2];
 
@@ -440,7 +432,7 @@ fn check_7_elastic_bounce_energy() -> (u32, u32) {
         // Apex: was rising, now falling (vz crosses zero going negative)
         if rising && prev_vz > 0.0 && vz <= 0.0 {
             found_apex = true;
-            e_at_apex = data.total_energy();
+            e_at_apex = total_energy(&data);
             break;
         }
         prev_vz = vz;
@@ -463,8 +455,8 @@ fn check_7_elastic_bounce_energy() -> (u32, u32) {
 // ── Check 8: Bounce height (restitution) ───────────────────────────────────
 
 fn check_8_bounce_height() -> (u32, u32) {
-    let model = sim_mjcf::load_model(BOUNCE_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(BOUNCE_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     let z_drop = data.qpos[2]; // initial height
     let sphere_r = 0.05;
@@ -477,7 +469,7 @@ fn check_8_bounce_height() -> (u32, u32) {
 
     for _ in 0..40_000 {
         // 20s at dt=0.0005
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
         let z = data.qpos[2];
         let vz = data.qvel[2];
 
@@ -516,20 +508,20 @@ fn check_8_bounce_height() -> (u32, u32) {
 // ── Check 9: Damped pendulum monotonic ─────────────────────────────────────
 
 fn check_9_damped_monotonic() -> (u32, u32) {
-    let model = sim_mjcf::load_model(DAMPED_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(DAMPED_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = std::f64::consts::FRAC_PI_4;
-    data.forward(&model).expect("forward");
-    let mut prev_energy = data.total_energy();
+    forward_checked(&model, &mut data).expect("forward");
+    let mut prev_energy = total_energy(&data);
 
     let steps = 10_000;
     let mut violations = 0u32;
     let mut max_increase: f64 = 0.0;
 
     for _ in 0..steps {
-        data.step(&model).expect("step");
-        let e = data.total_energy();
+        step_checked(&model, &mut data).expect("step");
+        let e = total_energy(&data);
         let increase = e - prev_energy;
         if increase > 1e-12 {
             violations += 1;
@@ -549,20 +541,20 @@ fn check_9_damped_monotonic() -> (u32, u32) {
 // ── Check 10: Damped pendulum dissipation ──────────────────────────────────
 
 fn check_10_damped_dissipation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(DAMPED_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(DAMPED_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     data.qpos[0] = std::f64::consts::FRAC_PI_4;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // Track max KE (occurs at first bottom swing) and final KE
     let steps = 10_000;
     let mut ke_max: f64 = 0.0;
     for _ in 0..steps {
-        data.step(&model).expect("step");
-        ke_max = ke_max.max(data.energy_kinetic);
+        step_checked(&model, &mut data).expect("step");
+        ke_max = ke_max.max(data.energy[1]);
     }
-    let ke_final = data.energy_kinetic;
+    let ke_final = data.energy[1];
 
     let remaining_pct = if ke_max > 1e-12 {
         (ke_final / ke_max) * 100.0
@@ -581,27 +573,27 @@ fn check_10_damped_dissipation() -> (u32, u32) {
 // ── Check 11: Energy flag disabled ─────────────────────────────────────────
 
 fn check_11_energy_flag_disabled() -> (u32, u32) {
-    let model = sim_mjcf::load_model(NO_ENERGY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(NO_ENERGY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Verify flag is not set
     assert!(
-        model.enableflags & ENABLE_ENERGY == 0,
+        model.opt.enableflags & EnableFlags::ENERGY.bits().cast_signed() == 0,
         "energy should be disabled"
     );
 
     data.qpos[0] = std::f64::consts::FRAC_PI_4;
 
     for _ in 0..100 {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
     let p = check(
         "Energy flag disabled",
-        data.energy_kinetic == 0.0 && data.energy_potential == 0.0,
+        data.energy[1] == 0.0 && data.energy[0] == 0.0,
         &format!(
             "KE={}, PE={} (both should be 0.0)",
-            data.energy_kinetic, data.energy_potential
+            data.energy[1], data.energy[0]
         ),
     );
     (u32::from(p), 1)
@@ -610,8 +602,8 @@ fn check_11_energy_flag_disabled() -> (u32, u32) {
 // ── Check 12: Multi-body conservation ──────────────────────────────────────
 
 fn check_12_multi_body_conservation() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MULTI_BODY_MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MULTI_BODY_MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
 
     // Give each body different velocities
     // Body 0 (world) has no DOFs. Bodies 1,2,3 each have 6 DOFs.
@@ -625,15 +617,15 @@ fn check_12_multi_body_conservation() -> (u32, u32) {
         data.qvel[i] = v;
     }
 
-    data.forward(&model).expect("forward");
-    let ke_initial = data.energy_kinetic;
+    forward_checked(&model, &mut data).expect("forward");
+    let ke_initial = data.energy[1];
 
     let steps = 10_000;
     for _ in 0..steps {
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
     }
 
-    let ke_final = data.energy_kinetic;
+    let ke_final = data.energy[1];
     let drift = (ke_final - ke_initial).abs();
 
     let p = check(

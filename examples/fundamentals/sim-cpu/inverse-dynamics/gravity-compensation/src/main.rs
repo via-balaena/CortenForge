@@ -3,7 +3,7 @@
 //! The simplest use of inverse dynamics: compute the torques that keep
 //! a two-link arm stationary at a non-vertical pose.
 //!
-//! With `qacc = 0` and `qvel = 0`, `data.inverse()` yields the pure
+//! With `qacc = 0` and `qvel = 0`, `mujoco::inverse()` yields the pure
 //! gravity compensation torques. These are applied as constant motor
 //! `ctrl` values — the arm should hold its pose indefinitely.
 //!
@@ -26,6 +26,7 @@
 )]
 
 use bevy::prelude::*;
+use mujoco::{MjData, MjModel};
 use sim_bevy::camera::OrbitCameraPlugin;
 use sim_bevy::examples::{
     PhysicsHud, ValidationHarness, render_physics_hud, spawn_example_camera, spawn_physics_hud,
@@ -36,7 +37,15 @@ use sim_bevy::model_data::{
     PhysicsAccumulator, PhysicsData, PhysicsModel, spawn_model_geoms, step_physics_realtime,
     sync_geom_transforms,
 };
-use sim_core::validation::{Check, print_report};
+use sim_bridge::{
+    Check, forward_checked, load_xml, print_report, sensor_id, sensor_slice, total_energy,
+};
+
+fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
+    sensor_id(model, name)
+        .and_then(|id| sensor_slice(model, data, id))
+        .and_then(|s| s.first().copied())
+}
 
 // ── MJCF Model ──────────────────────────────────────────────────────────────
 
@@ -110,8 +119,8 @@ fn main() {
                 .report_at(6.0)
                 .print_every(1.0)
                 .display(|m, d| {
-                    let s = d.sensor_scalar(m, "s_jpos").unwrap_or(0.0);
-                    let e = d.sensor_scalar(m, "e_jpos").unwrap_or(0.0);
+                    let s = sensor_scalar(m, d, "s_jpos").unwrap_or(0.0);
+                    let e = sensor_scalar(m, d, "e_jpos").unwrap_or(0.0);
                     format!(
                         "shoulder={s:.4} elbow={e:.4}  drift={:.1e}/{:.1e}",
                         (s - SHOULDER_INIT).abs(),
@@ -149,8 +158,8 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let model = sim_mjcf::load_model(MJCF).expect("MJCF should parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("MJCF should parse");
+    let mut data = mujoco::make_data(&model);
 
     // 1. Set desired pose, zero velocity
     data.qpos[0] = SHOULDER_INIT;
@@ -158,14 +167,14 @@ fn setup(
     // qvel is already zero from make_data()
 
     // 2. forward() computes M, qfrc_bias, kinematics
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
     // 3. Set qacc = 0 (we want zero acceleration — discard forward's qacc)
     data.qacc[0] = 0.0;
     data.qacc[1] = 0.0;
 
     // 4. inverse() → qfrc_inverse = holding torques
-    data.inverse(&model).expect("inverse");
+    mujoco::inverse(&model, &mut data);
 
     let shoulder_torque = data.qfrc_inverse[0];
     let elbow_torque = data.qfrc_inverse[1];
@@ -181,8 +190,8 @@ fn setup(
     println!();
 
     // 5. Apply holding torques as constant ctrl
-    data.set_ctrl(0, shoulder_torque);
-    data.set_ctrl(1, elbow_torque);
+    data.ctrl[0] = shoulder_torque;
+    data.ctrl[1] = elbow_torque;
 
     let mat_rod = materials.add(MetalPreset::BrushedMetal.material());
     let mat_tip = materials.add(MetalPreset::PolishedSteel.with_color(Color::srgb(0.85, 0.3, 0.2)));
@@ -230,8 +239,8 @@ fn update_hud(
     hud.clear();
     hud.section("Gravity Compensation");
 
-    let s_pos = data.sensor_scalar(&model, "s_jpos").unwrap_or(0.0);
-    let e_pos = data.sensor_scalar(&model, "e_jpos").unwrap_or(0.0);
+    let s_pos = sensor_scalar(&model, &data, "s_jpos").unwrap_or(0.0);
+    let e_pos = sensor_scalar(&model, &data, "e_jpos").unwrap_or(0.0);
     let s_drift = s_pos - SHOULDER_INIT;
     let e_drift = e_pos - ELBOW_INIT;
 
@@ -264,8 +273,8 @@ fn grav_comp_diagnostics(
     harness: Res<ValidationHarness>,
     mut val: ResMut<GravCompValidation>,
 ) {
-    let s_pos = data.sensor_scalar(&model, "s_jpos").unwrap_or(0.0);
-    let e_pos = data.sensor_scalar(&model, "e_jpos").unwrap_or(0.0);
+    let s_pos = sensor_scalar(&model, &data, "s_jpos").unwrap_or(0.0);
+    let e_pos = sensor_scalar(&model, &data, "e_jpos").unwrap_or(0.0);
 
     // Track maximum drift from initial pose
     let s_drift = (s_pos - SHOULDER_INIT).abs();
@@ -278,7 +287,7 @@ fn grav_comp_diagnostics(
     }
 
     // Track energy conservation
-    let energy = data.total_energy();
+    let energy = total_energy(&data);
     if val.initial_energy.is_none() && data.time > 0.01 {
         val.initial_energy = Some(energy);
     }

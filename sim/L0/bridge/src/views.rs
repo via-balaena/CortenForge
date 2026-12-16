@@ -1037,6 +1037,28 @@ pub fn jac_point(
     out
 }
 
+/// Compute translational and rotational Jacobians `(jacp, jacr)` (`3 × nv` each)
+/// at site `site` via `mujoco::core_util::jac_site`.
+#[must_use]
+pub fn jac_site(model: &MjModel, data: &MjData, site: usize) -> (DMatrix<f64>, DMatrix<f64>) {
+    let nv = dim(model.nv);
+    let mut pos_jac = DMatrix::zeros(3, nv);
+    let mut rot_jac = DMatrix::zeros(3, nv);
+    if nv == 0 {
+        return (pos_jac, rot_jac);
+    }
+    let mut lin = vec![0.0; 3 * nv];
+    let mut ang = vec![0.0; 3 * nv];
+    mujoco::core_util::jac_site(model, data, Some(&mut lin), Some(&mut ang), site);
+    for row in 0..3 {
+        for col in 0..nv {
+            pos_jac[(row, col)] = lin[row * nv + col];
+            rot_jac[(row, col)] = ang[row * nv + col];
+        }
+    }
+    (pos_jac, rot_jac)
+}
+
 /// Return whether MuJoCo's implicit Euler damping (`eulerdamp`) applies.
 ///
 /// True when neither `DisableFlags::EULERDAMP` nor `DisableFlags::DAMPER` is

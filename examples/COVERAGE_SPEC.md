@@ -98,7 +98,7 @@ integration tests — they find bugs that unit tests miss.
 
 ### Solvers & Integration
 - Newton ✓, PGS ✓, CG ✓ (comparison + comparison-visual + 3 per-solver)
-- Euler ✓, RK4 ✓, Implicit ✓, ImplicitFast ✓, ImplicitSpringDamper ✓ (comparison + comparison-visual + 5 per-integrator)
+- Euler ✓, RK4 ✓, Implicit ✓, ImplicitFast ✓, Discrete ✓ (comparison + comparison-visual + per-integrator)
 
 ### Constraint System
 - Contact ✓
@@ -134,7 +134,7 @@ integration tests — they find bugs that unit tests miss.
 - Fluid drag ✓ (fluid-drag, ellipsoid-drag — both inertia-box and ellipsoid models)
 - Wind ✓ (wind — on/off demonstration with pendulum + drifter)
 - Spring-damper response ✓ (spring-damper-tuning — underdamped/critical/overdamped)
-- ImplicitSpringDamper suppression ✓ (stress-test)
+- Implicit passive-force computation ✓ (stress-test)
 - Disable flags ✓ (stress-test)
 
 ### Advanced Features

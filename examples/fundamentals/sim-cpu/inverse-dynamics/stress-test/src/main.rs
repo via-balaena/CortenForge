@@ -19,7 +19,9 @@
     clippy::cast_lossless
 )]
 
-use sim_core::mj_jac_site;
+use sim_bridge::{
+    dense_mass_matrix, dim, forward_checked, jac_site, load_xml, site_id, site_xpos, step_checked,
+};
 
 // ── Shared MJCF ─────────────────────────────────────────────────────────────
 
@@ -142,8 +144,9 @@ fn main() {
 // ── 1. Formula: qfrc_inverse == M*qacc + bias - passive - constraint ────────
 
 fn test_formula() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nv = dim(model.nv);
 
     data.qpos[0] = 0.8;
     data.qpos[1] = -0.4;
@@ -153,14 +156,15 @@ fn test_formula() -> (u32, u32) {
     data.ctrl[1] = -1.5;
     data.qfrc_applied[0] = 2.0;
 
-    data.forward(&model).expect("forward");
-    data.inverse(&model).expect("inverse");
+    forward_checked(&model, &mut data).expect("forward");
+    mujoco::inverse(&model, &mut data);
 
+    let qm = dense_mass_matrix(&model, &data);
     let mut max_err: f64 = 0.0;
-    for dof in 0..model.nv {
+    for dof in 0..nv {
         let mut m_qacc = 0.0;
-        for j in 0..model.nv {
-            m_qacc += data.qM[(dof, j)] * data.qacc[j];
+        for j in 0..nv {
+            m_qacc += qm[(dof, j)] * data.qacc[j];
         }
         let formula =
             m_qacc + data.qfrc_bias[dof] - data.qfrc_passive[dof] - data.qfrc_constraint[dof];
@@ -179,8 +183,9 @@ fn test_formula() -> (u32, u32) {
 // ── 2. Round-trip: qfrc_inverse == qfrc_applied + qfrc_actuator ─────────────
 
 fn test_round_trip() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nv = dim(model.nv);
 
     data.qpos[0] = 0.5;
     data.qpos[1] = -0.3;
@@ -191,11 +196,11 @@ fn test_round_trip() -> (u32, u32) {
     data.qfrc_applied[0] = 1.0;
     data.qfrc_applied[1] = -0.5;
 
-    data.forward(&model).expect("forward");
-    data.inverse(&model).expect("inverse");
+    forward_checked(&model, &mut data).expect("forward");
+    mujoco::inverse(&model, &mut data);
 
     let mut max_err: f64 = 0.0;
-    for i in 0..model.nv {
+    for i in 0..nv {
         let expected = data.qfrc_applied[i] + data.qfrc_actuator[i];
         let err = (data.qfrc_inverse[i] - expected).abs();
         max_err = max_err.max(err);
@@ -223,14 +228,15 @@ fn test_freefall() -> (u32, u32) {
       </worldbody>
     </mujoco>"#;
 
-    let model = sim_mjcf::load_model(mjcf).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(mjcf).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nv = dim(model.nv);
 
-    data.forward(&model).expect("forward");
-    data.inverse(&model).expect("inverse");
+    forward_checked(&model, &mut data).expect("forward");
+    mujoco::inverse(&model, &mut data);
 
     let mut max_inv: f64 = 0.0;
-    for i in 0..model.nv {
+    for i in 0..nv {
         max_inv = max_inv.max(data.qfrc_inverse[i].abs());
     }
 
@@ -245,21 +251,22 @@ fn test_freefall() -> (u32, u32) {
 // ── 4. Gravity compensation: arm holds pose ─────────────────────────────────
 
 fn test_gravity_comp() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let nv = dim(model.nv);
     let mut passed = 0u32;
 
     // Set pose, compute holding torques
     data.qpos[0] = 0.785;
     data.qpos[1] = -0.524;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
     data.qacc[0] = 0.0;
     data.qacc[1] = 0.0;
-    data.inverse(&model).expect("inverse");
+    mujoco::inverse(&model, &mut data);
 
     // Check: inv == bias (static case)
     let mut bias_err: f64 = 0.0;
-    for i in 0..model.nv {
+    for i in 0..nv {
         bias_err = bias_err.max((data.qfrc_inverse[i] - data.qfrc_bias[i]).abs());
     }
     passed += u32::from(check(
@@ -288,15 +295,15 @@ fn test_gravity_comp() -> (u32, u32) {
     data.qpos[1] = init[1];
     data.qvel[0] = 0.0;
     data.qvel[1] = 0.0;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let steps = (5.0 / model.timestep).round() as usize;
+    let steps = (5.0 / model.opt.timestep).round() as usize;
     let mut max_drift: f64 = 0.0;
 
     for _ in 0..steps {
-        data.set_ctrl(0, tau[0]);
-        data.set_ctrl(1, tau[1]);
-        data.step(&model).expect("step");
+        data.ctrl[0] = tau[0];
+        data.ctrl[1] = tau[1];
+        step_checked(&model, &mut data).expect("step");
 
         let s_drift = (data.qpos[0] - init[0]).abs();
         let e_drift = (data.qpos[1] - init[1]).abs();
@@ -315,13 +322,13 @@ fn test_gravity_comp() -> (u32, u32) {
 // ── 5. Dynamic tracking: inverse→forward replay ─────────────────────────────
 
 fn test_dynamic_tracking() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let dt = model.timestep;
+    let model = load_xml(MJCF).expect("parse");
+    let dt = model.opt.timestep;
     let duration = 5.0;
     let steps = (duration / dt).round() as usize;
 
     // Phase 1: compute torque profile
-    let mut inv_data = model.make_data();
+    let mut inv_data = mujoco::make_data(&model);
     let mut torques = Vec::with_capacity(steps);
 
     for i in 0..steps {
@@ -332,28 +339,28 @@ fn test_dynamic_tracking() -> (u32, u32) {
         inv_data.qpos[1] = qpos[1];
         inv_data.qvel[0] = qvel[0];
         inv_data.qvel[1] = qvel[1];
-        inv_data.forward(&model).expect("forward");
+        forward_checked(&model, &mut inv_data).expect("forward");
         inv_data.qacc[0] = qacc[0];
         inv_data.qacc[1] = qacc[1];
-        inv_data.inverse(&model).expect("inverse");
+        mujoco::inverse(&model, &mut inv_data);
         torques.push([inv_data.qfrc_inverse[0], inv_data.qfrc_inverse[1]]);
     }
 
     // Phase 2: replay
-    let mut fwd_data = model.make_data();
+    let mut fwd_data = mujoco::make_data(&model);
     let (q0, v0, _) = trajectory(0.0);
     fwd_data.qpos[0] = q0[0];
     fwd_data.qpos[1] = q0[1];
     fwd_data.qvel[0] = v0[0];
     fwd_data.qvel[1] = v0[1];
-    fwd_data.forward(&model).expect("forward");
+    forward_checked(&model, &mut fwd_data).expect("forward");
 
     let mut max_err: f64 = 0.0;
 
     for (i, tau) in torques.iter().enumerate() {
-        fwd_data.set_ctrl(0, tau[0]);
-        fwd_data.set_ctrl(1, tau[1]);
-        fwd_data.step(&model).expect("step");
+        fwd_data.ctrl[0] = tau[0];
+        fwd_data.ctrl[1] = tau[1];
+        step_checked(&model, &mut fwd_data).expect("step");
 
         let t = (i + 1) as f64 * dt;
         let (qd, _, _) = trajectory(t);
@@ -373,28 +380,26 @@ fn test_dynamic_tracking() -> (u32, u32) {
 // ── 6. Jacobian ─────────────────────────────────────────────────────────────
 
 fn test_jacobian() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let mut data = model.make_data();
-    let site_id = model.site_id("end_effector").expect("site");
+    let model = load_xml(MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let site = site_id(&model, "end_effector").expect("site");
+    let nv = dim(model.nv);
     let mut passed = 0u32;
 
     // 6a. Dimensions
-    data.forward(&model).expect("forward");
-    let (jacp, jacr) = mj_jac_site(&model, &data, site_id);
-    let dims_ok = jacp.nrows() == 3
-        && jacp.ncols() == model.nv
-        && jacr.nrows() == 3
-        && jacr.ncols() == model.nv;
+    forward_checked(&model, &mut data).expect("forward");
+    let (jacp, jacr) = jac_site(&model, &data, site);
+    let dims_ok =
+        jacp.nrows() == 3 && jacp.ncols() == nv && jacr.nrows() == 3 && jacr.ncols() == nv;
     passed += u32::from(check(
         "Dimensions 3×nv",
         dims_ok,
         &format!(
-            "jacp={}x{}, jacr={}x{} (expect 3x{})",
+            "jacp={}x{}, jacr={}x{} (expect 3x{nv})",
             jacp.nrows(),
             jacp.ncols(),
             jacr.nrows(),
             jacr.ncols(),
-            model.nv
         ),
     ));
 
@@ -411,28 +416,29 @@ fn test_jacobian() -> (u32, u32) {
     // 6c. Velocity match (central FD)
     data.qpos[0] = 1.0;
     data.qpos[1] = -0.5;
-    data.forward(&model).expect("forward");
+    forward_checked(&model, &mut data).expect("forward");
 
-    let dt = model.timestep;
+    let dt = model.opt.timestep;
     let mut max_rel_err: f64 = 0.0;
     let mut samples = 0u64;
     let mut prev_pos: Option<[f64; 3]> = None;
 
     for _ in 0..3000 {
-        let ee = data.site_xpos[site_id];
+        let ee = site_xpos(&data, site);
         let before = [ee.x, ee.y, ee.z];
 
-        let (jp, _) = mj_jac_site(&model, &data, site_id);
+        let (jp, _) = jac_site(&model, &data, site);
         let mut v_pred = [0.0; 3];
         for row in 0..3 {
-            for col in 0..model.nv {
+            for col in 0..nv {
                 v_pred[row] += jp[(row, col)] * data.qvel[col];
             }
         }
 
-        data.step(&model).expect("step");
+        step_checked(&model, &mut data).expect("step");
+        forward_checked(&model, &mut data).expect("forward");
 
-        let ee_after = data.site_xpos[site_id];
+        let ee_after = site_xpos(&data, site);
         let after = [ee_after.x, ee_after.y, ee_after.z];
 
         if let Some(prev) = prev_pos {
@@ -472,9 +478,9 @@ fn test_jacobian() -> (u32, u32) {
 // ── 7. Torque profile properties ────────────────────────────────────────────
 
 fn test_torque_profile() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let mut data = model.make_data();
-    let dt = model.timestep;
+    let model = load_xml(MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
+    let dt = model.opt.timestep;
     let mut passed = 0u32;
 
     let mut shoulder_peak: f64 = 0.0;
@@ -492,10 +498,10 @@ fn test_torque_profile() -> (u32, u32) {
         data.qpos[1] = qpos[1];
         data.qvel[0] = qvel[0];
         data.qvel[1] = qvel[1];
-        data.forward(&model).expect("forward");
+        forward_checked(&model, &mut data).expect("forward");
         data.qacc[0] = qacc[0];
         data.qacc[1] = qacc[1];
-        data.inverse(&model).expect("inverse");
+        mujoco::inverse(&model, &mut data);
 
         let s_tau = data.qfrc_inverse[0];
         let e_tau = data.qfrc_inverse[1];
@@ -531,19 +537,20 @@ fn test_torque_profile() -> (u32, u32) {
 // ── 8. Body accumulators ────────────────────────────────────────────────────
 
 fn test_body_accumulators() -> (u32, u32) {
-    let model = sim_mjcf::load_model(MJCF).expect("parse");
-    let mut data = model.make_data();
+    let model = load_xml(MJCF).expect("parse");
+    let mut data = mujoco::make_data(&model);
     let mut passed = 0u32;
 
     data.qpos[0] = 0.5;
-    data.forward(&model).expect("forward");
-    data.inverse(&model).expect("inverse");
+    forward_checked(&model, &mut data).expect("forward");
+    mujoco::inverse(&model, &mut data);
+    mujoco::rne_post_constraint(&model, &mut data);
 
     // cacc should be non-zero under gravity
     let mut cacc_mag: f64 = 0.0;
-    for body in 1..model.nbody {
+    for body in 1..dim(model.nbody) {
         for i in 0..6 {
-            cacc_mag = cacc_mag.max(data.cacc[body][i].abs());
+            cacc_mag = cacc_mag.max(data.cacc[6 * body + i].abs());
         }
     }
     passed += u32::from(check(
@@ -564,15 +571,16 @@ fn test_body_accumulators() -> (u32, u32) {
       </worldbody>
     </mujoco>"#;
 
-    let m2 = sim_mjcf::load_model(mjcf_free).expect("parse");
-    let mut d2 = m2.make_data();
-    // xfrc_applied is a Cartesian force and torque on the body, world frame
-    d2.xfrc_applied[1].force[0] = 10.0; // 10 N in x on body 1
-    d2.forward(&m2).expect("forward");
-    d2.inverse(&m2).expect("inverse");
+    let m2 = load_xml(mjcf_free).expect("parse");
+    let mut d2 = mujoco::make_data(&m2);
+    // xfrc_applied is [fx, fy, fz, tx, ty, tz] in world frame per body
+    d2.xfrc_applied[6] = 10.0; // 10 N in x on body 1
+    forward_checked(&m2, &mut d2).expect("forward");
+    mujoco::inverse(&m2, &mut d2);
+    mujoco::rne_post_constraint(&m2, &mut d2);
 
-    // cfrc_ext[1] should reflect the applied Cartesian force
-    let fx = d2.cfrc_ext[1][3].abs() + d2.cfrc_ext[1][4].abs() + d2.cfrc_ext[1][5].abs();
+    // cfrc_ext[1] ([tx, ty, tz, fx, fy, fz]) should reflect the applied Cartesian force
+    let fx = d2.cfrc_ext[6 + 3].abs() + d2.cfrc_ext[6 + 4].abs() + d2.cfrc_ext[6 + 5].abs();
     passed += u32::from(check(
         "cfrc_ext reflects xfrc_applied",
         fx > 1.0,

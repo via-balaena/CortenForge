@@ -13,8 +13,10 @@ publish = false
 example_kind = "validator"
 
 [dependencies]
-# MJCF scene loader for the example physics scene
-sim-mjcf = { workspace = true }
+# Pure-Rust MuJoCo physics engine
+mujoco = { workspace = true }
+# Layer-0 bridge: nalgebra views, loaders, validation trackers
+sim-bridge = { workspace = true }
 
 [lints]
 workspace = true
