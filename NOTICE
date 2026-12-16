@@ -1,17 +1,19 @@
 CortenForge
 Copyright 2024-2026 Via Balaena
 
-Licensed under either of the Apache License, Version 2.0, or the MIT license,
-at your option. You may obtain copies in the accompanying LICENSE-APACHE and
-LICENSE-MIT files, or at http://www.apache.org/licenses/LICENSE-2.0 and
-http://opensource.org/licenses/MIT respectively.
+Most crates in CortenForge are licensed under either of the Apache License,
+Version 2.0, or the MIT license, at your option. See the accompanying
+LICENSE-APACHE and (for dual-licensed crates) LICENSE-MIT files, or
+https://www.apache.org/licenses/LICENSE-2.0 and
+https://opensource.org/licenses/MIT respectively.
 
 This NOTICE accompanies the Apache-2.0 license. The crates carrying portions
 ported from MuJoCo (`cortenforge-geometry`, and in this repository `sim-gpu`)
 and OpenSim (`cortenforge-sim-bridge`), named under MUJOCO and OPENSIM below,
 are licensed under the Apache License, Version 2.0 alone (not under the MIT
-option). For the rest of CortenForge, recipients who take the software under
-the MIT license instead are bound only by that license's terms.
+option; their packages ship LICENSE-APACHE and this NOTICE). For the rest of
+CortenForge, recipients who take the software under the MIT license instead
+are bound only by that license's terms.
 
 ------------------------------------------------------------------------------
 DISCLAIMER
@@ -89,6 +91,10 @@ notices, as they stand at OpenSim 4.6:
     Copyright (c) 2005-2017 Stanford University and the Authors
     Copyright (c) 2012 Stanford University and the Authors
     Author(s): Matthew Millard, Thomas Uchida, Ajay Seth
+
+    If you use plugins, models, or other components contributed by your fellow
+    researchers, you must acknowledge their work as described in the license
+    that accompanies each of these files.
 
 CortenForge is not affiliated with, sponsored by, or endorsed by Stanford
 University or the OpenSim project.

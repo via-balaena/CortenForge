@@ -90,4 +90,5 @@ by Google DeepMind, Stanford University or the OpenSim project.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-dual licensed as above, without any additional terms or conditions.
+licensed as above (dual-licensed under Apache-2.0 OR MIT, or under Apache-2.0
+alone for Apache-2.0-only crates), without any additional terms or conditions.
