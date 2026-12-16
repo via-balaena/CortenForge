@@ -34,8 +34,8 @@ use cortenforge::{cf_geometry, cf_spatial, mesh, sim};
 ## Disclaimer
 
 CortenForge is general-purpose research and engineering software, provided
-**as is** under MIT or Apache-2.0 at your option, **without warranty of any
-kind**. **It is not a medical device** and makes no medical, therapeutic, or
+**as is** under its open-source license (see [License](#license) below),
+**without warranty of any kind**. **It is not a medical device** and makes no medical, therapeutic, or
 health claims. You use it, and make and use anything created with it,
 **entirely at your own risk**: you alone are responsible for deciding whether a
 design is fit for what you intend to do with it, and for the materials,

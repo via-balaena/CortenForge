@@ -1,3 +1,11 @@
+// Copyright 2024-2026 Via Balaena
+//
+// Portions (`mapped_lines`, ported from `LineCoverageIterator` / `LineCoverageStats`
+// in `llvm/lib/ProfileData/Coverage/CoverageMapping.cpp`) are adapted from the LLVM
+// Project under the Apache License v2.0 with LLVM Exceptions
+// (SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception;
+// see https://llvm.org/LICENSE.txt).
+
 //! Production-only line coverage: the denominator the Coverage criterion is about.
 //!
 //! The instrumented run measures *test* binaries (see [`crate::coverage_run`]
@@ -823,7 +831,9 @@ fn is_start_of_region(s: &Seg) -> bool {
 /// Execution count per *mapped* line of one file.
 ///
 /// Ported from LLVM's `LineCoverageIterator` / `LineCoverageStats`
-/// (`CoverageMapping.cpp`). Segments mark region **boundaries**, so lines
+/// (`llvm/lib/ProfileData/Coverage/CoverageMapping.cpp`, licensed under the
+/// Apache License v2.0 with LLVM Exceptions; see the file-level notice above).
+/// Segments mark region **boundaries**, so lines
 /// between two boundaries carry the enclosing ("wrapped") region's count and
 /// must be filled in; counting only the lines that own a segment undercounts
 /// the denominator by 9-26 % across the seven crates measured here.

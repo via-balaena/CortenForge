@@ -1,10 +1,11 @@
 # Disclaimer
 
 CortenForge — including the **Cendrillon** application — is general-purpose
-research and engineering software, provided by Via Balaena **AS IS** under the
-[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option, **without
-warranty of any kind**, including merchantability, fitness for a particular
-purpose, accuracy, or safety.
+research and engineering software, provided by Via Balaena **AS IS** under its
+open-source license ([MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) for
+most crates; [Apache-2.0](LICENSE-APACHE) alone for crates carrying Apache-2.0
+upstream ports), **without warranty of any kind**, including merchantability,
+fitness for a particular purpose, accuracy, or safety.
 
 **It is not a medical device** and makes no medical, therapeutic, or health
 claims. It is not cleared or approved by the FDA, CE, or any regulatory body.

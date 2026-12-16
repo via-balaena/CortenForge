@@ -22,8 +22,14 @@ concern; see recon risk R5).
 - **Source:** `opensim-org/opensim-core`, path
   `Bindings/Python/tutorials/resources/Tutorial 4/gait2392.osim`, branch `main`,
   fetched 2026-06-07.
-- **License:** **Apache-2.0** (the opensim-core repo license). `LICENSE.txt` and `NOTICE`
-  in this directory are copied verbatim from opensim-core.
+- **License:** Distributed in `opensim-org/opensim-core` under **Apache-2.0**
+  (`LICENSE.txt` and `NOTICE` in this directory are copied verbatim from
+  `opensim-core`). Note that the `<credits>` element inside `gait2392.osim`
+  itself carries a **Creative Commons Attribution 3.0 (`CC-BY-3.0`)** credit
+  statement naming Delp et al. (1990), Thelen, Seth, Anderson, and Stanford
+  University (`http://creativecommons.org/licenses/by/3.0/`). This directory is
+  strictly a repository test asset (`sim-conformance-tests` is `publish = false`)
+  and is never packaged into any published CortenForge crate.
 - **Why this copy and not the canonical generic model:** the canonical *generic* template
   `Models/Gait2392_Simbody/gait2392_thelen2003muscle.osim` (Model `3DGaitModel2392`,
   Thelen muscles, Version 40000) lives in `opensim-org/opensim-models`, which ships **no
