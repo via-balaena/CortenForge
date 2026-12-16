@@ -88,5 +88,4 @@ allow-git = []
 [sources.allow-org]
 github = [
     "cortenforge",
-    "via-balaena",
 ]

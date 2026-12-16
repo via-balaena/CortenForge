@@ -844,7 +844,7 @@ cf-device-types = { path = "design/cf-device-types", version = "=0.9.0", package
 cf-device-geometry = { path = "design/cf-device-geometry" }
 
 # Sim domain - Layer 0 (Bevy-free)
-mujoco = { git = "https://github.com/via-balaena/mujoco.git", rev = "3a846f600", package = "cortenforge-mj", features = ["extensions"] }
+mujoco = { version = "0.1.0", package = "cortenforge-mj", features = ["extensions"] }
 sim-types = { path = "sim/L0/types", version = "=0.9.0", package = "cortenforge-sim-types" }
 sim-bridge = { path = "sim/L0/bridge", version = "=0.9.0", package = "cortenforge-sim-bridge" }
 sim-core-benches = { path = "sim/L0/core-benches" }

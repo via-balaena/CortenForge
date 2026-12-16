@@ -2778,7 +2778,8 @@ dependencies = [
 [[package]]
 name = "cortenforge-mj"
 version = "0.1.0"
-source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4703ea5622c85d4afd7ad131a7f2e3b3cccde254cc3819927c7e6eff753b0737"
 dependencies = [
  "cortenforge-mj-batch",
  "cortenforge-mj-compile",
@@ -2789,7 +2790,8 @@ dependencies = [
 [[package]]
 name = "cortenforge-mj-batch"
 version = "0.1.0"
-source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "209f14d390473e70ab33ec554040b21da305a8cb45e24b21ee498f3685f3978c"
 dependencies = [
  "cortenforge-mj-engine",
  "cortenforge-mj-types",
@@ -2798,7 +2800,8 @@ dependencies = [
 [[package]]
 name = "cortenforge-mj-compile"
 version = "0.1.0"
-source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "133610c68d2dfbb058ecf281ca2949d59b5cb0367eff2a50d77e20b108aa8fde"
 dependencies = [
  "cortenforge-mj-engine",
  "cortenforge-mj-qhull",
@@ -2808,7 +2811,8 @@ dependencies = [
 [[package]]
 name = "cortenforge-mj-engine"
 version = "0.1.0"
-source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1a4fe4c35a636ca96eb7b833c10a632a38ee2dac7e5b80ef181e81e15243be"
 dependencies = [
  "cortenforge-mj-types",
 ]
@@ -2816,12 +2820,14 @@ dependencies = [
 [[package]]
 name = "cortenforge-mj-qhull"
 version = "0.1.0"
-source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41cdb22cf353270c04f9a6bc3fb324676b2b9738f864fa95207934c98ef3c4cd"
 
 [[package]]
 name = "cortenforge-mj-types"
 version = "0.1.0"
-source = "git+https://github.com/via-balaena/mujoco.git?rev=3a846f600#3a846f6009851c6e8f28d1de1786847eeadcfead"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de964229cecea1404aabaf5116b1a2f9e808db5a3fa7c13e57d6f7b7cf99e670"
 dependencies = [
  "serde",
 ]
