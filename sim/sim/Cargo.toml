@@ -3,7 +3,7 @@
 # This umbrella crate re-exports the headless CortenForge simulation spine —
 # pure-Rust MuJoCo rigid dynamics (`mujoco`) + Layer-0 bridge (`sim-bridge`),
 # soft-FEM (`sim-soft`), the L1 soft↔rigid coupling keystone (`sim-coupling`),
-# and the learning/optimization stack (`ml-chassis`/`rl`/`opt`/`thermostat`).
+# and the learning/optimization stack (`ml-chassis`/`rl`/`opt`).
 # Users depend on this single crate to get the full headless sim toolkit.
 # Bevy/GUI/GPU crates are deliberately excluded so this stays headless.
 
@@ -54,7 +54,3 @@ sim-coupling = { workspace = true }
 sim-ml-chassis = { workspace = true }
 sim-rl = { workspace = true }
 sim-opt = { workspace = true }
-
-# Thermodynamic-computing track
-sim-thermostat = { workspace = true }
-sim-therm-env = { workspace = true }

@@ -601,8 +601,7 @@ jobs:
           - id: 3
             crates: cortenforge-sim-soft sim-gpu cortenforge-sim-types cortenforge-sim-bridge
               sim-truss sim-gpu-benches cortenforge-sim-soft-explicit sim-wgsl-gen sim-cuda
-              cortenforge-sim-therm-env cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cf-cast-cli cortenforge-sim
-              pbit-analyze pbit-fw-core
+              cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cf-cast-cli cortenforge-sim
               cortenforge-mesh-types cortenforge-mesh-io cortenforge-mesh-repair cortenforge-mesh-loft cortenforge-mesh-select cortenforge-mesh-sdf cortenforge-mesh-offset
               cortenforge-mesh-shell cortenforge-mesh-measure cortenforge-mesh-printability cortenforge-mesh-lattice cortenforge-mesh
               cortenforge cf-msk-lib cf-mjcf-emit cf-osim
@@ -730,12 +729,12 @@ jobs:
             # the settled contact set, pinned against MuJoCo. `run-validators`
             # cannot cover them: it runs `cargo run`, which never builds a test
             # target.
-            crates: sim-conformance-tests cortenforge-sim-coupling cf-fsu-model sim-rl-baselines
+            crates: sim-conformance-tests cortenforge-sim-coupling cf-fsu-model
               example-contact-filtering-bitmask
               example-contact-filtering-exclude-pairs
               example-contact-filtering-ghost-layers
           - id: 2
-            crates: cortenforge-sim-thermostat cortenforge-sim-opt cortenforge-mesh-printability cortenforge-sim-soft-explicit
+            crates: cortenforge-sim-opt cortenforge-mesh-printability cortenforge-sim-soft-explicit
           - id: 3
             crates: cortenforge-sim-ml-chassis cortenforge-sim-rl cf-codesign
     steps:

@@ -22,7 +22,6 @@
 //! - `sim::soft` — backward-Euler soft-body FEM with IFT gradients.
 //! - `sim::coupling` — differentiable soft↔rigid coupling.
 //! - `sim::ml_chassis` / `sim::rl` / `sim::opt` — the learning + optimization stack.
-//! - `sim::thermostat` / `sim::therm_env` — thermodynamic computing.
 //!
 //! ### Mesh processing (`feature = "mesh"`, on by default)
 //! The full mesh toolkit, one umbrella (`cortenforge::mesh`):

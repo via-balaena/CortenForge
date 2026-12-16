@@ -2784,8 +2784,6 @@ const COVERAGE_REPORT_ONLY: &[&str] = &[
     "cf-studio-gui",
     // 0.0 % of 131 lines — shared helper library for the ML examples.
     "example-ml-shared",
-    // 69.6 %, 25 lines short.
-    "pbit-analyze",
     // 71.1 %, 13 lines short.
     "cf-anthro",
     // 74.8-74.9 %, ONE line short. Left on the list rather than quietly fixed:

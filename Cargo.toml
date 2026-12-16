@@ -120,15 +120,6 @@ members = [
     # Umbrella crate (re-exports all mesh-* crates)
     "mesh/mesh",
 
-    # Examples — thermo (D4 physical-pbit arc)
-    "examples/thermo/bistable-pbit",
-
-    # Firmware — D4 physical-pbit (host-testable core; embedded binary is excluded)
-    "firmware/pbit-fw-core",
-
-    # Tools — D4 physical-pbit analysis/calibration
-    "tools/pbit-analyze",
-
     # Examples — fundamentals
     "examples/fundamentals/design/hello-solid",
     "examples/fundamentals/design/bio-shapes",
@@ -506,10 +497,7 @@ members = [
     "sim/L0/ml-chassis",
     "sim/L0/ml-chassis-benches",
     "sim/L0/rl",
-    "sim/L0/rl-baselines",
-    "sim/L0/thermostat",
     "sim/L0/opt",
-    "sim/L0/therm-env",
     "sim/L0/soft",
     "sim/L0/soft-explicit",
     "sim/L0/wgsl-gen",
@@ -806,8 +794,6 @@ cf-cast = { path = "design/cf-cast" }
 # Also builds the `cf-cast-cli` binary.
 cf-cast-cli = { path = "tools/cf-cast-cli" }
 
-# D4 physical-pbit (firmware core + analysis tool)
-pbit-fw-core = { path = "firmware/pbit-fw-core" }
 
 # The SDK facade — apps depend on this single crate (see MISSION.md).
 # default-features off at the workspace baseline so each consumer opts into
@@ -854,10 +840,7 @@ sim-cuda = { path = "sim/L0/cuda" }
 sim-ml-chassis ={ path = "sim/L0/ml-chassis", version = "=0.9.0", package = "cortenforge-sim-ml-chassis" }
 sim-ml-chassis-benches = { path = "sim/L0/ml-chassis-benches" }
 sim-rl = { path = "sim/L0/rl", version = "=0.9.0", package = "cortenforge-sim-rl" }
-sim-rl-baselines = { path = "sim/L0/rl-baselines" }
-sim-thermostat = { path = "sim/L0/thermostat", version = "=0.9.0", package = "cortenforge-sim-thermostat" }
 sim-opt = { path = "sim/L0/opt", version = "=0.9.0", package = "cortenforge-sim-opt" }
-sim-therm-env = { path = "sim/L0/therm-env", version = "=0.9.0", package = "cortenforge-sim-therm-env" }
 sim-soft = { path = "sim/L0/soft", version = "=0.9.0", package = "cortenforge-sim-soft" }
 sim-soft-explicit = { path = "sim/L0/soft-explicit", version = "=0.9.0", package = "cortenforge-sim-soft-explicit" }
 sim-wgsl-gen = { path = "sim/L0/wgsl-gen" }
