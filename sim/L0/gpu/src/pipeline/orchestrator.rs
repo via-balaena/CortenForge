@@ -129,6 +129,7 @@ impl GpuStepStats {
 ///
 /// Runs before GPU adapter creation so unsupported models fail deterministically
 /// on every host.
+// Exact `!= 0.0` checks detect non-default model parameters (`jnt_stiffness`, `density`, `viscosity`, etc.).
 #[allow(clippy::float_cmp)]
 fn validate_model(model: &MjModel) -> Result<(), GpuPipelineError> {
     let nv = dim(model.nv);
