@@ -46,7 +46,7 @@ sim-soft = { workspace = true }
 # Loading is fully penalty-mediated through contact (rigid intrusion
 # probe drives the cavity wall); no distributed pressure. Same idiom
 # as rows 18 + 20.
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # `Point3` + `IndexedMesh` + `AttributedMesh` for the z-slab per-tet
 # centroid PLY emit (`material_id` categorical + `displacement_magnitude`
 # sequential, per pattern (aa) for hollow / interior-cavity bodies).

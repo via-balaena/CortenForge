@@ -2,8 +2,8 @@
 //! drift Jacobian and the friction-tangential material / coefficient time-adjoints.
 
 use crate::write_xfrc_from_torque_force;
+use sim_autograd::{Tape, Tensor};
 use sim_bridge::{body_xpos, forward_checked, step_checked};
-use sim_ml_chassis::{Tape, Tensor};
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, Solver, Tet4, Vec3};
 
 use crate::StaggeredCoupling;

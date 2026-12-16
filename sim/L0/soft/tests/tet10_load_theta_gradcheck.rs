@@ -20,7 +20,7 @@
     clippy::cast_possible_truncation
 )]
 
-use sim_ml_chassis::{Tape, Tensor, Var};
+use sim_autograd::{Tape, Tensor, Var};
 use sim_soft::element::Tet10;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet10NHSolver, HandBuiltTetMesh, IndexOp, LoadAxis,

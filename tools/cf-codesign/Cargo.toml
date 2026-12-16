@@ -22,7 +22,7 @@ mujoco = { workspace = true }
 # trajectory Jacobians for sim-to-real calibration.
 sim-bridge = { workspace = true }
 # The gradient optimizer (Adam) — reused, not reinvented (sim-opt is gradient-free).
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # The linear truss (bar-element) solver — the structural forward model behind the
 # lattice design axis: per-strut areas are the design variables in `LatticeTarget`,
 # and its analytic compliance sensitivity `∂C/∂Aₑ` is the gradient consumed here.

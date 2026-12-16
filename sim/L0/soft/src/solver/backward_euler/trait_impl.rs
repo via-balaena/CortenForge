@@ -1,6 +1,6 @@
 //! `impl Solver for` [`CpuNewtonSolver`](super::CpuNewtonSolver).
 
-use sim_ml_chassis::{Tensor, Var};
+use sim_autograd::{Tensor, Var};
 
 use crate::contact::{ActivePairsFor, ContactModel};
 use crate::element::Element;

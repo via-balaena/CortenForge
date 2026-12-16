@@ -120,7 +120,7 @@ use anyhow::{Context, Result};
 use approx::assert_relative_eq;
 use nalgebra::Matrix3;
 use serde_json::json;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTape, CpuTet4NHSolver, HandBuiltTetMesh,
     InversionHandling, Material, MaterialField, Mesh, NeoHookean, NewtonStep, NullContact, Solver,

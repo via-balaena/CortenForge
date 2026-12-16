@@ -38,7 +38,7 @@
 // end-load idiom, not a precision-sensitive numeric path.
 #![allow(clippy::cast_precision_loss)]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, LoadAxis,
     MaterialField, Mesh, NullContact, Solver, SolverConfig, Tet4, VertexId,

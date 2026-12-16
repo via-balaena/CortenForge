@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 
 use crate::Vec3;
 use crate::contact::{PenaltyRigidContact, RigidPlane};

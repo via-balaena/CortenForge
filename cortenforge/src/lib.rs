@@ -10,7 +10,7 @@
 //! every app compiling against it stays headless too.
 #![cfg_attr(
     all(feature = "sim", feature = "mesh"),
-    doc = "\n```rust\n// The two domain umbrellas give you the whole toolkit through one dep:\nuse cortenforge::sim;   // rigid + soft physics, coupling, RL/opt\nuse cortenforge::mesh;  // load/repair/measure/print meshes\n```\n"
+    doc = "\n```rust\n// The two domain umbrellas give you the whole toolkit through one dep:\nuse cortenforge::sim;   // rigid + soft physics, coupling, tape autograd\nuse cortenforge::mesh;  // load/repair/measure/print meshes\n```\n"
 )]
 //!
 //! ## Capability map — start here
@@ -21,7 +21,7 @@
 //! - `sim::bridge` — Layer-0 adapter (`nalgebra` views, SDF/muscle plugins, parameter Jacobians).
 //! - `sim::soft` — backward-Euler soft-body FEM with IFT gradients.
 //! - `sim::coupling` — differentiable soft↔rigid coupling.
-//! - `sim::ml_chassis` / `sim::rl` / `sim::opt` — the learning + optimization stack.
+//! - `sim::autograd` — pure-Rust `Tensor`, reverse-mode `Tape`, and Adam optimizer.
 //!
 //! ### Mesh processing (`feature = "mesh"`, on by default)
 //! The full mesh toolkit, one umbrella (`cortenforge::mesh`):
@@ -49,7 +49,7 @@
 // =============================================================================
 
 /// Headless simulation & co-design umbrella — `sim::mujoco`, `sim::bridge`,
-/// `sim::soft`, `sim::coupling`, `sim::rl`, and the rest of the headless spine.
+/// `sim::soft`, `sim::coupling`, `sim::autograd`, and the rest of the headless spine.
 ///
 /// Requires the `sim` feature (on by default).
 #[cfg(feature = "sim")]

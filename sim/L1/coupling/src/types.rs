@@ -3,7 +3,7 @@
 //! [`GripRolloutFrame`] rollout readouts, the private design+policy tape, and the
 //! [`PolicyState`] a [`crate::DiffPolicy`] observes.
 
-use sim_ml_chassis::{Tape, Var};
+use sim_autograd::{Tape, Var};
 use sim_soft::Vec3;
 
 /// Result of one coupled step.

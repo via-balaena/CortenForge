@@ -1,7 +1,7 @@
 //! Galerkin-projected Newton on a POD subspace — rung **R1.1**.
 
 use nalgebra::{DMatrix, DVector};
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 
 use crate::contact::{ActivePairsFor, ContactModel};
 use crate::element::Element;

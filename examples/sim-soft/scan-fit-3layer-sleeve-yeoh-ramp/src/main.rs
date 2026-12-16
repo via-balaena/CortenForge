@@ -233,7 +233,7 @@ use mesh_io::save_ply_attributed;
 use mesh_types::Vector3;
 use nalgebra::Matrix3;
 use serde_json::{Value, json};
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::material::silicone_table::{DRAGON_SKIN_10A, DRAGON_SKIN_20A};
 use sim_soft::{
     Aabb3, BoundaryConditions, ConstructionSource, CpuNewtonSolver, Field, LayeredScalarField,

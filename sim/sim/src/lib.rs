@@ -10,6 +10,7 @@
 //! # Module Organization
 //!
 //! ## Foundation
+//! - [`autograd`] — pure-Rust `Tensor`, reverse-mode `Tape`/`Var`/`VjpOp`, and Adam optimizer.
 //! - [`types`] — shared simulation types: `BodyId`, `Pose`.
 //!
 //! ## Physics engines & model I/O
@@ -18,11 +19,6 @@
 //! - [`soft`] — backward-Euler soft-body FEM with implicit-function-theorem gradients.
 //! - [`coupling`] — staggered forward soft↔rigid coupling with one
 //!   `tape.backward` across both engines.
-//!
-//! ## Learning & optimization
-//! - [`ml_chassis`] — autograd / `Policy` / `VecEnv` training chassis.
-//! - [`rl`] — reinforcement-learning algorithms (CEM/PPO/TD3/SAC).
-//! - [`opt`] — black-box optimizers (SA / parallel tempering).
 //!
 //! # Quick Start
 //!
@@ -55,6 +51,9 @@
 // Re-exports
 // =============================================================================
 
+/// Pure-Rust `Tensor`, reverse-mode `Tape`/`Var`/`VjpOp`, and Adam optimizer.
+pub use sim_autograd as autograd;
+
 /// Shared simulation types: `BodyId`, `Pose`.
 pub use sim_types as types;
 
@@ -69,15 +68,6 @@ pub use sim_soft as soft;
 
 /// The L1 keystone: staggered forward soft↔rigid coupling.
 pub use sim_coupling as coupling;
-
-/// Autograd / `Policy` / `VecEnv` training chassis.
-pub use sim_ml_chassis as ml_chassis;
-
-/// Reinforcement-learning algorithms (CEM/PPO/TD3/SAC).
-pub use sim_rl as rl;
-
-/// Black-box optimizers (SA / parallel tempering / rematch).
-pub use sim_opt as opt;
 
 // =============================================================================
 // Prelude

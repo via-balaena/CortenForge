@@ -31,7 +31,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::json;
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::{
     CpuNewtonSolver, CpuTape, NewtonStep, NullContact, SceneInitial, SkeletonSolver, SoftScene,
     Solver, SolverConfig, Tet4,

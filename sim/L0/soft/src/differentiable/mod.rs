@@ -10,7 +10,7 @@
 //! `push_custom` inline, with `register_vjp` kept as trait-contract-
 //! compliance only. Logged as Pass 2/3 book finding in spec §13.
 
-use sim_ml_chassis::{Tensor, autograd::VjpOp};
+use sim_autograd::{Tensor, VjpOp};
 
 use crate::readout::GradientEstimate;
 use crate::solver::NewtonStep;

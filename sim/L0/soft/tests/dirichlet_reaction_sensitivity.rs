@@ -17,7 +17,7 @@
     clippy::similar_names
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh, NullContact,
     Solver, SolverConfig, Tet4, VertexId, pick_vertices_by_predicate,

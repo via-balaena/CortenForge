@@ -185,7 +185,7 @@ use approx::assert_relative_eq;
 use cf_design::Solid;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     Aabb3, BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, DifferenceSdf,
     LAYERED_SPHERE_BBOX_HALF_EXTENT, LAYERED_SPHERE_R_CAVITY, LAYERED_SPHERE_R_OUTER, LoadAxis,

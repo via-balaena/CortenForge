@@ -118,7 +118,7 @@
 
 mod common;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::element::Tet10;
 use sim_soft::material::NeoHookean;
 use sim_soft::{

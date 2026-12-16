@@ -36,7 +36,7 @@
     clippy::expect_used
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::material::silicone_table::ECOFLEX_00_30_MEASURED;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, CpuTet4YeohSolver, HandBuiltTetMesh,

@@ -46,7 +46,7 @@
 // `tests/invariant_4_5_gradcheck.rs`.
 #![allow(clippy::similar_names)]
 
-use sim_ml_chassis::{Tape, Tensor, Var};
+use sim_autograd::{Tape, Tensor, Var};
 
 use super::{
     EditResult, ForwardMap, GradientEstimate, RewardBreakdown, RewardWeights, SceneInitial,

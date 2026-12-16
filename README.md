@@ -23,8 +23,7 @@ CortenForge — including the **Cendrillon** application — is general-purpose 
 | Domain | Crates | Highlights |
 |--------|--------|-----------|
 | **Rigid-body physics** | cortenforge-mj (`mujoco`), sim-bridge | Pure-Rust MuJoCo 4.1+ dynamics, MJCF + URDF compiler, analytic and finite-difference derivatives, CSG SDF and biomechanical muscle plugins |
-| **Soft-body physics** | sim-soft | Hyperelastic FEM (Neo-Hookean / Yeoh), SDF→tet meshing, contact, differentiable |
-| **ML / RL / Optimization** | sim-ml-chassis, sim-rl, sim-opt | VecEnv, autograd, CEM, REINFORCE, PPO, TD3, SAC, parallel tempering |
+| **Soft-body physics** | sim-soft, sim-coupling, sim-autograd | Hyperelastic FEM (Neo-Hookean / Yeoh), SDF→tet meshing, contact, soft↔rigid coupling, tape autograd |
 | **Design** | cf-design, cf-geometry, cf-spatial | SDF primitives, smooth booleans, mechanism assembly, MJCF + STL export |
 | **Mesh** | mesh-io, mesh-repair, mesh-sdf + 8 more | STL/OBJ/PLY/3MF I/O, repair, offset, shell, lattice, print validation |
 | **Scan → fabrication** | cf-scan-prep-core, cf-cast, mesh-printability | Scan cleanup, multi-material mold generation, printability gating |

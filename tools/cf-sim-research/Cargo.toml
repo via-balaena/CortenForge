@@ -71,7 +71,7 @@ cf-device-geometry = { workspace = true }
 # Insertion-sim FEM stack — `mesh-sdf` builds the cached SDF of the
 # cleaned scan, `cf-design` carries the Solid/Sdf trait + pinned-floor
 # helper, `sim-soft` runs the FEM solve (`CpuNewtonSolver` +
-# `PenaltyRigidContact`), `sim-ml-chassis` supplies `Tensor` (the
+# `PenaltyRigidContact`), `sim-autograd` supplies `Tensor` (the
 # solve's position/velocity I/O type), `mesh-repair` + `baby_shark`
 # decimate the scan for the SDF source. Switched from meshopt
 # 2026-05-26 per S1.1 probes 7/8 (manifold preservation in the
@@ -81,7 +81,7 @@ mesh-repair = { workspace = true }
 baby_shark = { workspace = true }
 cf-design = { workspace = true }
 sim-soft = { workspace = true }
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 
 # Bevy 0.18 — feature set mirrors cf-device-design exactly so the
 # workspace's validated rendering subset stays consistent across

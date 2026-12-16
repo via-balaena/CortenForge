@@ -98,7 +98,7 @@ const REPS: usize = 200;
 const ROUNDS: usize = 3;
 
 use nalgebra::SMatrix;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::element::{Element, RestValidity, Tet10, ValidityBar, certify_rest};
 use sim_soft::mesh::HandBuiltTetMesh;
 use sim_soft::solver::CpuNewtonSolver;

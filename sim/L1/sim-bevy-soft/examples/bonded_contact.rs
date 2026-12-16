@@ -36,8 +36,8 @@ use cf_bevy_common::prelude::OrbitCameraPlugin;
 use cf_viewer::{UpAxis, setup_camera_and_lighting};
 use mesh_types::Aabb;
 use nalgebra::{Point3, Vector3};
+use sim_autograd::Tensor;
 use sim_bevy_soft::prelude::{apply_soft_positions, build_soft_mesh};
-use sim_ml_chassis::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh as SoftMesh,
     PenaltyRigidContact, Solver, SolverConfig, SphereSdf, Tet4, TranslatedSdf, Vec3, VertexId,

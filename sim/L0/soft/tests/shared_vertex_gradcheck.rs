@@ -52,7 +52,7 @@
     clippy::similar_names
 )]
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, IndexOp, LoadAxis,
     MaterialField, Mesh, NullContact, Solver, SolverConfig, Tet4,

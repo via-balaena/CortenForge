@@ -14,9 +14,9 @@
 //! [`PenaltyRigidContactYeohSolver`] aliases.
 //!
 //! The `Tensor` and `Var` types in the solver's signatures come from the
-//! `cortenforge-sim-ml-chassis` crate (imported as `sim_ml_chassis`), which this
+//! `cortenforge-sim-autograd` crate (imported as `sim_autograd`), which this
 //! crate does not re-export; [`CpuTape`] is an alias of that crate's `Tape`.
-//! Through the `cortenforge` facade they are under `cortenforge::sim::ml_chassis`.
+//! Through the `cortenforge` facade they are under `cortenforge::sim::autograd`.
 
 // Lint policy for intentional placeholders is scoped per-module (not crate-wide)
 // so the crate root can't silently mask unrelated dead code or panic-doc gaps:

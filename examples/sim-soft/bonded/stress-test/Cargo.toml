@@ -24,7 +24,7 @@ example_kind = "validator"
 #   Tet4 + Vec3 + VertexId + InversionHandling (validity-domain sanity at x_final).
 sim-soft = { workspace = true }
 # Both: Tensor for solver.replay_step inputs (x_prev, v_prev, theta).
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # Both: Point3 + IndexedMesh + AttributedMesh wrap for the per-tet centroid
 # point-cloud PLY (bilayer_beam = y-slab, lame_shells = z-slab).
 mesh-types = { workspace = true }

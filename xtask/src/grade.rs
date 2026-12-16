@@ -2782,8 +2782,6 @@ const COVERAGE_REPORT_ONLY: &[&str] = &[
     // into the lib) -> 21.0 % of 2119 -> 24.8 % of 1794 (2026-09-02, after the
     // dead wgpu spike bin was deleted) -> here.
     "cf-studio-gui",
-    // 0.0 % of 131 lines — shared helper library for the ML examples.
-    "example-ml-shared",
     // 71.1 %, 13 lines short.
     "cf-anthro",
     // 74.8-74.9 %, ONE line short. Left on the list rather than quietly fixed:

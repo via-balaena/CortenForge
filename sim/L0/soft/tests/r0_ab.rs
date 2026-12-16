@@ -62,7 +62,7 @@ mod refbox;
 
 use std::time::Instant;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, IpcRigidContact,
     IpcRigidContactSolver, MaterialField, Mesh, NullContact, Solver, SolverConfig, SphereSdf, Tet4,

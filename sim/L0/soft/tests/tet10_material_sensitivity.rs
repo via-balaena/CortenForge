@@ -32,7 +32,7 @@
     clippy::excessive_precision
 )]
 
-use sim_ml_chassis::{Tape, Tensor};
+use sim_autograd::{Tape, Tensor};
 use sim_soft::element::Tet10;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet10NHSolver, HandBuiltTetMesh, LoadAxis,

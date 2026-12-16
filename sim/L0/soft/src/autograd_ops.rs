@@ -19,7 +19,7 @@
 //! production as the γ-locked reward composition starts consuming
 //! `x_final` on-tape.
 
-use sim_ml_chassis::{Tensor, autograd::VjpOp};
+use sim_autograd::{Tensor, VjpOp};
 
 /// Extract element `idx` of a flat parent `[N]` tensor as a shape-`[1]`
 /// scalar.
@@ -152,7 +152,7 @@ mod tests {
     // `tests/invariant_4_5_gradcheck.rs`.
     #![allow(clippy::similar_names)]
 
-    use sim_ml_chassis::{Tape, Tensor};
+    use sim_autograd::{Tape, Tensor};
 
     use super::*;
 

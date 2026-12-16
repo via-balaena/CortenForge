@@ -7,9 +7,9 @@
 use crate::SpatialVector;
 use mujoco::{DisableFlags, Integrator, MjData, MjModel};
 use nalgebra::{DMatrix, Matrix3};
+use sim_autograd::Tensor;
+use sim_autograd::VjpOp;
 use sim_bridge::{body_xipos, dense_mass_matrix, dim, eulerdamp_applies, jac_point};
-use sim_ml_chassis::Tensor;
-use sim_ml_chassis::autograd::VjpOp;
 use sim_soft::{FrictionVertexForce, RigidTwist, Vec3};
 
 /// Scatter the precomputed contact-force-vs-position factor `∂fz/∂x_v` onto `slot`,

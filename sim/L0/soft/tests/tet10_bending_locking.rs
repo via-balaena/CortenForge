@@ -83,7 +83,7 @@
 // end-load idiom, mirroring `fbar_locking.rs`.
 #![allow(clippy::cast_precision_loss)]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::element::Tet10;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, CpuTet10NHSolver, HandBuiltTetMesh,

@@ -15,7 +15,7 @@ publish = false
 sim-soft = { workspace = true }
 # Tensor for the empty `theta` argument to `replay_step` (the compressive block's load
 # is penalty-mediated, so external traction is length-0 by construction).
-sim-ml-chassis = { workspace = true }
+sim-autograd = { workspace = true }
 # Trajectory + SoftBodyVisualPlugin + build_soft_mesh — Bevy static-state
 # render path (CF_VISUAL=1 visual mode). Row 18 is the fourth user of
 # sim-bevy-soft after rows 12 + 13 + 14.

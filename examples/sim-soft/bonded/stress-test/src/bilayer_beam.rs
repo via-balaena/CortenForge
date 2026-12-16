@@ -174,7 +174,7 @@ use approx::assert_relative_eq;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use nalgebra::Matrix3;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, Field, HandBuiltTetMesh,
     InversionHandling, LoadAxis, Material, MaterialField, Mesh, NeoHookean, NewtonStep,

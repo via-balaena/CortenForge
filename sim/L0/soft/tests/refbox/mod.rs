@@ -27,7 +27,7 @@
 use std::process::Command;
 use std::time::Instant;
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, CpuTet4NHSolver, HandBuiltTetMesh, MaterialField, Mesh,
     NullContact, Solver, SolverConfig, Tet4, Vec3, pick_vertices_by_predicate,

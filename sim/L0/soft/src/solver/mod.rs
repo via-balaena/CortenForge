@@ -14,7 +14,7 @@
 
 use std::marker::PhantomData;
 
-use sim_ml_chassis::{Tape, Tensor, Var};
+use sim_autograd::{Tape, Tensor, Var};
 
 pub mod backward_euler;
 pub mod lm;

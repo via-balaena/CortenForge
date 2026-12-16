@@ -2,8 +2,8 @@
 //! `step` family (free / articulated / kinematic) and the peak-pressure / grip rollouts.
 
 use crate::{SpatialVector, write_xfrc_from_torque_force};
+use sim_autograd::Tensor;
 use sim_bridge::{body_xipos, body_xpos, forward_checked, geom_xpos, qvel_vec, step_checked};
-use sim_ml_chassis::Tensor;
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, Solver, Tet4, Vec3, peak_contact_pressure};
 
 use crate::StaggeredCoupling;

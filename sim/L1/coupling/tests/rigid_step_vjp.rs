@@ -12,9 +12,9 @@
 
 #![allow(clippy::expect_used)]
 
+use sim_autograd::{Tape, Tensor};
 use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::{RigidStepVjp, StaggeredCoupling};
-use sim_ml_chassis::{Tape, Tensor};
 
 const PLATEN_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>

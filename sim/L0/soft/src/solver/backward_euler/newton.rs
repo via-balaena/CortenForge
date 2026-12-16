@@ -3,7 +3,7 @@
 
 use faer::sparse::Triplet;
 use nalgebra::SMatrix;
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 
 use crate::contact::{ActivePairsFor, ContactModel};
 use crate::element::{Element, RestValidity};

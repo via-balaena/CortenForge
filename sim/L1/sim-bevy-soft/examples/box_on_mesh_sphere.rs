@@ -37,8 +37,8 @@ use cf_viewer::{UpAxis, setup_camera_and_lighting};
 use mesh_sdf::{CachedGridSdf, TriMeshDistance, WALL_THRESHOLD_FACTOR_DEFAULT};
 use mesh_types::Aabb;
 use nalgebra::{Point3, Vector3};
+use sim_autograd::Tensor;
 use sim_bevy_soft::prelude::{apply_soft_positions, build_soft_mesh};
-use sim_ml_chassis::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh as SoftMesh,
     PenaltyRigidContact, Solver, SolverConfig, Tet4, Vec3, VertexId, pick_vertices_by_predicate,

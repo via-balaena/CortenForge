@@ -143,7 +143,7 @@
     clippy::cast_precision_loss
 )]
 
-use sim_ml_chassis::Tensor;
+use sim_autograd::Tensor;
 use sim_soft::element::{Tet4, Tet10};
 use sim_soft::mesh::HandBuiltTetMesh;
 use sim_soft::solver::CpuNewtonSolver;

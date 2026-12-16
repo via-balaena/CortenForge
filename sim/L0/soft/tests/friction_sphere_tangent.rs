@@ -21,8 +21,8 @@
     clippy::similar_names
 )]
 
-use sim_ml_chassis::Tensor;
-use sim_ml_chassis::autograd::{Tape, VjpOp};
+use sim_autograd::Tensor;
+use sim_autograd::{Tape, VjpOp};
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, LoadAxis, MaterialField, Mesh,
     PenaltyRigidContact, RigidTwist, Solver, SolverConfig, SphereSdf, Tet4, TranslatedSdf, Vec3,
