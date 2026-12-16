@@ -286,6 +286,7 @@ pub fn transition_derivatives_fd(
 /// # Errors
 /// Returns [`ParamJacobianError`] if `cfg.eps` is invalid or `mujoco::inverse_fd`
 /// rejects the model configuration.
+// Jacobian block names (`df_dq`, `df_dv`, `df_da`, `ds_dq`, `ds_dv`, `ds_da`) mirror MuJoCo's `mjd_inverseFD`.
 #[allow(clippy::similar_names)]
 pub fn inverse_derivatives_fd(
     model: &MjModel,

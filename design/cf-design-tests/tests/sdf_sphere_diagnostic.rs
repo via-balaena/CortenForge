@@ -13,6 +13,8 @@ use sim_bridge::{
     body_inertia, body_xpos, forward_checked, geom_id, load_xml, step_checked,
 };
 
+/// Compare `cf-design`'s `to_model()` sphere SDF stacking against an equivalent
+/// MJCF-loaded `MjModel` with `CsgSdfPlugin` sphere shapes.
 #[test]
 fn diagnose_sdf_sphere_gap() {
     // 1. Compare SDF grid radial sampling.

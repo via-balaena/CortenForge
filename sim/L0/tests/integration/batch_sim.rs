@@ -174,6 +174,7 @@ fn reset_restores_initial_state_mjcf() {
     assert!(errors[0].is_none(), "env 0 should step after reset");
 }
 
+/// 1-DOF simple harmonic oscillator MJCF used for Langevin batch determinism tests.
 const SHO_1D_XML: &str = r#"
 <mujoco model="sho_1d_langevin_regression">
   <option timestep="0.001" gravity="0 0 0" integrator="Euler"/>
@@ -214,6 +215,8 @@ fn parallel_matches_sequential_with_langevin() {
     }
 }
 
+/// Run `n_envs` independent Langevin-thermostatted 1D SHO trajectories for
+/// `n_steps` and return each environment's final `(qpos, qvel)`.
 fn run_langevin_batch(
     master_seed: u64,
     n_envs: usize,

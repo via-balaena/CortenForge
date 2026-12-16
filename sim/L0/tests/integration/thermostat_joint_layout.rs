@@ -73,6 +73,7 @@ fn components_read_slide_positions_after_a_free_joint() {
     );
 }
 
+/// MJCF with a slide, hinge, ball, and free joint to verify DOF-to-joint rejection rules.
 const MIXED: &str = r#"<mujoco>
   <option timestep="0.001" gravity="0 0 0"/>
   <worldbody>

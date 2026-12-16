@@ -5,11 +5,10 @@ keywords = ["physics", "simulation", "robotics", "dynamics", "sdf"]
 categories = ["simulation", "science::robotics", "mathematics"]
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
-publish = false
 
 [package.metadata.cortenforge]
 tier = "L0"

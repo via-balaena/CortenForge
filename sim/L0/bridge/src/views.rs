@@ -780,6 +780,7 @@ pub fn add_sdf_geom_on_body(
     Some(idx)
 }
 
+// Direct field initializer for appending a geom slot into `MjModel`'s flat SoA arrays.
 #[allow(clippy::too_many_arguments)]
 fn insert_geom_on_body(
     model: &mut MjModel,

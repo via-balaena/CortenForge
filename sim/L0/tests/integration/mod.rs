@@ -13,6 +13,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::cast_precision_loss)]
 
 pub mod batch_sim;
+/// Per-model thread-safe `ModelCallbacks` tests.
 pub mod callbacks;
 pub mod extensions;
 pub mod pipeline_and_validation;

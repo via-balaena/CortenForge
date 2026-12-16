@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use mujoco::Stage;
 use sim_bridge::{forward_checked, load_xml};
 
+/// Verify a registered `passive` callback adds its force into `qfrc_passive`.
 #[test]
 fn passive_callback_adds_force() {
     let xml = r#"
@@ -39,6 +40,7 @@ fn passive_callback_adds_force() {
     );
 }
 
+/// Verify a registered `control` callback drives actuator `ctrl` and force.
 #[test]
 fn control_callback_sets_ctrl() {
     let xml = r#"
@@ -70,6 +72,7 @@ fn control_callback_sets_ctrl() {
     );
 }
 
+/// Verify a `contact_filter` callback returning `false` suppresses contacts.
 #[test]
 fn contact_filter_rejects_pair() {
     let xml = r#"
@@ -96,6 +99,7 @@ fn contact_filter_rejects_pair() {
     assert_eq!(data2.ncon, 0, "contact filter should reject all contacts");
 }
 
+/// Verify an empty `ModelCallbacks` leaves default forward dynamics unchanged.
 #[test]
 fn none_callbacks_no_effect() {
     let xml = r#"

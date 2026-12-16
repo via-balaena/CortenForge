@@ -53,6 +53,11 @@ use crate::submit::read_buffer;
 /// Name used in this file's skip line.
 const SUITE: &str = "conformance suite";
 
+/// Try to create a GPU context; skip the test (return) if none is available.
+///
+/// ⚠ The skip is conditional — see [`crate::test_support`]. Under
+/// `CF_REQUIRE_GPU` a missing adapter fails instead of returning, so a run that
+/// declared it has a GPU cannot report `ok` for tests that never executed.
 macro_rules! gpu_or_skip {
     () => {
         match crate::test_support::gpu_context_or_skip(SUITE) {
@@ -67,6 +72,8 @@ const TOL_KINEMATIC: f32 = 1e-4;
 /// RNE-stage tolerance (Coriolis / mass-matrix / bias). Looser for f32 accumulation.
 const TOL_DYNAMIC: f32 = 1e-3;
 
+/// Run FK → CRBA → velocity-FK → RNE on the GPU for `model` at the operating
+/// point already loaded into `data`, returning the populated state buffers.
 fn run_through_rne(ctx: &GpuContext, model: &MjModel, data: &MjData) -> GpuStateBuffers {
     let model_buf = GpuModelBuffers::upload(ctx, model);
     let state_buf = GpuStateBuffers::new(ctx, &model_buf, data);
@@ -88,6 +95,9 @@ fn run_through_rne(ctx: &GpuContext, model: &MjModel, data: &MjData) -> GpuState
     state_buf
 }
 
+/// Run FK → CRBA → velocity-FK → RNE on the GPU for `n_env` environments whose
+/// initial states are `per_env`, returning the populated batched state buffers.
+/// The pipelines read `state.n_env` and dispatch one workgroup column per env.
 fn run_through_rne_batched(
     ctx: &GpuContext,
     model: &MjModel,
@@ -120,13 +130,21 @@ fn run_through_rne_batched(
     state_buf
 }
 
+/// Failure sink: one entry per diverging scalar, so a single run collects every
+/// mismatch instead of stopping at the first.
 type Failures = Vec<String>;
 
+/// Allowlist of cases with a known GPU↔CPU divergence, returning the reason.
+///
+/// Currently empty: the smooth and kinematic paths conform across the whole
+/// matrix. The allowlist is self-validating in [`finish_case`]: an allowlisted
+/// case that matches CPU fails the test so stale entries cannot mask a fix.
 fn known_gpu_divergence(name: &str) -> Option<&'static str> {
     let _ = name;
     None
 }
 
+/// Record `|gpu − cpu| ≥ tol` (`NaN`-safe via `!(< tol)`).
 fn check(fails: &mut Failures, gpu: f32, cpu: f32, tol: f32, what: String) {
     if !((gpu - cpu).abs() < tol) {
         fails.push(format!(
@@ -136,6 +154,8 @@ fn check(fails: &mut Failures, gpu: f32, cpu: f32, tol: f32, what: String) {
     }
 }
 
+/// Compare one GPU `[ang; lin]` spatial value (2 consecutive `vec4`s starting
+/// at `base`) against a 6-element CPU slice `[ang(0..3); lin(3..6)]`.
 fn check_spatial(
     fails: &mut Failures,
     gpu: &[[f32; 4]],
@@ -164,6 +184,10 @@ fn check_spatial(
     }
 }
 
+/// Compare a GPU buffer of per-body 10-vector inertias (`body_cinert` or
+/// `body_crb`, 3 `vec4`s per body: MuJoCo's `[Ixx, Iyy, Izz, Ixy, Ixz, Iyz,
+/// m·dx, m·dy, m·dz, m]` layout) against `cpu_flat` (`nbody * 10` scalars),
+/// body by body, within `tol`.
 fn check_inertia(
     fails: &mut Failures,
     gpu: &[[f32; 4]],
@@ -189,6 +213,14 @@ fn check_inertia(
     }
 }
 
+/// Compare environment `env` of a (possibly batched) GPU state against the CPU
+/// [`mujoco::forward`] result in `data`, field by field (`xpos`/`xquat`,
+/// `subtree_com`/`subtree_mass`, `cinert`, `crb`, `cdof`, `cvel`, `cdof_dot`,
+/// zero-`qacc` `cacc`, `qM`, `qfrc_bias`).
+///
+/// Every per-env buffer is sized `n_env ×` its single-env footprint, so env `k`
+/// lives at offset `k * count`; this reads the full batched buffer and slices
+/// out `env`'s block. At `n_env = 1` it performs the single-env comparison.
 fn compare_env_fields(
     fails: &mut Failures,
     ctx: &GpuContext,
@@ -385,6 +417,10 @@ fn compare_env_fields(
     );
 }
 
+/// Conformance sweep across [`dynamics_conformance_matrix`]: each non-tendon
+/// case runs through the GPU dynamics chain (FK → CRBA → velocity-FK → RNE)
+/// and is checked field by field against [`mujoco::forward`]. Each failure
+/// names the case, field, and index.
 #[test]
 fn gpu_dynamics_matches_cpu_across_joint_matrix() {
     let ctx = gpu_or_skip!();
@@ -542,6 +578,10 @@ fn gpu_fk_ball_offset_pivot_and_multi_joint_match_cpu() {
     );
 }
 
+/// Run one [`ConformanceCase`] through FK → CRBA → velocity-FK → RNE on the
+/// GPU against [`mujoco::forward`] at its operating point, checking every
+/// field in [`compare_env_fields`]; returns the CPU [`MjData`] and any
+/// divergences.
 fn case_against_cpu(ctx: &GpuContext, case: &ConformanceCase) -> (MjData, Failures) {
     let model = &case.model;
     let mut data = mujoco::make_data(model);
@@ -554,6 +594,13 @@ fn case_against_cpu(ctx: &GpuContext, case: &ConformanceCase) -> (MjData, Failur
     (data, fails)
 }
 
+/// A subtree lighter than `1e-10` computes its center of mass as the CPU does
+/// (`mj_comPos`): scaled by the reciprocal of its mass, falling back to the
+/// body's own center of mass only below `mjMINVAL`. The fixtures' chains of
+/// `1e-12` and `1e-14` bodies place their subtree center of mass `0.25` or more
+/// from the first body's (asserted), catching a premature threshold; the
+/// `1e-16` chain lies below `mjMINVAL`, where both sides take the body's own
+/// center of mass (asserted).
 #[test]
 fn gpu_light_subtree_com_matches_cpu() {
     let ctx = gpu_or_skip!();
@@ -589,6 +636,10 @@ fn gpu_light_subtree_com_matches_cpu() {
     );
 }
 
+/// A simple body's two slides on one axis: each slide's row of `qM` is its
+/// diagonal alone, matching CPU `mj_crb`, so the GPU mass matrix does not
+/// couple them (the CPU off-diagonal is `0`, asserted; coupling would equal
+/// the body's mass).
 #[test]
 fn gpu_simple_body_mass_matrix_matches_cpu() {
     let ctx = gpu_or_skip!();
@@ -608,6 +659,11 @@ fn gpu_simple_body_mass_matrix_matches_cpu() {
     );
 }
 
+/// A simple DOF's diagonal in `qM` is the model's `dof_M0`, precomputed at
+/// `qpos0` by [`mujoco::set_const`] with `dof_armature` included. With
+/// `body_mass` (and `body_subtreemass`) doubled in place while `dof_M0` is
+/// left untouched, both CPU and GPU keep the `dof_M0` diagonal rather than
+/// recomputing from the mutated body mass.
 #[test]
 fn gpu_simple_dof_diagonal_is_dof_m0() {
     let ctx = gpu_or_skip!();
@@ -647,6 +703,10 @@ fn gpu_simple_dof_diagonal_is_dof_m0() {
     );
 }
 
+/// Each body's spatial quantities are expressed about its own tree's subtree
+/// center of mass: on two trees, neither of whose subtree centers of mass is
+/// the world's (asserted), using the world's point or the other tree's
+/// diverges.
 #[test]
 fn gpu_two_trees_match_cpu() {
     let ctx = gpu_or_skip!();
@@ -682,6 +742,7 @@ fn gpu_two_trees_match_cpu() {
     );
 }
 
+/// A two-hinge chain whose joints carry armature, loaded from MJCF.
 const ARMATURE_CHAIN: &str = r#"
 <mujoco model="armature_chain">
   <worldbody>
@@ -697,6 +758,9 @@ const ARMATURE_CHAIN: &str = r#"
 </mujoco>
 "#;
 
+/// A loaded model's armature counts once on the GPU, matching the CPU, which
+/// adds `dof_armature` (MuJoCo's only armature field) to the mass matrix
+/// diagonal (`mj_crb`).
 #[test]
 fn gpu_loaded_armature_counts_once() {
     let ctx = gpu_or_skip!();
@@ -720,6 +784,11 @@ fn gpu_loaded_armature_counts_once() {
     );
 }
 
+/// Route a single case's new failures through the known-divergence allowlist.
+///
+/// - Allowlisted case: assert it still diverges (else the GPU was fixed and
+///   the entry should be removed); its failures do not gate the suite.
+/// - Otherwise: extend `fails` so any real divergence gates.
 fn finish_case(fails: &mut Failures, case_fails: Vec<String>, name: &str) {
     match known_gpu_divergence(name) {
         Some(reason) => {
@@ -743,6 +812,10 @@ fn finish_case(fails: &mut Failures, case_fails: Vec<String>, name: &str) {
     }
 }
 
+/// Compare GPU readback `qpos`/`qvel` against CPU [`MjData`] after a step.
+/// Handles any joint mix in the damped fixtures: trailing unit quaternions
+/// (detected when `nq == nv + 1`) are sign-aligned (`q ≡ −q`), while pure
+/// hinge/slide chains are compared element-wise.
 fn check_step_state(
     fails: &mut Failures,
     name: &str,
@@ -780,6 +853,12 @@ fn check_step_state(
     }
 }
 
+/// One contact-free GPU substep on a persistent state buffer: FK → CRBA →
+/// velocity-FK → RNE → smooth → eulerdamp `(M + h·D)` solve → integrate.
+/// Mirrors the hand-rolled trajectory loop (no collision/constraint stage, so
+/// it works for every joint type, unlike the free-joint-only orchestrator).
+/// The eulerdamp solve writes `qacc` and reduces to `M⁻¹·qfrc_smooth` for an
+/// undamped model.
 fn gpu_substep(
     ctx: &GpuContext,
     model: &MjModel,
@@ -808,6 +887,10 @@ fn gpu_substep(
     ctx.queue.submit([encoder.finish()]);
 }
 
+/// Damped-integration conformance: steps each fixture in
+/// [`damped_conformance_matrix`] forward in lockstep on the GPU
+/// ([`gpu_substep`] with [`GpuEulerdampPipeline`]) and CPU ([`mujoco::step`]),
+/// comparing `qpos` and `qvel` at checkpoints `[1, 10]`.
 #[test]
 fn gpu_damped_integration_matches_cpu() {
     const N_STEPS: usize = 10;
@@ -881,6 +964,10 @@ fn gpu_damped_integration_matches_cpu() {
     );
 }
 
+/// Build a state distinct from `(qpos, qvel)` yet valid for every joint type
+/// (keeping quaternions normalized). Advances `qpos` along `qvel` via
+/// [`mujoco::support::integrate_pos`] over a fixed `dt = 0.3`, scales `qvel`
+/// by `1.3`, and returns the [`mujoco::forward`]-evaluated [`MjData`].
 fn perturbed_env(model: &MjModel, qpos: &[f64], qvel: &[f64]) -> MjData {
     let mut qpos1 = qpos.to_vec();
     mujoco::support::integrate_pos(model, &mut qpos1, qvel, 0.3);
@@ -894,6 +981,12 @@ fn perturbed_env(model: &MjModel, qpos: &[f64], qvel: &[f64]) -> MjData {
     d
 }
 
+/// Batched (`n_env = 2`) forward conformance across
+/// [`dynamics_conformance_matrix`]. For each non-tendon case, env 0 holds the
+/// case state and env 1 holds a distinct perturbed state ([`perturbed_env`]).
+/// Runs the full forward chain once over both environments and verifies each
+/// env's readback slice against [`mujoco::forward`], guarded by a per-case
+/// `qpos` discriminator so a dropped env stride cannot pass vacuously.
 #[test]
 fn gpu_batched_forward_matches_cpu() {
     let ctx = gpu_or_skip!();
@@ -940,6 +1033,9 @@ fn gpu_batched_forward_matches_cpu() {
     );
 }
 
+/// Build a two-body single-joint [`MjModel`] (`pendulum_basic` hinge or
+/// `sho_1d` slide) with a nonzero `qpos0` matching MJCF `ref="30"` (hinge) or
+/// `ref="0.3"` (slide).
 fn ref_joint_model(slide: bool) -> MjModel {
     let mut model = if slide {
         sim_bridge::fixtures::sho_1d()
@@ -955,6 +1051,8 @@ fn ref_joint_model(slide: bool) -> MjModel {
     model
 }
 
+/// Run GPU forward kinematics on `model` at `qpos0`, returning body 1's world
+/// position and quaternion `(x, y, z, w)`.
 fn gpu_pose_at_qpos0(ctx: &GpuContext, model: &MjModel) -> ([f32; 4], [f32; 4]) {
     let data = mujoco::make_data(model);
     assert_eq!(data.qpos.as_slice(), model.qpos0.as_slice());
@@ -974,6 +1072,9 @@ fn gpu_pose_at_qpos0(ctx: &GpuContext, model: &MjModel) -> ([f32; 4], [f32; 4]) 
     (xpos[1], xquat[1])
 }
 
+/// A hinge whose `qpos0` is `30°` leaves its body at `body_quat` (identity)
+/// when `qpos == qpos0`: the GPU FK shader rotates by `qpos - qpos0`,
+/// matching MuJoCo's `mj_kinematics1`.
 #[test]
 fn gpu_fk_hinge_ref_is_identity_at_qpos0() {
     let ctx = gpu_or_skip!();
@@ -985,6 +1086,9 @@ fn gpu_fk_hinge_ref_is_identity_at_qpos0() {
     }
 }
 
+/// A slide whose `qpos0` is `0.3` leaves its body at `body_pos` when
+/// `qpos == qpos0`: the GPU FK shader translates by `qpos - qpos0`, matching
+/// MuJoCo's `mj_kinematics1`.
 #[test]
 fn gpu_fk_slide_ref_is_at_rest_at_qpos0() {
     let ctx = gpu_or_skip!();

@@ -59,15 +59,19 @@ use crate::context::GpuContext;
 use crate::submit::read_buffer;
 use crate::test_support::{action_from_env, pipeline_or_skip, report_missing_adapter};
 
+/// Body `b`'s `cinert` from the GPU buffer: MuJoCo's 10-vector
+/// `[Ixx, Iyy, Izz, Ixy, Ixz, Iyz, m·dx, m·dy, m·dz, m]` packed into 3 `vec4`s.
 fn gpu_cinert(gpu: &[[f32; 4]], b: usize) -> [f32; 10] {
     let c = |k: usize| gpu[b * 3 + k / 4][k % 4];
     std::array::from_fn(c)
 }
 
+/// Spatial vector `i` (`[angular; linear]`) from a GPU buffer of 2 `vec4`s each.
 fn gpu_spatial(gpu: &[[f32; 4]], i: usize) -> [f32; 6] {
     std::array::from_fn(|k| gpu[i * 2 + k / 3][k % 3])
 }
 
+/// Assert every entry of `gpu` is within `tol` of the CPU slice `cpu`.
 fn assert_entries(gpu: &[f32], cpu: &[f64], tol: f32, what: &str) {
     for (k, (&g, &c)) in gpu.iter().zip(cpu).enumerate() {
         let err = (g - c as f32).abs();
@@ -78,8 +82,14 @@ fn assert_entries(gpu: &[f32], cpu: &[f64], tol: f32, what: &str) {
     }
 }
 
+/// Name used in this file's skip line.
 const SUITE: &str = "pipeline tests";
 
+/// Try to create a GPU context; skip the test (return) if none is available.
+///
+/// ⚠ The skip is conditional — see [`crate::test_support`]. Under
+/// `CF_REQUIRE_GPU` a missing adapter fails instead of returning, so a run that
+/// declared it has a GPU cannot report `ok` for tests that never executed.
 macro_rules! gpu_or_skip {
     () => {
         match crate::test_support::gpu_context_or_skip(SUITE) {
@@ -89,6 +99,7 @@ macro_rules! gpu_or_skip {
     };
 }
 
+/// Compare GPU `vec4` readback against flat CPU `[x, y, z]` triples (`3 * nbody`).
 fn compare_xpos(
     ctx: &GpuContext,
     buffer: &wgpu::Buffer,
@@ -122,6 +133,8 @@ fn compare_xpos(
     }
 }
 
+/// Compare GPU `vec4` quaternion readback (`[x, y, z, w]`) against flat CPU
+/// MuJoCo `[w, x, y, z]` quadruples (`4 * nbody`), sign-aligned on `w`.
 fn compare_xquat(
     ctx: &GpuContext,
     buffer: &wgpu::Buffer,
@@ -448,6 +461,7 @@ fn t7_cinert_hinge_chain() {
 
 // ── Helpers for CRBA / velocity FK / RNE / smooth ─────────────────────
 
+/// Run FK + CRBA on the GPU, returning `(model_buf, state_buf)`.
 fn run_fk_and_crba(
     ctx: &GpuContext,
     model: &MjModel,
@@ -469,6 +483,7 @@ fn run_fk_and_crba(
     (model_buf, state_buf)
 }
 
+/// Run FK + velocity FK on the GPU, returning `(model_buf, state_buf)`.
 fn run_fk_and_vel_fk(
     ctx: &GpuContext,
     model: &MjModel,
@@ -490,6 +505,7 @@ fn run_fk_and_vel_fk(
     (model_buf, state_buf)
 }
 
+/// Run FK + CRBA + velocity FK + RNE on the GPU, returning `(model_buf, state_buf)`.
 fn run_through_rne(
     ctx: &GpuContext,
     model: &MjModel,
@@ -515,6 +531,8 @@ fn run_through_rne(
     (model_buf, state_buf)
 }
 
+/// Run FK + CRBA + velocity FK + RNE + smooth on the GPU, returning
+/// `(model_buf, state_buf)`.
 fn run_through_smooth(
     ctx: &GpuContext,
     model: &MjModel,
@@ -940,6 +958,8 @@ fn t18_quaternion_stability() {
 // T19–T22: Collision pipeline
 // ══════════════════════════════════════════════════════════════════════
 
+/// Add an SDF sphere geom with identity orientation to `body_id`, returning
+/// its geom index.
 fn add_sdf_sphere_geom(model: &mut MjModel, body_id: usize, radius: f64, grid_res: usize) -> usize {
     add_sdf_sphere_geom_with_quat(model, body_id, radius, grid_res, [1.0, 0.0, 0.0, 0.0])
 }
@@ -956,6 +976,7 @@ fn add_sdf_sphere_geom_with_quat(
     add_sdf_geom_on_body(model, body_id, [0.0; 3], quat, shape, 1.0).expect("body_id must be valid")
 }
 
+/// Read back up to `max_contacts` [`PipelineContact`] entries from GPU buffers.
 fn readback_contacts(
     ctx: &GpuContext,
     contact_buffer: &wgpu::Buffer,
@@ -1231,6 +1252,8 @@ fn t22_full_collision_pipeline() {
 // T23–T26: Constraint solve
 // ══════════════════════════════════════════════════════════════════════
 
+/// Run the full FK → CRBA → velocity-FK → RNE → smooth → collision →
+/// constraint pipeline on the GPU and return the `qacc` readback.
 fn run_full_pipeline_with_constraints(
     ctx: &GpuContext,
     model: &MjModel,
@@ -1262,6 +1285,7 @@ fn run_full_pipeline_with_constraints(
     read_buffer::<f32>(ctx, &state_buf.qacc, dim(model.nv))
 }
 
+/// Read back the scalar constraint row count from the GPU.
 fn readback_constraint_count(ctx: &GpuContext, state_buf: &GpuStateBuffers) -> u32 {
     read_buffer::<u32>(ctx, &state_buf.constraint_count, 1)[0]
 }
@@ -1701,6 +1725,19 @@ fn t30_multi_substep_single_submit() {
     }
 }
 
+/// Per-engine physical invariants over a full bouncing-sphere rollout.
+///
+/// GPU (SDF-cell collision) and CPU (analytic collision) produce legitimately
+/// different bounce trajectories for the same drop, so each engine is checked
+/// against shared physical invariants instead of a direct position match:
+/// - **No energy pumping:** mechanical energy never exceeds `e0` beyond `1%`.
+/// - **Net dissipation:** final energy drops below `0.95 * e0` (contact engaged).
+/// - **Penetration bound:** maximum sink below the plane stays under `0.5`.
+/// - **No launch / finite:** height stays below drop height and state stays
+///   finite.
+///
+/// Exact cross-engine agreement without collision-layer differences is covered
+/// separately by `contact_conformance_tests`.
 struct RolloutInvariants {
     e0: f64,
     max_energy: f64,
@@ -1827,6 +1864,13 @@ fn t31_gpu_vs_cpu_trajectory() {
     cpu.assert("CPU");
 }
 
+/// A damped free body with one geom and no ground plane: production
+/// [`GpuPhysicsPipeline::step`] runs the eulerdamp stage with zero contacts so
+/// GPU and CPU ([`mujoco::step`]) integrate the same smooth damped trajectory.
+///
+/// Gravity is zeroed to isolate exponential velocity decay from the initial
+/// `qvel`, asserting both that GPU-damped tracks CPU-damped (`< 1e-3`) and
+/// that it differs materially from the undamped reference (`> 0.1`).
 #[test]
 fn t33_step_applies_implicit_damping() {
     let mut model = free_body(1.0, Vector3::new(0.1, 0.2, 0.3));
@@ -1874,6 +1918,10 @@ fn t33_step_applies_implicit_damping() {
     assert!(qvel_diff(&gpu_data, &un_data) > 0.1);
 }
 
+/// T33b: the damper force and eulerdamp stage follow [`DisableFlags::EULERDAMP`]
+/// and [`DisableFlags::DAMPER`] just as [`mujoco::step`] does: with eulerdamp
+/// disabled the damper force is explicit, and with dampers disabled no damping
+/// force is applied. Compares GPU against CPU over 200 steps under each flag.
 #[test]
 fn t33b_step_follows_the_damper_flags() {
     const TOL: f64 = 1e-5;
@@ -1955,11 +2003,19 @@ fn t32_sustained_multi_substep() {
     assert!((data.time - expected_time).abs() < 1e-6);
 }
 
+/// Self-validating allowlist for the batched-collision substep test, keyed by
+/// `env`. Currently empty (collision is env-strided); an allowlisted `env`
+/// that matches single-env fails the test so stale entries cannot mask a fix.
 fn known_collision_batch_divergence(env: usize) -> Option<&'static str> {
     let _ = env;
     None
 }
 
+/// Run one full GPU substep (FK → CRBA → velocity-FK → RNE → smooth →
+/// collision → constraint → integrate) over `datas.len()` environments,
+/// returning each env's `(qpos, qvel)`. Mirrors `orchestrator::encode_substep`
+/// with per-env buffer clears sized `× n_env`; omits the eulerdamp stage
+/// because the fixture is undamped.
 fn run_one_substep_batched(
     ctx: &GpuContext,
     model: &MjModel,
@@ -2338,28 +2394,45 @@ fn t41_a_substep_past_the_pass_cap_runs() {
 
 // ── T42: Contact on a jointless body moves its weld body ──────────────
 
+/// A jointless body under the world, followed by a free ball.
 const STATIC_UNDER_WORLD: &str = r#"<mujoco><worldbody>
   <body name="base"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
   <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/></body>
 </worldbody></mujoco>"#;
 
+/// A free ball holding a jointless body (`mid`) at its origin, rotated 90°
+/// about `z`, which holds another jointless body (`cap`): both have the ball
+/// as their weld body.
 const STATIC_UNDER_FREE: &str = r#"<mujoco><worldbody>
   <body name="ball"><freejoint/><inertial pos="0 0 0" mass="1" diaginertia="1 2 3"/>
     <body name="mid" axisangle="0 0 1 90"><body name="cap"/></body>
   </body>
 </worldbody></mujoco>"#;
 
+/// One T42 drop configuration comparing spheres on jointless bodies against
+/// the same spheres placed directly on their weld bodies.
 struct WeldDrop {
     label: &'static str,
     doc: &'static str,
+    /// Whether the world includes a ground plane.
     plane: bool,
+    /// Each radius-5 sphere's body index and rotation about `z` in that body's
+    /// frame (degrees), placed at the body's origin.
     on_jointless: &'static [(usize, f64)],
+    /// The same spheres placed directly on each body's weld body.
     on_weld: &'static [(usize, f64)],
+    /// Initial height of the free body, starting at rest except for `push`.
     z0: f64,
+    /// Height below which the free body's sphere has tunneled through what it fell
+    /// onto.
     floor: f64,
+    /// Initial sideways velocity of the free body so sliding contact engages
+    /// friction torque about the axes taken by the contact Jacobian.
     push: f64,
 }
 
+/// Build `drop`'s [`MjModel`]: loads `drop.doc`, optionally adds a ground
+/// plane, and attaches each `(body, turn_deg)` SDF sphere in `spheres`.
 fn weld_drop_model(drop: &WeldDrop, spheres: &[(usize, f64)]) -> MjModel {
     let mut model = sim_bridge::load_xml(drop.doc).expect("the document loads");
     if drop.plane {
@@ -2372,6 +2445,8 @@ fn weld_drop_model(drop: &WeldDrop, spheres: &[(usize, f64)]) -> MjModel {
     model
 }
 
+/// Step `model` through 600 GPU substeps from `drop`'s initial state,
+/// returning the resulting [`MjData`] or `None` if no GPU is available.
 fn dropped(drop: &WeldDrop, model: &MjModel) -> Option<MjData> {
     let mut data = mujoco::make_data(model);
     data.qpos[2] = drop.z0;

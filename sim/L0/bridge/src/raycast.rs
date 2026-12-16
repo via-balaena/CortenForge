@@ -39,6 +39,7 @@ pub struct SceneRayHit {
 /// - `exclude_body`: optional body index whose geoms are excluded from intersection.
 /// - `geom_group`: optional 6-element visibility mask (`0` = skip, non-zero = test).
 #[must_use]
+// Mirrors MuJoCo's `mj_ray` parameter signature (scene, origin, dir, filters, max distance).
 #[allow(clippy::too_many_arguments)]
 pub fn raycast_scene(
     model: &MjModel,
@@ -104,6 +105,7 @@ pub fn raycast_scene(
 /// Delegates analytic primitives to [`mujoco::ray::ray_geom`] and handles planes,
 /// convex/triangle meshes, heightfields, and SDF grids cleanly in `nalgebra`.
 #[must_use]
+// Exhaustive per-variant analytic ray intersection dispatch across all `cf_geometry::Shape` primitives.
 #[allow(clippy::too_many_lines)]
 pub fn raycast_shape(
     shape: &Shape,
@@ -229,6 +231,7 @@ pub fn raycast_shape(
     }
 }
 
+// Wraps `mujoco::ray::ray_geom` with pose, size, ray origin/direction, geom type, and hit cutoff.
 #[allow(clippy::too_many_arguments)]
 fn ray_primitive(
     pos: &[f64; 3],

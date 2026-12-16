@@ -49,8 +49,14 @@ use super::velocity_fk::GpuVelocityFkPipeline;
 use crate::context::GpuContext;
 use crate::submit::read_buffer;
 
+/// Name used in this file's skip line.
 const SUITE: &str = "contact conformance suite";
 
+/// Try to create a GPU context; skip the test (return) if none is available.
+///
+/// ⚠ The skip is conditional — see [`crate::test_support`]. Under
+/// `CF_REQUIRE_GPU` a missing adapter fails instead of returning, so a run that
+/// declared it has a GPU cannot report `ok` for tests that never executed.
 macro_rules! gpu_or_skip {
     () => {
         match crate::test_support::gpu_context_or_skip(SUITE) {
@@ -60,18 +66,31 @@ macro_rules! gpu_or_skip {
     };
 }
 
+/// Assembly-channel absolute floor (`efc_d`, `efc_aref`): tight, `f32`-vs-`f64` only.
 const TOL_ASSEMBLY: f32 = 1e-3;
+/// Assembly-channel relative term, for headroom on larger `efc_aref` magnitudes.
 const TOL_ASSEMBLY_REL: f32 = 1e-3;
+/// Solve-channel relative tolerance (`qacc`, `qfrc_constraint`): looser to
+/// absorb the `f32` GPU Cholesky / iterative solve vs the `f64` CPU solver.
 const TOL_SOLVE_REL: f32 = 1e-2;
+/// Solve-channel absolute floor so near-zero DOFs do not trip the relative test.
 const TOL_SOLVE_ABS: f32 = 1e-3;
 
 type Failures = Vec<String>;
 
+/// Allowlist of `(case, channel)` pairs with a known GPU↔CPU divergence,
+/// returning the reason.
+///
+/// Currently empty: the contact-constraint path (assembly and Newton solve)
+/// conforms across `condim = 1/3/4`. Self-validating in [`finish_channel`]:
+/// an allowlisted pair that matches CPU fails the test so stale entries cannot
+/// mask a fix.
 fn known_contact_divergence(case: &str, channel: &str) -> Option<&'static str> {
     let _ = (case, channel);
     None
 }
 
+/// Record `|gpu − cpu| ≥ tol` (`NaN`-safe via `!(< tol)`).
 fn check(fails: &mut Failures, gpu: f32, cpu: f32, tol: f32, what: String) {
     if !((gpu - cpu).abs() < tol) {
         fails.push(format!(
@@ -81,11 +100,13 @@ fn check(fails: &mut Failures, gpu: f32, cpu: f32, tol: f32, what: String) {
     }
 }
 
+/// Relative-or-absolute check for solver outputs (forces span ~`m·g`).
 fn check_rel(fails: &mut Failures, gpu: f32, cpu: f32, what: String) {
     let tol = TOL_SOLVE_ABS + TOL_SOLVE_REL * gpu.abs().max(cpu.abs());
     check(fails, gpu, cpu, tol, what);
 }
 
+/// Sorted-multiset compare of a per-row assembly vector (row-order-independent).
 fn check_multiset(fails: &mut Failures, gpu: &[f32], cpu: &[f64], case: &str, field: &str) {
     if gpu.len() != cpu.len() {
         fails.push(format!(
@@ -105,6 +126,8 @@ fn check_multiset(fails: &mut Failures, gpu: &[f32], cpu: &[f64], case: &str, fi
     }
 }
 
+/// Build the GPU [`PipelineContact`] array from the CPU oracle's
+/// [`ContactSpec`] slice so both engines solve the identical contact set.
 fn gpu_contacts(contacts: &[ContactSpec]) -> Vec<PipelineContact> {
     contacts
         .iter()
@@ -119,6 +142,9 @@ fn gpu_contacts(contacts: &[ContactSpec]) -> Vec<PipelineContact> {
         .collect()
 }
 
+/// Run FK → CRBA → velocity-FK → RNE → smooth → constraint on the GPU over the
+/// injected contact set (skipping collision), returning the populated state
+/// buffers.
 fn run_constraint_stage(
     ctx: &GpuContext,
     model: &MjModel,
@@ -156,6 +182,9 @@ fn run_constraint_stage(
     state_buf
 }
 
+/// Route one channel's failures through its resolved known-divergence verdict
+/// (`known` is `Some(reason)` if this `(case/env, channel)` is allowlisted).
+/// Shared by the single-env and batched sweeps; `env` labels diagnostic output.
 fn finish_channel(
     fails: &mut Failures,
     channel_fails: Vec<String>,
@@ -189,6 +218,13 @@ fn finish_channel(
     }
 }
 
+/// Compare one environment's constraint outputs across all five channels
+/// (`n_rows`, `efc_d`, `efc_aref`, `qacc`, `qfrc_constraint`) against its CPU
+/// [`ConstraintOracle`], routing each channel through `allow`.
+///
+/// Per-env buffers are indexed by element stride `env` (`efc_*` stride
+/// `MAX_CONSTRAINTS`, `qacc`/`qfrc_constraint` stride `nv`, `constraint_count`
+/// one atomic per env). At `env = 0` every window starts at offset `0`.
 fn compare_constraint_env(
     fails: &mut Failures,
     ctx: &GpuContext,
@@ -278,6 +314,11 @@ fn compare_constraint_env(
     );
 }
 
+/// Single-env contact/constraint conformance sweep. For each injected-contact
+/// fixture in [`contact_conformance_matrix`], runs the GPU constraint stage
+/// and compares assembly and solve outputs against
+/// [`contact_constraint_oracle`], routing each channel through
+/// [`known_contact_divergence`].
 #[test]
 fn gpu_constraint_matches_cpu_on_injected_contacts() {
     let ctx = gpu_or_skip!();
@@ -310,6 +351,12 @@ fn gpu_constraint_matches_cpu_on_injected_contacts() {
     );
 }
 
+/// A contact whose lever arm from the body's origin lies within `1e-6` of its
+/// length along the normal: the GPU's Jacobian row preserves the exact arm,
+/// matching CPU `mj_jac` / `mj_contactJacobian` entry by entry within
+/// `1e-8 + 1e-6 * |CPU|`. The fixture's arm is `2e-6` off the normal, so the
+/// `y`-rotation entry is nonzero (asserted), catching any arm projection onto
+/// the normal.
 #[test]
 fn gpu_contact_lever_arm_matches_cpu() {
     let ctx = gpu_or_skip!();
@@ -345,6 +392,14 @@ fn gpu_contact_lever_arm_matches_cpu() {
     );
 }
 
+/// A pyramidal contact whose facet `R` falls below `mjMINVAL` on CPU (around
+/// `5e-17`, `efc_d` around `1.9e16`): the GPU floors each row's `R` at `1e-15`
+/// (`efc_d == 1e15`, asserted) so its `f32` Newton solve still matches CPU
+/// `qacc`. Two channels are allowlisted as expected-divergent (and fail the
+/// test if they match):
+/// - `efc_d`: reflects the GPU's `1e-15` floor on `R`.
+/// - `qfrc_constraint`: reflects `f32` `jar` quantization at the `1e-15` `R`
+///   floor (`-D * jar` in `newton_solve.wgsl`).
 #[test]
 fn gpu_tiny_pyramidal_facet_keeps_its_r_floor() {
     let ctx = gpu_or_skip!();
@@ -390,11 +445,23 @@ fn gpu_tiny_pyramidal_facet_keeps_its_r_floor() {
     }
 }
 
+/// Self-validating allowlist for the batched constraint sweep, keyed by
+/// `(channel, env)`.
+///
+/// Currently empty: the full constraint stage (assembly, Newton solve, and
+/// force mapping) is env-strided and conforms on every channel. Like
+/// [`known_contact_divergence`], an allowlisted `(channel, env)` that matches
+/// CPU fails the test.
 fn known_batched_contact_divergence(channel: &str, env: usize) -> Option<&'static str> {
     let _ = (channel, env);
     None
 }
 
+/// Build env 1 from `case`: pushed `1 cm` deeper into the plane and with
+/// `qvel` scaled by `1.3`, so penetration (`efc_d`), reference acceleration
+/// (`efc_aref`), and solve outputs (`qacc`, `qfrc_constraint`) all differ from
+/// env 0. Keeps the sphere center above the plane (`z > 0`) so contact count
+/// is unchanged and Newton converges.
 fn perturbed_contact_case(case: &ContactConformanceCase) -> ContactConformanceCase {
     let mut c = case.clone();
     c.qpos[2] -= 0.01;
@@ -404,6 +471,10 @@ fn perturbed_contact_case(case: &ContactConformanceCase) -> ContactConformanceCa
     c
 }
 
+/// Run FK → CRBA → velocity-FK → RNE → smooth → constraint on the GPU over
+/// `per_env.len()` environments, writing each env's injected contact set at
+/// its per-env stride (`k * MAX_PIPELINE_CONTACTS` in `contact_buffer`,
+/// `contact_count[k]`) and skipping collision.
 fn run_constraint_stage_batched(
     ctx: &GpuContext,
     model: &MjModel,
@@ -453,6 +524,11 @@ fn run_constraint_stage_batched(
     state_buf
 }
 
+/// Batched (`n_env = 2`) injected-contact constraint conformance. Both envs
+/// must conform on every channel against their respective CPU oracles: env 0
+/// exercises offset `0`, and env 1 exercises a distinct perturbed state
+/// ([`perturbed_contact_case`]) at non-zero env stride, guarded by a `qacc`
+/// discriminator so a dropped env stride cannot pass vacuously.
 #[test]
 fn gpu_batched_constraint_matches_cpu() {
     let ctx = gpu_or_skip!();
@@ -510,8 +586,18 @@ fn gpu_batched_constraint_matches_cpu() {
     );
 }
 
+/// Number of frozen-contact rollout steps: long enough for super-linear drift
+/// to surface while keeping per-step readbacks fast.
 const ROLLOUT_STEPS: usize = 200;
 
+/// Run a frozen-contact resting rollout on the GPU: build buffers and
+/// pipelines once, then for each step clear per-step accumulators, inject the
+/// frozen contacts, run FK → CRBA → velocity-FK → RNE → smooth → constraint →
+/// (optional eulerdamp when `dof_damping > 0`) → integrate, and read back
+/// `(qpos, qvel)`.
+///
+/// GPU state persists across steps in the same buffers (independent of CPU) so
+/// multi-step drift accumulates and can be measured.
 fn run_rollout(
     ctx: &GpuContext,
     model: &MjModel,
@@ -581,6 +667,8 @@ fn run_rollout(
     traj
 }
 
+/// Largest absolute element-wise difference between a GPU `f32` slice and the
+/// CPU `f64` reference (`NaN`-propagating via [`max_or_nan`]).
 fn max_abs_diff(gpu: &[f32], cpu: &[f64]) -> f64 {
     gpu.iter()
         .zip(cpu.iter())
@@ -588,6 +676,14 @@ fn max_abs_diff(gpu: &[f32], cpu: &[f64]) -> f64 {
         .fold(0.0, max_or_nan)
 }
 
+/// Run a frozen-contact resting rollout for `case` on both GPU and CPU and
+/// record any per-step `(qpos, qvel)` drift exceeding the linear budget
+/// `BASE_TOL + DRIFT_PER_STEP * step` into `fails`.
+///
+/// Shared by the undamped matrix sweep and the damped single-case test
+/// ([`run_rollout`] dispatches the eulerdamp stage whenever `dof_damping > 0`).
+/// Asserts that CPU contact forces stay engaged on every step so the rollout
+/// cannot degenerate to free flight.
 fn check_rollout_case(ctx: &GpuContext, case: &ContactConformanceCase, fails: &mut Failures) {
     const BASE_TOL: f32 = 1e-4;
     const DRIFT_PER_STEP: f32 = 5e-7;
@@ -634,6 +730,11 @@ fn check_rollout_case(ctx: &GpuContext, case: &ContactConformanceCase, fails: &m
     );
 }
 
+/// GPU↔CPU multi-step trajectory conformance over a frozen-contact resting
+/// rollout for every fixture in [`contact_conformance_matrix`]. Each step's
+/// `(qpos, qvel)` divergence must stay within the linear drift budget;
+/// super-linear growth flags an integrator or solver bug rather than benign
+/// `f32`-vs-`f64` rounding accumulation.
 #[test]
 fn gpu_cpu_multistep_rollout_matches() {
     let ctx = gpu_or_skip!();
@@ -648,6 +749,11 @@ fn gpu_cpu_multistep_rollout_matches() {
     );
 }
 
+/// GPU↔CPU multi-step conformance with implicit joint damping. Uses the same
+/// frozen-contact resting rollout on [`contact_damped_case`], whose free DOFs
+/// carry nonzero `dof_damping`, exercising [`GpuEulerdampPipeline`] and its
+/// contact-coupled RHS (`qfrc_smooth - D·qvel + qfrc_constraint`) solved
+/// against `(M + h·D)`.
 #[test]
 fn gpu_cpu_damped_rollout_matches() {
     let ctx = gpu_or_skip!();

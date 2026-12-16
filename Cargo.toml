@@ -498,11 +498,7 @@ members = [
     # Simulation domain - Layer 0 (Bevy-free)
     "sim/L0/types",
     "sim/L0/bridge",
-    "sim/L0/core",
     "sim/L0/core-benches",
-    "sim/L0/mjcf",
-    "sim/L0/urdf",
-    "sim/L0/qhull",
     "sim/L0/tests",
     "sim/L0/gpu",
     "sim/L0/gpu-benches",
@@ -523,7 +519,7 @@ members = [
     "sim/L1/bevy",
     "sim/L1/ml-chassis-bevy",
     "sim/L1/sim-bevy-soft",
-    # Layer-2 keystone: staggered forward soft↔rigid coupling (sim-soft ↔ sim-core).
+    # Layer-2 keystone: staggered forward soft↔rigid coupling (sim-soft ↔ mujoco/sim-bridge).
     "sim/L1/coupling",
     # Assembled FSU flexion model (bonded soft disc between two rigid vertebrae).
     "sim/L1/fsu-model",
@@ -850,12 +846,8 @@ cf-device-geometry = { path = "design/cf-device-geometry" }
 # Sim domain - Layer 0 (Bevy-free)
 mujoco = { git = "https://github.com/via-balaena/mujoco.git", rev = "3a846f600", package = "cortenforge-mj", features = ["extensions"] }
 sim-types = { path = "sim/L0/types", version = "=0.9.0", package = "cortenforge-sim-types" }
-sim-bridge = { path = "sim/L0/bridge", package = "cortenforge-sim-bridge" }
-sim-core = { path = "sim/L0/core", version = "=0.9.0", package = "cortenforge-sim-core" }
+sim-bridge = { path = "sim/L0/bridge", version = "=0.9.0", package = "cortenforge-sim-bridge" }
 sim-core-benches = { path = "sim/L0/core-benches" }
-sim-mjcf = { path = "sim/L0/mjcf", version = "=0.9.0", package = "cortenforge-sim-mjcf" }
-sim-urdf = { path = "sim/L0/urdf", version = "=0.9.0", package = "cortenforge-sim-urdf" }
-sim-qhull = { path = "sim/L0/qhull", version = "=0.9.0", package = "cortenforge-sim-qhull" }
 sim-gpu = { path = "sim/L0/gpu" }
 sim-gpu-benches = { path = "sim/L0/gpu-benches" }
 sim-cuda = { path = "sim/L0/cuda" }

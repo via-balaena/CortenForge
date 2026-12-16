@@ -652,6 +652,7 @@ pub fn two_trees_case() -> ConformanceCase {
     }
 }
 
+// Fixture XML builder takes the full geom, joint, friction, and solver configuration.
 #[allow(clippy::too_many_arguments)]
 fn contact_fixture_custom(
     name: &'static str,
@@ -832,6 +833,7 @@ fn newton_converged(model: &MjModel, data: &MjData) -> bool {
 /// # Panics
 /// Panics if Newton fails to converge on the canonical fixture.
 #[must_use]
+// Test-fixture helper intentionally panics if a canonical conformance fixture fails to converge.
 #[allow(clippy::panic)]
 pub fn contact_constraint_oracle(case: &ContactConformanceCase) -> ConstraintOracle {
     let model = &case.model;
@@ -872,6 +874,7 @@ pub fn contact_constraint_oracle(case: &ContactConformanceCase) -> ConstraintOra
 /// # Panics
 /// Panics if Newton fails to converge on any step of the canonical fixture.
 #[must_use]
+// Test-fixture helper intentionally panics if a canonical conformance fixture fails to converge.
 #[allow(clippy::panic)]
 pub fn contact_rollout_oracle(
     case: &ContactConformanceCase,

@@ -46,16 +46,14 @@ closure over normal and build dependencies (optional ones included):
     and the upstream projects in `UPSTREAMS` it ports code from give (libc++,
     which is not one, gets no paragraph); the failure prints it;
   - a crate on `OWN_LICENCE`, under its upstream's licence rather than the
-    workspace's, ships none of the root's files it names as not its own (for
-    sim-qhull `LICENSE-MIT`), ships each of its upstream's licence files it
-    names, and has a README of its own, in place of the README the rule above
-    gives, that names each of them and holds, for each upstream whose `ports`
-    it is on, a Markdown link to its URL and its licence's words as `UPSTREAMS`
-    gives them, each anywhere in the README;
-  - for each upstream project in `UPSTREAMS` (MuJoCo, OpenSim, tinyobjloader,
-    Qhull, Apple's Libc qsort, TriangleMeshDistance; not LLVM's libc++, which
-    sim-core also ports from: its files carry no copyright line for a NOTICE
-    section to hold), every
+    workspace's choice of Apache-2.0 or MIT, ships none of the root's files it
+    names as not its own (for Apache-2.0-only crates, `LICENSE-MIT`), ships
+    each of its upstream's licence files it names, and has a README of its own,
+    in place of the README the rule above gives, that names each of them and
+    holds, for each upstream whose `ports` it is on, a Markdown link to its URL
+    and its licence's words as `UPSTREAMS` gives them, each anywhere in the
+    README;
+  - for each upstream project in `UPSTREAMS` (MuJoCo, OpenSim), every
     crate inside it whose `src` cites the project is on one of two closed
     lists: the crates holding code ported from it, each named in the first
     paragraph of the project's section of the root NOTICE and each README
@@ -65,10 +63,7 @@ closure over normal and build dependencies (optional ones included):
     a section that carries no `Copyright` line. A citation is what the
     project's `cited_by` in `UPSTREAMS` matches (for MuJoCo a source file
     named with its extension, for OpenSim a path into its source tree or its
-    repository's name, for tinyobjloader its header's name, for Qhull a
-    `libqhull_r` file named with its extension, for the qsort its two files'
-    names, for TriangleMeshDistance its header's name), in a regular
-    UTF-8 file under `src`; the tests,
+    repository's name), in a regular UTF-8 file under `src`; the tests,
     examples and benches cargo also packages are not read.
     This sees citations, not derivation: a port that cites nothing in those
     forms goes unseen. It does not check what the copyright lines say (they
@@ -111,14 +106,22 @@ struct OwnLicence {
     ships: &'static [&'static str],
 }
 
-/// The crates under their upstream's licence: sim-qhull, a port of Qhull
-/// (`COPYING.txt`), with MuJoCo's `MakeGraph` (Apache-2.0) and Apple's Libc
-/// `qsort` (BSD-3-Clause, in its header and the NOTICE).
-const OWN_LICENCE: [OwnLicence; 1] = [OwnLicence {
-    name: "cortenforge-sim-qhull",
-    not_its_own: &["LICENSE-MIT"],
-    ships: &["COPYING.txt"],
-}];
+/// The crates under Apache-2.0 alone rather than the workspace's dual
+/// MIT/Apache-2.0 option, because they carry code ported from Apache-2.0
+/// upstream projects (MuJoCo in `cortenforge-geometry`, OpenSim in
+/// `cortenforge-sim-bridge`).
+const OWN_LICENCE: [OwnLicence; 2] = [
+    OwnLicence {
+        name: "cortenforge-geometry",
+        not_its_own: &["LICENSE-MIT"],
+        ships: &[],
+    },
+    OwnLicence {
+        name: "cortenforge-sim-bridge",
+        not_its_own: &["LICENSE-MIT"],
+        ships: &[],
+    },
+];
 
 /// A project the set ports code from, under that project's own licence
 /// (ledger L401, L402): each crate holding its code says so in its README, and
@@ -145,7 +148,7 @@ struct Upstream {
 /// The upstream projects, each with its two closed lists: every crate in the
 /// set whose `src` matches `cited_by` is on `ports` or `cites`, and every crate
 /// on either matches it.
-const UPSTREAMS: [Upstream; 6] = [
+const UPSTREAMS: [Upstream; 2] = [
     Upstream {
         name: "MuJoCo",
         url: "https://github.com/google-deepmind/mujoco",
@@ -158,17 +161,9 @@ const UPSTREAMS: [Upstream; 6] = [
         // source by its path (`plugin/elasticity/cable.cc`). The name MuJoCo
         // alone is no citation: crates that only read or write MJCF say it too.
         cited_by: r"\b(?:(?:engine|user|xml|thread|render|ui)(?:_[a-z0-9_]+)?\.(?:c|cc|h)|mj[a-z]+\.h|mujoco\.h|plugin/[a-z_]+/[a-z0-9_]+\.(?:cc|h))\b",
-        ports: &[
-            "cortenforge-geometry",
-            "cortenforge-sim-core",
-            "cortenforge-sim-mjcf",
-            "cortenforge-sim-qhull",
-            "cortenforge-sim-urdf",
-        ],
+        ports: &["cortenforge-geometry"],
         // mesh-io: a doc comment in `stl.rs` citing `user_mesh.cc`.
-        // sim-thermostat: a test's comment giving the lines of
-        // `engine_forward.c` whose behaviour the test asserts (`langevin.rs`).
-        cites: &["cortenforge-mesh-io", "cortenforge-sim-thermostat"],
+        cites: &["cortenforge-mesh-io"],
     },
     Upstream {
         name: "OpenSim",
@@ -178,62 +173,10 @@ const UPSTREAMS: [Upstream; 6] = [
         section: "OPENSIM",
         // A path into OpenSim's source tree (`OpenSim/Common`,
         // `OpenSim/Actuators`) or its repository's name. Neither the name
-        // OpenSim alone (sim-core says it of the models it was checked
-        // against) nor a file or class name alone is seen.
+        // OpenSim alone nor a file or class name alone is seen.
         cited_by: r"\b(?:OpenSim/[A-Z][A-Za-z]*|opensim-core)\b",
-        // `forward/millard.rs`: OpenSim's `Millard2012EquilibriumMuscle`.
-        ports: &["cortenforge-sim-core"],
-        cites: &[],
-    },
-    Upstream {
-        name: "tinyobjloader",
-        url: "https://github.com/tinyobjloader/tinyobjloader",
-        not_affiliated_with: "Syoyo Fujita, the tinyobjloader project or W. Randolph Franklin",
-        licence: "the MIT license (the ear clipping's point-in-polygon test, \
-                  W. Randolph Franklin's PNPOLY, under its own license as well)",
-        section: "TINYOBJLOADER",
-        // Its one header named, as a port cites it (`tiny_obj_loader.h:814`).
-        // The name tinyobjloader alone is no citation.
-        cited_by: r"\btiny_obj_loader\.h\b",
-        // `builder/obj.rs`: its `LoadObj` as MuJoCo 3.5.0's `LoadOBJ` calls it.
-        ports: &["cortenforge-sim-mjcf"],
-        cites: &[],
-    },
-    Upstream {
-        name: "Qhull",
-        url: "http://www.qhull.org",
-        not_affiliated_with: "C.B. Barber, The Geometry Center or the Qhull project",
-        licence: "Qhull's licence",
-        section: "QHULL",
-        // A file of `libqhull_r` named with its extension (`poly2_r.c`,
-        // `user_r.h`), as a port cites it. The name qhull alone is no
-        // citation: sim-core and sim-mjcf say it of the hull they ask for.
-        cited_by: r"\b[a-z0-9]+_r\.[ch]\b",
-        ports: &["cortenforge-sim-qhull"],
-        cites: &[],
-    },
-    Upstream {
-        name: "the qsort of Apple's Libc",
-        url: "https://github.com/apple-oss-distributions/Libc",
-        not_affiliated_with: "the University of California or Apple",
-        licence: "the 3-clause BSD licence",
-        section: "QSORT",
-        // Its two files named, as the port cites them (`qsort.c:265`).
-        cited_by: r"\b(?:qsort|heapsort)\.c\b",
-        ports: &["cortenforge-sim-qhull"],
-        cites: &[],
-    },
-    Upstream {
-        name: "TriangleMeshDistance",
-        url: "https://github.com/InteractiveComputerGraphics/TriangleMeshDistance",
-        not_affiliated_with: "José Antonio Fernández Fernández or the TriangleMeshDistance project",
-        licence: "the MIT license",
-        section: "TRIANGLEMESHDISTANCE",
-        // Its one header named, as the port cites it. The name alone is no
-        // citation.
-        cited_by: r"\bTriangleMeshDistance\.h\b",
-        // `mesh_octree/distance.rs`: its signed distance, for a mesh's octree.
-        ports: &["cortenforge-sim-core"],
+        // `muscle/millard.rs`: OpenSim's `Millard2012EquilibriumMuscle`.
+        ports: &["cortenforge-sim-bridge"],
         cites: &[],
     },
 ];
@@ -1398,109 +1341,93 @@ mod tests {
     }
 
     /// A crate under its upstream's licence (`OWN_LICENCE`) is held to its own
-    /// files: it ships its upstream's licence and no root file whose licence
-    /// is not its own (excluding that file is no problem), and its own README,
-    /// which the template rule does not ask for, names that licence's file and
-    /// links each upstream it ports and gives its licence.
+    /// files: it ships no root file whose licence is not its own (excluding
+    /// that file is no problem), and its own README, which the template rule
+    /// does not ask for, links each upstream it ports and gives its licence.
     #[test]
     fn a_crate_under_its_upstreams_licence_ships_that_licence() {
-        let name = OWN_LICENCE[0].name;
-        let mut packaging = packaged(name);
-        packaging.root_files = ROOT_FILES
-            .iter()
-            .map(|file| {
-                let held = if *file == "LICENSE-MIT" {
-                    Held::Missing
-                } else {
-                    Held::Same
-                };
-                (*file, held)
-            })
-            .collect();
-        packaging.files = ["COPYING.txt".to_owned()].into();
-        let ported: Vec<_> = UPSTREAMS
-            .iter()
-            .filter(|u| u.ports.contains(&name))
-            .collect();
-        assert_eq!(ported.len(), 3, "MuJoCo's, Qhull's and the qsort's");
-        let mut readme = "# Its own\n\nShips `COPYING.txt`.\n".to_owned();
-        for upstream in &ported {
-            readme.push_str(&format!(
-                "[{}]({}), under {}.\n",
-                upstream.name, upstream.url, upstream.licence
-            ));
-        }
-        packaging.readme = Some(readme.clone());
-        assert_eq!(packaging_found(name, &packaging), Vec::<String>::new());
-        for upstream in &ported {
-            let link = format!("[{}]({})", upstream.name, upstream.url);
-            let unlinked = format!(
-                "`{name}`'s {README} does not link {}: {}",
-                upstream.name, upstream.url
-            );
-            for (how, text) in [
-                ("as plain text", upstream.url.to_owned()),
-                ("in code", format!("`{}`", upstream.url)),
-                (
-                    "to a longer URL",
-                    format!("[{}]({}_more)", upstream.name, upstream.url),
-                ),
-            ] {
-                packaging.readme = Some(readme.replace(&link, &text));
+        for own in &OWN_LICENCE {
+            let name = own.name;
+            let mut packaging = packaged(name);
+            packaging.root_files = ROOT_FILES
+                .iter()
+                .map(|file| {
+                    let held = if own.not_its_own.contains(file) {
+                        Held::Missing
+                    } else {
+                        Held::Same
+                    };
+                    (*file, held)
+                })
+                .collect();
+            let ported: Vec<_> = UPSTREAMS
+                .iter()
+                .filter(|u| u.ports.contains(&name))
+                .collect();
+            assert_eq!(ported.len(), 1, "{name} ports one upstream");
+            let mut readme = "# Its own\n\n".to_owned();
+            for upstream in &ported {
+                readme.push_str(&format!(
+                    "[{}]({}), under {}.\n",
+                    upstream.name, upstream.url, upstream.licence
+                ));
+            }
+            packaging.readme = Some(readme.clone());
+            assert_eq!(packaging_found(name, &packaging), Vec::<String>::new());
+            for upstream in &ported {
+                let link = format!("[{}]({})", upstream.name, upstream.url);
+                let unlinked = format!(
+                    "`{name}`'s {README} does not link {}: {}",
+                    upstream.name, upstream.url
+                );
+                for (how, text) in [
+                    ("as plain text", upstream.url.to_owned()),
+                    ("in code", format!("`{}`", upstream.url)),
+                    (
+                        "to a longer URL",
+                        format!("[{}]({}_more)", upstream.name, upstream.url),
+                    ),
+                ] {
+                    packaging.readme = Some(readme.replace(&link, &text));
+                    assert_eq!(
+                        packaging_found(name, &packaging),
+                        std::slice::from_ref(&unlinked),
+                        "{how}"
+                    );
+                }
+                packaging.readme = Some(readme.replace(upstream.licence, "another licence"));
                 assert_eq!(
                     packaging_found(name, &packaging),
-                    std::slice::from_ref(&unlinked),
-                    "{how}"
+                    [format!(
+                        "`{name}`'s {README} does not give the licence of {}: {}",
+                        upstream.name, upstream.licence
+                    )]
                 );
             }
-            packaging.readme = Some(readme.replace(upstream.licence, "another licence"));
+            packaging.readme = Some(readme);
+            packaging.exclude.push("LICENSE-MIT".to_owned());
+            assert_eq!(
+                packaging_found(name, &packaging),
+                Vec::<String>::new(),
+                "excluding a root file whose licence is not its own"
+            );
+            packaging.exclude.pop();
+
+            packaging.root_files[1].1 = Held::Same;
             assert_eq!(
                 packaging_found(name, &packaging),
                 [format!(
-                    "`{name}`'s {README} does not give the licence of {}: {}",
-                    upstream.name, upstream.licence
+                    "`{name}` ships `LICENSE-MIT`, whose licence is not its own: remove it"
                 )]
             );
         }
-        packaging.readme = Some(readme.clone());
-        packaging.exclude.push("LICENSE-MIT".to_owned());
-        assert_eq!(
-            packaging_found(name, &packaging),
-            Vec::<String>::new(),
-            "excluding a root file whose licence is not its own"
-        );
-        packaging.exclude.pop();
-
-        packaging.root_files[1].1 = Held::Same;
-        assert_eq!(
-            packaging_found(name, &packaging),
-            [format!(
-                "`{name}` ships `LICENSE-MIT`, whose licence is not its own: remove it"
-            )]
-        );
-        packaging.root_files[1].1 = Held::Missing;
-        packaging.files.clear();
-        packaging.readme = Some(readme.replace("`COPYING.txt`", ""));
-        packaging.exclude.push("COPYING.txt".to_owned());
-        let found = packaging_found(name, &packaging);
-        assert_eq!(found.len(), 3, "{found:?}");
-        assert!(
-            found[0].contains("excludes `COPYING.txt`, its upstream's licence, which it must ship"),
-            "{found:?}"
-        );
-        assert!(found[1].contains("has no `COPYING.txt`"), "{found:?}");
-        assert!(
-            found[2].contains("does not name `COPYING.txt`"),
-            "{found:?}"
-        );
 
         let mut without_mit = packaged("a");
         without_mit.root_files[1].1 = Held::Missing;
-        without_mit.files = ["COPYING.txt".to_owned()].into();
         assert_eq!(
             packaging_found("a", &without_mit),
             ["`a` has no `LICENSE-MIT`: add a symlink to the workspace root's"],
-            "the exception is the named crate's alone"
+            "the exception is the named crates' alone"
         );
     }
 
@@ -1802,60 +1729,25 @@ mod tests {
             vec![
                 mujoco.then(|| "src/a.rs: `engine_forward.c`".to_owned()),
                 opensim.then(|| "src/a.rs: `OpenSim/Common`".to_owned()),
-                None,
-                None,
-                None,
-                None,
             ]
         };
         assert_eq!(cited(true, true).len(), UPSTREAMS.len(), "every upstream");
-        // sim-core's: OpenSim's, TriangleMeshDistance's, and MuJoCo's where `mujoco`.
-        let core = |mujoco: bool| {
-            let mut found = cited(mujoco, true);
-            found[5] = Some("src/d.rs: `TriangleMeshDistance.h`".to_owned());
-            found
-        };
-        let qhull = |qsort: bool| {
-            vec![
-                Some("src/lib.rs: `user_mesh.cc`".to_owned()),
-                None,
-                None,
-                Some("src/build.rs: `poly2_r.c`".to_owned()),
-                qsort.then(|| "src/qsort.rs: `qsort.c`".to_owned()),
-                None,
-            ]
-        };
-        assert_eq!(qhull(true).len(), UPSTREAMS.len(), "every upstream");
         let none = Vec::<String>::new();
         assert_eq!(
-            upstream_problems("cortenforge-sim-core", &core(true), &notice),
+            upstream_problems("cortenforge-geometry", &cited(true, false), &notice),
             none
         );
         assert_eq!(
-            upstream_problems("cortenforge-sim-core", &cited(true, true), &notice),
-            ["`cortenforge-sim-core` is on TriangleMeshDistance's `ports` in `UPSTREAMS`, but its \
-              `src` no longer cites TriangleMeshDistance: take it off"]
-        );
-        assert_eq!(
-            upstream_problems("cortenforge-sim-urdf", &cited(true, false), &notice),
+            upstream_problems("cortenforge-sim-bridge", &cited(false, true), &notice),
             none
         );
         assert_eq!(
-            upstream_problems("cortenforge-sim-thermostat", &cited(true, false), &notice),
+            upstream_problems("cortenforge-mesh-io", &cited(true, false), &notice),
             none
         );
         assert_eq!(
             upstream_problems("cortenforge-a", &cited(false, false), &notice),
             none
-        );
-        assert_eq!(
-            upstream_problems("cortenforge-sim-qhull", &qhull(true), &notice),
-            none
-        );
-        assert_eq!(
-            upstream_problems("cortenforge-sim-qhull", &qhull(false), &notice),
-            ["`cortenforge-sim-qhull` is on the qsort of Apple's Libc's `ports` in `UPSTREAMS`, \
-              but its `src` no longer cites the qsort of Apple's Libc: take it off"]
         );
 
         let found = upstream_problems("cortenforge-a", &cited(true, true), &notice);
@@ -1873,31 +1765,35 @@ mod tests {
         );
 
         assert_eq!(
-            upstream_problems("cortenforge-sim-core", &core(false), &notice),
+            upstream_problems("cortenforge-geometry", &cited(false, false), &notice),
             [
-                "`cortenforge-sim-core` is on MuJoCo's `ports` in `UPSTREAMS`, but its `src` no \
+                "`cortenforge-geometry` is on MuJoCo's `ports` in `UPSTREAMS`, but its `src` no \
               longer cites MuJoCo: take it off"
             ]
         );
-        let found = upstream_problems("cortenforge-sim-thermostat", &cited(false, false), &notice);
+        let found = upstream_problems("cortenforge-mesh-io", &cited(false, false), &notice);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("on MuJoCo's `cites`"), "{found:?}");
 
-        let without = notice.replacen("cortenforge-sim-urdf", "", 1);
+        let without = notice.replacen("cortenforge-sim-bridge", "", 1);
         assert_eq!(
-            upstream_problems("cortenforge-sim-urdf", &cited(true, false), &without),
-            ["the root NOTICE's MUJOCO section does not name `cortenforge-sim-urdf`, which holds \
-              code ported from MuJoCo"]
+            upstream_problems("cortenforge-sim-bridge", &cited(false, true), &without),
+            [
+                "the root NOTICE's OPENSIM section does not name `cortenforge-sim-bridge`, which \
+                 holds code ported from OpenSim"
+            ]
         );
         let with = notice.replacen(
             "cortenforge-geometry",
-            "cortenforge-geometry, cortenforge-sim-thermostat",
+            "cortenforge-geometry, cortenforge-mesh-io",
             1,
         );
         assert_eq!(
-            upstream_problems("cortenforge-sim-thermostat", &cited(true, false), &with),
-            ["the root NOTICE's MUJOCO section names `cortenforge-sim-thermostat`, which is not \
-              on MuJoCo's `ports` in `UPSTREAMS`"]
+            upstream_problems("cortenforge-mesh-io", &cited(true, false), &with),
+            [
+                "the root NOTICE's MUJOCO section names `cortenforge-mesh-io`, which is not on \
+              MuJoCo's `ports` in `UPSTREAMS`"
+            ]
         );
         assert_eq!(
             upstream_problems("cortenforge-geometry", &cited(true, false), "no sections\n").len(),
@@ -1906,9 +1802,9 @@ mod tests {
         let words = notice_section(&notice, "OPENSIM")
             .expect("the section")
             .names;
-        assert!(words.contains("cortenforge-sim-core"), "{words:?}");
+        assert!(words.contains("cortenforge-sim-bridge"), "{words:?}");
         for outside in [
-            "cortenforge-sim-mjcf",
+            "cortenforge-geometry",
             "cortenforge-before",
             "cortenforge-after",
             "cortenforge-later",
@@ -1930,7 +1826,7 @@ mod tests {
             );
         }
         assert_eq!(notice_problems("no sections\n"), Vec::<String>::new());
-        let named = notice.replacen(line, "    Qhull, Copyright (c) 1993 A\n", 1);
+        let named = notice.replacen(line, "    Example, Copyright (c) 1993 A\n", 1);
         assert_eq!(
             notice_problems(&named),
             Vec::<String>::new(),
@@ -1944,7 +1840,7 @@ mod tests {
     /// of the others listed with it.
     #[test]
     fn each_upstreams_pattern_finds_its_citation_forms() {
-        let cases: [(&str, &[&str], &[&str]); 6] = [
+        let cases: [(&str, &[&str], &[&str]); 2] = [
             (
                 "MuJoCo",
                 &[
@@ -1984,43 +1880,6 @@ mod tests {
                     "SmoothSegmentedFunction.cpp",
                 ],
             ),
-            (
-                "tinyobjloader",
-                &["tiny_obj_loader.h", "tiny_obj_loader.h:814-938"],
-                &[
-                    "tinyobjloader",
-                    "tiny_obj_loader",
-                    "my_tiny_obj_loader.hpp",
-                    "my_tiny_obj_loader.h",
-                    "tiny_obj_loader.hpp",
-                ],
-            ),
-            (
-                "Qhull",
-                &["poly2_r.c", "merge_r.c:1739", "libqhull_r.h", "user_r.h"],
-                &[
-                    "qhull",
-                    "libqhull_r",
-                    "user_mesh.cc",
-                    "merge.rs",
-                    "poly2_r.cc",
-                ],
-            ),
-            (
-                "the qsort of Apple's Libc",
-                &["qsort.c", "qsort.c:265", "heapsort.c"],
-                &["qsort", "qsort_r.c", "qsort.rs", "psort.c"],
-            ),
-            (
-                "TriangleMeshDistance",
-                &["TriangleMeshDistance.h", "TriangleMeshDistance.h:269-313"],
-                &[
-                    "TriangleMeshDistance",
-                    "TriangleMeshDistance.hpp",
-                    "tmd::TriangleMeshDistance",
-                    "MyTriangleMeshDistance.h",
-                ],
-            ),
         ];
         for (name, seen, unseen) in cases {
             let upstream = UPSTREAMS.iter().find(|u| u.name == name).expect(name);
@@ -2047,10 +1906,8 @@ mod tests {
         let write = |path: &str, text: &str| std::fs::write(src.join(path), text).expect("write");
         write(
             "a.rs",
-            "// self.h made.h filled.h test.c user_meshes OpenSim, validated vs OpenSim, \
-             tinyobjloader, TriangleMeshDistance, tmd::TriangleMeshDistance\n",
+            "// self.h made.h filled.h test.c user_meshes OpenSim, validated vs OpenSim\n",
         );
-        write("c.rs", "// tinyobjloader's `tiny_obj_loader.h:814`\n");
         write(
             "s.wgsl",
             "// MuJoCo skips it (`engine_forward.c:288-292`).\n",
@@ -2059,15 +1916,7 @@ mod tests {
         bytes.extend_from_slice(b" OpenSim/Common\n");
         std::fs::write(src.join("b/d.bin"), bytes).expect("write");
         write("notes.md", "OpenSim/Actuators\n");
-        write(
-            "t.rs",
-            "// TriangleMeshDistance's `TriangleMeshDistance.h:344`\n",
-        );
         write("z.rs", "// user_mesh.cc\n");
-        write(
-            "q.rs",
-            "// qhull's `poly2_r.c:3910`, sorted as `qsort.c:265` sorts\n",
-        );
 
         let read = upstream_citations(&src);
         let missing = upstream_citations(&root.join("missing"));
@@ -2078,20 +1927,10 @@ mod tests {
             [
                 Some("src/s.wgsl: `engine_forward.c`".to_owned()),
                 Some("src/notes.md: `OpenSim/Actuators`".to_owned()),
-                Some("src/c.rs: `tiny_obj_loader.h`".to_owned()),
-                Some("src/q.rs: `poly2_r.c`".to_owned()),
-                Some("src/q.rs: `qsort.c`".to_owned()),
-                Some("src/t.rs: `TriangleMeshDistance.h`".to_owned())
             ]
         );
-        assert_eq!(
-            missing.expect("no src"),
-            [None, None, None, None, None, None]
-        );
-        assert_eq!(
-            empty.expect("an empty src"),
-            [None, None, None, None, None, None]
-        );
+        assert_eq!(missing.expect("no src"), [None, None]);
+        assert_eq!(empty.expect("an empty src"), [None, None]);
     }
 
     /// A crate's README carries a paragraph for each upstream it ports code
@@ -2099,53 +1938,37 @@ mod tests {
     #[test]
     fn a_crates_readme_says_where_its_ported_code_is_from() {
         let plain = member_readme("cortenforge-a", "cortenforge_a", "Does one thing");
-        let mjcf = member_readme("cortenforge-sim-mjcf", "sim_mjcf", "Does one thing");
-        let core = member_readme("cortenforge-sim-core", "sim_core", "Does one thing");
+        let geom = member_readme("cortenforge-geometry", "cf_geometry", "Does one thing");
+        let bridge = member_readme("cortenforge-sim-bridge", "sim_bridge", "Does one thing");
         assert!(!plain.contains("Portions of this crate"), "{plain}");
-        assert_eq!(mjcf.matches("Portions of this crate").count(), 2, "{mjcf}");
-        let mujoco = mjcf
-            .find("[MuJoCo](https://github.com/google-deepmind/mujoco)")
-            .expect("MuJoCo's paragraph");
-        let tinyobj = mjcf
-            .find("[tinyobjloader](https://github.com/tinyobjloader/tinyobjloader)")
-            .expect("tinyobjloader's paragraph");
-        assert!(mujoco < tinyobj, "{mjcf}");
+        assert_eq!(geom.matches("Portions of this crate").count(), 1, "{geom}");
         assert!(
-            mjcf[mujoco..tinyobj].contains("licensed under the Apache License, Version 2.0,"),
-            "{mjcf}"
+            geom.contains("[MuJoCo](https://github.com/google-deepmind/mujoco)"),
+            "{geom}"
         );
         assert!(
-            mjcf[tinyobj..].contains(
-                "licensed under the MIT license (the ear clipping's point-in-polygon test, \
-                 W. Randolph Franklin's PNPOLY, under its own license as well),"
+            geom.contains("licensed under the Apache License, Version 2.0,"),
+            "{geom}"
+        );
+        assert!(
+            geom.ends_with("not affiliated with or endorsed by Google DeepMind.\n"),
+            "{geom}"
+        );
+        assert!(!geom.contains("OpenSim"), "{geom}");
+        assert_eq!(
+            bridge.matches("Portions of this crate").count(),
+            1,
+            "{bridge}"
+        );
+        assert!(
+            bridge.contains("[OpenSim](https://github.com/opensim-org/opensim-core)"),
+            "{bridge}"
+        );
+        assert!(
+            bridge.ends_with(
+                "not affiliated with or endorsed by Stanford University or the OpenSim project.\n"
             ),
-            "{mjcf}"
-        );
-        assert!(
-            mjcf.ends_with(
-                "not affiliated with or endorsed by Syoyo Fujita, the tinyobjloader project or \
-                 W. Randolph Franklin.\n"
-            ),
-            "{mjcf}"
-        );
-        assert!(!mjcf.contains("OpenSim"), "{mjcf}");
-        let at = |what: &str| {
-            core.find(what)
-                .unwrap_or_else(|| panic!("{what} not in {core}"))
-        };
-        let tmd = at("[TriangleMeshDistance](https://github.com/InteractiveComputerGraphics/TriangleMeshDistance)");
-        assert!(at("[MuJoCo](") < at("[OpenSim](https://github.com/opensim-org/opensim-core)"));
-        assert!(at("[OpenSim](") < tmd, "{core}");
-        assert!(
-            core[tmd..].contains("licensed under the MIT license, whichever license"),
-            "{core}"
-        );
-        assert!(
-            core.ends_with(
-                "not affiliated with or endorsed by José Antonio Fernández Fernández or the \
-                 TriangleMeshDistance project.\n"
-            ),
-            "{core}"
+            "{bridge}"
         );
     }
 }
