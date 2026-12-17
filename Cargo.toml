@@ -103,6 +103,9 @@ members = [
     # Umbrella crate (re-exports all mesh-* crates)
     "mesh/mesh",
 
+    # Examples — interactive Bevy tutorial & physics/design sandbox
+    "examples/cortenforge-lab",
+
     # Examples — headless sim-cpu stress tests
     "examples/fundamentals/sim-cpu/keyframes/stress-test",
     "examples/fundamentals/sim-cpu/mocap-bodies/stress-test",

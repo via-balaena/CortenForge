@@ -562,7 +562,7 @@ jobs:
             crates: cf-bevy-common sim-bevy-soft cf-viewer cf-spine-studio
               sim-bevy cf-mesh-paint cf-studio-gui
               cf-sim-research cf-scan-prep cf-device-design cf-device-geometry
-              example-sim-soft-explicit-tube-live
+              cortenforge-lab example-sim-soft-explicit-tube-live
           # shard 2 = NO giant tree. This shard existed to isolate Slint; with
           # `cf-studio-gui` gone to shard 1 what remains is 233 unique packages
           # across eleven crates, of which only 14 fall outside what gui used to

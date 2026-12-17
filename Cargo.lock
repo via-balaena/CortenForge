@@ -2563,6 +2563,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortenforge-lab"
+version = "0.9.0"
+dependencies = [
+ "bevy",
+ "bevy_egui",
+ "cf-bevy-common",
+ "cortenforge-design",
+ "cortenforge-geometry",
+ "cortenforge-mesh-lattice",
+ "cortenforge-mesh-measure",
+ "cortenforge-mesh-printability",
+ "cortenforge-mesh-repair",
+ "cortenforge-mesh-shell",
+ "cortenforge-mesh-types",
+ "cortenforge-mj",
+ "cortenforge-sim-autograd",
+ "cortenforge-sim-bridge",
+ "cortenforge-sim-coupling",
+ "cortenforge-sim-soft",
+ "nalgebra 0.34.2",
+ "sim-bevy",
+ "sim-bevy-soft",
+]
+
+[[package]]
 name = "cortenforge-mesh"
 version = "0.9.0"
 dependencies = [
