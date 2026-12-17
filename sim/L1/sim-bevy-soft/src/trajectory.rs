@@ -179,10 +179,10 @@ pub fn step_replay(
         let Some(frame) = trajectory.frames.get(frame_index) else {
             continue;
         };
-        let Some(mesh) = meshes.get_mut(&mesh3d.0) else {
+        let Some(mut mesh) = meshes.get_mut(&mesh3d.0) else {
             continue;
         };
-        apply_soft_positions(mesh, frame, *up);
+        apply_soft_positions(&mut mesh, frame, *up);
     }
 }
 

@@ -86,7 +86,7 @@ pub fn setup_viewport(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
             illuminance: 14_000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(18.0, 32.0, 24.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -94,7 +94,7 @@ pub fn setup_viewport(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
             illuminance: 4_500.0,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(-16.0, 20.0, -18.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -108,7 +108,7 @@ pub fn track_egui_pointer(mut contexts: EguiContexts, mut captured: ResMut<EguiP
         captured.0 = false;
         return;
     };
-    captured.0 = ctx.wants_pointer_input() || ctx.is_pointer_over_area();
+    captured.0 = ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui();
 }
 
 /// Run condition gating `orbit_camera_input` while egui owns the pointer.
@@ -126,7 +126,7 @@ pub fn handle_hotkeys(
     mut state: ResMut<LabState>,
 ) {
     if let Ok(ctx) = contexts.ctx_mut()
-        && ctx.wants_keyboard_input()
+        && ctx.egui_wants_keyboard_input()
     {
         return;
     }
@@ -502,8 +502,8 @@ pub fn advance_and_sync(
                 };
                 if let Some(frame) = soft.frames.get(frame_idx) {
                     for mesh3d in &soft_q {
-                        if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
-                            apply_soft_positions(mesh, frame, UpAxis::PlusZ);
+                        if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
+                            apply_soft_positions(&mut mesh, frame, UpAxis::PlusZ);
                         }
                     }
                 }

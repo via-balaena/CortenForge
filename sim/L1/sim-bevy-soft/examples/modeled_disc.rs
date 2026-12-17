@@ -158,7 +158,7 @@ fn adjust_transparency(
         return;
     };
     for m in &bones {
-        if let Some(mat) = materials.get_mut(&m.0) {
+        if let Some(mut mat) = materials.get_mut(&m.0) {
             let alpha = (mat.base_color.alpha() + delta).clamp(0.05, 1.0);
             mat.base_color.set_alpha(alpha);
         }

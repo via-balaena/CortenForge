@@ -905,7 +905,9 @@ pub fn manifold_to_indexed_mesh(manifold: &Manifold) -> IndexedMesh {
         .collect();
     let faces: Vec<[u32; 3]> = out
         .tri_verts
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2]])
         .collect();
     IndexedMesh::from_parts(vertices, faces)

@@ -75,12 +75,16 @@ impl IndexedMesh {
         }
 
         let vertices = positions
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Point3::new(c[0], c[1], c[2]))
             .collect();
 
         let faces = indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| [c[0], c[1], c[2]])
             .collect();
 

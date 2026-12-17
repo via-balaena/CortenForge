@@ -1453,7 +1453,7 @@ impl GpuExecutor {
             .window
             .displacement_sums
             .iter_mut()
-            .zip(sums.chunks_exact(3))
+            .zip(sums.as_chunks::<3>().0.iter())
         {
             for d in 0..3 {
                 sum[d] += f64::from(device[d]);
@@ -1468,7 +1468,7 @@ impl GpuExecutor {
             .window
             .friction_sums
             .iter_mut()
-            .zip(frictions.chunks_exact(3))
+            .zip(frictions.as_chunks::<3>().0.iter())
         {
             for d in 0..3 {
                 sum[d] += f64::from(device[d]);

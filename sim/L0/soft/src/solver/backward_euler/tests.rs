@@ -3842,7 +3842,12 @@ fn validity_sweep_rig(
         n_lat, n_lat, nz, SWEEP_LX, SWEEP_LY, SWEEP_H, &field,
     );
     let mut x_rest = vec![0.0; 3 * mesh.n_vertices()];
-    for (c, p) in x_rest.chunks_exact_mut(3).zip(mesh.positions()) {
+    for (c, p) in x_rest
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;
@@ -3930,7 +3935,12 @@ fn validity_sweep_parallel_speedup_tet10() {
         );
         let mesh = Tet10Mesh::from_tet4(&tet4);
         let mut x_rest = vec![0.0; 3 * mesh.n_vertices()];
-        for (c, p) in x_rest.chunks_exact_mut(3).zip(mesh.positions()) {
+        for (c, p) in x_rest
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(mesh.positions())
+        {
             c[0] = p.x;
             c[1] = p.y;
             c[2] = p.z;
@@ -3953,7 +3963,7 @@ fn validity_sweep_parallel_speedup_tet10() {
         let materials = solver.mesh.materials();
 
         let mut x_shear = x_rest.clone();
-        for c in x_shear.chunks_exact_mut(3) {
+        for c in x_shear.as_chunks_mut::<3>().0.iter_mut() {
             c[0] += 0.15 * c[2];
         }
 
@@ -4145,7 +4155,7 @@ fn validity_sweep_parallel_speedup() {
         // principal stretches stay far inside NeoHookean's `max_stretch_deviation`
         // of 1.0, so the sweep does its full work and still returns `Ok`.
         let mut x_shear = x_rest.clone();
-        for c in x_shear.chunks_exact_mut(3) {
+        for c in x_shear.as_chunks_mut::<3>().0.iter_mut() {
             c[0] += 0.15 * c[2];
         }
 

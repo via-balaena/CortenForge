@@ -494,7 +494,9 @@ fn min_signed_distance(x: &[f64], centre: Vec3) -> f64 {
         "non-finite position in the configuration being measured — the solve \
          diverged, and `f64::min` would have hidden it",
     );
-    x.chunks_exact(3)
+    x.as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| (Vec3::new(c[0], c[1], c[2]) - centre).norm() - RADIUS)
         .fold(f64::INFINITY, f64::min)
 }
@@ -838,7 +840,12 @@ fn advantage_is_the_ratio_of_the_two_top_rows() {
 
 fn rest_positions(mesh: &HandBuiltTetMesh) -> Vec<f64> {
     let mut x = vec![0.0_f64; 3 * mesh.n_vertices()];
-    for (c, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (c, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;
@@ -2435,7 +2442,9 @@ fn cloud_radius(train_q: &[Vec<f64>]) -> f64 {
 /// reason [`min_signed_distance`] is: a set read out of the contact model would
 /// share a failure mode with the thing being checked.
 fn active_vertices(x: &[f64], centre: Vec3, d_hat: f64) -> std::collections::BTreeSet<usize> {
-    x.chunks_exact(3)
+    x.as_chunks::<3>()
+        .0
+        .iter()
         .enumerate()
         .filter(|(_, c)| (Vec3::new(c[0], c[1], c[2]) - centre).norm() - RADIUS < d_hat)
         .map(|(i, _)| i)

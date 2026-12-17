@@ -1068,12 +1068,16 @@ fn summarize<M: sim_soft::Material>(
     residual: f64,
 ) -> Press {
     let max_disp = rest
-        .chunks_exact(3)
-        .zip(x_final.chunks_exact(3))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(x_final.as_chunks::<3>().0.iter())
         .map(|(r, x)| Vec3::new(x[0] - r[0], x[1] - r[1], x[2] - r[2]).norm())
         .fold(0.0_f64, f64::max);
     let positions: Vec<Vec3> = x_final
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     let readouts = setup.against(plane_h).per_pair_readout(mesh, &positions);

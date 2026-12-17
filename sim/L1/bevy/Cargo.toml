@@ -34,7 +34,7 @@ sim-bridge = { workspace = true }
 # Matrix / vector / rotation primitives converted into Bevy Transform
 nalgebra = { workspace = true }
 
-# Bevy 0.18 engine — rendering, ECS, input, windowing. Window backend
+# Bevy 0.20 engine — rendering, ECS, input, windowing. Window backend
 # features (x11, wayland) are optional — enable via this crate's features
 # so CI can build without system library dependencies.
 bevy = { workspace = true, default-features = false, features = [

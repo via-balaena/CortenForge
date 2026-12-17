@@ -131,9 +131,10 @@ fn status_panel(
     q_bodies: Query<&PaintBody>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    egui::SidePanel::right("paint-status")
-        .default_width(220.0)
-        .show(ctx, |ui| {
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "paint-status-viewport");
+    egui::Panel::right("paint-status")
+        .default_size(220.0)
+        .show(&mut root, |ui| {
             ui.heading("paint-mesh");
             ui.separator();
             let active_name = targets
@@ -179,7 +180,7 @@ fn arbitrate_pointer_over_egui(
     mut scroll: ResMut<bevy::input::mouse::AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    let over_panel = ctx.wants_pointer_input() || ctx.is_pointer_over_area();
+    let over_panel = ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui();
     blocked.0 = over_panel;
     if over_panel {
         motion.delta = Vec2::ZERO;

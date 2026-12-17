@@ -25,7 +25,7 @@ cf-bevy-common = { workspace = true }
 # `Point3<f64>` for `UpAxis::to_bevy_point` calls in the mesh build path.
 mesh-types = { workspace = true }
 
-# Bevy 0.18 — minimal feature set per cf-bevy-common precedent. Library code
+# Bevy 0.20 — minimal feature set per cf-bevy-common precedent. Library code
 # touches Mesh + Mesh3d + ATTRIBUTE_POSITION/NORMAL + Assets<Mesh> + Time<Real>
 # (covered by `bevy_render` + `bevy_asset`; `bevy_time` is base and always
 # enabled). PBR materials, camera bundles, winit, gizmos, etc. are consumer

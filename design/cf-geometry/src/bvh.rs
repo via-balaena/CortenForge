@@ -636,7 +636,7 @@ pub fn bvh_from_triangle_mesh(vertices: &[Point3<f64>], indices: &[usize]) -> Bv
 
     let mut primitives = Vec::with_capacity(indices.len() / 3);
 
-    for (tri_idx, tri) in indices.chunks_exact(3).enumerate() {
+    for (tri_idx, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
         let v0 = vertices[tri[0]];
         let v1 = vertices[tri[1]];
         let v2 = vertices[tri[2]];

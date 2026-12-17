@@ -43,7 +43,7 @@ pub mod ui;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bevy::prelude::*;
 pub use cf_bevy_common::axis::UpAxis;
 use cf_bevy_common::camera::OrbitCamera;
@@ -123,16 +123,18 @@ pub struct ViewerInput {
 /// malformed for its detected format.
 pub fn load_input(path: &Path) -> Result<ViewerInput> {
     if is_stl_path(path) {
-        let geometry =
-            load_stl(path).with_context(|| format!("loading STL from {}", path.display()))?;
+        let geometry = anyhow::Context::with_context(load_stl(path), || {
+            format!("loading STL from {}", path.display())
+        })?;
         let mesh = AttributedMesh::new(geometry);
         return Ok(ViewerInput {
             mesh,
             scalar_names: Vec::new(),
         });
     }
-    let mesh = load_ply_attributed(path)
-        .with_context(|| format!("loading PLY from {}", path.display()))?;
+    let mesh = anyhow::Context::with_context(load_ply_attributed(path), || {
+        format!("loading PLY from {}", path.display())
+    })?;
     let scalar_names: Vec<String> = mesh.extras.keys().cloned().collect();
     Ok(ViewerInput { mesh, scalar_names })
 }
@@ -151,8 +153,9 @@ pub fn load_input(path: &Path) -> Result<ViewerInput> {
 pub fn load_assembly_inputs(stls: &[PathBuf]) -> Result<AssemblyInputs> {
     let mut pieces = Vec::with_capacity(stls.len());
     for path in stls {
-        let geometry =
-            load_stl(path).with_context(|| format!("loading STL from {}", path.display()))?;
+        let geometry = anyhow::Context::with_context(load_stl(path), || {
+            format!("loading STL from {}", path.display())
+        })?;
         let mesh = AttributedMesh::new(geometry);
         let name = path
             .file_name()
@@ -188,10 +191,13 @@ fn is_stl_path(path: &Path) -> bool {
 /// - no entries match the `*_step_<digits>.ply` pattern.
 pub fn discover_ply_sequence(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut frames: Vec<PathBuf> = Vec::new();
-    let read_dir =
-        std::fs::read_dir(dir).with_context(|| format!("reading directory {}", dir.display()))?;
+    let read_dir = anyhow::Context::with_context(std::fs::read_dir(dir), || {
+        format!("reading directory {}", dir.display())
+    })?;
     for entry in read_dir {
-        let entry = entry.with_context(|| format!("reading dir entry under {}", dir.display()))?;
+        let entry = anyhow::Context::with_context(entry, || {
+            format!("reading dir entry under {}", dir.display())
+        })?;
         let path = entry.path();
         if !path.is_file() {
             continue;
@@ -273,10 +279,13 @@ pub fn discover_stl_sequence(dir: &Path) -> Result<Vec<PathBuf>> {
 /// Collect the `*.stl` files directly in `dir` (non-recursive), unsorted.
 fn collect_stls(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut frames: Vec<PathBuf> = Vec::new();
-    let read_dir =
-        std::fs::read_dir(dir).with_context(|| format!("reading directory {}", dir.display()))?;
+    let read_dir = anyhow::Context::with_context(std::fs::read_dir(dir), || {
+        format!("reading directory {}", dir.display())
+    })?;
     for entry in read_dir {
-        let entry = entry.with_context(|| format!("reading dir entry under {}", dir.display()))?;
+        let entry = anyhow::Context::with_context(entry, || {
+            format!("reading dir entry under {}", dir.display())
+        })?;
         let path = entry.path();
         if !path.is_file() {
             continue;
@@ -425,7 +434,7 @@ pub fn setup_camera_and_lighting(commands: &mut Commands, scaled_aabb: &Aabb, up
     commands.spawn((
         DirectionalLight {
             illuminance: 12_000.0,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_translation(center_bevy + Vec3::new(diagonal, diagonal * 2.0, diagonal))

@@ -90,7 +90,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// Current soft vertex positions as points (vertex-major xyz → `Vec3`s).
     pub(super) fn positions(&self) -> Vec<Vec3> {
         self.x
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect()
     }

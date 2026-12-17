@@ -250,7 +250,7 @@ fn record_egui_pointer_capture(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    capture.captured = ctx.wants_pointer_input() || ctx.is_pointer_over_area();
+    capture.captured = ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui();
 }
 
 /// Drive the Bevy app for Option C assembly mode — load all STLs
@@ -454,9 +454,10 @@ fn assembly_piece_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    bevy_egui::egui::SidePanel::left("assembly_pieces")
-        .min_width(260.0)
-        .show(ctx, |ui| {
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "assembly-pieces-viewport");
+    bevy_egui::egui::Panel::left("assembly_pieces")
+        .min_size(260.0)
+        .show(&mut root, |ui| {
             ui.heading("cf-view (assembly)");
             // Global opacity — single slider + apply button that
             // cascades the value to every per-piece alpha. Useful
@@ -553,7 +554,7 @@ fn apply_assembly_opacity(
             .get(&piece.name)
             .copied()
             .unwrap_or(ASSEMBLY_DEFAULT_ALPHA);
-        if let Some(material) = materials.get_mut(&material_handle.0) {
+        if let Some(mut material) = materials.get_mut(&material_handle.0) {
             material.base_color = material.base_color.with_alpha(alpha);
         }
     }

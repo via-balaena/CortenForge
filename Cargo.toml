@@ -283,9 +283,10 @@ authors = ["Via Balaena"]
 # Minimum supported Rust version. The weekly `MSRV Check` job builds the
 # workspace on exactly this toolchain, so bumping this line retargets that
 # job — it reads the version from here rather than repeating it.
-# 2026-08-20: the floor comes from the locked dependency graph, not our own
-# code — `wgpu 28.0.0` requires 1.92, and cargo refuses to build below it.
-rust-version = "1.92"
+# 2026-12-17: the floor comes from the locked dependency graph, not our own
+# code — `bevy 0.20.1` (`wgsl-parse`/`wgsl-types 0.6.0`) requires 1.97.1, and
+# cargo refuses to build below it.
+rust-version = "1.97.1"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -303,6 +304,14 @@ nursery = { level = "warn", priority = -1 }
 # perf/accuracy of one nursery lint, so we opt out workspace-wide. The lint newly
 # fired across 11 crates after the clippy 1.95 -> 1.96 stable bump.
 suboptimal_flops = "allow"
+# manual_midpoint (pedantic): newly fired across 55 sites on Rust 1.97/1.98,
+# including mathematical formulas that are not midpoints — e.g. Catmull-Rom
+# cubic weights `0.5 * (3*t^3 - 5*t^2 + 2)` in `const fn` GPU kernel code
+# (`sim-wgsl-gen` dialect, where `f64::midpoint` is neither `const` nor
+# transpiled to PTX/WGSL), raised-cosine pulses `0.5 * (1 + cos(theta))`,
+# and Gauss-Legendre affine maps `0.5 * (t + 1)` — and adds 4 overflow-guard
+# branches per call on bounded physical coordinates.
+manual_midpoint = "allow"
 # unwrap/expect: warn at workspace level (for tests), deny in lib.rs (for library code)
 # See docs/INFRASTRUCTURE.md "Safety Lint Policy" for the rationale.
 unwrap_used = "warn"
@@ -409,7 +418,9 @@ tracing-core = "0.1"
 # backend feature, winit hits `compile_error!("platform not supported")`
 # during its conditional compilation. macOS uses an unconditional backend
 # so local builds don't surface this; CI did until x11 was added.
-bevy = { version = "0.18", default-features = false, features = ["x11"] }
+bevy = { version = "0.20", default-features = false, features = ["x11"] }
+# default-features = false omits `manage_clipboard` (which pulls BSL-1.0 clipboard-win).
+bevy_egui = { version = "0.43", default-features = false }
 
 # ---------------------------------------------------------------------------
 # Compression

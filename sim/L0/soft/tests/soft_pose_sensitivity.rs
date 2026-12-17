@@ -117,7 +117,12 @@ fn settle() -> (f64, Vec<f64>, Vec<f64>) {
     let n_dof = 3 * mesh.n_vertices();
     let height = EDGE - PENETRATION;
     let mut x = vec![0.0_f64; n_dof];
-    for (chunk, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (chunk, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         chunk[0] = p.x;
         chunk[1] = p.y;
         chunk[2] = p.z;
@@ -139,7 +144,9 @@ fn active_count(height: f64, x: &[f64]) -> usize {
     let plane = RigidPlane::new(Vec3::new(0.0, 0.0, -1.0), -height);
     let contact = PenaltyRigidContact::with_params(vec![plane], KAPPA, D_HAT);
     let positions: Vec<Vec3> = x
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     contact.per_pair_readout(&block(), &positions).len()
@@ -287,7 +294,9 @@ fn rotated_active_count(theta: f64, pivot: Vec3, x: &[f64]) -> usize {
     let plane = RigidPlane::new(n, pivot.dot(&n));
     let contact = PenaltyRigidContact::with_params(vec![plane], KAPPA, D_HAT);
     let positions: Vec<Vec3> = x
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     contact.per_pair_readout(&block(), &positions).len()
@@ -443,7 +452,9 @@ fn sphere_solve_step(center_z: f64, x_prev: &[f64], v_prev: &[f64]) -> Vec<f64> 
 fn sphere_active_count(center_z: f64, x: &[f64]) -> usize {
     let contact = PenaltyRigidContact::with_params(vec![sphere_at(center_z)], KAPPA, D_HAT);
     let positions: Vec<Vec3> = x
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     contact.per_pair_readout(&block(), &positions).len()
@@ -464,7 +475,12 @@ fn sphere_pose_sensitivity_matches_resolve_fd() {
     let mesh = block();
     let n_dof = 3 * mesh.n_vertices();
     let mut x = vec![0.0_f64; n_dof];
-    for (chunk, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (chunk, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         chunk[0] = p.x;
         chunk[1] = p.y;
         chunk[2] = p.z;
@@ -603,7 +619,9 @@ fn sphere_solve_at(centre: Vec3, x_prev: &[f64], v_prev: &[f64]) -> Vec<f64> {
 fn sphere_active_at(centre: Vec3, x: &[f64]) -> usize {
     let contact = PenaltyRigidContact::with_params(vec![sphere_centred(centre)], KAPPA, D_HAT);
     let positions: Vec<Vec3> = x
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     contact.per_pair_readout(&block(), &positions).len()
@@ -622,7 +640,12 @@ fn sphere_pose_sensitivity_lateral_matches_resolve_fd() {
     let mesh = block();
     let n_dof = 3 * mesh.n_vertices();
     let mut x = vec![0.0_f64; n_dof];
-    for (chunk, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (chunk, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         chunk[0] = p.x;
         chunk[1] = p.y;
         chunk[2] = p.z;
@@ -742,7 +765,12 @@ fn null_contact_pose_sensitivity_is_zero() {
     // Rest positions as x_final — value is irrelevant; NullContact has no
     // active pairs, so ∂r/∂δ is identically zero regardless of position.
     let mut x_final = vec![0.0_f64; n_dof];
-    for (chunk, p) in x_final.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (chunk, p) in x_final
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         chunk[0] = p.x;
         chunk[1] = p.y;
         chunk[2] = p.z;

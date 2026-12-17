@@ -221,7 +221,7 @@ pub fn closest_point_on_catmull_rom(
 
 /// Returns the four control points `(p0, p1, p2, p3)` governing `span`,
 /// duplicating the endpoints for the clamped (open) convention.
-fn span_points(
+const fn span_points(
     control_points: &[Point3<f64>],
     span: usize,
 ) -> (Point3<f64>, Point3<f64>, Point3<f64>, Point3<f64>) {

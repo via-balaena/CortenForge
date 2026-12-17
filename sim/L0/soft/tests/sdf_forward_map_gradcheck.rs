@@ -184,7 +184,7 @@ fn evaluate_with_gradient(theta_val: f64) -> (f64, f64) {
 
     let (grad, estimate) = fm.gradient(&theta, &tape);
     assert!(matches!(estimate, GradientEstimate::Exact));
-    assert!(grad.shape() == [1]);
+    assert_eq!(grad.shape(), [1]);
 
     (grad.as_slice()[0], reward)
 }

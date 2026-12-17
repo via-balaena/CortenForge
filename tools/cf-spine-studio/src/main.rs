@@ -134,7 +134,7 @@ fn run_app(l4: IndexedMesh, l5: IndexedMesh) {
         .init_resource::<SolveError>()
         // The built-but-not-captured FSU is held here between `Enter` (build) and `S`
         // (capture). NonSend because it wraps a non-`Sync` `CoupledFsu` (see `solve`).
-        .init_non_send_resource::<HeldBuildSlot>()
+        .init_non_send::<HeldBuildSlot>()
         .insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)))
         .insert_resource(SourceMeshes { l4, l5 })
         .insert_resource(SceneToggles::default())
@@ -192,11 +192,11 @@ fn run_app(l4: IndexedMesh, l5: IndexedMesh) {
                 start_capture.run_if(in_state(StudioState::Preview)),
                 poll_solve.run_if(in_state(StudioState::Solving)),
                 back_to_design
-                    .run_if(in_state(StudioState::Preview).or(in_state(StudioState::Simulate))),
+                    .run_if(in_state(StudioState::Preview).or_else(in_state(StudioState::Simulate))),
                 quit_on_esc.run_if(
                     in_state(StudioState::Design)
-                        .or(in_state(StudioState::Building))
-                        .or(in_state(StudioState::Solving)),
+                        .or_else(in_state(StudioState::Building))
+                        .or_else(in_state(StudioState::Solving)),
                 ),
             ),
         )

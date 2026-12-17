@@ -19,9 +19,16 @@ pub fn lab_ui(
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
     let meta = state.level.meta();
+    let mut viewport_ui = egui::Ui::new(
+        ctx.clone(),
+        egui::Id::new("lab_viewport"),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
 
     // ── Top transport & campaign bar ─────────────────────────────────────────
-    egui::TopBottomPanel::top("lab_top_bar").show(ctx, |ui| {
+    egui::Panel::top("lab_top_bar").show(&mut viewport_ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.strong("CortenForge Lab");
             ui.separator();
@@ -77,10 +84,10 @@ pub fn lab_ui(
     });
 
     // ── Left chapter & level browser ─────────────────────────────────────────
-    egui::SidePanel::left("lab_chapters")
-        .default_width(235.0)
+    egui::Panel::left("lab_chapters")
+        .default_size(235.0)
         .resizable(true)
-        .show(ctx, |ui| {
+        .show(&mut viewport_ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("< Prev").on_hover_text("Shortcut: [").clicked() {
                     let prev = state.level.prev();
@@ -124,10 +131,10 @@ pub fn lab_ui(
         });
 
     // ── Right briefing, challenge, tuners, and live telemetry ────────────────
-    egui::SidePanel::right("lab_inspector")
-        .default_width(310.0)
+    egui::Panel::right("lab_inspector")
+        .default_size(310.0)
         .resizable(true)
-        .show(ctx, |ui| {
+        .show(&mut viewport_ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading(format!("{} — {}", meta.code, meta.title));
                 ui.label(meta.briefing);

@@ -98,7 +98,7 @@ pub enum MechanismError {
     /// off a different parent than the one written, with nothing to say so. A
     /// tree that looks like an answer is worse than an error.
     ///
-    /// ★ [`LinkageDef`](super::LinkageDef) is how a part is tied to something
+    /// ★ [`LinkageDef`] is how a part is tied to something
     /// that is not its tree parent — that is what it was added for.
     PartHasMultipleParents {
         /// The child part.

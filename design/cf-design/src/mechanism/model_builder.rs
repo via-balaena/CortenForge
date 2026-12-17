@@ -2538,9 +2538,7 @@ mod tests {
         // With ground plane supporting socket, gravity creates asymmetric
         // relative force: socket held by ground, pin falls into cap.
         data.qpos[pin_q + 2] -= 0.9;
-        for v in &mut data.qvel {
-            *v = 0.0;
-        }
+        data.qvel.fill(0.0);
         forward_checked(&model, &mut data).expect("forward");
 
         let socket_q = 0; // socket qpos start index

@@ -735,6 +735,9 @@ impl<T: Pod> Recording for Recorder<T> {
 mod tests;
 
 /// The values of `P` in `bytes` read back, whatever the bytes' alignment.
+// `as_chunks::<{ size_of::<P>() }>()` requires nightly `generic_const_exprs`
+// because `P` is a generic type parameter.
+#[allow(clippy::chunks_exact_to_as_chunks)]
 #[must_use]
 pub fn values<P: Pod>(bytes: &[u8]) -> Vec<P> {
     bytes

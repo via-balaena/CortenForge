@@ -60,10 +60,11 @@ pub(crate) fn scene_panel(
     overlays: Res<Overlays>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    egui::SidePanel::right("fsu-panel")
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "fsu-panel-viewport");
+    egui::Panel::right("fsu-panel")
         .resizable(false)
-        .default_width(260.0)
-        .show(ctx, |ui| {
+        .default_size(260.0)
+        .show(&mut root, |ui| {
             ui.heading("L4–L5 FSU");
             ui.label("coupled contact sim (moment-driven)");
             ui.separator();

@@ -88,7 +88,7 @@ pub fn undo_stroke(
         painted,
         ..
     } = body.as_mut();
-    let Some(mesh) = meshes.get_mut(&*handle) else {
+    let Some(mut mesh) = meshes.get_mut(&*handle) else {
         return;
     };
     let Some(VertexAttributeValues::Float32x4(face_colors)) =

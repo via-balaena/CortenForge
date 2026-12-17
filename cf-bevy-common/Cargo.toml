@@ -17,7 +17,7 @@ publish = false
 # crate explicitly (see `xtask/src/grade.rs::applies_to_crate`).
 
 [dependencies]
-# Bevy 0.18 — minimal feature set covering the ECS + math + transform +
+# Bevy 0.20 — minimal feature set covering the ECS + math + transform +
 # input + app surface (all consumers' shared base) plus `bevy_asset` +
 # `bevy_render` for `mesh::triangle_mesh_flat_shaded`'s `Mesh` /
 # `Indices` / `RenderAssetUsages` types. Downstream consumers

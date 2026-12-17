@@ -312,7 +312,12 @@ fn run_indentation(nx: usize, ny: usize, nz: usize, lx: f64, ly: f64, h: f64) ->
 
     let mut x_prev: Vec<f64> = {
         let mut x = vec![0.0_f64; n_dof];
-        for (c, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+        for (c, p) in x
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(mesh.positions().iter())
+        {
             c[0] = p.x;
             c[1] = p.y;
             c[2] = p.z;
@@ -371,7 +376,9 @@ fn run_indentation(nx: usize, ny: usize, nz: usize, lx: f64, ly: f64, h: f64) ->
     // Reaction force at the final pose (contact is not Clone — rebuild for readout).
     let readout_contact = IpcRigidContact::with_params(vec![indenter(lx, ly, z_end)], KAPPA, d_hat);
     let positions: Vec<Vec3> = x_prev
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     let readout = readout_contact.per_pair_readout(&mesh, &positions);

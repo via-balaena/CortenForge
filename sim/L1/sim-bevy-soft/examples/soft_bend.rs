@@ -195,8 +195,8 @@ fn animate(
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let idx = ((time.elapsed_secs_f64() / FRAME_DT) as usize) % n;
     for mesh3d in &block {
-        if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
-            apply_soft_positions(mesh, &scene.frames[idx], UpAxis::PlusZ);
+        if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
+            apply_soft_positions(&mut mesh, &scene.frames[idx], UpAxis::PlusZ);
         }
     }
 }

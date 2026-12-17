@@ -104,7 +104,7 @@ impl PaintBody {
         // indexes into `source().faces`) can never carry a stale/invalid index.
         let n_faces = self.source.faces.len();
         self.painted = faces.into_iter().filter(|&f| f < n_faces).collect();
-        let Some(mesh) = meshes.get_mut(&self.mesh) else {
+        let Some(mut mesh) = meshes.get_mut(&self.mesh) else {
             return;
         };
         let Some(VertexAttributeValues::Float32x4(colors)) =

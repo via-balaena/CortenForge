@@ -41,7 +41,7 @@ cf-studio-core = { workspace = true }
 # The step executors.
 cf-studio-engine = { workspace = true }
 
-# Bevy 0.18 — the workspace's validated rendering subset. No `bevy_picking` /
+# Bevy 0.20 — the workspace's validated rendering subset. No `bevy_picking` /
 # `mesh_picking`: those exist for cf-mesh-paint's brush ray-cast and Cendrillon
 # does not paint.
 bevy = { workspace = true, default-features = false, features = [
@@ -64,14 +64,14 @@ bevy = { workspace = true, default-features = false, features = [
     "zstd_rust",
 ] }
 
-# egui-on-Bevy plugin — the whole wizard UI. 0.39.1 is the workspace-validated
+# egui-on-Bevy plugin — the whole wizard UI. 0.43 is the workspace-validated
 # pin (cf-viewer / cf-sim-research / cf-spine-studio precedent).
 #
 # ⚠ `default-features = false` is load-bearing for licensing, not just weight:
 # bevy_egui's clipboard feature pulls `clipboard-win` + `error-code`, which are
 # BSL-1.0. deny.toml's allow-list no longer carries BSL-1.0 (it was there for
 # Slint's copypasta) — enabling clipboard here puts it back.
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",
@@ -98,9 +98,9 @@ rfd = "0.15"
 [dev-dependencies]
 # Headless egui driver for the layout gates in `panel.rs`.
 #
-# ⚠ The minor tracks egui's, not its own latest: 0.33 against bevy_egui 0.39.1's
-# egui 0.33.3. A newer kittest resolves a second egui and drives that one.
-egui_kittest = "0.33"
+# ⚠ The minor tracks egui's, not its own latest: 0.36 against bevy_egui 0.43's
+# egui 0.36. A mismatched kittest resolves a second egui and drives that one.
+egui_kittest = "0.36"
 
 [features]
 default = ["x11"]

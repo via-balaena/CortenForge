@@ -805,10 +805,9 @@ fn cost_of_at_tol(arm: Arm, nx: usize, ny: usize, nz: usize, tol_rel: f64) -> Co
     let mut ms = Vec::with_capacity(MEASURED_FRAMES);
     let mut ended_early: Option<String> = None;
     let mut ramp_iters = 0usize;
-    let tip_m;
     let free_dof;
 
-    match arm {
+    let tip_m = match arm {
         Arm::Tet10 => {
             let mesh = Tet10Mesh::from_tet4(&tet4);
             let n_dof = 3 * mesh.n_vertices();
@@ -846,7 +845,7 @@ fn cost_of_at_tol(arm: Arm, nx: usize, ny: usize, nz: usize, tol_rel: f64) -> Co
                     }
                 }
             }
-            tip_m = tip_of(&x, &loaded, &rest_z);
+            tip_of(&x, &loaded, &rest_z)
         }
         Arm::Tet4 | Arm::Tet4Fbar => {
             let n_dof = 3 * tet4.n_vertices();
@@ -885,9 +884,9 @@ fn cost_of_at_tol(arm: Arm, nx: usize, ny: usize, nz: usize, tol_rel: f64) -> Co
                     }
                 }
             }
-            tip_m = tip_of(&x, &loaded, &rest_z);
+            tip_of(&x, &loaded, &rest_z)
         }
-    }
+    };
 
     Cost {
         free_dof,

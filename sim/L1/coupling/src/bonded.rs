@@ -322,7 +322,7 @@ impl<Msh: Mesh, E: Element<N, G> + Default, const N: usize, const G: usize>
         let upper = Bond::new(upper_body, upper_verts, &rest, &data);
 
         let mut x = vec![0.0_f64; 3 * n_vertices];
-        for (chunk, p) in x.chunks_exact_mut(3).zip(rest.iter()) {
+        for (chunk, p) in x.as_chunks_mut::<3>().0.iter_mut().zip(rest.iter()) {
             chunk[0] = p.x;
             chunk[1] = p.y;
             chunk[2] = p.z;

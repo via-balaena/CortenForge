@@ -23,8 +23,8 @@ use crate::panel::wizard_screen;
 use crate::preview::{PlugView, drive_plug_preview};
 use crate::scan::ScanEdit;
 use crate::scene::{
-    draw_centerline, fit_viewport_to_free_space, setup_scene, show_plug, show_scan,
-    show_the_step_subject,
+    FreeViewportRect, draw_centerline, fit_viewport_to_free_space, setup_scene, show_plug,
+    show_scan, show_the_step_subject,
 };
 use crate::shape::{ShapeControls, drive_shape_controls};
 use crate::state::{Screen, Studio};
@@ -60,6 +60,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<DesignControls>()
             .init_resource::<MoldControls>()
             .init_resource::<PlugView>()
+            .init_resource::<FreeViewportRect>()
             .insert_resource(ClearColor(BACKGROUND))
             // The centerline runs *inside* the scan, so at the default
             // `depth_bias` of 0 it is hidden by the surface it describes and the
@@ -210,7 +211,7 @@ mod tests {
         let dark = q
             .iter_mut(app.world_mut())
             .next()
-            .map(|mut c| c.get_mut().style().visuals.dark_mode);
+            .map(|mut c| c.get_mut().global_style().visuals.dark_mode);
 
         assert_eq!(
             dark,

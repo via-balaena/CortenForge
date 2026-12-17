@@ -16,7 +16,7 @@ pub(crate) fn arbitrate_pointer_over_egui(
     mut scroll: ResMut<bevy::input::mouse::AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    if ctx.wants_pointer_input() || ctx.is_pointer_over_area() {
+    if ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui() {
         motion.delta = Vec2::ZERO;
         scroll.delta = Vec2::ZERO;
     }

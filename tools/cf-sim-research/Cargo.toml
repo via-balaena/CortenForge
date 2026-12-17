@@ -83,7 +83,7 @@ cf-design = { workspace = true }
 sim-soft = { workspace = true }
 sim-autograd = { workspace = true }
 
-# Bevy 0.18 — feature set mirrors cf-device-design exactly so the
+# Bevy 0.20 — feature set mirrors cf-device-design exactly so the
 # workspace's validated rendering subset stays consistent across
 # viewer binaries.
 bevy = { workspace = true, default-features = false, features = [
@@ -105,9 +105,9 @@ bevy = { workspace = true, default-features = false, features = [
 ] }
 
 # egui-on-Bevy plugin — UI library for the right-side scan-info +
-# layer-stack readout panel. 0.39.1 is the workspace-validated pin
+# layer-stack readout panel. 0.43 is the workspace-validated pin
 # (cf-viewer + cf-scan-prep + cf-device-design precedent).
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",

@@ -20,7 +20,7 @@ name = "cortenforge-lab"
 path = "src/main.rs"
 
 [dependencies]
-# Bevy 0.18 rendering + windowing + gizmos (validated workspace subset)
+# Bevy 0.20 rendering + windowing + gizmos (validated workspace subset)
 bevy = { workspace = true, default-features = false, features = [
     "bevy_asset",
     "bevy_core_pipeline",
@@ -40,7 +40,7 @@ bevy = { workspace = true, default-features = false, features = [
 ] }
 
 # egui-on-Bevy UI — default-features = false avoids BSL-1.0 clipboard-win
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",

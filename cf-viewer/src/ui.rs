@@ -1,6 +1,6 @@
 //! egui-driven dropdown panel for scalar + colormap selection.
 //!
-//! UI library: `bevy_egui = "0.39.1"` (depends on `bevy ^0.18.0`; the
+//! UI library: `bevy_egui = "0.43"` (depends on `bevy ^0.20`; the
 //! workspace has no Bevy UI primitive precedent — see
 //! `docs/VIEWER_DESIGN.md` iter-2 still-open #3 lock).
 //!
@@ -99,6 +99,18 @@ impl Selection {
     }
 }
 
+/// Construct a root viewport [`egui::Ui`] for top-level panels in `egui 0.36+`.
+#[must_use]
+pub fn viewport_ui(ctx: &egui::Context, id: &str) -> egui::Ui {
+    egui::Ui::new(
+        ctx.clone(),
+        egui::Id::new(id),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    )
+}
+
 /// egui side panel: scalar dropdown + colormap dropdown. Runs in
 /// [`bevy_egui::EguiPrimaryContextPass`] (the schedule egui lays out
 /// against the primary window).
@@ -112,10 +124,11 @@ pub fn scalar_and_colormap_panel(
     mut selection: ResMut<Selection>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
-    egui::SidePanel::left("cf-view-controls")
+    let mut root = viewport_ui(ctx, "cf-view-controls-viewport");
+    egui::Panel::left("cf-view-controls")
         .resizable(false)
-        .default_width(220.0)
-        .show(ctx, |ui| {
+        .default_size(220.0)
+        .show(&mut root, |ui| {
             ui.heading("cf-view");
             ui.separator();
 

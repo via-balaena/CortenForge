@@ -162,7 +162,7 @@ fn setup(
             panel.spawn((
                 Text::new("PAINT  FACES"),
                 TextFont {
-                    font_size: 17.0,
+                    font_size: FontSize::Px(17.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.96, 0.72, 0.40)),
@@ -170,7 +170,7 @@ fn setup(
             panel.spawn((
                 Text::new(CONTROLS),
                 TextFont {
-                    font_size: 12.5,
+                    font_size: FontSize::Px(12.5),
                     ..default()
                 },
                 TextColor(Color::srgb(0.60, 0.62, 0.68)),
@@ -178,7 +178,7 @@ fn setup(
             panel.spawn((
                 Text::new(""),
                 TextFont {
-                    font_size: 13.0,
+                    font_size: FontSize::Px(13.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.95, 0.95, 0.97)),
@@ -392,7 +392,7 @@ fn update_display(
             };
         }
         if let Ok(mat) = q_mat.get(e)
-            && let Some(material) = materials.get_mut(&mat.0)
+            && let Some(mut material) = materials.get_mut(&mat.0)
         {
             if show.0 {
                 material.base_color = Color::srgba(0.87, 0.84, 0.78, 0.30);

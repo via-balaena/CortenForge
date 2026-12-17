@@ -31,7 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
@@ -161,19 +161,21 @@ struct ScanMeshEntity;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let scan_mesh = load_stl(&cli.cleaned_stl)
-        .with_context(|| format!("load cleaned STL {}", cli.cleaned_stl.display()))?;
+    let scan_mesh = anyhow::Context::with_context(load_stl(&cli.cleaned_stl), || {
+        format!("load cleaned STL {}", cli.cleaned_stl.display())
+    })?;
 
     let prep_toml_path = resolve_prep_toml_path(&cli);
     let (centerline_points, cap_planes) = if let Some(prep_path) = &prep_toml_path {
         match std::fs::read_to_string(prep_path) {
             Ok(text) => {
-                let centerline = parse_centerline(&text).with_context(|| {
+                let centerline = anyhow::Context::with_context(parse_centerline(&text), || {
                     format!("parse `.prep.toml` centerline at {}", prep_path.display())
                 })?;
-                let caps = cf_cap_planes::parse_cap_planes(&text).with_context(|| {
-                    format!("parse `.prep.toml` caps at {}", prep_path.display())
-                })?;
+                let caps =
+                    anyhow::Context::with_context(cf_cap_planes::parse_cap_planes(&text), || {
+                        format!("parse `.prep.toml` caps at {}", prep_path.display())
+                    })?;
                 (centerline, caps)
             }
             Err(e) => {
@@ -236,13 +238,15 @@ fn main() -> Result<()> {
     // per-layer surface previews from `EnvelopeProxyMesh` to the
     // marching-cubes extraction this cache powers.
     let sdf_build_start = std::time::Instant::now();
-    let cached_scan_sdf = sdf_layers::build_cached_scan_sdf(
-        &scan_mesh,
-        &cap_planes,
-        sdf_layers::LAYER_PREVIEW_CELL_SIZE_M,
-        sdf_layers::LAYER_GRID_MARGIN_M,
-    )
-    .with_context(|| format!("build cached scan SDF from {}", cli.cleaned_stl.display(),))?;
+    let cached_scan_sdf = anyhow::Context::with_context(
+        sdf_layers::build_cached_scan_sdf(
+            &scan_mesh,
+            &cap_planes,
+            sdf_layers::LAYER_PREVIEW_CELL_SIZE_M,
+            sdf_layers::LAYER_GRID_MARGIN_M,
+        ),
+        || format!("build cached scan SDF from {}", cli.cleaned_stl.display()),
+    )?;
     let sdf_build_ms = sdf_build_start.elapsed().as_secs_f64() * 1e3;
     let (gx, gy, gz) = cached_scan_sdf.closed_grid.dimensions();
     println!(
@@ -1145,7 +1149,7 @@ fn block_orbit_input_when_over_egui(
     mut scroll: ResMut<AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    if ctx.wants_pointer_input() || ctx.is_pointer_over_area() {
+    if ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui() {
         motion.delta = Vec2::ZERO;
         scroll.delta = Vec2::ZERO;
     }
@@ -1192,10 +1196,11 @@ fn device_design_panel(
     let ctx = contexts.ctx_mut()?;
     let validations = compute_validations(&cached_sdf, &cap_planes, &cavity, &layers);
     let centerline_available = centerline.points_m.len() >= 2;
-    egui::SidePanel::right("cf-device-design-panels")
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "cf-device-design-viewport");
+    egui::Panel::right("cf-device-design-panels")
         .resizable(false)
-        .default_width(320.0)
-        .show(ctx, |ui| {
+        .default_size(320.0)
+        .show(&mut root, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .show(ui, |ui| {

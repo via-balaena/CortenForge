@@ -308,7 +308,12 @@ fn tet4_material_sensitivity_byte_identical_after_rung7_widen() {
     let solver = CpuNewtonSolver::new(Tet4, cube.clone(), NullContact, cfg, bc);
 
     let mut x = vec![0.0_f64; 3 * cube.n_vertices()];
-    for (c, p) in x.chunks_exact_mut(3).zip(cube.positions().iter()) {
+    for (c, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(cube.positions().iter())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

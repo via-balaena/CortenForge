@@ -54,7 +54,7 @@ cf-device-types = { workspace = true, features = ["bevy"] }
 # Phase 4; this crate is CAD-only.
 cf-device-geometry = { workspace = true }
 
-# Bevy 0.18 — feature set mirrors cf-scan-prep so the workspace's validated
+# Bevy 0.20 — feature set mirrors cf-scan-prep so the workspace's validated
 # rendering subset stays consistent across viewer binaries.
 bevy = { workspace = true, default-features = false, features = [
     "bevy_asset",
@@ -76,9 +76,9 @@ bevy = { workspace = true, default-features = false, features = [
 
 # egui-on-Bevy plugin — UI library for the right-side design panels
 # (Scan Info / Cavity / Layers / Validations / Clip-plane / Save-Open).
-# 0.39.1 is the workspace-validated pin (cf-viewer + cf-scan-prep
+# 0.43 is the workspace-validated pin (cf-viewer + cf-scan-prep
 # precedent).
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",

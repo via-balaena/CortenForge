@@ -236,7 +236,7 @@ pub fn probe_inner_for_profiling() -> Probe {
     let mesh = HandBuiltTetMesh::cantilever_bilayer_beam(40, 4, 4, 0.20, 0.02, 0.02, &field);
     let n_dof = 3 * mesh.n_vertices();
     let mut x = vec![0.0; n_dof];
-    for (c, p) in x.chunks_exact_mut(3).zip(mesh.positions()) {
+    for (c, p) in x.as_chunks_mut::<3>().0.iter_mut().zip(mesh.positions()) {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

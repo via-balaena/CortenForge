@@ -220,7 +220,7 @@ pub fn handle_playback_input(
     // let the focused widget handle the input — otherwise spacebar
     // fires both Bevy's path and egui's focus-activation, netting two
     // toggles in one frame.
-    if contexts.ctx_mut()?.wants_keyboard_input() {
+    if contexts.ctx_mut()?.egui_wants_keyboard_input() {
         return Ok(());
     }
     if keys.just_pressed(KeyCode::Space) {
@@ -315,13 +315,14 @@ pub fn sequence_info_panel(
     // the single-row content doesn't hug the panel edges. `min_height`
     // keeps the two-row layout readable at the bottom of a tall
     // viewport.
-    let frame =
-        egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 6));
-    egui::TopBottomPanel::bottom("cf-view-sequence")
+    let frame = egui::Frame::side_top_panel(&ctx.global_style())
+        .inner_margin(egui::Margin::symmetric(8, 6));
+    let mut root = crate::ui::viewport_ui(ctx, "cf-view-sequence-viewport");
+    egui::Panel::bottom("cf-view-sequence")
         .resizable(false)
-        .min_height(76.0)
+        .min_size(76.0)
         .frame(frame)
-        .show(ctx, |ui| {
+        .show(&mut root, |ui| {
             // Row 1 — status: Frame N/M + filename + hint row.
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("Frame {current_human}/{len}")).strong());

@@ -10,7 +10,7 @@
 use bevy::camera::Viewport;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_egui::{EguiContexts, PrimaryEguiContext, egui};
+use bevy_egui::{PrimaryEguiContext, egui};
 use cf_bevy_common::camera::OrbitCamera;
 use cf_bevy_common::mesh::triangle_mesh_flat_shaded;
 use cf_studio_core::Step;
@@ -285,27 +285,38 @@ fn plug_material() -> StandardMaterial {
     }
 }
 
+/// The logical rect left uncovered by the active egui screen's panels.
+///
+/// `egui 0.36` moved panel layout onto a root `Ui` (replacing
+/// `Context::available_rect()`), so each screen records the remaining
+/// `root.available_rect_before_wrap()` here and [`fit_viewport_to_free_space`]
+/// reads it right after in the same `EguiPrimaryContextPass` chain.
+#[derive(Resource, Default)]
+pub(crate) struct FreeViewportRect(pub(crate) Option<egui::Rect>);
+
 /// Keep the 3D view inside the region egui leaves uncovered.
 ///
 /// The panels cover [`crate::panel::PANEL_WIDTH`] at any window size. Without
 /// this the camera renders the whole window, so the body — framed on the
 /// *window's* centre — sits partly behind the right panel. Bevy's viewport is
 /// physical pixels; egui's rect is logical points, hence the scale factor.
+#[allow(clippy::needless_pass_by_value)] // Bevy systems take resources by value.
 pub(crate) fn fit_viewport_to_free_space(
-    mut contexts: EguiContexts,
+    free_rect: Res<FreeViewportRect>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<&mut Camera, With<Camera3d>>,
-) -> bevy::ecs::error::Result {
-    let free = contexts.ctx_mut()?.available_rect();
+) {
+    let Some(free) = free_rect.0 else {
+        return;
+    };
     let Ok(window) = windows.single() else {
-        return Ok(());
+        return;
     };
     let bounds = UVec2::new(window.physical_width(), window.physical_height());
     let viewport = viewport_for(free, bounds, window.scale_factor());
     for mut camera in &mut cameras {
         camera.viewport = viewport.clone();
     }
-    Ok(())
 }
 
 /// The viewport covering `free` — egui's uncovered region, in logical points —
