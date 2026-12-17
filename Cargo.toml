@@ -103,236 +103,37 @@ members = [
     # Umbrella crate (re-exports all mesh-* crates)
     "mesh/mesh",
 
-    # Examples — fundamentals
-    "examples/fundamentals/design/hello-solid",
-    "examples/fundamentals/design/bio-shapes",
-    "examples/fundamentals/design/finger-design",
-    "examples/fundamentals/mesh/mesh-pipeline",
-    "examples/fundamentals/sim-cpu/hinge-joint/simple-pendulum",
-    "examples/fundamentals/sim-cpu/hinge-joint/double-pendulum",
-    "examples/fundamentals/sim-cpu/slide-joint/horizontal",
-    "examples/fundamentals/sim-cpu/slide-joint/vertical",
-    "examples/fundamentals/sim-cpu/ball-joint/spherical-pendulum",
-    "examples/fundamentals/sim-cpu/ball-joint/cone-limit",
-    "examples/fundamentals/sim-cpu/ball-joint/conical-pendulum",
-    "examples/fundamentals/sim-cpu/ball-joint/cone-limit-orbit",
-    "examples/fundamentals/sim-cpu/sensors/clock",
-    "examples/fundamentals/sim-cpu/sensors/joint-pos-vel",
-    "examples/fundamentals/sim-cpu/sensors/frame-pos-quat",
-    "examples/fundamentals/sim-cpu/sensors/subtree-com",
-    "examples/fundamentals/sim-cpu/sensors/gyro-velocimeter",
-    "examples/fundamentals/sim-cpu/sensors/accelerometer",
-    "examples/fundamentals/sim-cpu/sensors/touch",
-    "examples/fundamentals/sim-cpu/sensors/actuator-force",
-    "examples/fundamentals/sim-cpu/sensors/geom-distance",
-    "examples/fundamentals/sim-cpu/actuators/motor",
-    "examples/fundamentals/sim-cpu/actuators/position-servo",
-    "examples/fundamentals/sim-cpu/actuators/velocity-servo",
-    "examples/fundamentals/sim-cpu/actuators/damper",
-    "examples/fundamentals/sim-cpu/actuators/cylinder",
-    "examples/fundamentals/sim-cpu/actuators/integrator",
-    "examples/fundamentals/sim-cpu/actuators/activation-filter",
-    "examples/fundamentals/sim-cpu/actuators/site-transmission",
-    "examples/fundamentals/sim-cpu/actuators/gear-and-limits",
-    "examples/fundamentals/sim-cpu/actuators/slider-crank",
-    "examples/fundamentals/sim-cpu/multi-scene-test",
+    # Examples — interactive Bevy tutorial & physics/design sandbox
+    "examples/cortenforge-lab",
 
-    # Examples — fundamentals / sim-cpu / keyframes
+    # Examples — headless sim-cpu stress tests
     "examples/fundamentals/sim-cpu/keyframes/stress-test",
-    "examples/fundamentals/sim-cpu/keyframes/save-restore",
-    "examples/fundamentals/sim-cpu/keyframes/multi-body",
-
-    # Examples — fundamentals / sim-cpu / mocap-bodies
     "examples/fundamentals/sim-cpu/mocap-bodies/stress-test",
-    "examples/fundamentals/sim-cpu/mocap-bodies/drag-target",
-    "examples/fundamentals/sim-cpu/mocap-bodies/push-object",
-    "examples/fundamentals/sim-cpu/mocap-bodies/tilt-drop",
-
-    # Examples — fundamentals / sim-cpu / free-joint
     "examples/fundamentals/sim-cpu/free-joint/stress-test",
-    "examples/fundamentals/sim-cpu/free-joint/tumble",
-    "examples/fundamentals/sim-cpu/free-joint/projectile",
-    "examples/fundamentals/sim-cpu/free-joint/spinning-toss",
-
-    # Examples — fundamentals / sim-cpu / integrators
     "examples/fundamentals/sim-cpu/integrators/stress-test",
-    "examples/fundamentals/sim-cpu/integrators/comparison-visual",
-    "examples/fundamentals/sim-cpu/integrators/euler",
-    "examples/fundamentals/sim-cpu/integrators/rk4",
-    "examples/fundamentals/sim-cpu/integrators/implicit",
-    "examples/fundamentals/sim-cpu/integrators/implicit-fast",
-
-    # Examples — fundamentals / sim-cpu / equality-constraints
-    "examples/fundamentals/sim-cpu/equality-constraints/connect-to-world",
-    "examples/fundamentals/sim-cpu/equality-constraints/connect-body-to-body",
-    "examples/fundamentals/sim-cpu/equality-constraints/weld-to-world",
-    "examples/fundamentals/sim-cpu/equality-constraints/weld-body-to-body",
-    "examples/fundamentals/sim-cpu/equality-constraints/distance",
-    "examples/fundamentals/sim-cpu/equality-constraints/joint-mimic",
-    "examples/fundamentals/sim-cpu/equality-constraints/joint-gear",
     "examples/fundamentals/sim-cpu/equality-constraints/stress-test",
-
-    # Examples — fundamentals / sim-cpu / contact-filtering
     "examples/fundamentals/sim-cpu/contact-filtering/stress-test",
-    "examples/fundamentals/sim-cpu/contact-filtering/bitmask",
-    "examples/fundamentals/sim-cpu/contact-filtering/exclude-pairs",
-    "examples/fundamentals/sim-cpu/contact-filtering/ghost-layers",
-
-    # Examples — fundamentals / sim-cpu / tendons
     "examples/fundamentals/sim-cpu/tendons/stress-test",
-    "examples/fundamentals/sim-cpu/tendons/fixed-coupling",
-    "examples/fundamentals/sim-cpu/tendons/spatial-path",
-    "examples/fundamentals/sim-cpu/tendons/sphere-wrap",
-    "examples/fundamentals/sim-cpu/tendons/cylinder-wrap",
-    "examples/fundamentals/sim-cpu/tendons/tendon-limits",
-    "examples/fundamentals/sim-cpu/tendons/pulley",
-    "examples/fundamentals/sim-cpu/tendons/tendon-actuator",
-
-    # Examples — fundamentals / sim-cpu / sensors-advanced
     "examples/fundamentals/sim-cpu/sensors-advanced/stress-test",
-    "examples/fundamentals/sim-cpu/sensors-advanced/frame-velocity",
-    "examples/fundamentals/sim-cpu/sensors-advanced/frame-acceleration",
-    "examples/fundamentals/sim-cpu/sensors-advanced/force-torque",
-    "examples/fundamentals/sim-cpu/sensors-advanced/rangefinder",
-    "examples/fundamentals/sim-cpu/sensors-advanced/subtree-velocity",
-    "examples/fundamentals/sim-cpu/sensors-advanced/subtree-angmom",
-    "examples/fundamentals/sim-cpu/sensors-advanced/actuator-pos-vel",
-
-    # Examples — fundamentals / sim-cpu / passive-forces
     "examples/fundamentals/sim-cpu/passive-forces/stress-test",
-    "examples/fundamentals/sim-cpu/passive-forces/fluid-drag",
-    "examples/fundamentals/sim-cpu/passive-forces/ellipsoid-drag",
-    "examples/fundamentals/sim-cpu/passive-forces/wind",
-    "examples/fundamentals/sim-cpu/passive-forces/spring-damper-tuning",
-
-    # Examples — fundamentals / sim-cpu / joint-limits
     "examples/fundamentals/sim-cpu/joint-limits/stress-test",
-    "examples/fundamentals/sim-cpu/joint-limits/hinge-limits",
-    "examples/fundamentals/sim-cpu/joint-limits/slide-limits",
-    "examples/fundamentals/sim-cpu/joint-limits/ball-cone",
-
-    # Examples — fundamentals / sim-cpu / contact-tuning
-    "examples/fundamentals/sim-cpu/contact-tuning/friction-slide",
-    "examples/fundamentals/sim-cpu/contact-tuning/condim-compare",
-    "examples/fundamentals/sim-cpu/contact-tuning/solref-bounce",
-    "examples/fundamentals/sim-cpu/contact-tuning/pair-override",
-    "examples/fundamentals/sim-cpu/contact-tuning/solimp-depth",
-    "examples/fundamentals/sim-cpu/contact-tuning/margin-gap",
     "examples/fundamentals/sim-cpu/contact-tuning/stress-test",
-
-    # Examples — fundamentals / sim-cpu / energy-momentum
-    "examples/fundamentals/sim-cpu/energy-momentum/free-flight",
-    "examples/fundamentals/sim-cpu/energy-momentum/pendulum-energy",
-    "examples/fundamentals/sim-cpu/energy-momentum/elastic-bounce",
-    "examples/fundamentals/sim-cpu/energy-momentum/damped-decay",
     "examples/fundamentals/sim-cpu/energy-momentum/stress-test",
-
-    # Examples — fundamentals / sim-cpu / inverse-dynamics
-    "examples/fundamentals/sim-cpu/inverse-dynamics/gravity-compensation",
-    "examples/fundamentals/sim-cpu/inverse-dynamics/torque-profile",
-    "examples/fundamentals/sim-cpu/inverse-dynamics/forward-replay",
-    "examples/fundamentals/sim-cpu/inverse-dynamics/jacobian",
     "examples/fundamentals/sim-cpu/inverse-dynamics/stress-test",
-
-    # Examples — fundamentals / sim-cpu / muscles
     "examples/fundamentals/sim-cpu/muscles/stress-test",
-    "examples/fundamentals/sim-cpu/muscles/forearm-flexion",
-    "examples/fundamentals/sim-cpu/muscles/activation",
-    "examples/fundamentals/sim-cpu/muscles/cocontraction",
-    "examples/fundamentals/sim-cpu/muscles/force-length",
-
-    # Examples — fundamentals / sim-cpu / urdf-loading
     "examples/fundamentals/sim-cpu/urdf-loading/stress-test",
-    "examples/fundamentals/sim-cpu/urdf-loading/revolute",
-    "examples/fundamentals/sim-cpu/urdf-loading/prismatic",
-    "examples/fundamentals/sim-cpu/urdf-loading/continuous",
-    "examples/fundamentals/sim-cpu/urdf-loading/fixed",
-    "examples/fundamentals/sim-cpu/urdf-loading/mimic",
-    "examples/fundamentals/sim-cpu/urdf-loading/geometry",
-    "examples/fundamentals/sim-cpu/urdf-loading/inertia",
-    "examples/fundamentals/sim-cpu/urdf-loading/damping-friction",
-
-    # Examples — fundamentals / sim-cpu / derivatives
     "examples/fundamentals/sim-cpu/derivatives/stress-test",
-    "examples/fundamentals/sim-cpu/derivatives/linearize-pendulum",
-    "examples/fundamentals/sim-cpu/derivatives/control-design",
-    "examples/fundamentals/sim-cpu/derivatives/hybrid-vs-fd",
-    "examples/fundamentals/sim-cpu/derivatives/sensor-jacobians",
-    "examples/fundamentals/sim-cpu/derivatives/inverse-dynamics",
-    "examples/fundamentals/sim-cpu/derivatives/convergence",
-    "examples/fundamentals/sim-cpu/derivatives/epsilon-vcurve",
-
-    # Examples — fundamentals / sim-cpu / raycasting
     "examples/fundamentals/sim-cpu/raycasting/stress-test",
-    "examples/fundamentals/sim-cpu/raycasting/basic-shapes",
-    "examples/fundamentals/sim-cpu/raycasting/scene-query",
-    "examples/fundamentals/sim-cpu/raycasting/heightfield",
-
-    # Examples — fundamentals / sim-cpu / sleep-wake
     "examples/fundamentals/sim-cpu/sleep-wake/stress-test",
-    "examples/fundamentals/sim-cpu/sleep-wake/sleep-settle",
-    "examples/fundamentals/sim-cpu/sleep-wake/wake-on-contact",
-    "examples/fundamentals/sim-cpu/sleep-wake/island-groups",
-
-    # Examples — fundamentals / sim-cpu / batch-sim
     "examples/fundamentals/sim-cpu/batch-sim/stress-test",
-    "examples/fundamentals/sim-cpu/batch-sim/parameter-sweep",
-    "examples/fundamentals/sim-cpu/batch-sim/reset-subset",
-
-    # Examples — fundamentals / sim-cpu / composites
     "examples/fundamentals/sim-cpu/composites/stress-test",
-    "examples/fundamentals/sim-cpu/composites/hanging-cable",
-    "examples/fundamentals/sim-cpu/composites/cable-catenary",
-    "examples/fundamentals/sim-cpu/composites/cable-loaded",
-
-    # Examples — fundamentals / sim-cpu / solvers
     "examples/fundamentals/sim-cpu/solvers/stress-test",
-    "examples/fundamentals/sim-cpu/solvers/comparison-visual",
-    "examples/fundamentals/sim-cpu/solvers/pgs",
-    "examples/fundamentals/sim-cpu/solvers/cg",
-    "examples/fundamentals/sim-cpu/solvers/newton",
-
-    # Examples — fundamentals / sim-cpu / mesh-collision
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-on-plane",
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-sphere",
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-box",
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-capsule",
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-cylinder",
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-ellipsoid",
-    "examples/fundamentals/sim-cpu/mesh-collision/mesh-on-mesh",
     "examples/fundamentals/sim-cpu/mesh-collision/stress-test",
-
-    # Examples — sdf-physics / cpu (SDF collision proof ladder, 16 baby steps)
-    "examples/sdf-physics/cpu/01-sdf-grid",
-    "examples/sdf-physics/cpu/02-thin-grid",
-    "examples/sdf-physics/cpu/03-freefall",
-    "examples/sdf-physics/cpu/04-rest",
-    "examples/sdf-physics/cpu/05-drop",
-    "examples/sdf-physics/cpu/06-slide",
-    "examples/sdf-physics/cpu/07-pair",
-    "examples/sdf-physics/cpu/08-stack",
-    "examples/sdf-physics/cpu/09-cube-in-box",
-    "examples/sdf-physics/cpu/10-ball-in-bowl",
-    "examples/sdf-physics/cpu/11-hinge-free",
-    "examples/sdf-physics/cpu/12-hinge-wall",
-    "examples/sdf-physics/cpu/13-hinge-stop",
-    "examples/sdf-physics/cpu/14-damped-hinge",
-    "examples/sdf-physics/cpu/15-concave-stop",
-    "examples/sdf-physics/cpu/16-socket",
 
     # Examples — sdf-physics / gpu
     "examples/sdf-physics/gpu/01-hockey",
 
     # Examples — integration (cross-domain pipelines)
-    "examples/integration/coupled-impact-viewer",
-    "examples/integration/deescalation-contrast-viewer",
-    "examples/integration/finite-striker-viewer",
-    "examples/integration/articulated-striker-viewer",
-    "examples/integration/two-way-striker-viewer",
-    "examples/integration/design-to-sim",
-    "examples/integration/design-to-print",
-    "examples/integration/sim-informed-design",
-    "examples/integration/full-pipeline",
     "examples/integration/trike-mass-budget",
 
     # Examples — mesh

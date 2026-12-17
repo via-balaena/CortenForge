@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.cortenforge]
+example_kind = "validator"
+
 [dependencies]
 # SoftScene::compressive_block_on_plane (the compressive-block fixture's helper) +
 # CpuNewtonSolver + PenaltyRigidContactSolver type alias + RigidPlane +
@@ -15,13 +18,6 @@ sim-soft = { workspace = true }
 # Tensor for the empty `theta` argument to `replay_step` (the compressive block's load is
 # penalty-mediated, so external traction is length-0 by construction).
 sim-autograd = { workspace = true }
-# Trajectory + SoftBodyVisualPlugin + build_soft_mesh — Bevy static-state
-# render path (CF_VISUAL=1 visual mode). Row 14 is the third user of
-# sim-bevy-soft after rows 12 + 13.
-sim-bevy-soft = { workspace = true }
-# UpAxis::PlusZ for the input → Bevy frame swap; OrbitCamera +
-# OrbitCameraPlugin for the visual-mode camera.
-cf-bevy-common = { workspace = true }
 # Point3 + IndexedMesh + AttributedMesh wrap for the finest-frame deformed-
 # mesh PLY emit (with per-vertex contact_force_z extras).
 mesh-types = { workspace = true }
@@ -35,30 +31,6 @@ approx = { workspace = true }
 # JSON emit for out/compressive_block.json (scalars + per-active top-face
 # vertex (x, y, sd, force_z) at finest + 11-point F-vs-ε bound curves).
 serde_json = { workspace = true }
-# Bevy 0.18 — full PBR + winit + UI feature set mirroring rows 12 + 13
-# verbatim so the visual-mode `App::new().add_plugins(DefaultPlugins)`
-# resolves a windowed render pipeline. Headless mode never invokes Bevy
-# at runtime, but the binary links bevy unconditionally per Cargo's
-# additive-features model — sim-bevy-soft's minimal `bevy_render +
-# bevy_asset` set unifies up to this consumer's full set.
-bevy = { workspace = true, default-features = false, features = [
-    "bevy_asset",
-    "bevy_core_pipeline",
-    "bevy_gizmos",
-    "bevy_gizmos_render",
-    "bevy_pbr",
-    "bevy_render",
-    "bevy_state",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_ui_render",
-    "default_font",
-    "bevy_winit",
-    "multi_threaded",
-    "tonemapping_luts",
-    "zstd_rust",
-    "x11",
-] }
 
 [lints]
 workspace = true

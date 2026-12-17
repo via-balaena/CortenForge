@@ -67,30 +67,6 @@
 //! (textbook threshold `a/R ≲ 30%`) and the linear-elastic regime
 //! where Neo-Hookean reduces to Lamé.
 //!
-//! ## Visual-mode opt-in: `CF_VISUAL=1`
-//!
-//! Headless asserts + JSON + PLY ALWAYS run. Setting `CF_VISUAL=1` (any
-//! non-empty value) additionally spawns a Bevy app rendering the
-//! **finest-refinement settled deformed sphere** + **two thin annuli
-//! on the plane** — coral `a_FEM` ring + white `a_Hertz` ring — so the
-//! patch-radius gap reads visually 1:1 with the asserted `rel_err_a`
-//! number. The scene is static (single-step quasi-static; no trajectory
-//! to replay). Pressing `R` is a no-op for this row (no animation);
-//! orbit / zoom / pan via mouse work as in row 12.
-//!
-//! ### Why the rendered scene is `100×` simulation scale
-//!
-//! Mirrors row 12's `RENDER_SCALE = 100×` policy verbatim — Bevy 0.18's
-//! pipeline defaults (near plane `0.1 m`, OrbitCamera `min_distance =
-//! 0.1 m`, AmbientLight brightness, depth precision) were tuned for
-//! human-scale (1 m+) scenes; lifting cm-scale physics to meter scale
-//! puts everything safely past the defaults. Rendered sphere is `1 m`
-//! radius (instead of `1 cm`), plane is `4 m` half-size (instead of
-//! `4 cm`), camera distance is `3 m` (instead of `3 cm`). Headless
-//! asserts + JSON + PLY are scale-invariant — they operate on
-//! unscaled physics positions, so this is visualization-only. Banked
-//! at inventory iter-11 pattern (b) for rows 13/14/18.
-//!
 //! ## JSON artifact
 //!
 //! `out/hertz_sphere_plane.json` — three sections:
@@ -185,10 +161,6 @@
 // `ν`, `π`) as if they were unbacktrick-quoted code identifiers. Same
 // allowance as PR1 rows 5+6+8+9+10+11 + row 12.
 #![allow(clippy::doc_markdown)]
-// Bevy systems take Resources by value or by `Res<T>`, both flagged as
-// pass-by-value. Same allowance as row 12 +
-// `sim/L1/sim-bevy-soft/src/trajectory.rs`.
-#![allow(clippy::needless_pass_by_value)]
 // Wrapped module-docstring paragraphs whose continuation lines start
 // with characters like `+ Ecoflex stiffness` or `~219 μm` (Unicode
 // math notation in prose) are not Markdown lists; clippy parses them
@@ -206,23 +178,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use approx::assert_relative_eq;
-// `bevy::prelude::Vec3` (f32 3-vec, Bevy math) vs `sim_soft::Vec3`
-// (nalgebra f64 3-vec) collide; same for `bevy::prelude::Mesh` (asset
-// struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both Bevy items so
-// the physics-side imports below stay ergonomic for solver inputs.
-// Mirror of row 12.
-use bevy::prelude::Mesh as BevyMesh;
-use bevy::prelude::Vec3 as BevyVec3;
-use bevy::prelude::*;
-use cf_bevy_common::axis::UpAxis;
-use cf_bevy_common::camera::{OrbitCamera, OrbitCameraPlugin};
-use cf_bevy_common::scale::RenderScale;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use serde_json::{Value, json};
-use sim_bevy_soft::mesh::build_soft_mesh;
-use sim_bevy_soft::plugin::SoftBodyVisualPlugin;
-use sim_bevy_soft::trajectory::Trajectory;
 use sim_soft::{
     CpuNewtonSolver, MaterialField, Mesh, NewtonStep, PenaltyRigidContact,
     PenaltyRigidContactSolver, RigidPlane, SceneInitial, SdfMeshedTetMesh, SoftScene, Solver,
@@ -541,6 +499,17 @@ fn p_zero_hertz(force: f64, a: f64) -> f64 {
     1.5 * force / (std::f64::consts::PI * a * a)
 }
 
+/// NaN-propagating maximum: returns `NaN` if either operand is `NaN`.
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
 fn material_field() -> MaterialField {
     MaterialField::uniform(MU, LAMBDA)
 }
@@ -602,9 +571,6 @@ struct RefinementSnapshot {
     n_referenced: usize,
     /// Converged `x_final` (vertex-major + xyz-inner DOF layout).
     x_final: Vec<f64>,
-    /// Rest-configuration positions (mesh.positions() snapshot — used
-    /// for the Bevy build_soft_mesh's initial pose at finest).
-    rest_positions: Vec<Vec3>,
     /// Boundary-face triangulation (cached by `Mesh::boundary_faces`).
     boundary_faces: Vec<[VertexId; 3]>,
     /// Active contact vertices at finest. Empty for non-finest
@@ -689,7 +655,7 @@ fn run_at_refinement(
     );
 
     // Snapshot boundary-faces + rest_positions BEFORE the solver moves
-    // the mesh. Both are used by the finest-only PLY + Bevy paths.
+    // the mesh. Both are used by the finest-only PLY path.
     let boundary_faces: Vec<[VertexId; 3]> = mesh.boundary_faces().to_vec();
     let rest_positions: Vec<Vec3> = mesh.positions().to_vec();
 
@@ -742,15 +708,21 @@ fn run_at_refinement(
     for &v in &referenced {
         let v_idx = v as usize;
         let z_final = step.x_final[3 * v_idx + 2];
+        if !z_final.is_finite() {
+            a_fem = f64::NAN;
+            continue;
+        }
         let sd = z_final - plane_offset;
         if sd < PENALTY_DHAT {
             n_active_pairs += 1;
             let x_final = step.x_final[3 * v_idx];
             let y_final = step.x_final[3 * v_idx + 1];
-            let r_horiz = x_final.hypot(y_final);
-            if r_horiz > a_fem {
-                a_fem = r_horiz;
-            }
+            let r_horiz = if x_final.is_finite() && y_final.is_finite() {
+                x_final.hypot(y_final)
+            } else {
+                f64::NAN
+            };
+            a_fem = max_or_nan(a_fem, r_horiz);
             if populate_contact_vertices {
                 let force_z = KAPPA * (PENALTY_DHAT - sd);
                 contact_vertices.push(ContactVertex {
@@ -777,7 +749,6 @@ fn run_at_refinement(
         n_pinned,
         n_referenced,
         x_final: step.x_final,
-        rest_positions,
         boundary_faces,
         contact_vertices,
     }
@@ -1369,285 +1340,6 @@ fn save_finest_frame_ply(snapshot: &HertzSnapshot, path: &Path) -> Result<()> {
 }
 
 // =============================================================================
-// Bevy visual mode — opt-in via `CF_VISUAL=1` (static finest + annuli)
-// =============================================================================
-
-/// Render-side scale factor on visual entities. Mirror row 12 verbatim
-/// — Bevy 0.18's pipeline defaults are tuned for human-scale (1 m+)
-/// scenes, and at sim-soft's cm-scale rendering the camera approaches
-/// the near plane on any zoom-in. RENDER_SCALE = 100 lifts the scene
-/// past the defaults. Headless asserts + JSON + PLY are scale-invariant.
-const RENDER_SCALE: f32 = 100.0;
-
-/// Resource carrying the headless-harness outputs the Bevy `Startup`
-/// system needs to spawn the soft-mesh + plane + annuli + camera
-/// entities. Mirrors row 12's `VisualSetup` shape — wrapped in
-/// `Option` so `setup_visual_scene` `.take()`s it once.
-#[derive(Resource)]
-struct VisualSetup(Option<VisualSetupInner>);
-
-struct VisualSetupInner {
-    /// Single-frame trajectory carrying the finest x_final. With one
-    /// frame, `step_replay` writes the deformed positions once and
-    /// `frame_index_at` clamps at end (no animation, no looping).
-    trajectory: Trajectory,
-    rest_positions: Vec<Vec3>,
-    boundary_faces: Vec<[VertexId; 3]>,
-    /// FEM-measured patch radius (m, physics scale). Annulus inner +
-    /// outer radii derive from this via
-    /// `× RENDER_SCALE × (1.0 ∓ RING_THICKNESS_FRAC)` where
-    /// `RING_THICKNESS_FRAC = 0.025` (`× 0.975` inner, `× 1.025`
-    /// outer).
-    a_fem: f32,
-    /// Hertz analytic patch radius (m, physics scale).
-    a_hertz: f32,
-}
-
-fn run_visual_mode(snapshot: &HertzSnapshot) {
-    let trajectory = Trajectory {
-        frames: vec![snapshot.h4.x_final.clone()],
-        // dt is irrelevant at frames.len() == 1 (frame_index_at clamps
-        // to 0); set to STATIC_DT so the math is well-defined.
-        dt: STATIC_DT,
-    };
-    let visual_setup = VisualSetupInner {
-        trajectory,
-        rest_positions: snapshot.h4.rest_positions.clone(),
-        boundary_faces: snapshot.h4.boundary_faces.clone(),
-        a_fem: snapshot.h4.a_fem as f32,
-        a_hertz: snapshot.a_hertz as f32,
-    };
-
-    App::new()
-        .add_plugins(DefaultPlugins)
-        .add_plugins(OrbitCameraPlugin)
-        .add_plugins(SoftBodyVisualPlugin)
-        .insert_resource(UpAxis::PlusZ)
-        .insert_resource(VisualSetup(Some(visual_setup)))
-        .add_systems(Startup, setup_visual_scene)
-        .run();
-}
-
-fn setup_visual_scene(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<BevyMesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut visual_setup: ResMut<VisualSetup>,
-    up: Res<UpAxis>,
-) {
-    let Some(VisualSetupInner {
-        trajectory,
-        rest_positions,
-        boundary_faces,
-        a_fem,
-        a_hertz,
-    }) = visual_setup.0.take()
-    else {
-        return;
-    };
-
-    // Soft-mesh entity: built from rest config, animated to the single
-    // captured frame on first step_replay tick. Coral PBR matches row
-    // 12 for cross-row visual consistency.
-    let soft_mesh_handle = meshes.add(build_soft_mesh(&rest_positions, &boundary_faces, *up));
-    let soft_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.55, 0.4),
-        perceptual_roughness: 0.5,
-        metallic: 0.05,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(soft_mesh_handle),
-        MeshMaterial3d(soft_material),
-        RenderScale(RENDER_SCALE).transform(),
-        trajectory,
-    ));
-
-    // Rigid plane visualization — gray PBR quad at Bevy y = -(R+d̂) ·
-    // RENDER_SCALE under PlusZ swap (physics z = -(R+d̂) is plane
-    // surface). Plane mesh half_size = 4 × R × RENDER_SCALE = 4 m.
-    let plane_y = -((RADIUS + PENALTY_DHAT) as f32) * RENDER_SCALE;
-    let plane_half_size = 4.0 * RADIUS as f32 * RENDER_SCALE;
-    let plane_mesh = meshes.add(Plane3d::new(BevyVec3::Y, Vec2::splat(plane_half_size)));
-    let plane_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.7, 0.7, 0.7),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(plane_mesh),
-        MeshMaterial3d(plane_material),
-        Transform::from_xyz(0.0, plane_y, 0.0),
-    ));
-
-    // Patch-radius annuli — thin rings sitting just above the plane in
-    // Bevy +Y. Bevy's Annulus is a 2D primitive in its mesh-local XY
-    // plane; rotate by -π/2 around X so the disc faces +Y (lays flat
-    // on the floor).
-    //
-    // ring_y placement: critical that the ring sits CLOSE to the plane
-    // (just above, well below the sphere body). The plane lives at
-    // `plane_y = -(R + d̂) · RENDER_SCALE = -1.1` Bevy; the deformed
-    // sphere south pole sits near `-R · RENDER_SCALE = -1.0` Bevy.
-    // The 0.1-Bevy contact-band gap between them is where the rings go
-    // — pin at `plane_y + 0.005` = `-1.095` Bevy (5 cm Bevy above
-    // plane = 50 μm physics, well above depth-buffer z-fight floor at
-    // ~3 m camera distance, well below the deformed sphere body that
-    // would otherwise occlude rings placed too high).
-    //
-    // RING_THICKNESS_FRAC = 0.025 — at radii 0.15-0.178 Bevy and the
-    // camera distance below, this is large enough to read as a clearly
-    // visible ring without overlapping the FEM/Hertz radial gap (gap
-    // is 16% of radius; ring half-thickness is 2.5% per ring, so 5%
-    // combined coverage leaves 11% radial gap clear between them).
-    let ring_y = plane_y + 0.005_f32;
-    let ring_thickness_frac: f32 = 0.025;
-    let ring_rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-
-    // Coral a_FEM annulus — matches the soft-mesh PBR for "this is the
-    // body's contact radius" reading.
-    let r_fem_render = a_fem * RENDER_SCALE;
-    let fem_annulus = meshes.add(Annulus::new(
-        r_fem_render * (1.0 - ring_thickness_frac),
-        r_fem_render * (1.0 + ring_thickness_frac),
-    ));
-    // Unlit + double_sided + cull_mode None — annuli must render from
-    // both faces (Bevy's `Annulus` 2D primitive carries a single-side
-    // winding; under the -π/2 X-rotation that lays the disc flat, the
-    // back-face culls when the camera is above the disc). Unlit is
-    // intentional — the ring colors should read identically regardless
-    // of camera angle, since they encode pure-quantity scalars (not
-    // surface lighting).
-    let fem_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.55, 0.4),
-        unlit: true,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(fem_annulus),
-        MeshMaterial3d(fem_material),
-        Transform {
-            translation: BevyVec3::new(0.0, ring_y, 0.0),
-            rotation: ring_rotation,
-            ..default()
-        },
-    ));
-
-    // White a_Hertz annulus — analytic reference, "the truth"; high
-    // contrast against the gray plane and the coral FEM ring.
-    let r_hertz_render = a_hertz * RENDER_SCALE;
-    let hertz_annulus = meshes.add(Annulus::new(
-        r_hertz_render * (1.0 - ring_thickness_frac),
-        r_hertz_render * (1.0 + ring_thickness_frac),
-    ));
-    let hertz_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    // Both annuli at the same `ring_y` — they have non-overlapping
-    // radii (a_FEM = 1.50 mm vs a_Hertz = 1.78 mm physics), so no
-    // z-fighting between them; staggering by a sub-mm Bevy offset is
-    // unnecessary and hides the radial gap visually.
-    commands.spawn((
-        Mesh3d(hertz_annulus),
-        MeshMaterial3d(hertz_material),
-        Transform {
-            translation: BevyVec3::new(0.0, ring_y, 0.0),
-            rotation: ring_rotation,
-            ..default()
-        },
-    ));
-
-    // Camera framing — full-scene default: sphere + plane both
-    // visible with the patch annuli readable as tiny markers at the
-    // contact zone. Distance 3R, target -0.5R (between sphere center
-    // and contact zone), angles `(0.4, 0.5)` rad (~23° azimuth, ~29°
-    // elevation). Inherits row 12's "full-scene framing" convention
-    // but the specific values diverge from row 12's `(0.6, 0.4)` rad
-    // + 15R distance + target at sphere COM (Bevy `y = (R + d̂) ·
-    // RENDER_SCALE = 1.1`): row 13's contact zone is BELOW the sphere
-    // center (south pole pressing), so target is shifted lower (Bevy
-    // `y = -0.5 · R · RENDER_SCALE = -0.5`); row 13 closes distance
-    // 15R → 3R since the row's "interesting feature" is contact-zone
-    // detail rather than full freefall trajectory. The patch rings
-    // (radii 0.15-0.178 Bevy on a sphere of radius 1.0 Bevy) appear
-    // small from this distance — scroll-wheel zoom-in is required to
-    // inspect the FEM/Hertz radial gap up close (see README "Bevy
-    // visualization" section). Keeping the default at the full-scene
-    // framing prioritizes spatial-context-on-startup over
-    // ring-detail-on-startup; user-orbit + scroll-zoom drive the
-    // detail review.
-    let target_y = -0.5 * RADIUS as f32 * RENDER_SCALE;
-    commands.spawn((
-        Camera3d::default(),
-        Transform::default(),
-        OrbitCamera::new()
-            .with_target(BevyVec3::new(0.0, target_y, 0.0))
-            .with_distance(3.0 * RADIUS as f32 * RENDER_SCALE)
-            .with_angles(0.4, 0.5),
-        AmbientLight {
-            color: Color::WHITE,
-            brightness: 80.0,
-            ..default()
-        },
-    ));
-
-    // Directional light from upper-front-right so the sphere's
-    // camera-facing hemisphere is the lit one — mirror row 12.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 12_000.0,
-            shadows_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(0.5, 1.0, 0.5).looking_at(BevyVec3::ZERO, BevyVec3::Y),
-    ));
-
-    // HUD — both panels pinned to the LEFT edge so multi-line text
-    // grows rightward without truncating against the right-edge
-    // viewport boundary. Asserted scalars top-left (read alongside the
-    // visual rings); controls bottom-left (mirror row 12).
-    commands.spawn((
-        Text::new(format!(
-            "a_FEM (coral)  = {:.4} mm\na_Hertz (white) = {:.4} mm\nrel_err_a       = {:.2} %",
-            a_fem * 1000.0,
-            a_hertz * 1000.0,
-            ((a_fem - a_hertz).abs() / a_hertz) * 100.0,
-        )),
-        TextFont {
-            font_size: 14.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.95, 0.7)),
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(12.0),
-            left: Val::Px(12.0),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        Text::new("Mouse: drag orbit | scroll zoom | right-drag pan | close window to exit"),
-        TextFont {
-            font_size: 14.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.95, 0.7)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(12.0),
-            left: Val::Px(12.0),
-            ..default()
-        },
-    ));
-}
-
-// =============================================================================
 // Stdout museum-plaque
 // =============================================================================
 
@@ -1772,18 +1464,6 @@ fn print_summary(snapshot: &HertzSnapshot, ply_path: &Path, json_path: &Path) {
     );
     println!("         render the matplotlib plot via:");
     println!("           uv run examples/sim-soft/hertz-sphere-plane/plot.py");
-    println!();
-    println!("Bevy visualization (CF_VISUAL=1):");
-    println!("           CF_VISUAL=1 cargo run -p example-sim-soft-hertz-sphere-plane --release");
-    println!("         spawns an OrbitCamera scene with the finest deformed sphere + coral a_FEM");
-    println!(
-        "         annulus + white a_Hertz annulus on the plane. Static (single-step \
-         quasi-static)"
-    );
-    println!(
-        "         — patch-radius gap reads visually 1:1 with the asserted rel_err_a. Mouse drag"
-    );
-    println!("         to orbit, scroll to zoom, right-drag to pan, close window to exit.");
 }
 
 // =============================================================================
@@ -1819,14 +1499,6 @@ fn main() -> Result<()> {
     save_hertz_json(&snapshot, &json_path)?;
 
     print_summary(&snapshot, &ply_path, &json_path);
-
-    if std::env::var("CF_VISUAL").is_ok() {
-        println!();
-        println!(
-            "CF_VISUAL set — spawning Bevy static-state visualization (close window to exit) ..."
-        );
-        run_visual_mode(&snapshot);
-    }
 
     Ok(())
 }
