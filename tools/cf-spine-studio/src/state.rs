@@ -72,10 +72,11 @@ pub(crate) fn design_panel(
     q_bodies: Query<&PaintBody>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    egui::SidePanel::right("design-panel")
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "design-panel-viewport");
+    egui::Panel::right("design-panel")
         .resizable(false)
-        .default_width(260.0)
-        .show(ctx, |ui| {
+        .default_size(260.0)
+        .show(&mut root, |ui| {
             ui.heading("Design — paint the disc");
             ui.label("Paint both endplate patches, then press Enter to build.");
             ui.separator();
@@ -137,6 +138,7 @@ pub(crate) fn design_panel(
                 ui.colored_label(egui::Color32::from_rgb(230, 120, 90), format!("⚠ {msg}"));
             }
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
@@ -149,7 +151,8 @@ fn spinner_panel(
     detail: &str,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    egui::CentralPanel::default().show(ctx, |ui| {
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "spinner-panel-viewport");
+    egui::CentralPanel::default().show(&mut root, |ui| {
         ui.add_space(48.0);
         ui.vertical_centered(|ui| {
             ui.heading(heading);
@@ -161,6 +164,7 @@ fn spinner_panel(
             ui.label("Esc  quit");
         });
     });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
@@ -193,10 +197,11 @@ pub(crate) fn preview_panel(
     held: NonSend<HeldBuildSlot>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    egui::SidePanel::right("preview-panel")
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "preview-panel-viewport");
+    egui::Panel::right("preview-panel")
         .resizable(false)
-        .default_width(260.0)
-        .show(ctx, |ui| {
+        .default_size(260.0)
+        .show(&mut root, |ui| {
             ui.heading("Preview — the built disc");
             ui.label("The conformed disc is seated on the vertebrae.");
             ui.separator();
@@ -212,5 +217,6 @@ pub(crate) fn preview_panel(
                 }
             }
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }

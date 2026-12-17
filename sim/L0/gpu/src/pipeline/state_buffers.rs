@@ -358,7 +358,9 @@ impl GpuStateBuffers {
         if !data.mocap_pos.is_empty() {
             let pos: Vec<[f32; 4]> = data
                 .mocap_pos
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|v| [v[0] as f32, v[1] as f32, v[2] as f32, 0.0])
                 .collect();
             ctx.queue
@@ -368,7 +370,9 @@ impl GpuStateBuffers {
             // MuJoCo [w, x, y, z] → GPU WGSL [x, y, z, w].
             let quat: Vec<[f32; 4]> = data
                 .mocap_quat
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|q| [q[1] as f32, q[2] as f32, q[3] as f32, q[0] as f32])
                 .collect();
             ctx.queue

@@ -22,7 +22,7 @@ pub(crate) fn arbitrate_pointer_over_egui(
     mut scroll: ResMut<bevy::input::mouse::AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    let over_panel = ctx.wants_pointer_input() || ctx.is_pointer_over_area();
+    let over_panel = cf_viewer::ui::pointer_over_egui(ctx);
     blocked.0 = over_panel || *state.get() != StudioState::Design;
     if over_panel {
         motion.delta = Vec2::ZERO;

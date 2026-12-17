@@ -247,7 +247,9 @@ fn capture() -> Scene {
 
     let inf_center = Point3::new(cx, cy, aabb.min.z - PLATE_H_MM);
     let lower_plate: Vec<Vec3> = plate_corners(inf_center, half, pivot, UnitQuaternion::identity())
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
 
@@ -338,7 +340,9 @@ fn setup(
     ));
     // Flexing superior plate (its rest corners = frame 0; animated per frame).
     let upper_rest: Vec<Vec3> = scene.upper_plate_frames[0]
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     commands.spawn((
@@ -370,13 +374,13 @@ fn animate(
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let idx = ((time.elapsed_secs_f64() / FRAME_DT) as usize) % n;
     if let Ok(m) = disc.single()
-        && let Some(mesh) = meshes.get_mut(&m.0)
+        && let Some(mut mesh) = meshes.get_mut(&m.0)
     {
-        apply_soft_positions(mesh, &scene.disc_frames[idx], UpAxis::PlusZ);
+        apply_soft_positions(&mut mesh, &scene.disc_frames[idx], UpAxis::PlusZ);
     }
     if let Ok(m) = plate.single()
-        && let Some(mesh) = meshes.get_mut(&m.0)
+        && let Some(mut mesh) = meshes.get_mut(&m.0)
     {
-        apply_soft_positions(mesh, &scene.upper_plate_frames[idx], UpAxis::PlusZ);
+        apply_soft_positions(&mut mesh, &scene.upper_plate_frames[idx], UpAxis::PlusZ);
     }
 }

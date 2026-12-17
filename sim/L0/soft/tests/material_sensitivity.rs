@@ -66,7 +66,9 @@ fn n_dof() -> usize {
 fn x_rest() -> Vec<f64> {
     let mut x = vec![0.0_f64; n_dof()];
     for (c, p) in x
-        .chunks_exact_mut(3)
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
         .zip(block(MU0, LAMBDA0).positions().iter())
     {
         c[0] = p.x;

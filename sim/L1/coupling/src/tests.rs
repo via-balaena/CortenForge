@@ -1556,7 +1556,9 @@ fn friction_wrench_node_centre_matches_readout_fd() {
             .x_final
     };
     let positions: Vec<Vec3> = x_next
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|q| Vec3::new(q[0], q[1], q[2]))
         .collect();
 

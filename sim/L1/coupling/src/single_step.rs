@@ -233,7 +233,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     pub fn resolved_contact_force(&self, height: f64) -> Vec3 {
         let (_solver, x_final) = self.soft_resolve(height);
         let positions: Vec<Vec3> = x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect();
         self.build_contact(height)
@@ -318,7 +320,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             RigidTwist::translation(dir),
         );
         let positions: Vec<Vec3> = x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect();
         let mut explicit = Vec3::zeros();
@@ -448,7 +452,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     ) -> f64 {
         // Contact force on the soft body at x*, with the active set + normals.
         let positions: Vec<Vec3> = x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect();
         let fz: f64 = self
@@ -556,7 +562,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         );
         let positions: Vec<Vec3> = st
             .x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect();
         let fz: f64 = self
@@ -588,7 +596,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         );
         let positions: Vec<Vec3> = st
             .x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect();
         let fz: f64 = self

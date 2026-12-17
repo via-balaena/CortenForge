@@ -350,7 +350,9 @@ impl InsertionSimOutputs {
     pub fn deformed_boundary_mesh_at(&self, step: usize) -> Option<IndexedMesh> {
         let x_final = self.step_x_final_at(step)?;
         let positions: Vec<Point3<f64>> = x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Point3::new(c[0], c[1], c[2]))
             .collect();
         let mut mesh = IndexedMesh::new();
@@ -404,7 +406,9 @@ impl InsertionSimOutputs {
         }
         let x_final = self.step_x_final_at(step)?;
         let positions: Vec<Point3<f64>> = x_final
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Point3::new(c[0], c[1], c[2]))
             .collect();
         let mut mesh = IndexedMesh::new();
@@ -948,7 +952,9 @@ pub(crate) fn run_sim_pipeline(
                     RampKind::Growing(r) => r.steps[k].x_final.as_slice(),
                 };
                 let positions_k: Vec<Vector3<f64>> = x_final
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|c| Vector3::new(c[0], c[1], c[2]))
                     .collect();
                 per_tet_owned = readout_mesh.readouts(&positions_k);
@@ -2117,7 +2123,9 @@ mod tests {
         let moved: Vec<Point3<f64>> = outputs
             .step_x_final_at(0)
             .expect("step 0")
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| Point3::new(c[0], c[1], c[2]))
             .collect();
         let at_moved = project_layer_heat_map(

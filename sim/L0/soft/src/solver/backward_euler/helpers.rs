@@ -109,12 +109,12 @@ pub(super) fn residual_into(
     r: &mut [f64],
 ) {
     let _t = crate::profile::Timer::start(crate::profile::Phase::ResidualForm);
-    debug_assert!(x_curr.len() == r.len());
-    debug_assert!(x_prev.len() == r.len());
-    debug_assert!(v_prev.len() == r.len());
-    debug_assert!(f_int.len() == r.len());
-    debug_assert!(f_ext.len() == r.len());
-    debug_assert!(mass_per_dof.len() == r.len());
+    debug_assert_eq!(x_curr.len(), r.len());
+    debug_assert_eq!(x_prev.len(), r.len());
+    debug_assert_eq!(v_prev.len(), r.len());
+    debug_assert_eq!(f_int.len(), r.len());
+    debug_assert_eq!(f_ext.len(), r.len());
+    debug_assert_eq!(mass_per_dof.len(), r.len());
     let dt2 = dt * dt;
     for i in 0..r.len() {
         let x_hat = dt.mul_add(v_prev[i], x_prev[i]);

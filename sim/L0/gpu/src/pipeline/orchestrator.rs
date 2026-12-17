@@ -262,7 +262,12 @@ fn validate_model(model: &MjModel) -> Result<(), GpuPipelineError> {
     if model.opt.density != 0.0
         || model.opt.viscosity != 0.0
         || model.opt.wind != [0.0; 3]
-        || model.geom_fluid.chunks_exact(12).any(|f| f[0] != 0.0)
+        || model
+            .geom_fluid
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .any(|f| f[0] != 0.0)
     {
         return Err(GpuPipelineError::UnsupportedFeature(
             "fluid forces are not supported on GPU".to_owned(),

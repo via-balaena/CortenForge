@@ -2394,7 +2394,7 @@ fn block_orbit_input_when_over_egui(
     mut scroll: ResMut<AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    if ctx.wants_pointer_input() || ctx.is_pointer_over_area() {
+    if cf_viewer::ui::pointer_over_egui(ctx) {
         motion.delta = Vec2::ZERO;
         scroll.delta = Vec2::ZERO;
     }
@@ -2449,7 +2449,7 @@ fn setup_error_overlay(mut commands: Commands, err: Res<LoadError>) {
         Text::new(err.0.clone()),
         TextColor(Color::srgb(0.95, 0.30, 0.30)),
         TextFont {
-            font_size: 18.0,
+            font_size: FontSize::Px(18.0),
             ..default()
         },
     ));
@@ -2463,7 +2463,7 @@ fn setup_error_overlay(mut commands: Commands, err: Res<LoadError>) {
         Text::new("press Esc to exit"),
         TextColor(Color::srgb(0.70, 0.70, 0.70)),
         TextFont {
-            font_size: 14.0,
+            font_size: FontSize::Px(14.0),
             ..default()
         },
     ));
@@ -2479,7 +2479,7 @@ fn exit_on_esc(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>
 /// Right-side egui sidebar carrying the scan-prep panels + bottom
 /// status bar. Renders the currently-implemented set of collapsing
 /// sections (one `render_*_section` call per section, in spec-mockup
-/// order) inside a single `SidePanel` per the spec's window-layout
+/// order) inside a single `Panel::right` per the spec's window-layout
 /// mockup (`docs/SCAN_PREP_DESIGN.md` §Window layout). Adding a new
 /// panel = add a new `render_*_section` function + a single call here.
 // `Result` is shadowed by `use anyhow::Result` at the top of this file;
@@ -2506,15 +2506,16 @@ fn scan_prep_panel(
     status: Res<StatusBar>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
+    let mut root = cf_viewer::ui::viewport_ui(ctx, "cf-scan-prep-viewport");
     // Status bar first so its bottom-anchored space is claimed before
     // the right-side panel computes its own layout (egui evaluates
     // panels in call order; later panels see the remaining central
     // region).
-    render_status_bar(ctx, &status);
-    egui::SidePanel::right("cf-scan-prep-panels")
+    render_status_bar(&mut root, &status);
+    egui::Panel::right("cf-scan-prep-panels")
         .resizable(false)
-        .default_width(320.0)
-        .show(ctx, |ui| {
+        .default_size(320.0)
+        .show(&mut root, |ui| {
             // Wrap the panel sections in a vertical ScrollArea —
             // total content exceeds typical viewport height on
             // laptop screens. Without scrolling, sections below
@@ -2566,6 +2567,7 @@ fn scan_prep_panel(
                     );
                 });
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
@@ -3662,7 +3664,7 @@ fn handle_save_action(
 /// empty status doesn't claim window space. Color-codes the text by
 /// [`StatusKind`]: gray for Normal, yellow for Warning (auto-suggest
 /// banner / soft caps), red for Error (Save-panel FS errors).
-fn render_status_bar(ctx: &egui::Context, status: &StatusBar) {
+fn render_status_bar(root: &mut egui::Ui, status: &StatusBar) {
     if status.text.is_empty() {
         return;
     }
@@ -3671,9 +3673,9 @@ fn render_status_bar(ctx: &egui::Context, status: &StatusBar) {
         StatusKind::Warning => egui::Color32::from_rgb(240, 200, 80),
         StatusKind::Error => egui::Color32::from_rgb(230, 80, 80),
     };
-    egui::TopBottomPanel::bottom("cf-scan-prep-status")
+    egui::Panel::bottom("cf-scan-prep-status")
         .resizable(false)
-        .show(ctx, |ui| {
+        .show(root, |ui| {
             ui.colored_label(color, &status.text);
         });
 }

@@ -11,7 +11,7 @@
 # Bump DELIBERATELY, paired with a clippy-lint cleanup of the whole workspace —
 # never implicitly per toolchain release.
 [toolchain]
-channel = "1.96.0"
+channel = "1.98.1"
 # `llvm-tools` supplies llvm-profdata/llvm-cov, which criterion 1 (Coverage)
 # resolves out of THIS toolchain's sysroot via `rustc --print target-libdir`.
 #

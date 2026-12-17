@@ -289,7 +289,7 @@ impl<M: BuildableFromField + Clone> SdfMeshedTetMesh<M> {
                 s([t[0], t[1], t[2]]),
             ]
         }
-        fn find(parent: &mut [usize], mut x: usize) -> usize {
+        const fn find(parent: &mut [usize], mut x: usize) -> usize {
             while parent[x] != x {
                 parent[x] = parent[parent[x]]; // path halving
                 x = parent[x];

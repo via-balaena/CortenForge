@@ -60,7 +60,7 @@ pub fn quat_from_mat3(m: [f64; 9]) -> UnitQuaternion<f64> {
 }
 
 #[inline]
-fn vec3_from_flat(slice: &[f64], index: usize) -> Vector3<f64> {
+const fn vec3_from_flat(slice: &[f64], index: usize) -> Vector3<f64> {
     let base = 3 * index;
     Vector3::new(slice[base], slice[base + 1], slice[base + 2])
 }
@@ -1151,11 +1151,15 @@ pub fn mesh_indexed(model: &MjModel, mesh_id: usize) -> Option<cf_geometry::Inde
     let f_slice = model.mesh_face.get(3 * fadr..3 * (fadr + fnum))?;
 
     let vertices = v_slice
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| nalgebra::Point3::new(f64::from(c[0]), f64::from(c[1]), f64::from(c[2])))
         .collect();
     let faces = f_slice
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter_map(|c| {
             let a = u32::try_from(c[0]).ok()?;
             let b = u32::try_from(c[1]).ok()?;

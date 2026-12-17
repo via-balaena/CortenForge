@@ -18,7 +18,7 @@
 //!
 //! - the [`ClipPlaneExt`] `MaterialExtension` (a `vec4` plane + a
 //!   `u32` enabled flag, packed into a single uniform at binding 100)
-//!   plus the WGSL fragment-discard shader (embedded next to this
+//!   plus the WESL fragment-discard shader (embedded next to this
 //!   file, loaded via Bevy's `embedded_asset!` macro);
 //! - the `ClipPlanePlugin` that registers the shader asset, the
 //!   `MaterialPlugin<ExtendedMaterial<StandardMaterial, …>>`, and the
@@ -36,7 +36,7 @@
 //! routine (consumed by both cf-device-design and cf-sim-research)
 //! does NOT add `DepthPrepass` / `MotionVectorPrepass` /
 //! `NormalPrepass`, and its directional light has
-//! `shadows_enabled: false`, so the depth + shadow prepasses never
+//! `shadow_maps_enabled: false`, so the depth + shadow prepasses never
 //! run for these meshes — i.e., no "ghost shadows on the kept half"
 //! risk the spec called out (open risk #2). To stay defensive
 //! against a future arc enabling shadows or prepass without also
@@ -61,15 +61,15 @@ use mesh_types::{Point3, Vector3};
 
 use cf_device_types::Centerline;
 
-/// Embedded-asset URI of the clip-plane WGSL shader.
+/// Embedded-asset URI of the clip-plane WESL shader.
 ///
-/// Resolves to `design/cf-device-geometry/src/clip_plane.wgsl`,
+/// Resolves to `design/cf-device-geometry/src/clip_plane.wesl`,
 /// embedded at compile time by [`ClipPlanePlugin::build`]'s
 /// `embedded_asset!` call. The crate-name segment uses Cargo's
 /// underscored library name (`cf_device_geometry`), matching
 /// `module_path!()` — see `bevy_asset::io::embedded::_embedded_asset_path`
 /// for the exact resolution rule.
-const CLIP_PLANE_SHADER_PATH: &str = "embedded://cf_device_geometry/clip_plane.wgsl";
+const CLIP_PLANE_SHADER_PATH: &str = "embedded://cf_device_geometry/clip_plane.wesl";
 
 /// Type alias for the concrete extended material used to clip the
 /// cavity + per-layer + scan meshes.
@@ -125,7 +125,7 @@ pub struct ClipPlanePlugin;
 
 impl Plugin for ClipPlanePlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "clip_plane.wgsl");
+        embedded_asset!(app, "clip_plane.wesl");
         app.init_resource::<ClipPlaneState>();
         app.add_plugins(MaterialPlugin::<ClipPlaneMaterial>::default());
         app.add_systems(Update, update_clip_plane_uniform);
@@ -282,7 +282,7 @@ fn update_clip_plane_uniform(
     // (cavity + ≤ 6 layers + scan), the allocation is trivial.
     let ids: Vec<_> = materials.iter().map(|(id, _)| id).collect();
     for id in ids {
-        if let Some(material) = materials.get_mut(id) {
+        if let Some(mut material) = materials.get_mut(id) {
             material.extension.plane = target.plane;
             material.extension.enabled = target.enabled;
         }
@@ -865,5 +865,27 @@ mod tests {
             "a material added while clipping is on must be pushed on the next \
              tick, even though the uniform key did not change"
         );
+    }
+
+    #[test]
+    fn clip_plane_wesl_parses_with_expected_bevy_pbr_imports() {
+        let shader = bevy::shader::Shader::from_wesl(
+            include_str!("clip_plane.wesl"),
+            CLIP_PLANE_SHADER_PATH,
+        );
+        for expected in [
+            "bevy_pbr::render::pbr_fragment",
+            "bevy_pbr::render::pbr_functions",
+            "bevy_pbr::render::pbr_types",
+            "bevy_pbr::render::forward_io",
+        ] {
+            assert!(
+                shader
+                    .imports
+                    .contains(&bevy::shader::ShaderImport::Custom(expected.to_string())),
+                "clip_plane.wesl missing expected WESL import `{expected}` (got {:?})",
+                shader.imports,
+            );
+        }
     }
 }

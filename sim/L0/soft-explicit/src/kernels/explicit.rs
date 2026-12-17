@@ -33,7 +33,7 @@ pub struct StepValues {
 
 /// One element's nodal vectors, as the shared math takes them.
 #[must_use]
-pub fn gather12(values: &[[R; 3]], element: [u32; 4]) -> [R; 12] {
+pub const fn gather12(values: &[[R; 3]], element: [u32; 4]) -> [R; 12] {
     let a = values[element[0] as usize];
     let b = values[element[1] as usize];
     let c = values[element[2] as usize];
@@ -53,7 +53,7 @@ pub fn free_part(inverse_mass: R, constraints: [[R; 3]; 2], v: [R; 3]) -> [R; 3]
 
 /// Phase 1: element `e`'s dilation `J − 1`.
 #[must_use]
-pub fn element_dilation(
+pub const fn element_dilation(
     e: u32,
     displacements: &[[R; 3]],
     elements: &[[u32; 4]],
@@ -135,7 +135,7 @@ pub fn element_elastic_forces(
 
 /// Phase 4: element `e`'s viscous forces at `velocities`.
 #[must_use]
-pub fn element_viscous_forces(
+pub const fn element_viscous_forces(
     e: u32,
     displacements: &[[R; 3]],
     velocities: &[[R; 3]],
@@ -213,13 +213,13 @@ pub fn node_energy(
 
 /// Node `a`'s kinetic energy.
 #[must_use]
-pub fn node_kinetic_energy(a: u32, masses: &[R], velocities: &[[R; 3]]) -> R {
+pub const fn node_kinetic_energy(a: u32, masses: &[R], velocities: &[[R; 3]]) -> R {
     kinetic_energy(masses[a as usize], velocities[a as usize])
 }
 
 /// Node `a`'s contact force this step: zero off the surface.
 #[must_use]
-pub fn contact_force(a: u32, surface_index: &[u32], contacts: &[ContactResponse]) -> [R; 3] {
+pub const fn contact_force(a: u32, surface_index: &[u32], contacts: &[ContactResponse]) -> [R; 3] {
     let mut force: [R; 3] = [0.0; 3];
     let i = surface_index[a as usize];
     if i != NOT_SURFACE {
@@ -668,7 +668,7 @@ pub fn held_mass(
 // The kernel dialect has no `u32::from`; it emits the `if` as a select.
 #[allow(clippy::bool_to_int_with_if)]
 #[must_use]
-pub fn element_inverted(e: u32, dilations: &[R]) -> u32 {
+pub const fn element_inverted(e: u32, dilations: &[R]) -> u32 {
     let dilation = dilations[e as usize];
     if is_inverted(dilation) { 1 } else { 0 }
 }
@@ -688,7 +688,7 @@ pub struct Advance {
 // A kernel takes each array it reads as a slice of its own, as a GPU binds it.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
-pub fn node_advance(
+pub const fn node_advance(
     a: u32,
     values: &[StepValues],
     velocities: &[[R; 3]],
@@ -805,7 +805,7 @@ pub struct EstimateValues {
 /// Node `a`'s displacement moved along the iterate `vector` by the values'
 /// `scale`.
 #[must_use]
-pub fn estimate_shift(
+pub const fn estimate_shift(
     a: u32,
     values: &[EstimateValues],
     displacements: &[[R; 3]],
@@ -853,7 +853,7 @@ pub fn estimate_damping(
 
 /// Node `a`'s row of `(K + βC) v`, at the values' viscous weight.
 #[must_use]
-pub fn estimate_operator(
+pub const fn estimate_operator(
     a: u32,
     values: &[EstimateValues],
     stiffness: &[[R; 3]],
@@ -865,14 +865,14 @@ pub fn estimate_operator(
 
 /// Node `a`'s row of the next iterate, `M⁻¹ (K + βC) v`.
 #[must_use]
-pub fn estimate_next(a: u32, operator: &[[R; 3]], inverse_masses: &[R]) -> [R; 3] {
+pub const fn estimate_next(a: u32, operator: &[[R; 3]], inverse_masses: &[R]) -> [R; 3] {
     vec3_scale(operator[a as usize], inverse_masses[a as usize])
 }
 
 /// Node `a`'s row of `vector` times the values' `factor`: the next iterate
 /// scaled back to a largest component of 1.
 #[must_use]
-pub fn estimate_scaled(a: u32, values: &[EstimateValues], vector: &[[R; 3]]) -> [R; 3] {
+pub const fn estimate_scaled(a: u32, values: &[EstimateValues], vector: &[[R; 3]]) -> [R; 3] {
     let factor = values[0_u32 as usize].factor;
     vec3_scale(vector[a as usize], factor)
 }

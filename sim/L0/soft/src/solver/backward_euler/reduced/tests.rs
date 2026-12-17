@@ -33,7 +33,12 @@ fn rig(n_lat: usize, nz: usize) -> (crate::CpuTet4NHSolver<HandBuiltTetMesh>, Ve
     let mesh =
         HandBuiltTetMesh::cantilever_bilayer_beam(n_lat, n_lat, nz, 0.020, 0.020, 0.006, &field);
     let mut x_rest = vec![0.0; 3 * mesh.n_vertices()];
-    for (c, p) in x_rest.chunks_exact_mut(3).zip(mesh.positions()) {
+    for (c, p) in x_rest
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

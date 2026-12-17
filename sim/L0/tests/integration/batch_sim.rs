@@ -166,7 +166,10 @@ fn reset_restores_initial_state_mjcf() {
 
     batch.reset(0);
 
-    assert!(batch.env(0).expect("env 0").time == 0.0);
+    assert_eq!(
+        batch.env(0).expect("env 0").time.to_bits(),
+        0.0_f64.to_bits()
+    );
     assert_eq!(batch.env(0).expect("env 0").qpos, model.qpos0);
     assert!(batch.env(1).expect("env 1").time > 0.0, "env 1 untouched");
 

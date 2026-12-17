@@ -52,7 +52,7 @@ mesh-repair = { workspace = true }
 # corruption is avoided (spec §Architectural decisions §Rotation input).
 nalgebra = { workspace = true }
 
-# Bevy 0.18 — feature set mirrors cf-viewer so the workspace's validated
+# Bevy 0.20 — feature set mirrors cf-viewer so the workspace's validated
 # rendering subset stays consistent across viewer binaries. `bevy_ui` +
 # `bevy_text` + `default_font` carry the error-overlay text path (egui
 # carries the side panels for the render-mode app from commit #4 on).
@@ -76,11 +76,11 @@ bevy = { workspace = true, default-features = false, features = [
 
 # egui-on-Bevy plugin — UI library for the right-side scan-prep panels
 # (Scan Info / Simplify / Reorient / Recenter / Clip / Cap / Mouth /
-# Cleaned AABB / Save). 0.39.1 is the workspace-validated pin (cf-viewer
+# Cleaned AABB / Save). 0.43 is the workspace-validated pin (cf-viewer
 # precedent). Default features include `manage_clipboard` + `open_url`
 # (webbrowser dep we don't need), so disable defaults and re-enable just
 # the rendering + Bevy-UI integration + default fonts.
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",

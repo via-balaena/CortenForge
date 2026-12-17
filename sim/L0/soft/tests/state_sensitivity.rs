@@ -74,7 +74,12 @@ fn n_dof() -> usize {
 /// Rest positions (vertex-major xyz).
 fn x_rest() -> Vec<f64> {
     let mut x = vec![0.0_f64; n_dof()];
-    for (c, p) in x.chunks_exact_mut(3).zip(block().positions().iter()) {
+    for (c, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(block().positions().iter())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

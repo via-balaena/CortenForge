@@ -427,7 +427,7 @@ fn setup(
     commands.spawn((
         DirectionalLight {
             illuminance: 10_000.0,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(1.0, 2.0, 1.5).looking_at(Vec3::ZERO, Vec3::Y),
@@ -436,7 +436,7 @@ fn setup(
         .spawn((
             Text::new("starting the run on CUDA…"),
             TextFont {
-                font_size: 16.0,
+                font_size: FontSize::Px(16.0),
                 ..default()
             },
             TextColor(Color::srgb(0.95, 0.95, 0.7)),
@@ -533,7 +533,7 @@ fn draw(
             drawn.run_started = Some((drawn.frames, now));
         }
         drawn.states += 1;
-        if let Some(mesh) = meshes.get_mut(&drawn.tube) {
+        if let Some(mut mesh) = meshes.get_mut(&drawn.tube) {
             let colours: Vec<[f32; 4]> = frame.stretch.iter().map(|&s| stretch_colour(s)).collect();
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, frame.positions.clone());
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);

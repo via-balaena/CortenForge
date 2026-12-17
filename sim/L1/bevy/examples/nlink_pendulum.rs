@@ -84,9 +84,7 @@ fn setup_physics_and_scene(
     // RK4 + minimal damping for long-term stability on multi-link chains.
     // Without damping, RK4 energy drift eventually causes runaway (~16s).
     model.opt.integrator = Integrator::Rk4 as i32;
-    for d in &mut model.dof_damping {
-        *d = 0.03;
-    }
+    model.dof_damping.fill(0.03);
 
     let mut data = mujoco::make_data(&model);
 
@@ -146,7 +144,7 @@ fn setup_physics_and_scene(
     commands.spawn((
         DirectionalLight {
             illuminance: 10000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(5.0, 10.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),

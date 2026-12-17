@@ -355,7 +355,9 @@ pub fn build_coupled_impact(params: &ParamMap) -> Result<SoftReplayLevel, String
     .with_contact_geom(fist_gid);
 
     let to_vec3 = |flat: &[f64]| -> Vec<Vec3> {
-        flat.chunks_exact(3)
+        flat.as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| Vec3::new(p[0], p[1], p[2]))
             .collect()
     };

@@ -261,7 +261,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // addition: the merged path routed only the scalar f_z (pure force at
             // the COM); here the full spatial wrench drives the articulated body.
             let positions: Vec<Vec3> = x_next
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| Vec3::new(c[0], c[1], c[2]))
                 .collect();
             let c = body_xipos(&self.data, self.body);
@@ -587,7 +589,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             // (2) NORMAL contact wrench [τ; f] about the fresh-FK COM (friction is folded in
             // separately below — `pair_readout` is the contact-penalty normal force only).
             let positions: Vec<Vec3> = x_next
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|cc| Vec3::new(cc[0], cc[1], cc[2]))
                 .collect();
             let c = body_xipos(&self.data, self.body);
@@ -887,7 +891,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
 
             // (2) NORMAL contact wrench — μ_c does NOT enter the normal force, so no μ_c parent.
             let positions: Vec<Vec3> = x_next
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|cc| Vec3::new(cc[0], cc[1], cc[2]))
                 .collect();
             let c = body_xipos(&self.data, self.body);

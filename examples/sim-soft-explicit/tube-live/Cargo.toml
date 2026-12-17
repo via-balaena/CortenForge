@@ -14,7 +14,7 @@ sim-soft-explicit = { workspace = true }
 sim-cuda = { workspace = true }
 # OrbitCamera + OrbitCameraPlugin, the workspace's camera controller.
 cf-bevy-common = { workspace = true }
-# Bevy 0.18 with a window, PBR and UI text, mirroring the other soft-body
+# Bevy 0.20 with a window, PBR and UI text, mirroring the other soft-body
 # examples' set (examples/sim-soft/soft-drop-on-plane).
 bevy = { workspace = true, default-features = false, features = [
     "bevy_asset",

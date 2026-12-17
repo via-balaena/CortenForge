@@ -428,7 +428,9 @@ fn run_indentation(order: ElementOrder) -> Indentation {
     let readout_contact =
         IpcRigidContact::with_params(vec![indenter(lateral, lateral, z_end)], KAPPA, d_hat);
     let positions: Vec<Vec3> = x_prev
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     let readout = match order {

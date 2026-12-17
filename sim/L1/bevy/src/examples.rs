@@ -131,7 +131,7 @@ pub fn spawn_example_camera(
     commands.spawn((
         DirectionalLight {
             illuminance: 15_000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(30.0, 50.0, 50.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -139,7 +139,7 @@ pub fn spawn_example_camera(
     commands.spawn((
         DirectionalLight {
             illuminance: 5_000.0,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(-20.0, 30.0, -30.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -768,7 +768,7 @@ pub fn spawn_physics_hud_at(commands: &mut Commands, position: HudPosition) {
                 HudText,
                 Text::new(""),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),

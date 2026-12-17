@@ -171,7 +171,12 @@ fn rig_with_tol(mu: f64, tol: f64) -> Rig {
     let mesh = HandBuiltTetMesh::cantilever_bilayer_beam(16, 16, 6, LX, LY, H, &field);
     let n_dof = 3 * mesh.n_vertices();
     let mut x_rest = vec![0.0; n_dof];
-    for (c, p) in x_rest.chunks_exact_mut(3).zip(mesh.positions()) {
+    for (c, p) in x_rest
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

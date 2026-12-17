@@ -423,7 +423,12 @@ fn report(case: &str, n_free: usize, n_steps: usize, x_rest: &[f64], arms: &[Arm
 /// Rest positions of a mesh, flattened to the solver's DOF layout.
 fn rest_positions(mesh: &HandBuiltTetMesh) -> Vec<f64> {
     let mut x = vec![0.0_f64; 3 * mesh.n_vertices()];
-    for (c, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (c, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

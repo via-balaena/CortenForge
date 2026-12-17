@@ -54,7 +54,7 @@ pub fn clear_selection(
     if body.painted.is_empty() {
         return;
     }
-    if let Some(mesh) = meshes.get_mut(&body.mesh)
+    if let Some(mut mesh) = meshes.get_mut(&body.mesh)
         && let Some(VertexAttributeValues::Float32x4(face_colors)) =
             mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
     {

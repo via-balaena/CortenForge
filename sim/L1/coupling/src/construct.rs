@@ -48,7 +48,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             sim_soft::pick_vertices_by_predicate(&mesh, |p| p.z.abs() < 1e-9);
         assert!(!pinned.is_empty(), "soft block has no z=0 base to pin");
         let mut x = vec![0.0_f64; 3 * n_vertices];
-        for (chunk, p) in x.chunks_exact_mut(3).zip(mesh.positions()) {
+        for (chunk, p) in x.as_chunks_mut::<3>().0.iter_mut().zip(mesh.positions()) {
             chunk[0] = p.x;
             chunk[1] = p.y;
             chunk[2] = p.z;

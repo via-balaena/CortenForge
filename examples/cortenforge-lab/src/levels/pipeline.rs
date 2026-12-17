@@ -404,9 +404,7 @@ pub fn build_full_pipeline(params: &ParamMap) -> Result<DesignLevel, String> {
     let mut data = mujoco::make_data(&model);
     let nbody = dim(model.nbody);
     for _ in 0..60 {
-        for c in &mut data.ctrl {
-            *c = 0.8;
-        }
+        data.ctrl.fill(0.8);
         for bid in 2..nbody {
             set_body_xfrc(
                 &mut data,

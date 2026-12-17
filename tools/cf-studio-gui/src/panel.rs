@@ -36,6 +36,7 @@ use crate::molds::MoldControls;
 use crate::preview::PlugView;
 use crate::save;
 use crate::scan::ScanEdit;
+use crate::scene::FreeViewportRect;
 use crate::shape::{RidgeFields, ShapeControls, commit_plug};
 use crate::state::{PendingSave, Studio};
 use crate::widgets::{
@@ -198,6 +199,7 @@ pub(crate) fn wizard_screen(
     mut fit_job: ResMut<PlugFitJob>,
     mut autosave: ResMut<Autosave>,
     preview: Res<PlugView>,
+    mut free_rect: ResMut<FreeViewportRect>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
     let mut acted = Acted::default();
@@ -206,16 +208,18 @@ pub(crate) fn wizard_screen(
     // the screens somebody remembered to hand the new resource to.
     let ready = accepting_actions(&studio, &dialog, &autosave);
 
-    egui::SidePanel::left("checklist")
-        .resizable(false)
-        .exact_width(CHECKLIST_WIDTH)
-        .show(ctx, |ui| draw_checklist(ui, &studio));
+    let mut root = viewport_ui(ctx, "studio-viewport");
 
-    egui::TopBottomPanel::bottom("nav").show(ctx, |ui| {
+    egui::Panel::left("checklist")
+        .resizable(false)
+        .exact_size(CHECKLIST_WIDTH)
+        .show(&mut root, |ui| draw_checklist(ui, &studio));
+
+    egui::Panel::bottom("nav").show(&mut root, |ui| {
         acted.nav = draw_nav(ui, &studio, ready).or(acted.nav);
     });
 
-    body_column(ctx, |ui| {
+    body_column(&mut root, |ui| {
         // ⚠ `&scan` — an immutable borrow. Reaching for `&mut` here, to save
         // passing it twice, would mark the resource changed on every frame the
         // wizard drew and re-mesh the scan 60 times a second.
@@ -235,6 +239,7 @@ pub(crate) fn wizard_screen(
             preview.showing_proxy(),
         ));
     });
+    free_rect.0 = Some(root.available_rect_before_wrap());
 
     // ⚠ Drawn from `pending_save` alone, outside the step match: the state that
     // gates every control and the modal that explains why it is gated are the
@@ -284,15 +289,26 @@ pub(crate) fn wizard_screen(
     Ok(())
 }
 
+/// Construct a root viewport [`egui::Ui`] for top-level panels in `egui 0.36+`.
+pub(crate) fn viewport_ui(ctx: &egui::Context, id: &str) -> egui::Ui {
+    egui::Ui::new(
+        ctx.clone(),
+        egui::Id::new(id),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    )
+}
+
 /// The column every step body is laid out in.
 ///
 /// ⚠ Extracted so the layout gates lay out in *this*, not in a copy of it. A
 /// test that rebuilt the panel would agree with itself while the app drifted.
-fn body_column(ctx: &egui::Context, add: impl FnOnce(&mut egui::Ui)) {
-    egui::SidePanel::right("body")
+fn body_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Panel::right("body")
         .resizable(false)
-        .exact_width(BODY_WIDTH)
-        .show(ctx, |ui| {
+        .exact_size(BODY_WIDTH)
+        .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, add);
         });
 }
@@ -1774,9 +1790,11 @@ pub(crate) mod tests {
         assert_eq!(outer.nav, Some(Intent::Next));
     }
 
-    /// The body column's usable width, in points. #878's overflow was measured
-    /// against this: a 492 px trim row in a 404 px column.
-    const COLUMN_WIDTH: f32 = 404.0;
+    /// The body column's usable width, in points. `BODY_WIDTH` (420) minus the
+    /// default 8 px inner margins (16) and `egui 0.36`'s 1 px outer margin
+    /// reserved for the panel separator line = 403 px (was 404 px in `egui 0.33`,
+    /// where #878's 492 px trim-row overflow was measured).
+    const COLUMN_WIDTH: f32 = 403.0;
     /// Tall enough that nothing is cut off the bottom; too short and the fit
     /// check below fails rather than measuring half a screen.
     const COLUMN_HEIGHT: f32 = 1400.0;
@@ -1888,9 +1906,13 @@ pub(crate) mod tests {
     /// would fail every multi-line message on screen.
     pub(crate) fn assert_renders(ctx: &egui::Context, text: &str) {
         let font = egui::FontId::default();
+        // Query the family's resolved charmap directly instead of `has_glyph`:
+        // in `epaint 0.36.2`, `Font::has_glyph` compares `resolve_face(c) !=
+        // replacement_face_key`, which false-negatives every glyph living in
+        // `NotoEmoji-Regular` (since `'◻'` also resolves to that face).
         for c in text.chars().filter(|c| !c.is_control()) {
             assert!(
-                ctx.fonts_mut(|f| f.has_glyph(&font, c)),
+                ctx.fonts_mut(|f| f.fonts.font(&font.family).characters().contains_key(&c)),
                 "U+{:04X} {c:?} has no glyph — it draws as a box in {text:?}",
                 u32::from(c),
             );
@@ -3061,7 +3083,7 @@ pub(crate) mod tests {
     fn column_harness<'a>(body: &'a mut dyn FnMut(&mut egui::Ui)) -> Harness<'a> {
         let mut harness = Harness::builder()
             .with_size(egui::Vec2::new(BODY_WIDTH, COLUMN_HEIGHT))
-            .build(|ctx| body_column(ctx, &mut *body));
+            .build_ui(|ui| body_column(ui, &mut *body));
         harness.ctx.set_fonts(crate::plugin::font_definitions());
         harness.run();
         harness
@@ -3163,6 +3185,7 @@ pub(crate) mod tests {
             .init_resource::<MoldsJob>()
             .init_resource::<PlugFitJob>()
             .init_resource::<PlugView>()
+            .init_resource::<FreeViewportRect>()
             .add_systems(Update, (begin, wizard_screen, end).chain());
         app
     }
@@ -4552,8 +4575,8 @@ pub(crate) mod tests {
         let answer = std::cell::Cell::new(None);
         let mut harness = Harness::builder()
             .with_size(egui::Vec2::new(MODAL_WIDTH * 2.0, COLUMN_HEIGHT))
-            .build(|ctx| {
-                if let Some(choice) = draw_save_modal(ctx, A_QUESTION) {
+            .build_ui(|ui| {
+                if let Some(choice) = draw_save_modal(ui.ctx(), A_QUESTION) {
                     answer.set(Some(choice));
                 }
             });

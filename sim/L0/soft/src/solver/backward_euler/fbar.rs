@@ -749,7 +749,7 @@ impl FbarCache {
 }
 
 /// One node's 3-vector slice from a flat DOF buffer.
-fn node_delta(delta: &[f64], v: crate::mesh::VertexId) -> Vector3<f64> {
+const fn node_delta(delta: &[f64], v: crate::mesh::VertexId) -> Vector3<f64> {
     let v = v as usize;
     Vector3::new(delta[3 * v], delta[3 * v + 1], delta[3 * v + 2])
 }

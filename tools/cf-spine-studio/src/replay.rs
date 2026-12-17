@@ -207,9 +207,9 @@ pub(crate) fn flexion_update(
 
     // Rewrite the disc surface (Z-up→Y-up swap + smooth-normal recompute).
     if let Ok(handle) = q_disc.single()
-        && let Some(mesh) = meshes.get_mut(&handle.0)
+        && let Some(mut mesh) = meshes.get_mut(&handle.0)
     {
-        apply_soft_positions(mesh, &flat, UpAxis::PlusZ);
+        apply_soft_positions(&mut mesh, &flat, UpAxis::PlusZ);
     }
 
     // Rotate L4 by the true angle about the pivot. The Y/Z swap is a reflection, so

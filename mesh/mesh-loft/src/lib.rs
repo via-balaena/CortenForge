@@ -633,7 +633,7 @@ fn seal_rim(mesh: &mut IndexedMesh, rim: &[u32]) {
 /// Partition a face set into edge-connected components, largest first, each a
 /// list of face indices. Two faces share a component iff they share an edge.
 fn connected_components(faces: &[[u32; 3]]) -> Vec<Vec<usize>> {
-    fn find(parent: &mut [usize], mut x: usize) -> usize {
+    const fn find(parent: &mut [usize], mut x: usize) -> usize {
         while parent[x] != x {
             parent[x] = parent[parent[x]]; // path-halving
             x = parent[x];

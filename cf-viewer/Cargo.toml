@@ -21,7 +21,7 @@ name = "cf-view"
 path = "src/main.rs"
 
 [dependencies]
-# Bevy 0.18 engine — feature set mirrors sim/L1/bevy so we inherit a validated
+# Bevy 0.20 engine — feature set mirrors sim/L1/bevy so we inherit a validated
 # subset (rendering pipeline, winit windowing, multi-threaded scheduler). No
 # default features so we don't accidentally pull in audio / file-watching.
 bevy = { workspace = true, default-features = false, features = [
@@ -43,11 +43,11 @@ bevy = { workspace = true, default-features = false, features = [
 ] }
 
 # egui-on-Bevy plugin — UI library for scalar / colormap dropdowns
-# (commit 5). 0.39.1 is the first release that pins `bevy ^0.18.0`. Default
+# (commit 5). 0.43 pins `bevy ^0.20`. Default
 # features include `manage_clipboard` + `open_url`; we don't need the
 # webbrowser dep, so disable defaults and re-enable just what's needed
 # (rendering + Bevy-UI integration + default fonts).
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",

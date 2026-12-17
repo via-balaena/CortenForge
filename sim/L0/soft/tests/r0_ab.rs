@@ -146,7 +146,7 @@ fn measure(a_over_cell: f64, label: &str, expect_iters: usize) {
         HandBuiltTetMesh::cantilever_bilayer_beam(n_lat, n_lat, nz, lateral, lateral, h, &field);
     let n_dof = 3 * mesh.n_vertices();
     let mut x = vec![0.0; n_dof];
-    for (c, p) in x.chunks_exact_mut(3).zip(mesh.positions()) {
+    for (c, p) in x.as_chunks_mut::<3>().0.iter_mut().zip(mesh.positions()) {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;
@@ -250,7 +250,7 @@ fn cantilever(nx: usize, n_cross: usize) -> (CpuTet4NHSolver<HandBuiltTetMesh>, 
         HandBuiltTetMesh::cantilever_bilayer_beam(nx, n_cross, n_cross, 0.20, 0.02, 0.02, &field);
     let n_dof = 3 * mesh.n_vertices();
     let mut x0 = vec![0.0; n_dof];
-    for (c, p) in x0.chunks_exact_mut(3).zip(mesh.positions()) {
+    for (c, p) in x0.as_chunks_mut::<3>().0.iter_mut().zip(mesh.positions()) {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;

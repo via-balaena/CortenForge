@@ -125,7 +125,7 @@ where
         dt: f64,
         dir: Vec3,
     ) -> Vec<f64> {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let dr = self.assemble_drift_residual_grad(x_final, x_prev, dt, dir);
         let rhs: Vec<f64> = self.free_dof_indices.iter().map(|&i| -dr[i]).collect();
         self.solve_free_and_scatter(x_final, Some(x_prev), dt, rhs)
@@ -171,7 +171,7 @@ where
         x_prev: &[f64],
         dt: f64,
     ) -> Vec<f64> {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let dr = self.assemble_friction_coeff_residual_grad(x_final, x_prev, dt);
         let rhs: Vec<f64> = self.free_dof_indices.iter().map(|&i| -dr[i]).collect();
         self.solve_free_and_scatter(x_final, Some(x_prev), dt, rhs)
@@ -519,7 +519,7 @@ where
         dt: f64,
         twist: RigidTwist,
     ) -> Vec<f64> {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let mut dr_dpose = self.assemble_pose_residual_grad(x_final, twist);
         // With friction active (`Some(x_prev)`), the pose RHS also carries the friction term
         // `∂(∇D)/∂pose` (λⁿ-coupling + the curved-normal tangent rotation,
@@ -590,7 +590,7 @@ where
         dt: f64,
         param_idx: usize,
     ) -> Vec<f64> {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let dr_dp = self.assemble_material_residual_grad(x_final, param_idx);
         // A·w_free = −(∂r/∂p_k)_free reusing the tangent at x_final.
         let rhs: Vec<f64> = self.free_dof_indices.iter().map(|&i| -dr_dp[i]).collect();
@@ -917,7 +917,7 @@ where
     /// material-parameter `Var` (shape `[1]`).
     #[must_use]
     pub fn material_step_vjp(&self, x_final: &[f64], dt: f64, param_idx: usize) -> MaterialStepVjp {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let dr_dp = self.assemble_material_residual_grad(x_final, param_idx);
         let dr_dp_free: Vec<f64> = self.free_dof_indices.iter().map(|&i| dr_dp[i]).collect();
         let factor = self.factor_at_position(x_final, None, dt, 0.0);
@@ -966,7 +966,7 @@ where
         dx_prev: &[f64],
         dv_prev: &[f64],
     ) -> Vec<f64> {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         debug_assert!(dx_prev.len() == self.n_dof && dv_prev.len() == self.n_dof);
         let dt2 = dt * dt;
         // RHS_free = −(∂r/∂x_prev·dx_prev + ∂r/∂v_prev·dv_prev)_free
@@ -999,7 +999,7 @@ where
     /// `Var`s (each shape `[n_dof]`).
     #[must_use]
     pub fn state_step_vjp(&self, x_final: &[f64], dt: f64) -> StateStepVjp {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let factor = self.factor_at_position(x_final, None, dt, 0.0);
         let dt2 = dt * dt;
         let m_over_dt2: Vec<f64> = self.mass_per_dof.iter().map(|&m| m / dt2).collect();
@@ -1036,7 +1036,7 @@ where
         param_idx: usize,
         dir: Vec3,
     ) -> TrajectoryStepVjp {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         // Material RHS (∂r/∂param)_free (S5).
         let dr_dp = self.assemble_material_residual_grad(x_final, param_idx);
         let dr_dparam_free: Vec<f64> = self.free_dof_indices.iter().map(|&i| dr_dp[i]).collect();
@@ -1209,8 +1209,8 @@ where
         pose_basis: &[Vec3],
         drift_dir: Vec3,
     ) -> TrajectoryStepVjp {
-        debug_assert!(x_final.len() == self.n_dof);
-        debug_assert!(x_prev.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
+        debug_assert_eq!(x_prev.len(), self.n_dof);
         let dr_dparam_free: Vec<f64> = self
             .free_dof_indices
             .iter()
@@ -1301,7 +1301,7 @@ where
         param_idx: usize,
         twists: &[RigidTwist],
     ) -> TrajectoryStepVjp {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         let dr_dp = self.assemble_material_residual_grad(x_final, param_idx);
         let dr_dparam_free: Vec<f64> = self.free_dof_indices.iter().map(|&i| dr_dp[i]).collect();
         // One (∂r/∂twist_k)_free per pose direction — shares the forward
@@ -1349,7 +1349,7 @@ where
         param_weights: &[f64],
         dir: Vec3,
     ) -> TrajectoryStepVjp {
-        debug_assert!(x_final.len() == self.n_dof);
+        debug_assert_eq!(x_final.len(), self.n_dof);
         // Material RHS for the tied design variable: Σ_k weights[k]·(∂r/∂p_k)_free.
         let dr_dp = self.assemble_material_residual_grad_combined(x_final, param_weights);
         let dr_dparam_free: Vec<f64> = self.free_dof_indices.iter().map(|&i| dr_dp[i]).collect();

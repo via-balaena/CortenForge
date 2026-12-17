@@ -856,7 +856,7 @@ impl SdfGrid {
     // struct would add wrapping cost for two callers with no clarity
     // gain.
     #[allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
-    fn corner_pos_static(
+    const fn corner_pos_static(
         plane: Plane,
         uu: usize,
         vv: usize,
@@ -874,7 +874,7 @@ impl SdfGrid {
         p
     }
 
-    fn corner_pos(&self, iu: usize, iv: usize) -> [f64; 3] {
+    const fn corner_pos(&self, iu: usize, iv: usize) -> [f64; 3] {
         Self::corner_pos_static(
             self.plane, self.uu, self.vv, self.u_min, self.v_min, self.du, self.dv, iu, iv,
         )

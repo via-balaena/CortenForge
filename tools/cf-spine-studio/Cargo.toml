@@ -71,7 +71,7 @@ mesh-loft = { workspace = true }
 # from an STL. Without it the raw loft tet-meshes into a shattered surface.
 mesh-repair = { workspace = true }
 
-# Bevy 0.18 — the cf-sim-research validated rendering subset, PLUS `bevy_picking`
+# Bevy 0.20 — the cf-sim-research validated rendering subset, PLUS `bevy_picking`
 # + `mesh_picking` for `cf-mesh-paint`'s hover ray-cast (the paint brush). Keeps
 # the workspace's rendering subset consistent while documenting the paint
 # requirement explicitly (rather than leaning on cf-mesh-paint enabling it).
@@ -95,9 +95,9 @@ bevy = { workspace = true, default-features = false, features = [
     "zstd_rust",
 ] }
 
-# egui-on-Bevy plugin — the per-tissue visibility toggle panel. 0.39.1 is
+# egui-on-Bevy plugin — the per-tissue visibility toggle panel. 0.43 is
 # the workspace-validated pin (cf-viewer / cf-sim-research precedent).
-bevy_egui = { version = "0.39.1", default-features = false, features = [
+bevy_egui = { workspace = true, features = [
     "default_fonts",
     "render",
     "bevy_ui",

@@ -905,7 +905,7 @@ pub fn update_muscle_meshes(
             let prm = &model.actuator_gainprm[10 * i..10 * i + 10];
             let f0 = muscle_f0(prm, model.actuator_acc0[i]).max(1.0);
             let tension = (data.actuator_force[i].abs() / f0).clamp(0.0, 1.0) as f32;
-            if let Some(mat) = materials.get_mut(&mat_handle.0) {
+            if let Some(mut mat) = materials.get_mut(&mat_handle.0) {
                 mat.base_color = bevy::prelude::Color::srgb(
                     0.8 * tension + 0.1,
                     0.1,

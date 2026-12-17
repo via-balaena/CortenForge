@@ -97,12 +97,15 @@ pub(crate) fn waiver_screen(
     mut agreed: Local<bool>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
+    mut free_rect: ResMut<crate::scene::FreeViewportRect>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
+    let mut root = crate::panel::viewport_ui(ctx, "waiver-viewport");
     let mut choice = None;
-    egui::CentralPanel::default().show(ctx, |ui| {
+    egui::CentralPanel::default().show(&mut root, |ui| {
         choice = draw_waiver(ui, &mut agreed);
     });
+    free_rect.0 = Some(root.available_rect_before_wrap());
     match choice {
         Some(WaiverChoice::Quit) => {
             exit.write(AppExit::Success);
@@ -134,6 +137,7 @@ mod tests {
         let mut app = egui_harness::app();
         app.add_plugins(StatesPlugin)
             .init_state::<Screen>()
+            .init_resource::<crate::scene::FreeViewportRect>()
             .add_systems(Update, (begin, waiver_screen, end).chain());
         app
     }
@@ -211,8 +215,8 @@ mod tests {
         let answer = std::cell::Cell::new(None);
         let mut harness = Harness::builder()
             .with_size(egui::Vec2::new(size.0, size.1))
-            .build(|ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            .build_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let mut state = agreed.get();
                     if let Some(choice) = draw_waiver(ui, &mut state) {
                         answer.set(Some(choice));
@@ -284,8 +288,8 @@ mod tests {
     fn laid_out<T>(size: (f32, f32), inspect: impl FnOnce(&Harness<'_>) -> T) -> T {
         let mut harness = Harness::builder()
             .with_size(egui::Vec2::new(size.0, size.1))
-            .build(|ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            .build_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let mut agreed = false;
                     let _ = draw_waiver(ui, &mut agreed);
                 });

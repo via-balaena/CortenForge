@@ -1233,8 +1233,8 @@ mod tests {
         };
         let aabb = Aabb::new(Point3::new(-1.0, -1.0, -1.0), Point3::new(1.0, 1.0, 1.0));
         let (lo, hi) = node.evaluate_interval(&aabb);
-        assert!(lo == f64::NEG_INFINITY);
-        assert!(hi == f64::INFINITY);
+        assert!(lo.is_infinite() && lo.is_sign_negative());
+        assert!(hi.is_infinite() && hi.is_sign_positive());
     }
 
     // ── Pipe interval tests ──────────────────────────────────────────

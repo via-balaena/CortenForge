@@ -228,7 +228,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
 
             // (2) NORMAL contact force fz (drives the z-chain → height → friction λⁿ).
             let positions: Vec<Vec3> = x_next
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| Vec3::new(c[0], c[1], c[2]))
                 .collect();
             let force_on_soft: Vec3 = self
@@ -452,7 +454,9 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
 
             // (2) NORMAL contact force fz — frictionless, NO μ_c parent.
             let positions: Vec<Vec3> = x_next
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| Vec3::new(c[0], c[1], c[2]))
                 .collect();
             let force_on_soft: Vec3 = self

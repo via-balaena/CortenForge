@@ -52,7 +52,7 @@ impl Totals {
         motions: &[Motion],
         centroid: [f64; 3],
     ) {
-        for (row, motion) in rows.chunks_exact(CONTACT_ROW).zip(motions) {
+        for (row, motion) in rows.as_chunks::<CONTACT_ROW>().0.iter().zip(motions) {
             let widened = |i: usize| [row[i], row[i + 1], row[i + 2]].map(f64::from);
             let force = widened(0);
             let arm = shared::vec3_sub(centroid, motion.origin);
@@ -68,7 +68,7 @@ impl Totals {
 
     /// Add boundary rows.
     pub(super) fn add_boundary_rows(&mut self, rows: &[f32]) {
-        for row in rows.chunks_exact(BOUNDARY_ROW) {
+        for row in rows.as_chunks::<BOUNDARY_ROW>().0 {
             self.contact_work += f64::from(row[0]);
             self.damping_loss += f64::from(row[1]);
         }

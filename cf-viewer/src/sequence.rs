@@ -220,7 +220,7 @@ pub fn handle_playback_input(
     // let the focused widget handle the input — otherwise spacebar
     // fires both Bevy's path and egui's focus-activation, netting two
     // toggles in one frame.
-    if contexts.ctx_mut()?.wants_keyboard_input() {
+    if contexts.ctx_mut()?.egui_wants_keyboard_input() {
         return Ok(());
     }
     if keys.just_pressed(KeyCode::Space) {
@@ -305,6 +305,26 @@ pub fn sequence_info_panel(
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
+    let (updated, _) = crate::ui::with_viewport_ui(ctx, "cf-view-sequence-viewport", |root| {
+        draw_sequence_info_panel(root, &sequence, playback.as_deref_mut())
+    });
+    if let Some(new_current) = updated {
+        sequence.current = new_current;
+    }
+    Ok(())
+}
+
+/// Draw the bottom sequence-scrubber panel into a shared root viewport `Ui`.
+///
+/// Takes `sequence` immutably and returns `Some(new_current)` only when the
+/// user moves the scrub slider to a different frame, keeping Bevy change
+/// detection on `ResMut<Sequence>` clean on idle frames.
+#[must_use]
+pub fn draw_sequence_info_panel(
+    root: &mut egui::Ui,
+    sequence: &Sequence,
+    mut playback: Option<&mut Playback>,
+) -> Option<usize> {
     let len = sequence.len();
     // 1-indexed display so "Frame 1/8" reads naturally; storage stays
     // 0-indexed for `Vec` access.
@@ -312,16 +332,17 @@ pub fn sequence_info_panel(
     let name = sequence.current_name().unwrap_or("?").to_string();
     // Bottom-panel default frame derived from the active egui style
     // (so theme changes flow through) plus a small inner margin so
-    // the single-row content doesn't hug the panel edges. `min_height`
+    // the single-row content doesn't hug the panel edges. `min_size`
     // keeps the two-row layout readable at the bottom of a tall
     // viewport.
-    let frame =
-        egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 6));
-    egui::TopBottomPanel::bottom("cf-view-sequence")
+    let frame = egui::Frame::side_top_panel(&root.ctx().global_style())
+        .inner_margin(egui::Margin::symmetric(8, 6));
+    let mut updated_current = None;
+    egui::Panel::bottom("cf-view-sequence")
         .resizable(false)
-        .min_height(76.0)
+        .min_size(76.0)
         .frame(frame)
-        .show(ctx, |ui| {
+        .show(root, |ui| {
             // Row 1 — status: Frame N/M + filename + hint row.
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("Frame {current_human}/{len}")).strong());
@@ -368,7 +389,7 @@ pub fn sequence_info_panel(
                     if response.changed() {
                         let new_current = scrub_human.saturating_sub(1).min(len.saturating_sub(1));
                         if sequence.current != new_current {
-                            sequence.current = new_current;
+                            updated_current = Some(new_current);
                         }
                     }
                 }
@@ -384,7 +405,7 @@ pub fn sequence_info_panel(
             // Loop checkbox flips `Playback::loop_mode`; the clock
             // system reads it at next advance, so the toggle takes
             // effect immediately on the next frame boundary.
-            if let Some(playback) = playback.as_deref_mut() {
+            if let Some(playback) = playback {
                 ui.horizontal(|ui| {
                     ui.label("Speed");
                     ui.add(
@@ -397,7 +418,7 @@ pub fn sequence_info_panel(
                 });
             }
         });
-    Ok(())
+    updated_current
 }
 
 /// Keyboard-driven frame navigation. Mutates [`Sequence::current`] on

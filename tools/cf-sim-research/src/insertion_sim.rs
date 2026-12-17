@@ -1912,14 +1912,16 @@ pub fn build_grid_sdf(
     let distance = TriMeshDistance::new(scan.clone())
         .context("build TriMeshDistance from the scan for flood-fill GridSdf")?;
     let factor = wall_threshold_m / grid_cell_m;
-    let (cached, ff_report) = CachedGridSdf::build(&distance, bbox, grid_cell_m, factor)
-        .with_context(|| {
+    let (cached, ff_report) = anyhow::Context::with_context(
+        CachedGridSdf::build(&distance, bbox, grid_cell_m, factor),
+        || {
             format!(
                 "build CachedGridSdf (grid_cell_m={grid_cell_m} m, \
                  wall_threshold_m={wall_threshold_m} m) — bbox margin too small or grid too \
                  coarse to seed the outside flood"
             )
-        })?;
+        },
+    )?;
     let [w, h, d] = ff_report.dims;
     let n = w * h * d;
     let origin = bbox.min;
@@ -2744,7 +2746,9 @@ fn aggregate_step_readout(
 /// `solver.replay_step` API hands back the flat form; the readout
 /// helpers prefer the `Vec3` form.
 fn positions_from_flat(flat: &[f64]) -> Vec<Vec3> {
-    flat.chunks_exact(3)
+    flat.as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect()
 }

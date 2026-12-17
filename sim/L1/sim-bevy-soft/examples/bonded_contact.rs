@@ -203,7 +203,9 @@ fn capture() -> Scene {
     }
 
     let lower_plate: Vec<Vec3> = plate_corners(Point3::new(EDGE * 0.5, EDGE * 0.5, -PLATE_H))
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
 
@@ -284,7 +286,9 @@ fn setup(
     ));
     // Pressing upper plate (its rest corners = frame 0; animated per frame).
     let upper_rest: Vec<Vec3> = scene.upper_plate_frames[0]
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect();
     commands.spawn((
@@ -333,14 +337,14 @@ fn animate(
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let idx = ((time.elapsed_secs_f64() / FRAME_DT) as usize) % n;
     if let Ok(m) = block.single()
-        && let Some(mesh) = meshes.get_mut(&m.0)
+        && let Some(mut mesh) = meshes.get_mut(&m.0)
     {
-        apply_soft_positions(mesh, &scene.block_frames[idx], UpAxis::PlusZ);
+        apply_soft_positions(&mut mesh, &scene.block_frames[idx], UpAxis::PlusZ);
     }
     if let Ok(m) = plate.single()
-        && let Some(mesh) = meshes.get_mut(&m.0)
+        && let Some(mut mesh) = meshes.get_mut(&m.0)
     {
-        apply_soft_positions(mesh, &scene.upper_plate_frames[idx], UpAxis::PlusZ);
+        apply_soft_positions(&mut mesh, &scene.upper_plate_frames[idx], UpAxis::PlusZ);
     }
 }
 
@@ -359,7 +363,7 @@ fn adjust_transparency(
         return;
     };
     if let Ok(m) = surface.single()
-        && let Some(mat) = materials.get_mut(&m.0)
+        && let Some(mut mat) = materials.get_mut(&m.0)
     {
         let alpha = (mat.base_color.alpha() + delta).clamp(0.05, 1.0);
         mat.base_color.set_alpha(alpha);

@@ -55,7 +55,11 @@ pub(crate) fn end(mut contexts: Query<&mut EguiContext>, mut painted: ResMut<Pai
         return;
     };
     painted.0.clear();
-    for shape in &context.get_mut().end_pass().shapes {
+    let mut output = context.get_mut().end_pass();
+    // `egui 0.36` asserts in debug builds that `TexturesDelta` was consumed
+    // before drop; this headless harness renders no textures.
+    output.textures_delta.clear();
+    for shape in &output.shapes {
         if let egui::epaint::Shape::Text(text) = &shape.shape {
             painted.0.push((
                 text.galley.text().to_owned(),
@@ -164,7 +168,8 @@ mod tests {
             if drawn.passes <= stops {
                 drawn.y += 10.0;
             }
-            egui::CentralPanel::default().show(context.get_mut(), |ui| {
+            let mut root = crate::panel::viewport_ui(context.get_mut(), "creeping-viewport");
+            egui::CentralPanel::default().show(&mut root, |ui| {
                 ui.add_space(drawn.y);
                 ui.label("creeping");
             });

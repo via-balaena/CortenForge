@@ -83,7 +83,12 @@ fn settle() -> (f64, Vec<f64>, Vec<f64>) {
     let n = 3 * mesh.n_vertices();
     let height = EDGE - PENETRATION;
     let mut x = vec![0.0_f64; n];
-    for (c, p) in x.chunks_exact_mut(3).zip(mesh.positions().iter()) {
+    for (c, p) in x
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(mesh.positions().iter())
+    {
         c[0] = p.x;
         c[1] = p.y;
         c[2] = p.z;
