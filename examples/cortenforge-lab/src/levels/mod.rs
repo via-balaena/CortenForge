@@ -181,7 +181,7 @@ pub struct RigidTracker {
     pub bounce_hit_ground: bool,
     /// Maximum post-bounce apex (`2.2`), poisoned to `NaN` on non-finite.
     pub bounce_apex: f64,
-    /// Accumulated steady-hold seconds (`3.2`).
+    /// Accumulated steady-hold seconds (`1.3`, `3.2`).
     pub hold_seconds: f64,
     /// Peak tendon wrap count observed (`3.1`).
     pub max_wrap_points: usize,
@@ -312,7 +312,7 @@ pub fn step_rigid_level(level: LevelId, rigid: &mut RigidLevel, params: &ParamMa
     match level {
         LevelId::PendulumEnergy => rigid::sample_pendulum_energy(rigid),
         LevelId::DoublePendulumChaos => rigid::sample_double_pendulum(rigid),
-        LevelId::JointLimitsStop => rigid::sample_joint_limits(rigid),
+        LevelId::JointLimitsStop => rigid::sample_joint_limits(rigid, params),
         LevelId::BounceImpedance => contact::sample_bounce_impedance(rigid),
         LevelId::SpatialTendonWrap => mechanisms::sample_tendon_wrap(rigid),
         LevelId::PdServoTracking => mechanisms::sample_pd_servo(rigid, params),

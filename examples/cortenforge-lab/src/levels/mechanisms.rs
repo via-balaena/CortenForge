@@ -288,7 +288,7 @@ pub fn eval_pd_servo(
         );
     }
 
-    if hold >= 0.60 {
+    if hold >= 0.60 && max_err < 4.0 && max_vel < 0.20 {
         return (
             rows,
             ChallengeStatus::Passed {
@@ -356,8 +356,8 @@ pub fn build_antagonist_muscles(_params: &ParamMap) -> Result<RigidLevel, String
     forward_checked(&model, &mut data).map_err(|e| format!("muscles forward error: {e}"))?;
 
     let muscles = vec![
-        MuscleAttachment::from_actuator(&model, 0, 1.0),
-        MuscleAttachment::from_actuator(&model, 1, -1.0),
+        MuscleAttachment::from_actuator(&model, 0, -1.0),
+        MuscleAttachment::from_actuator(&model, 1, 1.0),
     ];
 
     Ok(RigidLevel {

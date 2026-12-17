@@ -340,7 +340,7 @@ const LIMIT_DEG: f64 = 45.0;
 /// # Errors
 /// Returns an error string if the MJCF fails to compile or initialize.
 pub fn build_joint_limits(params: &ParamMap) -> Result<RigidLevel, String> {
-    let tau = params.get("solref_tau", 0.05).clamp(0.004, 0.08);
+    let tau = params.get("solref_tau", 0.16).clamp(0.005, 0.25);
     let limit_rad = LIMIT_DEG.to_radians();
 
     let mjcf = format!(
@@ -359,7 +359,7 @@ pub fn build_joint_limits(params: &ParamMap) -> Result<RigidLevel, String> {
       <body name="arm" pos="0 0 0">
         <joint name="hinge" type="hinge" axis="0 1 0" limited="true"
                range="-{limit_rad:.6} {limit_rad:.6}"
-               solreflimit="{tau:.6} 1.0" solimplimit="0.9 0.95 0.001"
+               solreflimit="{tau:.6} 1.0" solimplimit="0.7 0.85 0.001"
                damping="0.4"/>
         <inertial pos="0 0 -0.22" mass="1.2" diaginertia="0.02 0.02 0.005"/>
         <geom name="rod" type="capsule" fromto="0 0 0 0 0 -0.45" size="0.022" rgba="0.58 0.64 0.72 1"/>
@@ -393,9 +393,10 @@ pub fn apply_joint_limits_ctrl(rigid: &mut RigidLevel, params: &ParamMap) {
     }
 }
 
-/// Sample limit constraint torque and penetration for Level 1.3 (NaN-safe).
-pub fn sample_joint_limits(rigid: &mut RigidLevel) {
+/// Sample limit constraint torque, penetration, and steady hold time for Level 1.3 (NaN-safe).
+pub fn sample_joint_limits(rigid: &mut RigidLevel, params: &ParamMap) {
     let q_deg = rigid.data.qpos.first().copied().unwrap_or(0.0).to_degrees();
+    let torque = params.get("torque_nm", 4.0);
     let nefc = usize::try_from(rigid.data.nefc.max(0)).unwrap_or(0);
     let target_type = ConstraintType::LimitJoint as i32;
     let mut limit_torque = 0.0_f64;
@@ -413,10 +414,11 @@ pub fn sample_joint_limits(rigid: &mut RigidLevel) {
         }
     }
 
-    if !all_finite(&[q_deg, limit_torque]) {
+    if !all_finite(&[q_deg, limit_torque, torque]) {
         rigid.tracker.current_limit_torque = f64::NAN;
         rigid.tracker.peak_limit_torque = f64::NAN;
         rigid.tracker.max_penetration_deg = f64::NAN;
+        rigid.tracker.hold_seconds = f64::NAN;
         rigid.tracker.saw_non_finite = true;
         return;
     }
@@ -425,6 +427,11 @@ pub fn sample_joint_limits(rigid: &mut RigidLevel) {
     rigid.tracker.current_limit_torque = limit_torque;
     rigid.tracker.peak_limit_torque = max_or_nan(rigid.tracker.peak_limit_torque, limit_torque);
     rigid.tracker.max_penetration_deg = max_or_nan(rigid.tracker.max_penetration_deg, pen_deg);
+    if torque.abs() >= 8.0 && limit_torque > 5.0 && pen_deg < 3.0 {
+        rigid.tracker.hold_seconds += rigid.model.opt.timestep;
+    } else {
+        rigid.tracker.hold_seconds = 0.0;
+    }
 }
 
 /// Evaluate telemetry and challenge status for Level 1.3.
@@ -443,6 +450,7 @@ pub fn eval_joint_limits(
     let cur_tau = rigid.tracker.current_limit_torque;
     let peak_tau = rigid.tracker.peak_limit_torque;
     let max_pen = rigid.tracker.max_penetration_deg;
+    let hold = rigid.tracker.hold_seconds;
 
     let rows = vec![
         TelemetryRow::new("Joint angle", format!("{q_deg:+.2} deg (limit +/-45 deg)")),
@@ -453,9 +461,10 @@ pub fn eval_joint_limits(
             format!("{cur_tau:.2} / {peak_tau:.2} N*m"),
         ),
         TelemetryRow::new("Motor torque", format!("{torque:+.1} N*m")),
+        TelemetryRow::new("Steady hold", format!("{hold:.2} / 0.80 s")),
     ];
 
-    if !all_finite(&[q_deg, pen_deg, cur_tau, peak_tau, max_pen, torque]) {
+    if !all_finite(&[q_deg, pen_deg, cur_tau, peak_tau, max_pen, torque, hold]) {
         return (
             rows,
             ChallengeStatus::Failed {
@@ -493,12 +502,12 @@ pub fn eval_joint_limits(
             ),
         );
     }
-    if rigid.data.time >= 0.8 {
+    if hold >= 0.80 {
         return (
             rows,
             ChallengeStatus::Passed {
                 detail: format!(
-                    "Held {torque:+.1} N*m against stop: limit torque {cur_tau:.1} N*m, penetration {pen_deg:.2} deg"
+                    "Held {torque:+.1} N*m against stop for {hold:.2} s: limit torque {cur_tau:.1} N*m, penetration {pen_deg:.2} deg"
                 ),
             },
         );
@@ -506,8 +515,8 @@ pub fn eval_joint_limits(
     (
         rows,
         ChallengeStatus::progress(
-            format!("Settling at stop ({:.2} / 0.80 s)", rigid.data.time),
-            (rigid.data.time / 0.8).clamp(0.0, 0.99),
+            format!("Holding stiff stop ({hold:.2} / 0.80 s)"),
+            (0.70 + 0.29 * (hold / 0.80)).clamp(0.0, 0.99),
         ),
     )
 }

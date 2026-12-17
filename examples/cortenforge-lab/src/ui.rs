@@ -209,7 +209,14 @@ pub fn lab_ui(
                 ui.label(egui::RichText::new("Interactive Tuners").strong());
                 let mut need_rebuild = false;
                 for tuner in meta.tuners {
-                    let mut val = state.params.get(tuner.key, tuner.default_value);
+                    let active_val = state.params.get(tuner.key, tuner.default_value);
+                    let mut val = if tuner.mode == TunerMode::Rebuild
+                        && matches!(tuner.kind, TunerKind::Slider { .. })
+                    {
+                        state.draft_params.get(tuner.key, active_val)
+                    } else {
+                        active_val
+                    };
                     let mut changed = false;
                     let mode_tag = match tuner.mode {
                         TunerMode::Live => "live",
@@ -231,13 +238,21 @@ pub fn lab_ui(
                                 slider = slider.suffix(format!(" {unit}"));
                             }
                             let resp = ui.add(slider);
-                            if resp.changed() {
+                            if tuner.mode == TunerMode::Rebuild {
+                                if resp.changed() {
+                                    state.draft_params.set(tuner.key, val);
+                                }
+                                if (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
+                                    && (!active_val.is_finite()
+                                        || (val - active_val).abs() > 1.0e-12)
+                                {
+                                    state.params.set(tuner.key, val);
+                                    state.draft_params.set(tuner.key, val);
+                                    need_rebuild = true;
+                                }
+                            } else if resp.changed() {
                                 state.params.set(tuner.key, val);
-                            }
-                            if tuner.mode == TunerMode::Rebuild
-                                && (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
-                            {
-                                need_rebuild = true;
+                                state.draft_params.set(tuner.key, val);
                             }
                         }
                         TunerKind::Choice { options } => {
@@ -274,6 +289,7 @@ pub fn lab_ui(
 
                     if changed {
                         state.params.set(tuner.key, val);
+                        state.draft_params.set(tuner.key, val);
                         if tuner.mode == TunerMode::Rebuild {
                             need_rebuild = true;
                         }

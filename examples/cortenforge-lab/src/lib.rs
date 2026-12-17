@@ -73,28 +73,34 @@ mod tests {
 
     #[test]
     fn headless_bevy_app_ticks_lab_plugin_without_panicking() {
+        use std::time::Duration;
+
         use bevy::gizmos::config::GizmoConfigStore;
         use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
         use bevy::prelude::*;
+        use bevy::time::TimeUpdateStrategy;
         use bevy_egui::EguiUserTextures;
 
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Mesh>()
-            .init_asset::<StandardMaterial>()
-            .init_asset::<GizmoAsset>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<AccumulatedMouseMotion>()
-            .init_resource::<AccumulatedMouseScroll>()
-            .init_resource::<GizmoConfigStore>()
-            .init_gizmo_group::<DefaultGizmoConfigGroup>()
-            .init_resource::<EguiUserTextures>()
-            .add_plugins(crate::LabPlugin);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            250,
+        )))
+        .add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<GizmoAsset>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<AccumulatedMouseMotion>()
+        .init_resource::<AccumulatedMouseScroll>()
+        .init_resource::<GizmoConfigStore>()
+        .init_gizmo_group::<DefaultGizmoConfigGroup>()
+        .init_resource::<EguiUserTextures>()
+        .add_plugins(crate::LabPlugin);
 
-        // Tick across all runtime & overlay paths (rigid + trails, wrap tendon,
-        // Hill muscles, soft plates, coupled striker, and design force arrows)
-        // through Startup + Update + PostUpdate.
+        // Tick across all runtime & overlay paths (rigid + multi-point trails,
+        // wrap tendon, Hill muscles, soft plates animation, coupled striker,
+        // and Stress-stage design force arrows) through Startup + Update + PostUpdate.
         for level in [
             LevelId::PendulumEnergy,
             LevelId::SpatialTendonWrap,
@@ -103,17 +109,43 @@ mod tests {
             LevelId::CoupledImpact,
             LevelId::FullPipeline,
         ] {
-            app.world_mut()
-                .resource_mut::<crate::state::LabState>()
-                .select_level(level);
-            app.update();
-            app.update();
+            {
+                let mut state = app.world_mut().resource_mut::<crate::state::LabState>();
+                state.select_level(level);
+                if level == LevelId::FullPipeline {
+                    state.params.set("stage", 2.0);
+                    state.draft_params.set("stage", 2.0);
+                }
+            }
+            for _ in 0..6 {
+                app.update();
+            }
             let state = app.world().resource::<crate::state::LabState>();
             assert!(
                 state.runtime.is_some() && state.error.is_none(),
                 "level {level:?} failed to build inside Bevy App: {:?}",
                 state.error
             );
+            match state.runtime.as_ref().expect("runtime present") {
+                LevelRuntime::Rigid(r) => {
+                    assert!(
+                        r.data.time > 0.0,
+                        "rigid level {level:?} did not advance during Bevy ticks"
+                    );
+                }
+                LevelRuntime::SoftReplay(_) => {
+                    assert!(
+                        state.replay_time > 0.0,
+                        "soft level {level:?} did not advance replay_time"
+                    );
+                }
+                LevelRuntime::Design(d) => {
+                    assert!(
+                        !d.force_arrows.is_empty(),
+                        "FullPipeline Stress stage should emit force arrows for gizmo drawing"
+                    );
+                }
+            }
         }
     }
 
@@ -161,18 +193,24 @@ mod tests {
 
     #[test]
     fn live_slider_updates_affect_joint_limit_and_pd_servo_goals() {
-        // 1.3: Stiffen stop first at default torque (6 N*m), let it settle,
-        // then ramp torque_nm live to 15 N*m — steady limit torque must pass.
+        // 1.3a: Stiffen stop first at default torque (4 N*m) — must NOT pass yet —
+        // then ramp torque_nm live to slider max (12 N*m); steady hold must pass.
         let mut limit_params = ParamMap::defaults_for(LevelId::JointLimitsStop);
-        limit_params.set("solref_tau", 0.008);
+        limit_params.set("solref_tau", 0.015);
         let mut limit_rt = build_level(LevelId::JointLimitsStop, &limit_params).expect("build 1.3");
         if let LevelRuntime::Rigid(rigid) = &mut limit_rt {
             for _ in 0..400 {
                 step_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params);
             }
-            limit_params.set("torque_nm", 15.0);
+            let pre_status = evaluate_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params).1;
+            assert!(
+                !pre_status.is_passed(),
+                "1.3 must not pass at default 4 N*m torque: {pre_status:?}"
+            );
+
+            limit_params.set("torque_nm", 12.0);
             let mut status = evaluate_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params).1;
-            for _ in 0..800 {
+            for _ in 0..1000 {
                 step_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params);
                 status = evaluate_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params).1;
                 if status.is_passed() {
@@ -181,8 +219,28 @@ mod tests {
             }
             assert!(
                 status.is_passed(),
-                "1.3 should pass after stiffening stop and ramping torque live: {status:?}"
+                "1.3 should pass after stiffening stop and ramping torque live to 12 N*m: {status:?}"
             );
+        }
+
+        // 1.3b: Leaving solref_tau at soft default (0.16) and ramping torque_nm to 12 N*m
+        // after t >= 0.8 s must NEVER falsely pass during transient penetration.
+        let mut soft_params = ParamMap::defaults_for(LevelId::JointLimitsStop);
+        let mut soft_rt =
+            build_level(LevelId::JointLimitsStop, &soft_params).expect("build 1.3 soft");
+        if let LevelRuntime::Rigid(rigid) = &mut soft_rt {
+            for _ in 0..500 {
+                step_rigid_level(LevelId::JointLimitsStop, rigid, &soft_params);
+            }
+            soft_params.set("torque_nm", 12.0);
+            for _ in 0..600 {
+                step_rigid_level(LevelId::JointLimitsStop, rigid, &soft_params);
+                let status = evaluate_rigid_level(LevelId::JointLimitsStop, rigid, &soft_params).1;
+                assert!(
+                    !status.is_passed(),
+                    "1.3 must not falsely pass on soft stop when ramping torque after t >= 0.8 s: {status:?}"
+                );
+            }
         }
 
         // 3.2: With solution gains but both target joints below 25 deg (unlifted),
@@ -215,6 +273,14 @@ mod tests {
             assert!(
                 status.is_passed(),
                 "3.2 should pass when tracking a custom lifted target (60, 30): {status:?}"
+            );
+
+            // Moving live target while paused (without stepping) must not report stale Passed.
+            pd_params.set("target_sh_deg", -40.0);
+            let moved_status = evaluate_rigid_level(LevelId::PdServoTracking, rigid, &pd_params).1;
+            assert!(
+                !moved_status.is_passed(),
+                "3.2 must not report stale Passed after moving live target while paused: {moved_status:?}"
             );
         }
     }

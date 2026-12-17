@@ -11,8 +11,10 @@ use crate::levels::{ChallengeStatus, LevelRuntime, ParamMap, TelemetryRow};
 pub struct LabState {
     /// Currently loaded level.
     pub level: LevelId,
-    /// Active interactive parameter values for `level`.
+    /// Active interactive parameter values committed to the currently built `runtime`.
     pub params: ParamMap,
+    /// Uncommitted UI slider draft values so dragging `Rebuild` sliders does not desync evaluation.
+    pub draft_params: ParamMap,
     /// Built runtime payload (or `None` if build failed).
     pub runtime: Option<LevelRuntime>,
     /// Build error text when `runtime` is `None`.
@@ -42,9 +44,11 @@ pub struct LabState {
 impl Default for LabState {
     fn default() -> Self {
         let level = LevelId::default();
+        let params = ParamMap::defaults_for(level);
         Self {
             level,
-            params: ParamMap::defaults_for(level),
+            draft_params: params.clone(),
+            params,
             runtime: None,
             error: None,
             playing: true,
@@ -66,6 +70,7 @@ impl LabState {
     pub fn select_level(&mut self, level: LevelId) {
         self.level = level;
         self.params = ParamMap::defaults_for(level);
+        self.draft_params = self.params.clone();
         self.playing = true;
         self.pending_steps = 0;
         self.accumulator = 0.0;
@@ -76,7 +81,8 @@ impl LabState {
     }
 
     /// Reset the current level while keeping its current tuner values.
-    pub const fn reset_current(&mut self) {
+    pub fn reset_current(&mut self) {
+        self.draft_params = self.params.clone();
         self.pending_steps = 0;
         self.accumulator = 0.0;
         self.replay_time = 0.0;
@@ -87,6 +93,7 @@ impl LabState {
     /// Apply the catalog's suggested challenge-solution values and rebuild if needed.
     pub fn apply_solution_preset(&mut self) {
         self.params = ParamMap::solution_for(self.level);
+        self.draft_params = self.params.clone();
         self.pending_steps = 0;
         self.accumulator = 0.0;
         self.replay_time = 0.0;

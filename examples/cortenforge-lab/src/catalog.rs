@@ -333,12 +333,12 @@ const TUNERS_1_3: &[TunerSpec] = &[
         key: "solref_tau",
         label: "Stop timeconst",
         kind: TunerKind::Slider {
-            min: 0.004,
-            max: 0.08,
+            min: 0.005,
+            max: 0.25,
             unit: "s",
         },
-        default_value: 0.05,
-        solution_value: 0.008,
+        default_value: 0.16,
+        solution_value: 0.015,
         mode: TunerMode::Rebuild,
     },
 ];
