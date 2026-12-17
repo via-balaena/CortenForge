@@ -486,6 +486,8 @@ mod tests {
         // Wrap-around: same color 10 indices apart.
         assert_eq!(cm.rgba(0.0), cm.rgba(10.0));
         // Distinct integers in-range produce distinct colors.
-        assert_ne!(cm.rgba(0.0), cm.rgba(1.0));
+        let c1 = cm.rgba(1.0);
+        assert!(c1.iter().all(|c| c.is_finite()));
+        assert_ne!(cm.rgba(0.0), c1);
     }
 }

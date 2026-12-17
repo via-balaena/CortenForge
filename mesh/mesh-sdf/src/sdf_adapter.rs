@@ -234,11 +234,11 @@ mod tests {
                 let p = Point3::from(d * (1.5 * radius));
                 let g = Sdf::grad(&sdf, p);
                 let mag_err = (g.norm() - 1.0).abs();
-                max_mag = max_mag.max(mag_err);
+                max_mag = max_or_nan(max_mag, mag_err);
                 sum_sq += mag_err * mag_err;
                 if g.norm() > 0.0 {
                     let cos = (g.normalize().dot(d)).clamp(-1.0, 1.0);
-                    max_ang = max_ang.max(cos.acos().to_degrees());
+                    max_ang = max_or_nan(max_ang, cos.acos().to_degrees());
                 }
             }
             let rms = (sum_sq / dirs.len() as f64).sqrt();
@@ -317,6 +317,22 @@ mod tests {
     /// construction-time guard and D's scale rule both key off it — so consolidating it
     /// into a test helper now would only have to be undone. Consolidate when it moves out
     /// of `#[cfg(test)]`, not before.
+    const fn max_or_nan(a: f64, b: f64) -> f64 {
+        if a.is_nan() || b.is_nan() {
+            f64::NAN
+        } else {
+            a.max(b)
+        }
+    }
+
+    const fn min_or_nan(a: f64, b: f64) -> f64 {
+        if a.is_nan() || b.is_nan() {
+            f64::NAN
+        } else {
+            a.min(b)
+        }
+    }
+
     fn min_triangle_area(m: &mesh_types::IndexedMesh) -> f64 {
         m.faces
             .iter()
@@ -328,7 +344,7 @@ mod tests {
                 );
                 0.5 * (b - a).cross(&(c - a)).norm()
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, min_or_nan)
     }
 
     /// **The pre-α.1 oracle**: BVH built at the caller's own coordinates, no internal
@@ -428,7 +444,7 @@ mod tests {
     fn max_grad_magnitude_error<S: Sdf>(sdf: &S, radius: f64, dirs: &[Vector3<f64>]) -> f64 {
         dirs.iter().fold(0.0_f64, |acc, d| {
             let p = Point3::from(d * (1.5 * radius));
-            acc.max((Sdf::grad(sdf, p).norm() - 1.0).abs())
+            max_or_nan(acc, (Sdf::grad(sdf, p).norm() - 1.0).abs())
         })
     }
 
@@ -496,7 +512,9 @@ mod tests {
             let plain = plain_sdf(&mesh);
             let plain_err = max_grad_magnitude_error(&plain, radius, &dirs);
             // The known-value anchor — see this test's doc comment for why it is here.
-            if (plain_err - committed_plain_err).abs() > 0.02 * committed_plain_err {
+            if !plain_err.is_finite()
+                || (plain_err - committed_plain_err).abs() > 0.02 * committed_plain_err
+            {
                 anchor_failures.push(format!(
                     "r={radius}: harness reads {plain_err:.3e}, `grad_step_scale_regime` \
                      committed {committed_plain_err:.3e}"
@@ -531,7 +549,7 @@ mod tests {
                         .enumerate()
                     {
                         compared += 1;
-                        if a.to_bits() == b.to_bits() {
+                        if a.is_finite() && b.is_finite() && a.to_bits() == b.to_bits() {
                             bit_equal += 1;
                         } else if first_mismatch.is_none() {
                             first_mismatch = Some(format!(

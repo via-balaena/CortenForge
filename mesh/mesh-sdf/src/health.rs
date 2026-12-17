@@ -506,7 +506,9 @@ mod tests {
                         continue;
                     }
                     checked += 1;
-                    if (sdf.distance(p) < 0.0) != (truth < 0.0) {
+                    let d = sdf.distance(p);
+                    assert!(d.is_finite(), "non-finite sdf.distance at {p:?}: {d}");
+                    if (d < 0.0) != (truth < 0.0) {
                         wrong += 1;
                     }
                 }

@@ -318,6 +318,10 @@ mod tests {
 
         let obb = oriented_bounding_box(&mesh);
         let extents = obb.extents();
+        assert!(
+            extents.iter().all(|e| e.is_finite()),
+            "non-finite OBB extents: {extents:?}"
+        );
 
         // Should have extents approximately 4x2x0
         let max_extent = extents.x.max(extents.y).max(extents.z);

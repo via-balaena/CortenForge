@@ -718,6 +718,10 @@ mod tests {
 
         let before = origin_apex_volume(&unit_tetrahedron());
         let after = origin_apex_volume(&tetrahedron_with_one_flipped_face());
+        assert!(
+            before.is_finite() && after.is_finite(),
+            "origin-apex volumes must be finite (before {before}, after {after})"
+        );
 
         assert_eq!(
             before.to_bits(),

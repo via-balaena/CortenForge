@@ -907,7 +907,9 @@ mod tests {
                         rr * th.cos(),
                     );
                     total += 1;
-                    if (grid.signed_distance(p) < 0.0) != want_inside {
+                    let sd = grid.signed_distance(p);
+                    assert!(sd.is_finite(), "non-finite signed_distance at {p:?}: {sd}");
+                    if (sd < 0.0) != want_inside {
                         interp_wrong += 1;
                     }
                     if grid.is_inside(p) != want_inside {
