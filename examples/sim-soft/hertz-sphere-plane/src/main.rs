@@ -161,10 +161,6 @@
 // `ν`, `π`) as if they were unbacktrick-quoted code identifiers. Same
 // allowance as PR1 rows 5+6+8+9+10+11 + row 12.
 #![allow(clippy::doc_markdown)]
-// Bevy systems take Resources by value or by `Res<T>`, both flagged as
-// pass-by-value. Same allowance as row 12 +
-// `sim/L1/sim-bevy-soft/src/trajectory.rs`.
-#![allow(clippy::needless_pass_by_value)]
 // Wrapped module-docstring paragraphs whose continuation lines start
 // with characters like `+ Ecoflex stiffness` or `~219 μm` (Unicode
 // math notation in prose) are not Markdown lists; clippy parses them
@@ -182,11 +178,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use approx::assert_relative_eq;
-// `bevy::prelude::Vec3` (f32 3-vec, Bevy math) vs `sim_soft::Vec3`
-// (nalgebra f64 3-vec) collide; same for `bevy::prelude::Mesh` (asset
-// struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both Bevy items so
-// the physics-side imports below stay ergonomic for solver inputs.
-// Mirror of row 12.
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use serde_json::{Value, json};
@@ -508,6 +499,17 @@ fn p_zero_hertz(force: f64, a: f64) -> f64 {
     1.5 * force / (std::f64::consts::PI * a * a)
 }
 
+/// NaN-propagating maximum: returns `NaN` if either operand is `NaN`.
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
 fn material_field() -> MaterialField {
     MaterialField::uniform(MU, LAMBDA)
 }
@@ -653,7 +655,7 @@ fn run_at_refinement(
     );
 
     // Snapshot boundary-faces + rest_positions BEFORE the solver moves
-    // the mesh. Both are used by the finest-only PLY + Bevy paths.
+    // the mesh. Both are used by the finest-only PLY path.
     let boundary_faces: Vec<[VertexId; 3]> = mesh.boundary_faces().to_vec();
     let rest_positions: Vec<Vec3> = mesh.positions().to_vec();
 
@@ -706,15 +708,21 @@ fn run_at_refinement(
     for &v in &referenced {
         let v_idx = v as usize;
         let z_final = step.x_final[3 * v_idx + 2];
+        if !z_final.is_finite() {
+            a_fem = f64::NAN;
+            continue;
+        }
         let sd = z_final - plane_offset;
         if sd < PENALTY_DHAT {
             n_active_pairs += 1;
             let x_final = step.x_final[3 * v_idx];
             let y_final = step.x_final[3 * v_idx + 1];
-            let r_horiz = x_final.hypot(y_final);
-            if r_horiz > a_fem {
-                a_fem = r_horiz;
-            }
+            let r_horiz = if x_final.is_finite() && y_final.is_finite() {
+                x_final.hypot(y_final)
+            } else {
+                f64::NAN
+            };
+            a_fem = max_or_nan(a_fem, r_horiz);
             if populate_contact_vertices {
                 let force_z = KAPPA * (PENALTY_DHAT - sd);
                 contact_vertices.push(ContactVertex {

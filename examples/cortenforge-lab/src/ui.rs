@@ -230,8 +230,14 @@ pub fn lab_ui(
                             if !unit.is_empty() {
                                 slider = slider.suffix(format!(" {unit}"));
                             }
-                            if ui.add(slider).changed() {
-                                changed = true;
+                            let resp = ui.add(slider);
+                            if resp.changed() {
+                                state.params.set(tuner.key, val);
+                            }
+                            if tuner.mode == TunerMode::Rebuild
+                                && (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
+                            {
+                                need_rebuild = true;
                             }
                         }
                         TunerKind::Choice { options } => {

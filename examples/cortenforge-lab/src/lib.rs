@@ -23,14 +23,14 @@ pub mod viewport;
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
 use cf_bevy_common::camera::{orbit_camera_input, update_orbit_camera};
-use sim_bevy::gizmos::{draw_trails, sample_trails};
 
 use crate::catalog::LabProgress;
 use crate::state::{EguiPointerCaptured, LabState};
 use crate::ui::lab_ui;
 use crate::viewport::{
-    advance_and_sync, draw_level_gizmos, handle_hotkeys, orbit_camera_should_run,
-    rebuild_scene_if_dirty, setup_viewport, sync_muscle_overlays, track_egui_pointer,
+    advance_and_sync, draw_lab_trails, draw_level_gizmos, handle_hotkeys, orbit_camera_should_run,
+    rebuild_scene_if_dirty, sample_lab_trails, setup_viewport, sync_muscle_overlays,
+    track_egui_pointer,
 };
 
 /// Bevy plugin wiring all CortenForge Lab resources, UI panels, viewport sync, and gizmos.
@@ -58,7 +58,7 @@ impl Plugin for LabPlugin {
                 )
                     .chain(),
             )
-            .add_systems(PostUpdate, (sample_trails, draw_trails).chain());
+            .add_systems(PostUpdate, (sample_lab_trails, draw_lab_trails).chain());
     }
 }
 
@@ -70,6 +70,52 @@ mod tests {
         ChallengeStatus, LevelRuntime, ParamMap, build_level, evaluate_level, evaluate_rigid_level,
         step_rigid_level,
     };
+
+    #[test]
+    fn headless_bevy_app_ticks_lab_plugin_without_panicking() {
+        use bevy::gizmos::config::GizmoConfigStore;
+        use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+        use bevy::prelude::*;
+        use bevy_egui::EguiUserTextures;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<GizmoAsset>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<GizmoConfigStore>()
+            .init_gizmo_group::<DefaultGizmoConfigGroup>()
+            .init_resource::<EguiUserTextures>()
+            .add_plugins(crate::LabPlugin);
+
+        // Tick across all runtime & overlay paths (rigid + trails, wrap tendon,
+        // Hill muscles, soft plates, coupled striker, and design force arrows)
+        // through Startup + Update + PostUpdate.
+        for level in [
+            LevelId::PendulumEnergy,
+            LevelId::SpatialTendonWrap,
+            LevelId::AntagonistMuscles,
+            LevelId::CompressiveBlock,
+            LevelId::CoupledImpact,
+            LevelId::FullPipeline,
+        ] {
+            app.world_mut()
+                .resource_mut::<crate::state::LabState>()
+                .select_level(level);
+            app.update();
+            app.update();
+            let state = app.world().resource::<crate::state::LabState>();
+            assert!(
+                state.runtime.is_some() && state.error.is_none(),
+                "level {level:?} failed to build inside Bevy App: {:?}",
+                state.error
+            );
+        }
+    }
 
     #[test]
     fn catalog_covers_all_five_chapters_with_fifteen_unique_levels() {
@@ -111,6 +157,66 @@ mod tests {
         }
         let (_, status) = evaluate_level(LevelId::PendulumEnergy, &runtime, &params);
         assert!(matches!(status, ChallengeStatus::Failed { .. }));
+    }
+
+    #[test]
+    fn live_slider_updates_affect_joint_limit_and_pd_servo_goals() {
+        // 1.3: Stiffen stop first at default torque (6 N*m), let it settle,
+        // then ramp torque_nm live to 15 N*m — steady limit torque must pass.
+        let mut limit_params = ParamMap::defaults_for(LevelId::JointLimitsStop);
+        limit_params.set("solref_tau", 0.008);
+        let mut limit_rt = build_level(LevelId::JointLimitsStop, &limit_params).expect("build 1.3");
+        if let LevelRuntime::Rigid(rigid) = &mut limit_rt {
+            for _ in 0..400 {
+                step_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params);
+            }
+            limit_params.set("torque_nm", 15.0);
+            let mut status = evaluate_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params).1;
+            for _ in 0..800 {
+                step_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params);
+                status = evaluate_rigid_level(LevelId::JointLimitsStop, rigid, &limit_params).1;
+                if status.is_passed() {
+                    break;
+                }
+            }
+            assert!(
+                status.is_passed(),
+                "1.3 should pass after stiffening stop and ramping torque live: {status:?}"
+            );
+        }
+
+        // 3.2: With solution gains but both target joints below 25 deg (unlifted),
+        // challenge must stay InProgress; lifting to a custom target (60, 30) must pass.
+        let mut pd_params = ParamMap::solution_for(LevelId::PdServoTracking);
+        pd_params.set("target_sh_deg", 10.0);
+        pd_params.set("target_el_deg", -10.0);
+        let mut pd_rt = build_level(LevelId::PdServoTracking, &pd_params).expect("build 3.2");
+        if let LevelRuntime::Rigid(rigid) = &mut pd_rt {
+            let mut status = evaluate_rigid_level(LevelId::PdServoTracking, rigid, &pd_params).1;
+            for _ in 0..800 {
+                step_rigid_level(LevelId::PdServoTracking, rigid, &pd_params);
+                status = evaluate_rigid_level(LevelId::PdServoTracking, rigid, &pd_params).1;
+            }
+            assert!(
+                !status.is_passed(),
+                "3.2 must require a lifted target >= 25 deg: {status:?}"
+            );
+
+            pd_params.set("target_sh_deg", 60.0);
+            pd_params.set("target_el_deg", 30.0);
+            pd_params.set("kp", 115.0);
+            for _ in 0..1600 {
+                step_rigid_level(LevelId::PdServoTracking, rigid, &pd_params);
+                status = evaluate_rigid_level(LevelId::PdServoTracking, rigid, &pd_params).1;
+                if status.is_passed() {
+                    break;
+                }
+            }
+            assert!(
+                status.is_passed(),
+                "3.2 should pass when tracking a custom lifted target (60, 30): {status:?}"
+            );
+        }
     }
 
     #[test]

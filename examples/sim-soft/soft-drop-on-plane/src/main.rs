@@ -118,18 +118,11 @@
 // they were unbacktrick-quoted code identifiers. Same allowance as PR1
 // rows 5+6+8+9+10+11.
 #![allow(clippy::doc_markdown)]
-// Bevy systems take Resources by value or by `Res<T>`, both flagged as
-// pass-by-value. Same allowance as `sim/L1/sim-bevy-soft/src/trajectory.rs`.
-#![allow(clippy::needless_pass_by_value)]
 
 use std::path::Path;
 
 use anyhow::Result;
 use approx::assert_relative_eq;
-// `bevy::prelude::Vec3` (f32 3-vec, Bevy math) vs `sim_soft::Vec3`
-// (nalgebra f64 3-vec) collide; same for `bevy::prelude::Mesh` (asset
-// struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both Bevy items so
-// the physics-side imports below stay ergonomic for solver inputs.
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use sim_autograd::Tensor;
@@ -346,8 +339,30 @@ const MAX_ITER_OBSERVED_REF: usize = 7;
 // Helpers — math
 // =============================================================================
 
+/// NaN-propagating maximum: returns `NaN` if either operand is `NaN`.
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// NaN-propagating minimum: returns `NaN` if either operand is `NaN`.
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
 /// Maximum per-vertex velocity magnitude over a flat `[3·N]` velocity
-/// buffer. Mirror the drop-and-rest helper verbatim.
+/// buffer. Propagates `NaN` if any velocity component is non-finite.
 fn max_vertex_velocity(v_flat: &[f64]) -> f64 {
     debug_assert!(v_flat.len().is_multiple_of(3));
     let mut max = 0.0_f64;
@@ -356,10 +371,14 @@ fn max_vertex_velocity(v_flat: &[f64]) -> f64 {
         let vx = v_flat[3 * v];
         let vy = v_flat[3 * v + 1];
         let vz = v_flat[3 * v + 2];
-        let mag = vx.mul_add(vx, vy.mul_add(vy, vz * vz)).sqrt();
-        if mag > max {
-            max = mag;
+        if !vx.is_finite() || !vy.is_finite() || !vz.is_finite() {
+            return f64::NAN;
         }
+        let mag = vx.mul_add(vx, vy.mul_add(vy, vz * vz)).sqrt();
+        if !mag.is_finite() {
+            return f64::NAN;
+        }
+        max = max_or_nan(max, mag);
     }
     max
 }
@@ -389,14 +408,14 @@ fn min_referenced_z(x_flat: &[f64], referenced: &[VertexId]) -> f64 {
     referenced
         .iter()
         .map(|&v| x_flat[3 * (v as usize) + 2])
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, min_or_nan)
 }
 
 // =============================================================================
 // Snapshot — captured solver outputs after the full N_STEPS run
 // =============================================================================
 
-/// Carries everything the verify_* gates + PLY emit + Bevy replay need
+/// Carries everything the verify_* gates and PLY emit need
 /// from one full `dropping_sphere` rollout. Built once by
 /// [`run_dropping_sphere`]; immutable thereafter.
 struct DropSnapshot {
@@ -510,9 +529,7 @@ fn run_dropping_sphere() -> DropSnapshot {
             .collect();
 
         let v_max_step = max_vertex_velocity(&v_new);
-        if v_max_step > max_v_observed {
-            max_v_observed = v_max_step;
-        }
+        max_v_observed = max_or_nan(max_v_observed, v_max_step);
         if step.iter_count > max_iter_observed {
             max_iter_observed = step.iter_count;
         }
@@ -653,8 +670,8 @@ fn verify_solver_per_step_invariants(snapshot: &DropSnapshot) {
         }
         let v_max_step = snapshot.v_max_envelope[step_idx];
         assert!(
-            v_max_step < v_freefall_bound,
-            "step {step_idx}: |v|_max = {v_max_step:.4} m/s exceeds freefall bound {v_freefall_bound:.4} m/s — energy injection detected",
+            v_max_step.is_finite() && v_max_step < v_freefall_bound,
+            "step {step_idx}: |v|_max = {v_max_step:.4} m/s is non-finite or exceeds freefall bound {v_freefall_bound:.4} m/s — energy injection or numerical blow-up detected",
         );
         let iter_count = snapshot.iter_counts[step_idx];
         assert!(

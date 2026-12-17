@@ -171,8 +171,10 @@ pub struct RigidTracker {
     pub max_energy_drift_pct: f64,
     /// Peak tip-to-tip separation (`1.2`), poisoned to `NaN` on non-finite.
     pub max_separation: f64,
-    /// Peak constraint/limit force (`1.3`), poisoned to `NaN` on non-finite.
-    pub peak_limit_force: f64,
+    /// Instantaneous constraint/limit torque (`1.3`), poisoned to `NaN` on non-finite.
+    pub current_limit_torque: f64,
+    /// Peak constraint/limit torque (`1.3`), poisoned to `NaN` on non-finite.
+    pub peak_limit_torque: f64,
     /// Peak limit penetration in degrees (`1.3`), poisoned to `NaN` on non-finite.
     pub max_penetration_deg: f64,
     /// Whether the bounce sphere hit the ground (`2.2`).
@@ -191,6 +193,19 @@ pub struct RigidTracker {
     pub saw_non_finite: bool,
 }
 
+/// Visual rigid plate specification for Chapter 4 soft-body scenes (in physics Z-up coords).
+#[derive(Debug, Clone)]
+pub struct SoftPlates {
+    /// Horizontal center `(x, y)` in physics coordinates (maps to Bevy `(x, z)`).
+    pub center_xy: [f64; 2],
+    /// Stationary bottom plate height `z` in physics coordinates.
+    pub bottom_z: f64,
+    /// Optional per-frame top plate heights `z` synchronized with `frames`.
+    pub top_z_frames: Option<Vec<f64>>,
+    /// Half-extent along each horizontal axis in physics coordinates.
+    pub half_extent: f64,
+}
+
 /// Captured soft-body or coupled-impact trajectory level instance (Chapter 4).
 #[derive(Debug, Clone)]
 pub struct SoftReplayLevel {
@@ -206,8 +221,8 @@ pub struct SoftReplayLevel {
     pub render_scale: f32,
     /// Optional coupled rigid striker frames: `(pivot_xyz, fist_xyz, fist_radius)` in physics space.
     pub striker_frames: Option<Vec<([f64; 3], [f64; 3], f64)>>,
-    /// Optional visual rigid top/bottom plate heights `(bottom_z, top_z, half_extent)` in physics space.
-    pub plates: Option<(f64, f64, f64)>,
+    /// Optional visual rigid bottom/top plate geometry in physics space.
+    pub plates: Option<SoftPlates>,
     /// Pre-evaluated telemetry rows from the completed FEM solve.
     pub telemetry: Vec<TelemetryRow>,
     /// Pre-evaluated challenge status from the completed FEM solve.

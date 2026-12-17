@@ -666,7 +666,7 @@ const fn level_meta(id: LevelId) -> LevelMeta {
             briefing: "A motorized hinge arm presses against an upper limit at 45 deg. MuJoCo's \
                        constraint solver enforces the limit as a virtual spring-damper parameterized \
                        by solref timeconst.",
-            challenge: "Drive >= 8 N*m into the 45 deg stop while keeping penetration < 3 deg and limit force > 10 N.",
+            challenge: "Drive >= 8 N*m into the 45 deg stop while keeping penetration < 3 deg and steady limit torque > 5 N*m.",
             hint: "Shorten solref timeconst (stiffer stop) and increase motor torque above 8 N*m.",
             tuners: TUNERS_1_3,
             camera: CameraPreset {
@@ -765,7 +765,7 @@ const fn level_meta(id: LevelId) -> LevelMeta {
             briefing: "A 2-DOF robot arm is driven by a live proportional-derivative controller \
                        tau = kp * (q_des - q) - kd * qvel. Too little kd rings; too little kp sags \
                        under gravity.",
-            challenge: "Settle within 4 deg of target (45 deg, -35 deg) with |qvel| < 0.20 rad/s for 0.6 s.",
+            challenge: "Tune kp/kd so the arm tracks its lifted target within 4 deg and holds steady (|qvel| < 0.20 rad/s) for 0.6 s.",
             hint: "Raise kp (~85) to beat gravity and add kd (~12) to damp oscillation.",
             tuners: TUNERS_3_2,
             camera: CameraPreset {
@@ -813,7 +813,7 @@ const fn level_meta(id: LevelId) -> LevelMeta {
                 distance: 6.5,
                 azimuth: 0.65,
                 elevation: 0.35,
-                spawn_floor_grid: true,
+                spawn_floor_grid: false,
                 floor_y: 0.0,
             },
         },
@@ -829,11 +829,11 @@ const fn level_meta(id: LevelId) -> LevelMeta {
             hint: "Increase top-plate compression to 12% and inspect the live analytic-bound telemetry.",
             tuners: TUNERS_4_2,
             camera: CameraPreset {
-                target: Vec3::new(0.0, 0.5, 0.0),
+                target: Vec3::new(0.5, 0.5, 0.5),
                 distance: 3.4,
                 azimuth: 0.72,
                 elevation: 0.38,
-                spawn_floor_grid: true,
+                spawn_floor_grid: false,
                 floor_y: 0.0,
             },
         },

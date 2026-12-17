@@ -200,15 +200,16 @@ pub fn apply_pd_servo_ctrl(rigid: &mut RigidLevel, params: &ParamMap) {
         let err = des - rigid.data.qpos[i];
         let tau = kp * err - kd * rigid.data.qvel[i];
         let limit = if i == 0 { 120.0 } else { 80.0 };
-        rigid.data.ctrl[i] = if tau.is_finite() {
-            tau.clamp(-limit, limit)
+        if tau.is_finite() {
+            rigid.data.ctrl[i] = tau.clamp(-limit, limit);
         } else {
-            0.0
-        };
+            rigid.data.ctrl[i] = 0.0;
+            rigid.tracker.saw_non_finite = true;
+        }
     }
 }
 
-/// Accumulate steady-state hold duration near target `(45 deg, -35 deg)` for Level 3.2.
+/// Accumulate steady-state hold duration near the live target pose for Level 3.2.
 pub fn sample_pd_servo(rigid: &mut RigidLevel, params: &ParamMap) {
     if rigid.data.qpos.len() < 2 || rigid.data.qvel.len() < 2 {
         return;
@@ -226,9 +227,10 @@ pub fn sample_pd_servo(rigid: &mut RigidLevel, params: &ParamMap) {
         return;
     }
 
-    let err_sh = (sh_deg - 45.0).abs();
-    let err_el = (el_deg - (-35.0)).abs();
-    if err_sh < 4.0 && err_el < 4.0 && w0 < 0.20 && w1 < 0.20 {
+    let lifted_target = tgt_sh.abs() >= 25.0 || tgt_el.abs() >= 25.0;
+    let err_sh = (sh_deg - tgt_sh).abs();
+    let err_el = (el_deg - tgt_el).abs();
+    if lifted_target && err_sh < 4.0 && err_el < 4.0 && w0 < 0.20 && w1 < 0.20 {
         rigid.tracker.hold_seconds += rigid.model.opt.timestep;
     } else {
         rigid.tracker.hold_seconds = 0.0;
@@ -241,10 +243,12 @@ pub fn eval_pd_servo(
     rigid: &RigidLevel,
     params: &ParamMap,
 ) -> (Vec<TelemetryRow>, ChallengeStatus) {
+    let tgt_sh = params.get("target_sh_deg", 45.0);
+    let tgt_el = params.get("target_el_deg", -35.0);
     let sh_deg = rigid.data.qpos.first().copied().unwrap_or(0.0).to_degrees();
     let el_deg = rigid.data.qpos.get(1).copied().unwrap_or(0.0).to_degrees();
-    let err_sh = (sh_deg - 45.0).abs();
-    let err_el = (el_deg - (-35.0)).abs();
+    let err_sh = (sh_deg - tgt_sh).abs();
+    let err_el = (el_deg - tgt_el).abs();
     let max_err = max_or_nan(err_sh, err_el);
     let max_vel = max_or_nan(
         rigid.data.qvel.first().copied().unwrap_or(0.0).abs(),
@@ -259,13 +263,13 @@ pub fn eval_pd_servo(
             "Shoulder / Elbow",
             format!("{sh_deg:+.1} / {el_deg:+.1} deg"),
         ),
-        TelemetryRow::new("Target pose", "+45.0 / -35.0 deg"),
+        TelemetryRow::new("Target pose", format!("{tgt_sh:+.1} / {tgt_el:+.1} deg")),
         TelemetryRow::new("Max tracking error", format!("{max_err:.2} deg")),
         TelemetryRow::new("Max |qvel|", format!("{max_vel:.3} rad/s")),
         TelemetryRow::new("Gains (kp / kd)", format!("{kp:.0} / {kd:.1}")),
     ];
 
-    if !all_finite(&[sh_deg, el_deg, max_err, max_vel, hold]) {
+    if !all_finite(&[tgt_sh, tgt_el, sh_deg, el_deg, max_err, max_vel, hold]) {
         return (
             rows,
             ChallengeStatus::Failed {
@@ -274,12 +278,22 @@ pub fn eval_pd_servo(
         );
     }
 
+    if tgt_sh.abs() < 25.0 && tgt_el.abs() < 25.0 {
+        return (
+            rows,
+            ChallengeStatus::progress(
+                "Set a lifted target (|shoulder| or |elbow| >= 25 deg)",
+                0.15,
+            ),
+        );
+    }
+
     if hold >= 0.60 {
         return (
             rows,
             ChallengeStatus::Passed {
                 detail: format!(
-                    "Tracked (45, -35) deg within {max_err:.2} deg and held steady (kp={kp:.0}, kd={kd:.1})"
+                    "Tracked ({tgt_sh:+.0}, {tgt_el:+.0}) deg within {max_err:.2} deg and held steady (kp={kp:.0}, kd={kd:.1})"
                 ),
             },
         );
@@ -327,10 +341,10 @@ pub fn build_antagonist_muscles(_params: &ParamMap) -> Result<RigidLevel, String
     </body>
   </worldbody>
   <actuator>
-    <muscle name="biceps" joint="elbow" gear="1"
+    <muscle name="biceps" joint="elbow" gear="-1"
             scale="55" range="0.75 1.05" lmin="0.5" lmax="1.6"
             vmax="1.0" fpmax="0.3" fvmax="1.4" timeconst="0.01 0.04"/>
-    <muscle name="triceps" joint="elbow" gear="-1"
+    <muscle name="triceps" joint="elbow" gear="1"
             scale="55" range="0.75 1.05" lmin="0.5" lmax="1.6"
             vmax="1.0" fpmax="0.3" fvmax="1.4" timeconst="0.01 0.04"/>
   </actuator>
@@ -375,7 +389,7 @@ pub fn sample_antagonist_muscles(rigid: &mut RigidLevel) {
         rigid.tracker.saw_non_finite = true;
         return;
     }
-    rigid.tracker.peak_flex_deg = max_or_nan(rigid.tracker.peak_flex_deg, q_deg.abs());
+    rigid.tracker.peak_flex_deg = max_or_nan(rigid.tracker.peak_flex_deg, q_deg);
     if act0 > 0.50 && act1 > 0.50 {
         rigid.tracker.cocontracted = true;
     }

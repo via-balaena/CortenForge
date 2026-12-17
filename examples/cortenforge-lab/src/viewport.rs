@@ -1,12 +1,15 @@
 //! 3D viewport scene lifecycle, real-time physics stepping, soft-body replay, and gizmo overlays.
 
+use std::collections::VecDeque;
+
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use cf_bevy_common::axis::UpAxis;
 use cf_bevy_common::camera::OrbitCamera;
-use sim_bevy::convert::{physics_pos, transform_from_physics, vec3_from_vector};
+use sim_bevy::convert::{
+    physics_pos, quat_from_physics_matrix, transform_from_physics, vec3_from_vector,
+};
 use sim_bevy::examples::{draw_cylinder_arc, tendon_color_ramp};
-use sim_bevy::gizmos::TrailGizmo;
 use sim_bevy::mesh::{spawn_design_mesh, triangle_mesh_from_indexed};
 use sim_bevy::model_data::{
     ModelGeomIndex, MuscleMeshIndex, spawn_model_geoms_with, spawn_muscle_meshes,
@@ -31,9 +34,38 @@ pub struct LevelEntity;
 #[derive(Component)]
 pub struct SoftMeshEntity;
 
+/// Marker for the animated top compression plate in Level 4.2.
+#[derive(Component)]
+pub struct TopPlateEntity;
+
 /// Marker for the coupled striker fist sphere in Level 4.3.
 #[derive(Component)]
 pub struct StrikerFistEntity;
+
+/// Self-contained motion-trail component driven by [`LabState`] simulation time
+/// (avoids requiring an external `PhysicsData` Bevy resource).
+#[derive(Component)]
+pub struct LabTrail {
+    positions: VecDeque<Vec3>,
+    max_points: usize,
+    color: Color,
+    sample_interval: f64,
+    last_sample_time: f64,
+}
+
+impl LabTrail {
+    /// Create a new fading motion trail.
+    #[must_use]
+    pub fn new(max_points: usize, color: Color, sample_interval: f64) -> Self {
+        Self {
+            positions: VecDeque::with_capacity(max_points),
+            max_points,
+            color,
+            sample_interval,
+            last_sample_time: -1.0,
+        }
+    }
+}
 
 /// Spawn persistent camera and 3-point studio lighting once at startup.
 #[allow(clippy::needless_pass_by_value)]
@@ -70,17 +102,13 @@ pub fn setup_viewport(mut commands: Commands) {
 }
 
 /// Update [`EguiPointerCaptured`] each frame so the orbit camera ignores drags over UI panels.
-///
-/// # Errors
-/// Propagates any error returned when acquiring the primary egui context.
 #[allow(clippy::needless_pass_by_value)]
-pub fn track_egui_pointer(
-    mut contexts: EguiContexts,
-    mut captured: ResMut<EguiPointerCaptured>,
-) -> bevy::ecs::error::Result {
-    let ctx = contexts.ctx_mut()?;
+pub fn track_egui_pointer(mut contexts: EguiContexts, mut captured: ResMut<EguiPointerCaptured>) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        captured.0 = false;
+        return;
+    };
     captured.0 = ctx.wants_pointer_input() || ctx.is_pointer_over_area();
-    Ok(())
 }
 
 /// Run condition gating `orbit_camera_input` while egui owns the pointer.
@@ -227,7 +255,7 @@ fn spawn_rigid_entities(
             ec.insert(LevelEntity);
             for (trail_name, rgb) in &trails {
                 if name == *trail_name {
-                    ec.insert(TrailGizmo::new(
+                    ec.insert(LabTrail::new(
                         240,
                         Color::srgb(rgb[0], rgb[1], rgb[2]),
                         0.004,
@@ -276,11 +304,15 @@ fn spawn_soft_entities(
         LevelEntity,
     ));
 
-    if let Some((bottom_z, top_z, half_ext)) = soft.plates {
-        #[allow(clippy::cast_possible_truncation)]
+    if let Some(plates) = &soft.plates {
         let s = f64::from(soft.render_scale);
         #[allow(clippy::cast_possible_truncation)]
-        let half_scaled = (half_ext * s) as f32;
+        let half_scaled = (plates.half_extent * s) as f32;
+        #[allow(clippy::cast_possible_truncation)]
+        let cx = (plates.center_xy[0] * s) as f32;
+        #[allow(clippy::cast_possible_truncation)]
+        let cz = (plates.center_xy[1] * s) as f32;
+
         let plate_mat = materials.add(StandardMaterial {
             base_color: Color::srgba(0.62, 0.72, 0.84, 0.65),
             alpha_mode: AlphaMode::Blend,
@@ -290,20 +322,23 @@ fn spawn_soft_entities(
         });
         let plate_mesh = meshes.add(Cuboid::new(half_scaled * 2.0, 0.04, half_scaled * 2.0));
         #[allow(clippy::cast_possible_truncation)]
-        let by = (bottom_z * s) as f32 - 0.02;
+        let by = (plates.bottom_z * s) as f32 - 0.02;
         commands.spawn((
             Mesh3d(plate_mesh.clone()),
             MeshMaterial3d(plate_mat.clone()),
-            Transform::from_xyz(0.0, by, 0.0),
+            Transform::from_xyz(cx, by, cz),
             LevelEntity,
         ));
-        if top_z > bottom_z + 1e-6 {
+        if let Some(top_frames) = &plates.top_z_frames
+            && let Some(&top_z0) = top_frames.first()
+        {
             #[allow(clippy::cast_possible_truncation)]
-            let ty = (top_z * s) as f32 + 0.02;
+            let ty = (top_z0 * s) as f32 + 0.02;
             commands.spawn((
                 Mesh3d(plate_mesh),
                 MeshMaterial3d(plate_mat),
-                Transform::from_xyz(0.0, ty, 0.0),
+                Transform::from_xyz(cx, ty, cz),
+                TopPlateEntity,
                 LevelEntity,
             ));
         }
@@ -376,9 +411,27 @@ pub fn advance_and_sync(
     mut state: ResMut<LabState>,
     mut progress: ResMut<LabProgress>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut geom_q: Query<(&ModelGeomIndex, &mut Transform), Without<StrikerFistEntity>>,
+    mut geom_q: Query<
+        (&ModelGeomIndex, &mut Transform),
+        (Without<StrikerFistEntity>, Without<TopPlateEntity>),
+    >,
     soft_q: Query<&Mesh3d, With<SoftMeshEntity>>,
-    mut striker_q: Query<&mut Transform, (With<StrikerFistEntity>, Without<ModelGeomIndex>)>,
+    mut striker_q: Query<
+        &mut Transform,
+        (
+            With<StrikerFistEntity>,
+            Without<ModelGeomIndex>,
+            Without<TopPlateEntity>,
+        ),
+    >,
+    mut top_plate_q: Query<
+        &mut Transform,
+        (
+            With<TopPlateEntity>,
+            Without<ModelGeomIndex>,
+            Without<StrikerFistEntity>,
+        ),
+    >,
 ) {
     let dt_wall = f64::from(time.delta_secs()).min(0.05);
     let level = state.level;
@@ -399,8 +452,10 @@ pub fn advance_and_sync(
         LevelRuntime::Rigid(rigid) => {
             let h = rigid.model.opt.timestep.max(1e-5);
             if playing {
-                accumulator += dt_wall * speed;
                 let max_substeps = 40_usize;
+                #[allow(clippy::cast_precision_loss)]
+                let max_debt = h * (max_substeps as f64);
+                accumulator = (accumulator + dt_wall * speed).min(max_debt);
                 let mut steps = 0_usize;
                 while accumulator >= h && steps < max_substeps {
                     step_rigid_level(level, rigid, &params);
@@ -412,13 +467,14 @@ pub fn advance_and_sync(
                 step_rigid_level(level, rigid, &params);
             }
 
-            // Sync every MuJoCo geom transform into Bevy.
+            // Sync every MuJoCo geom transform into Bevy directly from geom_xpos + geom_xmat.
             for (gidx, mut tf) in &mut geom_q {
                 let gid = gidx.0;
                 if gid < rigid.data.geom_xpos.len() / 3 {
-                    let pos = sim_bridge::geom_xpos(&rigid.data, gid);
-                    let quat = sim_bridge::geom_xquat(&rigid.data, gid);
-                    *tf = sim_bevy::convert::transform_from_physics_pose(&pos, &quat);
+                    let pos = geom_xpos(&rigid.data, gid);
+                    let mat = geom_xmat(&rigid.data, gid);
+                    tf.translation = vec3_from_vector(&pos);
+                    tf.rotation = quat_from_physics_matrix(&mat);
                 }
             }
         }
@@ -449,6 +505,16 @@ pub fn advance_and_sync(
                         if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
                             apply_soft_positions(mesh, frame, UpAxis::PlusZ);
                         }
+                    }
+                }
+                if let Some(plates) = &soft.plates
+                    && let Some(top_frames) = &plates.top_z_frames
+                    && let Some(&top_z) = top_frames.get(frame_idx)
+                {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let ty = (top_z * f64::from(soft.render_scale)) as f32 + 0.02;
+                    for mut tf in &mut top_plate_q {
+                        tf.translation.y = ty;
                     }
                 }
                 if let Some(striker_frames) = &soft.striker_frames
@@ -522,28 +588,30 @@ pub fn draw_level_gizmos(state: Res<LabState>, mut gizmos: Gizmos) {
                 for i in 0..num {
                     pts.push(vec3_from_vector(&wrap_xpos(&rigid.data, adr + i)));
                 }
-                for w in pts.windows(2) {
-                    gizmos.line(w[0], w[1], color);
-                }
                 for (i, &p) in pts.iter().enumerate() {
                     let obj = rigid.data.wrap_obj[adr + i];
-                    if obj >= 0 && i + 1 < num && rigid.data.wrap_obj[adr + i + 1] == obj {
-                        let gid = usize::try_from(obj).unwrap_or(0);
-                        let center = geom_xpos(&rigid.data, gid);
-                        let mat = geom_xmat(&rigid.data, gid);
-                        let radius = geom_size(&rigid.model, gid).x;
-                        let p1 = wrap_xpos(&rigid.data, adr + i);
-                        let p2 = wrap_xpos(&rigid.data, adr + i + 1);
-                        draw_cylinder_arc(
-                            &mut gizmos,
-                            &center,
-                            &mat,
-                            radius,
-                            &p1,
-                            &p2,
-                            16,
-                            Color::srgb(1.0, 0.90, 0.25),
-                        );
+                    if i + 1 < num {
+                        let next_obj = rigid.data.wrap_obj[adr + i + 1];
+                        if obj >= 0 && next_obj == obj {
+                            let gid = usize::try_from(obj).unwrap_or(0);
+                            let center = geom_xpos(&rigid.data, gid);
+                            let mat = geom_xmat(&rigid.data, gid);
+                            let radius = geom_size(&rigid.model, gid).x;
+                            let p1 = wrap_xpos(&rigid.data, adr + i);
+                            let p2 = wrap_xpos(&rigid.data, adr + i + 1);
+                            draw_cylinder_arc(
+                                &mut gizmos,
+                                &center,
+                                &mat,
+                                radius,
+                                &p1,
+                                &p2,
+                                16,
+                                Color::srgb(1.0, 0.90, 0.25),
+                            );
+                        } else {
+                            gizmos.line(p, pts[i + 1], color);
+                        }
                     }
                     gizmos.sphere(Isometry3d::from_translation(p), 0.008, color);
                 }
@@ -578,6 +646,47 @@ pub fn draw_level_gizmos(state: Res<LabState>, mut gizmos: Gizmos) {
                 let arrow_len = (*mag * 0.4).clamp(3.0, 14.0);
                 let end = start + Vec3::new(0.0, -arrow_len, 0.0);
                 gizmos.arrow(start, end, Color::srgb(1.0, 0.30, 0.22));
+            }
+        }
+    }
+}
+
+/// Sample motion trail points from [`LabState`]'s simulation clock (no external `PhysicsData`).
+#[allow(clippy::needless_pass_by_value)]
+pub fn sample_lab_trails(state: Res<LabState>, mut query: Query<(&Transform, &mut LabTrail)>) {
+    let Some(LevelRuntime::Rigid(rigid)) = state.runtime.as_ref() else {
+        return;
+    };
+    let sim_time = rigid.data.time;
+    if !sim_time.is_finite() {
+        return;
+    }
+    for (tf, mut trail) in &mut query {
+        if sim_time - trail.last_sample_time >= trail.sample_interval {
+            trail.last_sample_time = sim_time;
+            if trail.positions.len() >= trail.max_points {
+                trail.positions.pop_front();
+            }
+            trail.positions.push_back(tf.translation);
+        }
+    }
+}
+
+/// Draw alpha-faded motion trails for every active [`LabTrail`] entity.
+#[allow(clippy::needless_pass_by_value)]
+pub fn draw_lab_trails(mut gizmos: Gizmos, query: Query<&LabTrail>) {
+    for trail in &query {
+        let len = trail.positions.len();
+        if len < 2 {
+            continue;
+        }
+        let base = trail.color.to_linear();
+        for i in 0..len - 1 {
+            #[allow(clippy::cast_precision_loss)]
+            let alpha = (i + 1) as f32 / len as f32;
+            let color = Color::linear_rgba(base.red, base.green, base.blue, alpha);
+            if let (Some(&a), Some(&b)) = (trail.positions.get(i), trail.positions.get(i + 1)) {
+                gizmos.line(a, b, color);
             }
         }
     }

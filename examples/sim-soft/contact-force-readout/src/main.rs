@@ -205,10 +205,6 @@
 // `δ`, `ν`, `π`) as if they were unbacktick-quoted code identifiers.
 // Same allowance as rows 12+13+14.
 #![allow(clippy::doc_markdown)]
-// Bevy systems take Resources by value or by `Res<T>`, both flagged
-// as pass-by-value. Same allowance as rows 12+13+14 +
-// `sim/L1/sim-bevy-soft/src/trajectory.rs`.
-#![allow(clippy::needless_pass_by_value)]
 // Wrapped module-docstring paragraphs with continuation lines
 // starting with characters like `+ Ecoflex stiffness` or `~219 μm`
 // (Unicode math notation in prose) are not Markdown lists; clippy
@@ -220,11 +216,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use approx::assert_relative_eq;
-// `bevy::prelude::Vec3` (f32 3-vec, Bevy math) vs `sim_soft::Vec3`
-// (nalgebra f64 3-vec) collide; same for `bevy::prelude::Mesh`
-// (asset struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both
-// Bevy items so the physics-side imports below stay ergonomic for
-// solver inputs. Mirror of rows 12+13+14.
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use serde_json::{Value, json};
@@ -502,6 +493,28 @@ fn uniaxial_strain_reaction(epsilon: f64) -> f64 {
     constrained_modulus(MU, LAMBDA) * A_TOP_FACE * epsilon
 }
 
+/// NaN-propagating maximum: returns `NaN` if either operand is `NaN`.
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// NaN-propagating minimum: returns `NaN` if either operand is `NaN`.
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
 fn material_field() -> MaterialField {
     MaterialField::uniform(MU, LAMBDA)
 }
@@ -732,11 +745,11 @@ fn run_readout_sweep() -> ReadoutSnapshot {
     let max_force_z = readouts
         .iter()
         .map(|r| r.force_on_soft.z)
-        .fold(f64::NEG_INFINITY, f64::max);
+        .fold(f64::NEG_INFINITY, max_or_nan);
     let min_force_z = readouts
         .iter()
         .map(|r| r.force_on_soft.z)
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, min_or_nan);
 
     // Per-pair pressure — uniform-area approximation per the
     // module docstring's "Why uniform per-pair area approximation"
@@ -749,8 +762,11 @@ fn run_readout_sweep() -> ReadoutSnapshot {
         .map(|r| r.force_on_soft.z.abs() / a_per_pair_uniform)
         .collect();
     let mean_pressure = pressures.iter().sum::<f64>() / n_active_pairs as f64;
-    let max_pressure = pressures.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let min_pressure = pressures.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_pressure = pressures
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, max_or_nan);
+    let min_pressure = pressures.iter().copied().fold(f64::INFINITY, min_or_nan);
 
     // Effective modulus (derived diagnostic). |f_r_total| because
     // f_r_total carries the soft-side sign (negative); modulus is

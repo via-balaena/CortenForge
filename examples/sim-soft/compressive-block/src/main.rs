@@ -225,10 +225,6 @@
 // `ν`, `π`) as if they were unbacktick-quoted code identifiers. Same
 // allowance as rows 12+13.
 #![allow(clippy::doc_markdown)]
-// Bevy systems take Resources by value or by `Res<T>`, both flagged as
-// pass-by-value. Same allowance as rows 12+13 +
-// `sim/L1/sim-bevy-soft/src/trajectory.rs`.
-#![allow(clippy::needless_pass_by_value)]
 // Wrapped module-docstring paragraphs with continuation lines starting
 // with characters like `+ Ecoflex stiffness` or `~219 μm` (Unicode math
 // notation in prose) are not Markdown lists; clippy parses them that
@@ -243,11 +239,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use approx::assert_relative_eq;
-// `bevy::prelude::Vec3` (f32 3-vec, Bevy math) vs `sim_soft::Vec3`
-// (nalgebra f64 3-vec) collide; same for `bevy::prelude::Mesh` (asset
-// struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both Bevy items
-// so the physics-side imports below stay ergonomic for solver inputs.
-// Mirror of rows 12+13.
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use serde_json::{Value, json};

@@ -67,6 +67,7 @@ impl LabState {
         self.level = level;
         self.params = ParamMap::defaults_for(level);
         self.playing = true;
+        self.pending_steps = 0;
         self.accumulator = 0.0;
         self.replay_time = 0.0;
         self.dirty_scene = true;
@@ -76,6 +77,7 @@ impl LabState {
 
     /// Reset the current level while keeping its current tuner values.
     pub const fn reset_current(&mut self) {
+        self.pending_steps = 0;
         self.accumulator = 0.0;
         self.replay_time = 0.0;
         self.dirty_scene = true;
@@ -85,6 +87,7 @@ impl LabState {
     /// Apply the catalog's suggested challenge-solution values and rebuild if needed.
     pub fn apply_solution_preset(&mut self) {
         self.params = ParamMap::solution_for(self.level);
+        self.pending_steps = 0;
         self.accumulator = 0.0;
         self.replay_time = 0.0;
         self.dirty_scene = true;

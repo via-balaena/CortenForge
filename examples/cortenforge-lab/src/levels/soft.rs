@@ -10,7 +10,7 @@ use sim_soft::{
     SolverConfig, Tet4, Vec3, VertexId, pick_vertices_by_predicate, referenced_vertices,
 };
 
-use super::{ChallengeStatus, ParamMap, SoftReplayLevel, TelemetryRow, all_finite};
+use super::{ChallengeStatus, ParamMap, SoftPlates, SoftReplayLevel, TelemetryRow, all_finite};
 
 // ── 4.1 Soft Sphere Drop & Settle ────────────────────────────────────────────
 
@@ -119,7 +119,12 @@ pub fn build_soft_sphere_drop(params: &ParamMap) -> Result<SoftReplayLevel, Stri
         frame_dt: dt * 10.0, // 10x slow-motion for visual clarity
         render_scale: 100.0, // 1 cm radius -> 1 m in Bevy
         striker_frames: None,
-        plates: Some((0.0, 0.0, 0.035)),
+        plates: Some(SoftPlates {
+            center_xy: [0.0, 0.0],
+            bottom_z: 0.0,
+            top_z_frames: None,
+            half_extent: 0.035,
+        }),
         telemetry: rows,
         status,
     })
@@ -167,6 +172,7 @@ pub fn build_compressive_block(params: &ParamMap) -> Result<SoftReplayLevel, Str
     // Solve across 8 smooth ramp stages so Bevy replays a visible squish.
     let ramp_steps = 8_usize;
     let mut frames: Vec<Vec<f64>> = Vec::with_capacity(ramp_steps + 1);
+    let mut top_z_frames: Vec<f64> = Vec::with_capacity(ramp_steps + 1);
     let mut rest_positions = Vec::new();
     let mut boundary_faces = Vec::new();
     let mut final_f_r = f64::NAN;
@@ -184,6 +190,7 @@ pub fn build_compressive_block(params: &ParamMap) -> Result<SoftReplayLevel, Str
             rest_positions = mesh.positions().to_vec();
             boundary_faces = mesh.boundary_faces().to_vec();
             frames.push(initial.x_prev.as_slice().to_vec());
+            top_z_frames.push(edge_len - disp);
             continue;
         }
 
@@ -226,6 +233,7 @@ pub fn build_compressive_block(params: &ParamMap) -> Result<SoftReplayLevel, Str
             final_f_r = f_r;
         }
         frames.push(step.x_final);
+        top_z_frames.push(edge_len - disp);
     }
 
     // Linearized uniaxial stress (E) and uniaxial strain (M) analytic bounds.
@@ -234,7 +242,6 @@ pub fn build_compressive_block(params: &ParamMap) -> Result<SoftReplayLevel, Str
     let area = edge_len * edge_len;
     let f_low = e_young * area * final_eps;
     let f_high = m_constrained * area * final_eps;
-    let plate_top_z = edge_len * (1.0 - strain_target);
 
     let rows = vec![
         TelemetryRow::new(
@@ -257,15 +264,15 @@ pub fn build_compressive_block(params: &ParamMap) -> Result<SoftReplayLevel, Str
         ChallengeStatus::Failed {
             reason: "Non-finite compressive-block solve".to_owned(),
         }
-    } else if strain_target < 0.099 {
+    } else if final_eps < 0.10 {
         ChallengeStatus::progress(
             format!(
-                "Increase compression >= 10% (currently {:.1}%)",
-                strain_target * 100.0
+                "Increase compression until measured strain >= 10% (currently {:.1}%)",
+                final_eps * 100.0
             ),
-            (strain_target / 0.10).clamp(0.0, 0.85),
+            (final_eps / 0.10).clamp(0.0, 0.85),
         )
-    } else if final_f_r >= f_low * 0.85 && final_f_r <= f_high * 1.35 && final_f_r > 0.0 {
+    } else if final_f_r >= f_low && final_f_r <= f_high && final_f_r > 0.0 {
         ChallengeStatus::Passed {
             detail: format!(
                 "At {:.1}% strain, F_R = {final_f_r:.3} N sits cleanly inside analytic bounds [{f_low:.3}, {f_high:.3}] N",
@@ -286,7 +293,12 @@ pub fn build_compressive_block(params: &ParamMap) -> Result<SoftReplayLevel, Str
         frame_dt: 0.22,
         render_scale: 100.0, // 1 cm cube -> 1 m in Bevy
         striker_frames: None,
-        plates: Some((0.0, plate_top_z, 0.008)),
+        plates: Some(SoftPlates {
+            center_xy: [0.5 * edge_len, 0.5 * edge_len],
+            bottom_z: 0.0,
+            top_z_frames: Some(top_z_frames),
+            half_extent: 0.008,
+        }),
         telemetry: rows,
         status,
     })

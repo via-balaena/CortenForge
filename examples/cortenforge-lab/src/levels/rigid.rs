@@ -2,7 +2,7 @@
 
 use mujoco::ConstraintType;
 use sim_bridge::validation::max_or_nan;
-use sim_bridge::{body_id, body_xpos, forward_checked, load_xml};
+use sim_bridge::{forward_checked, geom_id, geom_xpos, load_xml};
 
 use super::{
     ChallengeStatus, ParamMap, RigidLevel, RigidTracker, RigidVisualExtras, TelemetryRow,
@@ -250,14 +250,14 @@ pub fn build_double_pendulum(params: &ParamMap) -> Result<RigidLevel, String> {
 
 /// Sample twin tip divergence in the XZ plane for Level 1.2.
 pub fn sample_double_pendulum(rigid: &mut RigidLevel) {
-    let Some(ba) = body_id(&rigid.model, "a2") else {
+    let Some(ga) = geom_id(&rigid.model, "tip_a") else {
         return;
     };
-    let Some(bb) = body_id(&rigid.model, "b2") else {
+    let Some(gb) = geom_id(&rigid.model, "tip_b") else {
         return;
     };
-    let pa = body_xpos(&rigid.data, ba);
-    let pb = body_xpos(&rigid.data, bb);
+    let pa = geom_xpos(&rigid.data, ga);
+    let pb = geom_xpos(&rigid.data, gb);
     // Compare in XZ (removing the 0.36 m visual Y offset between mounts).
     let dx = pa.x - pb.x;
     let dz = pa.z - pb.z;
@@ -354,7 +354,8 @@ pub fn build_joint_limits(params: &ParamMap) -> Result<RigidLevel, String> {
   <worldbody>
     <body name="base" pos="0 0 0.65">
       <geom type="box" size="0.07 0.07 0.04" rgba="0.35 0.38 0.42 1"/>
-      <geom name="stop_marker" type="sphere" pos="0.32 0 -0.32" size="0.03" rgba="0.95 0.30 0.25 0.7"/>
+      <geom name="stop_marker_pos" type="sphere" pos="-0.318 0 -0.318" size="0.028" rgba="0.95 0.30 0.25 0.85"/>
+      <geom name="stop_marker_neg" type="sphere" pos="0.318 0 -0.318" size="0.028" rgba="0.95 0.30 0.25 0.45"/>
       <body name="arm" pos="0 0 0">
         <joint name="hinge" type="hinge" axis="0 1 0" limited="true"
                range="-{limit_rad:.6} {limit_rad:.6}"
@@ -392,32 +393,37 @@ pub fn apply_joint_limits_ctrl(rigid: &mut RigidLevel, params: &ParamMap) {
     }
 }
 
-/// Sample limit constraint force and penetration for Level 1.3 (NaN-safe).
+/// Sample limit constraint torque and penetration for Level 1.3 (NaN-safe).
 pub fn sample_joint_limits(rigid: &mut RigidLevel) {
     let q_deg = rigid.data.qpos.first().copied().unwrap_or(0.0).to_degrees();
     let nefc = usize::try_from(rigid.data.nefc.max(0)).unwrap_or(0);
     let target_type = ConstraintType::LimitJoint as i32;
-    let mut limit_frc = 0.0_f64;
-    for r in 0..nefc.min(rigid.data.efc_type.len()) {
+    let mut limit_torque = 0.0_f64;
+    let efc_bound = nefc
+        .min(rigid.data.efc_type.len())
+        .min(rigid.data.efc_force.len());
+    for r in 0..efc_bound {
         if rigid.data.efc_type[r] == target_type {
             let f = rigid.data.efc_force[r];
             if !f.is_finite() {
-                limit_frc = f64::NAN;
+                limit_torque = f64::NAN;
                 break;
             }
-            limit_frc += f.abs();
+            limit_torque += f.abs();
         }
     }
 
-    if !all_finite(&[q_deg, limit_frc]) {
-        rigid.tracker.peak_limit_force = f64::NAN;
+    if !all_finite(&[q_deg, limit_torque]) {
+        rigid.tracker.current_limit_torque = f64::NAN;
+        rigid.tracker.peak_limit_torque = f64::NAN;
         rigid.tracker.max_penetration_deg = f64::NAN;
         rigid.tracker.saw_non_finite = true;
         return;
     }
 
     let pen_deg = (q_deg.abs() - LIMIT_DEG).max(0.0);
-    rigid.tracker.peak_limit_force = max_or_nan(rigid.tracker.peak_limit_force, limit_frc);
+    rigid.tracker.current_limit_torque = limit_torque;
+    rigid.tracker.peak_limit_torque = max_or_nan(rigid.tracker.peak_limit_torque, limit_torque);
     rigid.tracker.max_penetration_deg = max_or_nan(rigid.tracker.max_penetration_deg, pen_deg);
 }
 
@@ -429,19 +435,27 @@ pub fn eval_joint_limits(
 ) -> (Vec<TelemetryRow>, ChallengeStatus) {
     let torque = params.get("torque_nm", 4.0);
     let q_deg = rigid.data.qpos.first().copied().unwrap_or(0.0).to_degrees();
-    let pen_deg = (q_deg.abs() - LIMIT_DEG).max(0.0);
-    let peak_frc = rigid.tracker.peak_limit_force;
+    let pen_deg = if q_deg.is_finite() {
+        (q_deg.abs() - LIMIT_DEG).max(0.0)
+    } else {
+        f64::NAN
+    };
+    let cur_tau = rigid.tracker.current_limit_torque;
+    let peak_tau = rigid.tracker.peak_limit_torque;
     let max_pen = rigid.tracker.max_penetration_deg;
 
     let rows = vec![
         TelemetryRow::new("Joint angle", format!("{q_deg:+.2} deg (limit +/-45 deg)")),
         TelemetryRow::new("Current penetration", format!("{pen_deg:.2} deg")),
         TelemetryRow::new("Peak penetration", format!("{max_pen:.2} deg")),
-        TelemetryRow::new("Peak limit force", format!("{peak_frc:.2} N")),
+        TelemetryRow::new(
+            "Limit torque (cur/pk)",
+            format!("{cur_tau:.2} / {peak_tau:.2} N*m"),
+        ),
         TelemetryRow::new("Motor torque", format!("{torque:+.1} N*m")),
     ];
 
-    if !all_finite(&[q_deg, pen_deg, peak_frc, max_pen, torque]) {
+    if !all_finite(&[q_deg, pen_deg, cur_tau, peak_tau, max_pen, torque]) {
         return (
             rows,
             ChallengeStatus::Failed {
@@ -459,11 +473,11 @@ pub fn eval_joint_limits(
             ),
         );
     }
-    if peak_frc <= 10.0 {
+    if cur_tau <= 5.0 {
         return (
             rows,
             ChallengeStatus::progress(
-                format!("Waiting for arm to load the 45 deg stop (force {peak_frc:.1} N)"),
+                format!("Loading the 45 deg stop (limit torque {cur_tau:.1} / >5.0 N*m)"),
                 0.55,
             ),
         );
@@ -484,7 +498,7 @@ pub fn eval_joint_limits(
             rows,
             ChallengeStatus::Passed {
                 detail: format!(
-                    "Held {torque:+.1} N*m against stop: force {peak_frc:.1} N, penetration {pen_deg:.2} deg"
+                    "Held {torque:+.1} N*m against stop: limit torque {cur_tau:.1} N*m, penetration {pen_deg:.2} deg"
                 ),
             },
         );

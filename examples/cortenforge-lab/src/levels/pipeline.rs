@@ -429,13 +429,23 @@ pub fn build_full_pipeline(params: &ParamMap) -> Result<DesignLevel, String> {
     mujoco::inverse(&model, &mut data);
     mujoco::rne_post_constraint(&model, &mut data);
 
+    if data.qpos.iter().any(|v| !v.is_finite()) || data.cfrc_ext.iter().any(|v| !v.is_finite()) {
+        return Err("pipeline inverse dynamics produced non-finite state".to_owned());
+    }
+
     let mut stress_sources: Vec<(Point3<f64>, f64)> = Vec::new();
     let mut force_arrows: Vec<(Point3<f64>, f32)> = Vec::new();
     for bid in 1..nbody {
         let f = &data.cfrc_ext[6 * bid..6 * bid + 6];
         let mag = Vector3::new(f[3], f[4], f[5]).norm();
-        if mag.is_finite() && mag > 1e-6 {
-            let pos = body_xpos(&data, bid);
+        if !mag.is_finite() {
+            return Err("pipeline external force norm was non-finite".to_owned());
+        }
+        let pos = body_xpos(&data, bid);
+        if !all_finite(&[pos.x, pos.y, pos.z]) {
+            return Err("pipeline body position was non-finite".to_owned());
+        }
+        if mag > 1e-6 {
             let p = Point3::new(pos.x, pos.y, pos.z);
             stress_sources.push((p, mag));
             #[allow(clippy::cast_possible_truncation)]
@@ -574,7 +584,11 @@ pub fn build_full_pipeline(params: &ParamMap) -> Result<DesignLevel, String> {
                 rows.push(TelemetryRow::new("FDM report", report.summary()));
                 display_meshes.push((lattice.mesh, Point3::origin(), [0.22, 0.84, 0.56], false));
                 display_meshes.push((shell.mesh, Point3::origin(), [0.85, 0.88, 0.94], true));
-                if shell_vol.is_finite() && shell_vol > 0.0 {
+                if !shell_vol.is_finite() {
+                    ChallengeStatus::Failed {
+                        reason: "Non-finite shell volume".to_owned(),
+                    }
+                } else if shell_vol > 0.0 {
                     ChallengeStatus::Passed {
                         detail: format!(
                             "End-to-end Design -> Print complete: {} (V = {shell_vol:.0} mm^3)",
@@ -583,7 +597,7 @@ pub fn build_full_pipeline(params: &ParamMap) -> Result<DesignLevel, String> {
                     }
                 } else {
                     ChallengeStatus::Failed {
-                        reason: "Non-finite shell volume".to_owned(),
+                        reason: format!("Non-positive shell volume ({shell_vol:.3} mm^3)"),
                     }
                 }
             }
