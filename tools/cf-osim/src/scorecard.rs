@@ -392,7 +392,7 @@ impl<'a> Scorecard<'a> {
         let mut worst_corr = 1.0_f64;
         for ((name, base), (_, d)) in self.canonical.iter().zip(&body_curves) {
             let corr = pearson(base, d);
-            worst_corr = worst_corr.min(corr);
+            worst_corr = min_or_nan(worst_corr, corr);
             shape_corr.push(MuscleCorr {
                 muscle: name.clone(),
                 corr,
@@ -450,6 +450,14 @@ impl BodyEntry {
 impl From<(&str, BodyParams, Regime)> for BodyEntry {
     fn from((label, params, regime): (&str, BodyParams, Regime)) -> Self {
         BodyEntry::new(label, params, regime)
+    }
+}
+
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
     }
 }
 
@@ -517,22 +525,26 @@ impl PopulationScorecard {
             match c.t3.regime {
                 Regime::Coupled => {
                     n_coupled += 1;
-                    worst_corr_coupled = worst_corr_coupled.min(c.t3.worst_corr);
+                    worst_corr_coupled = min_or_nan(worst_corr_coupled, c.t3.worst_corr);
                 }
                 Regime::Decoupled | Regime::Unknown => {
                     n_decoupled += 1;
-                    worst_corr_decoupled = worst_corr_decoupled.min(c.t3.worst_corr);
+                    worst_corr_decoupled = min_or_nan(worst_corr_decoupled, c.t3.worst_corr);
                 }
             }
         }
-        worsts.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let median_worst_corr = if worsts.is_empty() {
             1.0
-        } else if worsts.len().is_multiple_of(2) {
-            // Even n: average the two central order statistics.
-            0.5 * (worsts[worsts.len() / 2 - 1] + worsts[worsts.len() / 2])
+        } else if worsts.iter().any(|w| w.is_nan()) {
+            f64::NAN
         } else {
-            worsts[worsts.len() / 2]
+            worsts.sort_by(f64::total_cmp);
+            if worsts.len().is_multiple_of(2) {
+                // Even n: average the two central order statistics.
+                0.5 * (worsts[worsts.len() / 2 - 1] + worsts[worsts.len() / 2])
+            } else {
+                worsts[worsts.len() / 2]
+            }
         };
         PopulationScorecard {
             n,
@@ -799,5 +811,30 @@ mod tests {
         // because the coupled bar is vacuously true.
         assert!(pop.passes());
         assert!(pop.worst_corr_decoupled >= 0.80);
+    }
+
+    #[test]
+    fn population_scorecard_propagates_nan_worst_corr() {
+        let t = template();
+        let sc = Scorecard::new(&t, envelope());
+        let good = sc.grade(
+            "good",
+            &AnthroSource::new(Sex::Male, 0.5).params(&t),
+            Regime::Coupled,
+        );
+        let mut nan_coupled = good.clone();
+        nan_coupled.t3.worst_corr = f64::NAN;
+        let pop = PopulationScorecard::from_cards(vec![good.clone(), nan_coupled]);
+        assert!(pop.worst_corr_coupled.is_nan());
+        assert!(pop.median_worst_corr.is_nan());
+        assert!(!pop.passes());
+
+        let mut nan_decoupled = good;
+        nan_decoupled.t3.regime = Regime::Decoupled;
+        nan_decoupled.t3.worst_corr = f64::NAN;
+        let pop_d = PopulationScorecard::from_cards(vec![nan_decoupled]);
+        assert!(pop_d.worst_corr_decoupled.is_nan());
+        assert!(pop_d.median_worst_corr.is_nan());
+        assert!(!pop_d.passes());
     }
 }

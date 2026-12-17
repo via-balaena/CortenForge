@@ -84,7 +84,12 @@ fn millard_force_velocity_matches_real_opensim() {
 
                 let ours = millard_path_force(&c, params, mtu, mtu_vel, act);
                 let gap = ours - os;
-                worst_rel = worst_rel.max(gap.abs() / os.abs().max(ABS_FLOOR_N));
+                let rel = gap.abs() / os.abs().max(ABS_FLOOR_N);
+                assert!(
+                    rel.is_finite(),
+                    "{m}: non-finite fv rel error (ours={ours}, os={os})"
+                );
+                worst_rel = worst_rel.max(rel);
                 overall_worst_abs = overall_worst_abs.max(gap.abs());
 
                 // (B) independent fiber-velocity check (unclamped points only).
@@ -93,7 +98,12 @@ fn millard_force_velocity_matches_real_opensim() {
                     let fiber = (along * along + (params.l0 * params.penn0.sin()).powi(2)).sqrt();
                     let our_vnorm = (along / fiber * mtu_vel) / (params.l0 * params.vmax);
                     let os_vnorm = b["normalized_fiber_velocity"].as_f64().unwrap();
-                    worst_vnorm = worst_vnorm.max((our_vnorm - os_vnorm).abs());
+                    let vnorm_err = (our_vnorm - os_vnorm).abs();
+                    assert!(
+                        vnorm_err.is_finite(),
+                        "{m}: non-finite fiber velocity error (ours={our_vnorm}, os={os_vnorm})"
+                    );
+                    worst_vnorm = worst_vnorm.max(vnorm_err);
                 }
                 overall_n += 1;
             }

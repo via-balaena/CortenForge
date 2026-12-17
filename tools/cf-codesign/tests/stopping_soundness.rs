@@ -209,6 +209,10 @@ fn conduit_gradient_norm_is_route_dominated() {
     let t = corridor_scene(2.0);
     let res: OptResult = optimize(&t, &off_ridge(&t, 0.3), &t.recommended_config());
     let (_loss, grad) = t.evaluate(&res.params);
+    assert!(
+        grad.iter().all(|g| g.is_finite()),
+        "non-finite conduit gradient: {grad:?}"
+    );
 
     let route_block = grad[..grad.len() - 1]
         .iter()

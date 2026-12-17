@@ -474,10 +474,21 @@ fn the_bake_on_the_product_scan() {
                 .iter()
                 .map(|p| obstacle.sample([p.x, p.y, p.z]).distance)
                 .collect();
+            assert!(
+                readings.iter().all(|r| r.is_finite()),
+                "{label}: obstacle grid produced non-finite readings"
+            );
             let apart = points
                 .iter()
                 .zip(&readings)
-                .map(|(p, r)| (r - read(*p, grid, &band)).abs())
+                .map(|(p, r)| {
+                    let d = (r - read(*p, grid, &band)).abs();
+                    assert!(
+                        d.is_finite(),
+                        "{label}: non-finite band difference at {p:?}"
+                    );
+                    d
+                })
                 .fold(0.0, f64::max);
             let sorted = |part: fn(f64) -> f64| {
                 let mut values: Vec<f64> = readings.iter().map(|r| part(r / bar)).collect();

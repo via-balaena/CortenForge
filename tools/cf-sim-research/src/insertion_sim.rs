@@ -4824,7 +4824,12 @@ mod tests {
                 let (t0, t1) = (k as f64 / n_steps as f64, (k + 1) as f64 / n_steps as f64);
                 let a = slide_pose_at(&centerline, t0).rotation;
                 let b = slide_pose_at(&centerline, t1).rotation;
-                worst = worst.max(a.rotation_to(&b).angle());
+                let turn = a.rotation_to(&b).angle();
+                assert!(
+                    turn.is_finite(),
+                    "non-finite rotation step at k={k}/{n_steps}: {turn}"
+                );
+                worst = worst.max(turn);
             }
             worst
         };
@@ -5653,7 +5658,7 @@ mod tests {
                 .quality()
                 .signed_volume
                 .iter()
-                .filter(|&&v| v <= 0.0)
+                .filter(|&&v| !v.is_finite() || v <= 0.0)
                 .count()
         };
 
@@ -5720,6 +5725,10 @@ mod tests {
             count_inverted(&g3),
             0,
             "three-layer mesh must have no inverted tets"
+        );
+        assert!(
+            g3.mesh.materials().iter().all(|m| m.mu().is_finite()),
+            "three-layer mesh contains non-finite mu"
         );
         let first_mu = g3.mesh.materials().first().map_or(0.0, Yeoh::mu);
         assert!(
@@ -7811,6 +7820,10 @@ mod tests {
         );
         let rest_positions: Vec<Vec3> = geometry.mesh.positions().to_vec();
         let readouts = contact.per_pair_readout(&geometry.mesh, &rest_positions);
+        assert!(
+            readouts.iter().all(|r| r.position.z.is_finite()),
+            "contact readouts contain non-finite z"
+        );
         let n_lower_half_active = readouts.iter().filter(|r| r.position.z < -0.005).count();
         assert_eq!(
             n_lower_half_active, 0,
@@ -8147,6 +8160,10 @@ mod tests {
             }
             n_far += 1;
             let displacement = (positions_k[vid as usize] - rest).norm();
+            assert!(
+                displacement.is_finite(),
+                "non-finite displacement at vid={vid}: {displacement}"
+            );
             max_far_displacement_m = max_far_displacement_m.max(displacement);
         }
         eprintln!(
@@ -8501,11 +8518,16 @@ mod tests {
     /// adds, which a hand-written field list would silently miss.
     #[test]
     fn the_tolerance_knob_changes_only_the_tolerance() {
+        let debug_without_nan = |value: &dyn std::fmt::Debug| -> String {
+            let text = format!("{value:?}");
+            assert!(!text.contains("NaN"), "Debug output contains NaN: {text}");
+            text
+        };
         let shipped = insertion_solver_config();
         let delegated = insertion_solver_config_at_tol(INSERTION_SOLVE_TOL);
         assert_eq!(
-            format!("{shipped:?}"),
-            format!("{delegated:?}"),
+            debug_without_nan(&shipped),
+            debug_without_nan(&delegated),
             "the shipped config must be exactly the delegated one at the shipped tolerance",
         );
 
@@ -8519,8 +8541,8 @@ mod tests {
         let mut restored = tightened;
         restored.tol = shipped.tol;
         assert_eq!(
-            format!("{restored:?}"),
-            format!("{shipped:?}"),
+            debug_without_nan(&restored),
+            debug_without_nan(&shipped),
             "restoring only `tol` must reproduce the shipped config",
         );
     }
@@ -9829,6 +9851,12 @@ mod tests {
                 a.iter_count, b.iter_count,
                 "step {k}: Newton iteration count"
             );
+            assert!(
+                a.final_residual_norm.is_finite() && b.final_residual_norm.is_finite(),
+                "step {k}: non-finite final residual norm (a={}, b={})",
+                a.final_residual_norm,
+                b.final_residual_norm,
+            );
             assert_eq!(
                 a.final_residual_norm.to_bits(),
                 b.final_residual_norm.to_bits(),
@@ -9925,6 +9953,17 @@ mod tests {
         assert!(
             !shipped.steps.is_empty(),
             "the shipped arm must converge a step, or this half compares nothing",
+        );
+        assert!(
+            shipped.steps[0].x_final.iter().all(|x| x.is_finite()),
+            "shipped step 0 has non-finite x_final",
+        );
+        assert!(
+            stiffer
+                .steps
+                .first()
+                .is_none_or(|s| s.x_final.iter().all(|x| x.is_finite())),
+            "stiffer step 0 has non-finite x_final",
         );
         let differs = shipped.steps.len() != stiffer.steps.len()
             || shipped.steps[0].x_final != stiffer.steps[0].x_final;
@@ -10404,6 +10443,11 @@ mod tests {
             "element energy must be the volume-weighted mean ({} vs {mean})",
             summary.energy_density_j_per_m3,
         );
+        assert!(
+            points.iter().all(|p| p.first_piola_frobenius_pa.is_finite()
+                && p.principal_stretches.iter().all(|s| s.is_finite())),
+            "Gauss-point readouts contain non-finite stress or stretch",
+        );
         let peak = points
             .iter()
             .map(|p| p.first_piola_frobenius_pa)
@@ -10544,7 +10588,9 @@ mod tests {
                 let x = c0 * (1.0 - xi.x - xi.y - xi.z) + c1 * xi.x + c2 * xi.y + c3 * xi.z;
                 let analytic =
                     Matrix3::from_diagonal(&Vec3::new(1.0 + 2.0 * k * (x - x0), 1.0, 1.0));
-                worst = worst.max((point.f - analytic).norm());
+                let err = (point.f - analytic).norm();
+                assert!(err.is_finite(), "element {e}: non-finite F error");
+                worst = worst.max(err);
             }
         }
         assert!(
@@ -11799,6 +11845,17 @@ mod tests {
         // request costs iterations / reaches a smaller residual, or it stalls
         // earlier. Any of those proves the argument reached the solver; none of
         // them pins WHERE.
+        assert!(
+            loose
+                .steps
+                .iter()
+                .all(|s| s.final_residual_norm.is_finite())
+                && tight
+                    .steps
+                    .iter()
+                    .all(|s| s.final_residual_norm.is_finite()),
+            "ramp steps contain non-finite final_residual_norm",
+        );
         let moved = tight.steps.len() != loose.steps.len()
             || loose.steps.iter().zip(tight.steps.iter()).any(|(l, t)| {
                 t.iter_count != l.iter_count

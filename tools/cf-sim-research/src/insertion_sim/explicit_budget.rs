@@ -468,6 +468,10 @@ fn grid_error_on_the_scan(obstacle: &Obstacle, surface: &IndexedMesh, bar: f64) 
         .chain(centroids)
         .map(|p| (p, obstacle.sample([p.x, p.y, p.z]).distance / bar))
         .collect();
+    assert!(
+        readings.iter().all(|&(_, r)| r.is_finite()),
+        "obstacle grid produced non-finite distance readings"
+    );
     let sorted = |part: fn(f64) -> f64| {
         let mut values: Vec<f64> = readings.iter().map(|&(_, r)| part(r)).collect();
         values.sort_by(f64::total_cmp);

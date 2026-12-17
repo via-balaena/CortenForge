@@ -128,8 +128,16 @@ fn on_a_planar_arc_the_pose_as_written_is_the_slide() {
     let tip = slide_pose_at(&centerline, 1.0 - walk / track.length());
     let worst = surface
         .iter()
-        .filter(|p| track.arc_of(**p) + walk <= 100.0)
-        .map(|p| (tip * p - track.slid(*p, walk)).norm())
+        .filter(|p| {
+            let arc = track.arc_of(**p);
+            assert!(arc.is_finite(), "non-finite arc_of at {p:?}: {arc}");
+            arc + walk <= 100.0
+        })
+        .map(|p| {
+            let d = (tip * p - track.slid(*p, walk)).norm();
+            assert!(d.is_finite(), "non-finite slide error at {p:?}: {d}");
+            d
+        })
         .fold(0.0, f64::max);
     assert!(worst < 5e-3, "{worst}");
     // On a coarser sampling the same bound grows with the spacing: 0.09 at h = 0.25.
@@ -140,8 +148,16 @@ fn on_a_planar_arc_the_pose_as_written_is_the_slide() {
     );
     let coarse_worst = surface
         .iter()
-        .filter(|p| track.arc_of(**p) + walk <= 100.0)
-        .map(|p| (coarse_tip * p - track.slid(*p, walk)).norm())
+        .filter(|p| {
+            let arc = track.arc_of(**p);
+            assert!(arc.is_finite(), "non-finite arc_of at {p:?}: {arc}");
+            arc + walk <= 100.0
+        })
+        .map(|p| {
+            let d = (coarse_tip * p - track.slid(*p, walk)).norm();
+            assert!(d.is_finite(), "non-finite coarse slide error at {p:?}: {d}");
+            d
+        })
         .fold(0.0, f64::max);
     assert!(coarse_worst > 0.05 && coarse_worst < 0.1, "{coarse_worst}");
 }
@@ -240,6 +256,7 @@ fn why_the_rigid_path_asks_room_on_the_product_scan() {
             worst_return = worst_return.max((track.slid(back, walk) - node).norm());
             let rooms = [tip.eval(*node), fitted.eval(*node), contact.eval(back)];
             for (m, room) in rooms.into_iter().enumerate() {
+                assert!(room.is_finite(), "non-finite room at m={m}, t={t}: {room}");
                 row[m] = row[m].min(room);
                 lowest[m][n] = lowest[m][n].min(room);
                 if room < deepest[m].0 {

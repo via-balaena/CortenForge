@@ -4392,6 +4392,10 @@ mod tests {
                 noised,
             );
             let rec = recover_friction(&noisy, &[0.06, 0.06]);
+            assert!(
+                rec.iter().all(|g| g.is_finite()),
+                "σ={sigma:.0e}: non-finite recovered friction: {rec:?}",
+            );
             let err = rec
                 .iter()
                 .zip(truth)

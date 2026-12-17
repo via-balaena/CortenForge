@@ -439,9 +439,17 @@ fn grip_try_evaluate_ok_matches_evaluate_when_feasible() {
     let (loss_t, grad_t) = problem
         .try_evaluate(&p)
         .expect("a feasible design must evaluate");
+    assert!(
+        loss_e.is_finite() && loss_t.is_finite(),
+        "losses must be finite (e={loss_e}, t={loss_t})"
+    );
     assert_eq!(loss_e.to_bits(), loss_t.to_bits(), "loss byte-identical");
     assert_eq!(grad_e.len(), grad_t.len(), "gradient length");
     for (k, (a, b)) in grad_e.iter().zip(&grad_t).enumerate() {
+        assert!(
+            a.is_finite() && b.is_finite(),
+            "grad[{k}] must be finite (e={a}, t={b})"
+        );
         assert_eq!(a.to_bits(), b.to_bits(), "grad[{k}] byte-identical");
     }
 }

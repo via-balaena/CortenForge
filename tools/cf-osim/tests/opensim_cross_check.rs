@@ -344,6 +344,12 @@ fn morph_inertia_matches_real_opensim_scaletool() {
                 .find(|b| &b.name == body)
                 .and_then(|b| b.inertia)
                 .unwrap_or_else(|| panic!("realized model has no inertia for '{body}'"));
+            assert!(
+                got.mass.is_finite()
+                    && got.com.iter().all(|c| c.is_finite())
+                    && got.tensor.iter().all(|t| t.is_finite()),
+                "{name}/{body}: non-finite realized inertia: {got:?}"
+            );
             let mut d = (got.mass - want["mass"].as_f64().unwrap()).abs();
             for i in 0..3 {
                 d = d.max((got.com[i] - comp(&want["com"], i)).abs());

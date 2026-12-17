@@ -1149,7 +1149,9 @@ mod tests {
         for i in 0..=200 {
             let x = -0.056 + 0.112 * f64::from(i) / 200.0;
             let p = Point3::new(x, 0.05, 0.0);
-            max_diff = max_diff.max((b_tex.evaluate(&p) - b_plain.evaluate(&p)).abs());
+            let diff = (b_tex.evaluate(&p) - b_plain.evaluate(&p)).abs();
+            assert!(diff.is_finite(), "non-finite canal diff at x={x}: {diff}");
+            max_diff = max_diff.max(diff);
         }
         assert!(
             max_diff > 0.001,

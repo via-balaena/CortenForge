@@ -4579,6 +4579,12 @@ pub(crate) mod tests {
             assert_renders(&harness.ctx, label);
         }
         assert_renders(&harness.ctx, A_QUESTION);
+        assert!(
+            placed
+                .iter()
+                .all(|(_, r)| r.min.x.is_finite() && r.max.x.is_finite()),
+            "modal buttons produced non-finite rects: {placed:?}",
+        );
         let left = placed.iter().map(|(_, r)| r.min.x).fold(f32::MAX, f32::min);
         let right = placed.iter().map(|(_, r)| r.max.x).fold(f32::MIN, f32::max);
         assert!(

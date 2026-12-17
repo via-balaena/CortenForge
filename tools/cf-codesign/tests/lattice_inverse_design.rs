@@ -352,6 +352,10 @@ fn log_norm_stationarity_is_scale_invariant_under_material_scaling() {
         let a_star = |e: f64| 1.0 / (e * kw).sqrt();
         let p = vec![(2.0 * a_star(ke)).ln(), (2.0 * a_star(4.0 * ke)).ln()];
         let (_, g) = t.evaluate(&p);
+        assert!(
+            g.iter().all(|gi| gi.is_finite()),
+            "non-finite gradient: {g:?}"
+        );
         g.iter().fold(0.0_f64, |m, &gi| m.max(gi.abs()))
     };
     let base = log_norm_at_2x_optimum(1.0, 1.0);
@@ -527,6 +531,10 @@ fn indeterminate_uniform_start_strands_no_grower() {
         let (_, grad_p) = target.evaluate(&result.params);
         for (e, (&a, &gp)) in areas.iter().zip(&grad_p).enumerate() {
             let g_phys = gp / a;
+            assert!(
+                a.is_finite() && g_phys.is_finite(),
+                "member {e}: non-finite A={a}, ∂J/∂A={g_phys}"
+            );
             // No member is both thin and wanting to grow (the pathology). A member
             // may have a small negative gradient near convergence, but only at a
             // non-thin area — never the `small AND ∂J/∂A ≪ 0` combination.

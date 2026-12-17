@@ -124,6 +124,10 @@ fn moment_arm_unpins_when_wrap_disengages() {
     let t = tendon_id(&model, "quad");
 
     let disengaged = moment_arm_sweep(&model, t, knee, &[0.7, 0.8, 0.9, 1.0]);
+    assert!(
+        disengaged.iter().all(|s| s.moment_arm.is_finite()),
+        "non-finite unwrapped moment arm: {disengaged:?}"
+    );
     // Not pinned to the radius any more...
     assert!(
         disengaged

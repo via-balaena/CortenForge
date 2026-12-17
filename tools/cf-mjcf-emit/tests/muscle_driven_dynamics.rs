@@ -126,7 +126,12 @@ fn muscle_driven_twin_force_and_torque_vs_opensim() {
                 // is gear-correct (the emit uses gear 1). Static ⇒ tendon velocity 0.
                 let standalone =
                     -millard_path_force(curves, params, data.actuator_length[aid], 0.0, act);
-                worst_force_gap = worst_force_gap.max((force - standalone).abs());
+                let gap = (force - standalone).abs();
+                assert!(
+                    gap.is_finite(),
+                    "{m}: non-finite force gap (force={force}, standalone={standalone})"
+                );
+                worst_force_gap = worst_force_gap.max(gap);
 
                 // Reported: end-to-end knee joint moment vs OpenSim.
                 let arm = coupled_moment_arm(&model, tid, th, eps, &drive);
