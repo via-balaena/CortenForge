@@ -53,6 +53,7 @@
 // depend on it (book L36, Q108).
 #![deny(clippy::iter_over_hash_type)]
 
+mod cad;
 mod error;
 mod obj;
 mod ply;
@@ -62,11 +63,12 @@ mod stl;
 #[cfg(feature = "threemf")]
 mod threemf;
 
+pub use cad::{CadBackend, TessellationOptions, load_step_with, save_step_with};
 pub use error::{IoError, IoResult};
-pub use obj::{load_obj, save_obj};
+pub use obj::{load_obj, load_obj_attributed, save_obj, save_obj_attributed};
 pub use ply::{load_ply, load_ply_attributed, save_ply, save_ply_attributed};
 #[cfg(feature = "step")]
-pub use step::{load_step, save_step};
+pub use step::{TruckCadBackend, load_step, save_step};
 pub use stl::{load_stl, save_stl};
 #[cfg(feature = "threemf")]
 pub use threemf::{load_3mf, save_3mf};

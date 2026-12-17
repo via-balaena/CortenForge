@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use mesh_types::{AttributedMesh, IndexedMesh, Point3};
+use mesh_types::{
+    AttributedMesh, FieldError, FieldLocation, FieldResult, FieldValues, IndexedMesh, Point3,
+};
 
 use crate::Vec3;
 use crate::material::Material;
@@ -134,6 +136,171 @@ pub fn boundary_surface<M: Material>(
     // otherwise compute.
     attr.compute_normals();
     Ok(attr)
+}
+
+/// Extract the boundary surface of a tet mesh and project all fields from a
+/// neutral [`FieldResult`] onto it as per-vertex `extras`.
+///
+/// Supports both [`FieldLocation::Cell`] (per-tet, projected via
+/// [`boundary_surface`]'s volume-weighted / categorical `_id` transfer) and
+/// [`FieldLocation::Vertex`] (per-vertex, attached directly). Vector fields
+/// (`FieldValues::Vector3`) expand into four scalar channels: `<name>_mag`,
+/// `<name>_x`, `<name>_y`, and `<name>_z`.
+///
+/// # Errors
+///
+/// Returns [`VizError::FieldError`] if any field has an empty name, non-finite
+/// value (including `f64 → f32` overflow), unsupported [`FieldLocation::Face`]
+/// location, or length mismatch against `mesh.n_vertices()` / `mesh.n_tets()`.
+pub fn boundary_surface_from_field_result<M: Material>(
+    mesh: &dyn Mesh<M>,
+    result: &FieldResult,
+) -> Result<AttributedMesh, VizError> {
+    validate_field_result_for_mesh(mesh.n_vertices(), mesh.n_tets(), result)?;
+
+    let cell_buffers = collect_cell_scalar_buffers(result);
+    let per_tet_refs: BTreeMap<&str, &[f64]> = cell_buffers
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    let mut attr = boundary_surface(mesh, &per_tet_refs)?;
+
+    // Guard against f64 -> f32 overflow on projected cell fields too.
+    for (name, vals) in &attr.extras {
+        if let Some(index) = vals.iter().position(|v| !v.is_finite()) {
+            return Err(FieldError::NonFiniteValue {
+                name: name.clone(),
+                index,
+            }
+            .into());
+        }
+    }
+
+    attach_vertex_fields_to_surface(result, &mut attr)?;
+    Ok(attr)
+}
+
+/// Validate every field in `result` against a volumetric mesh's entity counts.
+fn validate_field_result_for_mesh(
+    n_verts: usize,
+    n_tets: usize,
+    result: &FieldResult,
+) -> Result<(), VizError> {
+    for (name, series) in &result.fields {
+        if name.is_empty() {
+            return Err(FieldError::EmptyName.into());
+        }
+        if let Some(index) = series.values.first_non_finite() {
+            return Err(FieldError::NonFiniteValue {
+                name: name.clone(),
+                index,
+            }
+            .into());
+        }
+        let expected = match series.location {
+            FieldLocation::Vertex => n_verts,
+            FieldLocation::Cell => n_tets,
+            other => {
+                return Err(FieldError::UnsupportedLocation {
+                    name: name.clone(),
+                    location: other,
+                    context: "volumetric sim-soft Mesh",
+                }
+                .into());
+            }
+        };
+        let actual = series.values.len();
+        if actual != expected {
+            return Err(FieldError::LengthMismatch {
+                name: name.clone(),
+                location: series.location,
+                expected,
+                actual,
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Flatten `FieldLocation::Cell` scalar and vector fields into named per-tet `Vec<f64>` buffers.
+fn collect_cell_scalar_buffers(result: &FieldResult) -> Vec<(String, Vec<f64>)> {
+    let mut cell_buffers: Vec<(String, Vec<f64>)> = Vec::new();
+    for (name, series) in &result.fields {
+        if series.location != FieldLocation::Cell {
+            continue;
+        }
+        match &series.values {
+            FieldValues::Scalar(vals) => {
+                cell_buffers.push((name.clone(), vals.clone()));
+            }
+            FieldValues::Vector3(vecs) => {
+                cell_buffers.push((
+                    format!("{name}_mag"),
+                    vecs.iter().map(nalgebra::Matrix::norm).collect(),
+                ));
+                cell_buffers.push((format!("{name}_x"), vecs.iter().map(|v| v.x).collect()));
+                cell_buffers.push((format!("{name}_y"), vecs.iter().map(|v| v.y).collect()));
+                cell_buffers.push((format!("{name}_z"), vecs.iter().map(|v| v.z).collect()));
+            }
+            _ => {}
+        }
+    }
+    cell_buffers
+}
+
+/// Cast a finite `f64` to `f32`, returning an error on overflow to non-finite `f32`.
+// Truncation from f64 to f32 is the documented viewer/PLY conversion, immediately
+// followed by an explicit finiteness check.
+#[allow(clippy::cast_possible_truncation)]
+fn cast_finite_f32(name: &str, index: usize, value: f64) -> Result<f32, FieldError> {
+    let out = value as f32;
+    if !out.is_finite() {
+        return Err(FieldError::NonFiniteValue {
+            name: name.to_owned(),
+            index,
+        });
+    }
+    Ok(out)
+}
+
+/// Project validated `FieldLocation::Vertex` fields from `result` onto `attr.extras`.
+fn attach_vertex_fields_to_surface(
+    result: &FieldResult,
+    attr: &mut AttributedMesh,
+) -> Result<(), VizError> {
+    for (name, series) in &result.fields {
+        if series.location != FieldLocation::Vertex {
+            continue;
+        }
+        match &series.values {
+            FieldValues::Scalar(vals) => {
+                let mut converted = Vec::with_capacity(vals.len());
+                for (index, &v) in vals.iter().enumerate() {
+                    converted.push(cast_finite_f32(name, index, v)?);
+                }
+                attr.extras.insert(name.clone(), converted);
+            }
+            FieldValues::Vector3(vecs) => {
+                let mut mag = Vec::with_capacity(vecs.len());
+                let mut xs = Vec::with_capacity(vecs.len());
+                let mut ys = Vec::with_capacity(vecs.len());
+                let mut zs = Vec::with_capacity(vecs.len());
+                for (index, v) in vecs.iter().enumerate() {
+                    mag.push(cast_finite_f32(name, index, v.norm())?);
+                    xs.push(cast_finite_f32(name, index, v.x)?);
+                    ys.push(cast_finite_f32(name, index, v.y)?);
+                    zs.push(cast_finite_f32(name, index, v.z)?);
+                }
+                attr.extras.insert(format!("{name}_mag"), mag);
+                attr.extras.insert(format!("{name}_x"), xs);
+                attr.extras.insert(format!("{name}_y"), ys);
+                attr.extras.insert(format!("{name}_z"), zs);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Intersect a tet mesh with an axis-aligned plane via marching-tetrahedra.

@@ -108,7 +108,9 @@ mod scalar_transfer;
 #[cfg(test)]
 mod tests;
 
-pub use analysis::{boundary_surface, slab_cut, slab_cut_deformed};
+pub use analysis::{
+    boundary_surface, boundary_surface_from_field_result, slab_cut, slab_cut_deformed,
+};
 pub use design::{
     design_scene, design_scene_deformed, design_slab_cut, design_surface, design_surface_deformed,
 };

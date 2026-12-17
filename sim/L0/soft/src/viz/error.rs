@@ -30,6 +30,14 @@ pub enum VizError {
         /// Length actually supplied.
         actual: usize,
     },
+    /// A [`mesh_types::FieldResult`] failed validation or projection.
+    FieldError(mesh_types::FieldError),
+}
+
+impl From<mesh_types::FieldError> for VizError {
+    fn from(err: mesh_types::FieldError) -> Self {
+        Self::FieldError(err)
+    }
 }
 
 impl std::fmt::Display for VizError {
@@ -54,6 +62,7 @@ impl std::fmt::Display for VizError {
                 "per-vertex field has length {actual}, expected {expected} \
                  (= analysis_mesh.n_vertices())"
             ),
+            Self::FieldError(e) => write!(f, "field result error: {e}"),
         }
     }
 }

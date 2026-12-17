@@ -41,14 +41,38 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use mesh_types::{IndexedMesh, Point3};
+use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use truck_meshalgo::prelude::*;
 use truck_polymesh::PolygonMesh;
 use truck_stepio::r#in::Table;
 
+use crate::cad::{CadBackend, TessellationOptions};
 use crate::error::{IoError, IoResult};
 
-/// Load a mesh from a STEP file.
+/// Built-in [`CadBackend`] powered by the pure-Rust `truck` B-rep kernel.
+///
+/// Honors [`TessellationOptions::chord_tolerance`] when specified (falling back
+/// to `0.001 × shell bounding-box diameter`) and records each imported B-rep
+/// shell's triangle indices under `face_groups["shell_<id>"]`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TruckCadBackend;
+
+impl CadBackend for TruckCadBackend {
+    fn name(&self) -> &'static str {
+        "truck"
+    }
+
+    fn load_step(&self, path: &Path, options: &TessellationOptions) -> IoResult<AttributedMesh> {
+        options.validate()?;
+        load_step_attributed_truck(path, options)
+    }
+
+    fn save_step(&self, mesh: &AttributedMesh, path: &Path) -> IoResult<()> {
+        save_step(&mesh.geometry, path)
+    }
+}
+
+/// Load a mesh from a STEP file using [`TruckCadBackend`] with adaptive defaults.
 ///
 /// Reads a STEP file, extracts B-rep geometry using the truck CAD kernel,
 /// and tessellates it into a triangle mesh.
@@ -73,7 +97,15 @@ use crate::error::{IoError, IoResult};
 /// println!("Loaded {} faces from STEP", mesh.faces.len());
 /// ```
 pub fn load_step<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
-    let path = path.as_ref();
+    Ok(load_step_attributed_truck(path.as_ref(), &TessellationOptions::default())?.geometry)
+}
+
+/// Internal `truck`-backed STEP loader returning an [`AttributedMesh`] with
+/// per-shell `face_groups`.
+fn load_step_attributed_truck(
+    path: &Path,
+    options: &TessellationOptions,
+) -> IoResult<AttributedMesh> {
     let step_string = std::fs::read_to_string(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             IoError::FileNotFound {
@@ -98,39 +130,51 @@ pub fn load_step<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
     let table = Table::from_data_section(&exchange.data[0]);
 
     // Extract shells and tessellate them
-    let mut mesh = IndexedMesh::new();
+    let mut attr = AttributedMesh::new(IndexedMesh::new());
 
     // In the order of their ids: the table holds them in a hash map, whose
     // order varies from run to run.
     let mut shells: Vec<_> = table.shell.iter().collect();
     shells.sort_unstable_by_key(|&(id, _)| *id);
-    for (_, shell_holder) in shells {
+    for (shell_id, shell_holder) in shells {
         // Convert to compressed shell
         let Ok(compressed_shell) = table.to_compressed_shell(shell_holder) else {
             continue; // Skip shells that fail to convert
         };
 
         // Tessellate the shell
-        // First pass to get bounding box for tolerance calculation
-        let pre_mesh = compressed_shell.robust_triangulation(0.01);
-        let poly = pre_mesh.to_polygon();
-        let bdd = poly.bounding_box();
-
-        // Second pass with tolerance based on bounding box diameter
-        let tolerance = bdd.diameter() * 0.001;
+        let tolerance = options.chord_tolerance.unwrap_or_else(|| {
+            // First pass to get bounding box for adaptive tolerance calculation
+            let pre_mesh = compressed_shell.robust_triangulation(0.01);
+            let poly = pre_mesh.to_polygon();
+            let bdd = poly.bounding_box();
+            let adaptive = bdd.diameter() * 0.001;
+            if adaptive.is_finite() && adaptive > 0.0 {
+                adaptive
+            } else {
+                0.01
+            }
+        });
         let tessellated = compressed_shell.robust_triangulation(tolerance);
         let poly_mesh = tessellated.to_polygon();
 
-        append_polymesh_to_indexed(&poly_mesh, &mut mesh);
+        let face_start = attr.geometry.faces.len();
+        append_polymesh_to_indexed(&poly_mesh, &mut attr.geometry);
+        let face_end = attr.geometry.faces.len();
+        if face_end > face_start {
+            let group_faces: Vec<u32> = (face_start as u32..face_end as u32).collect();
+            attr.insert_face_group(format!("shell_{shell_id}"), group_faces)
+                .map_err(|e| IoError::invalid_content(e.to_string()))?;
+        }
     }
 
-    if mesh.vertices.is_empty() {
+    if attr.geometry.vertices.is_empty() {
         return Err(IoError::invalid_content(
             "STEP file contains no geometry or tessellation failed",
         ));
     }
 
-    Ok(mesh)
+    Ok(attr)
 }
 
 /// Append a truck `PolygonMesh` to our `IndexedMesh`.
@@ -342,5 +386,21 @@ mod tests {
             // but should not panic
             let _ = result;
         }
+    }
+
+    #[test]
+    fn truck_backend_trait_interface() {
+        let backend = TruckCadBackend;
+        assert_eq!(backend.name(), "truck");
+        let missing = backend.load_step(
+            Path::new("nonexistent_truck_backend_12345.step"),
+            &TessellationOptions::default(),
+        );
+        assert!(matches!(missing, Err(IoError::FileNotFound { .. })));
+
+        let empty = AttributedMesh::default();
+        let dir = tempfile::tempdir().unwrap();
+        let err = backend.save_step(&empty, &dir.path().join("empty.step"));
+        assert!(err.is_err());
     }
 }

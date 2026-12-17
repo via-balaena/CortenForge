@@ -1534,3 +1534,107 @@ fn design_slab_cut_categorical_id_stays_integer() {
         );
     }
 }
+
+#[test]
+fn boundary_surface_from_field_result_projects_cell_and_vertex_fields() {
+    use mesh_types::{FieldLocation, FieldResult};
+
+    let field = MaterialField::skeleton_default();
+    let mesh = HandBuiltTetMesh::two_tet_shared_face(&field);
+
+    let mut result = FieldResult::new();
+    result
+        .insert_scalar(
+            "psi",
+            FieldLocation::Cell,
+            vec![10.0, 20.0],
+            Some("J/m^3".to_owned()),
+        )
+        .unwrap();
+    result
+        .insert_vector3(
+            "flux",
+            FieldLocation::Cell,
+            vec![Vec3::new(3.0, 4.0, 0.0), Vec3::new(3.0, 4.0, 0.0)],
+            None,
+        )
+        .unwrap();
+    result
+        .insert_scalar("zone_id", FieldLocation::Cell, vec![1.0, 2.0], None)
+        .unwrap();
+    result
+        .insert_scalar(
+            "temperature",
+            FieldLocation::Vertex,
+            vec![300.0, 301.0, 302.0, 303.0, 304.0],
+            Some("K".to_owned()),
+        )
+        .unwrap();
+    result
+        .insert_vector3(
+            "disp",
+            FieldLocation::Vertex,
+            vec![Vec3::new(0.0, 3.0, 4.0); mesh.n_vertices()],
+            Some("m".to_owned()),
+        )
+        .unwrap();
+
+    let attr = boundary_surface_from_field_result(&mesh, &result).unwrap();
+    assert_eq!(attr.vertex_count(), mesh.n_vertices());
+    assert_eq!(attr.face_count(), mesh.boundary_faces().len());
+    assert!(attr.normals.is_some());
+    assert_eq!(attr.extras["psi"].len(), mesh.n_vertices());
+    assert!((attr.extras["flux_mag"][0] - 5.0).abs() < 1e-5);
+    assert!((attr.extras["flux_x"][0] - 3.0).abs() < 1e-5);
+    assert!((attr.extras["flux_y"][0] - 4.0).abs() < 1e-5);
+    assert!((attr.extras["temperature"][4] - 304.0).abs() < 1e-5);
+    assert!((attr.extras["disp_mag"][0] - 5.0).abs() < 1e-5);
+    for &z in &attr.extras["zone_id"] {
+        assert!(
+            z == 1.0 || z == 2.0,
+            "categorical zone_id must stay integer: {z}"
+        );
+    }
+}
+
+#[test]
+fn boundary_surface_from_field_result_rejects_bad_location_length_and_overflow() {
+    use mesh_types::{FieldError, FieldLocation, FieldResult};
+
+    let field = MaterialField::skeleton_default();
+    let mesh = SingleTetMesh::new(&field);
+
+    let mut face_res = FieldResult::new();
+    face_res
+        .insert_scalar("p", FieldLocation::Face, vec![1.0; 4], None)
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&mesh, &face_res).unwrap_err(),
+        VizError::FieldError(FieldError::UnsupportedLocation {
+            location: FieldLocation::Face,
+            ..
+        })
+    ));
+
+    let mut wrong_len = FieldResult::new();
+    wrong_len
+        .insert_scalar("psi", FieldLocation::Cell, vec![1.0, 2.0], None)
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&mesh, &wrong_len).unwrap_err(),
+        VizError::FieldError(FieldError::LengthMismatch {
+            expected: 1,
+            actual: 2,
+            ..
+        })
+    ));
+
+    let mut overflow = FieldResult::new();
+    overflow
+        .insert_scalar("huge", FieldLocation::Vertex, vec![1e300; 4], None)
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&mesh, &overflow).unwrap_err(),
+        VizError::FieldError(FieldError::NonFiniteValue { .. })
+    ));
+}

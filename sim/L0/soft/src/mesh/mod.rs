@@ -21,12 +21,14 @@ use crate::Vec3;
 use crate::material::{BuildableFromField, Material, MaterialField, NeoHookean};
 
 pub mod enrich;
+pub mod exchange;
 pub mod hand_built;
 pub mod quality;
 pub mod single_tet;
 pub mod tet10_mesh;
 
 pub use enrich::{Tet10Topology, enrich_tet4_to_tet10};
+pub use exchange::{ImportedTetMesh, TetMeshImportError, export_tet_mesh};
 pub use hand_built::HandBuiltTetMesh;
 pub use single_tet::SingleTetMesh;
 pub use tet10_mesh::Tet10Mesh;

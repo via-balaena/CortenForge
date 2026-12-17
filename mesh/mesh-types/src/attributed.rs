@@ -38,6 +38,45 @@ impl core::fmt::Display for AttributeMismatchError {
 
 impl std::error::Error for AttributeMismatchError {}
 
+/// Returned from [`AttributedMesh::insert_face_group`] when a face group
+/// name is empty or references an out-of-bounds face index.
+///
+/// Marked `#[non_exhaustive]` so additional validation failures can be added
+/// without breaking downstream matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FaceGroupError {
+    /// Face group name was empty.
+    EmptyName,
+    /// A face index exceeds `geometry.face_count() - 1`.
+    FaceIndexOutOfBounds {
+        /// Name of the group being inserted.
+        name: String,
+        /// The out-of-bounds face index.
+        index: u32,
+        /// Number of faces in the mesh.
+        face_count: usize,
+    },
+}
+
+impl core::fmt::Display for FaceGroupError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::EmptyName => f.write_str("face group name must not be empty"),
+            Self::FaceIndexOutOfBounds {
+                name,
+                index,
+                face_count,
+            } => write!(
+                f,
+                "face group `{name}` references face index {index}, but mesh has {face_count} faces"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FaceGroupError {}
+
 /// A mesh with domain-specific per-vertex attributes.
 ///
 /// Wraps [`cf_geometry::IndexedMesh`] (positions + faces) with optional
@@ -115,6 +154,19 @@ pub struct AttributedMesh {
     /// deterministic — important for serialization, golden-file tests,
     /// and PLY field-data export.
     pub extras: BTreeMap<String, Vec<f32>>,
+
+    /// Named groups of triangle face indices (0-based into `geometry.faces`).
+    ///
+    /// Carries semantic surface regions from B-rep / CAD kernels (e.g.
+    /// `"inlet"`, `"fixed_base"`, `"mounting_boss"`) or Wavefront OBJ `g`/`o`
+    /// groups so downstream boundary conditions, material assignments, and
+    /// contact surfaces can address regions by name.
+    ///
+    /// Use [`Self::insert_face_group`] for bounds-validated insertion; direct
+    /// mutation requires the caller to maintain `index < face_count()`.
+    /// `BTreeMap` preserves deterministic iteration order across runs.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub face_groups: BTreeMap<String, Vec<u32>>,
 }
 
 impl AttributedMesh {
@@ -131,6 +183,7 @@ impl AttributedMesh {
             offsets: None,
             uvs: None,
             extras: BTreeMap::new(),
+            face_groups: BTreeMap::new(),
         }
     }
 
@@ -160,6 +213,64 @@ impl AttributedMesh {
         }
         self.extras.insert(name, values);
         Ok(())
+    }
+
+    /// Insert a named face group, validating the name and every face index.
+    ///
+    /// On success, the group is stored under `name` and any previous group
+    /// with the same name is replaced.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FaceGroupError::EmptyName`] if `name` is empty, or
+    /// [`FaceGroupError::FaceIndexOutOfBounds`] if any face index is
+    /// `>= self.face_count()`. The mesh is left unchanged on error.
+    pub fn insert_face_group(
+        &mut self,
+        name: impl Into<String>,
+        faces: Vec<u32>,
+    ) -> Result<(), FaceGroupError> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(FaceGroupError::EmptyName);
+        }
+        let face_count = self.face_count();
+        for &index in &faces {
+            if (index as usize) >= face_count {
+                return Err(FaceGroupError::FaceIndexOutOfBounds {
+                    name,
+                    index,
+                    face_count,
+                });
+            }
+        }
+        self.face_groups.insert(name, faces);
+        Ok(())
+    }
+
+    /// Look up the face indices belonging to a named group.
+    #[must_use]
+    pub fn face_group(&self, name: &str) -> Option<&[u32]> {
+        self.face_groups.get(name).map(Vec::as_slice)
+    }
+
+    /// Return the sorted, deduplicated vertex indices referenced by faces in
+    /// the named group, or `None` if no group with `name` exists.
+    ///
+    /// Any out-of-bounds face index introduced by direct field mutation is
+    /// skipped rather than panicking.
+    #[must_use]
+    pub fn face_group_vertices(&self, name: &str) -> Option<Vec<u32>> {
+        let faces = self.face_groups.get(name)?;
+        let mut verts = Vec::with_capacity(faces.len().saturating_mul(3));
+        for &face_idx in faces {
+            if let Some(&tri) = self.geometry.faces.get(face_idx as usize) {
+                verts.extend_from_slice(&tri);
+            }
+        }
+        verts.sort_unstable();
+        verts.dedup();
+        Some(verts)
     }
 
     /// Returns the number of vertices.
@@ -397,5 +508,66 @@ mod tests {
 
         assert_eq!(restored.extras.len(), 1);
         assert_eq!(restored.extras.get("stress"), Some(&stress));
+    }
+
+    #[test]
+    fn face_groups_default_empty() {
+        let mesh = AttributedMesh::new(unit_cube());
+        assert!(mesh.face_groups.is_empty());
+        assert_eq!(mesh.face_group("top"), None);
+        assert_eq!(mesh.face_group_vertices("top"), None);
+    }
+
+    #[test]
+    fn insert_face_group_validates_and_resolves_vertices() {
+        let mut mesh = AttributedMesh::new(unit_cube());
+        mesh.insert_face_group("top", vec![0, 1]).unwrap();
+        assert_eq!(mesh.face_group("top"), Some(&[0, 1][..]));
+
+        let verts = mesh.face_group_vertices("top").unwrap();
+        assert!(!verts.is_empty());
+        assert!(verts.windows(2).all(|w| w[0] < w[1]));
+        for &face_idx in &[0_usize, 1] {
+            for v in mesh.geometry.faces[face_idx] {
+                assert!(verts.contains(&v));
+            }
+        }
+    }
+
+    #[test]
+    fn insert_face_group_rejects_empty_name_and_oob() {
+        let mut mesh = AttributedMesh::new(unit_cube());
+        let err = mesh.insert_face_group("", vec![0]).unwrap_err();
+        assert_eq!(err, FaceGroupError::EmptyName);
+        assert!(err.to_string().contains("empty"));
+
+        let oob = mesh.insert_face_group("bad", vec![0, 12]).unwrap_err();
+        assert_eq!(
+            oob,
+            FaceGroupError::FaceIndexOutOfBounds {
+                name: "bad".to_owned(),
+                index: 12,
+                face_count: 12,
+            }
+        );
+        assert!(oob.to_string().contains("bad"));
+        assert!(mesh.face_groups.is_empty());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn face_groups_round_trip_and_default_on_legacy_json() {
+        let mut mesh = AttributedMesh::new(unit_cube());
+        mesh.insert_face_group("base", vec![0, 1]).unwrap();
+
+        let json = serde_json::to_string(&mesh).unwrap();
+        let restored: AttributedMesh = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.face_group("base"), Some(&[0, 1][..]));
+
+        // Legacy serialized AttributedMesh without `face_groups` key must deserialize.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value.as_object_mut().unwrap().remove("face_groups");
+        let legacy: AttributedMesh = serde_json::from_value(value).unwrap();
+        assert!(legacy.face_groups.is_empty());
     }
 }

@@ -32,8 +32,8 @@
 //! # Module Organization
 //!
 //! ## Foundation
-//! - [`types`] - Core data structures: `IndexedMesh`, `Triangle`, `Aabb`, `AttributedMesh`
-//! - [`io`] - File I/O for STL, OBJ, PLY, 3MF formats
+//! - [`types`] - Core data structures: `IndexedMesh`, `Triangle`, `Aabb`, `AttributedMesh`, `TetMesh`, `FieldResult`
+//! - [`io`] - File I/O for STL, OBJ (with face groups), PLY, 3MF, and pluggable STEP (`CadBackend`)
 //!
 //! ## Core Operations
 //! - [`repair`] - Mesh validation and repair (holes, winding, intersections)
@@ -106,11 +106,15 @@ pub use mesh_lattice as lattice;
 pub mod prelude {
     // Core types
     pub use mesh_types::{
-        Aabb, AttributedMesh, Bounded, IndexedMesh, Point3, Triangle, VertexColor,
+        Aabb, AttributedMesh, Bounded, FieldLocation, FieldResult, FieldSeries, FieldValues,
+        IndexedMesh, Point3, TetMesh, Triangle, VertexColor,
     };
 
     // I/O
-    pub use mesh_io::{MeshFormat, load_mesh, save_mesh};
+    pub use mesh_io::{
+        CadBackend, MeshFormat, TessellationOptions, load_mesh, load_obj_attributed,
+        load_step_with, save_mesh, save_obj_attributed, save_step_with,
+    };
 
     // Repair. `WindingCensus` comes along because `MeshReport` now has a public
     // field of that type, which a prelude-only consumer could otherwise read
@@ -140,6 +144,12 @@ mod tests {
         let mesh = IndexedMesh::new();
         assert_eq!(mesh.vertex_count(), 0);
         assert_eq!(mesh.face_count(), 0);
+        let tet = TetMesh::default();
+        assert!(tet.is_empty());
+        let field = FieldResult::new();
+        assert!(field.fields.is_empty());
+        let opts = TessellationOptions::default();
+        assert!(opts.validate().is_ok());
     }
 
     #[test]
