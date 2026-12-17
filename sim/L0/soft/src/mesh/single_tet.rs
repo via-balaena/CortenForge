@@ -135,8 +135,10 @@ impl<M: BuildableFromField> Mesh<M> for SingleTetMesh<M> {
         if self.n_vertices() != other.n_vertices() {
             return false;
         }
-        // SingleTetMesh has exactly one tet; a general multi-tet
-        // `TetMesh` impl will iterate all tets in Phase A proper.
-        self.n_tets() == 0 || self.tet_vertices(0) == other.tet_vertices(0)
+        // SingleTetMesh has exactly one linear tet; require matching corners
+        // and no quadratic midside nodes on `other`.
+        self.n_tets() == 0
+            || (self.tet_vertices(0) == other.tet_vertices(0)
+                && other.tet_midside_nodes(0).is_none())
     }
 }

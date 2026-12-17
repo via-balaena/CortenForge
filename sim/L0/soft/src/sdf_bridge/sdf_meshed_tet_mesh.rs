@@ -668,7 +668,9 @@ impl<M: BuildableFromField> Mesh<M> for SdfMeshedTetMesh<M> {
             return false;
         }
         for tet_id in 0..self.n_tets() as TetId {
-            if self.tet_vertices(tet_id) != other.tet_vertices(tet_id) {
+            if self.tet_vertices(tet_id) != other.tet_vertices(tet_id)
+                || other.tet_midside_nodes(tet_id).is_some()
+            {
                 return false;
             }
         }

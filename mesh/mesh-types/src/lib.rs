@@ -3,7 +3,9 @@
 //! This crate provides the foundational types for mesh processing:
 //!
 //! - [`IndexedMesh`] - Indexed triangle mesh from cf-geometry (positions + faces)
-//! - [`AttributedMesh`] - Mesh with per-vertex attributes (normals, colors, zones)
+//! - [`AttributedMesh`] - Mesh with per-vertex attributes (normals, colors, zones) and named face groups
+//! - [`TetMesh`] - Neutral volumetric tetrahedral mesh (Tet4 / Tet10) with cell and boundary groups
+//! - [`FieldResult`] - Neutral scalar/vector field exchange container for solvers and viewers
 //! - [`Triangle`] - A concrete triangle with vertex positions (from cf-geometry)
 //! - [`Aabb`] - Axis-aligned bounding box (from cf-geometry)
 //! - [`Bounded`] - Trait for types that have a bounding box (from cf-geometry)
@@ -56,15 +58,19 @@
 #![warn(clippy::pedantic)]
 
 mod attributed;
+mod field_result;
 mod mesh;
+mod tet_mesh;
 mod vertex;
 
 // Re-export geometric primitives from cf-geometry (canonical source)
 pub use cf_geometry::{Aabb, Bounded, IndexedMesh, Triangle};
 
 // Re-export mesh-types domain types
-pub use attributed::{AttributeMismatchError, AttributedMesh};
+pub use attributed::{AttributeMismatchError, AttributedMesh, FaceGroupError};
+pub use field_result::{FieldError, FieldLocation, FieldResult, FieldSeries, FieldValues};
 pub use mesh::{place_on_z_zero, unit_cube};
+pub use tet_mesh::{TetMesh, TetMeshError};
 pub use vertex::VertexColor;
 
 // Re-export nalgebra types for convenience

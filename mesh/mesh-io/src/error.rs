@@ -57,16 +57,26 @@ pub enum IoError {
 
     /// Invalid per-vertex attribute name for the target file format.
     ///
-    /// Returned by attributed writers (e.g., [`crate::save_ply_attributed`])
-    /// when an `extras` key collides with a format-reserved property name,
-    /// contains whitespace or non-printable bytes, is empty, or is a
-    /// format keyword.
+    /// Returned by attributed writers (e.g., [`crate::save_ply_attributed`],
+    /// [`crate::save_obj_attributed`]) when an attribute or group name collides
+    /// with a format-reserved keyword, contains whitespace or non-printable
+    /// bytes, or is empty.
     #[error("invalid attribute name `{name}`: {reason}")]
     InvalidAttributeName {
         /// The attribute name that was rejected.
         name: String,
         /// Why the name was rejected.
         reason: &'static str,
+    },
+
+    /// Operation is not supported by the selected backend (e.g., a read-only
+    /// [`crate::CadBackend`] asked to run `save_step`).
+    #[error("backend `{backend}` does not support `{operation}`")]
+    UnsupportedOperation {
+        /// Human-readable backend name.
+        backend: String,
+        /// Name of the unsupported operation.
+        operation: &'static str,
     },
 
     /// I/O error from the standard library.

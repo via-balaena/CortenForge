@@ -6,11 +6,12 @@
 //! one defaulted additive channel, [`Mesh::tet_midside_nodes`], that a
 //! quadratic ([`Tet10`](crate::element::Tet10)) mesh uses to surface its
 //! edge-midpoint nodes (Tet10 ladder rung 3a; linear meshes keep the
-//! `None` default). Four impls: [`SingleTetMesh`] (1 tet, walking-
+//! `None` default). Five impls: [`SingleTetMesh`] (1 tet, walking-
 //! skeleton spec §2), [`HandBuiltTetMesh`] (multi-tet hand-authored
 //! scenes — Phase 2/4/5 gate fixtures), `SdfMeshedTetMesh` (Phase 3
 //! BCC-plus-Labelle-Shewchuk Isosurface Stuffing pipeline; lives in
-//! `sdf_bridge`), and [`Tet10Mesh`] (the enriched quadratic mesh).
+//! `sdf_bridge`), [`Tet10Mesh`] (the enriched quadratic mesh), and
+//! [`ImportedTetMesh`] (external [`mesh_types::TetMesh`] exchange).
 
 use std::collections::HashMap;
 
@@ -21,12 +22,14 @@ use crate::Vec3;
 use crate::material::{BuildableFromField, Material, MaterialField, NeoHookean};
 
 pub mod enrich;
+pub mod exchange;
 pub mod hand_built;
 pub mod quality;
 pub mod single_tet;
 pub mod tet10_mesh;
 
 pub use enrich::{Tet10Topology, enrich_tet4_to_tet10};
+pub use exchange::{ImportedTetMesh, TetMeshImportError, export_tet_mesh};
 pub use hand_built::HandBuiltTetMesh;
 pub use single_tet::SingleTetMesh;
 pub use tet10_mesh::Tet10Mesh;

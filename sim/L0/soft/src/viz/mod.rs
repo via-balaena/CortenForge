@@ -1,6 +1,6 @@
 //! FEM-grade visualization helpers for soft-body meshes.
 //!
-//! Six primitives, organised by which mesh drives the display geometry:
+//! Primitives organised by which mesh drives the display geometry:
 //!
 //! ## Analysis-mesh primitives (F1)
 //!
@@ -12,6 +12,9 @@
 //!   from [`Mesh::boundary_faces`](crate::mesh::Mesh::boundary_faces) and emits it as a triangulated 3D
 //!   surface coloured by per-vertex scalars (volume-weighted averaged
 //!   from per-tet scalars).
+//! - [`boundary_surface_from_field_result`] projects a neutral
+//!   [`mesh_types::FieldResult`] (both per-cell and per-vertex scalar /
+//!   3-vector fields) onto the boundary surface as per-vertex `extras`.
 //! - [`slab_cut`] intersects the tet mesh with an axis-aligned plane
 //!   via marching-tetrahedra and emits the cross-section polygon as
 //!   a triangle mesh, with per-vertex scalars linearly interpolated
@@ -108,7 +111,9 @@ mod scalar_transfer;
 #[cfg(test)]
 mod tests;
 
-pub use analysis::{boundary_surface, slab_cut, slab_cut_deformed};
+pub use analysis::{
+    boundary_surface, boundary_surface_from_field_result, slab_cut, slab_cut_deformed,
+};
 pub use design::{
     design_scene, design_scene_deformed, design_slab_cut, design_surface, design_surface_deformed,
 };

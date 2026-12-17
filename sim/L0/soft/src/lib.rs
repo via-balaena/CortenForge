@@ -64,9 +64,10 @@ pub use material::{
     free_transverse_uniaxial,
 };
 pub use mesh::{
-    HandBuiltTetMesh, Mesh, MeshAdjacency, QualityMetrics, SingleTetMesh, Tet10Mesh, Tet10Topology,
-    TetId, VertexId, boundary_faces_on_isosurface, boundary_vertex_areas, enrich_tet4_to_tet10,
-    referenced_vertex_mask, referenced_vertices,
+    HandBuiltTetMesh, ImportedTetMesh, Mesh, MeshAdjacency, QualityMetrics, SingleTetMesh,
+    Tet10Mesh, Tet10Topology, TetId, TetMeshImportError, VertexId, boundary_faces_on_isosurface,
+    boundary_vertex_areas, enrich_tet4_to_tet10, export_tet_mesh, referenced_vertex_mask,
+    referenced_vertices,
 };
 pub use observable::{BasicObservable, Observable, PressureField, StressField, TemperatureField};
 pub use readout::{
@@ -85,8 +86,9 @@ pub use solver::{
     LmConfig, NewtonStep, Solver, SolverConfig, SolverFailure,
 };
 pub use viz::{
-    Plane, VizError, boundary_surface, design_scene, design_scene_deformed, design_slab_cut,
-    design_surface, design_surface_deformed, slab_cut, slab_cut_deformed,
+    Plane, VizError, boundary_surface, boundary_surface_from_field_result, design_scene,
+    design_scene_deformed, design_slab_cut, design_surface, design_surface_deformed, slab_cut,
+    slab_cut_deformed,
 };
 
 /// Three-component column vector in world space, `f64`. Matches
