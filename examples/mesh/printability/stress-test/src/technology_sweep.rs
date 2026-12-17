@@ -535,6 +535,12 @@ fn verify_fixture_geometry(mesh: &IndexedMesh) {
     }
 
     // (3) Mesh bounding box: full outer extent.
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "verify_fixture_geometry: mesh contains non-finite vertices",
+    );
     let min_x = mesh
         .vertices
         .iter()

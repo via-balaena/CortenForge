@@ -565,11 +565,20 @@ fn build_tet_records(snapshot: &SceneSnapshot) -> Vec<TetRecord> {
 /// row 6's `max_stretch_deviation` in
 /// `examples/sim-soft/stretch/stress-test/src/multi_element.rs`.
 fn max_stretch_deviation(f: &Matrix3<f64>) -> f64 {
+    if !f.iter().all(|c| c.is_finite()) {
+        return f64::NAN;
+    }
     let svd = f.svd_unordered(false, false);
     svd.singular_values
         .iter()
         .map(|s| (s - 1.0).abs())
-        .fold(0.0_f64, f64::max)
+        .fold(0.0_f64, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        })
 }
 
 fn probe_f() -> Matrix3<f64> {

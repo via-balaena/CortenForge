@@ -1059,6 +1059,10 @@ fn mesh_bbox(mesh: &IndexedMesh) -> (Point3<f64>, Point3<f64>) {
     let mut mn = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut mx = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for v in &mesh.vertices {
+        assert!(
+            v.coords.iter().all(|c| c.is_finite()),
+            "mesh_bbox: mesh contains non-finite vertex: {v:?}",
+        );
         mn.x = mn.x.min(v.x);
         mn.y = mn.y.min(v.y);
         mn.z = mn.z.min(v.z);

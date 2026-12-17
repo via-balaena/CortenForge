@@ -365,11 +365,14 @@ fn check_11_normal_unit_length() -> (u32, u32) {
     for (name, _, hit) in &hits {
         let norm = hit.normal.norm();
         let err = (norm - 1.0).abs();
-        if err > worst_err {
+        if !err.is_finite() {
+            worst_err = f64::NAN;
+            worst_name = name;
+        } else if err > worst_err {
             worst_err = err;
             worst_name = name;
         }
-        if err > 0.001 {
+        if !err.is_finite() || err > 0.001 {
             all_ok = false;
         }
     }
@@ -396,11 +399,14 @@ fn check_12_normal_faces_ray() -> (u32, u32) {
 
     for (name, ray_dir, hit) in &hits {
         let dot = hit.normal.dot(ray_dir);
-        if dot > worst_dot {
+        if !dot.is_finite() {
+            worst_dot = f64::NAN;
+            worst_name = name;
+        } else if dot > worst_dot {
             worst_dot = dot;
             worst_name = name;
         }
-        if dot >= 0.0 {
+        if !dot.is_finite() || dot >= 0.0 {
             all_ok = false;
         }
     }

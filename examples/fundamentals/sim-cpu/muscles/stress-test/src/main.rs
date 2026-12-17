@@ -84,8 +84,13 @@ fn check_a1_activation_asymmetry() -> (u32, u32) {
     // Rise: ctrl=1 from act=0 until act≥0.9
     let mut act: f64 = 0.0;
     let mut rise_steps = 0u32;
+    let mut rise_finite = true;
     while act < 0.9 {
         let dact = muscle_dynamics(1.0, act, &dynprm);
+        if !dact.is_finite() {
+            rise_finite = false;
+            break;
+        }
         act += dt * dact;
         act = act.clamp(0.0, 1.0);
         rise_steps += 1;
@@ -93,12 +98,18 @@ fn check_a1_activation_asymmetry() -> (u32, u32) {
             break;
         }
     }
+    let rise_ok = rise_finite && act.is_finite() && act >= 0.9;
 
     // Fall: ctrl=0 from act=1 until act≤0.1
     act = 1.0;
     let mut fall_steps = 0u32;
+    let mut fall_finite = true;
     while act > 0.1 {
         let dact = muscle_dynamics(0.0, act, &dynprm);
+        if !dact.is_finite() {
+            fall_finite = false;
+            break;
+        }
         act += dt * dact;
         act = act.clamp(0.0, 1.0);
         fall_steps += 1;
@@ -106,10 +117,11 @@ fn check_a1_activation_asymmetry() -> (u32, u32) {
             break;
         }
     }
+    let fall_ok = fall_finite && act.is_finite() && act <= 0.1;
 
     let p = check(
         "A1 Activation asymmetry",
-        rise_steps < fall_steps,
+        rise_ok && fall_ok && rise_steps < fall_steps,
         &format!("rise={rise_steps} steps, fall={fall_steps} steps (rise must be faster)"),
     );
     (u32::from(p), 1)
@@ -981,7 +993,8 @@ fn check_f2_forearm_flexion() -> (u32, u32) {
     let mut max_force_mag = 0.0_f64;
     for _ in 0..2_000 {
         step_checked(&model, &mut data).expect("step");
-        max_force_mag = max_force_mag.max(data.actuator_force[0].abs());
+        max_force_mag =
+            sim_bridge::validation::max_or_nan(max_force_mag, data.actuator_force[0].abs());
     }
 
     let angle = data.qpos[0];
@@ -997,7 +1010,7 @@ fn check_f2_forearm_flexion() -> (u32, u32) {
 
     p += u32::from(check(
         "F2b Muscle produced force",
-        max_force_mag > 1.0,
+        max_force_mag.is_finite() && max_force_mag > 1.0,
         &format!("max |force|={max_force_mag:.4} (must be substantial)"),
     ));
 
@@ -1057,8 +1070,8 @@ fn check_f3_cocontraction() -> (u32, u32) {
     let mut max_ant = 0.0_f64;
     for _ in 0..2_000 {
         step_checked(&model, &mut data).expect("step");
-        max_ago = max_ago.max(data.actuator_force[0].abs());
-        max_ant = max_ant.max(data.actuator_force[1].abs());
+        max_ago = sim_bridge::validation::max_or_nan(max_ago, data.actuator_force[0].abs());
+        max_ant = sim_bridge::validation::max_or_nan(max_ant, data.actuator_force[1].abs());
     }
     let angle = data.qpos[0];
 
@@ -1074,13 +1087,13 @@ fn check_f3_cocontraction() -> (u32, u32) {
 
     p += u32::from(check(
         "F3b Agonist active",
-        max_ago > 1.0,
+        max_ago.is_finite() && max_ago > 1.0,
         &format!("max |agonist_force|={max_ago:.4} (must be nonzero)"),
     ));
 
     p += u32::from(check(
         "F3c Antagonist active",
-        max_ant > 1.0,
+        max_ant.is_finite() && max_ant > 1.0,
         &format!("max |antagonist_force|={max_ant:.4} (must be nonzero)"),
     ));
 

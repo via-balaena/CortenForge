@@ -339,12 +339,16 @@ fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
 fn tendon_limit_force(data: &MjData, tid: usize) -> f64 {
     let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
     let tid_i32 = i32::try_from(tid).unwrap_or(-1);
-    (0..nefc)
+    let total: f64 = (0..nefc)
         .filter(|&r| {
             data.efc_type[r] == ConstraintType::LimitTendon as i32 && data.efc_id[r] == tid_i32
         })
-        .map(|r| data.efc_force[r])
-        .sum()
+        .map(|r| {
+            let f = data.efc_force[r];
+            if f.is_finite() { f } else { f64::NAN }
+        })
+        .sum();
+    if total.is_finite() { total } else { f64::NAN }
 }
 
 // ── Check 1: Fixed tendon length ───────────────────────────────────────────
@@ -495,7 +499,7 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
     let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
     // Find the wrapping geom (wrap_obj >= 0)
-    let mut min_dist = f64::MAX;
+    let mut min_dist = f64::INFINITY;
     let mut geom_id = None;
     for i in 0..num {
         let obj = data.wrap_obj[adr + i];
@@ -505,9 +509,11 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
             let center = geom_xpos(&data, gid);
             let point = wrap_xpos(&data, adr + i);
             let d = dist(&point, &center);
-            if d < min_dist {
-                min_dist = d;
-            }
+            min_dist = if d.is_finite() {
+                sim_bridge::validation::min_or_nan(min_dist, d)
+            } else {
+                f64::NAN
+            };
         }
     }
 
@@ -517,7 +523,7 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
             let radius = geom_size(&model, gid).x;
             let margin = min_dist - radius;
             (
-                margin >= -1e-6,
+                min_dist.is_finite() && margin.is_finite() && margin >= -1e-6,
                 format!(
                     "min_dist = {min_dist:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
                 ),
@@ -542,7 +548,7 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
     let adr = usize::try_from(data.ten_wrapadr[tid]).unwrap_or(0);
     let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
-    let mut min_radial = f64::MAX;
+    let mut min_radial = f64::INFINITY;
     let mut geom_id = None;
     for i in 0..num {
         let obj = data.wrap_obj[adr + i];
@@ -552,10 +558,16 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
             let center = geom_xpos(&data, gid);
             let mat = geom_xmat(&data, gid);
             let p_local = mat.transpose() * (wrap_xpos(&data, adr + i) - center);
-            let radial = p_local.x.hypot(p_local.y);
-            if radial < min_radial {
-                min_radial = radial;
-            }
+            min_radial = if p_local.x.is_finite() && p_local.y.is_finite() {
+                let radial = p_local.x.hypot(p_local.y);
+                if radial.is_finite() {
+                    sim_bridge::validation::min_or_nan(min_radial, radial)
+                } else {
+                    f64::NAN
+                }
+            } else {
+                f64::NAN
+            };
         }
     }
 
@@ -565,7 +577,7 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
             let radius = geom_size(&model, gid).x;
             let margin = min_radial - radius;
             (
-                margin >= -1e-6,
+                min_radial.is_finite() && margin.is_finite() && margin >= -1e-6,
                 format!(
                     "min_radial = {min_radial:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
                 ),
@@ -592,12 +604,12 @@ fn check_8_limit_activates() -> (u32, u32) {
         data.ctrl[0] = if step < 500 { 0.0 } else { -10.0 };
         data.ctrl[1] = if step < 500 { 0.0 } else { 5.0 };
         step_checked(&model, &mut data).expect("step");
-        max_frc = max_frc.max(tendon_limit_force(&data, 0));
+        max_frc = sim_bridge::validation::max_or_nan(max_frc, tendon_limit_force(&data, 0));
     }
 
     let p = check(
         "Tendon limit activates",
-        max_frc > 0.0,
+        max_frc.is_finite() && max_frc > 0.0,
         &format!("peak TendonLimitFrc = {max_frc:.6}"),
     );
     (u32::from(p), 1)
@@ -672,14 +684,12 @@ fn check_11_tendon_actuator() -> (u32, u32) {
     let mut max_frc = 0.0_f64;
     for d in 0..dim(model.nv) {
         let f = data.qfrc_actuator[d].abs();
-        if f > max_frc {
-            max_frc = f;
-        }
+        max_frc = sim_bridge::validation::max_or_nan(max_frc, f);
     }
 
     let p = check(
         "Tendon actuator produces force",
-        max_frc > 1e-10,
+        max_frc.is_finite() && max_frc > 1e-10,
         &format!("max |qfrc_actuator| = {max_frc:.6} (ctrl = 1.0)"),
     );
     (u32::from(p), 1)
@@ -744,7 +754,7 @@ fn check_13_fixed_jacobian_constant() -> (u32, u32) {
         .iter()
         .zip(j_b.iter())
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max);
+        .fold(0.0, sim_bridge::validation::max_or_nan);
 
     let p = check(
         "Fixed Jacobian is constant",
@@ -778,11 +788,11 @@ fn check_14_spatial_jacobian_varies() -> (u32, u32) {
         .iter()
         .zip(j_b.iter())
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max);
+        .fold(0.0, sim_bridge::validation::max_or_nan);
 
     let p = check(
         "Spatial Jacobian varies with config",
-        max_diff > 1e-6,
+        max_diff.is_finite() && max_diff > 1e-6,
         &format!("max |J_A - J_B| = {max_diff:.6} > 1e-6"),
     );
     (u32::from(p), 1)

@@ -377,7 +377,7 @@ fn check_9_no_interaction() -> (u32, u32) {
 
     let drift_a = (data.qvel[0] - 1.0).abs();
     let drift_b = (data.qvel[8] - 0.5).abs();
-    let max_drift = drift_a.max(drift_b);
+    let max_drift = sim_bridge::validation::max_or_nan(drift_a, drift_b);
 
     let p = check(
         "No interaction without contact",

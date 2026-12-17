@@ -728,7 +728,13 @@ fn solve_ramp(
         };
         let max_disp_m: f64 = (0..n_vertices)
             .map(|i| (positions_k[i] - rest_pos_k[i]).norm())
-            .fold(0.0, f64::max);
+            .fold(0.0_f64, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.max(b)
+                }
+            });
 
         // Per-tet Ψ aggregates + per-tet psi vector at final step.
         let is_final = k == N_RAMP_STEPS - 1;
@@ -1071,7 +1077,13 @@ fn verify_material_routing(mesh: &SdfMeshedTetMesh<Yeoh>, shell_idx_per_tet: &[u
         let observed = &materials[t];
         let expected = &expected_yeoh[shell_idx];
         assert!(
-            observed.mu().to_bits() == expected.mu().to_bits()
+            observed.mu().is_finite()
+                && observed.c2().is_finite()
+                && observed.lambda().is_finite()
+                && expected.mu().is_finite()
+                && expected.c2().is_finite()
+                && expected.lambda().is_finite()
+                && observed.mu().to_bits() == expected.mu().to_bits()
                 && observed.c2().to_bits() == expected.c2().to_bits()
                 && observed.lambda().to_bits() == expected.lambda().to_bits(),
             "tet {t} shell {shell_idx}: routed (μ, C₂, λ) = ({}, {}, {}) != table ({}, {}, {})",

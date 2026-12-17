@@ -251,11 +251,20 @@ fn tet_deformation_gradient(
 /// `max |σᵢ − 1|` over the singular values of `F`. Same metric the
 /// solver's `check_validity_at_step_start` evaluates per tet.
 fn max_stretch_deviation(f: &Matrix3<f64>) -> f64 {
+    if !f.iter().all(|c| c.is_finite()) {
+        return f64::NAN;
+    }
     let svd = f.svd_unordered(false, false);
     svd.singular_values
         .iter()
         .map(|s| (s - 1.0).abs())
-        .fold(0.0_f64, f64::max)
+        .fold(0.0_f64, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        })
 }
 
 // =============================================================================
@@ -547,6 +556,12 @@ fn verify_pinned_x_final_exact(boundary: &[VertexId], x_prev: &[f64], step: &New
     for &v_id in boundary {
         for axis in 0..3 {
             let dof = 3 * (v_id as usize) + axis;
+            assert!(
+                x_prev[dof].is_finite() && step.x_final[dof].is_finite(),
+                "pinned vertex {v_id} axis {axis} (DOF {dof}) is non-finite: x_prev={}, x_final={}",
+                x_prev[dof],
+                step.x_final[dof],
+            );
             let prev_bits = x_prev[dof].to_bits();
             let final_bits = step.x_final[dof].to_bits();
             assert_eq!(
@@ -643,10 +658,12 @@ fn verify_per_element_f_uniform_diag(records: &[TetRecord]) {
 // =============================================================================
 
 fn verify_uniformity_spread_bounded(records: &[TetRecord]) -> f64 {
+    assert!(!records.is_empty(), "expected non-empty tet records");
     let mut min_p11 = f64::INFINITY;
     let mut max_p11 = f64::NEG_INFINITY;
     for rec in records {
         let p11 = rec.p[(0, 0)];
+        assert!(p11.is_finite(), "tet P_11 is non-finite: {p11:?}");
         if p11 < min_p11 {
             min_p11 = p11;
         }
@@ -656,7 +673,7 @@ fn verify_uniformity_spread_bounded(records: &[TetRecord]) -> f64 {
     }
     let spread = max_p11 - min_p11;
     assert!(
-        spread < UNIFORMITY_SPREAD_BOUND_PA,
+        spread.is_finite() && spread < UNIFORMITY_SPREAD_BOUND_PA,
         "P_11 uniformity spread {spread:e} Pa exceeds bound {UNIFORMITY_SPREAD_BOUND_PA:e} Pa \
          across {N_TETS} tets (min {min_p11:e}, max {max_p11:e}). Either Newton's residual \
          tol moved or the per-tet F → P pipeline has lost determinism."

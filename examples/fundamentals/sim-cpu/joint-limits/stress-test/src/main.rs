@@ -233,7 +233,10 @@ fn joint_limit_frc(data: &MjData, jid: usize) -> f64 {
     };
     (0..nefc)
         .find(|&r| data.efc_type[r] == target_type && data.efc_id[r] == target_id)
-        .map_or(0.0, |r| data.efc_force[r])
+        .map_or(0.0, |r| {
+            let f = data.efc_force[r];
+            if f.is_finite() { f } else { f64::NAN }
+        })
 }
 
 // ── Check 1: Hinge limit activates ─────────────────────────────────────────
@@ -327,12 +330,12 @@ fn check_4_sensor_positive_at_limit() -> (u32, u32) {
     let mut max_frc = 0.0_f64;
     for _ in 0..10 {
         step_checked(&model, &mut data).expect("step");
-        max_frc = max_frc.max(joint_limit_frc(&data, jid));
+        max_frc = sim_bridge::validation::max_or_nan(max_frc, joint_limit_frc(&data, jid));
     }
 
     let p = check(
         "JointLimitFrc > 0 at limit",
-        max_frc > 0.0,
+        max_frc.is_finite() && max_frc > 0.0,
         &format!("peak limit_frc = {max_frc:.4} (over first 10 steps)"),
     );
     (u32::from(p), 1)
@@ -405,13 +408,13 @@ fn check_7_solref_stiffness() -> (u32, u32) {
 
     for _ in 0..200 {
         step_checked(&model, &mut data).expect("step");
-        stiff_max = stiff_max.max(joint_limit_frc(&data, stiff_id));
-        soft_max = soft_max.max(joint_limit_frc(&data, soft_id));
+        stiff_max = sim_bridge::validation::max_or_nan(stiff_max, joint_limit_frc(&data, stiff_id));
+        soft_max = sim_bridge::validation::max_or_nan(soft_max, joint_limit_frc(&data, soft_id));
     }
 
     let p = check(
         "Solref stiffness scales force",
-        stiff_max > soft_max && soft_max > 0.0,
+        stiff_max.is_finite() && soft_max.is_finite() && stiff_max > soft_max && soft_max > 0.0,
         &format!(
             "stiff peak = {stiff_max:.4} (solref=0.005), soft peak = {soft_max:.4} (solref=0.08)"
         ),
@@ -510,13 +513,14 @@ fn check_11_force_vs_penetration() -> (u32, u32) {
 
     for _ in 0..200 {
         step_checked(&model, &mut data).expect("step");
-        mild_max = mild_max.max(joint_limit_frc(&data, mild_id));
-        severe_max = severe_max.max(joint_limit_frc(&data, severe_id));
+        mild_max = sim_bridge::validation::max_or_nan(mild_max, joint_limit_frc(&data, mild_id));
+        severe_max =
+            sim_bridge::validation::max_or_nan(severe_max, joint_limit_frc(&data, severe_id));
     }
 
     let p = check(
         "Higher penetration → higher peak force",
-        severe_max > mild_max && mild_max > 0.0,
+        severe_max.is_finite() && mild_max.is_finite() && severe_max > mild_max && mild_max > 0.0,
         &format!("mild peak (ref=50°) = {mild_max:.4}, severe peak (ref=70°) = {severe_max:.4}"),
     );
     (u32::from(p), 1)
@@ -543,7 +547,7 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
     let mut max_frc_x = 0.0_f64;
     for _ in 0..200 {
         step_checked(&model_x, &mut data_x).expect("step");
-        max_frc_x = max_frc_x.max(joint_limit_frc(&data_x, jid));
+        max_frc_x = sim_bridge::validation::max_or_nan(max_frc_x, joint_limit_frc(&data_x, jid));
     }
 
     // Tilt about Y
@@ -557,7 +561,7 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
     let mut max_frc_y = 0.0_f64;
     for _ in 0..200 {
         step_checked(&model_y, &mut data_y).expect("step");
-        max_frc_y = max_frc_y.max(joint_limit_frc(&data_y, jid));
+        max_frc_y = sim_bridge::validation::max_or_nan(max_frc_y, joint_limit_frc(&data_y, jid));
     }
 
     // Both should be positive and within 20% of each other
@@ -566,7 +570,12 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
     } else {
         max_frc_x / max_frc_y
     };
-    let symmetric = ratio > 0.8 && max_frc_x > 0.0 && max_frc_y > 0.0;
+    let symmetric = max_frc_x.is_finite()
+        && max_frc_y.is_finite()
+        && ratio.is_finite()
+        && ratio > 0.8
+        && max_frc_x > 0.0
+        && max_frc_y > 0.0;
 
     let p = check(
         "Ball cone azimuthal symmetry",

@@ -299,6 +299,17 @@ fn verify_determinism(mesh: &SdfMeshedTetMesh) {
         .zip(other.materials().iter())
         .enumerate()
     {
+        assert!(
+            a.mu().is_finite()
+                && a.lambda().is_finite()
+                && b.mu().is_finite()
+                && b.lambda().is_finite(),
+            "non-finite material at tet {i}: a=({}, {}), b=({}, {})",
+            a.mu(),
+            a.lambda(),
+            b.mu(),
+            b.lambda(),
+        );
         assert_eq!(
             (a.mu().to_bits(), a.lambda().to_bits()),
             (b.mu().to_bits(), b.lambda().to_bits()),

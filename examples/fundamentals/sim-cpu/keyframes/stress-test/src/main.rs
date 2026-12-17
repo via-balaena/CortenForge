@@ -215,7 +215,7 @@ fn check_4_act_exact() -> (u32, u32) {
         step_checked(&model, &mut data).expect("step");
     }
     assert!(
-        data.act[0] != 0.3,
+        data.act[0].is_finite() && data.act[0] != 0.3,
         "act should have drifted from keyframe value"
     );
 
@@ -277,7 +277,7 @@ fn check_6_qacc_zeroed() -> (u32, u32) {
     // Reset to "rest" keyframe.
     mujoco::reset_data_keyframe(&model, &mut data, 0);
 
-    let max_qacc: f64 = data.qacc.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let max_qacc = sim_bridge::validation::max_abs_or_nan(&data.qacc);
     let p = check(
         "qacc zeroed after reset",
         max_qacc < 1e-15,
@@ -448,7 +448,10 @@ fn check_11_deterministic_replay() -> (u32, u32) {
     let qpos_drift = (data_a.qpos[0] - data_b.qpos[0]).abs();
     let qvel_drift = (data_a.qvel[0] - data_b.qvel[0]).abs();
     let time_drift = (data_a.time - data_b.time).abs();
-    let max_drift = qpos_drift.max(qvel_drift).max(time_drift);
+    let max_drift = sim_bridge::validation::max_or_nan(
+        sim_bridge::validation::max_or_nan(qpos_drift, qvel_drift),
+        time_drift,
+    );
 
     let p = check(
         "deterministic replay after mid-sim reset",

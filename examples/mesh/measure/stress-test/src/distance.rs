@@ -456,12 +456,20 @@ fn one_sided_hausdorff(from: &IndexedMesh, to: &IndexedMesh) -> f64 {
     );
     let mut max_dist = 0.0_f64;
     for v in &from.vertices {
+        assert!(
+            v.coords.iter().all(|c| c.is_finite()),
+            "one_sided_hausdorff: source mesh contains non-finite vertex: {v:?}",
+        );
         let Some(d) = distance_to_mesh(to, *v) else {
             unreachable!(
                 "distance_to_mesh returned None despite non-empty target ({} faces)",
                 to.faces.len(),
             );
         };
+        assert!(
+            d.is_finite(),
+            "distance_to_mesh returned non-finite distance {d:?} for vertex {v:?}",
+        );
         if d > max_dist {
             max_dist = d;
         }

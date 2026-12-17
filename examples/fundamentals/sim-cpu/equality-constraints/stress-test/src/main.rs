@@ -456,17 +456,17 @@ fn test_connect() -> (usize, usize) {
         // Pivot 1: link1 origin should stay at world origin (0, 0, 0)
         let p1 = body_xpos(&data, 1);
         let err1 = p1.norm();
-        max_pivot1_err = max_pivot1_err.max(err1);
+        max_pivot1_err = sim_bridge::validation::max_or_nan(max_pivot1_err, err1);
 
         // Pivot 2: anchor at (0,0,-0.5) in link1 frame should match link2 origin
         let anchor_world =
             p1 + body_xquat(&data, 1).transform_vector(&Vector3::new(0.0, 0.0, -0.5));
         let err2 = (anchor_world - body_xpos(&data, 2)).norm();
-        max_pivot2_err = max_pivot2_err.max(err2);
+        max_pivot2_err = sim_bridge::validation::max_or_nan(max_pivot2_err, err2);
 
         // Angular velocity of link1 (free joint: qvel[3..6])
         let angvel_mag = Vector3::new(data.qvel[3], data.qvel[4], data.qvel[5]).norm();
-        link1_max_angvel = link1_max_angvel.max(angvel_mag);
+        link1_max_angvel = sim_bridge::validation::max_or_nan(link1_max_angvel, angvel_mag);
     }
 
     let final_energy = total_energy(&data);
@@ -491,7 +491,7 @@ fn test_connect() -> (usize, usize) {
     }
     if check(
         "Rotation free",
-        link1_max_angvel > 0.1,
+        link1_max_angvel.is_finite() && link1_max_angvel > 0.1,
         &format!("max w = {:.3} rad/s", link1_max_angvel),
     ) {
         passed += 1;
@@ -576,7 +576,7 @@ fn test_weld() -> (usize, usize) {
         // Weld pair: relative pose should stay constant
         let rel_pos = body_xpos(&data, 2) - body_xpos(&data, 1);
         let pos_err = (rel_pos - initial_rel_pos).norm();
-        max_weld_pos_err = max_weld_pos_err.max(pos_err);
+        max_weld_pos_err = sim_bridge::validation::max_or_nan(max_weld_pos_err, pos_err);
 
         let rel_quat = body_xquat(&data, 1).inverse() * body_xquat(&data, 2);
         let quat_diff = initial_rel_quat.inverse() * rel_quat;
@@ -586,18 +586,22 @@ fn test_weld() -> (usize, usize) {
                 .imag()
                 .norm()
                 .atan2(quat_diff.quaternion().w.abs());
-        max_weld_angle_err = max_weld_angle_err.max(angle_err);
+        max_weld_angle_err = sim_bridge::validation::max_or_nan(max_weld_angle_err, angle_err);
 
         // Fixed body: should stay put
         let fixed_disp = (body_xpos(&data, 3) - initial_fixed_pos).norm();
-        max_fixed_displacement = max_fixed_displacement.max(fixed_disp);
+        max_fixed_displacement =
+            sim_bridge::validation::max_or_nan(max_fixed_displacement, fixed_disp);
 
         // During freefall (first 0.3s before ground contact), z-velocities match
         // base: free joint DOFs 0..6, arm: free joint DOFs 6..12
         if i < 300 && data.time < 0.3 {
             let base_vz = data.qvel[2];
             let arm_vz = data.qvel[8];
-            if (base_vz - arm_vz).abs() > 0.05 * base_vz.abs().max(0.1) {
+            if !base_vz.is_finite()
+                || !arm_vz.is_finite()
+                || (base_vz - arm_vz).abs() > 0.05 * base_vz.abs().max(0.1)
+            {
                 freefall_vel_match = false;
             }
         }
@@ -695,7 +699,7 @@ fn test_distance() -> (usize, usize) {
 
         let sep = (body_xpos(&data, 1) - body_xpos(&data, 2)).norm();
         let err = (sep - target_dist).abs();
-        max_dist_err = max_dist_err.max(err);
+        max_dist_err = sim_bridge::validation::max_or_nan(max_dist_err, err);
 
         let vel_a = Vector3::new(data.qvel[0], data.qvel[1], data.qvel[2]).norm();
         if vel_a > 0.01 {
@@ -830,7 +834,8 @@ fn test_joint_coupling() -> (usize, usize) {
             if !mimic_converged && mimic_err < 0.1 {
                 mimic_converged = true;
             }
-            max_mimic_err_after_1s = max_mimic_err_after_1s.max(mimic_err);
+            max_mimic_err_after_1s =
+                sim_bridge::validation::max_or_nan(max_mimic_err_after_1s, mimic_err);
         }
 
         // Gear: j_b2 ≈ 2*j_b1 (joint1=j_b2 is qpos[3], joint2=j_b1 is qpos[2])
@@ -838,16 +843,17 @@ fn test_joint_coupling() -> (usize, usize) {
         let q_b2 = data.qpos[3];
         let gear_err = (q_b2 - 2.0 * q_b1).abs();
         if data.time >= 1.0 {
-            max_gear_err = max_gear_err.max(gear_err);
+            max_gear_err = sim_bridge::validation::max_or_nan(max_gear_err, gear_err);
         }
 
         if data.time > 0.5 {
-            j_b1_min = j_b1_min.min(q_b1);
-            j_b1_max = j_b1_max.max(q_b1);
+            j_b1_min = sim_bridge::validation::min_or_nan(j_b1_min, q_b1);
+            j_b1_max = sim_bridge::validation::max_or_nan(j_b1_max, q_b1);
         }
     }
 
-    let motor_oscillated = (j_b1_max - j_b1_min) > 0.05;
+    let motor_oscillated =
+        j_b1_min.is_finite() && j_b1_max.is_finite() && (j_b1_max - j_b1_min) > 0.05;
 
     let mut passed = 0;
     let total = 4;

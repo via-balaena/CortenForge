@@ -519,8 +519,8 @@ fn check_3_arm_steps() -> (u32, u32) {
             let p = check("Arm steps 500", false, &format!("failed at step {i}: {e}"));
             return (u32::from(p), 1);
         }
-        // Check for NaN
-        if data.qpos.iter().any(|v| v.is_nan()) {
+        // Check for NaN or Inf
+        if data.qpos.iter().any(|v| !v.is_finite()) {
             ok = false;
             break;
         }
@@ -709,7 +709,7 @@ fn check_10_dynamic_equivalence_qpos() -> (u32, u32) {
     let nq = dim(urdf_model.nq.min(mjcf_model.nq));
     for i in 0..nq {
         let diff = (urdf_data.qpos[i] - mjcf_data.qpos[i]).abs();
-        max_diff = max_diff.max(diff);
+        max_diff = sim_bridge::validation::max_or_nan(max_diff, diff);
     }
 
     let pass = max_diff < 1e-6;
@@ -742,7 +742,7 @@ fn check_11_dynamic_equivalence_qvel() -> (u32, u32) {
     let nv = dim(urdf_model.nv.min(mjcf_model.nv));
     for i in 0..nv {
         let diff = (urdf_data.qvel[i] - mjcf_data.qvel[i]).abs();
-        max_diff = max_diff.max(diff);
+        max_diff = sim_bridge::validation::max_or_nan(max_diff, diff);
     }
 
     let pass = max_diff < 1e-6;
@@ -945,7 +945,9 @@ fn check_20_damping_dissipates_energy() -> (u32, u32) {
 
     // Damped system should have lower peak velocity over time
     // (comparing at arbitrary points, the max velocity should decrease)
-    let pass = vel_final < vel_initial_after_100steps || vel_final < 0.1;
+    let pass = vel_initial_after_100steps.is_finite()
+        && vel_final.is_finite()
+        && (vel_final < vel_initial_after_100steps || vel_final < 0.1);
     let p = check(
         "Damping dissipates energy",
         pass,

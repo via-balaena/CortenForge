@@ -294,8 +294,11 @@ fn check_sleeping_qacc_smooth() -> Check {
 
     let dof_adr = usize::try_from(model.body_dofadr[1]).expect("the body has dofs");
     let nv = usize::try_from(model.body_dofnum[1]).unwrap_or(0);
-    let all_smooth = (0..nv)
-        .all(|i| data.qacc[dof_adr + i].to_bits() == data.qacc_smooth[dof_adr + i].to_bits());
+    let all_smooth = (0..nv).all(|i| {
+        data.qacc[dof_adr + i].is_finite()
+            && data.qacc_smooth[dof_adr + i].is_finite()
+            && data.qacc[dof_adr + i].to_bits() == data.qacc_smooth[dof_adr + i].to_bits()
+    });
 
     Check {
         name: "Sleeping qacc = qacc_smooth",
@@ -304,7 +307,7 @@ fn check_sleeping_qacc_smooth() -> Check {
             "max |qacc - qacc_smooth| = {:.2e}",
             (0..nv)
                 .map(|i| (data.qacc[dof_adr + i] - data.qacc_smooth[dof_adr + i]).abs())
-                .fold(0.0_f64, f64::max)
+                .fold(0.0_f64, sim_bridge::validation::max_or_nan)
         ),
     }
 }
