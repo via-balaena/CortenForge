@@ -1714,10 +1714,20 @@ mod tests {
         );
         let face = t.origins[panel] + normal * SEAT_PANEL_HALF_MM;
         let origin = t.origins[part];
+        assert!(
+            normal.iter().all(|c| c.is_finite())
+                && face.iter().all(|c| c.is_finite())
+                && origin.iter().all(|c| c.is_finite()),
+            "{part}/{panel} has non-finite origin, face, or normal"
+        );
         let behind = probe
             .vertices
             .iter()
-            .filter(|v| (v.coords + origin - face).dot(&normal) < 0.0)
+            .filter(|v| {
+                let signed = (v.coords + origin - face).dot(&normal);
+                assert!(signed.is_finite(), "{part} signed distance is non-finite");
+                signed < 0.0
+            })
             .count();
         #[allow(clippy::cast_precision_loss)]
         let share = behind as f64 / probe.vertices.len() as f64;

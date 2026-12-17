@@ -2859,7 +2859,7 @@ mod tests {
         let mut has_axial = false;
         for c in &contacts {
             assert!(
-                c.normal.z.is_finite(),
+                c.normal.iter().all(|v| v.is_finite()),
                 "contact has non-finite normal: {:?}",
                 c.normal
             );

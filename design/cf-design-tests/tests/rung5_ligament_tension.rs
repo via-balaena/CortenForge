@@ -101,6 +101,14 @@ fn extreme_vertex(
     near_lateral: f64,
     max_radius: f64,
 ) -> Point3<f64> {
+    assert!(
+        origin.coords.iter().all(|c| c.is_finite())
+            && dir.iter().all(|c| c.is_finite())
+            && lateral.iter().all(|c| c.is_finite())
+            && near_lateral.is_finite()
+            && !max_radius.is_nan(),
+        "extreme_vertex inputs contain non-finite/NaN values"
+    );
     let mut best = origin;
     let mut best_proj = f64::MIN;
     for v in &mesh.vertices {

@@ -704,14 +704,15 @@ mod tests {
     /// Max wrap-around arc gap between consecutive (arc-sorted) placements.
     fn max_gap(out: &[Placement], perim: f64) -> f64 {
         assert!(
-            perim.is_finite() && out.iter().all(|p| p.arc.is_finite()),
-            "non-finite arc placement or perimeter"
+            perim.is_finite() && perim > 0.0 && out.iter().all(|p| p.arc.is_finite()),
+            "non-finite or non-positive perimeter, or non-finite arc placement"
         );
         let mut arcs: Vec<f64> = out.iter().map(|p| p.arc).collect();
         arcs.sort_by(f64::total_cmp);
         let mut max = 0.0_f64;
         for i in 0..arcs.len() {
             let g = (arcs[(i + 1) % arcs.len()] - arcs[i]).rem_euclid(perim);
+            assert!(g.is_finite(), "non-finite wrap-around gap: {g:?}");
             max = max.max(g);
         }
         max
@@ -1016,8 +1017,10 @@ mod tests {
         let inner = profile(&circle(0.020, 256));
         let master = place_fasteners(&outer, &band(), &[], &bolts(vec![]));
         assert!(
-            master.iter().all(|p| p.arc.is_finite()),
-            "master placements contain non-finite arcs"
+            outer.perimeter().is_finite()
+                && outer.perimeter() > 0.0
+                && master.iter().all(|p| p.arc.is_finite()),
+            "outer perimeter or master placements contain non-finite arcs"
         );
         // pick the master placement nearest arc 0 (a point on the +x axis).
         let m = master

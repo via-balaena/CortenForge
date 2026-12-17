@@ -729,7 +729,8 @@ mod tests {
         };
         let as_delta_loads = CorneringLoads::at(&as_delta, 0.5);
         assert!(
-            rollover_threshold_g(&as_delta).is_finite() && as_delta_loads.inner_wheel_n.is_finite()
+            as_delta_loads.rollover_threshold_g.is_finite()
+                && as_delta_loads.inner_wheel_n.is_finite()
         );
         assert!(
             !as_delta_loads.slides_before_it_tips(1.00),
@@ -903,7 +904,9 @@ mod tests {
                 ..TrikeSpec::iter1()
             };
             assert_relative_eq!(rollover_threshold_g(&spec), expected, epsilon = 1e-9);
-            assert!(!CorneringLoads::at(&spec, 0.5).slides_before_it_tips(1.00));
+            let loads = CorneringLoads::at(&spec, 0.5);
+            assert!(loads.rollover_threshold_g.is_finite() && loads.inner_wheel_n.is_finite());
+            assert!(!loads.slides_before_it_tips(1.00));
         }
 
         // ⚠ AND THE RIGID FIX IS NOT ENOUGH. 15 mm of track clears µ = 1.0
@@ -915,7 +918,8 @@ mod tests {
         };
         let widened_loads = CorneringLoads::at(&widened, 0.5);
         assert!(
-            rollover_threshold_g(&widened).is_finite() && widened_loads.inner_wheel_n.is_finite()
+            widened_loads.rollover_threshold_g.is_finite()
+                && widened_loads.inner_wheel_n.is_finite()
         );
         assert!(!widened_loads.slides_before_it_tips(1.00));
     }

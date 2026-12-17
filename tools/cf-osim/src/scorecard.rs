@@ -463,6 +463,9 @@ const fn min_or_nan(a: f64, b: f64) -> f64 {
 
 /// Pearson correlation of two equal-length curves (shape agreement).
 fn pearson(a: &[f64], b: &[f64]) -> f64 {
+    if a.is_empty() || a.len() != b.len() {
+        return f64::NAN;
+    }
     let n = a.len() as f64;
     let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
     let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
@@ -470,6 +473,14 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
         sab += (x - ma) * (y - mb);
         saa += (x - ma).powi(2);
         sbb += (y - mb).powi(2);
+    }
+    if !ma.is_finite()
+        || !mb.is_finite()
+        || !sab.is_finite()
+        || !saa.is_finite()
+        || !sbb.is_finite()
+    {
+        return f64::NAN;
     }
     if saa > 1e-18 && sbb > 1e-18 {
         sab / (saa.sqrt() * sbb.sqrt())
@@ -814,6 +825,20 @@ mod tests {
     }
 
     #[test]
+    fn pearson_propagates_non_finite_and_empty_inputs() {
+        assert!(pearson(&[], &[]).is_nan());
+        assert!(pearson(&[1.0, 2.0], &[1.0]).is_nan());
+        assert!(pearson(&[1.0, f64::NAN, 3.0], &[1.0, 2.0, 3.0]).is_nan());
+        assert!(pearson(&[1.0, 2.0, 3.0], &[1.0, f64::NAN, 3.0]).is_nan());
+        assert!(pearson(&[1.0, f64::INFINITY, 3.0], &[1.0, 2.0, 3.0]).is_nan());
+        assert!(pearson(&[1.0, 2.0, 3.0], &[1.0, f64::NEG_INFINITY, 3.0]).is_nan());
+        assert!(pearson(&[1e200, -1e200], &[1.0, 1.0]).is_nan());
+        assert!((pearson(&[1.0, 2.0, 3.0], &[2.0, 4.0, 6.0]) - 1.0).abs() < 1e-12);
+        assert!((pearson(&[1.0, 1.0, 1.0], &[2.0, 2.0, 2.0]) - 1.0).abs() < 1e-12);
+        assert!(pearson(&[1.0, 1.0, 1.0], &[1.0, 2.0, 3.0]).abs() < 1e-12);
+    }
+
+    #[test]
     fn population_scorecard_propagates_nan_worst_corr() {
         let t = template();
         let sc = Scorecard::new(&t, envelope());
@@ -824,17 +849,29 @@ mod tests {
         );
         let mut nan_coupled = good.clone();
         nan_coupled.t3.worst_corr = f64::NAN;
-        let pop = PopulationScorecard::from_cards(vec![good.clone(), nan_coupled]);
-        assert!(pop.worst_corr_coupled.is_nan());
-        assert!(pop.median_worst_corr.is_nan());
-        assert!(!pop.passes());
+        for cards in [
+            vec![good.clone(), nan_coupled.clone()],
+            vec![nan_coupled, good.clone()],
+        ] {
+            let pop = PopulationScorecard::from_cards(cards);
+            assert!(pop.worst_corr_coupled.is_nan());
+            assert!(pop.median_worst_corr.is_nan());
+            assert!(!pop.passes());
+        }
 
+        let mut good_decoupled = good.clone();
+        good_decoupled.t3.regime = Regime::Decoupled;
         let mut nan_decoupled = good;
         nan_decoupled.t3.regime = Regime::Decoupled;
         nan_decoupled.t3.worst_corr = f64::NAN;
-        let pop_d = PopulationScorecard::from_cards(vec![nan_decoupled]);
-        assert!(pop_d.worst_corr_decoupled.is_nan());
-        assert!(pop_d.median_worst_corr.is_nan());
-        assert!(!pop_d.passes());
+        for cards in [
+            vec![good_decoupled.clone(), nan_decoupled.clone()],
+            vec![nan_decoupled, good_decoupled],
+        ] {
+            let pop_d = PopulationScorecard::from_cards(cards);
+            assert!(pop_d.worst_corr_decoupled.is_nan());
+            assert!(pop_d.median_worst_corr.is_nan());
+            assert!(!pop_d.passes());
+        }
     }
 }

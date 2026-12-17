@@ -233,6 +233,10 @@ mod tests {
             for d in &dirs {
                 let p = Point3::from(d * (1.5 * radius));
                 let g = Sdf::grad(&sdf, p);
+                assert!(
+                    g.iter().all(|c| c.is_finite()),
+                    "radius {radius:e}: non-finite gradient {g:?} at {p:?}"
+                );
                 let mag_err = (g.norm() - 1.0).abs();
                 max_mag = max_or_nan(max_mag, mag_err);
                 sum_sq += mag_err * mag_err;
@@ -241,6 +245,10 @@ mod tests {
                     max_ang = max_or_nan(max_ang, cos.acos().to_degrees());
                 }
             }
+            assert!(
+                max_mag.is_finite() && max_ang.is_finite(),
+                "radius {radius:e}: non-finite gradient stats (max_mag={max_mag:?}, max_ang={max_ang:?})"
+            );
             let rms = (sum_sq / dirs.len() as f64).sqrt();
             println!(
                 "{radius:>10.0e} {:>12.2e} {max_mag:>14.3e} {rms:>14.3e} {max_ang:>12.4}",
@@ -309,14 +317,6 @@ mod tests {
         out
     }
 
-    /// Smallest triangle area in `m` — the quantity parry's `DEFAULT_EPSILON / 2` area
-    /// floor is applied to.
-    ///
-    /// ⚠ Third copy of this computation in the crate (`sdf.rs` inlines it twice). Left
-    /// duplicated **here** on purpose: α.1 needs it as *production* code — remedy C's
-    /// construction-time guard and D's scale rule both key off it — so consolidating it
-    /// into a test helper now would only have to be undone. Consolidate when it moves out
-    /// of `#[cfg(test)]`, not before.
     const fn max_or_nan(a: f64, b: f64) -> f64 {
         if a.is_nan() || b.is_nan() {
             f64::NAN
@@ -333,6 +333,14 @@ mod tests {
         }
     }
 
+    /// Smallest triangle area in `m` — the quantity parry's `DEFAULT_EPSILON / 2` area
+    /// floor is applied to.
+    ///
+    /// ⚠ Third copy of this computation in the crate (`sdf.rs` inlines it twice). Left
+    /// duplicated **here** on purpose: α.1 needs it as *production* code — remedy C's
+    /// construction-time guard and D's scale rule both key off it — so consolidating it
+    /// into a test helper now would only have to be undone. Consolidate when it moves out
+    /// of `#[cfg(test)]`, not before.
     fn min_triangle_area(m: &mesh_types::IndexedMesh) -> f64 {
         m.faces
             .iter()
@@ -749,6 +757,10 @@ mod tests {
         // ⚠ This is the MAX statistic, not the field — see the doc comment. Field identity
         //   at this scale is established by the sweep in
         //   `internal_normalisation_leaves_grad_bit_identical`, which includes 2^10.
+        assert!(
+            a_err.is_finite() && b_err.is_finite() && c_err.is_finite(),
+            "grad errors must be finite — A {a_err:?}, B {b_err:?}, C {c_err:?}"
+        );
         assert_eq!(
             b_err.to_bits(),
             a_err.to_bits(),

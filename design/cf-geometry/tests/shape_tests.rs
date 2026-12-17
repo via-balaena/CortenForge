@@ -278,6 +278,12 @@ fn bounding_radius_convex_mesh() {
 #[test]
 fn bounding_radius_triangle_mesh() {
     let (mesh, bvh) = make_triangle_mesh();
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "triangle mesh contains non-finite vertices"
+    );
     let expected = mesh
         .vertices
         .iter()

@@ -1765,6 +1765,10 @@ mod tests {
                     a.min(b)
                 }
             });
+        assert!(
+            min_area.is_finite() && min_area > 0.0,
+            "fixture smallest triangle area must be positive and finite, got {min_area:?}"
+        );
 
         // Probe points spanning inside, surface-adjacent, and well outside.
         let n = 6;

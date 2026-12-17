@@ -1096,6 +1096,12 @@ mod tests {
                 .all(|v| v.coords.iter().all(|c| c.is_finite())),
             "mesh contains non-finite vertices"
         );
+        assert!(
+            true_corners
+                .iter()
+                .all(|tc| tc.coords.iter().all(|c| c.is_finite())),
+            "true_corners contains non-finite points"
+        );
         true_corners
             .iter()
             .map(|tc| {

@@ -519,6 +519,14 @@ fn backtrack_to_feasible(
     }
 }
 
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
 /// Minimize `problem`'s loss from `x0` with Adam, to convergence.
 ///
 /// Each iteration evaluates `(loss, gradient)` at the current parameters,
@@ -587,7 +595,7 @@ pub fn optimize(problem: &dyn CoDesignProblem, x0: &[f64], cfg: &OptConfig) -> O
         } else {
             problem.evaluate(&params)
         };
-        let grad_inf = grad.iter().fold(0.0_f64, |m, &g| m.max(g.abs()));
+        let grad_inf = grad.iter().fold(0.0_f64, |m, &g| max_or_nan(m, g.abs()));
         if cfg.reject_infeasible && best.as_ref().is_none_or(|(bl, _)| loss < *bl) {
             best = Some((loss, params.clone()));
         }
@@ -4476,5 +4484,38 @@ mod tests {
             vec![0, 1],
             nalgebra::DVector::zeros(4),
         );
+    }
+
+    #[test]
+    fn optimize_does_not_stop_on_grad_tol_when_gradient_is_nan() {
+        struct NanGradProblem(Vec<f64>);
+
+        impl CoDesignProblem for NanGradProblem {
+            fn n_params(&self) -> usize {
+                self.0.len()
+            }
+
+            fn evaluate(&self, _params: &[f64]) -> (f64, Vec<f64>) {
+                (1.0, self.0.clone())
+            }
+
+            fn loss_lower_bound(&self) -> Option<f64> {
+                Some(0.0)
+            }
+        }
+
+        let cfg = OptConfig {
+            max_iters: 3,
+            grad_tol: 1e-6,
+            loss_tol: 1e-12,
+            ..OptConfig::default()
+        };
+        for grad in [vec![f64::NAN, f64::NAN], vec![0.0, f64::NAN]] {
+            let prob = NanGradProblem(grad);
+            let res = optimize(&prob, &[0.0, 0.0], &cfg);
+            assert_eq!(res.stop_reason, StopReason::MaxIters);
+            assert!(res.final_grad_inf.is_nan());
+            assert!(res.history.iter().all(|r| r.grad_inf.is_nan()));
+        }
     }
 }

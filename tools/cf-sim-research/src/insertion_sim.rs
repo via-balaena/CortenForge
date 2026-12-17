@@ -7809,6 +7809,11 @@ mod tests {
         let centerline = synthetic_icosphere_centerline_z();
 
         let pose = slide_pose_at(&centerline, 0.0);
+        assert!(
+            pose.translation.vector.iter().all(|c| c.is_finite())
+                && pose.rotation.coords.iter().all(|c| c.is_finite()),
+            "slide_pose_at(t=0) produced non-finite pose: {pose:?}",
+        );
         let contact = intruder_contact_sliding_at(
             &geometry.intruder,
             geometry.bounds,
@@ -7821,8 +7826,18 @@ mod tests {
         let rest_positions: Vec<Vec3> = geometry.mesh.positions().to_vec();
         let readouts = contact.per_pair_readout(&geometry.mesh, &rest_positions);
         assert!(
-            readouts.iter().all(|r| r.position.z.is_finite()),
-            "contact readouts contain non-finite z"
+            !readouts.is_empty(),
+            "icosphere fixture must have active upper-hemisphere contact at t=0",
+        );
+        assert!(
+            readouts.iter().all(|r| {
+                r.position.iter().all(|c| c.is_finite())
+                    && r.sd.is_finite()
+                    && r.normal.iter().all(|c| c.is_finite())
+                    && r.force_on_soft.iter().all(|c| c.is_finite())
+                    && r.tributary_area.is_finite()
+            }),
+            "contact readouts contain non-finite geometry or force fields",
         );
         let n_lower_half_active = readouts.iter().filter(|r| r.position.z < -0.005).count();
         assert_eq!(
@@ -8518,16 +8533,21 @@ mod tests {
     /// adds, which a hand-written field list would silently miss.
     #[test]
     fn the_tolerance_knob_changes_only_the_tolerance() {
-        let debug_without_nan = |value: &dyn std::fmt::Debug| -> String {
+        let debug_finite = |value: &dyn std::fmt::Debug| -> String {
             let text = format!("{value:?}");
-            assert!(!text.contains("NaN"), "Debug output contains NaN: {text}");
+            assert!(
+                !text
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|tok| tok == "NaN" || tok == "inf"),
+                "Debug output contains non-finite float: {text}"
+            );
             text
         };
         let shipped = insertion_solver_config();
         let delegated = insertion_solver_config_at_tol(INSERTION_SOLVE_TOL);
         assert_eq!(
-            debug_without_nan(&shipped),
-            debug_without_nan(&delegated),
+            debug_finite(&shipped),
+            debug_finite(&delegated),
             "the shipped config must be exactly the delegated one at the shipped tolerance",
         );
 
@@ -8541,8 +8561,8 @@ mod tests {
         let mut restored = tightened;
         restored.tol = shipped.tol;
         assert_eq!(
-            debug_without_nan(&restored),
-            debug_without_nan(&shipped),
+            debug_finite(&restored),
+            debug_finite(&shipped),
             "restoring only `tol` must reproduce the shipped config",
         );
     }
@@ -9955,15 +9975,18 @@ mod tests {
             "the shipped arm must converge a step, or this half compares nothing",
         );
         assert!(
-            shipped.steps[0].x_final.iter().all(|x| x.is_finite()),
-            "shipped step 0 has non-finite x_final",
+            shipped
+                .steps
+                .iter()
+                .all(|s| s.x_final.iter().all(|x| x.is_finite())),
+            "shipped steps contain non-finite x_final",
         );
         assert!(
             stiffer
                 .steps
-                .first()
-                .is_none_or(|s| s.x_final.iter().all(|x| x.is_finite())),
-            "stiffer step 0 has non-finite x_final",
+                .iter()
+                .all(|s| s.x_final.iter().all(|x| x.is_finite())),
+            "stiffer steps contain non-finite x_final",
         );
         let differs = shipped.steps.len() != stiffer.steps.len()
             || shipped.steps[0].x_final != stiffer.steps[0].x_final;

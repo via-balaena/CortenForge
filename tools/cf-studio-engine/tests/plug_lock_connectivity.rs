@@ -143,6 +143,12 @@ fn cast_at(caller: &str, inset_m: f64, cell_size_m: f64) -> Outcome {
         emitted.iter().map(|(n, _)| n).collect::<Vec<_>>()
     );
     let (_, mesh) = &emitted[0];
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "emitted plug mesh contains non-finite vertices"
+    );
     let mut pieces: Vec<Piece> = find_connected_components(mesh)
         .components
         .iter()

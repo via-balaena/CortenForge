@@ -136,7 +136,6 @@ fn vertex_keys_unsorted(mesh: &IndexedMesh) -> Vec<(i64, i64, i64)> {
         .collect()
 }
 
-/// Distance from `p` to the nearest point of any triangle of `mesh`.
 const fn max_or_nan(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -153,6 +152,7 @@ const fn min_or_nan(a: f64, b: f64) -> f64 {
     }
 }
 
+/// Distance from `p` to the nearest point of any triangle of `mesh`.
 fn distance_to_surface(p: nalgebra::Vector3<f64>, mesh: &IndexedMesh) -> f64 {
     mesh.faces
         .iter()

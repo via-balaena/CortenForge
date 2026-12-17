@@ -489,6 +489,9 @@ fn ray_heightfield(ray: &Ray, data: &crate::HeightFieldData, max_dist: f64) -> O
     }
 
     let step_size = cell_size * 0.5;
+    if !step_size.is_finite() || step_size <= 0.0 {
+        return None;
+    }
     let max_steps = ((max_dist / step_size) as usize)
         .saturating_add(1)
         .min(100_000);
@@ -1379,5 +1382,13 @@ mod tests {
             assert!(hit.is_some(), "expected hit at max_dist={large:e}");
             assert_relative_eq!(hit.unwrap().distance, 5.0, epsilon = 0.5);
         }
+    }
+
+    #[test]
+    fn heightfield_subnormal_cell_size_returns_none() {
+        let data = crate::HeightFieldData::flat(4, 4, f64::from_bits(1), 0.0);
+        let shape = Shape::height_field(Arc::new(data));
+        let ray = ray_from(Point3::new(0.0, 0.0, 1.0), -Vector3::z());
+        assert!(ray_cast(&ray, &shape, 10.0).is_none());
     }
 }
