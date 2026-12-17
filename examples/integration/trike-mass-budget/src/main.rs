@@ -49,6 +49,7 @@ use cf_vehicle::{CorneringLoads, MassItem, StaticLoads, TrikeSpec};
 use mujoco::types::MJ_NEQDATA;
 use mujoco::{DisableFlags, MjData, MjModel};
 use nalgebra::{Point3, UnitQuaternion, Vector3};
+use sim_bridge::validation::{max_or_nan, min_or_nan};
 use sim_bridge::{
     body_id, body_ipos, body_pos, body_xmat, body_xpos, dim, eq_name, forward_checked, joint_id,
     step_checked,
@@ -776,7 +777,7 @@ fn export_stls(
         if let Some(want) = closed_form.filter(|v| *v > 0.0) {
             let got = mesh_volume_mm3(&mesh);
             let off = (got - want) / want;
-            if off.abs() > STL_VOLUME_TOLERANCE {
+            if !off.is_finite() || off.abs() > STL_VOLUME_TOLERANCE {
                 bail!(
                     "part {} still meshes to {:.1}% of its closed-form volume at \
                      {MIN_STL_TOLERANCE_MM} mm ({got:.0} vs {want:.0} mm^3) — the \
@@ -871,7 +872,7 @@ fn export_stls(
     // The assembly must actually span the vehicle. If placement silently
     // regressed, every part would sit on the origin and this would collapse.
     let span_x = hi.x - lo.x;
-    if span_x < WHEELBASE_MM * 0.9 {
+    if !span_x.is_finite() || span_x < WHEELBASE_MM * 0.9 {
         bail!(
             "the assembled mesh spans only {span_x:.0} mm in x, but the wheelbase \
              is {WHEELBASE_MM} mm — the parts are not placed"
@@ -902,6 +903,9 @@ fn bounds_of(mesh: &IndexedMesh) -> Result<(Vector3<f64>, Vector3<f64>)> {
     let mut lo = first.coords;
     let mut hi = first.coords;
     for v in &mesh.vertices {
+        if !v.coords.iter().all(|c| c.is_finite()) {
+            bail!("mesh contains non-finite vertex: {v:?}");
+        }
         lo = lo.inf(&v.coords);
         hi = hi.sup(&v.coords);
     }
@@ -1007,6 +1011,15 @@ fn main() -> Result<()> {
     }
 
     // ── Oracle 1: the integrator against closed form ────────────────
+    for d in &derived {
+        if !d.relative_error().is_finite() {
+            bail!(
+                "part {} produced non-finite mass relative error: {}",
+                d.name,
+                d.relative_error()
+            );
+        }
+    }
     let worst = derived
         .iter()
         .max_by(|a, b| a.relative_error().total_cmp(&b.relative_error()));
@@ -1017,7 +1030,7 @@ fn main() -> Result<()> {
             w.name,
             MASS_TOLERANCE * 100.0
         );
-        if w.relative_error() > MASS_TOLERANCE {
+        if !w.relative_error().is_finite() || w.relative_error() > MASS_TOLERANCE {
             bail!(
                 "part {} integrated to {:.4} kg against a reference of {:.4} kg — \
                  {:.3}% apart, over the {:.1}% tolerance",
@@ -1114,7 +1127,14 @@ fn main() -> Result<()> {
                 .vertices
                 .iter()
                 .map(|v| parent.solid().evaluate(&Point3::from(v.coords + co - po)))
-                .fold(f64::INFINITY, f64::min);
+                .fold(f64::INFINITY, min_or_nan);
+            if !clearance.is_finite() {
+                bail!(
+                    "weld {} -> {} produced non-finite clearance: {clearance}",
+                    joint.parent(),
+                    joint.child()
+                );
+            }
             if worst.as_ref().is_none_or(|(_, w)| clearance > *w) {
                 worst = Some((
                     format!("{} -> {}", joint.parent(), joint.child()),
@@ -1128,7 +1148,7 @@ fn main() -> Result<()> {
                 println!(
                     "loosest weld: {where_} at {clearance:+.2} mm (negative is metal in metal)"
                 );
-                if clearance > 0.0 {
+                if !clearance.is_finite() || clearance > 0.0 {
                     bail!(
                         "weld {where_} joins parts {clearance:.2} mm apart — welded in \
                          the joint graph, floating in space"
@@ -1160,7 +1180,7 @@ fn main() -> Result<()> {
             "rear wheel to spine tail: {clearance:+.1} mm (spine ends {spine_tail:.0}, \
              tyre starts {tyre_front:.0})"
         );
-        if clearance <= 0.0 {
+        if !clearance.is_finite() || clearance <= 0.0 {
             bail!(
                 "the rear tyre reaches x={tyre_front:.0} and the spine runs to \
                  x={spine_tail:.0} — the wheel is {:.0} mm inside the frame",
@@ -1233,10 +1253,20 @@ fn main() -> Result<()> {
                 let fixed_origin = *origins
                     .get(member)
                     .ok_or_else(|| anyhow::anyhow!("no origin for {member}"))?;
-                let inside = probe.vertices.iter().any(|v| {
+                let mut inside = false;
+                for v in &probe.vertices {
                     let world = pivot + rot * (v.coords + tyre_origin - pivot);
-                    fixed.solid().evaluate(&Point3::from(world - fixed_origin)) < 0.0
-                });
+                    let sd = fixed.solid().evaluate(&Point3::from(world - fixed_origin));
+                    if !sd.is_finite() {
+                        bail!(
+                            "at {lock_deg:+.0} deg of lock SDF evaluation against {member} was non-finite: {sd}"
+                        );
+                    }
+                    if sd < 0.0 {
+                        inside = true;
+                        break;
+                    }
+                }
                 if inside {
                     bail!("at {lock_deg:+.0} deg of lock the front tyre enters {member}");
                 }
@@ -1315,6 +1345,10 @@ fn main() -> Result<()> {
                     o.b,
                     was * 100.0,
                     MAX_NODE_OVERLAP * 100.0
+                )),
+                Some(Pin::NonFinite) => objections.push(format!(
+                    "{} <-> {} produced non-finite overlap fraction: {}",
+                    o.a, o.b, o.fraction
                 )),
                 None => {}
             }
@@ -1497,10 +1531,20 @@ fn main() -> Result<()> {
                     let fixed_origin = *origins
                         .get(other)
                         .ok_or_else(|| anyhow::anyhow!("no origin for {other}"))?;
-                    let inside = probe.vertices.iter().any(|v| {
+                    let mut inside = false;
+                    for v in &probe.vertices {
                         let world = pivot + rot * (v.coords + origin - pivot);
-                        fixed.solid().evaluate(&Point3::from(world - fixed_origin)) < 0.0
-                    });
+                        let sd = fixed.solid().evaluate(&Point3::from(world - fixed_origin));
+                        if !sd.is_finite() {
+                            bail!(
+                                "at {deg:+.0} deg of travel SDF evaluation of {arm} against {other} was non-finite: {sd}"
+                            );
+                        }
+                        if sd < 0.0 {
+                            inside = true;
+                            break;
+                        }
+                    }
                     if inside {
                         bail!(
                             "at {deg:+.0} deg of travel {arm} enters {other} — the \
@@ -1597,19 +1641,19 @@ fn main() -> Result<()> {
                         body_xpos(&d, a) + body_xmat(&d, a) * Vector3::new(dd[0], dd[1], dd[2]);
                     let pb =
                         body_xpos(&d, b) + body_xmat(&d, b) * Vector3::new(dd[3], dd[4], dd[5]);
-                    loop_gap = loop_gap.max((pa - pb).norm());
+                    loop_gap = max_or_nan(loop_gap, (pa - pb).norm());
                 }
                 let lower_l_q = usize::try_from(m.jnt_qposadr[joint_of(&m, "arm_lower_l_joint")?])
                     .map_err(|_| anyhow::anyhow!("invalid jnt_qposadr for arm_lower_l_joint"))?;
                 let reached = d.qpos[lower_l_q].to_degrees();
-                if (reached - deg).abs() > TRAVEL_REACHED_TOLERANCE_DEG {
+                if !reached.is_finite() || (reached - deg).abs() > TRAVEL_REACHED_TOLERANCE_DEG {
                     bail!(
                         "the lower wishbone was driven to {deg:+.0} deg and reached \
                      {reached:+.2} — the pose this sweep tests is not the pose \
                      it asked for"
                     );
                 }
-                if loop_gap > MAX_LOOP_RESIDUAL_MM {
+                if !loop_gap.is_finite() || loop_gap > MAX_LOOP_RESIDUAL_MM {
                     bail!(
                         "the linkage did not close at {deg:+.0} deg of travel \
                      ({loop_gap:.3} mm apart) — no pose to sweep"
@@ -1669,15 +1713,25 @@ fn main() -> Result<()> {
                     let fixed_origin = *origins
                         .get(member)
                         .ok_or_else(|| anyhow::anyhow!("no origin for {member}"))?;
-                    let inside = probe.vertices.iter().any(|v| {
+                    let mut inside = false;
+                    for v in &probe.vertices {
                         let at_travel = place(tyre_b, tyre_origin, v.coords);
                         let steered = kingpin_point + steer * (at_travel - kingpin_point);
-                        fixed.solid().evaluate(&Point3::from(unplace(
+                        let sd = fixed.solid().evaluate(&Point3::from(unplace(
                             fixed_b,
                             fixed_origin,
                             steered,
-                        ))) < 0.0
-                    });
+                        )));
+                        if !sd.is_finite() {
+                            bail!(
+                                "at {travel:+.0} deg travel and {lock_deg:+.0} deg lock SDF evaluation against {member} was non-finite: {sd}"
+                            );
+                        }
+                        if sd < 0.0 {
+                            inside = true;
+                            break;
+                        }
+                    }
                     checks += 1;
                     let pinned = ACCEPTED_TRAVEL_CLASHES.iter().any(|(m, t, l, _)| {
                         *m == member && (*t - travel).abs() < 0.5 && (*l - lock_deg).abs() < 0.5
@@ -1810,7 +1864,7 @@ fn main() -> Result<()> {
             };
             let in_model = body_world(&model, b) + body_ipos(&model, b);
             let displaced = (in_model - d.world_com_mm).norm();
-            if displaced > MAX_GEOM_DISPLACEMENT_MM {
+            if !displaced.is_finite() || displaced > MAX_GEOM_DISPLACEMENT_MM {
                 bail!(
                     "part {} sits {displaced:.1} mm from its solid in the physics \
                      model — its geometry has been aligned somewhere else",
@@ -1869,6 +1923,9 @@ fn main() -> Result<()> {
                 let pa = body_xpos(&data, a) + body_xmat(&data, a) * Vector3::new(d[0], d[1], d[2]);
                 let pb = body_xpos(&data, b) + body_xmat(&data, b) * Vector3::new(d[3], d[4], d[5]);
                 let gap = (pa - pb).norm();
+                if !gap.is_finite() {
+                    bail!("linkage {eq} produced non-finite gap at step {step}");
+                }
                 if gap > held_apart.0 {
                     held_apart = (
                         gap,
@@ -1878,18 +1935,23 @@ fn main() -> Result<()> {
                 }
             }
         }
-        if !data.xpos.iter().copied().all(f64::is_finite) {
-            bail!("a body position went non-finite within {SIM_STEPS} steps");
+        if !data.xpos.iter().copied().all(f64::is_finite)
+            || !data.xmat.iter().copied().all(f64::is_finite)
+        {
+            bail!("a body pose went non-finite within {SIM_STEPS} steps");
         }
         let mut worst = (String::new(), 0.0_f64);
         for (i, (name, b)) in rigid.iter().enumerate() {
             let drift = (in_root(&data, *b) - start[i]).norm();
+            if !drift.is_finite() {
+                bail!("welded body {name} produced non-finite drift");
+            }
             if drift > worst.1 {
                 worst = (name.clone(), drift);
             }
         }
         let (worst_gap, worst_step, worst_linkage) = held_apart;
-        if worst_gap > MAX_LINKAGE_GAP_MM {
+        if !worst_gap.is_finite() || worst_gap > MAX_LINKAGE_GAP_MM {
             bail!(
                 "linkage {worst_linkage} let its ends drift {worst_gap:.4} mm \
                  apart at step {worst_step} of {SIM_STEPS} — it is supposed to \
@@ -1907,7 +1969,7 @@ fn main() -> Result<()> {
             worst.1 * 1000.0,
             worst.0
         );
-        if worst.1 > MAX_WELD_DRIFT_MM {
+        if !worst.1.is_finite() || worst.1 > MAX_WELD_DRIFT_MM {
             bail!(
                 "{} moved {:.3} mm relative to the frame over {SIM_STEPS} steps — \
                  it is welded to it",
@@ -1933,17 +1995,21 @@ fn main() -> Result<()> {
         "track from the anchors: {derived_track_mm:.4} mm (nominal {TRACK_MM})\n\
          wheelbase from the anchors: {derived_wheelbase_mm:.4} mm (nominal {WHEELBASE_MM})"
     );
-    if (derived_track_mm - TRACK_MM).abs() > 1e-9 {
+    if !derived_track_mm.is_finite() || (derived_track_mm - TRACK_MM).abs() > 1e-9 {
         bail!(
             "the joint anchors place the front wheels {derived_track_mm} mm apart, not {TRACK_MM}"
         );
     }
-    if (derived_wheelbase_mm - WHEELBASE_MM).abs() > 1e-9 {
+    if !derived_wheelbase_mm.is_finite() || (derived_wheelbase_mm - WHEELBASE_MM).abs() > 1e-9 {
         bail!(
             "the joint anchors put the rear axle {derived_wheelbase_mm} mm aft, not {WHEELBASE_MM}"
         );
     }
-    if (front_l.z - FRONT_RADIUS_MM).abs() > 1e-9 || (rear.z - REAR_RADIUS_MM).abs() > 1e-9 {
+    if !front_l.z.is_finite()
+        || !rear.z.is_finite()
+        || (front_l.z - FRONT_RADIUS_MM).abs() > 1e-9
+        || (rear.z - REAR_RADIUS_MM).abs() > 1e-9
+    {
         bail!(
             "an axle is not at its rolling radius: front {:.4}, rear {:.4}",
             front_l.z,
@@ -2191,7 +2257,7 @@ fn main() -> Result<()> {
             1.462_213_972,
         ),
     ] {
-        if (got - want).abs() > want.abs() * PIN_TOLERANCE {
+        if !got.is_finite() || (got - want).abs() > want.abs() * PIN_TOLERANCE {
             // ⚠ Collected, not bailed on. These four move together whenever
             // the geometry changes, and failing at the first one costs a
             // whole run per number to read the rest.
@@ -2363,10 +2429,20 @@ enum Pin {
     /// threshold is still legitimately pinned, and demanding it stay strictly
     /// over makes the gate fire on sampling noise.
     Clear(f64),
+    /// A non-finite (`NaN` or `±inf`) measured value or bound.
+    NonFinite,
 }
 
 /// Judge one measured value against its pin.
 const fn pin_verdict(current: f64, pinned: Option<f64>, line: f64, drift: f64) -> Option<Pin> {
+    if !current.is_finite() || !line.is_finite() || !drift.is_finite() {
+        return Some(Pin::NonFinite);
+    }
+    if let Some(was) = pinned
+        && !was.is_finite()
+    {
+        return Some(Pin::NonFinite);
+    }
     match (current > line, pinned) {
         (true, None) => Some(Pin::Unaccepted),
         (true, Some(was)) if current > was * (1.0 + drift) => Some(Pin::Worse(was)),
@@ -2404,6 +2480,9 @@ fn audit_accepted(members: &[MemberLoad], accepted: &[(&str, f64)], drift: f64) 
                 out.push(format!(
                     "{part} accepted at {was:.3}x now reads {u:.3}x, take it out"
                 ));
+            }
+            Some(Pin::NonFinite) => {
+                out.push(format!("{part} produced non-finite utilisation: {u}"));
             }
             None => {}
         }
@@ -2550,5 +2629,18 @@ mod tests {
     #[test]
     fn a_member_with_no_utilisation_is_passed_over() {
         assert!(audit_accepted(&[member("a", None)], &[], 0.15).is_empty());
+    }
+
+    #[test]
+    fn a_non_finite_value_is_reported() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(pin_verdict(bad, None, 1.0, 0.15), Some(Pin::NonFinite));
+            assert_eq!(pin_verdict(bad, Some(6.5), 1.0, 0.15), Some(Pin::NonFinite));
+            let out = audit_accepted(&[member("a", Some(bad))], &[("a", 6.5)], 0.15);
+            assert!(
+                out.len() == 1 && out[0].contains("non-finite"),
+                "expected non-finite objection for {bad:?}, got {out:?}"
+            );
+        }
     }
 }

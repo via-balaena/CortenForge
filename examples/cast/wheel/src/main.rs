@@ -390,10 +390,10 @@ fn check_oracle(
     if has_funnel {
         bail!("a separate funnel.stl means apex-axial fell back to V-at-dome");
     }
-    if (pour_g - STOCK_POUR_G).abs() > 0.01 {
+    if !pour_g.is_finite() || (pour_g - STOCK_POUR_G).abs() > 0.01 {
         bail!("pour mass drifted: {pour_g:.2} g, expected {STOCK_POUR_G:.2} g");
     }
-    if pour_g * TIRES_WANTED >= budget_g {
+    if !pour_g.is_finite() || !budget_g.is_finite() || pour_g * TIRES_WANTED >= budget_g {
         bail!(
             "{TIRES_WANTED} tires ({:.0} g) no longer fit {budget_g:.0} g",
             pour_g * TIRES_WANTED

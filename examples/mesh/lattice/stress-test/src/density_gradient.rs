@@ -411,6 +411,10 @@ fn verify_per_beam_r1_density_anchor(beam_data: &BeamLatticeData) -> R1Stats {
         // radii within 1e-10 (no other density values can occur).
         let v1_pos = beam_data.vertices[beam.v1 as usize];
         let r1 = beam.r1;
+        assert!(
+            v1_pos.coords.iter().all(|c| c.is_finite()) && r1.is_finite(),
+            "beam {i} has non-finite vertex or radius: pos={v1_pos:?}, r1={r1}",
+        );
 
         let matches_one = four_radii
             .iter()

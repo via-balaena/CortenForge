@@ -336,7 +336,15 @@ fn verify_vertex_sdf_surface(result: &LatticeResult) -> (f64, f64) {
     let mut max_offset_from_wall: f64 = 0.0;
 
     for v in &result.mesh.vertices {
+        assert!(
+            v.coords.iter().all(|c| c.is_finite()),
+            "mesh contains non-finite vertex: {v:?}",
+        );
         let abs_g = gyroid(*v, CELL_SIZE).abs();
+        assert!(
+            abs_g.is_finite(),
+            "gyroid evaluation at {v:?} is non-finite: {abs_g}",
+        );
         max_abs_g = max_abs_g.max(abs_g);
         max_offset_from_wall = max_offset_from_wall.max((abs_g - HALF_THICKNESS).abs());
     }
