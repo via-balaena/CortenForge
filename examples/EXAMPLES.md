@@ -19,10 +19,10 @@ examples/
     sim-cpu/           22 headless MuJoCo physics stress-test validators
   sdf-physics/
     gpu/               GPU SDF hockey benchmark
-  sim-soft/            16 headless implicit soft-body FEM validators & benchmarks
+  sim-soft/            10 headless implicit soft-body FEM validators & benchmarks
   sim-soft-explicit/   Live CUDA explicit soft-body viewer (`tube-live`)
   mesh/                10 headless mesh-processing demos & stress tests
-  cast/                2 headless mold-casting validators
+  cast/                Headless mold-casting validator (`wheel`)
   integration/         End-to-end trike mass-budget & assembly validator (`trike-mass-budget`)
 ```
 

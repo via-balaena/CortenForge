@@ -20,20 +20,11 @@
 //! They are deliberately different, and a gate demanding they match would be
 //! wrong rather than strict. `NOTICE` is plain text under an Apache header;
 //! the README and site footer are summaries that link to the full document;
-//! Cendrillon's launch waiver is scoped to the one thing that application does.
+//! the release-notes template points at `DISCLAIMER.md`.
 //!
 //! So the unit of comparison is the **clause**, not the sentence. A surface is
 //! in sync when it carries the clauses its [`Tier`] requires — which lets the
 //! wording differ while the substance cannot quietly diverge.
-//!
-//! # Why the tiers encode a decision, not just a fact
-//!
-//! [`Tier::Scoped`] is the interesting one. Cendrillon's waiver and footer
-//! carry the silicone clause and deliberately **omit** the hydrogen hazards,
-//! because that application designs molds from scans and widening its launch
-//! gate would dilute terms a user is actually being asked to tick. That was a
-//! judgement call. Encoding it here means a future editor who reverses it has
-//! to do so on purpose, in this file, rather than by editing one surface.
 //!
 //! # Why the roster is closed
 //!
@@ -73,9 +64,8 @@ pub const LONG_ABOUT: &str = "\
 The disclaimer's copies still agree.
 
 The same legal text lives in DISCLAIMER.md, NOTICE, README.md, the `cortenforge`
-crate's README, both site footers, Cendrillon's launch waiver and the
-release-notes template. They are deliberately worded differently, so this
-compares CLAUSES, not sentences.
+crate's README, the site footer, and the release-notes template. They are
+deliberately worded differently, so this compares CLAUSES, not sentences.
 
 Asserts, in order:
 
@@ -86,11 +76,10 @@ Asserts, in order:
   2. THE FLOOR — every surface carries as-is, not-a-medical-device and
      at-your-own-risk. No summary is short enough to drop these.
 
-  3. TIER SCOPE — general surfaces (README.md, the `cortenforge` crate's
-     README, site front page) name the hazards; Cendrillon-scoped surfaces
-     (its waiver, its footer) carry the body-safe materials clause.
-     Cendrillon deliberately omits the hydrogen hazards, and that omission is
-     recorded here so reversing it is a deliberate edit.
+  3. TIER SCOPE — canonical surfaces carry every clause; general surfaces
+     (README.md, the `cortenforge` crate's README, site front page) carry
+     no-warranty and name the hazards; pointer surfaces (release notes) defer
+     to DISCLAIMER.md.
 
   4. A CLOSED ROSTER — no tracked file outside the roster carries the
      disclaimer's distinctive phrasing. An unclassified surface is one
@@ -217,8 +206,6 @@ pub(crate) enum Tier {
     Canonical,
     /// A summary of the whole project's posture, linking to the full text.
     General,
-    /// Scoped to Cendrillon — silicone molds from scans, and nothing else.
-    Scoped,
     /// Defers to `DISCLAIMER.md` rather than restating it.
     Pointer,
 }
@@ -247,7 +234,6 @@ impl Tier {
                 Clause::NoLiability,
             ],
             Tier::General => &[Clause::NoWarranty, Clause::Hazards],
-            Tier::Scoped => &[Clause::NoWarranty, Clause::BodySafeResponsibility],
             // ⚠ Carries no-warranty nowhere, and that is correct: the release
             // note points at DISCLAIMER.md rather than restating its terms.
             Tier::Pointer => &[],
@@ -265,8 +251,6 @@ pub(crate) const ROSTER: &[(&str, Tier)] = &[
     ("README.md", Tier::General),
     ("cortenforge/README.md", Tier::General),
     ("site/index.html", Tier::General),
-    ("site/cendrillon/index.html", Tier::Scoped),
-    ("tools/cf-studio-gui/src/waiver.rs", Tier::Scoped),
     (".github/workflows/release.yml", Tier::Pointer),
 ];
 
@@ -654,7 +638,7 @@ mod tests {
         let floor: BTreeSet<Clause> = FLOOR.into_iter().collect();
         for clause in Clause::ALL {
             let claimed = floor.contains(&clause)
-                || [Tier::Canonical, Tier::General, Tier::Scoped, Tier::Pointer]
+                || [Tier::Canonical, Tier::General, Tier::Pointer]
                     .into_iter()
                     .any(|tier| tier.required().contains(&clause));
             assert!(
@@ -854,18 +838,18 @@ mod tests {
     }
 
     /// ★★★ Assertion 3 fails when a tier stops carrying what it is for — here,
-    /// Cendrillon's waiver losing the silicone clause that is its whole point.
+    /// the top-level README losing the hazards clause required of general surfaces.
     #[test]
-    fn a_scoped_surface_that_drops_its_own_clause_is_caught() {
+    fn a_general_surface_that_drops_its_own_clause_is_caught() {
         let mut tree = healthy();
-        tree.get_mut("tools/cf-studio-gui/src/waiver.rs")
-            .expect("the waiver is on the roster")
-            .remove(&Clause::BodySafeResponsibility);
+        tree.get_mut("README.md")
+            .expect("README.md is on the roster")
+            .remove(&Clause::Hazards);
 
         assert!(audit(&tree, &[], &[]).contains(&Finding::ScopeBreach {
-            path: "tools/cf-studio-gui/src/waiver.rs".to_owned(),
-            tier: Tier::Scoped,
-            clause: Clause::BodySafeResponsibility,
+            path: "README.md".to_owned(),
+            tier: Tier::General,
+            clause: Clause::Hazards,
         }));
     }
 

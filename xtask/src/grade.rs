@@ -2757,49 +2757,8 @@ fn coverage_display(percent: f64) -> String {
 ///   appeared, which is why `cf-viewer` (33.8 %) is absent.
 ///
 const COVERAGE_REPORT_ONLY: &[&str] = &[
-    // 46.6 % of 857 lines, 48.8 % over what this classifier calls the LIBRARY.
-    //
-    // ⚠⚠ DO NOT read that 48.8 % as this crate's library coverage, and do not
-    // compare it with the 95.9 % this entry used to quote. The Slint -> Bevy
-    // port (2026-09-02) changed what the number MEANS, not just its value.
-    //
-    // The port replaced a single 1915-line `main.rs` with a thin `main.rs` plus
-    // nine modules it declares (`mod panel;`, `mod state;`, …). This classifier
-    // treats only `src/main.rs` and `src/bin/*` as binary roots and does not
-    // follow `mod` out of them, so those nine modules — 418 uncovered lines of
-    // egui drawing, Bevy wiring and scene setup — are counted as LIBRARY, and
-    // just 38 lines are still counted as binary (was 1330).
-    //
-    // ⇒ The real library is `src/lib.rs`, measured at 99.7 % with ONE uncovered
-    // line. That is the figure this deferral rests on, and it went UP.
-    // ⇒ The right repair is to teach the classifier to follow `mod`
-    // declarations from a binary root — NOT to chase the percentage by testing
-    // egui draw calls, and NOT to move UI modules into the lib to flatter it.
-    // Tracked in #869; this affects any crate with a `[lib]` and a modular
-    // binary, so cf-studio-gui is the first case, not the only one.
-    //
-    // History: 14.3 % of 1955 (2026-09-01, before the wizard logic was lifted
-    // into the lib) -> 21.0 % of 2119 -> 24.8 % of 1794 (2026-09-02, after the
-    // dead wgpu spike bin was deleted) -> here.
-    "cf-studio-gui",
     // 71.1 %, 13 lines short.
     "cf-anthro",
-    // 74.8-74.9 %, ONE line short. Left on the list rather than quietly fixed:
-    // the census measures, it does not edit the crates it measures.
-    //
-    // ⚠ And it is one of the two crates that showed the coverage run is NOT
-    // reproducible to the line. Ten runs on one unchanged tree, 2026-08-16:
-    // 605/807 eight times, 604/807 twice, the difference a single line in
-    // `src/edit.rs` (318 vs 319 of 421). Re-measuring all fifteen census
-    // crates found one more, and larger — cf-codesign moved six lines,
-    // 1416/1622 to 1410/1622.
-    // Causes unidentified; the JSON export is per file, not per line.
-    //
-    // Verdicts were stable in both cases, which is why this is a caveat and
-    // not a defect. But whoever takes this crate over 75 % should add margin
-    // rather than the one line the arithmetic asks for, because the arithmetic
-    // carries a few lines of noise.
-    "cf-studio-engine",
 ];
 
 /// Why a [`COVERAGE_REPORT_ONLY`] crate's threshold is deferred.
@@ -4637,31 +4596,20 @@ fn applies_to_crate(crate_name: &str) -> bool {
     // Workspace tools and shared helper crates that happen to match a
     // library-namespace prefix need an explicit exemption. xtask is
     // excluded by virtue of having no matching prefix at all; cf-viewer,
-    // cf-bevy-common, cf-scan-prep, cf-device-design, and cf-sim-research
-    // all carry `cf-` prefixes that would otherwise pull them into the
-    // design-library scope (cf-spatial / cf-design / cf-geometry). Per docs/VIEWER_DESIGN.md Q1 + Q8 locks: cf-viewer
-    // is a workspace tool, carries no tier metadata, and Q8 directs
-    // path-based filtering as the gating mechanism rather than
-    // retrofitting metadata. cf-bevy-common (sim-soft PR2 C2b
-    // factor-out) is a workspace-internal Bevy helper consumed by
-    // cf-viewer + sim-bevy + sim-bevy-soft; same exemption shape.
-    // cf-scan-prep (Stage 2.5 scan-preprocessing GUI) + cf-device-design
-    // (layered-silicone-device design suite) + cf-sim-research (sim-research
-    // viewer) are Bevy GUI workspace tools with the Q8 path-based-filter
-    // exemption. cf-device-geometry (sim-decouple Phase 2.5.b) is the shared
-    // Bevy-using device-side compute + rendering primitives crate consumed by
-    // those binaries — same exemption shape.
+    // cf-bevy-common, and cf-mesh-paint carry `cf-` prefixes that would
+    // otherwise pull them into the design-library scope (cf-spatial /
+    // cf-design / cf-geometry). Per docs/VIEWER_DESIGN.md Q1 + Q8 locks:
+    // cf-viewer is a workspace tool, carries no tier metadata, and Q8 directs
+    // path-based filtering as the gating mechanism rather than retrofitting
+    // metadata. cf-bevy-common (sim-soft PR2 C2b factor-out) is a
+    // workspace-internal Bevy helper consumed by cf-viewer + sim-bevy +
+    // sim-bevy-soft; same exemption shape.
     //
-    // NOT exempt — classified as SDK library tiers because the Cendrillon app
-    // stack consumes them AS LIBRARIES, so they must be governed:
-    // cf-device-types → L0 (the `bevy` feature tiers up to L1), cf-scan-prep-core
-    // → L0-io, cf-cast-cli → L0-integration. They carry tier metadata and are
-    // intentionally absent from this list. (The four cf-studio-*
-    // crates — the guided Cendrillon app stack: cf-studio-core spine →
-    // cf-studio-engine orchestrator → cf-studio CLI / cf-studio-gui; see
-    // MISSION.md — are deliberately NOT exempt: they are classified
-    // `tier = "App"` (the dependency sink) and governed by the App sink rule,
-    // so they carry tier metadata and are intentionally absent from this list.)
+    // NOT exempt — classified as SDK library tiers so Layer Integrity governs
+    // them: cf-device-types → L0 (the `bevy` feature tiers up to L1) and
+    // cf-scan-prep-core → L0-io. They carry tier metadata and are intentionally
+    // absent from this list. `cortenforge-lab` (`tier = "App"`) is likewise
+    // governed by the App sink rule.
     // cf-osim + cf-anthro + cf-msk-fit + cf-msk-lib
     // + cf-mjcf-emit (the musculoskeletal-builder arc; Mission deliverable #4 —
     // OpenSim→IR bridge, scan landmark detection, place/scale/articulate, the
@@ -4673,7 +4621,7 @@ fn applies_to_crate(crate_name: &str) -> bool {
     // is a `tools/` workspace tool with the cf- prefix — same exemption.
     // cf-spine-studio (the native Bevy Design↔Simulate anatomical-spine studio;
     // paint → solve → replay the L4-L5 FSU) is a `tools/` Bevy GUI workspace tool
-    // with the cf- prefix — same exemption shape as cf-sim-research. cf-mesh-paint (the reusable
+    // with the cf- prefix — same exemption shape. cf-mesh-paint (the reusable
     // brush-painting Bevy plugin over mesh-select) is a repo-root Bevy support
     // crate, a structural sibling of cf-bevy-common — same exemption shape.
     if matches!(
@@ -4681,11 +4629,7 @@ fn applies_to_crate(crate_name: &str) -> bool {
         "cf-viewer"
             | "cf-bevy-common"
             | "cf-mesh-paint"
-            | "cf-scan-prep"
-            | "cf-device-design"
-            | "cf-sim-research"
             | "cf-spine-studio"
-            | "cf-device-geometry"
             | "cf-osim"
             | "cf-anthro"
             | "cf-msk-fit"
@@ -7094,17 +7038,11 @@ serde = \"1\"
         assert!(applies_to_crate("cf-spatial"));
         assert!(applies_to_crate("cf-design"));
         assert!(applies_to_crate("cortenforge-cli"));
-        // The Cendrillon app stack is now in-scope (classified `tier = "App"`),
-        // no longer on the exemption list — so Layer Integrity governs it.
-        assert!(applies_to_crate("cf-studio-core"));
-        assert!(applies_to_crate("cf-studio-engine"));
-        assert!(applies_to_crate("cf-studio"));
-        assert!(applies_to_crate("cf-studio-gui"));
-        // The dual-use library crates the app stack consumes are now classified
-        // SDK tiers (no longer exempt), so Layer Integrity governs them too.
+        // App-tier interactive showcase and dual-use SDK library crates are
+        // in-scope so Layer Integrity governs them.
+        assert!(applies_to_crate("cortenforge-lab"));
         assert!(applies_to_crate("cf-device-types"));
         assert!(applies_to_crate("cf-scan-prep-core"));
-        assert!(applies_to_crate("cf-cast-cli"));
     }
 
     #[test]
@@ -7130,23 +7068,14 @@ serde = \"1\"
         // cf-viewer is a workspace tool with the cf- prefix; explicit
         // exemption per docs/VIEWER_DESIGN.md Q1 + Q8 locks. cf-bevy-common
         // is the C2b factor-out: workspace-internal Bevy helper, same
-        // exemption shape. cf-scan-prep, cf-device-design, and
-        // cf-sim-research are Bevy GUI workspace tools under `tools/`
-        // carrying cf- prefix; same exemption. cf-device-geometry
-        // (sim-decouple Phase 2.5.b) is the shared Bevy-using device-side
-        // geometric-primitives crate; same exemption. (cf-cast-cli,
-        // cf-scan-prep-core, and cf-device-types were exempt but are now
+        // exemption shape. (cf-scan-prep-core and cf-device-types are
         // classified SDK library tiers — see the in-scope test.)
         assert!(!applies_to_crate("cf-viewer"));
         assert!(!applies_to_crate("cf-bevy-common"));
         // cf-mesh-paint: repo-root Bevy paint plugin, sibling of cf-bevy-common.
         assert!(!applies_to_crate("cf-mesh-paint"));
-        assert!(!applies_to_crate("cf-scan-prep"));
-        assert!(!applies_to_crate("cf-device-design"));
-        assert!(!applies_to_crate("cf-sim-research"));
         // cf-spine-studio: native Bevy anatomical-spine studio, same shape.
         assert!(!applies_to_crate("cf-spine-studio"));
-        assert!(!applies_to_crate("cf-device-geometry"));
         // musculoskeletal-builder arc tools (Mission #4) — same exemption shape.
         assert!(!applies_to_crate("cf-osim"));
         assert!(!applies_to_crate("cf-anthro"));

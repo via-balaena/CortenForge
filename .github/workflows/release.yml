@@ -47,7 +47,7 @@ jobs:
   # only thing stopping a non-building tag from publishing.
   # ============================================================================
   build-check:
-    name: Build Cendrillon (release, ${{ matrix.os }})
+    name: Build CortenForge Lab (release, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # The notes tell users to build from source on every OS, so a leg that does
     # not compile ships broken instructions — all three block, unlike the
@@ -90,7 +90,7 @@ jobs:
           # ⚠ NOT the notes' list: this job only COMPILES (no GPU driver), and
           # the runner preinstalls the C compiler and pkg-config that users lack.
           packages: libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
-      - run: cargo build --release --locked -p cf-studio-gui --target ${{ matrix.target }}
+      - run: cargo build --release --locked -p cortenforge-lab --target ${{ matrix.target }}
 
   # ============================================================================
   # GENERATE SBOM
@@ -116,13 +116,13 @@ jobs:
       - name: Generate SBOM (CycloneDX)
         run: cargo cyclonedx --format json
 
-      # cargo-cyclonedx writes one <crate>.cdx.json per workspace member
-      # (~280 of them). Keep only Cendrillon's — attaching all of them as
-      # release assets is noise AND trips GitHub's upload rate limit.
-      - name: Collect Studio SBOM
+      # cargo-cyclonedx writes one <crate>.cdx.json per workspace member.
+      # Keep only the SDK facade's — attaching all of them as release assets is
+      # noise AND trips GitHub's upload rate limit.
+      - name: Collect SDK SBOM
         run: |
           mkdir -p sbom-out
-          find . -name 'cf-studio-gui.cdx.json' -not -path './sbom-out/*' -exec cp {} sbom-out/ \;
+          find . -name 'cortenforge.cdx.json' -not -path './sbom-out/*' -exec cp {} sbom-out/ \;
 
       - name: Upload SBOM artifacts
         uses: actions/upload-artifact@v7
@@ -238,8 +238,8 @@ jobs:
             # CortenForge ${{ steps.version.outputs.version }}
 
             The CortenForge SDK — a Rust workspace for mechatronics design and
-            simulation — and **Cendrillon**, the guided app that takes a 3D scan
-            all the way to printable, silicone-cast molds.
+            simulation — and `cortenforge-lab`, its interactive Bevy tutorial
+            and physics/design sandbox.
 
             ## Running it
 
@@ -262,7 +262,7 @@ jobs:
             git clone https://github.com/via-balaena/CortenForge.git
             cd CortenForge
             git checkout ${{ steps.version.outputs.version }}
-            cargo run --release -p cf-studio-gui   # Cendrillon
+            cargo run --release -p cortenforge-lab
             ```
 
             Without the `git checkout` you build `main`, not this tag.
@@ -277,7 +277,7 @@ jobs:
             ---
             By using this software you accept the terms in `DISCLAIMER.md` — it is general-purpose research software, provided **as is**, **not a medical device**, used **entirely at your own risk**. The repository carries `LICENSE-APACHE`, `LICENSE-MIT`, `NOTICE`, and `DISCLAIMER.md`.
 
-            A CycloneDX SBOM for `cf-studio-gui` is attached when one was produced — Cendrillon's own resolved dependency graph, not the whole workspace, whose ~280 per-crate SBOMs would trip GitHub's upload limit. The workspace meets the A-grade quality standard ([STANDARDS.md](https://github.com/via-balaena/CortenForge/blob/main/docs/STANDARDS.md)).
+            A CycloneDX SBOM for `cortenforge` is attached when one was produced — the SDK facade's resolved dependency graph, not the whole workspace, whose per-crate SBOMs would trip GitHub's upload limit. The workspace meets the A-grade quality standard ([STANDARDS.md](https://github.com/via-balaena/CortenForge/blob/main/docs/STANDARDS.md)).
           files: |
             artifacts/*.cdx.json
           fail_on_unmatched_files: false

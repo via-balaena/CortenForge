@@ -44,8 +44,7 @@
 #   sim-rl dev-dep from those L0 physics crates.)
 # - `cross-os` (macos + windows): cross-OS validation for FP determinism +
 #   file-path handling concerns: sim-bridge (engine/MJCF/URDF bridge),
-#   mesh-io (multi-format file paths), and mesh-printability. It also builds
-#   `cf-studio-gui` `--locked` on each OS as a lockfile-drift guard, not a test.
+#   mesh-io (multi-format file paths), and mesh-printability.
 #   Other crates' cross-OS coverage was admission-of-status-quo;
 #   ubuntu coverage is sufficient.
 # - `feature-combos` (ubuntu): explicit non-default-feature paths, plus
@@ -460,11 +459,10 @@ jobs:
   # directory. Check `cargo tree -p <crate> --edges normal | grep -c bevy`
   # before adding one — the drift above happened because example-ml-* and
   # cortenforge were filed by name.
-  #   - shard 1 = the Bevy tree   (cf-bevy-common, sim-bevy-soft, cf-viewer, sim-ml-chassis-bevy,
-  #                                cf-spine-studio, cf-sim-research, cf-scan-prep, cf-device-design,
-  #                                cf-device-geometry)
-  #   - shard 2 = no giant tree   (cf-studio-{core,engine,studio} + the cf-* leaves + xtask)
-  #   - shard 3 = FEM + core + mesh (sim-soft, sim-core, sim-mjcf, …) — no Bevy
+  #   - shard 1 = the Bevy tree   (cf-bevy-common, sim-bevy-soft, cf-viewer, cf-spine-studio,
+  #                                sim-bevy, cf-mesh-paint, cortenforge-lab, tube-live)
+  #   - shard 2 = no giant tree   (the cf-* / cortenforge-* leaves + xtask)
+  #   - shard 3 = FEM + core + mesh (sim-soft, sim-bridge, mesh-*, design, cortenforge) — no Bevy
   # `sim-core` is a universal dep so it compiles in every shard regardless (the
   # wall-time floor); only the two GUI trees are isolable. Rebalance the lists if
   # a shard's measured time drifts. Crates intentionally in NO shard (run
@@ -560,8 +558,7 @@ jobs:
           # (command line, pacing, colours) need no CUDA device.
           - id: 1
             crates: cf-bevy-common sim-bevy-soft cf-viewer cf-spine-studio
-              sim-bevy cf-mesh-paint cf-studio-gui
-              cf-sim-research cf-scan-prep cf-device-design cf-device-geometry
+              sim-bevy cf-mesh-paint
               cortenforge-lab example-sim-soft-explicit-tube-live
           # shard 2 = NO giant tree. This shard existed to isolate Slint; with
           # `cf-studio-gui` gone to shard 1 what remains is 233 unique packages
@@ -581,8 +578,7 @@ jobs:
           # crate list, which is the one place a crate silently drifts out of
           # coverage. Revisit if shard 1 ever stops being the long pole.
           - id: 2
-            crates: cf-studio-core cf-studio-engine cf-studio
-              cortenforge-geometry cortenforge-spatial cortenforge-scan-prep-core
+            crates: cortenforge-geometry cortenforge-spatial cortenforge-scan-prep-core
               cf-msk-fit cf-anthro cortenforge-cap-planes cortenforge-device-types cf-vehicle cf-trike cf-assembly-checks
               example-trike-mass-budget xtask
           # shard 3 = sim + mesh + design: one shared dependency stack, no giant
@@ -598,7 +594,7 @@ jobs:
           - id: 3
             crates: cortenforge-sim-autograd cortenforge-sim-soft sim-gpu cortenforge-sim-types cortenforge-sim-bridge
               sim-truss sim-gpu-benches cortenforge-sim-soft-explicit sim-wgsl-gen sim-cuda
-              cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cf-cast-cli cortenforge-sim
+              cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cortenforge-sim
               cortenforge-mesh-types cortenforge-mesh-io cortenforge-mesh-repair cortenforge-mesh-loft cortenforge-mesh-select cortenforge-mesh-sdf cortenforge-mesh-offset
               cortenforge-mesh-shell cortenforge-mesh-measure cortenforge-mesh-printability cortenforge-mesh-lattice cortenforge-mesh
               cortenforge cf-msk-lib cf-mjcf-emit cf-osim
@@ -944,18 +940,15 @@ jobs:
   cross-os:
     name: Cross-OS Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # 75, not 45: a run whose Cargo.lock differs from the cache's restores it as
-    # a partial match, and rust-cache then deletes every artifact older than a
-    # week (its cleanup.ts, `ONE_WEEK`). On #1082 (a new crate in Cargo.lock,
-    # main's cache 7 days old) Windows rebuilt 623 crates: the tests took 13.6
-    # min and the Cendrillon build was cancelled at 45 on its last crate. Only
-    # main and develop save a cache (`save-if`), so until one such run finishes,
-    # every run after a lockfile change rebuilds from cold.
-    timeout-minutes: 75
+    # 45 min cap (matching tests-debug): this job tests only the three Bevy-free
+    # cross-OS crates and runs a sub-second `cargo tree` Windows lockfile check.
+    # Full 3-OS release compilation of `cortenforge-lab` (Bevy + wgpu) runs at
+    # tag time in release.yml's blocking `build-check` job.
+    timeout-minutes: 45
     # PR-scoped to the affected crates; always runs (never a skipped required
-    # check), full on non-PR / needs_full / affected-failed. A Cargo.lock change
-    # trips the full-fallback valve → needs_full → the Cendrillon pin guard
-    # below still runs, so lockfile drift is never silently skipped.
+    # check), full on non-PR / needs_full / affected-failed. The Windows
+    # `cargo tree` step below always runs on Windows so lockfile drift between
+    # `wgpu-hal` and `gpu-allocator` on `windows` is caught in <1 s.
     needs: [affected]
     if: ${{ !cancelled() }}
     strategy:
@@ -982,8 +975,6 @@ jobs:
         run: |
           PKGS=$(bash .github/scripts/affected-packages.sh "cortenforge-sim-bridge cortenforge-mesh-io cortenforge-mesh-printability")
           echo "PKGS=$PKGS" >> "$GITHUB_ENV"
-          GUI_PKGS=$(bash .github/scripts/affected-packages.sh "cf-studio-gui")
-          echo "GUI_PKGS=$GUI_PKGS" >> "$GITHUB_ENV"
         shell: bash
 
       - name: Run tests (default features)
@@ -991,19 +982,18 @@ jobs:
         run: cargo test $PKGS
         shell: bash
 
-      # Build Cendrillon on each OS, --locked, so a lockfile drift that breaks
-      # the Windows build — e.g. a cargo update dropping gpu-allocator's
-      # windows 0.62.2 pin — fails the PR here. Cendrillon is run from source,
-      # so a broken Windows build reaches users directly, and no other PR-time
-      # job compiles this crate on Windows.
-      # ⚠ DEBUG build; overflow-checks are ON here and OFF in release. The
-      # release profile is compiled per-tag by release.yml's build-check, whose
-      # Windows leg blocks — so a release-profile-only MSVC break stops the tag.
-      # A Cargo.lock change trips needs_full (→ GUI_PKGS non-empty), so the
-      # guard always runs exactly when a lockfile drift could occur.
-      - name: Build Cendrillon (guards the Windows windows-crate pin)
-        if: env.GUI_PKGS != ''
-        run: cargo build --locked -p cf-studio-gui
+      # Guard the Windows `windows`-crate pin in Cargo.lock without paying a
+      # 25-minute Bevy compile on every PR: fail if `cortenforge-lab`'s Windows
+      # graph resolves more than one `windows` version (the `gpu-allocator` vs
+      # `wgpu-hal` mismatch class). Full 3-OS Bevy compilation is gated at tag
+      # time by release.yml's blocking `build-check` job.
+      - name: Guard Windows windows-crate pin
+        if: runner.os == 'Windows'
+        run: |
+          WINDOWS_VERSIONS=$(cargo tree --locked --target x86_64-pc-windows-msvc -p cortenforge-lab -i windows --depth 0)
+          echo "$WINDOWS_VERSIONS"
+          COUNT=$(printf '%s\n' "$WINDOWS_VERSIONS" | grep -c '^windows v')
+          test "$COUNT" -eq 1
         shell: bash
 
   # ============================================================================

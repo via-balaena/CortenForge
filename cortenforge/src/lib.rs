@@ -40,9 +40,9 @@
 //! - `cf_device_types` — shared device-design domain types.
 //! - `cf_scan_prep_core` — headless scan-prep (repair / cap / centerline / trim).
 //!
-//! Mold generation (`cf-cast`) and the scan→cast bridge (`cf-cast-cli`) are not
-//! re-exported for now: they are not published yet. Depend on them from the
-//! repository until they rejoin the `fabrication` feature.
+//! Mold generation (`cf-cast`) is not re-exported for now: it is not published
+//! yet. Depend on it from the repository until it rejoins the `fabrication`
+//! feature.
 
 // =============================================================================
 // Simulation & co-design
