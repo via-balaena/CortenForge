@@ -471,8 +471,9 @@ pub struct OptResult {
     /// On a criterion stop they are the same point. On the `MaxIters` tail `params` has
     /// taken one further step (and under `reject_infeasible` may be the best *earlier*
     /// feasible iterate), so this is the gradient at the last point actually evaluated,
-    /// not at `params`. `NaN` when no iteration was scored at all — `max_iters == 0`, or
-    /// an infeasible `x0` that broke before the first record.
+    /// not at `params`. `NaN` when no iteration was scored at all (`max_iters == 0`, or
+    /// an infeasible `x0` that broke before the first record) or when the last scored
+    /// gradient contained a `NaN` component.
     ///
     /// Exposed so a caller can tell a genuine optimum from a vanishing-gradient
     /// artifact, and can inspect *which* parameters carry the norm — under a
@@ -910,9 +911,8 @@ impl CoDesignProblem for Normalized<'_> {
         // would only record a `MaxIters` stop with garbage params. The
         // load-bearing quantity is the GRADIENT (`opt.step_in_place` feeds it into
         // `params`), and the `exp(p)` overflow lands in `dx/dp` here, so guard the
-        // scaled gradient AND the loss (the convergence test reads the loss; and
-        // `grad_inf`'s `f64::max` would mask a NaN gradient component, leaving the
-        // step to corrupt `params` undetected). Unreachable at the shipped configs
+        // scaled gradient AND the loss (without this guard `opt.step_in_place` would
+        // step a `NaN`/`±inf` gradient into `params` until `MaxIters`). Unreachable at the shipped configs
         // (`lr · max_iters` keeps `p ≈ O(10)`, far from the `p ≈ 709` overflow), so
         // it is pure insurance — but a `debug_assert!` would compile out of
         // release-heavy CI and real long runs (the only place a runaway could
@@ -3375,8 +3375,7 @@ mod tests {
     }
 
     /// A stub returning a FINITE loss but a non-finite GRADIENT — the load-bearing
-    /// case (the gradient is what `step_in_place` feeds into the params, and a NaN
-    /// component is masked by `grad_inf`'s `f64::max`).
+    /// case (`step_in_place` would otherwise feed the NaN component into `params`).
     struct NonFiniteGrad;
     impl CoDesignProblem for NonFiniteGrad {
         fn n_params(&self) -> usize {
@@ -3402,9 +3401,8 @@ mod tests {
         let _ = wrapped.evaluate(&[1.0]);
     }
 
-    /// The guard also covers a non-finite GRADIENT with a finite loss — the case
-    /// `grad_inf`'s `f64::max` would otherwise mask, letting a NaN step corrupt the
-    /// params undetected.
+    /// The guard also covers a non-finite GRADIENT with a finite loss — preventing
+    /// a NaN step from corrupting `params` and running out to `MaxIters`.
     #[test]
     #[should_panic(expected = "non-finite loss/gradient")]
     fn normalized_rejects_non_finite_inner_gradient() {

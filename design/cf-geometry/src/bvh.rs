@@ -1300,10 +1300,18 @@ mod tests {
                 bvh.query_ray(&origin, &dir_inv, bad).is_empty(),
                 "query_ray expected empty for max_distance={bad:?}"
             );
+            let mut visited = 0usize;
             assert!(
-                bvh.query_ray_closest(&origin, &dir_inv, bad, |_| Some(0.0))
-                    .is_none(),
+                bvh.query_ray_closest(&origin, &dir_inv, bad, |_| {
+                    visited += 1;
+                    Some(0.0)
+                })
+                .is_none(),
                 "query_ray_closest expected None for max_distance={bad:?}"
+            );
+            assert_eq!(
+                visited, 0,
+                "query_ray_closest must prune leaves before testing primitives for max_distance={bad:?}"
             );
         }
         assert_eq!(bvh.query_ray(&origin, &dir_inv, 1.0), vec![0]);
