@@ -709,7 +709,7 @@ fn check_10_dynamic_equivalence_qpos() -> (u32, u32) {
     let nq = dim(urdf_model.nq.min(mjcf_model.nq));
     for i in 0..nq {
         let diff = (urdf_data.qpos[i] - mjcf_data.qpos[i]).abs();
-        max_diff = max_diff.max(diff);
+        max_diff = sim_bridge::validation::max_or_nan(max_diff, diff);
     }
 
     let pass = max_diff < 1e-6;
@@ -742,7 +742,7 @@ fn check_11_dynamic_equivalence_qvel() -> (u32, u32) {
     let nv = dim(urdf_model.nv.min(mjcf_model.nv));
     for i in 0..nv {
         let diff = (urdf_data.qvel[i] - mjcf_data.qvel[i]).abs();
-        max_diff = max_diff.max(diff);
+        max_diff = sim_bridge::validation::max_or_nan(max_diff, diff);
     }
 
     let pass = max_diff < 1e-6;

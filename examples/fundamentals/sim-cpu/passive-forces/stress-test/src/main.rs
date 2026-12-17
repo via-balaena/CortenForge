@@ -370,11 +370,7 @@ fn check_03_zero_medium() -> (u32, u32) {
 
     forward_checked(&model, &mut data).expect("forward");
 
-    let max_fluid = data
-        .qfrc_fluid
-        .iter()
-        .map(|v| v.abs())
-        .fold(0.0f64, f64::max);
+    let max_fluid = sim_bridge::validation::max_abs_or_nan(&data.qfrc_fluid);
     let p = check(
         "Zero medium = zero drag",
         max_fluid == 0.0,
@@ -677,7 +673,7 @@ fn check_14_damper_dissipation() -> (u32, u32) {
         step_checked(&model, &mut data).expect("step");
         if i % 100 == 99 {
             let total_e = total_energy(&data);
-            if total_e > prev_energy + 1e-10 {
+            if !total_e.is_finite() || total_e > prev_energy + 1e-10 {
                 monotonic = false;
             }
             prev_energy = total_e;

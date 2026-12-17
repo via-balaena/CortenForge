@@ -387,7 +387,7 @@ fn check_5_unstable_upright() -> (u32, u32) {
     let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     let eigs = eigenvalues_2x2(&d.a);
-    let max_mag = complex_mag(eigs[0]).max(complex_mag(eigs[1]));
+    let max_mag = sim_bridge::validation::max_or_nan(complex_mag(eigs[0]), complex_mag(eigs[1]));
     let p = check(
         "Upright → unstable (|λ| > 1)",
         max_mag > 1.0,
@@ -406,7 +406,7 @@ fn check_6_stable_downward() -> (u32, u32) {
     let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     let eigs = eigenvalues_2x2(&d.a);
-    let max_mag = complex_mag(eigs[0]).max(complex_mag(eigs[1]));
+    let max_mag = sim_bridge::validation::max_or_nan(complex_mag(eigs[0]), complex_mag(eigs[1]));
     // Discrete-time stable: all |λ| ≤ 1 (with small margin for FD noise)
     let p = check(
         "Downward → stable (|λ| ≤ 1)",
@@ -428,7 +428,7 @@ fn check_7_eigenvalues_real() -> (u32, u32) {
     let d = transition_derivatives_fd(&model, &data, &config, false).expect("fd");
 
     let eigs = eigenvalues_2x2(&d.a);
-    let imag_mag = eigs[0].1.abs().max(eigs[1].1.abs());
+    let imag_mag = sim_bridge::validation::max_or_nan(eigs[0].1.abs(), eigs[1].1.abs());
     let p = check(
         "1-DOF upright eigenvalues real",
         imag_mag < 1e-6,

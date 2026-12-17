@@ -460,11 +460,11 @@ fn check_4_hangs_below_anchor() -> (u32, u32) {
 
     for i in 3..dim(model.nbody) {
         let z = body_xpos(&data, i)[2];
-        if z > anchor_z + 1e-3 {
+        if !anchor_z.is_finite() || !z.is_finite() || z > anchor_z + 1e-3 {
             all_below = false;
         }
-        min_z = min_z.min(z);
-        max_z = max_z.max(z);
+        min_z = sim_bridge::validation::min_or_nan(min_z, z);
+        max_z = sim_bridge::validation::max_or_nan(max_z, z);
     }
 
     let p = check(
@@ -591,10 +591,12 @@ fn check_7_curve_shape() -> (u32, u32) {
         let v2 = body_xpos(&data, i + 1) - body_xpos(&data, i);
         let n1 = v1.norm();
         let n2 = v2.norm();
-        if n1 > 1e-12 && n2 > 1e-12 {
+        if !n1.is_finite() || !n2.is_finite() {
+            max_angle_deg = f64::NAN;
+        } else if n1 > 1e-12 && n2 > 1e-12 {
             let cos_angle = v1.dot(&v2) / (n1 * n2);
             let angle = cos_angle.clamp(-1.0, 1.0).acos().to_degrees();
-            max_angle_deg = max_angle_deg.max(angle);
+            max_angle_deg = sim_bridge::validation::max_or_nan(max_angle_deg, angle);
         }
     }
     let p2 = check(
@@ -681,7 +683,7 @@ fn check_8_multi_cable_independence() -> (u32, u32) {
         let solo_idx = i + 2;
         let dual_idx = i + 2;
         let diff = (body_xpos(&data_a, solo_idx) - body_xpos(&data_ab, dual_idx)).norm();
-        max_diff = max_diff.max(diff);
+        max_diff = sim_bridge::validation::max_or_nan(max_diff, diff);
     }
 
     let p = check(

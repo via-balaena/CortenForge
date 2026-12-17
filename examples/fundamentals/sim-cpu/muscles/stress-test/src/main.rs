@@ -981,7 +981,8 @@ fn check_f2_forearm_flexion() -> (u32, u32) {
     let mut max_force_mag = 0.0_f64;
     for _ in 0..2_000 {
         step_checked(&model, &mut data).expect("step");
-        max_force_mag = max_force_mag.max(data.actuator_force[0].abs());
+        max_force_mag =
+            sim_bridge::validation::max_or_nan(max_force_mag, data.actuator_force[0].abs());
     }
 
     let angle = data.qpos[0];
@@ -1057,8 +1058,8 @@ fn check_f3_cocontraction() -> (u32, u32) {
     let mut max_ant = 0.0_f64;
     for _ in 0..2_000 {
         step_checked(&model, &mut data).expect("step");
-        max_ago = max_ago.max(data.actuator_force[0].abs());
-        max_ant = max_ant.max(data.actuator_force[1].abs());
+        max_ago = sim_bridge::validation::max_or_nan(max_ago, data.actuator_force[0].abs());
+        max_ant = sim_bridge::validation::max_or_nan(max_ant, data.actuator_force[1].abs());
     }
     let angle = data.qpos[0];
 

@@ -377,11 +377,7 @@ fn check_9_weld_force() -> (u32, u32) {
     set_mocap_pos(&mut data, mocap_idx, Vector3::new(1.0, 0.0, 1.0));
     forward_checked(&model, &mut data).expect("forward");
 
-    let max_frc = data
-        .qfrc_constraint
-        .iter()
-        .map(|x| x.abs())
-        .fold(0.0_f64, f64::max);
+    let max_frc = sim_bridge::validation::max_abs_or_nan(&data.qfrc_constraint);
 
     let p = check(
         "Weld-to-mocap: force generated",

@@ -313,7 +313,7 @@ fn check_4_free_flight_velocity_components() -> (u32, u32) {
     let mut max_drift: f64 = 0.0;
     for i in 0..6 {
         let drift = (data.qvel[i] - init_vel[i]).abs();
-        max_drift = max_drift.max(drift);
+        max_drift = sim_bridge::validation::max_or_nan(max_drift, drift);
     }
 
     let p = check(
@@ -343,7 +343,7 @@ fn check_5_pendulum_energy_conservation() -> (u32, u32) {
     for _ in 0..steps {
         step_checked(&model, &mut data).expect("step");
         let drift_pct = ((total_energy(&data) - e_initial) / e_initial.abs()).abs() * 100.0;
-        max_drift_pct = max_drift_pct.max(drift_pct);
+        max_drift_pct = sim_bridge::validation::max_or_nan(max_drift_pct, drift_pct);
     }
 
     let p = check(
@@ -480,7 +480,7 @@ fn check_8_bounce_height() -> (u32, u32) {
             tracking_rise = true;
         }
         if tracking_rise {
-            max_z_after_bounce = max_z_after_bounce.max(z);
+            max_z_after_bounce = sim_bridge::validation::max_or_nan(max_z_after_bounce, z);
             // Stop when ball starts falling again after bounce
             if prev_vz > 0.0 && vz <= 0.0 {
                 break;
@@ -523,9 +523,9 @@ fn check_9_damped_monotonic() -> (u32, u32) {
         step_checked(&model, &mut data).expect("step");
         let e = total_energy(&data);
         let increase = e - prev_energy;
-        if increase > 1e-12 {
+        if !increase.is_finite() || increase > 1e-12 {
             violations += 1;
-            max_increase = max_increase.max(increase);
+            max_increase = sim_bridge::validation::max_or_nan(max_increase, increase);
         }
         prev_energy = e;
     }
@@ -552,11 +552,13 @@ fn check_10_damped_dissipation() -> (u32, u32) {
     let mut ke_max: f64 = 0.0;
     for _ in 0..steps {
         step_checked(&model, &mut data).expect("step");
-        ke_max = ke_max.max(data.energy[1]);
+        ke_max = sim_bridge::validation::max_or_nan(ke_max, data.energy[1]);
     }
     let ke_final = data.energy[1];
 
-    let remaining_pct = if ke_max > 1e-12 {
+    let remaining_pct = if !ke_max.is_finite() {
+        f64::NAN
+    } else if ke_max > 1e-12 {
         (ke_final / ke_max) * 100.0
     } else {
         0.0

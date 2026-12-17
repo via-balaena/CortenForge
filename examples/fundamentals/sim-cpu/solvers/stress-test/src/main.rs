@@ -118,9 +118,7 @@ fn run_solver(name: &'static str, mjcf_solver: &str) -> SolverResult {
             let ncon = usize::try_from(data.ncon.max(0)).unwrap_or(0);
             for contact in &data.contact[..ncon] {
                 let depth = -contact.dist;
-                if depth > max_depth {
-                    max_depth = depth;
-                }
+                max_depth = sim_bridge::validation::max_or_nan(max_depth, depth);
             }
         }
 
@@ -135,9 +133,7 @@ fn run_solver(name: &'static str, mjcf_solver: &str) -> SolverResult {
             && let Some(rz) = rest_z
         {
             let drift = (box_a_z - rz).abs();
-            if drift > max_drift {
-                max_drift = drift;
-            }
+            max_drift = sim_bridge::validation::max_or_nan(max_drift, drift);
         }
 
         if data.solver_niter[0] >= model.opt.iterations {

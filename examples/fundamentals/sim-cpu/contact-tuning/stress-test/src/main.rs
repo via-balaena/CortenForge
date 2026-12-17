@@ -139,7 +139,7 @@ fn test_friction_tilted_plane() -> (usize, usize) {
     for _ in 0..2500 {
         step_checked(&model, &mut data).expect("step");
         let v = Vector3::new(data.qvel[0], data.qvel[1], data.qvel[2]).norm();
-        low_peak_vel = low_peak_vel.max(v);
+        low_peak_vel = sim_bridge::validation::max_or_nan(low_peak_vel, v);
     }
 
     // Body indices: 0=world, 1=ramp, 2=low, 3=med, 4=high
@@ -401,13 +401,14 @@ fn test_solref_bounce() -> (usize, usize) {
         }
 
         if stiff_hit {
-            stiff_max_z_after = stiff_max_z_after.max(z_stiff);
+            stiff_max_z_after = sim_bridge::validation::max_or_nan(stiff_max_z_after, z_stiff);
         }
         if default_hit {
-            default_max_z_after = default_max_z_after.max(z_default);
+            default_max_z_after =
+                sim_bridge::validation::max_or_nan(default_max_z_after, z_default);
         }
         if soft_hit {
-            soft_max_z_after = soft_max_z_after.max(z_soft);
+            soft_max_z_after = sim_bridge::validation::max_or_nan(soft_max_z_after, z_soft);
         }
     }
 

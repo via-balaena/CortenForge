@@ -281,10 +281,14 @@ fn check_reset_where_selective() -> Check {
     for i in 0..8 {
         let env = batch.env(i).expect("env");
         if i % 2 == 0 {
-            if env.time != 0.0 || env.qpos != model.qpos0 {
+            if !env.time.is_finite()
+                || env.time != 0.0
+                || !env.qpos.iter().all(|q| q.is_finite())
+                || env.qpos != model.qpos0
+            {
                 even_reset = false;
             }
-        } else if env.time == 0.0 {
+        } else if !env.time.is_finite() || env.time == 0.0 {
             odd_untouched = false;
         }
     }

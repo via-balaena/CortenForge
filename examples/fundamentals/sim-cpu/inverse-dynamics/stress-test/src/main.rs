@@ -169,7 +169,7 @@ fn test_formula() -> (u32, u32) {
         let formula =
             m_qacc + data.qfrc_bias[dof] - data.qfrc_passive[dof] - data.qfrc_constraint[dof];
         let err = (data.qfrc_inverse[dof] - formula).abs();
-        max_err = max_err.max(err);
+        max_err = sim_bridge::validation::max_or_nan(max_err, err);
     }
 
     let p = check(
@@ -203,7 +203,7 @@ fn test_round_trip() -> (u32, u32) {
     for i in 0..nv {
         let expected = data.qfrc_applied[i] + data.qfrc_actuator[i];
         let err = (data.qfrc_inverse[i] - expected).abs();
-        max_err = max_err.max(err);
+        max_err = sim_bridge::validation::max_or_nan(max_err, err);
     }
 
     let p = check(
@@ -237,7 +237,7 @@ fn test_freefall() -> (u32, u32) {
 
     let mut max_inv: f64 = 0.0;
     for i in 0..nv {
-        max_inv = max_inv.max(data.qfrc_inverse[i].abs());
+        max_inv = sim_bridge::validation::max_or_nan(max_inv, data.qfrc_inverse[i].abs());
     }
 
     let p = check(
@@ -267,7 +267,10 @@ fn test_gravity_comp() -> (u32, u32) {
     // Check: inv == bias (static case)
     let mut bias_err: f64 = 0.0;
     for i in 0..nv {
-        bias_err = bias_err.max((data.qfrc_inverse[i] - data.qfrc_bias[i]).abs());
+        bias_err = sim_bridge::validation::max_or_nan(
+            bias_err,
+            (data.qfrc_inverse[i] - data.qfrc_bias[i]).abs(),
+        );
     }
     passed += u32::from(check(
         "inv == bias (static)",
@@ -307,7 +310,10 @@ fn test_gravity_comp() -> (u32, u32) {
 
         let s_drift = (data.qpos[0] - init[0]).abs();
         let e_drift = (data.qpos[1] - init[1]).abs();
-        max_drift = max_drift.max(s_drift).max(e_drift);
+        max_drift = sim_bridge::validation::max_or_nan(
+            sim_bridge::validation::max_or_nan(max_drift, s_drift),
+            e_drift,
+        );
     }
 
     passed += u32::from(check(
@@ -366,7 +372,10 @@ fn test_dynamic_tracking() -> (u32, u32) {
         let (qd, _, _) = trajectory(t);
         let s_err = (fwd_data.qpos[0] - qd[0]).abs();
         let e_err = (fwd_data.qpos[1] - qd[1]).abs();
-        max_err = max_err.max(s_err).max(e_err);
+        max_err = sim_bridge::validation::max_or_nan(
+            sim_bridge::validation::max_or_nan(max_err, s_err),
+            e_err,
+        );
     }
 
     let p = check(
@@ -455,8 +464,10 @@ fn test_jacobian() -> (u32, u32) {
                 + (v_pred[2] - v_act[2]).powi(2))
             .sqrt();
 
-            if v_mag > 0.05 {
-                max_rel_err = max_rel_err.max(err / v_mag);
+            if !v_mag.is_finite() || !err.is_finite() {
+                max_rel_err = f64::NAN;
+            } else if v_mag > 0.05 {
+                max_rel_err = sim_bridge::validation::max_or_nan(max_rel_err, err / v_mag);
                 samples += 1;
             }
         }
@@ -506,18 +517,24 @@ fn test_torque_profile() -> (u32, u32) {
         let s_tau = data.qfrc_inverse[0];
         let e_tau = data.qfrc_inverse[1];
 
-        shoulder_peak = shoulder_peak.max(s_tau.abs());
-        elbow_peak = elbow_peak.max(e_tau.abs());
+        shoulder_peak = sim_bridge::validation::max_or_nan(shoulder_peak, s_tau.abs());
+        elbow_peak = sim_bridge::validation::max_or_nan(elbow_peak, e_tau.abs());
         shoulder_sum_sq += s_tau * s_tau;
 
         if let Some(prev) = prev_shoulder {
-            max_jump = max_jump.max((s_tau - prev).abs());
+            max_jump = sim_bridge::validation::max_or_nan(max_jump, (s_tau - prev).abs());
         }
         prev_shoulder = Some(s_tau);
     }
 
     let rms = (shoulder_sum_sq / steps as f64).sqrt();
-    let spike_ratio = if rms > 1e-10 { max_jump / rms } else { 0.0 };
+    let spike_ratio = if !rms.is_finite() {
+        f64::NAN
+    } else if rms > 1e-10 {
+        max_jump / rms
+    } else {
+        0.0
+    };
 
     passed += u32::from(check(
         "|shoulder| > |elbow| peak",
@@ -550,7 +567,7 @@ fn test_body_accumulators() -> (u32, u32) {
     let mut cacc_mag: f64 = 0.0;
     for body in 1..dim(model.nbody) {
         for i in 0..6 {
-            cacc_mag = cacc_mag.max(data.cacc[6 * body + i].abs());
+            cacc_mag = sim_bridge::validation::max_or_nan(cacc_mag, data.cacc[6 * body + i].abs());
         }
     }
     passed += u32::from(check(

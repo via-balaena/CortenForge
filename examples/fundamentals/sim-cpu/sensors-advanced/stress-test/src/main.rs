@@ -462,7 +462,7 @@ fn check_04_angvel_spinning() -> (u32, u32) {
 
     let w = sensor_vec3(&data, &model, "tip_angvel");
     let err_z = (w[2] - omega).abs();
-    let err_xy = w[0].abs().max(w[1].abs());
+    let err_xy = sim_bridge::validation::max_or_nan(w[0].abs(), w[1].abs());
 
     let p1 = check(
         "FrameAngVel ω_z = 2π",
@@ -518,7 +518,7 @@ fn check_06_linacc_rest() -> (u32, u32) {
     let a = sensor_vec3(&data, &model, "tip_linacc");
     let g = 9.81;
     let err_z = (a[2] - g).abs();
-    let err_xy = a[0].abs().max(a[1].abs());
+    let err_xy = sim_bridge::validation::max_or_nan(a[0].abs(), a[1].abs());
     let err_pct = err_z / g * 100.0;
 
     let p = check(
@@ -573,7 +573,7 @@ fn check_08_linacc_centripetal() -> (u32, u32) {
         sim_bridge::step_checked(&model, &mut data).expect("step");
         let a = sensor_vec3(&data, &model, "tip_linacc");
         let mag = vec3_norm(&a);
-        max_a = max_a.max(mag);
+        max_a = sim_bridge::validation::max_or_nan(max_a, mag);
     }
 
     let p = check(
@@ -602,7 +602,7 @@ fn check_09_angacc_constant_omega() -> (u32, u32) {
         sim_bridge::step_checked(&model, &mut data).expect("step");
         let alpha = sensor_vec3(&data, &model, "tip_angacc");
         let mag = vec3_norm(&alpha);
-        max_alpha = max_alpha.max(mag);
+        max_alpha = sim_bridge::validation::max_or_nan(max_alpha, mag);
     }
 
     let p = check(
@@ -755,7 +755,7 @@ fn check_14_rangefinder_height() -> (u32, u32) {
         let height = 1.5 + dz; // body pos Z + slide offset
         let range = sensor_scalar(&data, &model, "down").expect("sensor down");
         let err = (range - height).abs();
-        max_err = max_err.max(err);
+        max_err = sim_bridge::validation::max_or_nan(max_err, err);
     }
 
     let err_pct = max_err / 1.5 * 100.0;
@@ -885,7 +885,7 @@ fn check_19_subtree_angmom_conservation() -> (u32, u32) {
         let l_mag = vec3_norm(&l);
         if l0_mag > 1e-12 {
             let drift = (l_mag - l0_mag).abs() / l0_mag;
-            max_drift = max_drift.max(drift);
+            max_drift = sim_bridge::validation::max_or_nan(max_drift, drift);
         }
     }
 
@@ -916,7 +916,7 @@ fn check_20_actuator_pos() -> (u32, u32) {
         let act_pos = sensor_scalar(&data, &model, "act_pos").expect("act_pos");
         let jnt_pos = sensor_scalar(&data, &model, "jnt_pos").expect("jnt_pos");
         let err = (act_pos - 2.0 * jnt_pos).abs();
-        max_err = max_err.max(err);
+        max_err = sim_bridge::validation::max_or_nan(max_err, err);
     }
 
     let p = check(
@@ -942,7 +942,7 @@ fn check_21_actuator_vel() -> (u32, u32) {
         let act_vel = sensor_scalar(&data, &model, "act_vel").expect("act_vel");
         let jnt_vel = sensor_scalar(&data, &model, "jnt_vel").expect("jnt_vel");
         let err = (act_vel - 2.0 * jnt_vel).abs();
-        max_err = max_err.max(err);
+        max_err = sim_bridge::validation::max_or_nan(max_err, err);
     }
 
     let p = check(
@@ -985,7 +985,8 @@ fn check_22_frame_axes() -> (u32, u32) {
         + (zaxis[1] - mat[(1, 2)]).powi(2)
         + (zaxis[2] - mat[(2, 2)]).powi(2))
     .sqrt();
-    let max_err = err_x.max(err_y).max(err_z);
+    let max_err =
+        sim_bridge::validation::max_or_nan(sim_bridge::validation::max_or_nan(err_x, err_y), err_z);
 
     let p = check(
         "Frame*Axis match site_xmat columns",

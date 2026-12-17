@@ -505,9 +505,7 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
             let center = geom_xpos(&data, gid);
             let point = wrap_xpos(&data, adr + i);
             let d = dist(&point, &center);
-            if d < min_dist {
-                min_dist = d;
-            }
+            min_dist = sim_bridge::validation::min_or_nan(min_dist, d);
         }
     }
 
@@ -553,9 +551,7 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
             let mat = geom_xmat(&data, gid);
             let p_local = mat.transpose() * (wrap_xpos(&data, adr + i) - center);
             let radial = p_local.x.hypot(p_local.y);
-            if radial < min_radial {
-                min_radial = radial;
-            }
+            min_radial = sim_bridge::validation::min_or_nan(min_radial, radial);
         }
     }
 
@@ -592,7 +588,7 @@ fn check_8_limit_activates() -> (u32, u32) {
         data.ctrl[0] = if step < 500 { 0.0 } else { -10.0 };
         data.ctrl[1] = if step < 500 { 0.0 } else { 5.0 };
         step_checked(&model, &mut data).expect("step");
-        max_frc = max_frc.max(tendon_limit_force(&data, 0));
+        max_frc = sim_bridge::validation::max_or_nan(max_frc, tendon_limit_force(&data, 0));
     }
 
     let p = check(
@@ -672,9 +668,7 @@ fn check_11_tendon_actuator() -> (u32, u32) {
     let mut max_frc = 0.0_f64;
     for d in 0..dim(model.nv) {
         let f = data.qfrc_actuator[d].abs();
-        if f > max_frc {
-            max_frc = f;
-        }
+        max_frc = sim_bridge::validation::max_or_nan(max_frc, f);
     }
 
     let p = check(
@@ -744,7 +738,7 @@ fn check_13_fixed_jacobian_constant() -> (u32, u32) {
         .iter()
         .zip(j_b.iter())
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max);
+        .fold(0.0, sim_bridge::validation::max_or_nan);
 
     let p = check(
         "Fixed Jacobian is constant",
@@ -778,7 +772,7 @@ fn check_14_spatial_jacobian_varies() -> (u32, u32) {
         .iter()
         .zip(j_b.iter())
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max);
+        .fold(0.0, sim_bridge::validation::max_or_nan);
 
     let p = check(
         "Spatial Jacobian varies with config",
