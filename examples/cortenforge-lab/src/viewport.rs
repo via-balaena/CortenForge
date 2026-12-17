@@ -115,7 +115,9 @@ pub fn track_egui_pointer(mut contexts: EguiContexts, mut captured: ResMut<EguiP
                 crate::ui::LAB_FREE_VIEWPORT_RECT_ID,
             ))
         }))
-        .is_some_and(|(pos, free)| !free.contains(pos));
+        .is_some_and(|(pos, free)| {
+            ctx.viewport_rect().contains(pos) && !(free.is_positive() && free.contains(pos))
+        });
     captured.0 = ctx.egui_is_using_pointer()
         || ctx.egui_wants_pointer_input()
         || ctx.is_pointer_over_egui()

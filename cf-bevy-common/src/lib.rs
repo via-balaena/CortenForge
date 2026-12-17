@@ -1,4 +1,4 @@
-//! Shared Bevy-0.18 helpers for workspace consumers.
+//! Shared Bevy-0.20 helpers for workspace consumers.
 //!
 //! Houses the axis-aware coordinate convention ([`axis::UpAxis`]) and the
 //! mouse-driven orbit camera ([`camera::OrbitCamera`]) that three consumers

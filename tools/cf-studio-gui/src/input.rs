@@ -27,7 +27,9 @@ pub(crate) fn arbitrate_pointer_over_egui(
     let over_panel = free_rect
         .0
         .zip(ctx.input(|i| i.pointer.interact_pos()))
-        .is_some_and(|(free, pos)| !free.contains(pos));
+        .is_some_and(|(free, pos)| {
+            ctx.viewport_rect().contains(pos) && !(free.is_positive() && free.contains(pos))
+        });
     if ctx.egui_is_using_pointer()
         || ctx.egui_wants_pointer_input()
         || ctx.is_pointer_over_egui()

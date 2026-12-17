@@ -254,7 +254,9 @@ fn viewer_panels(
     if let Some(next) = updated_selection {
         *selection = next;
     }
-    if let (Some(seq), Some(next_frame)) = (sequence.as_deref_mut(), updated_frame) {
+    if let Some(next_frame) = updated_frame
+        && let Some(seq) = sequence.as_deref_mut()
+    {
         seq.current = next_frame;
     }
     Ok(())

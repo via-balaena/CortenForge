@@ -18,7 +18,7 @@
 //!
 //! - the [`ClipPlaneExt`] `MaterialExtension` (a `vec4` plane + a
 //!   `u32` enabled flag, packed into a single uniform at binding 100)
-//!   plus the WGSL fragment-discard shader (embedded next to this
+//!   plus the WESL fragment-discard shader (embedded next to this
 //!   file, loaded via Bevy's `embedded_asset!` macro);
 //! - the `ClipPlanePlugin` that registers the shader asset, the
 //!   `MaterialPlugin<ExtendedMaterial<StandardMaterial, …>>`, and the

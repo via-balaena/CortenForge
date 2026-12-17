@@ -153,8 +153,11 @@ pub fn pointer_over_egui(ctx: &egui::Context) -> bool {
     let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) else {
         return false;
     };
+    if !ctx.viewport_rect().contains(pos) {
+        return false;
+    }
     let free_rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(FREE_VIEWPORT_RECT_ID)));
-    free_rect.is_some_and(|rect| !rect.contains(pos))
+    free_rect.is_some_and(|rect| !(rect.is_positive() && rect.contains(pos)))
 }
 
 /// Draw the scalar + colormap left panel into a shared root viewport `Ui`.
@@ -372,6 +375,34 @@ mod tests {
         assert!(
             over_window,
             "pointer over floating egui Window must be captured"
+        );
+
+        // Pointer dragged outside the window edge (not using an egui widget):
+        // must NOT freeze an in-progress 3D orbit/pan drag.
+        let (over_outside, _) = run_frame(egui::pos2(-20.0, 300.0), false);
+        assert!(
+            !over_outside,
+            "pointer outside window bounds must not be falsely captured"
+        );
+
+        // Collapsed zero-area free rect (e.g. narrow window filled by panels):
+        // even a point on the 1px boundary seam must stay captured.
+        record_free_viewport_rect(
+            &ctx,
+            egui::Rect::from_min_max(egui::pos2(220.0, 0.0), egui::pos2(220.0, 720.0)),
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(egui::pos2(220.0, 300.0))],
+                ..Default::default()
+            },
+            |_| {},
+        );
+        output.textures_delta.clear();
+        assert!(
+            pointer_over_egui(&ctx),
+            "zero-area free rect seam must stay captured"
         );
     }
 }

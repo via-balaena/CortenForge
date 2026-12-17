@@ -89,7 +89,7 @@ impl Plugin for StudioPlugin {
             .add_systems(
                 Update,
                 (
-                    arbitrate_pointer_over_egui,
+                    arbitrate_pointer_over_egui.before(cf_bevy_common::camera::orbit_camera_input),
                     poll_dialogs,
                     poll_molds_job,
                     poll_plug_fit_job,
