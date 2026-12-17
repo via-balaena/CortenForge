@@ -11,23 +11,6 @@ members = [
     # Development tooling
     "xtask",
 
-    # Nebraska OECD Tractor Test figures as a calibration oracle for the
-    # acres-per-season chain. Data only: no model, no chain, no acres.
-    "farm/cf-nebraska",
-
-    # One farm site's wind year (NREL WIND Toolkit, Foster County ND, 2012) and
-    # the energy a named turbine takes from it — stage 1 of the acres chain.
-    "farm/cf-wind",
-
-    # Electricity into hydrogen (DOE H2A PEM electrolysis record 19009) —
-    # stage 2 of the acres chain. Carries the electrolyser outlet pressure
-    # in the type; compression to storage pressure is NOT debited here.
-    "farm/cf-electrolysis",
-    "farm/cf-storage",
-    "farm/cf-tillage",
-    "farm/cf-nitrogen",
-    "farm/cf-acres",
-
     # The SDK facade — one stable public surface re-exporting the SDK crates.
     "cortenforge",
 
