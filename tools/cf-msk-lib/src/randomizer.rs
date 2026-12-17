@@ -211,7 +211,9 @@ mod tests {
             assert!((0.0..1.0).contains(&x), "unit() out of [0,1): {x}");
         }
         // A different seed gives a different stream.
-        assert_ne!(Rng::seed(1).unit(), Rng::seed(2).unit());
+        let (u1, u2) = (Rng::seed(1).unit(), Rng::seed(2).unit());
+        assert!(u1.is_finite() && u2.is_finite());
+        assert_ne!(u1, u2);
     }
 
     #[test]
@@ -225,6 +227,11 @@ mod tests {
         assert!(
             p1.iter().zip(&p2).all(|(a, b)| key(a) == key(b)),
             "same seed must reproduce the population"
+        );
+        assert!(
+            p3.iter()
+                .all(|s| s.stature_percentile.is_finite() && s.girth_percentile.is_finite()),
+            "different-seed population contains non-finite percentiles"
         );
         assert!(
             p1.iter().zip(&p3).any(|(a, b)| key(a) != key(b)),

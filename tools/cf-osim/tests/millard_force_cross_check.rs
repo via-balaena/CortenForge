@@ -42,7 +42,9 @@ fn millard_curves_match_real_opensim() {
         for pt in d[key].as_array().unwrap() {
             let x = pt["x"].as_f64().unwrap();
             let want = pt["y"].as_f64().unwrap();
-            worst = worst.max((eval(x) - want).abs());
+            let err = (eval(x) - want).abs();
+            assert!(err.is_finite(), "{key}: non-finite curve error at x={x}");
+            worst = worst.max(err);
         }
         worst
     };
@@ -128,13 +130,23 @@ fn millard_isometric_force_matches_real_opensim() {
                     let along = mtu - params.lts;
                     let fiber = (along * along + (params.l0 * params.penn0.sin()).powi(2)).sqrt();
                     let os_cospenn = b["pennation_angle_rad"].as_f64().unwrap().cos();
-                    worst_geom = worst_geom.max((fiber / params.l0 - os_normfib).abs());
-                    worst_geom = worst_geom.max((along / fiber - os_cospenn).abs());
+                    let len_err = (fiber / params.l0 - os_normfib).abs();
+                    let penn_err = (along / fiber - os_cospenn).abs();
+                    assert!(
+                        len_err.is_finite() && penn_err.is_finite(),
+                        "{m}: non-finite geometry error (len={len_err}, penn={penn_err})"
+                    );
+                    worst_geom = worst_geom.max(len_err);
+                    worst_geom = worst_geom.max(penn_err);
                 }
 
                 let ours = millard_isometric_path_force(&c, params, mtu, act);
                 let gap = ours - os;
                 let rel = gap.abs() / os.abs().max(ABS_FLOOR_N);
+                assert!(
+                    rel.is_finite(),
+                    "{m}: non-finite isometric rel error (ours={ours}, os={os})"
+                );
                 worst_rel = worst_rel.max(rel);
                 overall_worst_abs = overall_worst_abs.max(gap.abs());
                 sq += gap * gap;

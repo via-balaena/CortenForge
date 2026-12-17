@@ -1093,9 +1093,15 @@ mod tests {
             let t = k as f64 / (n - 1) as f64;
             let p = Point3::new(1.0, 0.1 + 1.3 * t, 0.7);
             let g = sdf.gradient(p).unwrap();
+            assert!(
+                g.iter().all(|c| c.is_finite()),
+                "non-finite SDF gradient at {p:?}: {g:?}"
+            );
             if let Some(prev_g) = prev {
                 let cos = g.dot(&prev_g).clamp(-1.0, 1.0);
-                max_step = max_step.max(cos.acos());
+                let step = cos.acos();
+                assert!(step.is_finite(), "non-finite gradient angle step: {step}");
+                max_step = max_step.max(step);
             }
             prev = Some(g);
         }

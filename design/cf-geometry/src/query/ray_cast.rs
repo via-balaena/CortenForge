@@ -46,15 +46,19 @@ fn safe_normalize(v: &Vector3<f64>, fallback: Vector3<f64>) -> Vector3<f64> {
 /// Cast a ray against a shape in **local space**.
 ///
 /// The shape is assumed to be at the origin with identity orientation.
-/// Returns the closest hit within `max_dist`, or `None`.
+/// Returns the closest hit within `max_dist`, or `None` if the ray misses or
+/// `max_dist` is negative or non-finite (`NaN`, `±∞`).
 ///
 /// # Arguments
 ///
 /// * `ray` — ray with unit-length direction
 /// * `shape` — the geometric shape to test
-/// * `max_dist` — maximum ray distance
+/// * `max_dist` — finite, non-negative maximum ray distance
 #[must_use]
 pub fn ray_cast(ray: &Ray, shape: &Shape, max_dist: f64) -> Option<RayHit> {
+    if !max_dist.is_finite() || max_dist < 0.0 {
+        return None;
+    }
     match shape {
         Shape::Sphere { radius } => ray_sphere(ray, *radius, max_dist),
         Shape::Plane { normal, distance } => ray_plane(ray, normal, *distance, max_dist),
@@ -485,7 +489,12 @@ fn ray_heightfield(ray: &Ray, data: &crate::HeightFieldData, max_dist: f64) -> O
     }
 
     let step_size = cell_size * 0.5;
-    let max_steps = ((max_dist / step_size) as usize + 1).min(100_000);
+    if !step_size.is_finite() || step_size <= 0.0 {
+        return None;
+    }
+    let max_steps = ((max_dist / step_size) as usize)
+        .saturating_add(1)
+        .min(100_000);
 
     let mut t = 0.0;
     let mut prev_height_diff = None;
@@ -625,7 +634,8 @@ fn ray_box_entry(ray: &Ray, aabb: &crate::Aabb) -> Option<f64> {
 /// Möller–Trumbore ray–triangle intersection.
 ///
 /// Returns the hit as a [`RayHit`] with outward normal pointing toward the ray
-/// origin. All coordinates are local-space.
+/// origin, or `None` if the ray misses or `max_dist` is negative or non-finite
+/// (`NaN`, `±∞`). All coordinates are local-space.
 #[must_use]
 pub fn ray_triangle(
     ray: &Ray,
@@ -634,6 +644,9 @@ pub fn ray_triangle(
     v2: Point3<f64>,
     max_dist: f64,
 ) -> Option<RayHit> {
+    if !max_dist.is_finite() || max_dist < 0.0 {
+        return None;
+    }
     ray_triangle_impl(ray.origin, ray.direction, v0, v1, v2, max_dist)
 }
 
@@ -1247,5 +1260,135 @@ mod tests {
     fn negative_max_distance() {
         let ray = ray_from(Point3::new(0.0, 0.0, -5.0), Vector3::z());
         assert!(ray_sphere(&ray, 1.0, -10.0).is_none());
+    }
+
+    fn all_ten_shape_hit_fixtures() -> Vec<(&'static str, Shape, Ray)> {
+        let tet_verts = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(1.0, 1.0, 2.0),
+        ];
+        let hull = crate::convex_hull(&tet_verts, None).unwrap();
+        let mesh = crate::IndexedMesh::from_parts(
+            tet_verts,
+            vec![[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]],
+        );
+        let bvh = crate::bvh_from_mesh(&mesh);
+        let hf = crate::HeightFieldData::flat(10, 10, 1.0, 0.0);
+        let sdf_outside = crate::SdfGrid::sphere(Point3::origin(), 1.0, 20, 0.5);
+        let sdf_inside = crate::SdfGrid::sphere(Point3::origin(), 1.0, 32, 1.0);
+
+        vec![
+            (
+                "sphere",
+                Shape::sphere(1.0),
+                ray_from(Point3::new(0.0, 0.0, -5.0), Vector3::z()),
+            ),
+            (
+                "plane",
+                Shape::ground_plane(0.0),
+                ray_from(Point3::new(0.0, 0.0, 5.0), -Vector3::z()),
+            ),
+            (
+                "box",
+                Shape::box_shape(Vector3::new(1.0, 1.0, 1.0)),
+                ray_from(Point3::new(0.0, 0.0, -5.0), Vector3::z()),
+            ),
+            (
+                "capsule",
+                Shape::capsule(2.0, 0.5),
+                ray_from(Point3::new(0.0, 0.0, -5.0), Vector3::z()),
+            ),
+            (
+                "cylinder",
+                Shape::cylinder(1.0, 0.5),
+                ray_from(Point3::new(0.0, 0.0, -5.0), Vector3::z()),
+            ),
+            (
+                "ellipsoid",
+                Shape::ellipsoid(Vector3::new(1.0, 1.0, 2.0)),
+                ray_from(Point3::new(0.0, 0.0, -5.0), Vector3::z()),
+            ),
+            (
+                "convex_mesh",
+                Shape::convex_mesh(hull),
+                ray_from(Point3::new(1.0, 0.5, 5.0), -Vector3::z()),
+            ),
+            (
+                "triangle_mesh",
+                Shape::triangle_mesh(Arc::new(mesh), Arc::new(bvh)),
+                ray_from(Point3::new(1.0, 0.5, 5.0), -Vector3::z()),
+            ),
+            (
+                "heightfield",
+                Shape::height_field(Arc::new(hf)),
+                ray_from(Point3::new(5.0, 5.0, 5.0), -Vector3::z()),
+            ),
+            (
+                "sdf_outside_grid",
+                Shape::sdf(Arc::new(sdf_outside)),
+                ray_from(Point3::new(0.0, 0.0, -3.0), Vector3::z()),
+            ),
+            (
+                "sdf_inside_grid",
+                Shape::sdf(Arc::new(sdf_inside)),
+                ray_from(Point3::new(0.0, 0.0, -1.5), Vector3::z()),
+            ),
+        ]
+    }
+
+    #[test]
+    fn non_finite_and_negative_max_dist_misses_every_shape() {
+        for (name, shape, ray) in all_ten_shape_hit_fixtures() {
+            let finite_hit = ray_cast(&ray, &shape, 20.0);
+            assert!(
+                finite_hit.is_some(),
+                "{name}: fixture must hit at finite max_dist"
+            );
+            for bad in [f64::NAN, -f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+                assert!(
+                    ray_cast(&ray, &shape, bad).is_none(),
+                    "{name}: expected miss for max_dist={bad:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_finite_and_negative_max_dist_misses_ray_triangle() {
+        let ray = ray_from(Point3::new(0.0, 0.0, 1.0), -Vector3::z());
+        let v0 = Point3::new(-1.0, -1.0, 0.0);
+        let v1 = Point3::new(1.0, -1.0, 0.0);
+        let v2 = Point3::new(0.0, 1.0, 0.0);
+
+        assert!(ray_triangle(&ray, v0, v1, v2, 10.0).is_some());
+        for bad in [f64::NAN, -f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert!(
+                ray_triangle(&ray, v0, v1, v2, bad).is_none(),
+                "ray_triangle: expected miss for max_dist={bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heightfield_large_finite_max_dist_does_not_overflow() {
+        let data = crate::HeightFieldData::flat(10, 10, 1.0, 0.0);
+        let shape = Shape::height_field(Arc::new(data));
+        let ray = ray_from(Point3::new(5.0, 5.0, 5.0), -Vector3::z());
+
+        for large in [1e20, f64::MAX] {
+            let hit = ray_cast(&ray, &shape, large);
+            assert!(hit.is_some(), "expected hit at max_dist={large:e}");
+            assert_relative_eq!(hit.unwrap().distance, 5.0, epsilon = 0.5);
+        }
+    }
+
+    #[test]
+    fn heightfield_subnormal_cell_size_returns_none() {
+        let data = crate::HeightFieldData::flat(4, 4, f64::from_bits(1), 0.0);
+        let shape = Shape::height_field(Arc::new(data));
+        let ray = ray_from(Point3::new(0.0, 0.0, 1.0), -Vector3::z());
+        assert!(ray_cast(&ray, &shape, 10.0).is_none());
     }
 }

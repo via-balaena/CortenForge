@@ -416,7 +416,13 @@ mod tests {
             .vertices
             .iter()
             .map(|v| v.z)
-            .fold(f64::INFINITY, f64::min);
+            .fold(f64::INFINITY, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.min(b)
+                }
+            });
 
         assert!(min_z.abs() < 1e-10);
     }

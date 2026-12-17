@@ -95,6 +95,12 @@ fn mesh_uniform(solid: &Solid, cell_size_m: f64) -> IndexedMesh {
 /// `min_r` ≈ the radius at a ring crest. `max_r - min_r` is the achieved ring
 /// depth = the radial undercut a cup half must clear.
 fn radial_modulation(mesh: &IndexedMesh) -> (f64, f64) {
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "textured shell mesh contains non-finite vertices"
+    );
     let z_lim = SHELL_HALF_HEIGHT_M * 0.8; // stay clear of the caps
     let mut max_r = f64::MIN;
     let mut min_r = f64::MAX;

@@ -137,6 +137,11 @@ fn emitted_joint_limits_are_radian_no_midrange_phantom() {
         data.qpos[c.slide_qpos] = poly(&c.coef, data.qpos[c.knee_qpos]);
     }
     forward_checked(&model, &mut data).expect("forward");
+    assert!(
+        data.qacc.iter().all(|x| x.is_finite()),
+        "non-finite qacc: {:?}",
+        data.qacc
+    );
     let worst = data.qacc.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
     assert!(
         worst < 1e-6,
@@ -180,6 +185,10 @@ fn equality_constraint_reproduces_kinematic_pose_across_rom() {
         // Residual = |SimmSpline pose (qpos_targets) − polynomial constraint target|.
         for c in &couplings {
             let resid = data.qpos[c.slide_qpos] - poly(&c.coef, data.qpos[c.knee_qpos]);
+            assert!(
+                resid.is_finite(),
+                "non-finite spline-poly residual at deg={deg}: {resid}"
+            );
             worst = worst.max(resid.abs());
         }
     }
@@ -250,6 +259,10 @@ fn equality_constraint_holds_manifold_under_forward_dynamics() {
             kmin = kmin.min(knee);
             for c in &couplings {
                 let resid = (data.qpos[c.slide_qpos] - poly(&c.coef, data.qpos[c.knee_qpos])).abs();
+                assert!(
+                    resid.is_finite(),
+                    "non-finite manifold residual at start={start}: {resid}"
+                );
                 if resid > worst {
                     worst = resid;
                     worst_start = start;

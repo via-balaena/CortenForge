@@ -493,7 +493,13 @@ mod tests {
                 }
                 _ => None,
             })
-            .fold(f64::MAX, f64::min)
+            .fold(f64::MAX, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.min(b)
+                }
+            })
     }
 
     /// Largest pour-gate cylinder radius (0 if none).
@@ -504,7 +510,13 @@ mod tests {
                 MatingTransform::SubtractCylinder { params } => Some(params.radius_m),
                 _ => None,
             })
-            .fold(0.0_f64, f64::max)
+            .fold(0.0_f64, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.max(b)
+                }
+            })
     }
 
     /// Build the seam profile for a fixture body the way the planner does, so a
@@ -827,10 +839,17 @@ mod tests {
             let MatingTransform::SubtractCylinder { params } = t else {
                 continue;
             };
-            if pour_axis_distance(params.parent.center_m, &pour_xforms) < 0.025 {
+            let d_pour = pour_axis_distance(params.parent.center_m, &pour_xforms);
+            assert!(
+                d_pour.is_finite(),
+                "non-finite pour axis distance for bolt: {d_pour}"
+            );
+            if d_pour < 0.025 {
                 near += 1;
                 let arc = profile.nearest_arc(basis.project(params.parent.center_m));
+                assert!(arc.is_finite(), "non-finite bolt arc: {arc}");
                 let mut gap = (arc - pierce).rem_euclid(perim);
+                assert!(gap.is_finite(), "non-finite bolt gap: {gap}");
                 if gap > perim / 2.0 {
                     gap -= perim;
                 }

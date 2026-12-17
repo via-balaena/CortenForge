@@ -165,7 +165,13 @@ fn anatomy_conduit_field_is_fd_stable() {
         xp[i] -= 2.0 * eps;
         let jm = t.objective(&xp);
         let fd = (jp - jm) / (2.0 * eps);
-        worst = worst.max((grad[i] - fd).abs() / grad[i].abs().max(1.0));
+        let rel = (grad[i] - fd).abs() / grad[i].abs().max(1.0);
+        assert!(
+            rel.is_finite(),
+            "non-finite FD relative error at i={i}: grad={}, fd={fd}",
+            grad[i]
+        );
+        worst = worst.max(rel);
     }
     println!("[fd-stable] worst relative disagreement (eps 1e-6 vs 1e-4) = {worst:.3e}");
     // Measured ~6e-8 on real L4; a kink-dominated field would sit ~1e-2. The bar sits

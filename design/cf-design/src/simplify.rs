@@ -942,6 +942,13 @@ mod tests {
         .map(|&(x, y, z)| Point3::new(x, y, z))
         .collect();
 
+        assert!(
+            simplified
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "simplified cuboid mesh contains non-finite vertices"
+        );
         for tc in &true_corners {
             let min_dist = simplified
                 .vertices
@@ -1154,6 +1161,13 @@ mod tests {
         // preserved by DC + simplify, not lost into face interiors";
         // 1.0 still rules out catastrophic corner deletion (would be
         // 2-4× the cell size to reach a face center).
+        assert!(
+            simplified
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "simplified DC cuboid mesh contains non-finite vertices"
+        );
         for tc in &true_corners {
             let min_dist = simplified
                 .vertices

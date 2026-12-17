@@ -101,12 +101,28 @@ fn polyline_length(pts: &[Point3<f64>]) -> f64 {
     pts.windows(2).map(|w| (w[1] - w[0]).norm()).sum()
 }
 
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
 /// `Σ max(0, req − φ_body(p))²` over the sampled route — the squared clearance
 /// shortfall against a required centerline clearance `req`.
 fn clearance_penalty(body: &dyn Sdf, pts: &[Point3<f64>], req: f64) -> f64 {
     pts.iter()
         .map(|p| {
-            let viol = (req - body.eval(*p)).max(0.0);
+            let viol = max_or_nan(req - body.eval(*p), 0.0);
             viol * viol
         })
         .sum()
@@ -257,7 +273,7 @@ impl RouteTarget {
         };
         pts.iter()
             .map(|p| self.body.eval(*p))
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, min_or_nan)
     }
 
     /// The required centerline clearance (`tube_radius + margin`).
@@ -591,13 +607,10 @@ impl ConduitTarget {
     ///
     /// **This ranking does not survive differentiation.** A `+∞` on both sides of a
     /// finite-difference stencil gives `∞ − ∞ = NaN`, and on one side `±∞`; either
-    /// poisons the Adam step. Worse, [`optimize`](crate::optimize) derives its stopping
-    /// norm with `f64::max`, which *returns the non-NaN operand*, so an all-NaN
-    /// gradient reads as `‖grad‖∞ = 0` and the run reports a `GradTol` stop on a design it
-    /// never actually evaluated — returning the overflowed-but-finite parameters
-    /// untouched, since it stops before stepping (NaN parameters arise only on a later
-    /// iterate, after a partially-NaN gradient has been stepped in). This is inherited
-    /// from [`RouteTarget`] and not specific to the
+    /// poisons the Adam step. [`optimize`](crate::optimize) propagates `NaN` into
+    /// `grad_inf` so an all-NaN gradient does not trigger a false `GradTol` stop,
+    /// but the subsequent Adam step still writes `NaN` into `params` until `MaxIters`.
+    /// This is inherited from [`RouteTarget`] and not specific to the
     /// radius, and it is far out of reach in practice — log-space overflow needs
     /// `p_last > 709`, some 14000 Adam steps at the recommended `lr` from any sane
     /// start — but treat `+∞` as a diagnostic for a malformed scene, not as a
@@ -640,7 +653,7 @@ impl ConduitTarget {
         };
         pts.iter()
             .map(|q| self.body.eval(*q))
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, min_or_nan)
     }
 }
 
@@ -696,5 +709,40 @@ impl CoDesignProblem for ConduitTarget {
     /// `r*` for two corridors with genuinely different optima** before it was caught.
     fn loss_lower_bound(&self) -> Option<f64> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nalgebra::Vector3;
+
+    struct NanNearOriginSdf;
+
+    impl Sdf for NanNearOriginSdf {
+        fn eval(&self, p: Point3<f64>) -> f64 {
+            if p.x.abs() < 0.5 { f64::NAN } else { 1.0 }
+        }
+
+        fn grad(&self, _p: Point3<f64>) -> Vector3<f64> {
+            Vector3::z()
+        }
+    }
+
+    #[test]
+    fn route_and_conduit_min_clearance_and_objective_propagate_nan() {
+        let body: Arc<dyn Sdf> = Arc::new(NanNearOriginSdf);
+        let start = Point3::new(-2.0, 0.0, 0.0);
+        let end = Point3::new(2.0, 0.0, 0.0);
+
+        let route = RouteTarget::new(Arc::clone(&body), start, end, 1, 0.2, 0.1, 10.0, 17);
+        let x_route = route.straight_line();
+        assert!(route.min_clearance(&x_route).is_nan());
+        assert!(route.objective(&x_route).is_nan());
+
+        let conduit = ConduitTarget::new(body, start, end, 1, 0.1, 10.0, 5.0, 17);
+        let x_conduit = conduit.x0(0.2);
+        assert!(conduit.min_clearance(&x_conduit).is_nan());
+        assert!(conduit.objective(&x_conduit).is_nan());
     }
 }

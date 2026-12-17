@@ -199,6 +199,12 @@ mod tests {
 
         // Compute bounding box extents.
         let extent = |mesh: &cf_geometry::IndexedMesh| -> [f64; 3] {
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| v.coords.iter().all(|c| c.is_finite())),
+                "STL mesh contains non-finite vertices"
+            );
             let (mut mn, mut mx) = ([f64::MAX; 3], [f64::MIN; 3]);
             for v in &mesh.vertices {
                 mn[0] = mn[0].min(v.x);

@@ -1705,12 +1705,29 @@ mod tests {
         let solid = parts.iter().find(|p| p.name() == part).unwrap().solid();
         let probe = solid.mesh(RIDER_PROBE_MM).geometry;
         assert!(!probe.vertices.is_empty(), "{part} meshed to nothing");
+        assert!(
+            probe
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "{part} mesh contains non-finite vertices"
+        );
         let face = t.origins[panel] + normal * SEAT_PANEL_HALF_MM;
         let origin = t.origins[part];
+        assert!(
+            normal.iter().all(|c| c.is_finite())
+                && face.iter().all(|c| c.is_finite())
+                && origin.iter().all(|c| c.is_finite()),
+            "{part}/{panel} has non-finite origin, face, or normal"
+        );
         let behind = probe
             .vertices
             .iter()
-            .filter(|v| (v.coords + origin - face).dot(&normal) < 0.0)
+            .filter(|v| {
+                let signed = (v.coords + origin - face).dot(&normal);
+                assert!(signed.is_finite(), "{part} signed distance is non-finite");
+                signed < 0.0
+            })
             .count();
         #[allow(clippy::cast_precision_loss)]
         let share = behind as f64 / probe.vertices.len() as f64;
@@ -1860,7 +1877,9 @@ mod tests {
             let mut widest = 0.0_f64;
             for i in 0..=400 {
                 let y = f64::from(i) * 0.5;
-                if solid.evaluate(&Point3::new(r, y, 0.0)) < 0.0 {
+                let d = solid.evaluate(&Point3::new(r, y, 0.0));
+                assert!(d.is_finite(), "non-finite wheel SDF at r={r}, y={y}: {d}");
+                if d < 0.0 {
                     widest = y;
                 }
             }

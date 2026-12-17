@@ -1175,6 +1175,13 @@ mod tests {
         );
         s.detect_caps();
         s.level_to_floor().expect("tube levels");
+        assert!(
+            s.display_mesh()
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "display mesh contains non-finite vertices after leveling",
+        );
         assert_ne!(
             s.display_mesh().vertices,
             s.working().vertices,
@@ -1712,6 +1719,10 @@ mod tests {
 
         s.level_to_floor().expect("a tilted tube can be leveled");
         let drawn = s.display_centerline();
+        assert!(
+            drawn.iter().all(|p| p.coords.iter().all(|c| c.is_finite())),
+            "display centerline contains non-finite points"
+        );
         let moved = drawn
             .iter()
             .zip(&raw)
@@ -1910,6 +1921,11 @@ mod tests {
         // With a floor trim, leveling uses the predicted/reconstructed cut
         // floor (not the raw cap) — still returns a tilt + sets the reorient.
         assert!(s.level_to_floor().is_some());
-        assert_ne!(s.reorient_rotation(), UnitQuaternion::identity());
+        let rot = s.reorient_rotation();
+        assert!(
+            rot.coords.iter().all(|c| c.is_finite()),
+            "reorient rotation must be finite: {rot:?}"
+        );
+        assert_ne!(rot, UnitQuaternion::identity());
     }
 }

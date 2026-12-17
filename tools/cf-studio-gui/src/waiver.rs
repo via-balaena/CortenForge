@@ -321,12 +321,22 @@ mod tests {
             // `reduce`, not a seeded `fold`: a role the gate stopped drawing
             // should fail here, not yield an identity that compares true
             // against anything.
-            let terms_bottom = rects(Role::Label)
+            let label_rects = rects(Role::Label);
+            assert!(
+                label_rects.iter().all(|rect| rect.max.y.is_finite()),
+                "non-finite label rect: {label_rects:?}"
+            );
+            let terms_bottom = label_rects
                 .iter()
                 .map(|rect| rect.max.y)
                 .reduce(f32::max)
                 .expect("the gate shows its terms");
-            let box_top = rects(Role::CheckBox)
+            let checkbox_rects = rects(Role::CheckBox);
+            assert!(
+                checkbox_rects.iter().all(|rect| rect.min.y.is_finite()),
+                "non-finite checkbox rect: {checkbox_rects:?}"
+            );
+            let box_top = checkbox_rects
                 .iter()
                 .map(|rect| rect.min.y)
                 .reduce(f32::min)

@@ -1165,6 +1165,18 @@ mod tests {
         // (1) Negative kept where signed_dist < +overlap. Cap
         // vertices sit AT signed_dist = +overlap by MC's linear-SDF
         // interpolation property.
+        assert!(
+            neg.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "Negative mesh contains non-finite vertices"
+        );
+        assert!(
+            pos.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "Positive mesh contains non-finite vertices"
+        );
         let neg_max = neg
             .vertices
             .iter()
@@ -1268,6 +1280,18 @@ mod tests {
             mesh_piece_through_p_pipeline(&body, &region, &ribbon, PieceSide::Positive, 0.005);
 
         let signed_dist = |v: &Point3<f64>| v.coords.dot(&normal_v) - plane_d_mm;
+        assert!(
+            neg.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "curved Negative mesh contains non-finite vertices"
+        );
+        assert!(
+            pos.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "curved Positive mesh contains non-finite vertices"
+        );
         let neg_max = neg
             .vertices
             .iter()

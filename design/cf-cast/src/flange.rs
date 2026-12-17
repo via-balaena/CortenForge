@@ -1032,6 +1032,10 @@ mod tests {
                 let dist = f64::from(i) * 0.0001; // -10 mm to +10 mm in 0.1 mm steps
                 let probe = base_xz + binormal * dist;
                 let sdf = neg_flange.evaluate(&probe);
+                assert!(
+                    sdf.is_finite(),
+                    "non-finite neg_flange SDF at x={x}, dist={dist}: {sdf}"
+                );
                 if sdf < 0.0 {
                     min_dist_inside = min_dist_inside.min(dist);
                     max_dist_inside = max_dist_inside.max(dist);
@@ -1055,6 +1059,10 @@ mod tests {
                 lo * 1000.0,
                 hi * 1000.0,
                 t * 1000.0
+            );
+            assert!(
+                t.is_finite(),
+                "X={x:+.3} m: non-finite flange thickness {t}"
             );
             if *t > 0.0 {
                 min_t = min_t.min(*t);

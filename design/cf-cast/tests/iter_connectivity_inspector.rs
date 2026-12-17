@@ -111,7 +111,7 @@ fn inspect_external_stl() {
                 comp.len()
             ));
         }
-        if max_extent_mm > MAX_SLIVER_MAX_EXTENT_MM {
+        if !max_extent_mm.is_finite() || max_extent_mm > MAX_SLIVER_MAX_EXTENT_MM {
             violations.push(format!(
                 "comp {i}: max-extent {max_extent_mm:.3} mm > §R1 cap {MAX_SLIVER_MAX_EXTENT_MM} mm"
             ));
@@ -166,6 +166,10 @@ fn component_aabb(mesh: &IndexedMesh, faces: &[u32]) -> Aabb {
         for &vi in face.iter() {
             let v = &mesh.vertices[vi as usize];
             let xs = [v.x, v.y, v.z];
+            assert!(
+                xs.iter().all(|c| c.is_finite()),
+                "STL component contains non-finite vertex: {xs:?}"
+            );
             for k in 0..3 {
                 if xs[k] < min[k] {
                     min[k] = xs[k];

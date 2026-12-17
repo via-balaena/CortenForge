@@ -971,11 +971,15 @@ mod tests {
                         if truth.abs() < 0.005 * radius {
                             continue;
                         }
+                        let d = sdf.distance(p);
+                        assert!(
+                            d.is_finite(),
+                            "r={radius}: non-finite distance at {p:?}: {d}"
+                        );
                         assert_eq!(
-                            sdf.distance(p) < 0.0,
+                            d < 0.0,
                             truth < 0.0,
-                            "r={radius}: sign wrong at {p:?} — oracle {:.6}, truth {truth:.6}",
-                            sdf.distance(p),
+                            "r={radius}: sign wrong at {p:?} — oracle {d:.6}, truth {truth:.6}",
                         );
                     }
                 }
@@ -1049,12 +1053,23 @@ mod tests {
 
             for margin in [0_i32, 8, 16, 24, 32, 40, 48, 56, 64] {
                 let s = crate::sdf::scale_for_margin(&mesh, margin).expect("sphere is scalable");
+                assert!(
+                    s.is_finite(),
+                    "r={radius}: non-finite scale for margin {margin}: {s}"
+                );
                 scales.push(s.to_bits());
                 let sdf = build_sdf_at(&mesh, s);
 
                 let got: Vec<u64> = dirs
                     .iter()
-                    .map(|f| sdf.distance(Point3::new(f * radius, 0.0, 0.0)).to_bits())
+                    .map(|f| {
+                        let d = sdf.distance(Point3::new(f * radius, 0.0, 0.0));
+                        assert!(
+                            d.is_finite(),
+                            "r={radius}, margin={margin}: non-finite distance at f={f}: {d}"
+                        );
+                        d.to_bits()
+                    })
                     .collect();
                 match &reference {
                     None => reference = Some(got),
@@ -1270,7 +1285,14 @@ mod tests {
             // sampled. Exact where arm 1 is coarse — but it compares the artifact against
             // itself, so it would happily pass on an oracle that was uniformly wrong. The
             // two arms are load-bearing in different directions and neither substitutes.
-            let got: Vec<u64> = probes.iter().map(|p| sdf.distance(*p).to_bits()).collect();
+            let got: Vec<u64> = probes
+                .iter()
+                .map(|p| {
+                    let d = sdf.distance(*p);
+                    assert!(d.is_finite(), "2^{k}: non-finite distance at {p:?}: {d}");
+                    d.to_bits()
+                })
+                .collect();
             match &reference {
                 None => reference = Some((k, got)),
                 // The reference scale is named from whichever row ran first rather than
@@ -1322,7 +1344,14 @@ mod tests {
         let differing = probes
             .iter()
             .zip(&reference)
-            .filter(|(p, want)| odd_sdf.distance(**p).to_bits() != **want)
+            .filter(|(p, want)| {
+                let d = odd_sdf.distance(**p);
+                assert!(
+                    d.is_finite(),
+                    "scale 3.0: non-finite distance at {p:?}: {d}"
+                );
+                d.to_bits() != **want
+            })
             .count();
         assert!(
             differing > 0,
@@ -1430,6 +1459,10 @@ mod tests {
 
         let a = crate::sdf::choose_scale(&clean).expect("sphere is scalable");
         let b = crate::sdf::choose_scale(&stranded).expect("sphere is scalable");
+        assert!(
+            a.is_finite() && b.is_finite(),
+            "chosen scales must be finite (a={a}, b={b})"
+        );
         assert_eq!(
             a.to_bits(),
             b.to_bits(),
@@ -1587,10 +1620,20 @@ mod tests {
                             continue;
                         }
                         checked += 1;
-                        if (fixed.distance(p) < 0.0) != (truth < 0.0) {
+                        let d_fixed = fixed.distance(p);
+                        assert!(
+                            d_fixed.is_finite(),
+                            "r={radius}: non-finite fixed distance at {p:?}: {d_fixed}"
+                        );
+                        if (d_fixed < 0.0) != (truth < 0.0) {
                             fixed_wrong += 1;
                         }
-                        if (broken.distance(p) < 0.0) != (truth < 0.0) {
+                        let d_broken = broken.distance(p);
+                        assert!(
+                            d_broken.is_finite(),
+                            "r={radius}: non-finite broken distance at {p:?}: {d_broken}"
+                        );
+                        if (d_broken < 0.0) != (truth < 0.0) {
                             broken_wrong += 1;
                         }
                     }
@@ -1632,7 +1675,13 @@ mod tests {
                 );
                 0.5 * (b - a).cross(&(c - a)).norm()
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.min(b)
+                }
+            })
     }
 
     /// Scale every vertex of `m` by exactly `s` — no re-tessellation, so the result is the
@@ -1709,7 +1758,17 @@ mod tests {
                 );
                 0.5 * (b - a).cross(&(c - a)).norm()
             })
-            .fold(f64::INFINITY, f64::min);
+            .fold(f64::INFINITY, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.min(b)
+                }
+            });
+        assert!(
+            min_area.is_finite() && min_area > 0.0,
+            "fixture smallest triangle area must be positive and finite, got {min_area:?}"
+        );
 
         // Probe points spanning inside, surface-adjacent, and well outside.
         let n = 6;
@@ -1748,6 +1807,10 @@ mod tests {
             for &p in &probes {
                 let want = sdf1.distance(p);
                 let got = sdf_s.distance(Point3::new(p.x * s, p.y * s, p.z * s)) / s;
+                assert!(
+                    want.is_finite() && got.is_finite(),
+                    "2^{k}: non-finite distance at {p:?} (got={got}, want={want})"
+                );
                 assert_eq!(
                     got.to_bits(),
                     want.to_bits(),
@@ -1777,6 +1840,10 @@ mod tests {
                 .filter(|&&p| {
                     let want = sdf1.distance(p);
                     let got = sdf_s.distance(Point3::new(p.x * s, p.y * s, p.z * s)) / s;
+                    assert!(
+                        want.is_finite() && got.is_finite(),
+                        "scale {s}: non-finite distance at {p:?} (got={got}, want={want})"
+                    );
                     got.to_bits() != want.to_bits()
                 })
                 .count();

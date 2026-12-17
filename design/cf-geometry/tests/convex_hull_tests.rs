@@ -523,6 +523,7 @@ fn test_hill_climb_equiv_exhaustive_42v() {
         let mut max_dot = f64::NEG_INFINITY;
         for v in &hull.vertices {
             let dot = v.coords.dot(&dir);
+            assert!(dot.is_finite(), "non-finite hull vertex dot: {dot}");
             if dot > max_dot {
                 max_dot = dot;
             }
@@ -560,6 +561,7 @@ fn test_hill_climb_equiv_exhaustive_162v() {
         let mut max_dot = f64::NEG_INFINITY;
         for v in &hull.vertices {
             let dot = v.coords.dot(&dir);
+            assert!(dot.is_finite(), "non-finite hull vertex dot: {dot}");
             if dot > max_dot {
                 max_dot = dot;
             }
@@ -852,7 +854,9 @@ fn worst_outside(points: &[Point3<f64>]) -> f64 {
     for (face, normal) in hull.faces.iter().zip(&hull.normals) {
         let on_plane = hull.vertices[face[0] as usize];
         for p in points {
-            worst = worst.max((p - on_plane).dot(normal) / diag);
+            let d = (p - on_plane).dot(normal) / diag;
+            assert!(d.is_finite(), "non-finite hull plane distance: {d}");
+            worst = worst.max(d);
         }
     }
     worst

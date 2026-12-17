@@ -292,6 +292,10 @@ fn girth_morph_drives_moment_arms_end_to_end() {
     let mut any_changed = false;
     for ((name, b), (_, g)) in base.iter().zip(&girthed) {
         assert!(
+            b.iter().all(|v| v.is_finite()),
+            "{name}: non-finite canonical moment arm"
+        );
+        assert!(
             g.iter().all(|v| v.is_finite()),
             "{name}: non-finite moment arm under girth morph"
         );

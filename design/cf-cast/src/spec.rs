@@ -2743,6 +2743,12 @@ mod tests {
         // (a) the fine mesh cell is floored to 2 mm → bit-identical to
         // integrating at the floor (proves decoupling from mesh_cell).
         for (f, fl) in v_fine.iter().zip(&v_floor) {
+            assert!(
+                f.shell_volume_m3.is_finite() && fl.shell_volume_m3.is_finite(),
+                "pour volumes must be finite (fine={}, floor={})",
+                f.shell_volume_m3,
+                fl.shell_volume_m3
+            );
             assert_eq!(
                 f.shell_volume_m3.to_bits(),
                 fl.shell_volume_m3.to_bits(),
@@ -2752,6 +2758,12 @@ mod tests {
         }
         // (b) a coarse mesh cell integrates at its own (coarser) cell,
         // not the floor — so prototyping meshes stay cheap on their terms.
+        assert!(
+            v_coarse[1].shell_volume_m3.is_finite() && v_floor[1].shell_volume_m3.is_finite(),
+            "pour volumes must be finite (coarse={}, floor={})",
+            v_coarse[1].shell_volume_m3,
+            v_floor[1].shell_volume_m3
+        );
         assert_ne!(
             v_coarse[1].shell_volume_m3.to_bits(),
             v_floor[1].shell_volume_m3.to_bits(),

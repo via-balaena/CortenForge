@@ -1181,6 +1181,12 @@ mod tests {
         let cache = build_cached_scan_sdf(&cube, &[], 0.02, MARGIN_OFFSET_M).expect("build cache");
         let surf = extract_layer_surface(&cache, &[], 0.1);
         assert!(!surf.vertices.is_empty(), "cube offset must extract");
+        assert!(
+            surf.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "cube offset contains non-finite vertices"
+        );
 
         let max_x = surf.vertices.iter().map(|v| v.x).fold(f64::MIN, f64::max);
         let expected = 0.5 + 0.1 + FIXTURE_OFFSET.x;
@@ -1203,6 +1209,12 @@ mod tests {
         let cube = axis_aligned_cube(0.5, FIXTURE_OFFSET);
         let cache = build_cached_scan_sdf(&cube, &[], 0.02, MARGIN_OFFSET_M).expect("build cache");
         let surf = extract_layer_surface(&cache, &[], 0.1);
+        assert!(
+            surf.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "cube offset contains non-finite vertices"
+        );
 
         let max_norm = surf
             .vertices
@@ -1240,6 +1252,12 @@ mod tests {
         let cache = build_cached_scan_sdf(&cyl, &[], 0.003, 0.1).expect("build cache");
         let surf = extract_layer_surface(&cache, &[], 0.05);
         assert!(!surf.vertices.is_empty(), "cylinder offset must extract");
+        assert!(
+            surf.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "cylinder offset contains non-finite vertices"
+        );
 
         // Pick vertices near the mid-plane (z ≈ center.z ± 1.5 mm)
         // and check their distance from the cylinder axis reaches
@@ -1710,6 +1728,13 @@ mod tests {
         let cache = build_cached_scan_sdf(&cube, &caps, cell, 0.043).expect("build cache");
         let cavity = extract_layer_surface(&cache, &caps, -0.005);
         assert!(!cavity.vertices.is_empty(), "cavity must extract");
+        assert!(
+            cavity
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "cavity contains non-finite vertices"
+        );
         let max_z = cavity.vertices.iter().map(|v| v.z).fold(f64::MIN, f64::max);
         let floor_z = 0.045_f64;
         let cap_z = 0.05_f64;
@@ -1962,6 +1987,13 @@ mod tests {
         let cache = build_cached_scan_sdf(&cube, &caps, cell, 0.043).expect("build");
         let outer = extract_layer_surface(&cache, &caps, 0.01);
         assert!(!outer.vertices.is_empty(), "outer iso must extract");
+        assert!(
+            outer
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "outer iso contains non-finite vertices"
+        );
         let max_z = outer.vertices.iter().map(|v| v.z).fold(f64::MIN, f64::max);
         assert!(
             max_z <= 0.05 + 1e-9,
@@ -2206,6 +2238,13 @@ mod tests {
         let caps = [cap];
         let cache = build_cached_scan_sdf(&cube, &caps, cell, 0.043).expect("build");
         let cavity = extract_layer_surface(&cache, &caps, -0.01);
+        assert!(
+            cavity
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "cavity contains non-finite vertices"
+        );
         let floor_vertices: Vec<_> = cavity
             .vertices
             .iter()

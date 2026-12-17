@@ -479,6 +479,8 @@ mod tests {
     fn ne_different_data() {
         let t1 = Tensor::from_slice(&[1.0, 2.0], &[2]);
         let t2 = Tensor::from_slice(&[1.0, 3.0], &[2]);
+        assert!(t1.as_slice().iter().all(|v| v.is_finite()));
+        assert!(t2.as_slice().iter().all(|v| v.is_finite()));
         assert_ne!(t1, t2);
     }
 
@@ -486,6 +488,8 @@ mod tests {
     fn ne_different_shape() {
         let t1 = Tensor::from_slice(&[1.0, 2.0], &[2]);
         let t2 = Tensor::from_slice(&[1.0, 2.0], &[1, 2]);
+        assert!(t1.as_slice().iter().all(|v| v.is_finite()));
+        assert!(t2.as_slice().iter().all(|v| v.is_finite()));
         assert_ne!(t1, t2);
     }
 

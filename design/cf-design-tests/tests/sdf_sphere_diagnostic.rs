@@ -13,6 +13,26 @@ use sim_bridge::{
     body_inertia, body_xpos, forward_checked, geom_id, load_xml, step_checked,
 };
 
+fn ray_radius(sdf: &SdfGrid) -> f64 {
+    let dir = Vector3::z();
+    let mut t = 0.0_f64;
+    for _ in 0..200 {
+        let point = Point3::from(dir * t);
+        let Some(dist) = sdf.distance(point) else {
+            return t;
+        };
+        assert!(
+            dist.is_finite(),
+            "non-finite SDF sample at {point:?}: {dist}"
+        );
+        if dist >= 0.0 {
+            return t;
+        }
+        t += (-dist).max(sdf.cell_size() * 0.01);
+    }
+    t
+}
+
 /// Compare `cf-design`'s `to_model()` sphere SDF stacking against an equivalent
 /// MJCF-loaded `MjModel` with `CsgSdfPlugin` sphere shapes.
 #[test]
@@ -21,21 +41,6 @@ fn diagnose_sdf_sphere_gap() {
     let conformance_sdf = SdfGrid::sphere(Point3::origin(), 5.0, 20, 2.0);
     let cfdesign_sdf = Solid::sphere(5.0).sdf_grid_at(1.0).unwrap();
 
-    let ray_radius = |sdf: &SdfGrid| -> f64 {
-        let dir = Vector3::z();
-        let mut t = 0.0_f64;
-        for _ in 0..200 {
-            let point = Point3::from(dir * t);
-            let Some(dist) = sdf.distance(point) else {
-                return t;
-            };
-            if dist >= 0.0 {
-                return t;
-            }
-            t += (-dist).max(sdf.cell_size() * 0.01);
-        }
-        t
-    };
     let r_conf = ray_radius(&conformance_sdf);
     let r_cfd = ray_radius(&cfdesign_sdf);
     assert!(

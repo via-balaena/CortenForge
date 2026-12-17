@@ -317,6 +317,12 @@ mod tests {
         let mesh =
             solid_to_mm_mesh(&cuboid, 0.001, CastTarget::Plug { layer_index: None }).unwrap();
         assert!(!mesh.vertices.is_empty());
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "translated cuboid mesh contains non-finite vertices"
+        );
         // Translated by +20 mm in x; vertices should lie roughly at
         // x ∈ [15, 25] mm (5 mm half-extent + cell padding).
         let x_min = mesh

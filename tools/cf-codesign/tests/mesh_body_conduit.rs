@@ -110,7 +110,9 @@ fn mesh_body_field_matches_analytic_sphere() {
                 let ph = 2.0 * std::f64::consts::PI * (j as f64) / 8.0;
                 let dir = Point3::new(th.sin() * ph.cos(), th.sin() * ph.sin(), th.cos());
                 let p = Point3::new(dir.x * radius, dir.y * radius, dir.z * radius);
-                max_err = max_err.max((body.eval(p) - sphere_sdf(p)).abs());
+                let err = (body.eval(p) - sphere_sdf(p)).abs();
+                assert!(err.is_finite(), "non-finite mesh SDF error at {p:?}: {err}");
+                max_err = max_err.max(err);
             }
         }
     }

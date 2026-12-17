@@ -488,6 +488,8 @@ mod system_tests {
         let before = world.get::<OrbitCamera>(cam).map(|c| c.azimuth);
         assert!(world.run_system_once(orbit_when_not_painting).is_ok());
         let after = world.get::<OrbitCamera>(cam).map(|c| c.azimuth);
+        assert!(before.is_some_and(f32::is_finite));
+        assert!(after.is_some_and(f32::is_finite));
         assert_ne!(before, after);
     }
 

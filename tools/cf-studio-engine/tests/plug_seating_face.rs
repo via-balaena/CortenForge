@@ -124,6 +124,12 @@ fn normal(mesh: &IndexedMesh, f: [u32; 3]) -> [f64; 3] {
 /// The heights, in mm, of every vertex on the plug's cap-plane seating face:
 /// the downward-facing facets that are not the floor lock.
 fn seating_face_heights(mesh: &IndexedMesh) -> Vec<f64> {
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "plug mesh contains non-finite vertices"
+    );
     mesh.faces
         .iter()
         .copied()

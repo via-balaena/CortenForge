@@ -468,6 +468,12 @@ mod tests {
         // sign-pick keeps the rotation short). The X spread
         // collapses to ~zero; the Z spread inherits the original X
         // spread.
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "auto-PCA produced non-finite vertices"
+        );
         let post_z_range_max = mesh
             .vertices
             .iter()
@@ -2020,6 +2026,12 @@ mod tests {
         // not significantly displace them (Laplacian of a planar
         // mesh is ~zero), but some boundary verts will drift
         // toward the interior. At least one vertex should differ.
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "Taubin smoothing produced non-finite vertices"
+        );
         let any_moved = mesh
             .vertices
             .iter()

@@ -1805,6 +1805,11 @@ mod tests {
 
             let mut data = MjData::new(&model);
             forward_checked(&model, &mut data).expect("forward kinematics");
+            assert!(
+                data.qacc_smooth[6..nv].iter().all(|v| v.is_finite()),
+                "non-finite qacc_smooth: {:?}",
+                &data.qacc_smooth[6..nv]
+            );
             let internal = (6..nv).fold(0.0_f64, |a, i| a.max(data.qacc_smooth[i].abs()));
             assert!(
                 internal < 1e-6,
@@ -2031,6 +2036,10 @@ mod tests {
         // model against its own source and not against a finer grid.
         let mp = super::super::mass::mass_properties(&tilted, 1250.0, 1.0).expect("mass");
         let i = mp.inertia;
+        assert!(
+            i.iter().all(|v| v.is_finite()),
+            "non-finite solid inertia tensor: {i:?}"
+        );
         let truth = Matrix3::new(
             i[0], i[3], i[4], //
             i[3], i[1], i[5], //
@@ -2054,6 +2063,10 @@ mod tests {
         let r = body_iquat(&model, b).to_rotation_matrix();
         let diag = Matrix3::from_diagonal(&body_inertia(&model, b));
         let rebuilt = r.matrix() * diag * r.matrix().transpose();
+        assert!(
+            rebuilt.iter().all(|v| v.is_finite()),
+            "non-finite rebuilt inertia tensor: {rebuilt}"
+        );
 
         let worst = (0..3)
             .flat_map(|a| (0..3).map(move |c| (a, c)))
@@ -2719,6 +2732,11 @@ mod tests {
             // The bore surface is cylindrical: true normal is (x, y, 0) / r.
             // Allow small axial leak from Newton convergence near cylinder caps,
             // but mid-bore contacts should have essentially zero axial component.
+            assert!(
+                c.point.z.is_finite(),
+                "contact[{i}] has non-finite z: {}",
+                c.point.z
+            );
             if c.point.z.abs() < 7.0 {
                 // mid-bore (away from caps)
                 assert!(
@@ -2840,6 +2858,11 @@ mod tests {
         let mut has_radial = false;
         let mut has_axial = false;
         for c in &contacts {
+            assert!(
+                c.normal.iter().all(|v| v.is_finite()),
+                "contact has non-finite normal: {:?}",
+                c.normal
+            );
             if c.normal.z.abs() > 0.5 {
                 has_axial = true;
             } else {
@@ -2950,6 +2973,18 @@ mod tests {
         assert!(!grid_contacts.is_empty(), "grid should find contacts");
 
         // For each octree contact, find the nearest grid contact
+        assert!(
+            grid_contacts
+                .iter()
+                .all(|gc| gc.point.coords.iter().all(|v| v.is_finite())),
+            "grid contact has non-finite point"
+        );
+        assert!(
+            octree_contacts
+                .iter()
+                .all(|oc| oc.point.coords.iter().all(|v| v.is_finite())),
+            "octree contact has non-finite point"
+        );
         let cell_size = grid_a.cell_size();
         for oc in &octree_contacts {
             let min_dist = grid_contacts
@@ -3336,6 +3371,12 @@ mod tests {
         );
 
         // Contacts should span the face — at least 4mm apart in X or Y
+        assert!(
+            contacts
+                .iter()
+                .all(|c| c.point.coords.iter().all(|v| v.is_finite())),
+            "cuboid-plane contact has non-finite point"
+        );
         let max_x = contacts.iter().map(|c| c.point.x).fold(f64::MIN, f64::max);
         let min_x = contacts.iter().map(|c| c.point.x).fold(f64::MAX, f64::min);
         let max_y = contacts.iter().map(|c| c.point.y).fold(f64::MIN, f64::max);
@@ -3437,6 +3478,10 @@ mod tests {
 
         // Contacts should be separated along the Y axis (the edge axis)
         if contacts.len() >= 2 {
+            assert!(
+                contacts.iter().all(|c| c.point.y.is_finite()),
+                "tilted cuboid contact has non-finite y"
+            );
             let max_y = contacts.iter().map(|c| c.point.y).fold(f64::MIN, f64::max);
             let min_y = contacts.iter().map(|c| c.point.y).fold(f64::MAX, f64::min);
             let y_span = max_y - min_y;

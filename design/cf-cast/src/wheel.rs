@@ -1232,19 +1232,18 @@ mod tests {
                         f64::from(iy) * 0.005,
                         f64::from(iz) * 0.002,
                     );
+                    let (d_body, d_rim, d_tire) =
+                        (body.evaluate(&p), rim.evaluate(&p), tire.evaluate(&p));
+                    assert!(
+                        d_body.is_finite() && d_rim.is_finite() && d_tire.is_finite(),
+                        "non-finite partition SDF at {p:?}: body={d_body}, rim={d_rim}, tire={d_tire}"
+                    );
                     // Skip points within a hair of any surface — the
                     // partition is a claim about interiors, not boundaries.
-                    if body.evaluate(&p).abs() < 1e-4
-                        || rim.evaluate(&p).abs() < 1e-4
-                        || tire.evaluate(&p).abs() < 1e-4
-                    {
+                    if d_body.abs() < 1e-4 || d_rim.abs() < 1e-4 || d_tire.abs() < 1e-4 {
                         continue;
                     }
-                    let (in_body, in_rim, in_tire) = (
-                        body.evaluate(&p) < 0.0,
-                        rim.evaluate(&p) < 0.0,
-                        tire.evaluate(&p) < 0.0,
-                    );
+                    let (in_body, in_rim, in_tire) = (d_body < 0.0, d_rim < 0.0, d_tire < 0.0);
                     assert!(!(in_rim && in_tire), "rim and tire overlap at {p:?}");
                     assert_eq!(in_body, in_rim || in_tire, "body != rim ⊎ tire at {p:?}");
                     sampled += 1;
@@ -1469,6 +1468,12 @@ mod tests {
 
         let loops = sil.polylines();
         assert_eq!(loops.len(), 2, "expected the tire OD and the pin bore");
+        assert!(
+            loops
+                .iter()
+                .all(|l| l.iter().all(|q| q.x.is_finite() && q.z.is_finite())),
+            "silhouette loops contain non-finite points"
+        );
         // Max radius per loop — for concentric circles that IS the radius, and
         // it avoids a precision-losing `len()` cast.
         let radii: Vec<f64> = loops
@@ -1692,6 +1697,10 @@ mod tests {
         // 77 mm radius — 18 ppm. A 1e-6 tolerance failed here and that was the
         // instrument, not the geometry.
         let radii: Vec<f64> = bolts[0].iter().map(|b| b.x.hypot(b.z)).collect();
+        assert!(
+            radii.iter().all(|r| r.is_finite()),
+            "bolt ring contains non-finite radii"
+        );
         let (lo, hi) = (
             radii.iter().copied().fold(f64::MAX, f64::min),
             radii.iter().copied().fold(0.0_f64, f64::max),

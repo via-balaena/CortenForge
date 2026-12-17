@@ -1003,12 +1003,19 @@ mod tests {
         // iteration boundary, not gap-c-specific. Empirically observed
         // bottom min_z ≈ 10.02 mm at this fixture (cylinder vert
         // tessellation lands inside the cap band by ~0.18 mm).
-        let with_caps_max_z = with_caps
-            .lattice
-            .vertices
-            .iter()
-            .map(|v| v.z)
-            .fold(f64::NEG_INFINITY, f64::max);
+        let with_caps_max_z =
+            with_caps
+                .lattice
+                .vertices
+                .iter()
+                .map(|v| v.z)
+                .fold(f64::NEG_INFINITY, |a, b| {
+                    if a.is_nan() || b.is_nan() {
+                        f64::NAN
+                    } else {
+                        a.max(b)
+                    }
+                });
         assert!(
             with_caps_max_z < 39.8,
             "no lattice vert should land in the top cap band [39.8, 43.8]: got max_z = {with_caps_max_z}",

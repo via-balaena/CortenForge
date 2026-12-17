@@ -120,10 +120,12 @@ fn forward_dynamics_matches_opensim() {
         // JSON are 6-decimal-rounded (~3e-7 vs the full-precision .osim parse), and the
         // talus composite differs from the JSON's (full-precision) numpy composite at
         // the f64 level (~1e-8, a composition-order gap — not rounding).
+        let diff = (got - want).abs();
         assert!(
-            (got - want).abs().max() < 1e-5,
-            "emitted {name} inertia tensor != oracle"
+            diff.iter().all(|v| v.is_finite()),
+            "emitted {name} inertia tensor has non-finite entry: {got:?}"
         );
+        assert!(diff.max() < 1e-5, "emitted {name} inertia tensor != oracle");
     }
 
     let adr: HashMap<String, usize> = emitted
@@ -202,6 +204,10 @@ fn forward_dynamics_matches_opensim() {
         let all: Vec<(&str, f64)> = muscles.iter().map(|m| (m.as_str(), 1.0)).collect();
         let twin_full = pose(&model, knee, &all).qacc[knee_dof];
         let rel = (twin_full - os_full).abs() / os_full.abs();
+        assert!(
+            rel.is_finite(),
+            "non-finite rel accel error at knee={knee}: twin={twin_full}, os={os_full}"
+        );
         if knee.abs() <= 1.0 {
             worst_func = worst_func.max(rel);
         } else {

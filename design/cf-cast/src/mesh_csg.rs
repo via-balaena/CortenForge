@@ -1386,6 +1386,13 @@ mod tests {
         // particular triangulation choice, so structural assertions
         // on the cut plane are the load-bearing checks here).
         // No vertices below the cut plane (within 1 µm of f64 noise).
+        assert!(
+            trimmed
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "trimmed mesh contains non-finite vertices"
+        );
         let min_z = trimmed
             .vertices
             .iter()
@@ -1781,6 +1788,10 @@ mod tests {
                 for &vi in &out.faces[fi as usize] {
                     let v = &out.vertices[vi as usize];
                     let xs = [v.x, v.y, v.z];
+                    assert!(
+                        xs.iter().all(|c| c.is_finite()),
+                        "component {i} contains non-finite vertex: {xs:?}"
+                    );
                     for k in 0..3 {
                         if xs[k] < min_v[k] {
                             min_v[k] = xs[k];
@@ -2227,6 +2238,20 @@ mod tests {
         // Seam-cap vertices: vertices within 100 µm of the seam
         // plane (z = 0). Wider tolerance to gather candidates; then
         // measure distance precisely.
+        assert!(
+            mesh_neg
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "NEG mesh contains non-finite vertices"
+        );
+        assert!(
+            mesh_pos
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "POS mesh contains non-finite vertices"
+        );
         let cap_neg_max = mesh_neg
             .vertices
             .iter()
