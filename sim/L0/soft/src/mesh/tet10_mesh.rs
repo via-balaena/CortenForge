@@ -720,14 +720,12 @@ impl<M: Material + Clone> Mesh<M> for Tet10Mesh<M> {
     }
 
     // Mirror of `HandBuiltTetMesh::equals_structurally`: same vertex count,
-    // same tet count, same per-tet corner indices. Midsides are excluded
-    // because enrichment derives them deterministically from the corners —
-    // equal corners plus equal midside connectivity implies identical
-    // topology — and positions are the change-detection signal, not
-    // structural identity (Ch 00 §02 mesh claim 3). Comparing
-    // `tet_midside_nodes` explicitly guarantees symmetry even against a
-    // linear `ImportedTetMesh` carrying unreferenced vertices of the same
-    // vertex count.
+    // same tet count, same per-tet corner indices, and same per-tet midside
+    // connectivity. Positions are excluded — those are the change-detection
+    // signal, not structural identity (Ch 00 §02 mesh claim 3). Comparing
+    // `tet_midside_nodes` explicitly guarantees symmetry across all `Mesh`
+    // impls, including a linear `ImportedTetMesh` carrying unreferenced
+    // vertices of the same vertex count.
     //
     // `as TetId` cast is the Mesh-trait API tax, as in `from_tet4` above.
     #[allow(clippy::cast_possible_truncation)]
