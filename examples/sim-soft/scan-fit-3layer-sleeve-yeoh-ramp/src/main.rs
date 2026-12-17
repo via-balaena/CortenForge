@@ -728,7 +728,13 @@ fn solve_ramp(
         };
         let max_disp_m: f64 = (0..n_vertices)
             .map(|i| (positions_k[i] - rest_pos_k[i]).norm())
-            .fold(0.0, f64::max);
+            .fold(0.0_f64, |a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    a.max(b)
+                }
+            });
 
         // Per-tet Ψ aggregates + per-tet psi vector at final step.
         let is_final = k == N_RAMP_STEPS - 1;

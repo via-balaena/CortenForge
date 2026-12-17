@@ -1093,7 +1093,13 @@ fn main() -> Result<()> {
     let max_disp_magnitude = disp_magnitudes
         .iter()
         .copied()
-        .fold(f64::NEG_INFINITY, f64::max);
+        .fold(f64::NEG_INFINITY, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        });
 
     verify_peak_displacement_bounded(max_disp_magnitude);
 
