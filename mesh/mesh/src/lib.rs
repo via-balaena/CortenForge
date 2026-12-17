@@ -57,10 +57,10 @@
 // Re-exports
 // =============================================================================
 
-/// Core data structures: `IndexedMesh`, `Triangle`, `Aabb`, `AttributedMesh`.
+/// Core data structures: `IndexedMesh`, `Triangle`, `Aabb`, `AttributedMesh`, `TetMesh`, `FieldResult`.
 pub use mesh_types as types;
 
-/// File I/O for STL, OBJ, PLY, 3MF formats.
+/// File I/O for STL, OBJ (with face groups), PLY, 3MF, and pluggable STEP (`CadBackend`).
 pub use mesh_io as io;
 
 /// Mesh validation and repair.
@@ -107,7 +107,7 @@ pub mod prelude {
     // Core types
     pub use mesh_types::{
         Aabb, AttributedMesh, Bounded, FieldLocation, FieldResult, FieldSeries, FieldValues,
-        IndexedMesh, Point3, TetMesh, Triangle, VertexColor,
+        IndexedMesh, Point3, TetMesh, Triangle, Vector3, VertexColor,
     };
 
     // I/O

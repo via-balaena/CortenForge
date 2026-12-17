@@ -2,9 +2,9 @@
 //!
 //! [`CadBackend`] decouples CortenForge's STEP import/export surface from any
 //! specific B-rep kernel. The built-in `TruckCadBackend` (behind the `step`
-//! Cargo feature) provides a default pure-Rust backend, while downstream applications can plug in any alternative kernel (such as
-//! `solidcore`, an `OpenCASCADE` / `sculta` subprocess adapter, or a proprietary
-//! translator) through the same trait without modifying `mesh-io`.
+//! Cargo feature) provides a default pure-Rust backend, while downstream
+//! applications can plug in any external B-rep kernel or CAD translator
+//! through the same trait without modifying `mesh-io`.
 
 use std::path::Path;
 
@@ -26,6 +26,10 @@ pub struct TessellationOptions {
 
     /// Maximum angular deviation between adjacent facet normals, in radians.
     /// Must be finite and `> 0`.
+    ///
+    /// Chordal-only backends (such as the built-in `TruckCadBackend`) validate
+    /// that this value is finite and strictly positive when supplied, then
+    /// ignore it during tessellation.
     pub angle_tolerance_rad: Option<f64>,
 }
 
@@ -80,7 +84,7 @@ impl TessellationOptions {
 /// [`Self::load_step`]; [`Self::save_step`] defaults to returning
 /// [`IoError::UnsupportedOperation`].
 pub trait CadBackend: Send + Sync {
-    /// Human-readable backend identifier (e.g. `"truck"`, `"solidcore"`, `"sculta"`).
+    /// Human-readable backend identifier (e.g. `"truck"`, `"custom-brep"`).
     fn name(&self) -> &str;
 
     /// Load and tessellate a STEP file into an [`AttributedMesh`].

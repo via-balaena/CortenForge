@@ -2,9 +2,9 @@
 //!
 //! [`TetMesh`] decouples volumetric mesh topology and named region tags from
 //! any specific physics solver or mesher. External meshers (Gmsh, `TetGen`,
-//! Netgen, `fieldcraft-*`) produce a [`TetMesh`] once; `sim-soft` imports it
-//! directly into its FEM solver or exports any solver mesh back to [`TetMesh`]
-//! for downstream analysis and archival.
+//! Netgen, or custom CAE pipelines) produce a [`TetMesh`] once; `sim-soft`
+//! imports it directly into its FEM solver or exports any solver mesh back to
+//! [`TetMesh`] for downstream analysis and archival.
 
 use std::collections::BTreeMap;
 
@@ -44,6 +44,14 @@ pub enum TetMeshError {
         /// The four corner vertex indices of the offending tetrahedron.
         vertices: [u32; 4],
     },
+    /// A quadratic (Tet10) tetrahedron repeats a node index across its 4 corners
+    /// and 6 edge-midside nodes.
+    DuplicateQuadraticNode {
+        /// Zero-based tetrahedron index.
+        tet: usize,
+        /// The repeated vertex index.
+        node: u32,
+    },
     /// `midside_nodes` length does not equal `tets.len()`.
     MidsideLengthMismatch {
         /// Expected number of midside entries (`tets.len()`).
@@ -61,6 +69,15 @@ pub enum TetMeshError {
         index: u32,
         /// Number of tetrahedra in the mesh.
         tet_count: usize,
+    },
+    /// A boundary patch triangle repeats a vertex index and is degenerate.
+    DegenerateBoundaryFace {
+        /// Name of the boundary group.
+        group: String,
+        /// Zero-based face index within that boundary group.
+        face: usize,
+        /// The three vertex indices of the offending triangle.
+        vertices: [u32; 3],
     },
 }
 
@@ -83,6 +100,10 @@ impl core::fmt::Display for TetMeshError {
             Self::DuplicateTetVertex { tet, vertices } => {
                 write!(f, "tetrahedron {tet} repeats a vertex index: {vertices:?}")
             }
+            Self::DuplicateQuadraticNode { tet, node } => write!(
+                f,
+                "quadratic tetrahedron {tet} repeats node index {node} across corners/midsides"
+            ),
             Self::MidsideLengthMismatch { expected, actual } => write!(
                 f,
                 "midside_nodes has {actual} entries, expected {expected} (one per tet)"
@@ -95,6 +116,14 @@ impl core::fmt::Display for TetMeshError {
             } => write!(
                 f,
                 "cell group `{group}` references tet index {index}, but mesh has {tet_count} tets"
+            ),
+            Self::DegenerateBoundaryFace {
+                group,
+                face,
+                vertices,
+            } => write!(
+                f,
+                "boundary group `{group}` face {face} repeats a vertex index: {vertices:?}"
             ),
         }
     }
@@ -169,32 +198,15 @@ impl TetMesh {
     /// # Errors
     ///
     /// Returns [`TetMeshError::MidsideLengthMismatch`] if
-    /// `midside_nodes.len() != self.tet_count()`, or
+    /// `midside_nodes.len() != self.tet_count()`,
     /// [`TetMeshError::VertexIndexOutOfBounds`] if any index exceeds
-    /// `self.vertex_count() - 1`.
+    /// `self.vertex_count() - 1`, or [`TetMeshError::DuplicateQuadraticNode`]
+    /// if any of a tetrahedron's 10 nodes (4 corners + 6 midsides) repeat.
     pub fn with_midside_nodes(
         mut self,
         midside_nodes: Vec<[u32; 6]>,
     ) -> Result<Self, TetMeshError> {
-        if midside_nodes.len() != self.tets.len() {
-            return Err(TetMeshError::MidsideLengthMismatch {
-                expected: self.tets.len(),
-                actual: midside_nodes.len(),
-            });
-        }
-        let vertex_count = self.vertices.len();
-        for (element, mids) in midside_nodes.iter().enumerate() {
-            for &index in mids {
-                if (index as usize) >= vertex_count {
-                    return Err(TetMeshError::VertexIndexOutOfBounds {
-                        context: "midside",
-                        element,
-                        index,
-                        vertex_count,
-                    });
-                }
-            }
-        }
+        validate_midsides(&self.tets, &midside_nodes, self.vertices.len())?;
         self.midside_nodes = Some(midside_nodes);
         Ok(self)
     }
@@ -232,24 +244,7 @@ impl TetMesh {
         }
 
         if let Some(mids) = &self.midside_nodes {
-            if mids.len() != self.tets.len() {
-                return Err(TetMeshError::MidsideLengthMismatch {
-                    expected: self.tets.len(),
-                    actual: mids.len(),
-                });
-            }
-            for (element, m) in mids.iter().enumerate() {
-                for &index in m {
-                    if (index as usize) >= vertex_count {
-                        return Err(TetMeshError::VertexIndexOutOfBounds {
-                            context: "midside",
-                            element,
-                            index,
-                            vertex_count,
-                        });
-                    }
-                }
-            }
+            validate_midsides(&self.tets, mids, vertex_count)?;
         }
 
         let tet_count = self.tets.len();
@@ -272,18 +267,7 @@ impl TetMesh {
             if group.is_empty() {
                 return Err(TetMeshError::EmptyGroupName);
             }
-            for (element, face) in faces.iter().enumerate() {
-                for &index in face {
-                    if (index as usize) >= vertex_count {
-                        return Err(TetMeshError::VertexIndexOutOfBounds {
-                            context: "boundary_group",
-                            element,
-                            index,
-                            vertex_count,
-                        });
-                    }
-                }
-            }
+            validate_boundary_faces(group, faces, vertex_count)?;
         }
 
         Ok(())
@@ -368,13 +352,15 @@ impl TetMesh {
         Ok(())
     }
 
-    /// Insert a named boundary surface patch, validating the name and vertex indices.
+    /// Insert a named boundary surface patch, validating the name, vertex
+    /// indices, and triangle non-degeneracy.
     ///
     /// # Errors
     ///
-    /// Returns [`TetMeshError::EmptyGroupName`] if `name` is empty, or
+    /// Returns [`TetMeshError::EmptyGroupName`] if `name` is empty,
     /// [`TetMeshError::VertexIndexOutOfBounds`] if any vertex index is
-    /// `>= self.vertex_count()`.
+    /// `>= self.vertex_count()`, or [`TetMeshError::DegenerateBoundaryFace`]
+    /// if any triangle repeats a vertex index.
     pub fn insert_boundary_group(
         &mut self,
         name: impl Into<String>,
@@ -384,19 +370,7 @@ impl TetMesh {
         if name.is_empty() {
             return Err(TetMeshError::EmptyGroupName);
         }
-        let vertex_count = self.vertices.len();
-        for (element, face) in faces.iter().enumerate() {
-            for &index in face {
-                if (index as usize) >= vertex_count {
-                    return Err(TetMeshError::VertexIndexOutOfBounds {
-                        context: "boundary_group",
-                        element,
-                        index,
-                        vertex_count,
-                    });
-                }
-            }
-        }
+        validate_boundary_faces(&name, &faces, self.vertices.len())?;
         self.boundary_groups.insert(name, faces);
         Ok(())
     }
@@ -417,16 +391,18 @@ impl TetMesh {
 
     /// Extract the unique outward-oriented boundary triangles of the tet mesh.
     ///
-    /// Interior faces shared between two adjacent tetrahedra are culled; the
-    /// surviving boundary faces preserve the right-handed outward winding of
-    /// each owning tetrahedron:
+    /// Assumes a manifold tetrahedral mesh whose tetrahedra are right-handed
+    /// (`signed_volume > 0`). Faces shared by 2 or more tetrahedra are culled;
+    /// faces appearing in exactly 1 tetrahedron preserve that tetrahedron's
+    /// right-handed outward winding:
     /// - opposite `v0` → `[v1, v2, v3]`
     /// - opposite `v1` → `[v0, v3, v2]`
     /// - opposite `v2` → `[v0, v1, v3]`
     /// - opposite `v3` → `[v0, v2, v1]`
     ///
-    /// Vertex indices match `self.vertices` directly (interior vertices remain
-    /// in `vertices` so vertex indices stay aligned with solver DOF indices).
+    /// Inverted (negative-volume) tetrahedra emit inward-wound faces. Vertex
+    /// indices match `self.vertices` directly (interior vertices remain in
+    /// `vertices` so vertex indices stay aligned with solver DOF indices).
     #[must_use]
     pub fn extract_boundary_surface(&self) -> IndexedMesh {
         let mut oriented = Vec::with_capacity(self.tets.len().saturating_mul(4));
@@ -469,6 +445,80 @@ impl Bounded for TetMesh {
 #[inline]
 const fn has_duplicate_4(v: [u32; 4]) -> bool {
     v[0] == v[1] || v[0] == v[2] || v[0] == v[3] || v[1] == v[2] || v[1] == v[3] || v[2] == v[3]
+}
+
+/// Returns `true` if any two entries in a 3-tuple are equal.
+#[inline]
+const fn has_duplicate_3(v: [u32; 3]) -> bool {
+    v[0] == v[1] || v[0] == v[2] || v[1] == v[2]
+}
+
+/// Validate Tet10 midside node length, index bounds, and 10-node distinctness.
+fn validate_midsides(
+    tets: &[[u32; 4]],
+    midsides: &[[u32; 6]],
+    vertex_count: usize,
+) -> Result<(), TetMeshError> {
+    if midsides.len() != tets.len() {
+        return Err(TetMeshError::MidsideLengthMismatch {
+            expected: tets.len(),
+            actual: midsides.len(),
+        });
+    }
+    for (element, (corners, mids)) in tets.iter().zip(midsides.iter()).enumerate() {
+        for &index in mids {
+            if (index as usize) >= vertex_count {
+                return Err(TetMeshError::VertexIndexOutOfBounds {
+                    context: "midside",
+                    element,
+                    index,
+                    vertex_count,
+                });
+            }
+        }
+        let mut nodes = [
+            corners[0], corners[1], corners[2], corners[3], mids[0], mids[1], mids[2], mids[3],
+            mids[4], mids[5],
+        ];
+        nodes.sort_unstable();
+        for pair in nodes.windows(2) {
+            if pair[0] == pair[1] {
+                return Err(TetMeshError::DuplicateQuadraticNode {
+                    tet: element,
+                    node: pair[0],
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate boundary patch face vertex bounds and non-degeneracy.
+fn validate_boundary_faces(
+    group: &str,
+    faces: &[[u32; 3]],
+    vertex_count: usize,
+) -> Result<(), TetMeshError> {
+    for (element, &face) in faces.iter().enumerate() {
+        for &index in &face {
+            if (index as usize) >= vertex_count {
+                return Err(TetMeshError::VertexIndexOutOfBounds {
+                    context: "boundary_group",
+                    element,
+                    index,
+                    vertex_count,
+                });
+            }
+        }
+        if has_duplicate_3(face) {
+            return Err(TetMeshError::DegenerateBoundaryFace {
+                group: group.to_owned(),
+                face: element,
+                vertices: face,
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -616,6 +666,20 @@ mod tests {
             }
         ));
 
+        // Duplicate midside or corner-aliasing midside fails
+        assert_eq!(
+            base.clone()
+                .with_midside_nodes(vec![[4, 4, 6, 7, 8, 9]])
+                .unwrap_err(),
+            TetMeshError::DuplicateQuadraticNode { tet: 0, node: 4 }
+        );
+        assert_eq!(
+            base.clone()
+                .with_midside_nodes(vec![[0, 5, 6, 7, 8, 9]])
+                .unwrap_err(),
+            TetMeshError::DuplicateQuadraticNode { tet: 0, node: 0 }
+        );
+
         let mut quad = base.with_midside_nodes(vec![[4, 5, 6, 7, 8, 9]]).unwrap();
         assert!(quad.is_quadratic());
         quad.insert_cell_group("core", vec![0]).unwrap();
@@ -623,6 +687,17 @@ mod tests {
         assert_eq!(quad.boundary_group_vertices("base"), Some(vec![0, 1, 2]));
         assert_eq!(quad.boundary_group_vertices("missing"), None);
         quad.validate().unwrap();
+
+        // Degenerate boundary face fails
+        assert_eq!(
+            quad.insert_boundary_group("degen", vec![[0, 0, 1]])
+                .unwrap_err(),
+            TetMeshError::DegenerateBoundaryFace {
+                group: "degen".to_owned(),
+                face: 0,
+                vertices: [0, 0, 1],
+            }
+        );
 
         assert_eq!(
             quad.insert_cell_group("", vec![0]).unwrap_err(),

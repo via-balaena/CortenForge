@@ -1,7 +1,7 @@
 //! Bidirectional exchange between neutral [`mesh_types::TetMesh`] and
 //! `sim-soft`'s [`Mesh`] trait.
 //!
-//! External volumetric meshers (Gmsh, `TetGen`, Netgen, `fieldcraft-*`) produce
+//! External volumetric meshers (Gmsh, `TetGen`, Netgen, or other CAE meshers) produce
 //! a solver-agnostic [`mesh_types::TetMesh`]. [`ImportedTetMesh`] validates
 //! topology and right-handed positive volume, attaches per-tet constitutive
 //! materials (either sampled from a [`MaterialField`] or supplied directly from
@@ -54,6 +54,19 @@ pub enum TetMeshImportError {
         /// Expected material kind (`"NeoHookean"` or `"Yeoh"`).
         expected: &'static str,
     },
+    /// The input [`TetMesh`] carries quadratic (`Tet10`) midside nodes, which
+    /// [`ImportedTetMesh`] (a linear `Tet4` mesh) cannot represent.
+    ///
+    /// To solve with quadratic elements, import a linear [`TetMesh`] into
+    /// [`ImportedTetMesh`] and enrich it via [`super::Tet10Mesh::from_tet4`].
+    QuadraticNotSupported,
+    /// Vertex or tetrahedron count exceeds `u32::MAX` (`sim-soft`'s `VertexId`/`TetId` width).
+    IndexOverflow {
+        /// Entity kind (`"vertices"` or `"tets"`).
+        kind: &'static str,
+        /// Observed entity count.
+        count: usize,
+    },
 }
 
 impl From<TetMeshError> for TetMeshImportError {
@@ -80,11 +93,26 @@ impl core::fmt::Display for TetMeshImportError {
                 f,
                 "MaterialField variant does not match expected material type `{expected}`"
             ),
+            Self::QuadraticNotSupported => f.write_str(
+                "quadratic (Tet10) TetMesh import is not supported by ImportedTetMesh; \
+                 import a linear TetMesh and enrich via Tet10Mesh::from_tet4",
+            ),
+            Self::IndexOverflow { kind, count } => write!(
+                f,
+                "TetMesh {kind} count ({count}) exceeds u32::MAX (sim-soft index width)"
+            ),
         }
     }
 }
 
-impl std::error::Error for TetMeshImportError {}
+impl std::error::Error for TetMeshImportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidMesh(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 /// A [`Mesh`] backed by an imported [`mesh_types::TetMesh`].
 ///
@@ -109,8 +137,23 @@ fn validate_and_prepare(
     tet_mesh: &TetMesh,
 ) -> Result<(Vec<Vec3>, Vec<[VertexId; 4]>, QualityMetrics), TetMeshImportError> {
     tet_mesh.validate()?;
+    if tet_mesh.is_quadratic() {
+        return Err(TetMeshImportError::QuadraticNotSupported);
+    }
     if tet_mesh.tet_count() == 0 {
         return Err(TetMeshImportError::EmptyMesh);
+    }
+    if u32::try_from(tet_mesh.vertex_count()).is_err() {
+        return Err(TetMeshImportError::IndexOverflow {
+            kind: "vertices",
+            count: tet_mesh.vertex_count(),
+        });
+    }
+    if u32::try_from(tet_mesh.tet_count()).is_err() {
+        return Err(TetMeshImportError::IndexOverflow {
+            kind: "tets",
+            count: tet_mesh.tet_count(),
+        });
     }
     let vertices: Vec<Vec3> = tet_mesh
         .vertices
@@ -161,8 +204,9 @@ impl ImportedTetMesh<NeoHookean> {
     /// # Errors
     ///
     /// Returns [`TetMeshImportError`] if `field` is not a Neo-Hookean field,
-    /// `tet_mesh` fails validation or is empty, or any tet has non-positive
-    /// signed volume.
+    /// `tet_mesh` fails validation, carries quadratic midside nodes, is empty,
+    /// exceeds `u32::MAX` entities, or has any tet with non-positive signed
+    /// volume.
     pub fn from_tet_mesh(
         tet_mesh: &TetMesh,
         field: &MaterialField,
@@ -177,8 +221,9 @@ impl ImportedTetMesh<Yeoh> {
     /// # Errors
     ///
     /// Returns [`TetMeshImportError`] if `field` is not a Yeoh field,
-    /// `tet_mesh` fails validation or is empty, or any tet has non-positive
-    /// signed volume.
+    /// `tet_mesh` fails validation, carries quadratic midside nodes, is empty,
+    /// exceeds `u32::MAX` entities, or has any tet with non-positive signed
+    /// volume.
     pub fn from_tet_mesh_yeoh(
         tet_mesh: &TetMesh,
         field: &MaterialField,
@@ -195,9 +240,10 @@ impl<M: Material> ImportedTetMesh<M> {
     ///
     /// # Errors
     ///
-    /// Returns [`TetMeshImportError`] if `tet_mesh` fails validation or is
-    /// empty, `materials.len() != tet_mesh.tet_count()`, or any tet has
-    /// non-positive signed volume.
+    /// Returns [`TetMeshImportError`] if `tet_mesh` fails validation, carries
+    /// quadratic midside nodes, is empty, exceeds `u32::MAX` entities,
+    /// `materials.len() != tet_mesh.tet_count()`, or any tet has non-positive
+    /// signed volume.
     pub fn from_tet_mesh_with_materials(
         tet_mesh: &TetMesh,
         materials: Vec<M>,
@@ -249,6 +295,22 @@ impl<M: Material> ImportedTetMesh<M> {
         verts.dedup();
         Some(verts)
     }
+
+    /// Convert this imported mesh back into a neutral [`TetMesh`], preserving
+    /// vertex positions, tet connectivity, `cell_groups`, and `boundary_groups`.
+    #[must_use]
+    pub fn to_tet_mesh(&self) -> TetMesh {
+        let mut out = TetMesh::default();
+        out.vertices = self
+            .vertices
+            .iter()
+            .map(|v| Point3::new(v.x, v.y, v.z))
+            .collect();
+        out.tets.clone_from(&self.tets);
+        out.cell_groups.clone_from(&self.cell_groups);
+        out.boundary_groups.clone_from(&self.boundary_groups);
+        out
+    }
 }
 
 impl<M: Material> Mesh<M> for ImportedTetMesh<M> {
@@ -261,6 +323,11 @@ impl<M: Material> Mesh<M> for ImportedTetMesh<M> {
     }
 
     fn tet_vertices(&self, tet: TetId) -> [VertexId; 4] {
+        assert!(
+            (tet as usize) < self.tets.len(),
+            "tet index {tet} out of bounds for ImportedTetMesh with {} tets",
+            self.tets.len()
+        );
         self.tets[tet as usize]
     }
 
@@ -294,14 +361,21 @@ impl<M: Material> Mesh<M> for ImportedTetMesh<M> {
         }
         // Cast bounded by TetId = u32 mesh-index invariant across sim-soft.
         #[allow(clippy::cast_possible_truncation)]
-        (0..self.tets.len()).all(|t| self.tets[t] == other.tet_vertices(t as TetId))
+        (0..self.tets.len()).all(|t| {
+            let tid = t as TetId;
+            self.tets[t] == other.tet_vertices(tid) && other.tet_midside_nodes(tid).is_none()
+        })
     }
 }
 
 /// Export any `sim-soft` [`Mesh`] into a neutral [`mesh_types::TetMesh`].
 ///
 /// Preserves vertex positions, tet corner connectivity, and (for quadratic
-/// [`Tet10Mesh`](super::Tet10Mesh) meshes) edge-midside nodes.
+/// [`Tet10Mesh`](super::Tet10Mesh) meshes) edge-midside nodes. Because the
+/// [`Mesh`] trait does not carry named cell or boundary groups, the returned
+/// [`TetMesh`] has empty `cell_groups` and `boundary_groups`; callers holding
+/// an [`ImportedTetMesh`] who wish to retain groups should call
+/// [`ImportedTetMesh::to_tet_mesh`].
 #[must_use]
 // Casts from usize tet count to TetId = u32 match sim-soft's mesh indexing invariant.
 #[allow(clippy::cast_possible_truncation)]
@@ -485,5 +559,37 @@ mod tests {
         assert_eq!(exported.vertex_count(), quad.n_vertices());
         assert_eq!(exported.midside_nodes.as_ref().unwrap().len(), 2);
         exported.validate().unwrap();
+
+        // Linear ImportedTetMesh must reject quadratic TetMesh rather than
+        // silently dropping midside nodes and leaving orphan vertices.
+        assert_eq!(
+            ImportedTetMesh::from_tet_mesh(&exported, &field).unwrap_err(),
+            TetMeshImportError::QuadraticNotSupported
+        );
+    }
+
+    #[test]
+    fn to_tet_mesh_preserves_groups_and_error_source() {
+        use std::error::Error;
+
+        let src = unit_exchange_tet();
+        let field = MaterialField::uniform(1.0e5, 4.0e5);
+        let imported = ImportedTetMesh::from_tet_mesh(&src, &field).unwrap();
+        let round_trip = imported.to_tet_mesh();
+        assert_eq!(round_trip, src);
+        round_trip.validate().unwrap();
+
+        // Linear ImportedTetMesh does not structurally equal a Tet10Mesh even if
+        // compared via &dyn Mesh.
+        let quad = Tet10Mesh::from_tet4(&imported);
+        assert!(!imported.equals_structurally(&quad));
+
+        // Verify Error::source() forwards underlying TetMeshError.
+        let mut bad = TetMesh::default();
+        bad.tets.push([0, 1, 2, 3]);
+        let err = ImportedTetMesh::from_tet_mesh(&bad, &field).unwrap_err();
+        assert!(matches!(err, TetMeshImportError::InvalidMesh(_)));
+        assert!(err.source().is_some());
+        assert!(TetMeshImportError::EmptyMesh.source().is_none());
     }
 }

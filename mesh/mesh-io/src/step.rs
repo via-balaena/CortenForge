@@ -54,6 +54,14 @@ use crate::error::{IoError, IoResult};
 /// Honors [`TessellationOptions::chord_tolerance`] when specified (falling back
 /// to `0.001 × shell bounding-box diameter`) and records each imported B-rep
 /// shell's triangle indices under `face_groups["shell_<id>"]`.
+///
+/// # Backend limitations
+///
+/// - [`TessellationOptions::angle_tolerance_rad`] is validated for finiteness
+///   and positivity but ignored during tessellation because `truck`'s
+///   `robust_triangulation` accepts chordal tolerance only.
+/// - [`CadBackend::save_step`] exports `mesh.geometry` only and does not
+///   serialize `face_groups` or `normals`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TruckCadBackend;
 
@@ -398,9 +406,33 @@ mod tests {
         );
         assert!(matches!(missing, Err(IoError::FileNotFound { .. })));
 
+        // Direct TruckCadBackend::load_step rejects invalid options
+        let bad_opts = TessellationOptions::default().with_chord_tolerance(f64::NAN);
+        assert!(
+            backend
+                .load_step(Path::new("unused.step"), &bad_opts)
+                .is_err()
+        );
+
         let empty = AttributedMesh::default();
         let dir = tempfile::tempdir().unwrap();
         let err = backend.save_step(&empty, &dir.path().join("empty.step"));
         assert!(err.is_err());
+
+        // Real STEP round-trip through CadBackend verifies chord_tolerance and shell_* face group
+        let cube = AttributedMesh::new(mesh_types::unit_cube());
+        let step_path = dir.path().join("unit_cube.step");
+        crate::load_step_with(&backend, &step_path, &TessellationOptions::default()).unwrap_err();
+        crate::save_step_with(&backend, &cube, &step_path).unwrap();
+
+        let opts = TessellationOptions::default().with_chord_tolerance(0.05);
+        let reloaded = crate::load_step_with(&backend, &step_path, &opts).unwrap();
+        assert!(reloaded.vertex_count() >= 8);
+        assert!(reloaded.face_count() >= 12);
+        assert!(
+            reloaded.face_groups.keys().any(|k| k.starts_with("shell_")),
+            "expected shell_* face group, got {:?}",
+            reloaded.face_groups.keys().collect::<Vec<_>>()
+        );
     }
 }

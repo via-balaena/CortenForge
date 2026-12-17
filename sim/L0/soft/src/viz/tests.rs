@@ -1633,8 +1633,145 @@ fn boundary_surface_from_field_result_rejects_bad_location_length_and_overflow()
     overflow
         .insert_scalar("huge", FieldLocation::Vertex, vec![1e300; 4], None)
         .unwrap();
+    let err = boundary_surface_from_field_result(&mesh, &overflow).unwrap_err();
     assert!(matches!(
-        boundary_surface_from_field_result(&mesh, &overflow).unwrap_err(),
+        err,
         VizError::FieldError(FieldError::NonFiniteValue { .. })
+    ));
+    assert!(std::error::Error::source(&err).is_some());
+}
+
+#[test]
+fn boundary_surface_from_field_result_rejects_channel_collisions() {
+    use mesh_types::{FieldError, FieldLocation, FieldResult};
+
+    let field = MaterialField::skeleton_default();
+    let mesh = SingleTetMesh::new(&field);
+
+    // 1. Cell vector "u" collides with Vertex scalar "u_mag".
+    let mut cell_vs_vertex = FieldResult::new();
+    cell_vs_vertex
+        .insert_vector3(
+            "u",
+            FieldLocation::Cell,
+            vec![Vec3::new(1.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+    cell_vs_vertex
+        .insert_scalar("u_mag", FieldLocation::Vertex, vec![1.0; 4], None)
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&mesh, &cell_vs_vertex).unwrap_err(),
+        VizError::FieldError(FieldError::DuplicateChannelName { ref channel }) if channel == "u_mag"
+    ));
+
+    // 2. Cell vector "v" collides with Cell scalar "v_x".
+    let mut cell_vs_cell = FieldResult::new();
+    cell_vs_cell
+        .insert_vector3(
+            "v",
+            FieldLocation::Cell,
+            vec![Vec3::new(1.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+    cell_vs_cell
+        .insert_scalar("v_x", FieldLocation::Cell, vec![1.0], None)
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&mesh, &cell_vs_cell).unwrap_err(),
+        VizError::FieldError(FieldError::DuplicateChannelName { ref channel }) if channel == "v_x"
+    ));
+
+    // 3. Vertex vector "w" collides with Vertex scalar "w_z".
+    let mut vert_vs_vert = FieldResult::new();
+    vert_vs_vert
+        .insert_vector3("w", FieldLocation::Vertex, vec![Vec3::zeros(); 4], None)
+        .unwrap();
+    vert_vs_vert
+        .insert_scalar("w_z", FieldLocation::Vertex, vec![0.0; 4], None)
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&mesh, &vert_vs_vert).unwrap_err(),
+        VizError::FieldError(FieldError::DuplicateChannelName { ref channel }) if channel == "w_z"
+    ));
+}
+
+#[test]
+fn boundary_surface_from_field_result_rejects_norm_and_categorical_overflow() {
+    use crate::mesh::ImportedTetMesh;
+    use mesh_types::{FieldError, FieldLocation, FieldResult, Point3, TetMesh};
+
+    let field = MaterialField::skeleton_default();
+    let mesh = SingleTetMesh::new(&field);
+
+    // 1. Cell and Vertex Vector3 norm overflow (f32 overflow at 3e38, f64 norm overflow at 1e200).
+    for huge in [3e38_f64, 1e200_f64] {
+        let mut cell_vec = FieldResult::new();
+        cell_vec
+            .insert_vector3(
+                "flux",
+                FieldLocation::Cell,
+                vec![Vec3::new(huge, huge, huge)],
+                None,
+            )
+            .unwrap();
+        assert!(matches!(
+            boundary_surface_from_field_result(&mesh, &cell_vec).unwrap_err(),
+            VizError::FieldError(FieldError::NonFiniteValue { ref name, index: 0 }) if name == "flux"
+        ));
+
+        let mut vert_vec = FieldResult::new();
+        vert_vec
+            .insert_vector3(
+                "disp",
+                FieldLocation::Vertex,
+                vec![Vec3::new(huge, huge, huge); 4],
+                None,
+            )
+            .unwrap();
+        assert!(matches!(
+            boundary_surface_from_field_result(&mesh, &vert_vec).unwrap_err(),
+            VizError::FieldError(FieldError::NonFiniteValue { ref name, index: 0 }) if name == "disp"
+        ));
+    }
+
+    // 2. Non-winning categorical cell still rejects f64 -> f32 overflow:
+    // Central tet 0 has volume 1/6; four outer tets on each face have volume >= 5/6,
+    // so tet 0 wins zero vertices in boundary_surface's categorical winner pass.
+    let nested = TetMesh::new(
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(0.0, 0.0, -5.0),
+            Point3::new(0.0, -5.0, 0.0),
+            Point3::new(-5.0, 0.0, 0.0),
+            Point3::new(5.0, 5.0, 5.0),
+        ],
+        vec![
+            [0, 1, 2, 3],
+            [0, 2, 1, 4],
+            [0, 1, 3, 5],
+            [0, 3, 2, 6],
+            [1, 2, 3, 7],
+        ],
+    )
+    .unwrap();
+    let imported = ImportedTetMesh::from_tet_mesh(&nested, &field).unwrap();
+    let mut cat_overflow = FieldResult::new();
+    cat_overflow
+        .insert_scalar(
+            "zone_id",
+            FieldLocation::Cell,
+            vec![1e300, 1.0, 2.0, 3.0, 4.0],
+            None,
+        )
+        .unwrap();
+    assert!(matches!(
+        boundary_surface_from_field_result(&imported, &cat_overflow).unwrap_err(),
+        VizError::FieldError(FieldError::NonFiniteValue { ref name, index: 0 }) if name == "zone_id"
     ));
 }

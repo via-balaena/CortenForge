@@ -177,6 +177,20 @@ pub enum FieldError {
         /// Description of the target mesh kind.
         context: &'static str,
     },
+    /// A field's [`FieldValues`] variant is not supported by the target projection.
+    UnsupportedValues {
+        /// Name of the offending field.
+        name: String,
+        /// Description of the target operation.
+        context: &'static str,
+    },
+    /// Two fields in a [`FieldResult`] expand to the same scalar output channel
+    /// name (for example, a vector field `"u"` expanding to `"u_mag"` alongside
+    /// a scalar field named `"u_mag"`).
+    DuplicateChannelName {
+        /// The colliding output channel name.
+        channel: String,
+    },
 }
 
 impl core::fmt::Display for FieldError {
@@ -202,6 +216,14 @@ impl core::fmt::Display for FieldError {
             } => write!(
                 f,
                 "field `{name}` has location `{location}`, which is unsupported for {context}"
+            ),
+            Self::UnsupportedValues { name, context } => write!(
+                f,
+                "field `{name}` has a value representation unsupported by {context}"
+            ),
+            Self::DuplicateChannelName { channel } => write!(
+                f,
+                "multiple fields in FieldResult expand to duplicate channel `{channel}`"
             ),
         }
     }
@@ -387,17 +409,20 @@ impl FieldResult {
     /// - [`FieldLocation::Face`] fields are validated for length/finiteness
     ///   and left unattached (surface extras are per-vertex).
     ///
-    /// Validation and `f64 → f32` finiteness checks complete before `mesh` is
-    /// mutated, so `mesh` is untouched on any error.
+    /// Validation, intra-`FieldResult` channel-collision checks, and `f64 → f32`
+    /// finiteness checks complete before `mesh` is mutated, so `mesh` is
+    /// untouched on any error. Pre-existing keys on `mesh.extras` with the same
+    /// channel name are overwritten on success.
     ///
     /// # Errors
     ///
-    /// Returns [`FieldError`] if validation against `mesh` fails or if any
-    /// `f64 → f32` conversion overflows to a non-finite `f32`.
+    /// Returns [`FieldError`] if validation against `mesh` fails, if two fields
+    /// in `self` expand to the same channel name, or if any `f64 → f32`
+    /// conversion (including vector norm) overflows to a non-finite `f32`.
     pub fn attach_to_surface(&self, mesh: &mut AttributedMesh) -> Result<(), FieldError> {
         self.validate_for_surface(mesh)?;
 
-        let mut staged: Vec<(String, Vec<f32>)> = Vec::new();
+        let mut staged: BTreeMap<String, Vec<f32>> = BTreeMap::new();
         for (name, series) in &self.fields {
             if series.location != FieldLocation::Vertex {
                 continue;
@@ -405,7 +430,7 @@ impl FieldResult {
             match &series.values {
                 FieldValues::Scalar(vals) => {
                     let converted = convert_f64_slice_to_f32(name, vals)?;
-                    staged.push((name.clone(), converted));
+                    insert_unique_channel(&mut staged, name.clone(), converted)?;
                 }
                 FieldValues::Vector3(vecs) => {
                     let mut mag = Vec::with_capacity(vecs.len());
@@ -422,10 +447,10 @@ impl FieldResult {
                         ys.push(y);
                         zs.push(z);
                     }
-                    staged.push((format!("{name}_mag"), mag));
-                    staged.push((format!("{name}_x"), xs));
-                    staged.push((format!("{name}_y"), ys));
-                    staged.push((format!("{name}_z"), zs));
+                    insert_unique_channel(&mut staged, format!("{name}_mag"), mag)?;
+                    insert_unique_channel(&mut staged, format!("{name}_x"), xs)?;
+                    insert_unique_channel(&mut staged, format!("{name}_y"), ys)?;
+                    insert_unique_channel(&mut staged, format!("{name}_z"), zs)?;
                 }
             }
         }
@@ -435,6 +460,19 @@ impl FieldResult {
         }
         Ok(())
     }
+}
+
+/// Stage a channel into `staged`, failing closed on duplicate output names.
+fn insert_unique_channel(
+    staged: &mut BTreeMap<String, Vec<f32>>,
+    channel: String,
+    values: Vec<f32>,
+) -> Result<(), FieldError> {
+    if staged.contains_key(&channel) {
+        return Err(FieldError::DuplicateChannelName { channel });
+    }
+    staged.insert(channel, values);
+    Ok(())
 }
 
 /// Convert a finite `f64` to `f32`, rejecting overflow to non-finite `f32`.
@@ -551,6 +589,46 @@ mod tests {
             mesh.extras.is_empty(),
             "mesh must remain untouched when any field fails"
         );
+
+        // Vector3 norm overflow in f32 (components fit f32, norm overflows) and f64
+        for huge_vec in [
+            Vector3::new(3.0e38, 3.0e38, 0.0),
+            Vector3::new(1.0e200, 1.0e200, 0.0),
+        ] {
+            let mut vec_res = FieldResult::new();
+            vec_res
+                .insert_vector3("u", FieldLocation::Vertex, vec![huge_vec; 8], None)
+                .unwrap();
+            assert_eq!(
+                vec_res.attach_to_surface(&mut mesh).unwrap_err(),
+                FieldError::NonFiniteValue {
+                    name: "u".to_owned(),
+                    index: 0,
+                }
+            );
+            assert!(mesh.extras.is_empty());
+        }
+
+        // Intra-FieldResult channel collision: vector "u" + scalar "u_mag"
+        let mut colliding = FieldResult::new();
+        colliding
+            .insert_vector3(
+                "u",
+                FieldLocation::Vertex,
+                vec![Vector3::new(1.0, 0.0, 0.0); 8],
+                None,
+            )
+            .unwrap();
+        colliding
+            .insert_scalar("u_mag", FieldLocation::Vertex, vec![2.0; 8], None)
+            .unwrap();
+        assert_eq!(
+            colliding.attach_to_surface(&mut mesh).unwrap_err(),
+            FieldError::DuplicateChannelName {
+                channel: "u_mag".to_owned(),
+            }
+        );
+        assert!(mesh.extras.is_empty());
     }
 
     #[test]

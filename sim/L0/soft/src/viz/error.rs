@@ -67,4 +67,11 @@ impl std::fmt::Display for VizError {
     }
 }
 
-impl std::error::Error for VizError {}
+impl std::error::Error for VizError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FieldError(e) => Some(e),
+            _ => None,
+        }
+    }
+}

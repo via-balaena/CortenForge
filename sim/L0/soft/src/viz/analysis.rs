@@ -1,7 +1,7 @@
 //! Analysis-mesh primitives (F1): display geometry comes from the analysis
 //! tet mesh's own connectivity (boundary surface + marching-tetrahedra slab cuts).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use mesh_types::{
     AttributedMesh, FieldError, FieldLocation, FieldResult, FieldValues, IndexedMesh, Point3,
@@ -150,15 +150,19 @@ pub fn boundary_surface<M: Material>(
 /// # Errors
 ///
 /// Returns [`VizError::FieldError`] if any field has an empty name, non-finite
-/// value (including `f64 → f32` overflow), unsupported [`FieldLocation::Face`]
-/// location, or length mismatch against `mesh.n_vertices()` / `mesh.n_tets()`.
+/// value (including `f64 → f32` or vector-norm overflow), unsupported
+/// [`FieldLocation::Face`] location, unsupported [`FieldValues`] variant,
+/// colliding output channel name (for example, vector field `"u"` alongside
+/// scalar field `"u_mag"`, or cell and vertex fields sharing a channel name),
+/// or length mismatch against `mesh.n_vertices()` / `mesh.n_tets()`.
 pub fn boundary_surface_from_field_result<M: Material>(
     mesh: &dyn Mesh<M>,
     result: &FieldResult,
 ) -> Result<AttributedMesh, VizError> {
     validate_field_result_for_mesh(mesh.n_vertices(), mesh.n_tets(), result)?;
 
-    let cell_buffers = collect_cell_scalar_buffers(result);
+    let mut claimed_channels: BTreeSet<String> = BTreeSet::new();
+    let cell_buffers = collect_cell_scalar_buffers(result, &mut claimed_channels)?;
     let per_tet_refs: BTreeMap<&str, &[f64]> = cell_buffers
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_slice()))
@@ -176,7 +180,7 @@ pub fn boundary_surface_from_field_result<M: Material>(
         }
     }
 
-    attach_vertex_fields_to_surface(result, &mut attr)?;
+    attach_vertex_fields_to_surface(result, &mut claimed_channels, &mut attr)?;
     Ok(attr)
 }
 
@@ -223,8 +227,20 @@ fn validate_field_result_for_mesh(
     Ok(())
 }
 
-/// Flatten `FieldLocation::Cell` scalar and vector fields into named per-tet `Vec<f64>` buffers.
-fn collect_cell_scalar_buffers(result: &FieldResult) -> Vec<(String, Vec<f64>)> {
+/// Reserve an output scalar channel name, failing closed on collisions.
+fn claim_channel(claimed: &mut BTreeSet<String>, channel: String) -> Result<String, FieldError> {
+    if !claimed.insert(channel.clone()) {
+        return Err(FieldError::DuplicateChannelName { channel });
+    }
+    Ok(channel)
+}
+
+/// Flatten `FieldLocation::Cell` scalar and vector fields into named per-tet `Vec<f64>` buffers,
+/// validating channel uniqueness and upfront `f32` finiteness (including vector norms).
+fn collect_cell_scalar_buffers(
+    result: &FieldResult,
+    claimed_channels: &mut BTreeSet<String>,
+) -> Result<Vec<(String, Vec<f64>)>, VizError> {
     let mut cell_buffers: Vec<(String, Vec<f64>)> = Vec::new();
     for (name, series) in &result.fields {
         if series.location != FieldLocation::Cell {
@@ -232,21 +248,47 @@ fn collect_cell_scalar_buffers(result: &FieldResult) -> Vec<(String, Vec<f64>)> 
         }
         match &series.values {
             FieldValues::Scalar(vals) => {
-                cell_buffers.push((name.clone(), vals.clone()));
+                let channel = claim_channel(claimed_channels, name.clone())?;
+                for (index, &v) in vals.iter().enumerate() {
+                    let _ = cast_finite_f32(name, index, v)?;
+                }
+                cell_buffers.push((channel, vals.clone()));
             }
             FieldValues::Vector3(vecs) => {
-                cell_buffers.push((
-                    format!("{name}_mag"),
-                    vecs.iter().map(nalgebra::Matrix::norm).collect(),
-                ));
-                cell_buffers.push((format!("{name}_x"), vecs.iter().map(|v| v.x).collect()));
-                cell_buffers.push((format!("{name}_y"), vecs.iter().map(|v| v.y).collect()));
-                cell_buffers.push((format!("{name}_z"), vecs.iter().map(|v| v.z).collect()));
+                let mag_ch = claim_channel(claimed_channels, format!("{name}_mag"))?;
+                let x_ch = claim_channel(claimed_channels, format!("{name}_x"))?;
+                let y_ch = claim_channel(claimed_channels, format!("{name}_y"))?;
+                let z_ch = claim_channel(claimed_channels, format!("{name}_z"))?;
+                let mut mags = Vec::with_capacity(vecs.len());
+                let mut xs = Vec::with_capacity(vecs.len());
+                let mut ys = Vec::with_capacity(vecs.len());
+                let mut zs = Vec::with_capacity(vecs.len());
+                for (index, v) in vecs.iter().enumerate() {
+                    let norm = v.norm();
+                    let _ = cast_finite_f32(name, index, norm)?;
+                    let _ = cast_finite_f32(name, index, v.x)?;
+                    let _ = cast_finite_f32(name, index, v.y)?;
+                    let _ = cast_finite_f32(name, index, v.z)?;
+                    mags.push(norm);
+                    xs.push(v.x);
+                    ys.push(v.y);
+                    zs.push(v.z);
+                }
+                cell_buffers.push((mag_ch, mags));
+                cell_buffers.push((x_ch, xs));
+                cell_buffers.push((y_ch, ys));
+                cell_buffers.push((z_ch, zs));
             }
-            _ => {}
+            _ => {
+                return Err(FieldError::UnsupportedValues {
+                    name: name.clone(),
+                    context: "sim-soft boundary surface projection",
+                }
+                .into());
+            }
         }
     }
-    cell_buffers
+    Ok(cell_buffers)
 }
 
 /// Cast a finite `f64` to `f32`, returning an error on overflow to non-finite `f32`.
@@ -267,6 +309,7 @@ fn cast_finite_f32(name: &str, index: usize, value: f64) -> Result<f32, FieldErr
 /// Project validated `FieldLocation::Vertex` fields from `result` onto `attr.extras`.
 fn attach_vertex_fields_to_surface(
     result: &FieldResult,
+    claimed_channels: &mut BTreeSet<String>,
     attr: &mut AttributedMesh,
 ) -> Result<(), VizError> {
     for (name, series) in &result.fields {
@@ -275,13 +318,18 @@ fn attach_vertex_fields_to_surface(
         }
         match &series.values {
             FieldValues::Scalar(vals) => {
+                let channel = claim_channel(claimed_channels, name.clone())?;
                 let mut converted = Vec::with_capacity(vals.len());
                 for (index, &v) in vals.iter().enumerate() {
                     converted.push(cast_finite_f32(name, index, v)?);
                 }
-                attr.extras.insert(name.clone(), converted);
+                attr.extras.insert(channel, converted);
             }
             FieldValues::Vector3(vecs) => {
+                let mag_ch = claim_channel(claimed_channels, format!("{name}_mag"))?;
+                let x_ch = claim_channel(claimed_channels, format!("{name}_x"))?;
+                let y_ch = claim_channel(claimed_channels, format!("{name}_y"))?;
+                let z_ch = claim_channel(claimed_channels, format!("{name}_z"))?;
                 let mut mag = Vec::with_capacity(vecs.len());
                 let mut xs = Vec::with_capacity(vecs.len());
                 let mut ys = Vec::with_capacity(vecs.len());
@@ -292,12 +340,18 @@ fn attach_vertex_fields_to_surface(
                     ys.push(cast_finite_f32(name, index, v.y)?);
                     zs.push(cast_finite_f32(name, index, v.z)?);
                 }
-                attr.extras.insert(format!("{name}_mag"), mag);
-                attr.extras.insert(format!("{name}_x"), xs);
-                attr.extras.insert(format!("{name}_y"), ys);
-                attr.extras.insert(format!("{name}_z"), zs);
+                attr.extras.insert(mag_ch, mag);
+                attr.extras.insert(x_ch, xs);
+                attr.extras.insert(y_ch, ys);
+                attr.extras.insert(z_ch, zs);
             }
-            _ => {}
+            _ => {
+                return Err(FieldError::UnsupportedValues {
+                    name: name.clone(),
+                    context: "sim-soft boundary surface projection",
+                }
+                .into());
+            }
         }
     }
     Ok(())

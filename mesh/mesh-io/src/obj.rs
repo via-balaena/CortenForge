@@ -112,10 +112,9 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
 
     for line in reader.lines() {
         let line = line?;
-        let trimmed = line.trim();
-
-        // Skip empty lines and comments
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        // Strip inline `#...` comments before tokenizing.
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
             continue;
         }
 
@@ -174,6 +173,19 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
         }
     }
 
+    // Validate every face vertex index against the loaded vertex table.
+    let vertex_count = mesh.vertices.len();
+    for (face_idx, face) in mesh.faces.iter().enumerate() {
+        for &v_idx in face {
+            if (v_idx as usize) >= vertex_count {
+                return Err(IoError::invalid_content(format!(
+                    "OBJ face {face_idx} references vertex index {v_idx}, \
+                     but mesh has {vertex_count} vertices"
+                )));
+            }
+        }
+    }
+
     let mut attr = AttributedMesh::new(mesh);
     attr.face_groups = face_groups;
     Ok(attr)
@@ -198,8 +210,8 @@ fn parse_face_vertex(s: &str) -> IoResult<u32> {
             "negative or zero vertex index not supported: {index}"
         )));
     }
-    // Safe: we checked index > 0, and meshes with >4B vertices are unsupported
-    Ok((index - 1) as u32)
+    u32::try_from(index - 1)
+        .map_err(|_| IoError::invalid_content(format!("vertex index exceeds u32::MAX: {index}")))
 }
 
 /// Save a mesh to an OBJ file.
@@ -237,7 +249,13 @@ pub fn save_obj<P: AsRef<Path>>(mesh: &IndexedMesh, path: P) -> IoResult<()> {
 
     // Write faces (1-based indices)
     for &[i0, i1, i2] in &mesh.faces {
-        writeln!(writer, "f {} {} {}", i0 + 1, i1 + 1, i2 + 1)?;
+        writeln!(
+            writer,
+            "f {} {} {}",
+            u64::from(i0) + 1,
+            u64::from(i1) + 1,
+            u64::from(i2) + 1
+        )?;
     }
 
     Ok(())
@@ -257,6 +275,12 @@ fn validate_obj_group_name(name: &str) -> IoResult<()> {
             reason: "OBJ group name must not contain whitespace",
         });
     }
+    if name.contains('#') || name.contains('\\') {
+        return Err(IoError::InvalidAttributeName {
+            name: name.to_owned(),
+            reason: "OBJ group name must not contain `#` or `\\`",
+        });
+    }
     if !name.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
         return Err(IoError::InvalidAttributeName {
             name: name.to_owned(),
@@ -270,16 +294,44 @@ fn validate_obj_group_name(name: &str) -> IoResult<()> {
 /// for [`AttributedMesh::face_groups`].
 ///
 /// Faces are emitted in original `0..face_count()` order so face indices and
-/// overlapping multi-group memberships round-trip losslessly through
-/// [`load_obj_attributed`]. Validation runs before creating the output file.
+/// overlapping multi-group memberships round-trip cleanly through
+/// [`load_obj_attributed`]. Note the format limits:
+/// - Empty face groups (`vec![]`) emit no faces and are omitted on reload.
+/// - Duplicate or unsorted face indices inside a group are canonicalized to
+///   sorted unique indices on reload.
+/// - Vertex coordinates are formatted to six decimal places (`{:.6}`),
+///   matching [`save_obj`].
+///
+/// Validation runs before creating the output file.
 ///
 /// # Errors
 ///
 /// Returns [`IoError::InvalidAttributeName`] if any face-group name is empty,
-/// contains whitespace, or contains non-printable ASCII bytes;
-/// [`IoError::InvalidContent`] if any face-group entry references an
-/// out-of-bounds face index; or [`IoError::Io`] on write failure.
+/// contains whitespace, `#`, `\`, or non-printable ASCII bytes;
+/// [`IoError::InvalidContent`] if any vertex coordinate is non-finite or any
+/// face / face-group entry references an out-of-bounds index; or [`IoError::Io`]
+/// on write failure.
 pub fn save_obj_attributed<P: AsRef<Path>>(mesh: &AttributedMesh, path: P) -> IoResult<()> {
+    for (v_idx, vertex) in mesh.geometry.vertices.iter().enumerate() {
+        if !vertex.x.is_finite() || !vertex.y.is_finite() || !vertex.z.is_finite() {
+            return Err(IoError::invalid_content(format!(
+                "vertex {v_idx} contains non-finite coordinates"
+            )));
+        }
+    }
+
+    let vertex_count = mesh.vertex_count();
+    for (face_idx, face) in mesh.geometry.faces.iter().enumerate() {
+        for &v_idx in face {
+            if (v_idx as usize) >= vertex_count {
+                return Err(IoError::invalid_content(format!(
+                    "face {face_idx} references vertex index {v_idx}, \
+                     but mesh has {vertex_count} vertices"
+                )));
+            }
+        }
+    }
+
     let face_count = mesh.face_count();
     let mut per_face_groups: Vec<Vec<&str>> = vec![Vec::new(); face_count];
 
@@ -325,7 +377,13 @@ pub fn save_obj_attributed<P: AsRef<Path>>(mesh: &AttributedMesh, path: P) -> Io
             }
             current_groups = target_groups;
         }
-        writeln!(writer, "f {} {} {}", i0 + 1, i1 + 1, i2 + 1)?;
+        writeln!(
+            writer,
+            "f {} {} {}",
+            u64::from(i0) + 1,
+            u64::from(i1) + 1,
+            u64::from(i2) + 1
+        )?;
     }
 
     Ok(())
@@ -501,16 +559,38 @@ f 1 2 3 4
 
     #[test]
     fn attributed_obj_reads_o_directive_and_rejects_bad_group_names() {
-        let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\no plate\nf 1 2 3 4\n";
+        let obj =
+            b"v 0 0 0 # origin\nv 1 0 0\nv 1 1 0\nv 0 1 0\no plate # comment\nf 1 2 3 4 # quad\n";
         let loaded = load_obj_attributed_from_reader(BufReader::new(&obj[..])).unwrap();
         assert_eq!(loaded.face_count(), 2);
         assert_eq!(loaded.face_group("plate"), Some(&[0, 1][..]));
+        assert_eq!(loaded.face_groups.len(), 1);
 
-        let mut bad = AttributedMesh::new(create_test_triangle());
-        bad.face_groups.insert("bad name".to_owned(), vec![0]);
         let dir = tempfile::tempdir().unwrap();
-        let err = save_obj_attributed(&bad, dir.path().join("bad.obj")).unwrap_err();
-        assert!(matches!(err, IoError::InvalidAttributeName { .. }));
-        assert!(!dir.path().join("bad.obj").exists());
+        for bad_name in ["bad name", "#hash", "back\\slash"] {
+            let mut bad = AttributedMesh::new(create_test_triangle());
+            bad.face_groups.insert(bad_name.to_owned(), vec![0]);
+            let out_path = dir.path().join("bad.obj");
+            let err = save_obj_attributed(&bad, &out_path).unwrap_err();
+            assert!(matches!(err, IoError::InvalidAttributeName { .. }));
+            assert!(!out_path.exists());
+        }
+
+        // Non-finite vertex fails before file creation
+        let mut nan_geom = create_test_triangle();
+        nan_geom.vertices[0].x = f64::NAN;
+        let nan_mesh = AttributedMesh::new(nan_geom);
+        let nan_path = dir.path().join("nan.obj");
+        assert!(save_obj_attributed(&nan_mesh, &nan_path).is_err());
+        assert!(!nan_path.exists());
+    }
+
+    #[test]
+    fn load_obj_rejects_oob_and_overflow_face_indices() {
+        let oob = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 99\n";
+        assert!(load_obj_attributed_from_reader(BufReader::new(&oob[..])).is_err());
+
+        // i64 > u32::MAX + 1 must error instead of wrapping to 0
+        assert!(parse_face_vertex("4294967297").is_err());
     }
 }
