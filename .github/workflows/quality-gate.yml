@@ -459,11 +459,10 @@ jobs:
   # directory. Check `cargo tree -p <crate> --edges normal | grep -c bevy`
   # before adding one — the drift above happened because example-ml-* and
   # cortenforge were filed by name.
-  #   - shard 1 = the Bevy tree   (cf-bevy-common, sim-bevy-soft, cf-viewer, sim-ml-chassis-bevy,
-  #                                cf-spine-studio, cf-sim-research, cf-scan-prep, cf-device-design,
-  #                                cf-device-geometry)
-  #   - shard 2 = no giant tree   (cf-studio-{core,engine,studio} + the cf-* leaves + xtask)
-  #   - shard 3 = FEM + core + mesh (sim-soft, sim-core, sim-mjcf, …) — no Bevy
+  #   - shard 1 = the Bevy tree   (cf-bevy-common, sim-bevy-soft, cf-viewer, cf-spine-studio,
+  #                                sim-bevy, cf-mesh-paint, cortenforge-lab, tube-live)
+  #   - shard 2 = no giant tree   (the cf-* / cortenforge-* leaves + xtask)
+  #   - shard 3 = FEM + core + mesh (sim-soft, sim-bridge, mesh-*, design, cortenforge) — no Bevy
   # `sim-core` is a universal dep so it compiles in every shard regardless (the
   # wall-time floor); only the two GUI trees are isolable. Rebalance the lists if
   # a shard's measured time drifts. Crates intentionally in NO shard (run
@@ -941,18 +940,15 @@ jobs:
   cross-os:
     name: Cross-OS Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # 75, not 45: a run whose Cargo.lock differs from the cache's restores it as
-    # a partial match, and rust-cache then deletes every artifact older than a
-    # week (its cleanup.ts, `ONE_WEEK`). On #1082 (a new crate in Cargo.lock,
-    # main's cache 7 days old) Windows rebuilt 623 crates: the tests took 13.6
-    # min and the Cendrillon build was cancelled at 45 on its last crate. Only
-    # main and develop save a cache (`save-if`), so until one such run finishes,
-    # every run after a lockfile change rebuilds from cold.
-    timeout-minutes: 75
+    # 45 min cap (matching tests-debug): this job tests only the three Bevy-free
+    # cross-OS crates and runs a sub-second `cargo tree` Windows lockfile check.
+    # Full 3-OS release compilation of `cortenforge-lab` (Bevy + wgpu) runs at
+    # tag time in release.yml's blocking `build-check` job.
+    timeout-minutes: 45
     # PR-scoped to the affected crates; always runs (never a skipped required
-    # check), full on non-PR / needs_full / affected-failed. A Cargo.lock change
-    # trips the full-fallback valve → needs_full → the Cendrillon pin guard
-    # below still runs, so lockfile drift is never silently skipped.
+    # check), full on non-PR / needs_full / affected-failed. The Windows
+    # `cargo tree` step below always runs on Windows so lockfile drift between
+    # `wgpu-hal` and `gpu-allocator` on `windows` is caught in <1 s.
     needs: [affected]
     if: ${{ !cancelled() }}
     strategy:
@@ -984,6 +980,20 @@ jobs:
       - name: Run tests (default features)
         if: env.PKGS != ''
         run: cargo test $PKGS
+        shell: bash
+
+      # Guard the Windows `windows`-crate pin in Cargo.lock without paying a
+      # 25-minute Bevy compile on every PR: fail if `cortenforge-lab`'s Windows
+      # graph resolves more than one `windows` version (the `gpu-allocator` vs
+      # `wgpu-hal` mismatch class). Full 3-OS Bevy compilation is gated at tag
+      # time by release.yml's blocking `build-check` job.
+      - name: Guard Windows windows-crate pin
+        if: runner.os == 'Windows'
+        run: |
+          WINDOWS_VERSIONS=$(cargo tree --locked --target x86_64-pc-windows-msvc -p cortenforge-lab -i windows --depth 0)
+          echo "$WINDOWS_VERSIONS"
+          COUNT=$(printf '%s\n' "$WINDOWS_VERSIONS" | grep -c '^windows v')
+          test "$COUNT" -eq 1
         shell: bash
 
   # ============================================================================

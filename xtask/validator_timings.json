@@ -1,6 +1,7 @@
 {
   "example-batch-sim-stress-test": 0.642,
   "example-bonded-stress-test": 3.334,
+  "example-cast-wheel": 1.3,
   "example-composite-stress-test": 1.088,
   "example-contact-filtering-stress-test": 0.501,
   "example-contact-stress-test": 0.739,
@@ -34,5 +35,6 @@
   "example-solver-stress-test": 0.761,
   "example-stretch-stress-test": 0.51,
   "example-tendon-stress-test": 0.493,
+  "example-trike-mass-budget": 269.0,
   "example-urdf-stress-test": 0.506
 }
