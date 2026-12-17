@@ -86,43 +86,6 @@
 //! contract. The compressive block is fast enough at finest `n=8` that debug-mode is
 //! also viable, but consistency with sister rows wins.
 //!
-//! ## Visual-mode opt-in: `CF_VISUAL=1`
-//!
-//! Headless asserts + JSON + PLY ALWAYS run. Setting `CF_VISUAL=1`
-//! (any non-empty value) additionally spawns a Bevy app rendering
-//! the **finest-refinement settled deformed cube** between **two
-//! visual plates** (bottom + top) — a static (single-step) scene
-//! mirroring row 14's harness verbatim, with the HUD reading per-pair
-//! readout statistics: max / mean / min force_z, max / mean / min
-//! pressure, n_active_pairs, ε, λ_z, e_eff, plus the `VIZ_AMPLIFY`
-//! disclosure line. Pressing `R` is a no-op (no animation to reset);
-//! orbit / zoom / pan via mouse work as in rows 12 + 13 + 14.
-//!
-//! **The bottom plate is purely visual** — physics has no penalty
-//! contact at the bottom face; the bottom face is BC-pinned in
-//! `BoundaryConditions::pinned_vertices`. The visualization shows two
-//! plates because the EXAMPLE_INVENTORY framing inherited from row 14
-//! is "soft cube between two RigidPlanes," and the BC-pin is the
-//! nearest-representable analog of a perfectly bonded rigid bottom
-//! plate; the bottom plate carries no penalty force in the physics.
-//!
-//! **Visualization is amplified** by `VIZ_AMPLIFY = 50×` per banked
-//! pattern (b) — the compressive block's small-strain regime (`ε ≈ 0.6 %`) is below
-//! human visual acuity at typical viewing distance. The plates are
-//! positioned flush against the (amplified) cube faces with a sub-mm
-//! z-fight offset, NOT at the kinematic `δ`-offset positions the
-//! physics solver uses. **Headless asserts + JSON + PLY are NOT
-//! amplified** — they read the true `x_final` from the solver. The
-//! HUD's last line declares the amplification factor.
-//!
-//! ### Why the rendered scene is `100×` simulation scale
-//!
-//! Mirrors rows 12 + 13 + 14's `RENDER_SCALE = 100×` policy verbatim
-//! — Bevy 0.18's pipeline defaults (near plane `0.1 m`, OrbitCamera
-//! `min_distance = 0.1 m`, AmbientLight brightness, depth precision)
-//! were tuned for human-scale (1 m+) scenes; lifting cm-scale physics
-//! to meter scale puts everything safely past the defaults.
-//!
 //! ## JSON artifact
 //!
 //! `out/contact_force_readout.json` — two sections:
@@ -262,19 +225,10 @@ use approx::assert_relative_eq;
 // (asset struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both
 // Bevy items so the physics-side imports below stay ergonomic for
 // solver inputs. Mirror of rows 12+13+14.
-use bevy::prelude::Mesh as BevyMesh;
-use bevy::prelude::Vec3 as BevyVec3;
-use bevy::prelude::*;
-use cf_bevy_common::axis::UpAxis;
-use cf_bevy_common::camera::{OrbitCamera, OrbitCameraPlugin};
-use cf_bevy_common::scale::RenderScale;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use serde_json::{Value, json};
 use sim_autograd::Tensor;
-use sim_bevy_soft::mesh::build_soft_mesh;
-use sim_bevy_soft::plugin::SoftBodyVisualPlugin;
-use sim_bevy_soft::trajectory::Trajectory;
 use sim_soft::{
     ContactPair, ContactPairReadout, CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh,
     NewtonStep, PenaltyRigidContact, PenaltyRigidContactSolver, RigidPlane, SceneInitial,
@@ -646,9 +600,6 @@ struct ReadoutSnapshot {
     a_per_pair_uniform: f64,
     /// Converged `x_final` (vertex-major + xyz-inner DOF layout).
     x_final: Vec<f64>,
-    /// Rest-configuration positions (mesh.positions() snapshot —
-    /// used for the Bevy build_soft_mesh's initial pose).
-    rest_positions: Vec<Vec3>,
     /// Boundary-face triangulation (cached by
     /// `Mesh::boundary_faces`).
     boundary_faces: Vec<[VertexId; 3]>,
@@ -697,10 +648,8 @@ fn run_readout_sweep() -> ReadoutSnapshot {
         "top face must contain at least one vertex at refinement n = {N_PER_EDGE}",
     );
 
-    // Snapshot boundary-faces + rest_positions BEFORE the solver
-    // moves the mesh. Both are used by the PLY + Bevy paths.
+    // Snapshot boundary-faces BEFORE the solver moves the mesh (for PLY emit).
     let boundary_faces: Vec<[VertexId; 3]> = mesh.boundary_faces().to_vec();
-    let rest_positions: Vec<Vec3> = mesh.positions().to_vec();
 
     let SceneInitial { x_prev, v_prev } = initial;
 
@@ -843,7 +792,6 @@ fn run_readout_sweep() -> ReadoutSnapshot {
         a_top_face,
         a_per_pair_uniform,
         x_final: step.x_final,
-        rest_positions,
         boundary_faces,
     }
 }
@@ -1469,282 +1417,6 @@ fn save_finest_frame_ply(snapshot: &ReadoutSnapshot, path: &Path) -> Result<()> 
 }
 
 // =============================================================================
-// Bevy visual mode — opt-in via `CF_VISUAL=1` (mirror of row 14's harness)
-// =============================================================================
-
-/// Render-side scale factor on visual entities. Mirror rows 12+13+14
-/// verbatim — Bevy 0.18's pipeline defaults are tuned for human-
-/// scale (1 m+) scenes, and at sim-soft's cm-scale rendering the
-/// camera approaches the near plane on any zoom-in. RENDER_SCALE =
-/// 100 lifts the scene past the defaults. Headless asserts + JSON +
-/// PLY are scale-invariant.
-const RENDER_SCALE: f32 = 100.0;
-
-/// Visualization-only displacement amplifier (banked pattern (b)
-/// at row 10 — `feedback_visual_review_is_the_test`). Mirror row
-/// 14 verbatim — the compressive block's small-strain regime (`ε ≈ 0.6 %`) is well
-/// below human visual acuity at typical viewing distance. Plates
-/// are positioned flush against the (amplified) cube faces, NOT at
-/// the kinematic `δ`-offset positions. **Headless asserts + JSON +
-/// PLY are NOT amplified** — they read the true `x_final` from
-/// the solver.
-const VIZ_AMPLIFY: f32 = 50.0;
-
-/// Sub-mm Bevy offset between plate face and cube face to prevent
-/// depth-buffer z-fight while reading visually as "in contact." At
-/// RENDER_SCALE 100×, 0.002 Bevy = 20 μm physics-equivalent.
-/// Sufficient depth resolution at the default Bevy 0.18 near/far
-/// clip bracket. Mirror row 14.
-const PLATE_ZFIGHT_OFFSET: f32 = 0.002;
-
-#[derive(Resource)]
-struct VisualSetup(Option<VisualSetupInner>);
-
-struct VisualSetupInner {
-    trajectory: Trajectory,
-    rest_positions: Vec<Vec3>,
-    boundary_faces: Vec<[VertexId; 3]>,
-    cube_top_amplified_y: f32,
-    hud: String,
-}
-
-fn run_visual_mode(snapshot: &ReadoutSnapshot) {
-    // Amplify deformations from rest for visualization-only.
-    // Mirror row 14's path verbatim. Headless asserts + JSON + PLY
-    // remain unamplified.
-    let n_vertices = snapshot.rest_positions.len();
-    let mut amplified_x_final = vec![0.0_f64; 3 * n_vertices];
-    let amp = f64::from(VIZ_AMPLIFY);
-    for i in 0..n_vertices {
-        let rest = &snapshot.rest_positions[i];
-        let dx = snapshot.x_final[3 * i] - rest.x;
-        let dy = snapshot.x_final[3 * i + 1] - rest.y;
-        let dz = snapshot.x_final[3 * i + 2] - rest.z;
-        amplified_x_final[3 * i] = amp.mul_add(dx, rest.x);
-        amplified_x_final[3 * i + 1] = amp.mul_add(dy, rest.y);
-        amplified_x_final[3 * i + 2] = amp.mul_add(dz, rest.z);
-    }
-
-    let trajectory = Trajectory {
-        frames: vec![amplified_x_final],
-        // dt is irrelevant at frames.len() == 1 (frame_index_at
-        // clamps to 0); set to STATIC_DT so the math is well-defined.
-        dt: STATIC_DT,
-    };
-
-    // Amplified cube top y (Bevy units) for top-plate face placement.
-    #[allow(clippy::cast_possible_truncation)]
-    let cube_top_amplified_y = (EDGE_LEN
-        * f64::from(VIZ_AMPLIFY).mul_add(-snapshot.eps, 1.0)
-        * f64::from(RENDER_SCALE)) as f32;
-
-    // ASCII-only HUD per row 12's banked precedent (`886e6ba3` —
-    // Bevy 0.18's default font lacks Unicode glyphs like ε / λ /
-    // σ / × / em-dash, which render as missing-glyph boxes). Use
-    // ASCII identifiers (eps, lambda_z, sigma_z, x) and `-`
-    // hyphens.
-    let hud = format!(
-        "contact-force-readout (compressive-block scene + per-pair readout)\n\
-         n_active_pairs : {n_active}  (= {n_per_edge_plus_1}x{n_per_edge_plus_1} top-face grid)\n\
-         F_R_total      : {fr:.4} N  (rigid reaction; soft-side total = {fr_neg:.4} N)\n\
-         mean force_z   : {mfz:.4e} N  (per-pair, soft-side; negative)\n\
-         max force_z    : {Mfz:.4e} N  (least negative - smallest penetration)\n\
-         min force_z    : {mnfz:.4e} N  (most negative - largest penetration)\n\
-         mean pressure  : {mp:.4e} Pa  (= |F_R_total| / A_top_face = engineering stress sigma_z)\n\
-         max pressure   : {Mp:.4e} Pa  (uniform per-pair area approx; interior vertices)\n\
-         min pressure   : {mnp:.4e} Pa  (corner vertices)\n\
-         eps            : {eps_pct:.4}%\n\
-         lambda_z       : {lz:.6}\n\
-         e_eff          : {eeff:.4e} Pa  in [E={E:.2e}, M_c={Mc:.2e}]  rel_pos = {relp:.3}\n\
-         iter_count     : {ic}\n\
-         VIZ_AMPLIFY = {viz:.0}x (cube + plates amplified for visibility; plates flush against cube; numbers above are TRUE physics)",
-        n_active = snapshot.n_active_pairs,
-        n_per_edge_plus_1 = N_PER_EDGE + 1,
-        fr = -snapshot.f_r_total,
-        fr_neg = snapshot.f_r_total,
-        mfz = snapshot.mean_force_z,
-        Mfz = snapshot.max_force_z,
-        mnfz = snapshot.min_force_z,
-        mp = snapshot.mean_pressure,
-        Mp = snapshot.max_pressure,
-        mnp = snapshot.min_pressure,
-        eps_pct = snapshot.eps * 100.0,
-        lz = snapshot.lambda_z_avg,
-        eeff = snapshot.effective_modulus,
-        E = snapshot.e_young,
-        Mc = snapshot.m_constrained,
-        relp = snapshot.rel_pos_in_bounds,
-        ic = snapshot.iter_count,
-        viz = VIZ_AMPLIFY,
-    );
-
-    let visual_setup = VisualSetupInner {
-        trajectory,
-        rest_positions: snapshot.rest_positions.clone(),
-        boundary_faces: snapshot.boundary_faces.clone(),
-        cube_top_amplified_y,
-        hud,
-    };
-
-    App::new()
-        .add_plugins(DefaultPlugins)
-        .add_plugins(OrbitCameraPlugin)
-        .add_plugins(SoftBodyVisualPlugin)
-        .insert_resource(UpAxis::PlusZ)
-        .insert_resource(VisualSetup(Some(visual_setup)))
-        .add_systems(Startup, setup_visual_scene)
-        .run();
-}
-
-fn setup_visual_scene(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<BevyMesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut visual_setup: ResMut<VisualSetup>,
-    up: Res<UpAxis>,
-) {
-    let Some(VisualSetupInner {
-        trajectory,
-        rest_positions,
-        boundary_faces,
-        cube_top_amplified_y,
-        hud,
-    }) = visual_setup.0.take()
-    else {
-        return;
-    };
-
-    // Soft-mesh entity. Coral PBR matches rows 12+13+14.
-    let soft_mesh_handle = meshes.add(build_soft_mesh(&rest_positions, &boundary_faces, *up));
-    let soft_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.55, 0.4),
-        perceptual_roughness: 0.5,
-        metallic: 0.05,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(soft_mesh_handle),
-        MeshMaterial3d(soft_material),
-        RenderScale(RENDER_SCALE).transform(),
-        trajectory,
-    ));
-
-    // Plate visualizations — gray PBR cuboids. Both plates share
-    // the same mesh + material.
-    let plate_lateral = 1.5 * EDGE_LEN as f32 * RENDER_SCALE;
-    let plate_thickness = 0.08 * EDGE_LEN as f32 * RENDER_SCALE;
-    let plate_mesh = meshes.add(Cuboid::new(plate_lateral, plate_thickness, plate_lateral));
-    let plate_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.7, 0.7, 0.7),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-
-    // Cube lateral center (Bevy units). The compressive-block helper builds the
-    // mesh spanning physics `[0, EDGE_LEN]` in each axis, NOT
-    // centered at origin. Under `UpAxis::PlusZ` swap (physics
-    // `(x, y, z)` → Bevy `(x, z, y)`) and `Transform::from_scale(
-    // RENDER_SCALE)`, the Bevy cube spans `(0, RENDER_SCALE *
-    // EDGE_LEN)` in each axis, so its lateral center sits at
-    // `(0.5, *, 0.5)` Bevy meters (= 0.5 m at L=1cm × 100×). Plates
-    // centered at `(0, *, 0)` would extend asymmetrically past the
-    // cube on one side; align them to the cube's actual lateral
-    // center instead. Camera target also shifted to match (camera
-    // orbits around the cube's true COM, not the world origin).
-    let cube_lateral_x = 0.5 * EDGE_LEN as f32 * RENDER_SCALE;
-    let cube_lateral_z = 0.5 * EDGE_LEN as f32 * RENDER_SCALE;
-
-    // Bottom plate — purely visual (BC-pinned bottom, no penalty
-    // contact). TOP face flush against cube bottom at Bevy y=0
-    // with sub-mm `PLATE_ZFIGHT_OFFSET` to prevent depth-buffer
-    // z-fight. Cuboid centered at lateral cube center.
-    let bottom_plate_face_y = -PLATE_ZFIGHT_OFFSET;
-    let bottom_plate_y = (-0.5_f32).mul_add(plate_thickness, bottom_plate_face_y);
-    commands.spawn((
-        Mesh3d(plate_mesh.clone()),
-        MeshMaterial3d(plate_material.clone()),
-        Transform::from_xyz(cube_lateral_x, bottom_plate_y, cube_lateral_z),
-    ));
-
-    // Top plate — BOTTOM face flush against the AMPLIFIED cube
-    // top. Same lateral centering as bottom plate.
-    let top_plate_face_y = cube_top_amplified_y + PLATE_ZFIGHT_OFFSET;
-    let top_plate_y = 0.5_f32.mul_add(plate_thickness, top_plate_face_y);
-    commands.spawn((
-        Mesh3d(plate_mesh),
-        MeshMaterial3d(plate_material),
-        Transform::from_xyz(cube_lateral_x, top_plate_y, cube_lateral_z),
-    ));
-
-    // Camera framing — full-scene default per pattern (l). Target
-    // at the rest cube COM (`(cube_lateral_x, EDGE_LEN/2 *
-    // RENDER_SCALE, cube_lateral_z) = (0.5, 0.5, 0.5)` Bevy m at
-    // L=1cm × 100×); the cube IS the orbit-rotation center, so
-    // mouse-orbit feels natural (no drift around a phantom origin).
-    // Note: the target is at the **rest** COM, ~0.15 Bevy ABOVE the
-    // amplified-deformed cube COM (≈ 0.35 m at VIZ_AMPLIFY=50 with
-    // ε ≈ 0.6 %); the cube appears slightly low in frame, but the
-    // full cube + both plates fit comfortably and the HUD readout
-    // makes the bound-bracket numbers visible regardless of camera
-    // position. Tracking the amplified COM would require
-    // recomputing on every VIZ_AMPLIFY change without
-    // visual-quality dividend.
-    let cube_com_y = 0.5 * EDGE_LEN as f32 * RENDER_SCALE;
-    let camera_distance = 3.0 * EDGE_LEN as f32 * RENDER_SCALE;
-    commands.spawn((
-        Camera3d::default(),
-        Transform::default(),
-        OrbitCamera::new()
-            .with_target(BevyVec3::new(cube_lateral_x, cube_com_y, cube_lateral_z))
-            .with_distance(camera_distance)
-            .with_angles(0.4, 0.5),
-        AmbientLight {
-            color: Color::WHITE,
-            brightness: 80.0,
-            ..default()
-        },
-    ));
-
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 12_000.0,
-            shadows_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(0.5, 1.0, 0.5).looking_at(BevyVec3::ZERO, BevyVec3::Y),
-    ));
-
-    commands.spawn((
-        Text::new(hud),
-        TextFont {
-            font_size: 13.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.95, 0.7)),
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(12.0),
-            left: Val::Px(12.0),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        Text::new("Mouse: drag orbit | scroll zoom | right-drag pan | close window to exit"),
-        TextFont {
-            font_size: 14.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.95, 0.7)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(12.0),
-            left: Val::Px(12.0),
-            ..default()
-        },
-    ));
-}
-
-// =============================================================================
 // Stdout museum-plaque
 // =============================================================================
 
@@ -1908,15 +1580,6 @@ fn print_summary(snapshot: &ReadoutSnapshot, ply_path: &Path, json_path: &Path) 
     );
     println!("         render the matplotlib contact-patch scatter via:");
     println!("           uv run examples/sim-soft/contact-force-readout/plot.py");
-    println!();
-    println!("Bevy visualization (CF_VISUAL=1):");
-    println!(
-        "           CF_VISUAL=1 cargo run -p example-sim-soft-contact-force-readout --release"
-    );
-    println!("         spawns an OrbitCamera scene with the finest deformed cube + bottom plate");
-    println!("         (purely visual; physics has BC-pin) + top plate (the physical RigidPlane).");
-    println!("         Static (single-step quasi-static) — HUD reads 1:1 with asserted scalars.");
-    println!("         Mouse drag to orbit, scroll to zoom, right-drag to pan, close to exit.");
 }
 
 // =============================================================================
@@ -1953,14 +1616,6 @@ fn main() -> Result<()> {
     save_readout_json(&snapshot, &json_path)?;
 
     print_summary(&snapshot, &ply_path, &json_path);
-
-    if std::env::var("CF_VISUAL").is_ok() {
-        println!();
-        println!(
-            "CF_VISUAL set — spawning Bevy static-state visualization (close window to exit) ..."
-        );
-        run_visual_mode(&snapshot);
-    }
 
     Ok(())
 }

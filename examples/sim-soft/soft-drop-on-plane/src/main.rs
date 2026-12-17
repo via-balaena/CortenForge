@@ -29,80 +29,11 @@
 //! constants + scene setup; the contributions vs the internal fixture
 //! are: (a) deformed-mesh PLY emit at the final settled frame via
 //! [`Mesh::boundary_faces`] (this row is its first user-facing headless
-//! consumer), (b) optional Bevy trajectory replay under `CF_VISUAL=1`
-//! (this row is sim-bevy-soft's first consumer), (c) a NEW
+//! consumer), and (b) a NEW
 //! [`com_at_equilibrium_height`](verify_com_at_equilibrium_height) gate
 //! that the drop-and-rest fixture explicitly omits ("No quantitative bound — mean
 //! z is biased by orphan vertices"), here corrected by computing COM
 //! over `referenced_vertices` only.
-//!
-//! ## Visual-mode opt-in: `CF_VISUAL=1`
-//!
-//! Headless asserts + PLY emit ALWAYS run. Setting `CF_VISUAL=1` (any
-//! non-empty value) additionally spawns a Bevy app that replays the
-//! captured 2000-frame trajectory at `SLOW_MO_FACTOR = 10×` slow-motion
-//! (20 s replay duration); the replay clamps at end (no looping).
-//! Slow-motion is the default because the analytic 89 ms freefall +
-//! contact onset is blink-and-miss-it at 1× wall-clock — `10×` puts
-//! the freefall arc at `~890 ms` (clearly observable, contact-onset
-//! reads as a distinct beat) while keeping the settle-and-rest phase
-//! at about `19 s`. The trajectory's playback clock starts at the first
-//! [`step_replay`](sim_bevy_soft::trajectory::step_replay) tick
-//! (per-entity [`ReplayEpoch`](sim_bevy_soft::trajectory::ReplayEpoch)
-//! capture), NOT at app start, so `DefaultPlugins` startup time does
-//! not consume playback budget.
-//!
-//! ### Controls
-//!
-//! - **`R`** — reset and replay from frame 0
-//!   ([`reset_replay_on_keypress`](sim_bevy_soft::trajectory::reset_replay_on_keypress)).
-//! - **Left-drag / scroll / right-drag** — orbit / zoom / pan (via
-//!   [`OrbitCameraPlugin`]).
-//! - **Close window** — exit.
-//!
-//! ### Why the rendered scene is `100×` simulation scale
-//!
-//! The visual entities (soft mesh, plane, camera target, camera
-//! distance) are rendered at `RENDER_SCALE = 100×` the physics scale
-//! via a `Transform::from_scale` on the soft mesh + corresponding
-//! scaled plane half-size and camera distance. Rendered sphere is
-//! `1 m` radius (instead of `1 cm`), plane is `4 m` half-size (instead
-//! of `4 cm`), camera distance is `15 m` (instead of `15 cm`).
-//! Reason: Bevy 0.18's pipeline defaults — near plane `0.1 m`,
-//! OrbitCamera `min_distance = 0.1 m`, AmbientLight brightness, depth
-//! precision — were tuned for human-scale (1 m+) scenes. At cm-scale
-//! rendering the camera approaches the near plane on any zoom-in
-//! (geometry past `0.1 m` from camera gets clipped, producing a hole
-//! through the sphere or, at extreme zoom, the entire sphere
-//! disappearing). Lifting the rendered scene to meter scale puts
-//! everything safely past the defaults. Headless asserts + PLY emit
-//! are scale-invariant — they operate on the unscaled physics
-//! positions in the captured `DropSnapshot`, so this is a
-//! visualization-only adjustment.
-//!
-//! (Separately, sim-bevy-soft `cc2e6324` swapped Bevy's
-//! `Mesh::compute_smooth_normals` for `compute_area_weighted_normals`
-//! to dodge a Bevy 0.18 issue where the corner-angle-weighted variant
-//! has a hardcoded `EPS = f32::EPSILON` gate that zeros out per-vertex
-//! weights at sub-mm edge lengths. That fix is in sim-bevy-soft
-//! itself and independent of the `100×` render-scale lift here.)
-//!
-//! Camera target = rest COM (physics `(0, 0, R + d̂)` → Bevy
-//! `(0, R + d̂, 0)` under `UpAxis::PlusZ`'s physics-`(x, y, z)` →
-//! Bevy-`(x, z, y)` swap), scaled into Bevy-frame meters by
-//! `RENDER_SCALE` so target lands at `(0, 1.1, 0)` Bevy (vs
-//! `(0, 0.011, 0)` at 1×). Distance `15 m` (~3× release_height for
-//! full trajectory bbox visible), angles `(0.6, 0.4) rad`
-//! (~34° azimuth, ~23° elevation). Plane is `8 m × 8 m` total
-//! (`4 m` half-size on each axis per Bevy's `Plane3d::new`) gray PBR
-//! quad at Bevy `y = 0` (= physics `z = 0`), normal `+Y` Bevy. To
-//! tune the replay rate edit [`SLOW_MO_FACTOR`] (`1.0` = real-time,
-//! larger = slower); pause/scrub controls are out of scope (defer to
-//! a future row that wants them — see
-//! `sim_bevy_soft::trajectory::step_replay` docs).
-//!
-//! Row 12 sets the `CF_VISUAL=1` convention for sim-bevy-soft consumers
-//! (rows 13 / 14 / 18 inherit). Documented in `examples/EXAMPLES.md`.
 //!
 //! ## PLY artifact
 //!
@@ -199,21 +130,12 @@ use approx::assert_relative_eq;
 // (nalgebra f64 3-vec) collide; same for `bevy::prelude::Mesh` (asset
 // struct) vs `sim_soft::Mesh` (tet-mesh trait). Alias both Bevy items so
 // the physics-side imports below stay ergonomic for solver inputs.
-use bevy::prelude::Mesh as BevyMesh;
-use bevy::prelude::Vec3 as BevyVec3;
-use bevy::prelude::*;
-use cf_bevy_common::axis::UpAxis;
-use cf_bevy_common::camera::{OrbitCamera, OrbitCameraPlugin};
-use cf_bevy_common::scale::RenderScale;
 use mesh_io::save_ply_attributed;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 use sim_autograd::Tensor;
-use sim_bevy_soft::mesh::build_soft_mesh;
-use sim_bevy_soft::plugin::SoftBodyVisualPlugin;
-use sim_bevy_soft::trajectory::Trajectory;
 use sim_soft::{
     CpuNewtonSolver, MaterialField, Mesh, NewtonStep, PenaltyRigidContactSolver, SceneInitial,
-    SdfMeshedTetMesh, SoftScene, Solver, SolverConfig, Tet4, Vec3, VertexId, referenced_vertices,
+    SdfMeshedTetMesh, SoftScene, Solver, SolverConfig, Tet4, VertexId, referenced_vertices,
 };
 
 // =============================================================================
@@ -325,20 +247,6 @@ const SPARSE_REL_TOL: f64 = 1.0e-12;
 /// drop-metric magnitudes by 8+ orders of magnitude. Same precedent as
 /// PR1 rows 6 + 10 + 11.
 const SPARSE_EPS_ABS: f64 = 1.0e-12;
-
-/// Visual-mode replay rate multiplier on `Trajectory.dt`. `10.0×`
-/// stretches the 2-s simulated trajectory to 20 s wall-clock replay
-/// (`SLOW_MO_FACTOR × N_STEPS × DT = 10 × 2000 × 1e-3 = 20 s`). Default
-/// rationale: the analytic time-to-impact `t_c = sqrt(2 (h-R-d̂) / |g|)
-/// ≈ 89 ms` is blink-and-miss-it at 1× wall-clock; `10×` puts the
-/// freefall + contact-onset arc at `~890 ms` (clearly observable, and
-/// the contact-pair onset reads as a distinct beat) while the
-/// settle-and-rest phase takes about `19 s`. Press `R` mid-replay to
-/// reset and watch again from frame 0 — see
-/// [`reset_replay_on_keypress`](sim_bevy_soft::trajectory::reset_replay_on_keypress).
-/// Pure visualization knob — has no effect on the headless asserts or
-/// the captured PLY.
-const SLOW_MO_FACTOR: f64 = 10.0;
 
 // =============================================================================
 // Exact-pinned mesh counts (III-1 determinism contract)
@@ -500,12 +408,8 @@ struct DropSnapshot {
     /// candidate set; orphan auto-pin excludes the rest).
     referenced: Vec<VertexId>,
     /// Boundary-face triangulation (cached by `Mesh::boundary_faces`'s
-    /// cache, here lifted to an owned `Vec` for the PLY emit + Bevy
-    /// build paths).
+    /// cache, here lifted to an owned `Vec` for the PLY emit path).
     boundary_faces: Vec<[VertexId; 3]>,
-    /// Rest-configuration positions (mesh.positions() snapshot — used for
-    /// `build_soft_mesh`'s initial pose).
-    rest_positions: Vec<Vec3>,
     /// Whether the boundary partition is empty (free-flight scene).
     /// Captured at `BoundaryConditions` build, since `bc` is consumed by
     /// `CpuNewtonSolver::new`.
@@ -566,7 +470,6 @@ fn run_dropping_sphere() -> DropSnapshot {
     let pinned_was_empty = bc.pinned_vertices.is_empty();
     let loaded_was_empty = bc.loaded_vertices.is_empty();
     let boundary_faces: Vec<[VertexId; 3]> = mesh.boundary_faces().to_vec();
-    let rest_positions: Vec<Vec3> = mesh.positions().to_vec();
 
     let n_dof = 3 * n_vertices;
 
@@ -636,7 +539,6 @@ fn run_dropping_sphere() -> DropSnapshot {
         n_tets,
         referenced,
         boundary_faces,
-        rest_positions,
         pinned_was_empty,
         loaded_was_empty,
         initial_mean_z,
@@ -891,177 +793,6 @@ fn save_final_frame_ply(snapshot: &DropSnapshot, path: &Path) -> Result<()> {
 }
 
 // =============================================================================
-// Bevy visual mode — opt-in via `CF_VISUAL=1`
-// =============================================================================
-
-/// Resource carrying the headless-harness outputs the Bevy `Startup`
-/// system needs to spawn the soft-mesh + plane + camera entities. Wrapped
-/// in `Option` so `setup_visual_scene` can `.take()` it once, freeing the
-/// trajectory frames after the entity is spawned.
-#[derive(Resource)]
-struct VisualSetup(Option<VisualSetupInner>);
-
-struct VisualSetupInner {
-    trajectory: Trajectory,
-    rest_positions: Vec<Vec3>,
-    boundary_faces: Vec<[VertexId; 3]>,
-}
-
-fn run_visual_mode(snapshot: &DropSnapshot) {
-    let visual_setup = VisualSetupInner {
-        trajectory: Trajectory {
-            frames: snapshot.trajectory.clone(),
-            dt: DT * SLOW_MO_FACTOR,
-        },
-        rest_positions: snapshot.rest_positions.clone(),
-        boundary_faces: snapshot.boundary_faces.clone(),
-    };
-
-    App::new()
-        .add_plugins(DefaultPlugins)
-        .add_plugins(OrbitCameraPlugin)
-        .add_plugins(SoftBodyVisualPlugin)
-        .insert_resource(UpAxis::PlusZ)
-        .insert_resource(VisualSetup(Some(visual_setup)))
-        .add_systems(Startup, setup_visual_scene)
-        .run();
-}
-
-/// Render-side scale factor on visual entities. The simulation runs at
-/// physics scale (sphere radius `1 cm`); the rendered Bevy entities are
-/// `100×` larger so geometry lands in Bevy 0.18's pipeline-default
-/// human-scale (m) regime (near plane `0.1 m`, OrbitCamera
-/// `min_distance = 0.1 m`, AmbientLight brightness tuned for `1 m+`
-/// scenes). At cm-scale rendering, the camera approached the near
-/// plane on any zoom-in and clipped the front of the sphere; at `100×`
-/// the rendered sphere is `1 m` radius and all defaults Just Work.
-/// Headless asserts + PLY emit are scale-invariant — they operate on
-/// the unscaled physics positions, so this is visualization-only.
-const RENDER_SCALE: f32 = 100.0;
-
-fn setup_visual_scene(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<BevyMesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut visual_setup: ResMut<VisualSetup>,
-    up: Res<UpAxis>,
-) {
-    let Some(VisualSetupInner {
-        trajectory,
-        rest_positions,
-        boundary_faces,
-    }) = visual_setup.0.take()
-    else {
-        return;
-    };
-
-    // Soft-mesh entity: built from rest config, animated by step_replay
-    // reading the Trajectory each frame. Per `#[require(Mesh3d)]` on
-    // Trajectory, the spawn bundle MUST include Mesh3d — provided here.
-    // Coral PBR base — warm, light, high contrast against the dark gray
-    // Bevy clear color so the deformation arc reads cleanly without the
-    // user squinting. Slight gloss (perceptual_roughness 0.5) catches
-    // the directional light's specular highlight at the contact patch
-    // without going full glossy. The Transform's scale is `RENDER_SCALE`
-    // (see const docs above) so the cm-scale physics positions render
-    // at human-scale.
-    let soft_mesh_handle = meshes.add(build_soft_mesh(&rest_positions, &boundary_faces, *up));
-    let soft_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.55, 0.4),
-        perceptual_roughness: 0.5,
-        metallic: 0.05,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(soft_mesh_handle),
-        MeshMaterial3d(soft_material),
-        RenderScale(RENDER_SCALE).transform(),
-        trajectory,
-    ));
-
-    // Rigid plane visualization — gray PBR quad at Bevy y=0 (= physics z=0
-    // under PlusZ swap). Plane mesh is sized at Bevy-frame scale
-    // directly (no physics-positions to scale), so half_size already
-    // accounts for RENDER_SCALE: 4 × R × RENDER_SCALE = 4 m.
-    let plane_half_size = 4.0 * RADIUS as f32 * RENDER_SCALE;
-    let plane_mesh = meshes.add(Plane3d::new(BevyVec3::Y, Vec2::splat(plane_half_size)));
-    let plane_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.7, 0.7, 0.7),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(plane_mesh),
-        MeshMaterial3d(plane_material),
-        Transform::from_xyz(0.0, 0.0, 0.0),
-    ));
-
-    // Camera target = rest COM (physics `(0, 0, R+d̂)` → Bevy `(0,
-    // R+d̂, 0)` under PlusZ swap), scaled into Bevy-frame meters by
-    // RENDER_SCALE so target lands at `(0, 1.1, 0)` Bevy (vs
-    // `(0, 0.011, 0)` at 1×). Distance = 15 m (was 15 cm); OrbitCamera
-    // defaults (min_distance = 0.1 m, near plane 0.1 m, etc.) all work
-    // at this scale.
-    let target_y = (RADIUS + D_HAT) as f32 * RENDER_SCALE;
-    commands.spawn((
-        Camera3d::default(),
-        Transform::default(),
-        OrbitCamera::new()
-            .with_target(BevyVec3::new(0.0, target_y, 0.0))
-            .with_distance(0.15 * RENDER_SCALE)
-            .with_angles(0.6, 0.4),
-        // AmbientLight is a per-camera Component in Bevy 0.18 (not a
-        // global Resource). Low-but-nonzero (80 cd/m², near Bevy
-        // default) keeps the unlit hemisphere readable without
-        // washing out the spherical NdotL gradient on the lit side.
-        AmbientLight {
-            color: Color::WHITE,
-            brightness: 80.0,
-            ..default()
-        },
-    ));
-
-    // Directional light positioned above-and-camera-side so the
-    // sphere's camera-facing hemisphere is the LIT one. Directional
-    // lights have no position (only orientation), so we don't need to
-    // scale here — only the looking_at source position needs to be
-    // far enough that the look-direction calculation is well-conditioned.
-    // 12 klx illuminance is the overcast-bright-room range; keeps the
-    // plane (gray albedo 0.7) reading as a clean mid-gray rather than
-    // blowing out to white, while the coral sphere's lit-side reads at
-    // full saturation.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 12_000.0,
-            shadows_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(0.5, 1.0, 0.5).looking_at(BevyVec3::ZERO, BevyVec3::Y),
-    ));
-
-    // HUD — Text overlay listing the controls so users discover them
-    // without reading the README. Bottom-left corner, light-yellow on
-    // dark-gray default Bevy clear color reads cleanly. Default font
-    // ships via the `default_font` Cargo feature already in our set.
-    // ASCII `|` separators avoid the default font's missing-glyph
-    // boxes for U+00B7 middle-dot.
-    commands.spawn((
-        Text::new("Press R to reset  |  Mouse: drag orbit | scroll zoom  |  close window to exit"),
-        TextFont {
-            font_size: 14.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.95, 0.7)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(12.0),
-            left: Val::Px(12.0),
-            ..default()
-        },
-    ));
-}
-
-// =============================================================================
 // Stdout museum-plaque
 // =============================================================================
 
@@ -1176,26 +907,6 @@ fn print_summary(snapshot: &DropSnapshot, ply_path: &Path) {
     );
     println!("         open in cf-view, the workspace's unified visual-review viewer:");
     println!("           cargo run -p cf-viewer --release -- <path>");
-    println!();
-    println!("Bevy replay (CF_VISUAL=1):");
-    println!("           CF_VISUAL=1 cargo run -p example-sim-soft-soft-drop-on-plane --release");
-    println!(
-        "         spawns an OrbitCamera scene with the deforming sphere + gray plane + light;"
-    );
-    let replay_duration = sim_t * SLOW_MO_FACTOR;
-    println!(
-        "         replay at {SLOW_MO_FACTOR:.0}× slow-motion ({replay_duration:.1} s wall-clock for {sim_t:.3} s simulated;"
-    );
-    println!(
-        "         clamp at end). Press R to replay from frame 0, mouse drag to orbit, scroll to"
-    );
-    println!(
-        "         zoom, close window to exit. Per-entity ReplayEpoch defers playback clock to"
-    );
-    println!(
-        "         first step_replay tick so DefaultPlugins startup (~1-2 s on first run) does"
-    );
-    println!("         not consume budget.");
 }
 
 // =============================================================================
@@ -1222,12 +933,6 @@ fn main() -> Result<()> {
     save_final_frame_ply(&snapshot, &ply_path)?;
 
     print_summary(&snapshot, &ply_path);
-
-    if std::env::var("CF_VISUAL").is_ok() {
-        println!();
-        println!("CF_VISUAL set — spawning Bevy trajectory replay (close window to exit) ...");
-        run_visual_mode(&snapshot);
-    }
 
     Ok(())
 }

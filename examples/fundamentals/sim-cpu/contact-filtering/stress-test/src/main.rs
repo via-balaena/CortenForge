@@ -628,3 +628,182 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+/// Settled contact-set regressions pinned against MuJoCo for the three
+/// canonical filtering scenarios (bitmask, exclude-pairs, ghost-layers).
+#[cfg(test)]
+mod settled_contact_sets {
+    use sim_bridge::{body_name, dim, forward_checked, load_xml, step_checked};
+
+    const BITMASK_MJCF: &str = r#"
+<mujoco model="bitmask-demo">
+  <compiler angle="radian"/>
+  <option gravity="0 0 -9.81" timestep="0.002"/>
+
+  <worldbody>
+    <geom name="ground" type="plane" size="5 5 0.1" rgba="0.25 0.25 0.25 1"/>
+
+    <body name="full" pos="-0.6 0 1.0">
+      <freejoint name="full_free"/>
+      <geom name="full_geom" type="sphere" size="0.12" mass="1.0"
+            contype="1" conaffinity="1" rgba="0.3 0.5 0.85 1"/>
+    </body>
+
+    <body name="layer2" pos="-0.2 0 1.0">
+      <freejoint name="layer2_free"/>
+      <geom name="layer2_geom" type="sphere" size="0.12" mass="1.0"
+            contype="2" conaffinity="2" rgba="0.2 0.75 0.3 1"/>
+    </body>
+
+    <body name="off" pos="0.2 0 1.0">
+      <freejoint name="off_free"/>
+      <geom name="off_geom" type="sphere" size="0.12" mass="1.0"
+            contype="0" conaffinity="0" rgba="0.85 0.2 0.2 0.5"/>
+    </body>
+
+    <body name="type_only" pos="0.6 0 1.0">
+      <freejoint name="type_free"/>
+      <geom name="type_geom" type="sphere" size="0.12" mass="1.0"
+            contype="1" conaffinity="0" rgba="0.85 0.7 0.2 1"/>
+    </body>
+  </worldbody>
+</mujoco>
+"#;
+
+    const EXCLUDE_PAIRS_MJCF: &str = r#"
+<mujoco model="exclude-pairs-demo">
+  <compiler angle="radian"/>
+  <option gravity="0 0 -2.0" timestep="0.002"/>
+
+  <worldbody>
+    <body name="plat_left" mocap="true" pos="-0.4 0 0">
+      <geom name="pl_geom" type="box" size="0.2 0.2 0.04" mass="1.0"
+            rgba="0.3 0.5 0.85 1"/>
+    </body>
+
+    <body name="plat_right" mocap="true" pos="0.4 0 0">
+      <geom name="pr_geom" type="box" size="0.2 0.2 0.04" mass="1.0"
+            rgba="0.3 0.5 0.85 1"/>
+    </body>
+
+    <body name="sphere_excluded" pos="-0.4 0 1.0">
+      <freejoint name="ex_free"/>
+      <geom name="ex_geom" type="sphere" size="0.08" mass="0.5"
+            rgba="0.85 0.25 0.2 0.6"/>
+    </body>
+
+    <body name="sphere_normal" pos="0.4 0 1.0">
+      <freejoint name="nm_free"/>
+      <geom name="nm_geom" type="sphere" size="0.08" mass="0.5"
+            rgba="0.85 0.7 0.2 1"/>
+    </body>
+  </worldbody>
+
+  <contact>
+    <exclude body1="plat_left" body2="sphere_excluded"/>
+  </contact>
+</mujoco>
+"#;
+
+    const GHOST_LAYERS_MJCF: &str = r#"
+<mujoco model="ghost-layers-demo">
+  <compiler angle="radian"/>
+  <option gravity="0 0 -9.81" timestep="0.002"/>
+
+  <worldbody>
+    <geom name="ground" type="plane" size="5 5 0.1"
+          contype="1" conaffinity="3" rgba="0.25 0.25 0.25 1"/>
+
+    <body name="solid_a" pos="0 0 0.15">
+      <freejoint name="sa_free"/>
+      <geom name="sa_geom" type="box" size="0.2 0.2 0.15" mass="2.0"
+            contype="1" conaffinity="3" rgba="0.3 0.5 0.85 1"/>
+    </body>
+
+    <body name="solid_b" pos="0 0 0.5">
+      <freejoint name="sb_free"/>
+      <geom name="sb_geom" type="box" size="0.15 0.15 0.1" mass="1.0"
+            contype="1" conaffinity="3" rgba="0.85 0.7 0.2 1"/>
+    </body>
+
+    <body name="ghost_a" pos="-0.05 0 1.0">
+      <freejoint name="ga_free"/>
+      <geom name="ga_geom" type="sphere" size="0.08" mass="0.5"
+            contype="2" conaffinity="1" rgba="0.2 0.8 0.4 0.5"/>
+    </body>
+
+    <body name="ghost_b" pos="0.05 0 1.0">
+      <freejoint name="gb_free"/>
+      <geom name="gb_geom" type="sphere" size="0.08" mass="0.5"
+            contype="2" conaffinity="1" rgba="0.2 0.8 0.4 0.5"/>
+    </body>
+  </worldbody>
+</mujoco>
+"#;
+
+    fn settled_contact_pairs(mjcf: &str, steps: usize) -> Vec<String> {
+        let model = load_xml(mjcf).expect("parse");
+        let mut data = mujoco::make_data(&model);
+        forward_checked(&model, &mut data).expect("forward");
+        for _ in 0..steps {
+            step_checked(&model, &mut data).expect("step");
+        }
+
+        let name = |b: usize| {
+            body_name(&model, b)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("world")
+                .to_owned()
+        };
+        let ncon = dim(i64::from(data.ncon));
+        let mut got: Vec<String> = data
+            .contact
+            .iter()
+            .take(ncon)
+            .map(|c| {
+                assert!(
+                    c.geom[0] >= 0 && c.geom[1] >= 0,
+                    "a rigid scene: geom contacts only"
+                );
+                let g1 = dim(i64::from(c.geom[0]));
+                let g2 = dim(i64::from(c.geom[1]));
+                let b1 = dim(i64::from(model.geom_bodyid[g1]));
+                let b2 = dim(i64::from(model.geom_bodyid[g2]));
+                let (mut a, mut b) = (name(b1), name(b2));
+                if a > b {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                format!("{a}<->{b}")
+            })
+            .collect();
+        got.sort();
+        got.dedup();
+        got
+    }
+
+    #[test]
+    fn bitmask_settled_contact_set_matches_mujoco() {
+        let got = settled_contact_pairs(BITMASK_MJCF, 800);
+        let want = vec!["full<->world".to_owned(), "type_only<->world".to_owned()];
+        assert_eq!(got, want, "bitmask contact set drifted from MuJoCo's");
+    }
+
+    #[test]
+    fn exclude_pairs_settled_contact_set_matches_mujoco() {
+        let got = settled_contact_pairs(EXCLUDE_PAIRS_MJCF, 800);
+        let want = vec!["plat_right<->sphere_normal".to_owned()];
+        assert_eq!(got, want, "exclude-pairs contact set drifted from MuJoCo's");
+    }
+
+    #[test]
+    fn ghost_layers_settled_contact_set_matches_mujoco() {
+        let got = settled_contact_pairs(GHOST_LAYERS_MJCF, 200);
+        let want = vec![
+            "ghost_a<->solid_b".to_owned(),
+            "ghost_b<->solid_b".to_owned(),
+            "solid_a<->solid_b".to_owned(),
+            "solid_a<->world".to_owned(),
+        ];
+        assert_eq!(got, want, "ghost-layers contact set drifted from MuJoCo's");
+    }
+}

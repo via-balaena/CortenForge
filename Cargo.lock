@@ -5312,14 +5312,11 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
- "bevy",
- "cf-bevy-common",
  "cortenforge-mesh-io",
  "cortenforge-mesh-types",
  "cortenforge-sim-autograd",
  "cortenforge-sim-soft",
  "serde_json",
- "sim-bevy-soft",
 ]
 
 [[package]]
@@ -5328,14 +5325,11 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
- "bevy",
- "cf-bevy-common",
  "cortenforge-mesh-io",
  "cortenforge-mesh-types",
  "cortenforge-sim-autograd",
  "cortenforge-sim-soft",
  "serde_json",
- "sim-bevy-soft",
 ]
 
 [[package]]
@@ -5354,14 +5348,11 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
- "bevy",
- "cf-bevy-common",
  "cortenforge-mesh-io",
  "cortenforge-mesh-types",
  "cortenforge-sim-autograd",
  "cortenforge-sim-soft",
  "serde_json",
- "sim-bevy-soft",
 ]
 
 [[package]]
@@ -5455,13 +5446,10 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
- "bevy",
- "cf-bevy-common",
  "cortenforge-mesh-io",
  "cortenforge-mesh-types",
  "cortenforge-sim-autograd",
  "cortenforge-sim-soft",
- "sim-bevy-soft",
 ]
 
 [[package]]
