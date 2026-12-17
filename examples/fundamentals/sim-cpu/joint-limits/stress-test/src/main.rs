@@ -233,7 +233,10 @@ fn joint_limit_frc(data: &MjData, jid: usize) -> f64 {
     };
     (0..nefc)
         .find(|&r| data.efc_type[r] == target_type && data.efc_id[r] == target_id)
-        .map_or(0.0, |r| data.efc_force[r])
+        .map_or(0.0, |r| {
+            let f = data.efc_force[r];
+            if f.is_finite() { f } else { f64::NAN }
+        })
 }
 
 // ── Check 1: Hinge limit activates ─────────────────────────────────────────

@@ -339,12 +339,16 @@ fn sensor_scalar(model: &MjModel, data: &MjData, name: &str) -> Option<f64> {
 fn tendon_limit_force(data: &MjData, tid: usize) -> f64 {
     let nefc = usize::try_from(data.nefc.max(0)).unwrap_or(0);
     let tid_i32 = i32::try_from(tid).unwrap_or(-1);
-    (0..nefc)
+    let total: f64 = (0..nefc)
         .filter(|&r| {
             data.efc_type[r] == ConstraintType::LimitTendon as i32 && data.efc_id[r] == tid_i32
         })
-        .map(|r| data.efc_force[r])
-        .sum()
+        .map(|r| {
+            let f = data.efc_force[r];
+            if f.is_finite() { f } else { f64::NAN }
+        })
+        .sum();
+    if total.is_finite() { total } else { f64::NAN }
 }
 
 // ── Check 1: Fixed tendon length ───────────────────────────────────────────

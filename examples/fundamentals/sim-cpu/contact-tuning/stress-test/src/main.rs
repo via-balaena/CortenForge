@@ -431,8 +431,10 @@ fn test_solref_bounce() -> (usize, usize) {
 
     let finite_bounce = stiff_hit
         && default_hit
+        && soft_hit
         && stiff_max_z_after.is_finite()
-        && default_max_z_after.is_finite();
+        && default_max_z_after.is_finite()
+        && soft_max_z_after.is_finite();
     p += check(
         "Stiff bounces high",
         stiff_hit && stiff_max_z_after.is_finite() && stiff_max_z_after > 0.15,
