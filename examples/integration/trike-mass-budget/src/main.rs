@@ -1542,7 +1542,6 @@ fn main() -> Result<()> {
                         }
                         if sd < 0.0 {
                             inside = true;
-                            break;
                         }
                     }
                     if inside {
@@ -1729,7 +1728,6 @@ fn main() -> Result<()> {
                         }
                         if sd < 0.0 {
                             inside = true;
-                            break;
                         }
                     }
                     checks += 1;

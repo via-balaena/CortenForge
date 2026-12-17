@@ -272,9 +272,14 @@ fn eigenvalues_2x2(mat: &DMatrix<f64>) -> [(f64, f64); 2] {
     }
 }
 
-/// Magnitude of a complex number.
+/// Magnitude of a complex number, propagating non-finite components as `NaN`
+/// (unlike IEEE-754 `hypot`, where `(+inf).hypot(NaN) == +inf`).
 fn complex_mag(c: (f64, f64)) -> f64 {
-    c.0.hypot(c.1)
+    if !c.0.is_finite() || !c.1.is_finite() {
+        f64::NAN
+    } else {
+        c.0.hypot(c.1)
+    }
 }
 
 // ── Dimensions (4 checks) ─────────────────────────────────────────────────
@@ -390,7 +395,7 @@ fn check_5_unstable_upright() -> (u32, u32) {
     let max_mag = sim_bridge::validation::max_or_nan(complex_mag(eigs[0]), complex_mag(eigs[1]));
     let p = check(
         "Upright → unstable (|λ| > 1)",
-        max_mag > 1.0,
+        max_mag.is_finite() && max_mag > 1.0,
         &format!("max |λ| = {max_mag:.6}"),
     );
     (u32::from(p), 1)
@@ -472,15 +477,17 @@ fn check_8_centered_convergence() -> (u32, u32) {
 
     // Centered: O(eps²). Halving eps should ~quarter the error.
     // Ratio should be ~4, accept > 2 to be robust.
-    // A NaN error takes the division, so the ratio is NaN and the check fails.
-    let ratio = if err1.is_nan() || err2.is_nan() || err2 > 1e-14 {
+    // A non-finite error forces ratio to NaN so the check fails.
+    let ratio = if !err1.is_finite() || !err2.is_finite() {
+        f64::NAN
+    } else if err2 > 1e-14 {
         err1 / err2
     } else {
         4.0
     };
     let p = check(
         "Centered O(eps²) convergence",
-        ratio > 2.0,
+        ratio.is_finite() && ratio > 2.0,
         &format!("err({eps1:.0e}) = {err1:.2e}, err({eps2:.0e}) = {err2:.2e}, ratio = {ratio:.1}"),
     );
     (u32::from(p), 1)
@@ -519,15 +526,17 @@ fn check_9_forward_convergence() -> (u32, u32) {
 
     // Forward: O(eps). Halving eps should ~halve the error.
     // Ratio should be ~2, accept > 1.5 to be robust.
-    // A NaN error takes the division, so the ratio is NaN and the check fails.
-    let ratio = if err1.is_nan() || err2.is_nan() || err2 > 1e-14 {
+    // A non-finite error forces ratio to NaN so the check fails.
+    let ratio = if !err1.is_finite() || !err2.is_finite() {
+        f64::NAN
+    } else if err2 > 1e-14 {
         err1 / err2
     } else {
         2.0
     };
     let p = check(
         "Forward O(eps) convergence",
-        ratio > 1.5,
+        ratio.is_finite() && ratio > 1.5,
         &format!("err({eps1:.0e}) = {err1:.2e}, err({eps2:.0e}) = {err2:.2e}, ratio = {ratio:.1}"),
     );
     (u32::from(p), 1)

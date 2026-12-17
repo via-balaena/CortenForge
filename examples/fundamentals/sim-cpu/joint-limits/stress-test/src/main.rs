@@ -332,7 +332,7 @@ fn check_4_sensor_positive_at_limit() -> (u32, u32) {
 
     let p = check(
         "JointLimitFrc > 0 at limit",
-        max_frc > 0.0,
+        max_frc.is_finite() && max_frc > 0.0,
         &format!("peak limit_frc = {max_frc:.4} (over first 10 steps)"),
     );
     (u32::from(p), 1)
@@ -411,7 +411,7 @@ fn check_7_solref_stiffness() -> (u32, u32) {
 
     let p = check(
         "Solref stiffness scales force",
-        stiff_max > soft_max && soft_max > 0.0,
+        stiff_max.is_finite() && soft_max.is_finite() && stiff_max > soft_max && soft_max > 0.0,
         &format!(
             "stiff peak = {stiff_max:.4} (solref=0.005), soft peak = {soft_max:.4} (solref=0.08)"
         ),
@@ -517,7 +517,7 @@ fn check_11_force_vs_penetration() -> (u32, u32) {
 
     let p = check(
         "Higher penetration → higher peak force",
-        severe_max > mild_max && mild_max > 0.0,
+        severe_max.is_finite() && mild_max.is_finite() && severe_max > mild_max && mild_max > 0.0,
         &format!("mild peak (ref=50°) = {mild_max:.4}, severe peak (ref=70°) = {severe_max:.4}"),
     );
     (u32::from(p), 1)
@@ -567,7 +567,12 @@ fn check_12_ball_cone_symmetry() -> (u32, u32) {
     } else {
         max_frc_x / max_frc_y
     };
-    let symmetric = ratio > 0.8 && max_frc_x > 0.0 && max_frc_y > 0.0;
+    let symmetric = max_frc_x.is_finite()
+        && max_frc_y.is_finite()
+        && ratio.is_finite()
+        && ratio > 0.8
+        && max_frc_x > 0.0
+        && max_frc_y > 0.0;
 
     let p = check(
         "Ball cone azimuthal symmetry",

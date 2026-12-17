@@ -491,7 +491,7 @@ fn test_connect() -> (usize, usize) {
     }
     if check(
         "Rotation free",
-        link1_max_angvel > 0.1,
+        link1_max_angvel.is_finite() && link1_max_angvel > 0.1,
         &format!("max w = {:.3} rad/s", link1_max_angvel),
     ) {
         passed += 1;
@@ -852,7 +852,8 @@ fn test_joint_coupling() -> (usize, usize) {
         }
     }
 
-    let motor_oscillated = (j_b1_max - j_b1_min) > 0.05;
+    let motor_oscillated =
+        j_b1_min.is_finite() && j_b1_max.is_finite() && (j_b1_max - j_b1_min) > 0.05;
 
     let mut passed = 0;
     let total = 4;

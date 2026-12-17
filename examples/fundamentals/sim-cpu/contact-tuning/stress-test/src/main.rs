@@ -167,7 +167,7 @@ fn test_friction_tilted_plane() -> (usize, usize) {
     ) as usize;
     p += check(
         "Low-mu had peak velocity",
-        low_peak_vel > 0.5,
+        low_peak_vel.is_finite() && low_peak_vel > 0.5,
         &format!("peak_vel={:.3} m/s (want >0.5)", low_peak_vel),
     ) as usize;
     p += check(
@@ -389,6 +389,16 @@ fn test_solref_bounce() -> (usize, usize) {
         let z_default = data.qpos[9];
         let z_soft = data.qpos[16];
 
+        if !z_stiff.is_finite() {
+            stiff_max_z_after = f64::NAN;
+        }
+        if !z_default.is_finite() {
+            default_max_z_after = f64::NAN;
+        }
+        if !z_soft.is_finite() {
+            soft_max_z_after = f64::NAN;
+        }
+
         // Contact detected when center drops near radius
         if z_stiff < 0.08 {
             stiff_hit = true;
@@ -419,14 +429,18 @@ fn test_solref_bounce() -> (usize, usize) {
     let mut p = 0usize;
     let t = 3;
 
+    let finite_bounce = stiff_hit
+        && default_hit
+        && stiff_max_z_after.is_finite()
+        && default_max_z_after.is_finite();
     p += check(
         "Stiff bounces high",
-        stiff_max_z_after > 0.15,
+        stiff_hit && stiff_max_z_after.is_finite() && stiff_max_z_after > 0.15,
         &format!("max_z={:.3}m (want >0.15)", stiff_max_z_after),
     ) as usize;
     p += check(
         "Stiff > default",
-        stiff_max_z_after > default_max_z_after,
+        finite_bounce && stiff_max_z_after > default_max_z_after,
         &format!(
             "stiff={:.3} > default={:.3}",
             stiff_max_z_after, default_max_z_after
@@ -435,7 +449,7 @@ fn test_solref_bounce() -> (usize, usize) {
     // Moderate ball bounces less than stiff, absorbing ball doesn't bounce.
     p += check(
         "Moderate bounces less than stiff",
-        default_max_z_after < stiff_max_z_after,
+        finite_bounce && default_max_z_after < stiff_max_z_after,
         &format!(
             "moderate={:.3} < stiff={:.3}",
             default_max_z_after, stiff_max_z_after

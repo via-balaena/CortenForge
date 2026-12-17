@@ -1077,7 +1077,13 @@ fn verify_material_routing(mesh: &SdfMeshedTetMesh<Yeoh>, shell_idx_per_tet: &[u
         let observed = &materials[t];
         let expected = &expected_yeoh[shell_idx];
         assert!(
-            observed.mu().to_bits() == expected.mu().to_bits()
+            observed.mu().is_finite()
+                && observed.c2().is_finite()
+                && observed.lambda().is_finite()
+                && expected.mu().is_finite()
+                && expected.c2().is_finite()
+                && expected.lambda().is_finite()
+                && observed.mu().to_bits() == expected.mu().to_bits()
                 && observed.c2().to_bits() == expected.c2().to_bits()
                 && observed.lambda().to_bits() == expected.lambda().to_bits(),
             "tet {t} shell {shell_idx}: routed (μ, C₂, λ) = ({}, {}, {}) != table ({}, {}, {})",

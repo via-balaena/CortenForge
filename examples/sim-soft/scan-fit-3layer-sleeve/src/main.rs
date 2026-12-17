@@ -716,7 +716,11 @@ fn verify_material_routing(mesh: &SdfMeshedTetMesh, shell_idx_per_tet: &[usize])
         // routed tet is bit-identical. `to_bits()` makes the exact comparison
         // explicit and clippy-clean (no `float_cmp`).
         assert!(
-            observed.mu().to_bits() == expected.mu().to_bits()
+            observed.mu().is_finite()
+                && observed.lambda().is_finite()
+                && expected.mu().is_finite()
+                && expected.lambda().is_finite()
+                && observed.mu().to_bits() == expected.mu().to_bits()
                 && observed.lambda().to_bits() == expected.lambda().to_bits(),
             "tet {t} shell {shell_idx}: routed (μ, λ) = ({}, {}) != table ({}, {}) \
              (boundary-convention drift between shell_at_phi and LayeredScalarField::sample?)",

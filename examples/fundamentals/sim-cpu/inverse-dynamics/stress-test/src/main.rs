@@ -538,7 +538,7 @@ fn test_torque_profile() -> (u32, u32) {
 
     passed += u32::from(check(
         "|shoulder| > |elbow| peak",
-        shoulder_peak > elbow_peak,
+        shoulder_peak.is_finite() && elbow_peak.is_finite() && shoulder_peak > elbow_peak,
         &format!("{shoulder_peak:.3} vs {elbow_peak:.3}"),
     ));
 
@@ -572,7 +572,7 @@ fn test_body_accumulators() -> (u32, u32) {
     }
     passed += u32::from(check(
         "cacc non-zero (gravity)",
-        cacc_mag > 1.0,
+        cacc_mag.is_finite() && cacc_mag > 1.0,
         &format!("max |cacc|={cacc_mag:.3}"),
     ));
 

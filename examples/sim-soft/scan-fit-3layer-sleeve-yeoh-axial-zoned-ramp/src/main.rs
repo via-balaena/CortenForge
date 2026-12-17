@@ -1252,7 +1252,13 @@ fn verify_material_routing(
     let assert_routed = |t: usize, zone: &str, shell_idx: usize, expected: &Yeoh| {
         let observed = &materials[t];
         assert!(
-            observed.mu().to_bits() == expected.mu().to_bits()
+            observed.mu().is_finite()
+                && observed.c2().is_finite()
+                && observed.lambda().is_finite()
+                && expected.mu().is_finite()
+                && expected.c2().is_finite()
+                && expected.lambda().is_finite()
+                && observed.mu().to_bits() == expected.mu().to_bits()
                 && observed.c2().to_bits() == expected.c2().to_bits()
                 && observed.lambda().to_bits() == expected.lambda().to_bits(),
             "tet {t} {zone} shell {shell_idx}: routed (μ, C₂, λ) = ({}, {}, {}) != table ({}, {}, {})",

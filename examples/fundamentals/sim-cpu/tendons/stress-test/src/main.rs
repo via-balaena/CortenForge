@@ -495,7 +495,7 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
     let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
     // Find the wrapping geom (wrap_obj >= 0)
-    let mut min_dist = f64::MAX;
+    let mut min_dist = f64::INFINITY;
     let mut geom_id = None;
     for i in 0..num {
         let obj = data.wrap_obj[adr + i];
@@ -505,7 +505,11 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
             let center = geom_xpos(&data, gid);
             let point = wrap_xpos(&data, adr + i);
             let d = dist(&point, &center);
-            min_dist = sim_bridge::validation::min_or_nan(min_dist, d);
+            min_dist = if d.is_finite() {
+                sim_bridge::validation::min_or_nan(min_dist, d)
+            } else {
+                f64::NAN
+            };
         }
     }
 
@@ -515,7 +519,7 @@ fn check_6_sphere_non_penetration() -> (u32, u32) {
             let radius = geom_size(&model, gid).x;
             let margin = min_dist - radius;
             (
-                margin >= -1e-6,
+                min_dist.is_finite() && margin.is_finite() && margin >= -1e-6,
                 format!(
                     "min_dist = {min_dist:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
                 ),
@@ -540,7 +544,7 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
     let adr = usize::try_from(data.ten_wrapadr[tid]).unwrap_or(0);
     let num = usize::try_from(data.ten_wrapnum[tid]).unwrap_or(0);
 
-    let mut min_radial = f64::MAX;
+    let mut min_radial = f64::INFINITY;
     let mut geom_id = None;
     for i in 0..num {
         let obj = data.wrap_obj[adr + i];
@@ -550,8 +554,16 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
             let center = geom_xpos(&data, gid);
             let mat = geom_xmat(&data, gid);
             let p_local = mat.transpose() * (wrap_xpos(&data, adr + i) - center);
-            let radial = p_local.x.hypot(p_local.y);
-            min_radial = sim_bridge::validation::min_or_nan(min_radial, radial);
+            min_radial = if p_local.x.is_finite() && p_local.y.is_finite() {
+                let radial = p_local.x.hypot(p_local.y);
+                if radial.is_finite() {
+                    sim_bridge::validation::min_or_nan(min_radial, radial)
+                } else {
+                    f64::NAN
+                }
+            } else {
+                f64::NAN
+            };
         }
     }
 
@@ -561,7 +573,7 @@ fn check_7_cylinder_non_penetration() -> (u32, u32) {
             let radius = geom_size(&model, gid).x;
             let margin = min_radial - radius;
             (
-                margin >= -1e-6,
+                min_radial.is_finite() && margin.is_finite() && margin >= -1e-6,
                 format!(
                     "min_radial = {min_radial:.8}, radius = {radius:.4}, margin = {margin:.2e} (wrap_points = {num})"
                 ),
@@ -593,7 +605,7 @@ fn check_8_limit_activates() -> (u32, u32) {
 
     let p = check(
         "Tendon limit activates",
-        max_frc > 0.0,
+        max_frc.is_finite() && max_frc > 0.0,
         &format!("peak TendonLimitFrc = {max_frc:.6}"),
     );
     (u32::from(p), 1)
@@ -673,7 +685,7 @@ fn check_11_tendon_actuator() -> (u32, u32) {
 
     let p = check(
         "Tendon actuator produces force",
-        max_frc > 1e-10,
+        max_frc.is_finite() && max_frc > 1e-10,
         &format!("max |qfrc_actuator| = {max_frc:.6} (ctrl = 1.0)"),
     );
     (u32::from(p), 1)
@@ -776,7 +788,7 @@ fn check_14_spatial_jacobian_varies() -> (u32, u32) {
 
     let p = check(
         "Spatial Jacobian varies with config",
-        max_diff > 1e-6,
+        max_diff.is_finite() && max_diff > 1e-6,
         &format!("max |J_A - J_B| = {max_diff:.6} > 1e-6"),
     );
     (u32::from(p), 1)

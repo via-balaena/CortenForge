@@ -381,7 +381,7 @@ fn check_9_weld_force() -> (u32, u32) {
 
     let p = check(
         "Weld-to-mocap: force generated",
-        max_frc > 1e-6,
+        max_frc.is_finite() && max_frc > 1e-6,
         &format!("max |qfrc_constraint| = {max_frc:.4e}"),
     );
     (u32::from(p), 1)

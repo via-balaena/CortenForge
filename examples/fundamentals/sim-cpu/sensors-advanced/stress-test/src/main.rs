@@ -578,7 +578,7 @@ fn check_08_linacc_centripetal() -> (u32, u32) {
 
     let p = check(
         "FrameLinAcc centripetal: |a| > g at bottom",
-        max_a > g,
+        max_a.is_finite() && max_a > g,
         &format!("max |a| = {max_a:.4} > g = {g:.4}"),
     );
     (u32::from(p), 1)

@@ -473,6 +473,11 @@ fn check_8_bounce_height() -> (u32, u32) {
         let z = data.qpos[2];
         let vz = data.qvel[2];
 
+        if !z.is_finite() || !vz.is_finite() {
+            max_z_after_bounce = f64::NAN;
+            break;
+        }
+
         if z < sphere_r + 0.02 && vz < 0.0 {
             hit_ground = true;
         }
@@ -497,7 +502,10 @@ fn check_8_bounce_height() -> (u32, u32) {
 
     let p = check(
         "Bounce height",
-        hit_ground && restitution > 0.85,
+        hit_ground
+            && max_z_after_bounce.is_finite()
+            && restitution.is_finite()
+            && restitution > 0.85,
         &format!(
             "drop={z_drop:.4}, bounce_apex={max_z_after_bounce:.4}, restitution={restitution:.4}"
         ),
@@ -550,13 +558,17 @@ fn check_10_damped_dissipation() -> (u32, u32) {
     // Track max KE (occurs at first bottom swing) and final KE
     let steps = 10_000;
     let mut ke_max: f64 = 0.0;
+    let mut all_ke_finite = true;
     for _ in 0..steps {
         step_checked(&model, &mut data).expect("step");
+        if !data.energy[1].is_finite() {
+            all_ke_finite = false;
+        }
         ke_max = sim_bridge::validation::max_or_nan(ke_max, data.energy[1]);
     }
     let ke_final = data.energy[1];
 
-    let remaining_pct = if !ke_max.is_finite() {
+    let remaining_pct = if !all_ke_finite || !ke_max.is_finite() || !ke_final.is_finite() {
         f64::NAN
     } else if ke_max > 1e-12 {
         (ke_final / ke_max) * 100.0
@@ -566,7 +578,12 @@ fn check_10_damped_dissipation() -> (u32, u32) {
 
     let p = check(
         "Damped pendulum dissipation",
-        ke_max > 0.01 && remaining_pct < 20.0,
+        all_ke_finite
+            && ke_max.is_finite()
+            && ke_final.is_finite()
+            && ke_max > 0.01
+            && remaining_pct.is_finite()
+            && remaining_pct < 20.0,
         &format!("KE_max={ke_max:.6}, KE_final={ke_final:.8}, remaining={remaining_pct:.2}%"),
     );
     (u32::from(p), 1)
