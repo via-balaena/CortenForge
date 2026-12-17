@@ -258,6 +258,7 @@ pub fn save_obj<P: AsRef<Path>>(mesh: &IndexedMesh, path: P) -> IoResult<()> {
         )?;
     }
 
+    writer.flush()?;
     Ok(())
 }
 
@@ -301,6 +302,10 @@ fn validate_obj_group_name(name: &str) -> IoResult<()> {
 ///   sorted unique indices on reload.
 /// - Vertex coordinates are formatted to six decimal places (`{:.6}`),
 ///   matching [`save_obj`].
+/// - Only `geometry` and `face_groups` are written; per-vertex attributes
+///   (`normals`, `colors`, `uvs`, `zone_ids`, `clearances`, `offsets`, `extras`)
+///   are not serialized by OBJ export (use [`crate::save_ply_attributed`] for
+///   per-vertex attributes).
 ///
 /// Validation runs before creating the output file.
 ///
@@ -386,6 +391,7 @@ pub fn save_obj_attributed<P: AsRef<Path>>(mesh: &AttributedMesh, path: P) -> Io
         )?;
     }
 
+    writer.flush()?;
     Ok(())
 }
 

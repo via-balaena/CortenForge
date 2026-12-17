@@ -231,7 +231,10 @@ fn append_polymesh_to_indexed(poly: &PolygonMesh, mesh: &mut IndexedMesh) {
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be written.
+/// Returns [`IoError::InvalidContent`] if the mesh is empty, contains
+/// non-finite vertex coordinates, references out-of-bounds vertex indices, or
+/// has no non-degenerate triangles, or [`IoError::Io`] if the file cannot be
+/// written.
 ///
 /// # Limitations
 ///
@@ -253,6 +256,26 @@ pub fn save_step<P: AsRef<Path>>(mesh: &IndexedMesh, path: P) -> IoResult<()> {
 
     if mesh.faces.is_empty() {
         return Err(IoError::invalid_content("cannot save empty mesh to STEP"));
+    }
+
+    for (v_idx, v) in mesh.vertices.iter().enumerate() {
+        if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
+            return Err(IoError::invalid_content(format!(
+                "vertex {v_idx} contains non-finite coordinates"
+            )));
+        }
+    }
+
+    let vertex_count = mesh.vertices.len();
+    for (face_idx, face) in mesh.faces.iter().enumerate() {
+        for &v_idx in face {
+            if (v_idx as usize) >= vertex_count {
+                return Err(IoError::invalid_content(format!(
+                    "face {face_idx} references vertex index {v_idx}, \
+                     but mesh has {vertex_count} vertices"
+                )));
+            }
+        }
     }
 
     // Build truck Shell from mesh triangles
@@ -300,6 +323,7 @@ pub fn save_step<P: AsRef<Path>>(mesh: &IndexedMesh, path: P) -> IoResult<()> {
     let file = File::create(path)?;
     let mut writer = BufWriter::new(file);
     writer.write_all(step_string.as_bytes())?;
+    writer.flush()?;
 
     Ok(())
 }
@@ -320,8 +344,9 @@ fn create_triangle_face(
     let e2 = p2 - p0;
     let normal = e1.cross(e2);
 
-    if normal.magnitude() < 1e-10 {
-        return None; // Degenerate triangle
+    let mag = normal.magnitude();
+    if !mag.is_finite() || mag < 1e-10 {
+        return None; // Degenerate or non-finite triangle
     }
 
     // Create vertices
@@ -434,5 +459,25 @@ mod tests {
             "expected shell_* face group, got {:?}",
             reloaded.face_groups.keys().collect::<Vec<_>>()
         );
+
+        // OOB face vertex index and NaN vertices fail closed with InvalidContent instead of panicking.
+        let mut oob = mesh_types::IndexedMesh::new();
+        oob.vertices.push(Point3::new(0.0, 0.0, 0.0));
+        oob.faces.push([0, 1, 2]);
+        let oob_path = dir.path().join("oob.step");
+        assert!(matches!(
+            crate::save_step_with(&backend, &AttributedMesh::new(oob), &oob_path),
+            Err(IoError::InvalidContent { .. })
+        ));
+        assert!(!oob_path.exists());
+
+        let mut nan_mesh = create_test_triangle();
+        nan_mesh.vertices[0].x = f64::NAN;
+        let nan_path = dir.path().join("nan.step");
+        assert!(matches!(
+            crate::save_step_with(&backend, &AttributedMesh::new(nan_mesh), &nan_path),
+            Err(IoError::InvalidContent { .. })
+        ));
+        assert!(!nan_path.exists());
     }
 }

@@ -579,10 +579,18 @@ mod tests {
         assert_eq!(round_trip, src);
         round_trip.validate().unwrap();
 
-        // Linear ImportedTetMesh does not structurally equal a Tet10Mesh even if
-        // compared via &dyn Mesh.
+        // Linear ImportedTetMesh and quadratic Tet10Mesh must symmetrically
+        // disagree even when they have identical n_vertices and tet corners
+        // (e.g. a linear ImportedTetMesh carrying unreferenced extra vertices).
         let quad = Tet10Mesh::from_tet4(&imported);
-        assert!(!imported.equals_structurally(&quad));
+        let mut same_vcount_linear = export_tet_mesh(&quad);
+        same_vcount_linear.midside_nodes = None;
+        let linear_with_orphans =
+            ImportedTetMesh::from_tet_mesh(&same_vcount_linear, &field).unwrap();
+        assert_eq!(linear_with_orphans.n_vertices(), quad.n_vertices());
+        assert_eq!(linear_with_orphans.n_tets(), quad.n_tets());
+        assert!(!linear_with_orphans.equals_structurally(&quad));
+        assert!(!quad.equals_structurally(&linear_with_orphans));
 
         // Verify Error::source() forwards underlying TetMeshError.
         let mut bad = TetMesh::default();
