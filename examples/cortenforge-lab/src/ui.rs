@@ -7,6 +7,11 @@ use crate::catalog::{ChapterId, LabProgress, LevelId, TunerKind, TunerMode};
 use crate::levels::ChallengeStatus;
 use crate::state::LabState;
 
+/// Temp-data key storing the uncovered 3D viewport rect left after all three
+/// Lab panels claim their edges (workaround for `bevy_egui 0.43.2` discarding
+/// `Context::run_ui`'s root `Ui`).
+pub(crate) const LAB_FREE_VIEWPORT_RECT_ID: &str = "cortenforge_lab_free_viewport_rect";
+
 /// Render the full CortenForge Lab UI overlay inside `EguiPrimaryContextPass`.
 ///
 /// # Errors
@@ -340,5 +345,7 @@ pub fn lab_ui(
             });
         });
 
+    let free_rect = viewport_ui.available_rect_before_wrap();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(LAB_FREE_VIEWPORT_RECT_ID), free_rect));
     Ok(())
 }

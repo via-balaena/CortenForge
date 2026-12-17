@@ -138,5 +138,6 @@ pub(crate) fn scene_panel(
                 }
             }
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }

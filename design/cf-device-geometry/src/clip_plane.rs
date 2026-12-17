@@ -869,11 +869,23 @@ mod tests {
 
     #[test]
     fn clip_plane_wesl_parses_with_expected_bevy_pbr_imports() {
-        let shader =
-            bevy::shader::Shader::from_wesl(include_str!("clip_plane.wesl"), "clip_plane.wesl");
-        assert!(
-            !shader.imports.is_empty(),
-            "clip_plane.wesl failed WESL parsing (imports empty)"
+        let shader = bevy::shader::Shader::from_wesl(
+            include_str!("clip_plane.wesl"),
+            CLIP_PLANE_SHADER_PATH,
         );
+        for expected in [
+            "bevy_pbr::render::pbr_fragment",
+            "bevy_pbr::render::pbr_functions",
+            "bevy_pbr::render::pbr_types",
+            "bevy_pbr::render::forward_io",
+        ] {
+            assert!(
+                shader
+                    .imports
+                    .contains(&bevy::shader::ShaderImport::Custom(expected.to_string())),
+                "clip_plane.wesl missing expected WESL import `{expected}` (got {:?})",
+                shader.imports,
+            );
+        }
     }
 }

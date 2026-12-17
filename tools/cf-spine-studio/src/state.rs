@@ -138,6 +138,7 @@ pub(crate) fn design_panel(
                 ui.colored_label(egui::Color32::from_rgb(230, 120, 90), format!("⚠ {msg}"));
             }
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
@@ -163,6 +164,7 @@ fn spinner_panel(
             ui.label("Esc  quit");
         });
     });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
@@ -215,5 +217,6 @@ pub(crate) fn preview_panel(
                 }
             }
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }

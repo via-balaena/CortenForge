@@ -75,7 +75,7 @@ members = [
     # optimization over the differentiable soft↔rigid coupling. See docs/codesign/.
     "tools/cf-codesign",
 
-    # Shared Bevy-0.18 helpers (orbit camera + up-axis convention) consumed by
+    # Shared Bevy-0.20 helpers (orbit camera + up-axis convention) consumed by
     # cf-viewer + sim-bevy + sim-bevy-soft.
     "cf-bevy-common",
 
@@ -608,7 +608,7 @@ sim = { path = "sim/sim", version = "=0.9.0", package = "cortenforge-sim" }
 sim-bevy = { path = "sim/L1/bevy" }
 sim-bevy-soft = { path = "sim/L1/sim-bevy-soft" }
 
-# Shared Bevy-0.18 helpers consumed by cf-viewer + sim-bevy + sim-bevy-soft.
+# Shared Bevy-0.20 helpers consumed by cf-viewer + sim-bevy + sim-bevy-soft.
 cf-bevy-common = { path = "cf-bevy-common" }
 
 # Reusable Bevy brush-painting plugin over `mesh-select`; consumed by

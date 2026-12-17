@@ -36,7 +36,7 @@ panic = "deny"
 # `bevy_pbr` brings `StandardMaterial` + `ExtendedMaterial` +
 # `MaterialPlugin`; `bevy_render` brings `AsBindGroup` + shader
 # infrastructure; `bevy_asset` brings `Asset` derive + the
-# `embedded_asset!` macro that loads `clip_plane.wgsl`. Binary
+# `embedded_asset!` macro that loads `clip_plane.wesl`. Binary
 # Cargo.toml features always superset this minimal set per R4
 # mitigation (`docs/archive/SIM_DECOUPLE_PHASE_3_RECON.md` §4 R4).
 bevy = { workspace = true, default-features = false, features = [

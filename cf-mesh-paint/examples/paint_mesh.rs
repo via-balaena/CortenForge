@@ -166,6 +166,7 @@ fn status_panel(
             ui.label("E mode · N filter · [ ] size");
             ui.label("Ctrl+Z undo · C clear · Esc quit");
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
@@ -180,7 +181,7 @@ fn arbitrate_pointer_over_egui(
     mut scroll: ResMut<bevy::input::mouse::AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    let over_panel = ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui();
+    let over_panel = cf_viewer::ui::pointer_over_egui(ctx);
     blocked.0 = over_panel;
     if over_panel {
         motion.delta = Vec2::ZERO;

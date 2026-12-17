@@ -1570,7 +1570,7 @@ fn block_orbit_input_when_over_egui(
     mut scroll: ResMut<AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    if ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui() {
+    if cf_viewer::ui::pointer_over_egui(ctx) {
         motion.delta = Vec2::ZERO;
         scroll.delta = Vec2::ZERO;
     }
@@ -1643,6 +1643,7 @@ fn sim_research_panel(
                     insertion_sim_ui::render_insertion_sim_section(ui, &mut sim_state, scan_loaded);
                 });
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 

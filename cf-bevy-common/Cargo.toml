@@ -1,6 +1,6 @@
 [package]
 name = "cf-bevy-common"
-description = "Shared Bevy-0.18 helpers (orbit camera + up-axis convention) for workspace consumers (cf-viewer, sim-bevy, sim-bevy-soft)"
+description = "Shared Bevy-0.20 helpers (orbit camera + up-axis convention) for workspace consumers (cf-viewer, sim-bevy, sim-bevy-soft)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

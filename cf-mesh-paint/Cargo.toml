@@ -1,6 +1,6 @@
 [package]
 name = "cf-mesh-paint"
-description = "Reusable Bevy-0.18 brush-painting plugin over the mesh-select primitive — register paintable bodies, brush face regions, read back the painted face-id set"
+description = "Reusable Bevy-0.20 brush-painting plugin over the mesh-select primitive — register paintable bodies, brush face regions, read back the painted face-id set"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

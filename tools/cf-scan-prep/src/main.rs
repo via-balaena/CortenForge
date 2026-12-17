@@ -2394,7 +2394,7 @@ fn block_orbit_input_when_over_egui(
     mut scroll: ResMut<AccumulatedMouseScroll>,
 ) -> bevy::ecs::error::Result {
     let ctx = contexts.ctx_mut()?;
-    if ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui() {
+    if cf_viewer::ui::pointer_over_egui(ctx) {
         motion.delta = Vec2::ZERO;
         scroll.delta = Vec2::ZERO;
     }
@@ -2479,7 +2479,7 @@ fn exit_on_esc(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>
 /// Right-side egui sidebar carrying the scan-prep panels + bottom
 /// status bar. Renders the currently-implemented set of collapsing
 /// sections (one `render_*_section` call per section, in spec-mockup
-/// order) inside a single `SidePanel` per the spec's window-layout
+/// order) inside a single `Panel::right` per the spec's window-layout
 /// mockup (`docs/SCAN_PREP_DESIGN.md` §Window layout). Adding a new
 /// panel = add a new `render_*_section` function + a single call here.
 // `Result` is shadowed by `use anyhow::Result` at the top of this file;
@@ -2567,6 +2567,7 @@ fn scan_prep_panel(
                     );
                 });
         });
+    cf_viewer::ui::record_free_viewport_rect(ctx, root.available_rect_before_wrap());
     Ok(())
 }
 
