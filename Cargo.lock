@@ -1821,19 +1821,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cf-acres"
-version = "0.9.0"
-dependencies = [
- "cf-electrolysis",
- "cf-nebraska",
- "cf-nitrogen",
- "cf-storage",
- "cf-tillage",
- "cf-wind",
- "sha2",
-]
-
-[[package]]
 name = "cf-anthro"
 version = "0.9.0"
 dependencies = [
@@ -1972,13 +1959,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cf-electrolysis"
-version = "0.9.0"
-dependencies = [
- "cf-wind",
-]
-
-[[package]]
 name = "cf-fsu-geometry"
 version = "0.9.0"
 dependencies = [
@@ -2057,21 +2037,6 @@ name = "cf-msk-lib"
 version = "0.9.0"
 dependencies = [
  "nalgebra 0.34.2",
-]
-
-[[package]]
-name = "cf-nebraska"
-version = "0.9.0"
-
-[[package]]
-name = "cf-nitrogen"
-version = "0.9.0"
-dependencies = [
- "cf-electrolysis",
- "cf-storage",
- "cf-tillage",
- "cf-wind",
- "sha2",
 ]
 
 [[package]]
@@ -2181,14 +2146,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cf-storage"
-version = "0.9.0"
-dependencies = [
- "cf-electrolysis",
- "cf-wind",
-]
-
-[[package]]
 name = "cf-studio"
 version = "0.9.0"
 dependencies = [
@@ -2234,17 +2191,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cf-tillage"
-version = "0.9.0"
-dependencies = [
- "cf-electrolysis",
- "cf-nebraska",
- "cf-storage",
- "cf-wind",
- "sha2",
-]
-
-[[package]]
 name = "cf-trike"
 version = "0.9.0"
 dependencies = [
@@ -2273,10 +2219,6 @@ dependencies = [
  "cortenforge-mesh-types",
  "tempfile",
 ]
-
-[[package]]
-name = "cf-wind"
-version = "0.9.0"
 
 [[package]]
 name = "cfg-if"
