@@ -1304,7 +1304,9 @@ mod tests {
         let mut b = hi;
         for _ in 0..64 {
             let m = f64::midpoint(a, b);
-            if sdf.evaluate(&(base_world + m * lateral_unit)) <= 1.0e-12 {
+            let val = sdf.evaluate(&(base_world + m * lateral_unit));
+            assert!(val.is_finite(), "non-finite plug SDF at m={m}: {val}");
+            if val <= 1.0e-12 {
                 a = m;
             } else {
                 b = m;

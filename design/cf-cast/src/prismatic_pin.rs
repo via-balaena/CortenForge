@@ -809,7 +809,12 @@ mod tests {
         let mut b = hi;
         for _ in 0..64 {
             let m = f64::midpoint(a, b);
-            if sdf.evaluate(&Point3::new(m, y, 0.0)) <= 1.0e-12 {
+            let val = sdf.evaluate(&Point3::new(m, y, 0.0));
+            assert!(
+                val.is_finite(),
+                "non-finite prismatic pin SDF at x={m}, y={y}: {val}"
+            );
+            if val <= 1.0e-12 {
                 a = m;
             } else {
                 b = m;

@@ -189,6 +189,12 @@ mod tests {
     use super::*;
 
     fn mesh_bounds_mm(mesh: &IndexedMesh) -> (Point3<f64>, Point3<f64>) {
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "dowel mesh contains non-finite vertices"
+        );
         let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
         let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         for v in &mesh.vertices {
@@ -315,6 +321,12 @@ mod tests {
             let mesh = build_dowel_array_mesh(&spec, 1, 0.0).unwrap();
 
             let r_mm = spec.diameter_m / 2.0 * 1000.0;
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| v.coords.iter().all(|c| c.is_finite())),
+                "[{label}] dowel mesh contains non-finite vertices"
+            );
             let tip_mm = mesh
                 .vertices
                 .iter()
@@ -363,6 +375,12 @@ mod tests {
         );
         // And the clamp must leave real bearing surface, not a bare cone.
         let r_mm = tiny.diameter_m / 2.0 * 1000.0;
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "clamped-chamfer dowel contains non-finite vertices"
+        );
         let widest = mesh
             .vertices
             .iter()
@@ -386,6 +404,12 @@ mod tests {
         let c_mm = DOWEL_TIP_CHAMFER_M * 1000.0;
 
         // Vertices are mm; the dowel spans z = 0 .. length.
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "chamfered dowel contains non-finite vertices"
+        );
         let radius_at = |z_target: f64| -> f64 {
             mesh.vertices
                 .iter()

@@ -490,6 +490,13 @@ mod tests {
 
     /// Maximum distance from any true corner to its closest mesh vertex.
     fn max_corner_deviation(mesh: &AttributedMesh, true_corners: &[Point3<f64>]) -> f64 {
+        assert!(
+            mesh.geometry
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "mesh contains non-finite vertices"
+        );
         true_corners
             .iter()
             .map(|tc| {

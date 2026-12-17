@@ -104,11 +104,16 @@ fn extreme_vertex(
     let mut best = origin;
     let mut best_proj = f64::MIN;
     for v in &mesh.vertices {
+        assert!(
+            v.coords.iter().all(|c| c.is_finite()),
+            "mesh contains non-finite vertex: {v:?}"
+        );
         let d = v - origin;
         if d.dot(&lateral).abs() > near_lateral || d.norm() > max_radius {
             continue; // off the mid-sagittal plane, or outside the target region
         }
         let proj = d.dot(&dir);
+        assert!(proj.is_finite(), "non-finite projection: {proj}");
         if proj > best_proj {
             best_proj = proj;
             best = *v;
@@ -295,6 +300,10 @@ fn l4_l5_ligament_tension_is_pull_only_and_restoring() {
             let len = data.ten_length[t];
             let hi = model.tendon_lengthspring[2 * t + 1];
             let k = model.tendon_stiffness[t];
+            assert!(
+                len.is_finite() && hi.is_finite() && k.is_finite(),
+                "non-finite tendon parameters: len={len}, hi={hi}, k={k}"
+            );
             (k * (len - hi)).max(0.0)
         };
         let world = |name: &str| {
@@ -348,6 +357,10 @@ fn l4_l5_ligament_tension_is_pull_only_and_restoring() {
             (s.t_all, s.len_all, slack_all),
             (s.t_isp, s.len_isp, slack_isp),
         ] {
+            assert!(
+                length.is_finite() && slack_len.is_finite(),
+                "non-finite tendon length: length={length}, slack={slack_len}"
+            );
             let predicted = (K * (length - slack_len)).max(0.0);
             assert!(
                 (predicted - tension).abs() < 1e-6 * K.max(1.0),

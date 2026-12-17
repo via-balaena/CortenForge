@@ -260,6 +260,12 @@ fn bounding_radius_ellipsoid() {
 #[test]
 fn bounding_radius_convex_mesh() {
     let hull = make_tetrahedron_hull();
+    assert!(
+        hull.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "convex hull contains non-finite vertices"
+    );
     let expected = hull
         .vertices
         .iter()
@@ -332,6 +338,12 @@ fn aabb_ellipsoid() {
 #[test]
 fn aabb_convex_mesh_delegates_to_hull() {
     let hull = make_tetrahedron_hull();
+    assert!(
+        hull.vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "convex hull contains non-finite vertices"
+    );
     let expected = hull.aabb();
     let s = Shape::convex_mesh(hull);
     let aabb = s.aabb();

@@ -137,6 +137,22 @@ fn vertex_keys_unsorted(mesh: &IndexedMesh) -> Vec<(i64, i64, i64)> {
 }
 
 /// Distance from `p` to the nearest point of any triangle of `mesh`.
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
 fn distance_to_surface(p: nalgebra::Vector3<f64>, mesh: &IndexedMesh) -> f64 {
     mesh.faces
         .iter()
@@ -144,7 +160,7 @@ fn distance_to_surface(p: nalgebra::Vector3<f64>, mesh: &IndexedMesh) -> f64 {
             let [a, b, c] = f.map(|i| mesh.vertices[i as usize].coords);
             (p - closest_on_triangle(p, a, b, c)).norm()
         })
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, min_or_nan)
 }
 
 /// The closest point to `p` on triangle `abc` (Ericson, Real-Time Collision
@@ -201,8 +217,8 @@ fn bounds(mesh: &IndexedMesh) -> ([f64; 3], [f64; 3]) {
     let mut hi = [f64::NEG_INFINITY; 3];
     for v in &mesh.vertices {
         for (k, x) in [v.x, v.y, v.z].into_iter().enumerate() {
-            lo[k] = lo[k].min(x);
-            hi[k] = hi[k].max(x);
+            lo[k] = min_or_nan(lo[k], x);
+            hi[k] = max_or_nan(hi[k], x);
         }
     }
     (lo, hi)
@@ -215,8 +231,8 @@ fn compare_meshes(a: &IndexedMesh, b: &IndexedMesh) -> Verdict {
     let same_count = a.faces.len() == b.faces.len();
     let same_volume = (va - vb).abs() <= VOLUME_REL_TOL * va.abs().max(vb.abs());
     let bounds_moved = (0..3)
-        .map(|k| (ba.0[k] - bb.0[k]).abs().max((ba.1[k] - bb.1[k]).abs()))
-        .fold(0.0_f64, f64::max);
+        .map(|k| max_or_nan((ba.0[k] - bb.0[k]).abs(), (ba.1[k] - bb.1[k]).abs()))
+        .fold(0.0_f64, max_or_nan);
     let same_bounds = bounds_moved <= WELD_TOLERANCE_M * 1000.0;
     if same_vertices && same_count && same_volume && same_bounds {
         return Verdict::SameSolid;
@@ -239,7 +255,8 @@ fn compare_meshes(a: &IndexedMesh, b: &IndexedMesh) -> Verdict {
             .into_iter()
             .map(|p| distance_to_surface(p, b))
             .chain(only(b, &ka).into_iter().map(|p| distance_to_surface(p, a)));
-        let (unmatched, max_offset_mm) = offsets.fold((0, 0.0_f64), |(n, m), d| (n + 1, m.max(d)));
+        let (unmatched, max_offset_mm) =
+            offsets.fold((0, 0.0_f64), |(n, m), d| (n + 1, max_or_nan(m, d)));
         if unmatched > 0 && max_offset_mm <= ON_SURFACE_MM {
             return Verdict::SameSurface {
                 unmatched,

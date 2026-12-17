@@ -803,8 +803,14 @@ mod tests {
         let mut max_perbody_drift = 0.0_f64;
         for i in 0..=120 {
             let z = -0.02 + 0.07 * f64::from(i) / 120.0;
-            max_shared_drift = max_shared_drift.max((plug_disp(z) - body_shared_disp(z)).abs());
-            max_perbody_drift = max_perbody_drift.max((plug_disp(z) - body_perbody_disp(z)).abs());
+            let shared_d = (plug_disp(z) - body_shared_disp(z)).abs();
+            let perbody_d = (plug_disp(z) - body_perbody_disp(z)).abs();
+            assert!(
+                shared_d.is_finite() && perbody_d.is_finite(),
+                "non-finite ring drift at z={z}: shared={shared_d}, perbody={perbody_d}"
+            );
+            max_shared_drift = max_shared_drift.max(shared_d);
+            max_perbody_drift = max_perbody_drift.max(perbody_d);
         }
 
         // Fix: the shared frame makes the displacement IDENTICAL → wall constant.

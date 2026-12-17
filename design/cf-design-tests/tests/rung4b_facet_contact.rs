@@ -123,16 +123,32 @@ fn contact(a: &Arc<SdfGrid>, b: &Arc<SdfGrid>) -> Vec<SdfContact> {
     )
 }
 
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
+const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
 fn max_pen(cs: &[SdfContact]) -> f64 {
-    cs.iter().map(|c| c.penetration).fold(0.0_f64, f64::max)
+    cs.iter().map(|c| c.penetration).fold(0.0_f64, max_or_nan)
 }
 
 /// Closest any contact in the set gets to *either* body center — the localization
 /// discriminator (large = the contact set stays away from both bodies).
 fn nearest_to_a_body(cs: &[SdfContact], b0: Point3<f64>, b1: Point3<f64>) -> f64 {
     cs.iter()
-        .map(|c| (c.point - b0).norm().min((c.point - b1).norm()))
-        .fold(f64::MAX, f64::min)
+        .map(|c| min_or_nan((c.point - b0).norm(), (c.point - b1).norm()))
+        .fold(f64::MAX, min_or_nan)
 }
 
 #[test]
@@ -150,7 +166,10 @@ fn l4_l5_facet_contact_localizes_to_the_joints_not_the_bodies() {
         Aabb::from_points(l4.vertices.iter()),
         Aabb::from_points(l5.vertices.iter()),
     );
-    let (z_lo, z_hi) = (a4.min.z.max(a5.min.z), a4.max.z.min(a5.max.z));
+    let (z_lo, z_hi) = (
+        max_or_nan(a4.min.z, a5.min.z),
+        min_or_nan(a4.max.z, a5.max.z),
+    );
     println!(
         "z-overlap band = [{z_lo:.1}, {z_hi:.1}]  ({:.1} mm)",
         z_hi - z_lo
@@ -180,12 +199,13 @@ fn l4_l5_facet_contact_localizes_to_the_joints_not_the_bodies() {
     let mut at = Point3::origin();
     for v in &l4.vertices {
         let d = o5.evaluate(*v);
+        assert!(d.is_finite(), "non-finite L5 SDF at {v:?}: {d}");
         if d < facet_gap {
             facet_gap = d;
             at = *v;
         }
     }
-    let approach_to_body = (at - b4).norm().min((at - b5).norm());
+    let approach_to_body = min_or_nan((at - b4).norm(), (at - b5).norm());
     println!(
         "closest L4<->L5 signed approach = {facet_gap:.3} mm at ({:.1},{:.1},{:.1}); \
          {approach_to_body:.1} mm from nearest body center",
@@ -208,8 +228,10 @@ fn l4_l5_facet_contact_localizes_to_the_joints_not_the_bodies() {
     //     this measures the disc gap, it does not assume it.)
     let mut body_sep = f64::MAX;
     for v in &l4.vertices {
-        if (v - b4).norm() <= BODY_PROBE_R {
-            body_sep = body_sep.min(o5.evaluate(*v));
+        let dist_b4 = (v - b4).norm();
+        assert!(dist_b4.is_finite(), "non-finite vertex distance at {v:?}");
+        if dist_b4 <= BODY_PROBE_R {
+            body_sep = min_or_nan(body_sep, o5.evaluate(*v));
         }
     }
     println!("surface separation at the vertebral body = {body_sep:.2} mm (the disc space)");
@@ -237,8 +259,8 @@ fn l4_l5_facet_contact_localizes_to_the_joints_not_the_bodies() {
     );
     let cc_x = cc.iter().map(|c| c.point.x);
     let (cc_xmin, cc_xmax) = (
-        cc_x.clone().fold(f64::MAX, f64::min),
-        cc_x.fold(f64::MIN, f64::max),
+        cc_x.clone().fold(f64::MAX, min_or_nan),
+        cc_x.fold(f64::MIN, max_or_nan),
     );
     println!(
         "[concave] n={} maxpen={cc_pen:.2} nearest-body={cc_near:.1} x[{cc_xmin:.1},{cc_xmax:.1}]",
@@ -275,7 +297,7 @@ fn l4_l5_facet_contact_localizes_to_the_joints_not_the_bodies() {
         "hull collider must engage to compare against it"
     );
     assert!(
-        hh_pen > 10.0 && hh_pen > 5.0 * cc_pen.max(0.1),
+        hh_pen > 10.0 && hh_pen > 5.0 * max_or_nan(cc_pen, 0.1),
         "hull jams the envelope far deeper than the light concave facet contact \
          (hull {hh_pen:.2} mm vs concave {cc_pen:.2} mm)"
     );

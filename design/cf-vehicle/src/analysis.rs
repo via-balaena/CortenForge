@@ -514,15 +514,19 @@ mod tests {
         }
         for spec in specs {
             let (mut lo, mut hi) = (0.0_f64, 10.0_f64);
+            let hi_n = CorneringLoads::at(&spec, hi).inner_wheel_n;
             assert!(
-                !CorneringLoads::at(&spec, hi)
-                    .inner_wheel_n
-                    .is_sign_positive(),
-                "10 g must be past the threshold for any sane trike"
+                hi_n.is_finite() && !hi_n.is_sign_positive(),
+                "10 g must be past the threshold for any sane trike (got {hi_n})"
             );
             for _ in 0..200 {
                 let mid = f64::midpoint(lo, hi);
-                if CorneringLoads::at(&spec, mid).inner_wheel_n > 0.0 {
+                let mid_n = CorneringLoads::at(&spec, mid).inner_wheel_n;
+                assert!(
+                    mid_n.is_finite(),
+                    "non-finite inner_wheel_n at {mid} g: {mid_n}"
+                );
+                if mid_n > 0.0 {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -723,8 +727,12 @@ mod tests {
             track_m: 0.92,
             ..TrikeSpec::iter1()
         };
+        let as_delta_loads = CorneringLoads::at(&as_delta, 0.5);
         assert!(
-            !CorneringLoads::at(&as_delta, 0.5).slides_before_it_tips(1.00),
+            rollover_threshold_g(&as_delta).is_finite() && as_delta_loads.inner_wheel_n.is_finite()
+        );
+        assert!(
+            !as_delta_loads.slides_before_it_tips(1.00),
             "the same widened track must NOT rescue the delta"
         );
     }
@@ -905,7 +913,11 @@ mod tests {
             roll: Some(RollCompliance::from_wheel_rate(96.0, 0.20, 20_000.0, 0.92)),
             ..TrikeSpec::iter1()
         };
-        assert!(!CorneringLoads::at(&widened, 0.5).slides_before_it_tips(1.00));
+        let widened_loads = CorneringLoads::at(&widened, 0.5);
+        assert!(
+            rollover_threshold_g(&widened).is_finite() && widened_loads.inner_wheel_n.is_finite()
+        );
+        assert!(!widened_loads.slides_before_it_tips(1.00));
     }
 
     #[test]

@@ -114,6 +114,12 @@ mod tests {
         spec.suction_bulge_m = 0.0;
         let mesh = preview_textured_plug(&spec, 0.010, 0.040, 0.002);
         assert!(!mesh.vertices.is_empty(), "the proxy meshes");
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "smooth preview mesh contains non-finite vertices"
+        );
         // Radius is ~10 mm everywhere in the cylindrical mid-section.
         let mid: Vec<f64> = mesh
             .vertices
@@ -130,6 +136,12 @@ mod tests {
         // The default iter1 rings should leave a visible radial dip.
         let spec = CanalSpec::iter1();
         let mesh = preview_textured_plug(&spec, 0.010, 0.040, 0.0015);
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "textured preview mesh contains non-finite vertices"
+        );
         let radii: Vec<f64> = mesh
             .vertices
             .iter()

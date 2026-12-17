@@ -183,7 +183,7 @@ fn l4_settles_on_a_plane_as_a_rigid_body() {
         .iter()
         .take(ncon)
         .map(|c| -c.dist)
-        .fold(0.0_f64, f64::max);
+        .fold(0.0_f64, sim_bridge::max_or_nan);
     let any_nan = data.qpos.iter().any(|q| q.is_nan());
     println!(
         "[final] com_z={final_com_z:.4} (from {initial_com_z:.4})  lin={lin:.5} ang={ang:.5}  \

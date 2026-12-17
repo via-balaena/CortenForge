@@ -678,6 +678,13 @@ fn g7_subtract_extra_component_is_an_inward_wound_internal_cavity() {
              signed_volume {volume} — a positive value would mean detached solid debris",
         );
 
+        assert!(
+            host_mesh
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "cell {cell}: host_mesh contains non-finite vertices"
+        );
         let inside = |pick: fn(&nalgebra::Point3<f64>) -> f64| {
             let (lo, hi) = sub.vertices.iter().fold((f64::MAX, f64::MIN), |(l, h), v| {
                 (l.min(pick(v)), h.max(pick(v)))

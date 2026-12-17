@@ -448,6 +448,10 @@ mod tests {
             #[allow(clippy::cast_precision_loss)]
             let z = f64::from(i).mul_add(0.7, 3.0);
             let val = p.solid().evaluate(&Point3::new(0.0, 0.0, z));
+            assert!(
+                val.is_finite(),
+                "non-finite infilled link SDF at z={z}: {val}"
+            );
             if val < 0.0 {
                 has_inside = true;
             } else {

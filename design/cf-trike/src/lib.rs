@@ -1705,6 +1705,13 @@ mod tests {
         let solid = parts.iter().find(|p| p.name() == part).unwrap().solid();
         let probe = solid.mesh(RIDER_PROBE_MM).geometry;
         assert!(!probe.vertices.is_empty(), "{part} meshed to nothing");
+        assert!(
+            probe
+                .vertices
+                .iter()
+                .all(|v| v.coords.iter().all(|c| c.is_finite())),
+            "{part} mesh contains non-finite vertices"
+        );
         let face = t.origins[panel] + normal * SEAT_PANEL_HALF_MM;
         let origin = t.origins[part];
         let behind = probe
@@ -1860,7 +1867,9 @@ mod tests {
             let mut widest = 0.0_f64;
             for i in 0..=400 {
                 let y = f64::from(i) * 0.5;
-                if solid.evaluate(&Point3::new(r, y, 0.0)) < 0.0 {
+                let d = solid.evaluate(&Point3::new(r, y, 0.0));
+                assert!(d.is_finite(), "non-finite wheel SDF at r={r}, y={y}: {d}");
+                if d < 0.0 {
                     widest = y;
                 }
             }

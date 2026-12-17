@@ -67,7 +67,13 @@ fn max_pen(contacts: &[SdfContact]) -> f64 {
     contacts
         .iter()
         .map(|c| c.penetration)
-        .fold(0.0_f64, f64::max)
+        .fold(0.0_f64, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        })
 }
 
 #[test]

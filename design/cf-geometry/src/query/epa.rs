@@ -630,6 +630,7 @@ mod tests {
             if let Some(p) = epa_penetration(&a, &b, 35, 1e-6) {
                 overlaps += 1;
                 let off = (p.point_a - p.point_b - p.normal * p.depth).norm();
+                assert!(off.is_finite(), "non-finite EPA witness residual: {off}");
                 worst = worst.max(off);
             }
         }

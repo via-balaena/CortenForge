@@ -1795,6 +1795,7 @@ fn infill_has_lattice_inside() {
     for i in 0..10 {
         let x = f64::from(i).mul_add(0.6, -3.0);
         let val = infilled.evaluate(&Point3::new(x, 0.0, 0.0));
+        assert!(val.is_finite(), "non-finite infill SDF at x={x}: {val}");
         if val < 0.0 {
             has_inside = true;
         }
@@ -2167,6 +2168,13 @@ fn mesh_to_tolerance_keeps_its_faces_near_the_surface() {
 /// coarse one understates the answer — measuring a sampling error with a sparse
 /// sample is the same mistake twice.
 fn worst_surface_stray(mesh: &AttributedMesh, shape: &Solid, n: u8) -> f64 {
+    assert!(
+        mesh.geometry
+            .vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "mesh contains non-finite vertices"
+    );
     let mut worst = 0.0_f64;
     for face in &mesh.geometry.faces {
         let corners = face.map(|vi| mesh.geometry.vertices[vi as usize]);
@@ -2178,7 +2186,12 @@ fn worst_surface_stray(mesh: &AttributedMesh, shape: &Solid, n: u8) -> f64 {
                 let point = Point3::from(
                     corners[0].coords * u + corners[1].coords * v + corners[2].coords * w,
                 );
-                worst = worst.max(shape.evaluate(&point).abs());
+                let stray = shape.evaluate(&point).abs();
+                assert!(
+                    stray.is_finite(),
+                    "non-finite surface stray at {point:?}: {stray}"
+                );
+                worst = worst.max(stray);
             }
         }
     }
@@ -2210,6 +2223,13 @@ fn outward_at(shape: &Solid, point: &Point3<f64>) -> Vector3<f64> {
 /// Faces wound into the solid rather than out of it, ignoring slivers whose
 /// normal direction is numerical noise.
 fn faces_wound_inward(mesh: &AttributedMesh, shape: &Solid) -> usize {
+    assert!(
+        mesh.geometry
+            .vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "mesh contains non-finite vertices"
+    );
     mesh.geometry
         .faces
         .iter()
@@ -2222,6 +2242,10 @@ fn faces_wound_inward(mesh: &AttributedMesh, shape: &Solid) -> usize {
             let centroid =
                 Point3::from((corners[0].coords + corners[1].coords + corners[2].coords) / 3.0);
             let outward = outward_at(shape, &centroid);
+            assert!(
+                outward.iter().all(|c| c.is_finite()),
+                "non-finite outward gradient at {centroid:?}: {outward:?}"
+            );
             // An unusable outward direction is an abstention, not a verdict.
             outward.norm() > 1e-9 && normal.dot(&outward) <= 0.0
         })
@@ -2294,6 +2318,13 @@ fn mesh_to_tolerance_winds_every_face_outward() {
 
 /// Faces of exactly zero area — degenerate triangles that no consumer can use.
 fn zero_area_faces(mesh: &AttributedMesh) -> usize {
+    assert!(
+        mesh.geometry
+            .vertices
+            .iter()
+            .all(|v| v.coords.iter().all(|c| c.is_finite())),
+        "mesh contains non-finite vertices"
+    );
     mesh.geometry
         .faces
         .iter()

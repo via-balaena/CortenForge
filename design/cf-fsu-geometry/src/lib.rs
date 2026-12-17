@@ -1679,11 +1679,12 @@ mod tests {
 
         let nearer = {
             let (p4, p5) = (o4.closest_point(node), o5.closest_point(node));
-            if (p4 - node).norm_squared() <= (p5 - node).norm_squared() {
-                p4
-            } else {
-                p5
-            }
+            let (d4, d5) = ((p4 - node).norm_squared(), (p5 - node).norm_squared());
+            assert!(
+                d4.is_finite() && d5.is_finite(),
+                "non-finite closest_point distance: d4={d4}, d5={d5}"
+            );
+            if d4 <= d5 { p4 } else { p5 }
         };
         let d = nearer - node;
         let (distance, alignment) = (d.norm(), (d.dot(&si) / d.norm()).abs());
@@ -1747,7 +1748,12 @@ mod tests {
                 r_untouched += radius(*v0);
             } else {
                 // A moved vertex MUST sit on the nearer vertebra surface — the contract.
-                let d = o4.evaluate(*v).abs().min(o5.evaluate(*v).abs());
+                let (d4, d5) = (o4.evaluate(*v).abs(), o5.evaluate(*v).abs());
+                assert!(
+                    d4.is_finite() && d5.is_finite(),
+                    "non-finite bone SDF at {v:?}: d4={d4}, d5={d5}"
+                );
+                let d = d4.min(d5);
                 assert!(
                     d < 1e-3,
                     "a moved vertex must land on a bone, got |sdf|={d:.4}"

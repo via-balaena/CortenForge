@@ -423,6 +423,7 @@ mod tests {
                 for i in 0..=20_000u32 {
                     let t = f64::from(i) / 20_000.0;
                     let d = nalgebra::distance_squared(p, &cr_point(p0, p1, p2, p3, t));
+                    assert!(d.is_finite(), "non-finite brute curve distance: {d}");
                     best = best.min(d);
                 }
             }
@@ -438,7 +439,9 @@ mod tests {
                     0.0,
                 );
                 let got = nalgebra::distance(&p, &closest_point_on_catmull_rom(&cps, &p));
-                max_err = max_err.max(got - brute(&p));
+                let err = got - brute(&p);
+                assert!(err.is_finite(), "non-finite curve error at {p:?}: {err}");
+                max_err = max_err.max(err);
             }
         }
         // Search never reports farther than ground truth (bounded by the brute

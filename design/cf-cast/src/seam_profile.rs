@@ -811,9 +811,16 @@ mod tests {
             let nc = pc.outward_normal_at(s);
             let nn = pn.outward_normal_at(s);
             let dot = (nc.x * nn.x + nc.z * nn.z).clamp(-1.0, 1.0);
-            max_norm_err = max_norm_err.max(dot.acos().to_degrees());
-            max_curv_err = max_curv_err.max((pc.curvature_at(s) - pn.curvature_at(s)).abs() * r);
-            max_noisy_curv = max_noisy_curv.max(pn.curvature_at(s) * r);
+            let norm_err = dot.acos().to_degrees();
+            let curv_err = (pc.curvature_at(s) - pn.curvature_at(s)).abs() * r;
+            let noisy_curv = pn.curvature_at(s) * r;
+            assert!(
+                norm_err.is_finite() && curv_err.is_finite() && noisy_curv.is_finite(),
+                "non-finite seam profile derivatives at s={s}: norm_err={norm_err}, curv_err={curv_err}, noisy_curv={noisy_curv}"
+            );
+            max_norm_err = max_norm_err.max(norm_err);
+            max_curv_err = max_curv_err.max(curv_err);
+            max_noisy_curv = max_noisy_curv.max(noisy_curv);
         }
         // Normals stay well-aligned, curvature stays close to the clean 1/r, and
         // crucially the noise NEVER spikes curvature to a corner-like value

@@ -62,7 +62,13 @@ fn bore_through_real_l4() {
         let mut p = cps2.clone();
         p[1].y += dy;
         let pipe = Solid::pipe_spline(p, radius);
-        probe_oracle.eval(probe).max(-pipe.evaluate(&probe))
+        let a = probe_oracle.eval(probe);
+        let b = -pipe.evaluate(&probe);
+        assert!(
+            a.is_finite() && b.is_finite(),
+            "non-finite bore field at dy={dy}: bone={a}, -pipe={b}"
+        );
+        a.max(b)
     };
     let fd = |eps: f64| (field_at(eps) - field_at(-eps)) / (2.0 * eps);
     let d3 = fd(1e-3);
