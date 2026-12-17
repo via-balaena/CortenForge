@@ -1,6 +1,6 @@
 # Disclaimer
 
-CortenForge — including the **Cendrillon** application — is general-purpose
+CortenForge is general-purpose
 research and engineering software, provided by Via Balaena **AS IS** under its
 open-source license ([MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) for
 most crates; [Apache-2.0](LICENSE-APACHE) alone for crates carrying Apache-2.0

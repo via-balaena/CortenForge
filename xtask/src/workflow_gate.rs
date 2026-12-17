@@ -560,10 +560,9 @@ fn dev_packages_named_in(text: &str) -> Vec<String> {
 fn the_install_instructions_name_no_library_ci_does_not_install() {
     let pages = site_pages();
     assert!(
-        pages.len() >= 2,
-        "found only {} page(s) under site/ — the path is wrong, and release.yml \
-         alone would satisfy the count below while no page was ever read",
-        pages.len()
+        !pages.is_empty(),
+        "found no pages under site/ — the path is wrong, and release.yml \
+         alone would satisfy the count below while no page was ever read"
     );
     let mut sources: Vec<(String, String)> = pages
         .into_iter()

@@ -16,37 +16,8 @@ members = [
 
     # Workspace-wide visual-review viewer (replaces f3d + MeshLab for static artifacts)
     "cf-viewer",
-    # Stage 2.5 scan-preprocessing GUI tool — see `docs/SCAN_PREP_DESIGN.md`.
-    "tools/cf-scan-prep",
-    # Headless, Bevy-free mesh-editing core extracted from cf-scan-prep so
-    # both the Bevy tool and CortenForge Studio drive the same algorithms.
+    # Headless, Bevy-free mesh-editing core for scan cleanup and capping.
     "tools/cf-scan-prep-core",
-    # Scan → cast bridge CLI; consumes cf-scan-prep outputs + cast.toml,
-    # writes v2.1 mold pieces + plugs + procedure.md.
-    "tools/cf-cast-cli",
-    # Headless workflow core for the guided scan→cast Studio wizard.
-    # The CLI + the Cendrillon GUI are thin clients over this. See MISSION.md.
-    "tools/cf-studio-core",
-    # SDK-boundary orchestrator for Studio — runs the workflow steps by
-    # calling the SDK crates; built on cf-studio-core.
-    "tools/cf-studio-engine",
-    # Headless CLI frontend for Studio — thin client over the engine +
-    # the Project state machine; the Cendrillon GUI's behavioral reference.
-    "tools/cf-studio",
-    # Polished/accessible Bevy + egui GUI frontend for Studio (the product
-    # surface) — a thin client over the engine, like the CLI.
-    "tools/cf-studio-gui",
-    # Layered-silicone-device design + testing suite (Bevy + egui GUI).
-    # Consumes cf-scan-prep outputs; produces a `<scan>.design.toml`
-    # that cf-cast-cli will consume (slice 9). The meat of the program
-    # per the user 2026-05-13. See `docs/ENGINEERING_SUITE_DESIGN.md`.
-    "tools/cf-device-design",
-    # Sim-research viewer (Phase 2 of the sim-decouple refactor).
-    # Phase 2 ships a skeleton: scan + centerline overlay + layer-
-    # stack readout panel consuming `cf-device-types`. Phase 3 moves
-    # the insertion-sim + heat-map + sliding-intruder rendering from
-    # cf-device-design. See `docs/SIM_DECOUPLE_REFACTOR_PLAN.md` §4.
-    "tools/cf-sim-research",
     # Native Bevy Design↔Simulate studio for the L4–L5 Functional Spinal
     # Unit: paint the two endplate patches, loft + solve the coupled FSU
     # (disc bushing + ligaments + facet contact), and replay the
@@ -176,15 +147,8 @@ members = [
     # standardization layout (row 19) — singleton domain, one validation
     # superset (constitutive table vs closed-form NH; no solver/mesh).
     "examples/sim-soft/material/stress-test",
-    "examples/sim-soft/layered-silicone-device",
-    "examples/sim-soft/scan-fit-3layer-sleeve",
-    "examples/sim-soft/scan-fit-3layer-sleeve-ramp",
-    "examples/sim-soft/scan-fit-3layer-sleeve-yeoh-ramp",
-    "examples/sim-soft/scan-fit-3layer-sleeve-yeoh-axial-zoned-ramp",
-    "examples/sim-soft/scan-fit-3layer-sleeve-yeoh-axial-zoned-ramp-open-mouth",
 
     # Physical-cast tooling (Track F)
-    "examples/cast/layered-silicone-device-v2-scan-curve-following",
     # The wheel: a PU tire cast onto a printed rim. A VALIDATOR — it asserts an
     # oracle, so CI runs the export rather than type-checking it.
     "examples/cast/wheel",
@@ -221,21 +185,7 @@ members = [
 
     # Shared device-design domain types (cavity + layer-stack state,
     # scan resources, sim-design projection, slacker recipe data).
-    # Lifted from `tools/cf-device-design/src/main.rs` per
-    # `docs/SIM_DECOUPLE_REFACTOR_PLAN.md` §3 (A1 Phase 1) so the
-    # future `tools/cf-sim-research/` binary can describe a layered-
-    # silicone device the same way as `tools/cf-device-design/`.
     "design/cf-device-types",
-
-    # Shared device-side geometric primitives (cached SDF + per-iso
-    # marching-cubes extraction, cavity-render helpers, clip-plane
-    # material/plugin/state). Lifted from
-    # `tools/cf-device-design/src/{sdf_layers.rs,clip_plane.rs,main.rs}`
-    # per `docs/archive/SIM_DECOUPLE_PHASE_3_RECON.md` §2.5.b-d (Phase 2.5
-    # mini-arc) so cf-device-design and cf-sim-research share one
-    # compute + rendering surface for cavity/layer extraction +
-    # clipping.
-    "design/cf-device-geometry",
 
     # Simulation domain - Layer 0 (Bevy-free)
     "sim/L0/autograd",
@@ -547,45 +497,21 @@ cf-design-tests = { path = "design/cf-design-tests" }
 # Cast tooling
 cf-cast = { path = "design/cf-cast" }
 
-# Scan→cast bridge — consumed as a LIBRARY by cf-studio-engine
-# (`run()` for mold generation + `parse_centerline_from_prep_toml`).
-# Also builds the `cf-cast-cli` binary.
-cf-cast-cli = { path = "tools/cf-cast-cli" }
-
-
 # The SDK facade — apps depend on this single crate (see MISSION.md).
 # default-features off at the workspace baseline so each consumer opts into
 # only the SDK domains it uses (see the facade's `[features]`); members add
 # `features = [...]`. A direct `cargo add cortenforge` still gets all domains
-# via the facade's own `default`. Only cf-studio-{engine,gui} consume it.
+# via the facade's own `default`.
 cortenforge = { path = "cortenforge", version = "=0.9.0", default-features = false }
 
-# CortenForge Studio — guided scan→cast wizard (see MISSION.md).
-# cf-studio-core: headless workflow spine. cf-studio-engine: the
-# SDK-boundary orchestrator built on the spine + the SDK crates.
-cf-studio-core = { path = "tools/cf-studio-core" }
-cf-studio-engine = { path = "tools/cf-studio-engine" }
-
-# Headless mesh-editing core extracted from cf-scan-prep; consumed by the
-# cf-scan-prep Bevy tool and (later) cf-studio's live scan editor.
+# Headless mesh-editing core for scan cleanup and capping.
 cf-scan-prep-core = { path = "tools/cf-scan-prep-core", version = "=0.9.0", package = "cortenforge-scan-prep-core" }
 
 # Shared cap-plane abstraction
 cf-cap-planes = { path = "design/cf-cap-planes", version = "=0.9.0", package = "cortenforge-cap-planes" }
 
-# Shared device-design domain types (Phase 1 of the sim-decouple
-# refactor — `docs/SIM_DECOUPLE_REFACTOR_PLAN.md` §3). Lifted from
-# `tools/cf-device-design/src/main.rs` so cf-device-design (CAD) +
-# cf-sim-research (Phase 2+) describe a layered-silicone device the
-# same way.
+# Shared device-design domain types.
 cf-device-types = { path = "design/cf-device-types", version = "=0.9.0", package = "cortenforge-device-types" }
-
-# Shared device-side geometric primitives (Phase 2.5 of the
-# sim-decouple refactor — `docs/archive/SIM_DECOUPLE_PHASE_3_RECON.md`
-# §2.5.b-d). Cached SDF + iso extraction + cavity-render helpers +
-# clip-plane material/plugin/state, consumed by cf-device-design +
-# cf-sim-research.
-cf-device-geometry = { path = "design/cf-device-geometry" }
 
 # Sim domain - Layer 0 (Bevy-free)
 mujoco = { version = "0.1.0", package = "cortenforge-mj", features = ["extensions"] }
