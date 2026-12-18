@@ -309,9 +309,21 @@ impl McpServer {
 
         let tool_names: Vec<String> = self.tools.keys().cloned().collect();
         let ctx = ToolContext::new(&self.config.root, self.config.max_file_bytes, tool_names);
-        let call_result = match tool.call(&ctx, arguments) {
-            Ok(val) => CallToolResult::ok(val),
-            Err(err) => CallToolResult::error(err.to_string()),
+        let call_result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tool.call(&ctx, arguments)
+        })) {
+            Ok(Ok(val)) => CallToolResult::ok(val),
+            Ok(Err(err)) => CallToolResult::error(err.to_string()),
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("unexpected internal panic");
+                CallToolResult::error(format!(
+                    "execution error: tool `{name}` panicked internally: {msg}"
+                ))
+            }
         };
 
         serde_json::to_value(call_result).map_err(|e| {

@@ -1668,6 +1668,16 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         r#"<mujoco><size nuser_body="1000000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><option iterations="2000000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><compiler><lengthrange mode="all" inttotal="1e9" timestep="1e-6" uselimit="false"/></compiler><worldbody><body><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>"#,
+        r#"<mujoco><compiler><lengthrange mode="none" inttotal="1e9" timestep="1e-9"/></compiler><compiler><lengthrange mode="all"/></compiler><worldbody><body><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>"#,
+        r#"<mujoco><compiler><lengthrange inttotal="2000" timestep="1"/></compiler><compiler><lengthrange timestep="0.005"/></compiler><worldbody/></mujoco>"#,
+        r#"<mujoco><default><pid nsample="16777216"/></default><worldbody><body><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><pid joint="j" kp="1"/></actuator></mujoco>"#,
+        r#"<mujoco><default><orientation nsample="16777216"/></default><worldbody/></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="10"><body name="b0"><site name="s0"/><geom type="sphere" size="0.1"/></body></replicate><replicate count="10"><body name="b1"><site name="s1"/><geom type="sphere" size="0.1"/></body></replicate><replicate count="10"><body name="b2"><site name="s2"/><geom type="sphere" size="0.1"/></body></replicate><replicate count="10"><body name="b3"><site name="s3"/><geom type="sphere" size="0.1"/></body></replicate></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="1000"><body name="b0"><geom type="sphere" size="0.1"/></body></replicate><replicate count="1000"><body name="b1"><geom type="sphere" size="0.1"/></body></replicate></worldbody></mujoco>"#,
+        r#"<mujoco><asset><mesh name="m" builtin="plate" params="128 128"/></asset><worldbody><body><geom type="sdf" mesh="m"/></body></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="1000"><body name="b0"><geom type="sphere" size="0.1"/></body></replicate></worldbody><deformable><flex name="f" dim="3" body="b0" vertex="0 0 0 1 0 0 0 1 0 0 0 1" element="0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3"/></deformable></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="1000"><body name="b0"><geom type="sphere" size="0.1"/></body></replicate></worldbody><contact><exclude body1="b0" body2="b0"/><exclude body1="b0" body2="b0"/><exclude body1="b0" body2="b0"/><exclude body1="b0" body2="b0"/><exclude body1="b0" body2="b0"/><exclude body1="b0" body2="b0"/></contact></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="1000"><body name="b0"><geom type="sphere" size="0.1"/></body></replicate></worldbody><custom><tuple name="t1"/><tuple name="t2"/><tuple name="t3"/></custom></mujoco>"#,
         r#"<mujoco><sensor><user dim="500000000"/></sensor><worldbody/></mujoco>"#,
         r#"<mujoco><sensor><contact num="500000000" data="force"/></sensor><worldbody/></mujoco>"#,
         r#"<mujoco><size memory="1M" nuser_sensor="1024"/><worldbody><replicate count="1024"><body name="b"><geom name="g" type="sphere" size="0.1"/></body></replicate></worldbody><sensor><contact geom1="g" data="found"/><contact geom1="g" data="found"/><contact geom1="g" data="found"/></sensor></mujoco>"#,
@@ -1768,6 +1778,79 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         json!({ "xml": mimic_urdf, "format": "urdf" }),
     );
     assert!(err_mimic.contains("safety limit"), "got: {err_mimic}");
+
+    // Default `<muscle/>` propagates lengthrange targeting across all `<general>` actuators.
+    let mut default_muscle_lr = String::from(
+        r#"<mujoco><default><muscle/></default><worldbody><body><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator>"#,
+    );
+    for _ in 0..30 {
+        default_muscle_lr.push_str(r#"<general joint="j"/>"#);
+    }
+    default_muscle_lr.push_str("</actuator></mujoco>");
+    let err_default_muscle = call_tool_err(
+        &big_server,
+        "sim_inspect_model",
+        json!({ "xml": default_muscle_lr }),
+    );
+    assert!(
+        err_default_muscle.contains("safety limit"),
+        "got: {err_default_muscle}"
+    );
+
+    // Inline `<numeric data="..."/>` (omitted `size`) and URDF `<collision>` geom caps.
+    let huge_num_data = format!(
+        r#"<mujoco><custom><numeric name="n" data="{}"/></custom><worldbody/></mujoco>"#,
+        "0 ".repeat(10_005).trim()
+    );
+    let err_num_data = call_tool_err(
+        &big_server,
+        "sim_inspect_model",
+        json!({ "xml": huge_num_data }),
+    );
+    assert!(err_num_data.contains("safety limit"), "got: {err_num_data}");
+
+    let mut huge_urdf_cols = String::from(r#"<robot name="c"><link name="l0">"#);
+    for _ in 0..20_005 {
+        huge_urdf_cols
+            .push_str(r#"<collision><geometry><sphere radius="0.1"/></geometry></collision>"#);
+    }
+    huge_urdf_cols.push_str("</link></robot>");
+    let err_urdf_cols = call_tool_err(
+        &big_server,
+        "sim_inspect_model",
+        json!({ "xml": huge_urdf_cols, "format": "urdf" }),
+    );
+    assert!(
+        err_urdf_cols.contains("safety limit"),
+        "got: {err_urdf_cols}"
+    );
+
+    // Engine panics (e.g. IPC without discrete integrator, RK4 + invdiscrete) must return
+    // structured tool errors without crashing the MCP server.
+    let err_ipc_panic = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><option><flag ipc="enable"/></option><worldbody/></mujoco>"# }),
+    );
+    assert!(
+        err_ipc_panic.contains("discrete") || err_ipc_panic.contains("failed"),
+        "got: {err_ipc_panic}"
+    );
+    let err_rk4_inv_panic = call_tool_err(
+        &server,
+        "sim_step_rollout",
+        json!({
+            "xml": r#"<mujoco><option integrator="RK4"><flag fwdinv="enable" invdiscrete="enable"/></option><worldbody><body name="b"><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><equality><joint joint1="j"/></equality></mujoco>"#,
+            "n_steps": 1
+        }),
+    );
+    assert!(
+        err_rk4_inv_panic.contains("RK4") || err_rk4_inv_panic.contains("failed"),
+        "got: {err_rk4_inv_panic}"
+    );
+    // Server remains healthy after caught engine panics.
+    let after_panic = call_tool_ok(&server, "sdk_info", json!({}));
+    assert_eq!(after_panic["headless"], true);
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
