@@ -302,6 +302,10 @@ impl<const D: usize> CoDesignProblem for LatticeTarget<D> {
         Ok((loss, grad))
     }
 
+    fn try_evaluate_loss(&self, p: &[f64]) -> Result<f64, InfeasibleDesign> {
+        self.objective(p)
+    }
+
     // No `lower_bounds`: areas are reparametrized as `ln Aₑ` (positive by
     // construction), so nothing needs clamping.
 

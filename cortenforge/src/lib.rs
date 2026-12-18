@@ -22,6 +22,7 @@
 //! - `sim::soft` — backward-Euler soft-body FEM with IFT gradients.
 //! - `sim::coupling` — differentiable soft↔rigid coupling.
 //! - `sim::autograd` — pure-Rust `Tensor`, reverse-mode `Tape`, and Adam optimizer.
+//! - `sim::codesign` — pluggable ask–tell `DesignOptimizer` seam (`CoDesignProblem`, `ScalarObjective`, `InfeasibleDesign`, `AdamDesignOptimizer`, `FdGradientDescent`).
 //!
 //! ### Mesh processing (`feature = "mesh"`, on by default)
 //! The full mesh toolkit, one umbrella (`cortenforge::mesh`):
@@ -118,7 +119,10 @@ mod tests {
     #[test]
     fn public_paths_are_reachable() {
         #[cfg(feature = "sim")]
-        assert!(std::mem::size_of::<crate::sim::types::Pose>() < usize::MAX);
+        {
+            assert!(std::mem::size_of::<crate::sim::types::Pose>() < usize::MAX);
+            assert!(std::mem::size_of::<crate::sim::codesign::RunConfig>() < usize::MAX);
+        }
         #[cfg(feature = "mesh")]
         assert!(std::mem::size_of::<crate::mesh::types::IndexedMesh>() < usize::MAX);
         #[cfg(any(feature = "sim", feature = "fabrication"))]

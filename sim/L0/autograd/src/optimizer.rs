@@ -118,7 +118,10 @@ pub enum OptimizerConfig {
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde requires &f64
-fn serialize_grad_norm<S: serde::Serializer>(val: &f64, s: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_grad_norm<S: serde::Serializer>(
+    val: &f64,
+    s: S,
+) -> Result<S::Ok, S::Error> {
     if val.is_infinite() {
         s.serialize_none()
     } else {
@@ -126,7 +129,9 @@ fn serialize_grad_norm<S: serde::Serializer>(val: &f64, s: S) -> Result<S::Ok, S
     }
 }
 
-fn deserialize_grad_norm<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+pub(crate) fn deserialize_grad_norm<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<f64, D::Error> {
     let opt: Option<f64> = Option::deserialize(d)?;
     Ok(opt.unwrap_or(f64::INFINITY))
 }

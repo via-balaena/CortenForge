@@ -58,7 +58,7 @@ use cf_design::Sdf;
 use cf_routing::Path;
 use nalgebra::Point3;
 
-use crate::CoDesignProblem;
+use crate::{CoDesignProblem, InfeasibleDesign};
 
 /// The full control-point list `[start, interior…, end]` for the flat `[x,y,z, …]`
 /// interior coordinates in `interior`.
@@ -315,6 +315,17 @@ impl CoDesignProblem for RouteTarget {
             grad[i] = (jp - jm) / (2.0 * self.fd_eps);
         }
         (loss, grad)
+    }
+
+    fn try_evaluate_loss(&self, params: &[f64]) -> Result<f64, InfeasibleDesign> {
+        let loss = self.objective(params);
+        if loss.is_finite() {
+            Ok(loss)
+        } else {
+            Err(InfeasibleDesign::new(format!(
+                "degenerate or non-finite route objective ({loss})"
+            )))
+        }
     }
     // No `lower_bounds`: control-point coordinates are signed positions in space.
 
@@ -684,6 +695,17 @@ impl CoDesignProblem for ConduitTarget {
             grad[i] = (jp - jm) / (2.0 * self.fd_eps);
         }
         (loss, grad)
+    }
+
+    fn try_evaluate_loss(&self, params: &[f64]) -> Result<f64, InfeasibleDesign> {
+        let loss = self.objective(params);
+        if loss.is_finite() {
+            Ok(loss)
+        } else {
+            Err(InfeasibleDesign::new(format!(
+                "degenerate or non-finite conduit objective ({loss})"
+            )))
+        }
     }
     // No `lower_bounds`: the coordinates are signed positions and the radius is
     // reparametrized as `ln r` (positive by construction), so nothing needs clamping.
