@@ -2010,16 +2010,16 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         .contains("disabled in sandboxed MCP mode")
     );
     let nb_bomb = format!(
-        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="900"><body/></replicate></body></worldbody></mujoco>"#,
-        r#"<joint type="hinge"/>"#.repeat(1_500)
+        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="400"><body/></replicate></body></worldbody></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(1_700)
     );
     assert!(
         call_tool_err(&big_server, "sim_inspect_model", json!({ "xml": nb_bomb }))
             .contains("safety limit")
     );
     let broom_nd_bomb = format!(
-        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="900"><body><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></body></worldbody></mujoco>"#,
-        r#"<joint type="hinge"/>"#.repeat(1_050)
+        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="450"><body><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></body></worldbody></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(1_200)
     );
     assert!(
         call_tool_err(
@@ -2223,6 +2223,85 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             &server,
             "sim_step_rollout",
             json!({ "xml": heavy_rollout_xml, "n_steps": 100_000 })
+        )
+        .contains("safety limit")
+    );
+
+    // Heightfield full-grid raycast/collision/distance, enclosed insidesite Hausdorff,
+    // narrowphase `conbuffer` OOM, `PGS`+equality+`RK4` solver hang, and mesh-site `<touch>`.
+    let rf_hfield_pad_bomb = format!(
+        r#"<mujoco><asset><hfield name="h" nrow="200" ncol="200" size="0.001 0.001 0.001 0.001"/></asset><worldbody><geom type="hfield" hfield="h" contype="0" conaffinity="0"/><site name="s" pos="0 0 1e9" zaxis="0 0 -1"/></worldbody><sensor>{}</sensor></mujoco>"#,
+        r#"<rangefinder site="s"/>"#.repeat(50)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": rf_hfield_pad_bomb })
+        )
+        .contains("safety limit")
+    );
+    let hfield_body_dist_bomb = r#"<mujoco><asset><hfield name="h" nrow="100" ncol="100" size="1 1 10 0.1"/></asset><worldbody><body name="b1"><geom type="hfield" hfield="h" contype="0" conaffinity="0"/></body><body name="b2"><geom type="sphere" size="0.01" pos="10 10 10"/></body></worldbody><sensor><distance body1="b1" body2="b2" cutoff="11.5"/></sensor></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": hfield_body_dist_bomb })
+        )
+        .contains("safety limit")
+    );
+    let hfield_coll_bomb = r#"<mujoco><asset><hfield name="h" nrow="200" ncol="200" size="1 1 10 0.1"/></asset><worldbody><replicate count="30"><geom type="hfield" hfield="h"/></replicate><body><freejoint/><replicate count="30"><geom type="sphere" size="0.01" pos="10 10 10" margin="11.5"/></replicate></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": hfield_coll_bomb })
+        )
+        .contains("safety limit")
+    );
+    let insidesite_bomb = format!(
+        r#"<mujoco><option ccd_iterations="1000" ccd_tolerance="0"/><worldbody><site name="s" type="sphere" size="1"/><replicate count="100"><geom type="ellipsoid" size="2 1 1.5" contype="0" conaffinity="0"/></replicate></worldbody><sensor>{}</sensor></mujoco>"#,
+        r#"<insidesite enclosed="true" objtype="xbody" objname="world" site="s"/>"#.repeat(10)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": insidesite_bomb })
+        )
+        .contains("safety limit")
+    );
+    let conbuffer_box_bomb = r#"<mujoco><size memory="64M"/><worldbody><replicate count="200"><geom type="box" size="1 1 1"/></replicate><body><freejoint/><replicate count="200"><geom type="box" size="1 1 1"/></replicate></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": conbuffer_box_bomb })
+        )
+        .contains("safety limit")
+    );
+    let pgs_weld_bomb = format!(
+        r#"<mujoco><size memory="64M"/><option solver="PGS" jacobian="dense" iterations="1000" tolerance="0" integrator="RK4"/><compiler><lengthrange mode="all" inttotal="40" timestep="0.02"/></compiler><worldbody><body name="b1"><joint name="j1" type="slide"/><geom type="sphere" size="0.1" mass="1"/></body><body name="b2"><freejoint/><geom type="sphere" size="0.1" mass="1"/></body></worldbody><equality>{}</equality><actuator><motor joint="j1"/></actuator></mujoco>"#,
+        r#"<weld body1="b2" body2="world"/>"#.repeat(400)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": pgs_weld_bomb })
+        )
+        .contains("safety limit")
+    );
+    let touch_mesh_site_bomb = format!(
+        r#"<mujoco><asset><mesh name="m" inertia="convex" vertex="-1 -1 -1 1 -1 -1 -1 1 -1 -1 -1 1" face="0 1 2 0 2 3 0 3 1 {}"/></asset><worldbody><replicate count="20"><geom type="sphere" size="1"/></replicate><body name="b"><freejoint/><geom type="sphere" size="1"/><site name="ts" type="mesh" mesh="m"/></body></worldbody><sensor>{}</sensor></mujoco>"#,
+        "1 2 3 ".repeat(1_000).trim(),
+        r#"<touch site="ts"/>"#.repeat(50)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": touch_mesh_site_bomb })
         )
         .contains("safety limit")
     );
