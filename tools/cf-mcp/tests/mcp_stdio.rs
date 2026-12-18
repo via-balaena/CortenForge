@@ -2970,6 +2970,113 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Actuator `armature` tendon bypass, `<tendonactuatorfrc>` & `*limit*` sensor scans,
+    // `actuator_gear_sum` damping/armature scans, interpolated quadratic `<flex>` FEM matvecs,
+    // `nsite`/`ncam`/`nlight` RK4 kinematics floor, and sparse `TrnType::Body` `efc_j_width`.
+    let act_armature_tendon_bomb = format!(
+        r#"<mujoco><size memory="2M"/><option jacobian="dense" solver="CG" iterations="0"/><worldbody><site name="s0"/><body><joint type="hinge"/><site name="s1"/></body><replicate count="250"><body><freejoint/></body></replicate></worldbody><tendon><spatial name="t0">{}</spatial></tendon><actuator><motor tendon="t0" armature="1"/></actuator><sensor><force site="s0"/></sensor></mujoco>"#,
+        r#"<site site="s0"/><site site="s1"/>"#.repeat(5_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": act_armature_tendon_bomb })
+        )
+        .contains("safety limit")
+    );
+    let tendonactfrc_scan_bomb = format!(
+        r#"<mujoco><option solver="CG" iterations="0"/><worldbody><body><joint name="j0" type="hinge"/><geom type="sphere" size="0.1" mass="1"/></body></worldbody><tendon><fixed name="t0"><joint joint="j0" coef="1"/></fixed></tendon><actuator>{}</actuator><sensor>{}</sensor></mujoco>"#,
+        r#"<motor joint="j0"/>"#.repeat(2_000),
+        r#"<tendonactuatorfrc tendon="t0"/>"#.repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_step_rollout",
+            json!({ "xml": tendonactfrc_scan_bomb, "n_steps": 100 })
+        )
+        .contains("safety limit")
+    );
+    let limit_sensor_scan_bomb = format!(
+        r#"<mujoco><option solver="CG" iterations="0"/><worldbody><body><joint name="j0" type="hinge" limited="true" range="-1 1"/><geom type="sphere" size="0.1" mass="1"/></body></worldbody><tendon>{}</tendon><sensor>{}</sensor></mujoco>"#,
+        r#"<fixed limited="true" range="1 2"><joint joint="j0" coef="1"/></fixed>"#.repeat(2_000),
+        r#"<jointlimitpos joint="j0"/>"#.repeat(2_000)
+    );
+    let err_limit_scan = call_tool_err(
+        &big_server,
+        "sim_step_rollout",
+        json!({ "xml": limit_sensor_scan_bomb, "n_steps": 50 }),
+    );
+    assert!(
+        err_limit_scan.contains("safety limit"),
+        "expected limit sensor scan guard, got: {err_limit_scan}"
+    );
+    let act_gear_sum_bomb = format!(
+        r#"<mujoco><option integrator="RK4" solver="CG" iterations="0"/><worldbody><replicate count="6"><body><joint name="jg" type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1" mass="1"/></body></replicate></worldbody><actuator>{}</actuator></mujoco>"#,
+        r#"<motor joint="jg0" damping="1" armature="1"/>"#.repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_step_rollout",
+            json!({ "xml": act_gear_sum_bomb, "n_steps": 500 })
+        )
+        .contains("safety limit")
+    );
+    let flex_interp_quad_bomb = format!(
+        r#"<mujoco><size memory="0"/><option integrator="RK4" ccd_iterations="1"/><compiler><lengthrange mode="all" inttotal="3" timestep="0.01"/></compiler><worldbody><body name="b0"><joint name="j0" type="hinge"/><geom type="sphere" size="0.1" mass="1"/></body></worldbody><deformable>{}</deformable><actuator><motor joint="j0"/></actuator></mujoco>"#,
+        r#"<flex dim="3" dof="quadratic" body="b0" element="0 1 2 3"/>"#.repeat(7)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": flex_interp_quad_bomb })
+        )
+        .contains("safety limit")
+    );
+    let camlight_kin_bomb = r#"<mujoco><option integrator="RK4"/><worldbody><body name="b1"><joint type="hinge"/><geom type="sphere" size="0.1" mass="1"/></body><replicate count="500"><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><site pos="1 0 0"/><camera mode="fixed"/><camera mode="fixed"/><light/><light/></replicate></worldbody></mujoco>"#;
+    let err_camlight = call_tool_err(
+        &server,
+        "sim_step_rollout",
+        json!({ "xml": camlight_kin_bomb, "n_steps": 500 }),
+    );
+    assert!(
+        err_camlight.contains("safety limit"),
+        "expected camlight kinematics guard, got: {err_camlight}"
+    );
+    let mut sparse_body_trn_efc_bomb =
+        String::from(r#"<mujoco><option solver="CG" iterations="0"/><worldbody>"#);
+    for i in 0..60 {
+        use std::fmt::Write as _;
+        write!(
+            sparse_body_trn_efc_bomb,
+            r#"<body name="b{i}"><joint name="j{i}" type="hinge"/><geom type="sphere" size="0.1" mass="1"/></body>"#
+        )
+        .expect("write");
+    }
+    sparse_body_trn_efc_bomb.push_str("</worldbody><tendon>");
+    let mut sixty_jnt_tendon =
+        String::from(r#"<fixed limited="true" range="1 2" frictionloss="1">"#);
+    for i in 0..60 {
+        use std::fmt::Write as _;
+        write!(sixty_jnt_tendon, r#"<joint joint="j{i}" coef="1"/>"#).expect("write");
+    }
+    sixty_jnt_tendon.push_str("</fixed>");
+    sparse_body_trn_efc_bomb.push_str(&sixty_jnt_tendon.repeat(166));
+    sparse_body_trn_efc_bomb.push_str("</tendon><actuator>");
+    sparse_body_trn_efc_bomb.push_str(&r#"<adhesion body="b0"/>"#.repeat(2_000));
+    sparse_body_trn_efc_bomb.push_str("</actuator></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_step_rollout",
+            json!({ "xml": sparse_body_trn_efc_bomb, "n_steps": 10 })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
