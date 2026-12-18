@@ -3454,6 +3454,33 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         json!({ "xml": sdf_octree_clamped }),
     );
     assert_eq!(sdf_inspected["dimensions"]["ngeom"], 2);
+
+    // `<mesh face="0 1 2"/>` + `<site type="mesh"/>` + `<sensor><contact site="..."/>` must
+    // price `inside_site` using `2 * V` convex-hull polygons rather than explicit face count (`1`).
+    let mesh_site_contact_bomb = format!(
+        r#"<mujoco><size memory="1600K"/><option solver="CG" iterations="0" jacobian="sparse"/><asset><mesh name="m" inertia="convex" vertex="{ring500}" face="0 1 2"/></asset><worldbody><site name="s" type="mesh" mesh="m"/><replicate count="100"><body><joint type="slide"/><geom type="sphere" size="0.001" gap="10"/></body></replicate></worldbody><sensor>{}</sensor></mujoco>"#,
+        r#"<contact site="s" data="found"/>"#.repeat(4)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": mesh_site_contact_bomb })
+        )
+        .contains("safety limit")
+    );
+
+    // `<option><flag sleep="enable"/>` is disabled so `compile_spec` cannot run unguarded
+    // `asleep_init` collision `forward()` passes prior to compiled MultiCCD budgets.
+    let sleep_flag_bomb = r#"<mujoco><option><flag sleep="enable"/></option><worldbody><body sleep="init"><joint type="slide"/><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": sleep_flag_bomb })
+        )
+        .contains("disabled in sandboxed MCP mode")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

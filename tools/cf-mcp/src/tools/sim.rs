@@ -285,6 +285,15 @@ fn load_model_from_args(
             mujoco::parse_xml_str(&source_xml, None)
         }
         .map_err(|e| ToolError::Execution(format!("failed to compile {fmt} model: {e}")))?;
+        // Guard against `<option><flag sleep="enable"/>` bypassing post-compile budgets via
+        // `compile_spec`'s `asleep_init` validation `forward()` passes.
+        if mujoco::EnableFlags::from_bits_retain(spec.option.enableflags.cast_unsigned())
+            .contains(mujoco::EnableFlags::SLEEP)
+        {
+            return Err(ToolError::InvalidInput(
+                "`<option><flag sleep=\"enable\"/>` is disabled in sandboxed MCP mode".to_owned(),
+            ));
+        }
         // Runtime SDF collision (`OCT_STOP_DEPTH = 4`) descends at most depth 4; clamping
         // `octree_maxdepth` avoids 64x compile-time depth-6 octree heap/CPU amplification.
         for mesh in &mut spec.meshes {
@@ -1600,21 +1609,7 @@ fn check_world_or_asset_tag(
         "dynamics" | "limit" if state.is_urdf => {
             check_urdf_joint_child_tag(tag, attrs, mult, state)
         }
-        "site" => {
-            record_inline_user_len(attrs, "nuser_site", state)?;
-            for (k, v) in attrs {
-                if k == "mesh" || (k == "type" && v.trim().eq_ignore_ascii_case("mesh")) {
-                    state.saw_mesh_site = true;
-                }
-            }
-            state.total_sites = state.total_sites.saturating_add(mult);
-            if state.total_sites > MAX_XML_SITES {
-                return Err(ToolError::InvalidInput(format!(
-                    "model site count exceeds safety limit ({MAX_XML_SITES})"
-                )));
-            }
-            Ok(())
-        }
+        "site" => check_site_tag(attrs, mult, state),
         "camera" => check_camera_tag(attrs, mult, state),
         "light" => {
             state.total_lights = state.total_lights.saturating_add(mult);
@@ -1659,6 +1654,31 @@ fn check_world_or_asset_tag(
         "sensor" if state.in_default() => record_inline_user_len(attrs, "nuser_sensor", state),
         _ => Ok(()),
     }
+}
+
+fn check_site_tag(
+    attrs: &[(String, &str)],
+    mult: u64,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    record_inline_user_len(attrs, "nuser_site", state)?;
+    for (k, v) in attrs {
+        if k == "mesh" {
+            state.saw_mesh_site = true;
+        } else if k == "type" {
+            reject_xml_entity("site.type", v)?;
+            if v.trim().eq_ignore_ascii_case("mesh") {
+                state.saw_mesh_site = true;
+            }
+        }
+    }
+    state.total_sites = state.total_sites.saturating_add(mult);
+    if state.total_sites > MAX_XML_SITES {
+        return Err(ToolError::InvalidInput(format!(
+            "model site count exceeds safety limit ({MAX_XML_SITES})"
+        )));
+    }
+    Ok(())
 }
 
 fn check_urdf_joint_child_tag(
@@ -2062,13 +2082,12 @@ fn check_option_flag_tag(
     }
     for (k, v) in attrs {
         match k.as_str() {
-            "speculative" => {
-                reject_xml_entity("flag.speculative", v)?;
+            "speculative" | "sleep" => {
+                reject_xml_entity(k, v)?;
                 if v.trim().eq_ignore_ascii_case("enable") {
-                    return Err(ToolError::InvalidInput(
-                        "`<option><flag speculative=\"enable\"/>` is disabled in sandboxed MCP mode"
-                            .to_owned(),
-                    ));
+                    return Err(ToolError::InvalidInput(format!(
+                        "`<option><flag {k}=\"enable\"/>` is disabled in sandboxed MCP mode"
+                    )));
                 }
             }
             "ipc" => {
@@ -4746,8 +4765,12 @@ fn check_sensor_work_budget(
                 .saturating_mul(state.total_geoms.max(1))
                 .saturating_add(max_contacts.saturating_mul(2)),
         );
+    // `inside_site` on a mesh site scans all `mesh_polynum <= 2*V - 4` convex-hull polygons
+    // regardless of explicit `<mesh face="..."/>` count.
     let touch_site_cost = if state.saw_mesh_site {
-        1_u64.max(eff_max_mesh_faces)
+        1_u64
+            .max(eff_max_mesh_faces)
+            .max(eff_max_mesh_vertices.saturating_mul(2))
     } else {
         1
     };
@@ -5203,9 +5226,9 @@ impl McpTool for SimStepRolloutTool {
             req.path.as_deref(),
             req.format.as_deref(),
         )?;
-        let mut data = make_checked_data(&model)?;
         check_compiled_step_work_budget(&model, work_profile)?;
         check_rollout_work_budget(&model, req.n_steps, work_profile, 0)?;
+        let mut data = make_checked_data(&model)?;
 
         apply_checked_slice("qpos", req.qpos.as_deref(), &mut data.qpos)?;
         apply_checked_slice("qvel", req.qvel.as_deref(), &mut data.qvel)?;
