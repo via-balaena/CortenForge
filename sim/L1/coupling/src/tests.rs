@@ -1948,6 +1948,7 @@ fn fingerprint(v: &[f64]) -> (u64, f64) {
 /// targets, over a compression probe and a flexion probe on one warm-started sandwich —
 /// rather than a single reduced scalar.
 #[test]
+// Parallel compression/flexion golden constants share descriptive prefixes by design.
 #[allow(clippy::similar_names)]
 fn bonded_tet4_reaction_byte_identical_golden() {
     use nalgebra::UnitQuaternion;

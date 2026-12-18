@@ -62,6 +62,7 @@ impl ScalarGrid {
     /// * `cell_size` - Target cell size
     /// * `padding` - Extra cells to add around bounds
     #[must_use]
+    // Grid extents and padding counts are non-negative and far below 2^52.
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -122,6 +123,7 @@ impl ScalarGrid {
 
     /// Get the world-space position of a grid point.
     #[must_use]
+    // Grid indices fit comfortably within f64 exact integer range (< 2^52).
     #[allow(clippy::cast_precision_loss)]
     pub fn position(&self, ix: usize, iy: usize, iz: usize) -> Point3<f64> {
         Point3::new(
@@ -135,6 +137,7 @@ impl ScalarGrid {
     ///
     /// Returns `None` if the position is outside the grid.
     #[must_use]
+    // Floored cell offsets are immediately bounds-checked against grid dimensions.
     #[allow(clippy::cast_possible_truncation)]
     pub fn grid_coords(&self, point: Point3<f64>) -> Option<(usize, usize, usize)> {
         let offset = point - self.origin;

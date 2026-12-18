@@ -537,6 +537,7 @@ impl<S: Sign> Signed<TriMeshDistance, S> {
 ///
 /// The multiply happens in f64, before the narrowing, so for a power-of-two `scale` it
 /// is exact and the narrowing rounds the same way it would have at `scale = 1`.
+// Narrowing f64 -> f32 (`ParryReal`) is intentional at parry3d's API boundary.
 #[allow(clippy::cast_possible_truncation)]
 fn build_tri_mesh(mesh: &IndexedMesh, scale: f64) -> TriMesh {
     let vertices: Vec<ParryPoint<ParryReal>> = mesh
@@ -555,6 +556,7 @@ fn build_tri_mesh(mesh: &IndexedMesh, scale: f64) -> TriMesh {
 }
 
 #[inline]
+// Narrowing f64 -> f32 (`ParryReal`) is intentional at parry3d's query boundary.
 #[allow(clippy::cast_possible_truncation)]
 fn f64_to_parry(p: Point3<f64>) -> ParryPoint<ParryReal> {
     ParryPoint::new(p.x as ParryReal, p.y as ParryReal, p.z as ParryReal)
