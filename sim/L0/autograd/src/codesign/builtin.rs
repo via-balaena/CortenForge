@@ -13,7 +13,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::optimizer::{Optimizer, OptimizerConfig, deserialize_grad_norm, serialize_grad_norm};
+use crate::optimizer::{Adam, Optimizer, deserialize_grad_norm, serialize_grad_norm};
 
 use super::{CandidateEvaluation, DesignOptimizer, OptConfig, OptError, ProblemSpec};
 
@@ -169,7 +169,7 @@ impl From<OptConfig> for AdamConfig {
 
 struct AdamState {
     spec: ProblemSpec,
-    opt: Box<dyn Optimizer>,
+    opt: Adam,
     next_candidate: Option<Vec<f64>>,
     pending: bool,
     last_feasible: Option<Vec<f64>>,
@@ -180,7 +180,7 @@ struct AdamState {
 
 /// Built-in gradient-based Adam optimizer implementing [`DesignOptimizer`].
 ///
-/// Wraps [`OptimizerConfig::Adam`] with box clamping and ask–tell feasibility
+/// Wraps [`crate::OptimizerConfig::Adam`] with box clamping and ask–tell feasibility
 /// backtracking so fail-closed forward models never crash the optimization loop.
 pub struct AdamDesignOptimizer {
     config: AdamConfig,
@@ -241,14 +241,14 @@ impl DesignOptimizer for AdamDesignOptimizer {
         let mut start = spec.initial_params.clone();
         spec.clamp(&mut start);
 
-        let opt = OptimizerConfig::Adam {
-            lr: self.config.lr,
-            beta1: self.config.beta1,
-            beta2: self.config.beta2,
-            eps: self.config.eps,
-            max_grad_norm: self.config.max_grad_norm,
-        }
-        .build(spec.n_params);
+        let opt = Adam::new(
+            spec.n_params,
+            self.config.lr,
+            self.config.beta1,
+            self.config.beta2,
+            self.config.eps,
+            self.config.max_grad_norm,
+        );
 
         self.state = Some(AdamState {
             spec: spec.clone(),
@@ -286,26 +286,21 @@ impl DesignOptimizer for AdamDesignOptimizer {
             });
         }
 
-        let eval = validate_adam_evaluation(evaluations, state.spec.n_params)?;
-        if let Ok(pt) = &eval.outcome {
-            let Some(ref grad) = pt.gradient else {
-                return Err(OptError::GradientRequired {
-                    optimizer: "adam".to_owned(),
-                });
-            };
-            let snap = state.opt.snapshot("adam");
-            let mut next = eval.params.clone();
+        let (eval_params, maybe_grad) = validate_adam_evaluation(evaluations, state.spec.n_params)?;
+        if let Some(grad) = maybe_grad {
+            let prev_opt = state.opt.clone();
+            let mut next = eval_params.to_vec();
             state.opt.step_in_place(&mut next, grad, false);
             state.spec.clamp(&mut next);
-            if next.iter().any(|v| !v.is_finite()) {
-                state.opt.load_snapshot(&snap);
+            if next.iter().any(|v| !v.is_finite()) || !state.opt.moments_finite() {
+                state.opt = prev_opt;
                 return Err(OptError::OptimizerError {
                     optimizer: "adam".to_owned(),
-                    message: "Adam step produced non-finite parameters".to_owned(),
+                    message: "Adam step produced non-finite parameters or moments".to_owned(),
                 });
             }
             state.pending = false;
-            state.last_feasible = Some(eval.params.clone());
+            state.last_feasible = Some(eval_params.to_vec());
             state.full_step_target = Some(next.clone());
             state.backtrack_count = 0;
             state.backtrack_alpha = 1.0;
@@ -321,7 +316,7 @@ impl DesignOptimizer for AdamDesignOptimizer {
 fn validate_adam_evaluation(
     evaluations: &[CandidateEvaluation],
     n_params: usize,
-) -> Result<&CandidateEvaluation, OptError> {
+) -> Result<(&[f64], Option<&[f64]>), OptError> {
     if evaluations.len() != 1 {
         return Err(OptError::EvaluationCountMismatch {
             expected: 1,
@@ -367,8 +362,10 @@ fn validate_adam_evaluation(
                 index: idx,
             });
         }
+        Ok((&eval.params, Some(grad.as_slice())))
+    } else {
+        Ok((&eval.params, None))
     }
-    Ok(eval)
 }
 
 fn advance_adam_backtrack(state: &mut AdamState, config: &AdamConfig) {
@@ -481,6 +478,21 @@ impl FdConfig {
         self
     }
 
+    /// Set [`Self::beta1`] and [`Self::beta2`] (used when `use_adam == true`).
+    #[must_use]
+    pub const fn with_betas(mut self, beta1: f64, beta2: f64) -> Self {
+        self.beta1 = beta1;
+        self.beta2 = beta2;
+        self
+    }
+
+    /// Set [`Self::eps`] (used when `use_adam == true`).
+    #[must_use]
+    pub const fn with_eps(mut self, eps: f64) -> Self {
+        self.eps = eps;
+        self
+    }
+
     /// Set [`Self::max_grad_norm`].
     #[must_use]
     pub const fn with_max_grad_norm(mut self, max_grad_norm: f64) -> Self {
@@ -529,7 +541,7 @@ enum FdPendingBatch {
 
 struct FdState {
     spec: ProblemSpec,
-    opt: Option<Box<dyn Optimizer>>,
+    opt: Option<Adam>,
     current: Vec<f64>,
     last_feasible: Option<Vec<f64>>,
     full_step_target: Option<Vec<f64>>,
@@ -610,14 +622,14 @@ impl DesignOptimizer for FdGradientDescent {
         spec.clamp(&mut start);
 
         let opt = self.config.use_adam.then(|| {
-            OptimizerConfig::Adam {
-                lr: self.config.lr,
-                beta1: self.config.beta1,
-                beta2: self.config.beta2,
-                eps: self.config.eps,
-                max_grad_norm: self.config.max_grad_norm,
-            }
-            .build(spec.n_params)
+            Adam::new(
+                spec.n_params,
+                self.config.lr,
+                self.config.beta1,
+                self.config.beta2,
+                self.config.eps,
+                self.config.max_grad_norm,
+            )
         });
 
         self.state = Some(FdState {
@@ -885,7 +897,7 @@ fn step_fd_stencil(
     }
 
     let mut next = center_x.clone();
-    let snap = state.opt.as_ref().map(|opt| opt.snapshot("fd-gd"));
+    let prev_opt = state.opt.clone();
     if let Some(ref mut opt) = state.opt {
         opt.step_in_place(&mut next, &grad, false);
     } else {
@@ -895,13 +907,12 @@ fn step_fd_stencil(
         }
     }
     state.spec.clamp(&mut next);
-    if next.iter().any(|v| !v.is_finite()) {
-        if let (Some(opt), Some(snap)) = (state.opt.as_mut(), snap.as_ref()) {
-            opt.load_snapshot(snap);
-        }
+    let moments_ok = state.opt.as_ref().is_none_or(Adam::moments_finite);
+    if next.iter().any(|v| !v.is_finite()) || !moments_ok {
+        state.opt = prev_opt;
         return Err(OptError::OptimizerError {
             optimizer: "fd-gd".to_owned(),
-            message: "FD-GD step produced non-finite parameters".to_owned(),
+            message: "FD-GD step produced non-finite parameters or moments".to_owned(),
         });
     }
 
@@ -1182,7 +1193,7 @@ mod tests {
 
     #[test]
     fn custom_external_batch_optimizer_plugs_in_via_trait_and_parallel_hook() {
-        /// Minimal deterministic coordinate-pattern "pocket" batch search —
+        /// Minimal deterministic coordinate pattern-search batch optimizer —
         /// demonstrates a third-party derivative-free batch optimizer plugging
         /// into `DesignOptimizer` with zero gradients and self-termination.
         struct PatternSearchOptimizer {
@@ -1196,7 +1207,7 @@ mod tests {
 
         impl DesignOptimizer for PatternSearchOptimizer {
             fn name(&self) -> &'static str {
-                "pattern-pocket"
+                "pattern-search"
             }
 
             fn needs_gradient(&self) -> bool {
@@ -1258,7 +1269,7 @@ mod tests {
             feasible_max_x: f64::INFINITY,
         };
         let spec = ProblemSpec::from_scalar_objective(&obj, &[0.0, 0.0]).unwrap();
-        let mut pocket = PatternSearchOptimizer {
+        let mut search = PatternSearchOptimizer {
             radius: 0.5,
             min_radius: 1e-4,
             center: Vec::new(),
@@ -1269,7 +1280,7 @@ mod tests {
 
         let mut max_batch_seen = 0usize;
         let cfg = RunConfig::default().with_max_iters(200).with_loss_tol(0.0);
-        let res = optimize_with_batch_evaluator(&spec, &mut pocket, &cfg, |batch, needs_grad| {
+        let res = optimize_with_batch_evaluator(&spec, &mut search, &cfg, |batch, needs_grad| {
             assert!(!needs_grad);
             max_batch_seen = max_batch_seen.max(batch.len());
             batch
@@ -2460,5 +2471,368 @@ mod tests {
                 .unwrap_err(),
             OptError::ZeroParams
         );
+    }
+
+    struct BinaryF64Ser;
+
+    impl serde::Serializer for BinaryF64Ser {
+        type Ok = f64;
+        type Error = serde::de::value::Error;
+        type SerializeSeq = serde::ser::Impossible<f64, Self::Error>;
+        type SerializeTuple = serde::ser::Impossible<f64, Self::Error>;
+        type SerializeTupleStruct = serde::ser::Impossible<f64, Self::Error>;
+        type SerializeTupleVariant = serde::ser::Impossible<f64, Self::Error>;
+        type SerializeMap = serde::ser::Impossible<f64, Self::Error>;
+        type SerializeStruct = serde::ser::Impossible<f64, Self::Error>;
+        type SerializeStructVariant = serde::ser::Impossible<f64, Self::Error>;
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+        fn serialize_f64(self, v: f64) -> Result<f64, Self::Error> {
+            Ok(v)
+        }
+        fn serialize_bool(self, _: bool) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i8(self, _: i8) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i16(self, _: i16) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i32(self, _: i32) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i64(self, _: i64) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u8(self, _: u8) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u16(self, _: u16) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u32(self, _: u32) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u64(self, _: u64) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_f32(self, _: f32) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_char(self, _: char) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_str(self, _: &str) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_bytes(self, _: &[u8]) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_none(self) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_unit(self) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_unit_struct(self, _: &'static str) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_unit_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+        ) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_newtype_struct<T: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: &T,
+        ) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_newtype_variant<T: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: &T,
+        ) -> Result<f64, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStruct, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStructVariant, Self::Error> {
+            unreachable!()
+        }
+    }
+
+    struct BinaryF64De(f64);
+
+    impl<'de> serde::Deserializer<'de> for BinaryF64De {
+        type Error = serde::de::value::Error;
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom(
+                "AnyNotSupported in non-human-readable binary format",
+            ))
+        }
+
+        fn deserialize_f64<V: serde::de::Visitor<'de>>(
+            self,
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            visitor.visit_f64(self.0)
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 u8 u16 u32 u64 f32 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
+            map struct enum identifier ignored_any
+        }
+    }
+
+    struct ConstGradProb {
+        loss: f64,
+        grad: f64,
+        lower_bound: Option<f64>,
+    }
+
+    impl CoDesignProblem for ConstGradProb {
+        fn n_params(&self) -> usize {
+            1
+        }
+        fn evaluate(&self, _: &[f64]) -> (f64, Vec<f64>) {
+            (self.loss, vec![self.grad])
+        }
+        fn loss_lower_bound(&self) -> Option<f64> {
+            self.lower_bound
+        }
+    }
+
+    #[test]
+    fn adam_and_fd_reject_moment_overflow_and_avoid_intermediate_overflow() {
+        let spec = ProblemSpec::new(vec![1.0], None, None, None).unwrap();
+
+        // AdamDesignOptimizer rejects g = 1e160 (v[0] = +inf) and rolls back cleanly so
+        // subsequent normal gradients still advance (no permanent freeze at zero step).
+        let mut adam = AdamDesignOptimizer::with_lr(0.1).unwrap();
+        adam.init(&spec).unwrap();
+        let b0 = adam.ask();
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                b0[0].clone(),
+                EvaluatedPoint::with_gradient(1.0, vec![1e160]),
+            )])
+            .unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "adam"
+        ));
+        adam.tell(&[CandidateEvaluation::feasible(
+            b0[0].clone(),
+            EvaluatedPoint::with_gradient(1.0, vec![1.0]),
+        )])
+        .unwrap();
+        let b1 = adam.ask();
+        assert!(
+            b1[0][0] < 0.95,
+            "Adam must still advance after rolled-back v overflow, got {}",
+            b1[0][0]
+        );
+
+        // Large lr * m_hat does not overflow when m_hat / (sqrt(v_hat) + eps) is O(1).
+        let mut big_lr = AdamDesignOptimizer::with_lr(1e200).unwrap();
+        big_lr
+            .init(&ProblemSpec::new(vec![0.0], None, None, None).unwrap())
+            .unwrap();
+        let bl0 = big_lr.ask();
+        big_lr
+            .tell(&[CandidateEvaluation::feasible(
+                bl0[0].clone(),
+                EvaluatedPoint::with_gradient(1.0, vec![1e150]),
+            )])
+            .unwrap();
+        let bl1 = big_lr.ask();
+        assert!(bl1[0][0].is_finite() && (bl1[0][0] - (-1e200)).abs() / 1e200 < 1e-12);
+
+        // Finite v[0] = 1e307 whose v[0]/bc2 overflows still takes a clean step via sqrt(v)/sqrt(bc2).
+        let mut vhat_adam = AdamDesignOptimizer::with_lr(0.1).unwrap();
+        vhat_adam.init(&spec).unwrap();
+        let vh0 = vhat_adam.ask();
+        vhat_adam
+            .tell(&[CandidateEvaluation::feasible(
+                vh0[0].clone(),
+                EvaluatedPoint::with_gradient(1.0, vec![1e155]),
+            )])
+            .unwrap();
+        let vh1 = vhat_adam.ask();
+        assert!(
+            (vh1[0][0] - 0.9).abs() < 1e-12,
+            "expected clean Adam step to 0.9, got {}",
+            vh1[0][0]
+        );
+
+        // FdGradientDescent (use_adam = true) rejects v[0] = +inf and preserves pending batch.
+        let mut fd = FdGradientDescent::with_lr_and_step(0.1, 1.0).unwrap();
+        fd.init(&ProblemSpec::new(vec![0.0], None, None, None).unwrap())
+            .unwrap();
+        let fdb = fd.ask();
+        let huge_evals: Vec<CandidateEvaluation> = fdb
+            .iter()
+            .map(|p| {
+                CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(1e160 * p[0]))
+            })
+            .collect();
+        assert!(matches!(
+            fd.tell(&huge_evals).unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "fd-gd"
+        ));
+        let ok_evals: Vec<CandidateEvaluation> = fdb
+            .iter()
+            .map(|p| CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(p[0])))
+            .collect();
+        fd.tell(&ok_evals).unwrap();
+    }
+
+    #[test]
+    fn non_human_readable_binary_serde_and_loss_tol_zero() {
+        // Non-human-readable formats (bincode / postcard) round-trip raw IEEE-754 f64
+        // without ever invoking `deserialize_any`.
+        for val in [3.25_f64, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let encoded = super::super::serialize_non_finite_f64(&val, BinaryF64Ser).unwrap();
+            let decoded = super::super::deserialize_non_finite_f64(BinaryF64De(encoded)).unwrap();
+            if val.is_nan() {
+                assert!(decoded.is_nan());
+            } else {
+                assert_eq!(decoded, val);
+            }
+        }
+
+        // `loss_tol == 0.0` disables `StopReason::LossTol` even when `loss < loss_lower_bound`
+        // by floating-point rounding (both in `optimize_with_batch_evaluator` and classic `optimize`).
+        let spec = ProblemSpec::new(vec![0.0], None, None, Some(1.0)).unwrap();
+        let mut adam = AdamDesignOptimizer::with_lr(0.01).unwrap();
+        let res = optimize_with_batch_evaluator(
+            &spec,
+            &mut adam,
+            &RunConfig::default().with_max_iters(2).with_loss_tol(0.0),
+            |batch, _| {
+                vec![CandidateEvaluation::feasible(
+                    batch[0].clone(),
+                    EvaluatedPoint::with_gradient(1.0 - 1e-15, vec![1.0]),
+                )]
+            },
+        )
+        .unwrap();
+        assert_eq!(res.stop_reason, StopReason::MaxIters);
+
+        let prob = ConstGradProb {
+            loss: 1.0 - 1e-15,
+            grad: 1.0,
+            lower_bound: Some(1.0),
+        };
+        let classic = optimize(
+            &prob,
+            &[0.0],
+            &OptConfig {
+                max_iters: 2,
+                loss_tol: 0.0,
+                grad_tol: 0.0,
+                ..OptConfig::default()
+            },
+        );
+        assert_eq!(classic.stop_reason, StopReason::MaxIters);
+    }
+
+    #[test]
+    fn normalized_underflow_scaling_overflow_fd_numerator_and_fd_builders() {
+        let prob = Quadratic2D {
+            target: [1.0, 1.0],
+            lower: None,
+            upper: None,
+            feasible_max_x: f64::INFINITY,
+        };
+        let norm_log = Normalized::new(&prob, 1.0, true);
+        // exp(-800.0) underflows to 0.0 -> rejected as InfeasibleDesign in both paths.
+        let err_eval = norm_log.try_evaluate(&[-800.0, 0.0]).unwrap_err();
+        assert!(err_eval.reason.contains("log_space"));
+        assert!(norm_log.try_evaluate_loss(&[-800.0, 0.0]).is_err());
+
+        // Linear-space non-finite error message does not falsely mention `log_space`.
+        let norm_lin = Normalized::new(&prob, 1.0, false);
+        let err_lin = norm_lin.try_evaluate(&[f64::NAN, 0.0]).unwrap_err();
+        assert!(!err_lin.reason.contains("log_space"));
+        let err_lin_loss = norm_lin.try_evaluate_loss(&[f64::NAN, 0.0]).unwrap_err();
+        assert!(!err_lin_loss.reason.contains("log_space"));
+
+        // Intermediate `loss_scale * x` overflow avoided when `x * g` is finite.
+        let tiny_grad = ConstGradProb {
+            loss: 0.0,
+            grad: 1e-300,
+            lower_bound: Some(0.0),
+        };
+        let norm_scale = Normalized::new(&tiny_grad, 1e200, true); // loss_scale = 1e200
+        let (_, grad) = norm_scale.try_evaluate(&[1e200_f64.ln()]).unwrap();
+        assert!(grad[0].is_finite() && (grad[0] - 1e100).abs() / 1e100 < 1e-12);
+
+        // `fd_derivative` handles numerator overflow `fp - fm == +inf` when `dx > 1.0`.
+        let g = super::super::fd_derivative(0.0, 0.0, Some((10.0, 1e308)), Some((-10.0, -1e308)));
+        assert!((g.unwrap() - 1e307).abs() / 1e307 < 1e-12);
+
+        // `FdConfig::with_betas` and `with_eps` builders.
+        let cfg = FdConfig::default().with_betas(0.8, 0.99).with_eps(1e-6);
+        assert_eq!(cfg.beta1, 0.8);
+        assert_eq!(cfg.beta2, 0.99);
+        assert_eq!(cfg.eps, 1e-6);
+        assert!(cfg.validate().is_ok());
     }
 }

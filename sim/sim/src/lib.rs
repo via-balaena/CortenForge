@@ -102,8 +102,8 @@ pub mod prelude {
     pub use sim_autograd::codesign::{
         AdamConfig, AdamDesignOptimizer, CandidateEvaluation, CoDesignProblem, DesignOptimizer,
         EvaluatedPoint, FdConfig, FdGradientDescent, FiniteDiffProblem, InfeasibleDesign,
-        Normalized, OptError, OptResult, ProblemSpec, RunConfig, ScalarObjective, StopReason,
-        optimize_scalar_with, optimize_with, optimize_with_batch_evaluator,
+        IterRecord, Normalized, OptError, OptResult, ProblemSpec, RunConfig, ScalarObjective,
+        StopReason, optimize_scalar_with, optimize_with, optimize_with_batch_evaluator,
     };
 
     // The coupling keystone driver

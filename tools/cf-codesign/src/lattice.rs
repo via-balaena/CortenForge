@@ -289,8 +289,9 @@ impl<const D: usize> CoDesignProblem for LatticeTarget<D> {
     /// `dAₑ/d(ln Aₑ) = Aₑ` log-chain factor: `∂J/∂pₑ = Aₑ·(∂C/∂Aₑ + w·Lₑ)`.
     ///
     /// # Errors
-    /// Returns [`InfeasibleDesign`] if the truss is a mechanism at these areas (or an
-    /// area has overflowed out of log-space).
+    /// Returns [`InfeasibleDesign`] if the truss is a mechanism at these areas,
+    /// an area has overflowed out of log-space, or the objective/gradient
+    /// overflows to a non-finite value.
     ///
     /// # Panics
     /// Panics if `p.len() != n_struts`.
@@ -302,9 +303,14 @@ impl<const D: usize> CoDesignProblem for LatticeTarget<D> {
             .compliance_sensitivity(&areas)
             .map_err(infeasible)?;
         let loss = compliance + self.penalty_weight * self.volume(&areas);
-        let grad = (0..areas.len())
+        let grad: Vec<f64> = (0..areas.len())
             .map(|e| areas[e] * (dc_da[e] + self.penalty_weight * self.lengths[e]))
             .collect();
+        if !(loss.is_finite() && grad.iter().all(|g| g.is_finite())) {
+            return Err(InfeasibleDesign::new(format!(
+                "lattice objective/gradient overflowed to non-finite value ({loss})"
+            )));
+        }
         Ok((loss, grad))
     }
 

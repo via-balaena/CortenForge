@@ -176,7 +176,8 @@ impl OptimizerConfig {
 // ── Adam ───────────────────────────────────────────────────────────────────
 
 /// Adam optimizer (Kingma & Ba, 2015) with optional gradient clipping.
-struct Adam {
+#[derive(Clone)]
+pub(crate) struct Adam {
     params: Vec<f64>,
     m: Vec<f64>,
     v: Vec<f64>,
@@ -189,7 +190,14 @@ struct Adam {
 }
 
 impl Adam {
-    fn new(n_params: usize, lr: f64, beta1: f64, beta2: f64, eps: f64, max_grad_norm: f64) -> Self {
+    pub(crate) fn new(
+        n_params: usize,
+        lr: f64,
+        beta1: f64,
+        beta2: f64,
+        eps: f64,
+        max_grad_norm: f64,
+    ) -> Self {
         Self {
             params: vec![0.0; n_params],
             m: vec![0.0; n_params],
@@ -201,6 +209,11 @@ impl Adam {
             eps,
             max_grad_norm,
         }
+    }
+
+    /// Returns `true` iff all first- and second-moment accumulators are finite.
+    pub(crate) fn moments_finite(&self) -> bool {
+        self.m.iter().all(|x| x.is_finite()) && self.v.iter().all(|x| x.is_finite())
     }
 }
 
@@ -294,11 +307,16 @@ fn adam_update(
         // Update biased second raw moment estimate.
         v[i] = beta2.mul_add(v[i], (1.0 - beta2) * g * g);
 
-        // Bias-corrected estimates.
+        // Bias-corrected estimates (avoid intermediate `v[i] / bc2` overflow before sqrt).
         let m_hat = m[i] / bc1;
         let v_hat = v[i] / bc2;
+        let v_hat_sqrt = if v_hat.is_finite() {
+            v_hat.sqrt()
+        } else {
+            v[i].sqrt() / bc2.sqrt()
+        };
 
-        params[i] += direction * lr * m_hat / (v_hat.sqrt() + eps);
+        params[i] += direction * lr * (m_hat / (v_hat_sqrt + eps));
     }
 }
 

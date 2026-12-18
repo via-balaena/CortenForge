@@ -52,6 +52,9 @@ enum FloatWire {
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde requires &f64
 fn serialize_non_finite_f64<S: serde::Serializer>(val: &f64, s: S) -> Result<S::Ok, S::Error> {
+    if !s.is_human_readable() {
+        return s.serialize_f64(*val);
+    }
     if val.is_nan() {
         s.serialize_none()
     } else if *val == f64::INFINITY {
@@ -64,6 +67,9 @@ fn serialize_non_finite_f64<S: serde::Serializer>(val: &f64, s: S) -> Result<S::
 }
 
 fn deserialize_non_finite_f64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    if !d.is_human_readable() {
+        return f64::deserialize(d);
+    }
     let opt: Option<FloatWire> = Option::deserialize(d)?;
     match opt {
         None => Ok(f64::NAN),
@@ -162,6 +168,16 @@ fn finite_pos_diff(a: f64, b: f64) -> Option<f64> {
     (d.is_finite() && d > 0.0).then_some(d)
 }
 
+fn fd_quotient(a: f64, b: f64, dx: f64) -> Option<f64> {
+    let diff = a - b;
+    let q = if diff.is_finite() {
+        diff / dx
+    } else {
+        a / dx - b / dx
+    };
+    q.is_finite().then_some(q)
+}
+
 /// Compute an overflow-safe finite-difference derivative using central difference
 /// when both sides have a finite positive span and finite quotient, falling back
 /// cleanly to forward or backward one-sided differences.
@@ -173,27 +189,21 @@ pub(crate) fn fd_derivative(
 ) -> Option<f64> {
     if let (Some((xp, fp)), Some((xm, fm))) = (plus, minus)
         && let Some(dx) = finite_pos_diff(xp, xm)
+        && let Some(g) = fd_quotient(fp, fm, dx)
     {
-        let g = (fp - fm) / dx;
-        if g.is_finite() {
-            return Some(g);
-        }
+        return Some(g);
     }
     if let Some((xp, fp)) = plus
         && let Some(dx) = finite_pos_diff(xp, x_i)
+        && let Some(g) = fd_quotient(fp, f0, dx)
     {
-        let g = (fp - f0) / dx;
-        if g.is_finite() {
-            return Some(g);
-        }
+        return Some(g);
     }
     if let Some((xm, fm)) = minus
         && let Some(dx) = finite_pos_diff(x_i, xm)
+        && let Some(g) = fd_quotient(f0, fm, dx)
     {
-        let g = (f0 - fm) / dx;
-        if g.is_finite() {
-            return Some(g);
-        }
+        return Some(g);
     }
     None
 }
@@ -902,7 +912,7 @@ impl CandidateEvaluation {
 /// optimization.
 ///
 /// Supports sequential gradient optimizers (Adam, L-BFGS), derivative-free
-/// single-point optimizers (Nelder-Mead, Powell, trust-region / pocket search),
+/// single-point optimizers (Nelder-Mead, Powell, trust-region / pattern search),
 /// and parallel population / batch optimizers (CMA-ES, Bayesian q-EI,
 /// evolutionary strategies, batched FD) behind one object-safe trait.
 ///
@@ -1279,14 +1289,15 @@ pub fn optimize(problem: &dyn CoDesignProblem, x0: &[f64], cfg: &OptConfig) -> O
             loss,
             grad_inf,
         });
-        let loss_hit = loss_bound.is_some_and(|b| loss - b < cfg.loss_tol);
-        if grad_inf < cfg.grad_tol || loss_hit {
+        let grad_hit = cfg.grad_tol > 0.0 && grad_inf < cfg.grad_tol;
+        let loss_hit = cfg.loss_tol > 0.0 && loss_bound.is_some_and(|b| loss - b < cfg.loss_tol);
+        if grad_hit || loss_hit {
             return OptResult {
                 params,
                 loss,
                 iters: it,
                 evals,
-                stop_reason: if grad_inf < cfg.grad_tol {
+                stop_reason: if grad_hit {
                     StopReason::GradTol
                 } else {
                     StopReason::LossTol
@@ -1663,19 +1674,14 @@ where
                 grad_inf: r_grad_inf,
             });
 
-            let early_stop = if r_grad_inf < cfg.grad_tol {
-                Some((StopReason::GradTol, r_loss, r_params.to_vec()))
-            } else if active_spec
-                .loss_lower_bound
-                .is_some_and(|b| r_loss - b < cfg.loss_tol)
-            {
-                let (best_loss, best_params) =
-                    best.take().unwrap_or_else(|| (r_loss, r_params.to_vec()));
-                Some((StopReason::LossTol, best_loss, best_params))
-            } else {
-                None
-            };
-            if let Some((reason, loss, params)) = early_stop {
+            if let Some((reason, loss, params)) = check_round_stop(
+                cfg,
+                active_spec.loss_lower_bound,
+                r_loss,
+                r_params,
+                r_grad_inf,
+                &mut best,
+            ) {
                 return Ok(OptResult {
                     params,
                     loss,
@@ -1698,6 +1704,24 @@ where
         last_grad_inf,
         history,
     ))
+}
+
+fn check_round_stop(
+    cfg: &RunConfig,
+    loss_lower_bound: Option<f64>,
+    r_loss: f64,
+    r_params: &[f64],
+    r_grad_inf: f64,
+    best: &mut Option<(f64, Vec<f64>)>,
+) -> Option<(StopReason, f64, Vec<f64>)> {
+    if cfg.grad_tol > 0.0 && r_grad_inf < cfg.grad_tol {
+        Some((StopReason::GradTol, r_loss, r_params.to_vec()))
+    } else if cfg.loss_tol > 0.0 && loss_lower_bound.is_some_and(|b| r_loss - b < cfg.loss_tol) {
+        let (best_loss, best_params) = best.take().unwrap_or_else(|| (r_loss, r_params.to_vec()));
+        Some((StopReason::LossTol, best_loss, best_params))
+    } else {
+        None
+    }
 }
 
 // =============================================================================
@@ -1894,10 +1918,18 @@ impl CoDesignProblem for Normalized<'_> {
 
     fn try_evaluate(&self, params: &[f64]) -> Result<(f64, Vec<f64>), InfeasibleDesign> {
         let physical = self.to_physical(params);
-        if physical.iter().any(|x| !x.is_finite()) {
-            return Err(InfeasibleDesign::new(format!(
-                "Normalized log_space parameter overflowed to non-finite physical params {physical:?}"
-            )));
+        if physical
+            .iter()
+            .any(|x| !x.is_finite() || (self.log_space && *x <= 0.0))
+        {
+            return Err(InfeasibleDesign::new(if self.log_space {
+                format!(
+                    "Normalized log_space parameter overflowed or underflowed outside (0, +inf): \
+                     physical params {physical:?}"
+                )
+            } else {
+                format!("Normalized received non-finite physical params {physical:?}")
+            }));
         }
         let (loss, grad) = self.inner.try_evaluate(&physical)?;
         if grad.len() != physical.len() {
@@ -1912,14 +1944,19 @@ impl CoDesignProblem for Normalized<'_> {
             .zip(&physical)
             .map(|(&g, &x)| {
                 let dx_dp = if self.log_space { x } else { 1.0 };
-                self.loss_scale * dx_dp * g
+                let dg = dx_dp * g;
+                if dg.is_finite() {
+                    self.loss_scale * dg
+                } else {
+                    (self.loss_scale * dx_dp) * g
+                }
             })
             .collect();
         let scaled_loss = loss * self.loss_scale;
         if !(scaled_loss.is_finite() && scaled.iter().all(|g| g.is_finite())) {
             return Err(InfeasibleDesign::new(format!(
                 "Normalized produced a non-finite loss/gradient at params {physical:?} \
-                 (loss {scaled_loss}; a log_space parameter may have overflowed to ±inf)"
+                 (loss {scaled_loss})"
             )));
         }
         Ok((scaled_loss, scaled))
@@ -1927,17 +1964,25 @@ impl CoDesignProblem for Normalized<'_> {
 
     fn try_evaluate_loss(&self, params: &[f64]) -> Result<f64, InfeasibleDesign> {
         let physical = self.to_physical(params);
-        if physical.iter().any(|x| !x.is_finite()) {
-            return Err(InfeasibleDesign::new(format!(
-                "Normalized log_space parameter overflowed to non-finite physical params {physical:?}"
-            )));
+        if physical
+            .iter()
+            .any(|x| !x.is_finite() || (self.log_space && *x <= 0.0))
+        {
+            return Err(InfeasibleDesign::new(if self.log_space {
+                format!(
+                    "Normalized log_space parameter overflowed or underflowed outside (0, +inf): \
+                     physical params {physical:?}"
+                )
+            } else {
+                format!("Normalized received non-finite physical params {physical:?}")
+            }));
         }
         let loss = self.inner.try_evaluate_loss(&physical)?;
         let scaled_loss = loss * self.loss_scale;
         if !scaled_loss.is_finite() {
             return Err(InfeasibleDesign::new(format!(
                 "Normalized produced a non-finite loss at params {physical:?} \
-                 (loss {scaled_loss}; a log_space parameter may have overflowed to ±inf)"
+                 (loss {scaled_loss})"
             )));
         }
         Ok(scaled_loss)

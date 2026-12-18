@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use cf_codesign::{
     AdamDesignOptimizer, CandidateEvaluation, CoDesignProblem, DesignOptimizer, EvaluatedPoint,
-    FdGradientDescent, OptError, ProblemSpec, RouteTarget, RunConfig, StopReason, optimize_with,
-    optimize_with_batch_evaluator,
+    FdGradientDescent, LatticeTarget, OptError, ProblemSpec, RouteTarget, RunConfig, StopReason,
+    optimize_with, optimize_with_batch_evaluator,
 };
 use cf_design::Solid;
-use nalgebra::{Point3, Vector3};
+use nalgebra::{Point3, Vector3, vector};
+use sim_truss::{Load, Strut, Support, Truss2};
 
 fn obstacle_route_target() -> RouteTarget {
     RouteTarget::new(
@@ -66,8 +67,8 @@ fn route_target_optimizes_through_pluggable_adam_and_fd_gd() {
 
 #[test]
 fn route_target_accepts_custom_external_batch_optimizer() {
-    /// Custom external-style derivative-free coordinate-pocket batch optimizer.
-    struct CoordinatePocket {
+    /// Custom external-style derivative-free coordinate pattern-search batch optimizer.
+    struct CoordinatePatternSearch {
         radius: f64,
         min_radius: f64,
         center: Vec<f64>,
@@ -76,9 +77,9 @@ fn route_target_accepts_custom_external_batch_optimizer() {
         done: bool,
     }
 
-    impl DesignOptimizer for CoordinatePocket {
+    impl DesignOptimizer for CoordinatePatternSearch {
         fn name(&self) -> &'static str {
-            "custom-pocket"
+            "custom-pattern"
         }
 
         fn needs_gradient(&self) -> bool {
@@ -135,7 +136,7 @@ fn route_target_accepts_custom_external_batch_optimizer() {
     let loss0 = target.objective(&x0);
     let spec = ProblemSpec::from_problem(&target, &x0).expect("valid ProblemSpec");
 
-    let mut pocket = CoordinatePocket {
+    let mut pattern = CoordinatePatternSearch {
         radius: 0.4,
         min_radius: 1e-2,
         center: Vec::new(),
@@ -146,7 +147,7 @@ fn route_target_accepts_custom_external_batch_optimizer() {
 
     let cfg = RunConfig::default().with_max_iters(120).with_loss_tol(0.0);
     let mut batches_seen = 0usize;
-    let res = optimize_with_batch_evaluator(&spec, &mut pocket, &cfg, |batch, needs_grad| {
+    let res = optimize_with_batch_evaluator(&spec, &mut pattern, &cfg, |batch, needs_grad| {
         assert!(!needs_grad);
         batches_seen += 1;
         batch
@@ -172,7 +173,7 @@ fn route_target_accepts_custom_external_batch_optimizer() {
     );
     assert!(
         res.loss < loss0 * 0.5,
-        "expected custom pocket optimizer to lower route loss ({} vs start {})",
+        "expected custom pattern optimizer to lower route loss ({} vs start {})",
         res.loss,
         loss0
     );
@@ -182,4 +183,44 @@ fn route_target_accepts_custom_external_batch_optimizer() {
         mid.y.abs() > 0.5,
         "expected route to clear obstacle, mid={mid:?}"
     );
+}
+
+#[test]
+fn lattice_target_try_evaluate_and_loss_both_fail_closed_on_overflow() {
+    // Simple 2-bar determinate 2D truss with huge volume penalty weight: at p = [345, 345],
+    // physical areas are ~6.7e149 (finite), truss compliance succeeds, and penalty_weight * volume
+    // overflows to +inf — both try_evaluate and try_evaluate_loss must fail closed.
+    let truss = Truss2::new(
+        vec![vector![0.0, 0.0], vector![0.0, 1.0], vector![1.0, 0.5]],
+        vec![
+            Strut {
+                i: 0,
+                j: 2,
+                youngs_modulus: 1.0,
+            },
+            Strut {
+                i: 1,
+                j: 2,
+                youngs_modulus: 1.0,
+            },
+        ],
+        vec![
+            Support {
+                node: 0,
+                fixed: [true, true],
+            },
+            Support {
+                node: 1,
+                fixed: [true, true],
+            },
+        ],
+        vec![Load {
+            node: 2,
+            force: vector![0.0, -1.0],
+        }],
+    )
+    .expect("valid 2-bar truss");
+    let target = LatticeTarget::new(truss, 1.0e200);
+    assert!(target.try_evaluate_loss(&[345.0, 345.0]).is_err());
+    assert!(target.try_evaluate(&[345.0, 345.0]).is_err());
 }
