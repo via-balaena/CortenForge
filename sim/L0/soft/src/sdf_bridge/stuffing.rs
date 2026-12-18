@@ -276,8 +276,16 @@ pub(super) fn warp_lattice(
     sdf_values: &mut [f64],
     located: Option<&CutFractions>,
 ) {
-    debug_assert_eq!(positions.len(), lattice.positions.len());
-    debug_assert_eq!(sdf_values.len(), lattice.positions.len());
+    debug_assert_eq!(
+        positions.len(),
+        lattice.positions.len(),
+        "positions buffer length must match lattice vertex count"
+    );
+    debug_assert_eq!(
+        sdf_values.len(),
+        lattice.positions.len(),
+        "sdf_values buffer length must match lattice vertex count"
+    );
 
     // Length cast for VertexId range; total vertex count fits in u32 by
     // BccLattice's construction (Phase 3 canonical lattices have ≤
@@ -999,7 +1007,10 @@ fn emit_two_one_one_bd(
         // (out, in_slots[1]) is long here (since (in_a, in_b) is
         // short and bd-out is the remaining edge from out).
         let in_zero_paired_long = is_long_edge(out_slot, in_slots[0]);
-        debug_assert!(in_zero_paired_long ^ is_long_edge(out_slot, in_slots[1]));
+        debug_assert!(
+            in_zero_paired_long ^ is_long_edge(out_slot, in_slots[1]),
+            "exactly one edge from out_slot to in_slots must be a long edge"
+        );
         if in_zero_paired_long {
             // Diagonal adjoins cut_a.
             emit_sub_tet([v_in_a, v_in_b, v_bd, cut_a], output_positions, output_tets);

@@ -387,7 +387,11 @@ fn build_tet_records(
     mat: &NeoHookean,
     x_final: &[f64],
 ) -> Vec<TetRecord> {
-    debug_assert_eq!(tet_verts.len(), N_TETS);
+    debug_assert_eq!(
+        tet_verts.len(),
+        N_TETS,
+        "multi-element cube mesh should have N_TETS tetrahedra",
+    );
     let mut records = Vec::with_capacity(N_TETS);
     for (tet_id, &verts) in tet_verts.iter().enumerate() {
         let f = tet_deformation_gradient(rest_positions, x_final, verts);

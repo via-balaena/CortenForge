@@ -12,7 +12,7 @@
 //! also caches the signed-distance grid for O(1) trilinear queries.
 //!
 //! See `docs/MESH_SDF_ORACLE_DECOMPOSITION_SPEC.md` §3 and §5 for the
-//! design choices (3-region wall band, 0.75 × cell_size threshold,
+//! design choices (3-region wall band, `0.75 × cell_size` threshold,
 //! 6-connected BFS, multi-source label expansion) and why the
 //! pre-existing pseudo-normal sign branch was unreliable enough to
 //! motivate this defense.
@@ -43,9 +43,9 @@ use crate::oracle::{FloodFillError, FloodFillReport, Region, Sign, Signed, Unsig
 ///
 /// `wall_threshold = WALL_THRESHOLD_FACTOR_DEFAULT × cell_size` is the
 /// half-width of the band the flood treats as a barrier. 0.75 mirrors
-/// the value cf-device-design ships in production (both sdf_layers
-/// and insertion_sim land on it) and keeps the wall above the
-/// 6-connectivity-watertight minimum of 0.5 × cell_size with a margin
+/// the value cf-device-design ships in production (both `sdf_layers`
+/// and `insertion_sim` land on it) and keeps the wall above the
+/// 6-connectivity-watertight minimum of `0.5 × cell_size` with a margin
 /// against face-plane alignment artifacts without over-thickening the
 /// band.
 pub const WALL_THRESHOLD_FACTOR_DEFAULT: f64 = 0.75;
@@ -69,7 +69,11 @@ struct SdfGrid {
 
 impl SdfGrid {
     fn filled(dims: [usize; 3], origin: Point3<f64>, cell_size: f64, values: Vec<f64>) -> Self {
-        debug_assert_eq!(values.len(), dims[0] * dims[1] * dims[2]);
+        debug_assert_eq!(
+            values.len(),
+            dims[0] * dims[1] * dims[2],
+            "SdfGrid values length must match dims product"
+        );
         Self {
             values,
             dims,
@@ -79,7 +83,7 @@ impl SdfGrid {
     }
 
     #[inline]
-    fn flat_index(dims: [usize; 3], ix: usize, iy: usize, iz: usize) -> usize {
+    const fn flat_index(dims: [usize; 3], ix: usize, iy: usize, iz: usize) -> usize {
         let [nx, ny, _] = dims;
         iz * nx * ny + iy * nx + ix
     }
@@ -101,7 +105,8 @@ impl SdfGrid {
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        clippy::similar_names
     )]
     fn sample_trilinear(&self, p: Point3<f64>) -> f64 {
         let [nx, ny, nz] = self.dims;
@@ -182,7 +187,7 @@ fn neighbours6(i: usize, nx: usize, ny: usize, nz: usize) -> [Option<usize>; 6] 
 /// Matches `insertion_sim::build_grid_sdf`'s dim formula:
 /// `ceil(span / cell_size).max(1) + 1`. Differs slightly from
 /// `ScalarGrid::from_bounds`'s rounding so the lattice spacing stays
-/// exactly `cell_size` (sdf_layers gets this same property by setting
+/// exactly `cell_size` (`sdf_layers` gets this same property by setting
 /// `padding = 0`).
 //
 // `s / cell_size` is non-negative + finite for valid bounds (verified
@@ -256,77 +261,11 @@ fn build_classified_grid<D: UnsignedDistance + ?Sized>(
         .collect();
     let wall_cells = region.iter().filter(|r| **r == Region::Wall).count();
 
-    let flat = |ix: usize, iy: usize, iz: usize| SdfGrid::flat_index(dims, ix, iy, iz);
-    let corners = [
-        flat(0, 0, 0),
-        flat(nx - 1, 0, 0),
-        flat(0, ny - 1, 0),
-        flat(nx - 1, ny - 1, 0),
-        flat(0, 0, nz - 1),
-        flat(nx - 1, 0, nz - 1),
-        flat(0, ny - 1, nz - 1),
-        flat(nx - 1, ny - 1, nz - 1),
-    ];
-    let mut flood: VecDeque<usize> = VecDeque::new();
-    for &c in &corners {
-        if region[c] == Region::Inside {
-            region[c] = Region::Outside;
-            flood.push_back(c);
-        }
-    }
-    if flood.is_empty() {
-        return Err(FloodFillError::NoOutsideSeed { wall_threshold_m });
-    }
-    while let Some(i) = flood.pop_front() {
-        for j in neighbours6(i, nx, ny, nz).into_iter().flatten() {
-            if region[j] == Region::Inside {
-                region[j] = Region::Outside;
-                flood.push_back(j);
-            }
-        }
-    }
-
-    // Pass 3 — multi-source label expansion into the wall band.
-    let mut expand: VecDeque<usize> = (0..n).filter(|&i| region[i] != Region::Wall).collect();
-    while let Some(i) = expand.pop_front() {
-        let label = region[i];
-        for j in neighbours6(i, nx, ny, nz).into_iter().flatten() {
-            if region[j] == Region::Wall {
-                region[j] = label;
-                expand.push_back(j);
-            }
-        }
-    }
-    // Isolated wall pockets with no path to a labelled neighbour
-    // default to Inside (matches cf-device-design's posture; safe
-    // because such pockets sit deep in the wall band where their
-    // signed magnitude is sub-threshold).
-    for r in &mut region {
-        if *r == Region::Wall {
-            *r = Region::Inside;
-        }
-    }
+    flood_and_expand(&mut region, dims, wall_threshold_m)?;
 
     // Pass 4 — connected-component count over the post-expansion
     // Inside region (flood-leak detector). Healthy = 1.
-    let mut seen = vec![false; n];
-    let mut inside_components = 0usize;
-    for start in 0..n {
-        if region[start] != Region::Inside || seen[start] {
-            continue;
-        }
-        inside_components += 1;
-        seen[start] = true;
-        let mut comp: VecDeque<usize> = VecDeque::from([start]);
-        while let Some(i) = comp.pop_front() {
-            for j in neighbours6(i, nx, ny, nz).into_iter().flatten() {
-                if region[j] == Region::Inside && !seen[j] {
-                    seen[j] = true;
-                    comp.push_back(j);
-                }
-            }
-        }
-    }
+    let inside_components = count_inside_components(&region, dims);
 
     let inside_cells = region.iter().filter(|r| **r == Region::Inside).count();
     let outside_cells = n - inside_cells;
@@ -374,6 +313,93 @@ fn build_classified_grid<D: UnsignedDistance + ?Sized>(
         cell_size,
         report,
     })
+}
+
+/// Pass 2 (outside BFS from bbox corners) + Pass 3 (multi-source label expansion
+/// into the wall band).
+fn flood_and_expand(
+    region: &mut [Region],
+    dims: [usize; 3],
+    wall_threshold_m: f64,
+) -> Result<(), FloodFillError> {
+    let [nx, ny, nz] = dims;
+    let n = nx * ny * nz;
+    let flat = |ix: usize, iy: usize, iz: usize| SdfGrid::flat_index(dims, ix, iy, iz);
+    let corners = [
+        flat(0, 0, 0),
+        flat(nx - 1, 0, 0),
+        flat(0, ny - 1, 0),
+        flat(nx - 1, ny - 1, 0),
+        flat(0, 0, nz - 1),
+        flat(nx - 1, 0, nz - 1),
+        flat(0, ny - 1, nz - 1),
+        flat(nx - 1, ny - 1, nz - 1),
+    ];
+    let mut flood: VecDeque<usize> = VecDeque::new();
+    for &c in &corners {
+        if region[c] == Region::Inside {
+            region[c] = Region::Outside;
+            flood.push_back(c);
+        }
+    }
+    if flood.is_empty() {
+        return Err(FloodFillError::NoOutsideSeed { wall_threshold_m });
+    }
+    while let Some(i) = flood.pop_front() {
+        for j in neighbours6(i, nx, ny, nz).into_iter().flatten() {
+            if region[j] == Region::Inside {
+                region[j] = Region::Outside;
+                flood.push_back(j);
+            }
+        }
+    }
+
+    // Pass 3 — multi-source label expansion into the wall band.
+    let mut expand: VecDeque<usize> = (0..n).filter(|&i| region[i] != Region::Wall).collect();
+    while let Some(i) = expand.pop_front() {
+        let label = region[i];
+        for j in neighbours6(i, nx, ny, nz).into_iter().flatten() {
+            if region[j] == Region::Wall {
+                region[j] = label;
+                expand.push_back(j);
+            }
+        }
+    }
+    // Isolated wall pockets with no path to a labelled neighbour
+    // default to Inside (matches cf-device-design's posture; safe
+    // because such pockets sit deep in the wall band where their
+    // signed magnitude is sub-threshold).
+    for r in region {
+        if *r == Region::Wall {
+            *r = Region::Inside;
+        }
+    }
+    Ok(())
+}
+
+/// Pass 4 — connected-component count over the post-expansion `Inside` region.
+fn count_inside_components(region: &[Region], dims: [usize; 3]) -> usize {
+    let [nx, ny, nz] = dims;
+    let n = nx * ny * nz;
+    let mut seen = vec![false; n];
+    let mut inside_components = 0usize;
+    for start in 0..n {
+        if region[start] != Region::Inside || seen[start] {
+            continue;
+        }
+        inside_components += 1;
+        seen[start] = true;
+        let mut comp: VecDeque<usize> = VecDeque::from([start]);
+        while let Some(i) = comp.pop_front() {
+            for j in neighbours6(i, nx, ny, nz).into_iter().flatten() {
+                if region[j] == Region::Inside && !seen[j] {
+                    seen[j] = true;
+                    comp.push_back(j);
+                }
+            }
+        }
+    }
+    inside_components
 }
 
 struct ClassifiedGrid {
@@ -490,19 +516,19 @@ impl FloodFillSign {
 
     /// Lattice spacing this sign cache was built at.
     #[must_use]
-    pub fn cell_size(&self) -> f64 {
+    pub const fn cell_size(&self) -> f64 {
         self.cell_size
     }
 
     /// Lattice dimensions (`[nx, ny, nz]`).
     #[must_use]
-    pub fn dims(&self) -> [usize; 3] {
+    pub const fn dims(&self) -> [usize; 3] {
         self.dims
     }
 
     /// World-space origin of the lattice (`(0, 0, 0)` node).
     #[must_use]
-    pub fn origin(&self) -> Point3<f64> {
+    pub const fn origin(&self) -> Point3<f64> {
         self.origin
     }
 
@@ -541,9 +567,7 @@ impl FloodFillSign {
 
 impl Sign for FloodFillSign {
     fn is_inside(&self, p: Point3<f64>) -> bool {
-        self.lookup_node(p)
-            .map(|i| self.inside_flags[i])
-            .unwrap_or(false)
+        self.lookup_node(p).is_some_and(|i| self.inside_flags[i])
     }
 }
 
@@ -639,25 +663,25 @@ impl CachedGridSdf {
 
     /// Borrow the underlying sign oracle.
     #[must_use]
-    pub fn sign(&self) -> &FloodFillSign {
+    pub const fn sign(&self) -> &FloodFillSign {
         &self.sign
     }
 
     /// Lattice spacing this cache was built at.
     #[must_use]
-    pub fn cell_size(&self) -> f64 {
+    pub const fn cell_size(&self) -> f64 {
         self.grid.cell_size
     }
 
     /// Lattice dimensions (`[nx, ny, nz]`).
     #[must_use]
-    pub fn dims(&self) -> [usize; 3] {
+    pub const fn dims(&self) -> [usize; 3] {
         self.grid.dims
     }
 
     /// World-space origin of the lattice (`(0, 0, 0)` node).
     #[must_use]
-    pub fn origin(&self) -> Point3<f64> {
+    pub const fn origin(&self) -> Point3<f64> {
         self.grid.origin
     }
 }
@@ -669,7 +693,7 @@ impl UnsignedDistance for CachedGridSdf {
 
     /// Closest-point estimate via one Newton step along the
     /// (interpolated) gradient: `p − φ(p) · ∇φ / ‖∇φ‖`. Exact only
-    /// when the gradient is unit-length; CachedGridSdf trilinear
+    /// when the gradient is unit-length; `CachedGridSdf` trilinear
     /// gradients are approximately unit-length away from the surface
     /// and degrade smoothly into the wall band.
     fn closest_point(&self, p: Point3<f64>) -> Point3<f64> {
@@ -760,6 +784,7 @@ pub enum FloodFilledSdfBuildError {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::{PseudoNormalSign, TriMeshDistance};
@@ -1003,15 +1028,14 @@ mod tests {
     /// vertex (32 incident triangles, each with a slightly different
     /// outward normal).
     fn high_valence_dome_apex() -> IndexedMesh {
-        const N: usize = 32;
+        const N: u32 = 32;
         const R: f64 = 1.0;
         const H: f64 = 0.6;
         let mut mesh = IndexedMesh::new();
 
         // 0..N: ring at z=0 on the unit circle.
         for i in 0..N {
-            #[allow(clippy::cast_precision_loss)]
-            let theta = (i as f64) * 2.0 * std::f64::consts::PI / (N as f64);
+            let theta = f64::from(i) * 2.0 * std::f64::consts::PI / f64::from(N);
             mesh.vertices
                 .push(Point3::new(R * theta.cos(), R * theta.sin(), 0.0));
         }
@@ -1021,14 +1045,14 @@ mod tests {
         mesh.vertices.push(Point3::new(0.0, 0.0, 0.0)); // base center
 
         for i in 0..N {
-            let a = i as u32;
-            let b = ((i + 1) % N) as u32;
+            let a = i;
+            let b = (i + 1) % N;
             // Side: outward CCW (viewed from outside, ring vertices
             // wind toward the apex).
-            mesh.faces.push([a, b, apex as u32]);
+            mesh.faces.push([a, b, apex]);
             // Base cap-fan: outward CCW (viewed from below, i.e.
             // outward normal -z).
-            mesh.faces.push([b, a, base_center as u32]);
+            mesh.faces.push([b, a, base_center]);
         }
         mesh
     }
@@ -1067,15 +1091,15 @@ mod tests {
         assert!(!sign.is_inside(Point3::new(1.5, 0.0, 0.5)));
     }
 
-    /// **Load-bearing for B's gate.** PseudoNormalSign returns the
+    /// **Load-bearing for B's gate.** `PseudoNormalSign` returns the
     /// wrong sign for points "below" the inverted base — the base
     /// pseudo-normal points +z (into the body) so a probe at z < 0
     /// gets `(probe − closest) · normal < 0` → claims inside.
-    /// FloodFillSign is topology-blind and returns correct sign.
+    /// `FloodFillSign` is topology-blind and returns correct sign.
     #[test]
     fn pseudo_normal_wrong_flood_fill_right_on_inward_cap() {
         let mesh = dome_with_inward_cap();
-        let distance = TriMeshDistance::new(mesh.clone()).expect("non-empty mesh");
+        let distance = TriMeshDistance::new(mesh).expect("non-empty mesh");
         let pseudo = PseudoNormalSign::from_distance(&distance);
         let (flood, report) =
             FloodFillSign::build(&distance, pyramid_bounds(), 0.1, 0.75).expect("flood build");
@@ -1104,7 +1128,7 @@ mod tests {
     #[test]
     fn flood_fill_matches_pseudo_normal_on_outward_cap() {
         let mesh = dome_with_outward_cap();
-        let distance = TriMeshDistance::new(mesh.clone()).expect("non-empty mesh");
+        let distance = TriMeshDistance::new(mesh).expect("non-empty mesh");
         let pseudo = PseudoNormalSign::from_distance(&distance);
         let (flood, report) =
             FloodFillSign::build(&distance, pyramid_bounds(), 0.1, 0.75).expect("flood build");

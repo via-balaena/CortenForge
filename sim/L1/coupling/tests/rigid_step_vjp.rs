@@ -8,7 +8,7 @@
 //!
 //! Gates: (1) `rigid_vz_response`'s FD factor equals the closed-form free-body
 //! semi-implicit-Euler `dt/m`; (2) a tiny tape `xfrc → RigidStepVjp → vz'`
-//! recovers that factor via `backward` — the VjpOp wiring.
+//! recovers that factor via `backward` — the `VjpOp` wiring.
 
 #![allow(clippy::expect_used)]
 

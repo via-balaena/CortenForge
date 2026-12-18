@@ -393,7 +393,11 @@ fn build_slice(diff: &DifferenceSdf) -> Vec<SliceSample> {
 /// checks; this function does NOT re-derive `DifferenceSdf::eval`'s own
 /// `max(φ_a, −φ_b)` expression, which would be vacuous.)
 fn verify_slice_consistency(slice: &[SliceSample]) -> (usize, usize, usize, usize) {
-    assert_eq!(slice.len(), SLICE_TOTAL);
+    assert_eq!(
+        slice.len(),
+        SLICE_TOTAL,
+        "slice sample count should equal SLICE_TOTAL",
+    );
 
     let mut interior = 0usize;
     let mut surface = 0usize;
@@ -426,7 +430,11 @@ fn verify_slice_consistency(slice: &[SliceSample]) -> (usize, usize, usize, usiz
         }
     }
 
-    assert_eq!(interior + surface + cavity_interior + exterior, SLICE_TOTAL);
+    assert_eq!(
+        interior + surface + cavity_interior + exterior,
+        SLICE_TOTAL,
+        "slice sign buckets should partition SLICE_TOTAL",
+    );
     (interior, surface, cavity_interior, exterior)
 }
 

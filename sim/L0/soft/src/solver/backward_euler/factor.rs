@@ -969,7 +969,11 @@ where
         dt: f64,
         mut rhs_free: Vec<f64>,
     ) -> Vec<f64> {
-        debug_assert_eq!(rhs_free.len(), self.n_free);
+        debug_assert_eq!(
+            rhs_free.len(),
+            self.n_free,
+            "rhs_free length must match n_free"
+        );
         let factor = self.factor_at_position(x_final, x_prev, dt, 0.0);
         factor.solve_free_in_place(&mut rhs_free);
         let mut sensitivity = vec![0.0_f64; self.n_dof];

@@ -11,16 +11,17 @@ use mesh_types::{Bounded, IndexedMesh, Point3};
 use nalgebra::{UnitQuaternion, Vector3};
 use std::path::Path;
 
-/// Minimal RFC 3339-ish timestamp without pulling in `chrono`. Uses
-/// the OS clock + `std::time::SystemTime` for a UTC-shaped string
+/// Minimal RFC 3339-ish UTC timestamp without pulling in `chrono`.
+///
+/// Uses the OS clock and `std::time::SystemTime` for a UTC-shaped string
 /// good enough for provenance. If the clock returns an error
 /// (extremely unusual), falls back to a placeholder.
+#[must_use]
 pub fn chrono_like_timestamp() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     // Plain seconds-since-epoch (the user's timezone is irrelevant
     // for provenance — they can convert if needed). Format as ISO
     // 8601 UTC by computing a calendar date from the unix timestamp.
@@ -30,6 +31,7 @@ pub fn chrono_like_timestamp() -> String {
 /// Convert a unix timestamp (seconds since 1970-01-01 UTC) into an
 /// ISO 8601 UTC string like `2026-05-12T22:34:00Z`. Inline because
 /// the only alternative is pulling in `chrono` for one function.
+#[must_use]
 pub fn iso8601_utc_from_unix_seconds(unix_secs: u64) -> String {
     // Days since epoch.
     let days = unix_secs / 86_400;
@@ -40,14 +42,15 @@ pub fn iso8601_utc_from_unix_seconds(unix_secs: u64) -> String {
 
     // Walk forward from 1970-01-01 day-by-day. Slow for far-future
     // dates but trivial for "now". Use a calendar table.
-    let (year, month, day) = unix_days_to_ymd(days as i64);
+    let (year, month, day) = unix_days_to_ymd(days.cast_signed());
     format!("{year:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
 }
 
 /// Convert "days since 1970-01-01" to a (year, month, day) tuple.
 /// Algorithm: Howard Hinnant's civil-from-days; well-known + branch-
 /// less. ~30 LOC inline, avoids the `chrono` dep.
-pub fn unix_days_to_ymd(z: i64) -> (i64, u32, u32) {
+#[must_use]
+pub const fn unix_days_to_ymd(z: i64) -> (i64, u32, u32) {
     // Shift so the "year 0" anchor is March 1 of year 0 (so leap
     // days fall at year boundaries cleanly).
     let z_shifted = z + 719_468;
@@ -56,22 +59,30 @@ pub fn unix_days_to_ymd(z: i64) -> (i64, u32, u32) {
     } else {
         (z_shifted - 146_096) / 146_097
     };
-    let doe = (z_shifted - era * 146_097) as u64; // [0, 146096]
+    let doe = (z_shifted - era * 146_097).cast_unsigned(); // [0, 146096]
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe as i64 + era * 400;
+    let y = yoe.cast_signed() + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
     let mp = (5 * doy + 2) / 153; // [0, 11]
+    #[allow(clippy::cast_possible_truncation)]
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
+    #[allow(clippy::cast_possible_truncation)]
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
     let year = if m <= 2 { y + 1 } else { y };
     (year, m, d)
 }
 
-/// Atomic two-file write: writes `cleaned_stl_path` + `prep_toml_path`
-/// to `.tmp` siblings first, then renames both to final names. If
+/// Atomic two-file write for `cleaned_stl_path` and `prep_toml_path`.
+///
+/// Writes to `.tmp` siblings first, then renames both to final names. If
 /// either step fails, BOTH `.tmp` files are cleaned up so the user
 /// doesn't end up with a half-written set. Spec §Architectural
 /// decisions §Save atomicity.
+///
+/// # Errors
+///
+/// Returns an error if writing either temporary file or atomically renaming
+/// either output file fails.
 pub fn atomic_write_save(
     cleaned_mesh: &IndexedMesh,
     cleaned_stl_path: &Path,
@@ -88,26 +99,26 @@ pub fn atomic_write_save(
     // TOML write.
     if let Err(e) = std::fs::write(&toml_tmp, prep_toml_content) {
         // Roll back STL tmp; surface the TOML error.
-        let _ = std::fs::remove_file(&stl_tmp);
+        drop(std::fs::remove_file(&stl_tmp));
         return Err(anyhow::Error::new(e).context(format!("writing {}", toml_tmp.display())));
     }
     // Atomic renames.
     if let Err(e) = std::fs::rename(&stl_tmp, cleaned_stl_path) {
-        let _ = std::fs::remove_file(&stl_tmp);
-        let _ = std::fs::remove_file(&toml_tmp);
+        drop(std::fs::remove_file(&stl_tmp));
+        drop(std::fs::remove_file(&toml_tmp));
         return Err(anyhow::Error::new(e).context(format!("renaming {}", stl_tmp.display())));
     }
     if let Err(e) = std::fs::rename(&toml_tmp, prep_toml_path) {
         // STL already landed; remove it to keep atomicity contract
         // ("neither final file lands if either write fails").
-        let _ = std::fs::remove_file(cleaned_stl_path);
-        let _ = std::fs::remove_file(&toml_tmp);
+        drop(std::fs::remove_file(cleaned_stl_path));
+        drop(std::fs::remove_file(&toml_tmp));
         return Err(anyhow::Error::new(e).context(format!("renaming {}", toml_tmp.display())));
     }
     Ok(())
 }
 
-/// Build the cleaned IndexedMesh from the working scan + Reorient +
+/// Build the cleaned `IndexedMesh` from the working scan + Reorient +
 /// Recenter + included cap loops.
 ///
 /// Pipeline:
@@ -128,6 +139,7 @@ pub fn atomic_write_save(
 /// triangulation's vertex winding to match the loop's stored
 /// `plane_normal` (which `build_detected_cap_loop` already flipped
 /// to face outward).
+#[must_use]
 pub fn build_cleaned_mesh(
     scan: &IndexedMesh,
     rotation: UnitQuaternion<f64>,
@@ -149,7 +161,7 @@ pub fn build_cleaned_mesh(
     // (pre-bake) coordinates so cap triangulation can still reference
     // the original positions for plane fit etc. We then mutate
     // `out.vertices` in place.
-    for v in out.vertices.iter_mut() {
+    for v in &mut out.vertices {
         *v = bake_vertex_with_pivot(v, rotation, &centroid, translation);
     }
 

@@ -294,21 +294,41 @@ const fn verify_geometry_invariants() {
     // block panics surface at compile time on a regression and the
     // source location anchors the dependency on the geometry constants
     // loud and user-facing.
-    const { assert!(LAYERED_SPHERE_R_CAVITY > 0.0) };
-    const { assert!(LAYERED_SPHERE_R_CAVITY < LAYERED_SPHERE_R_OUTER) };
-    const { assert!(LAYERED_SPHERE_BBOX_HALF_EXTENT > LAYERED_SPHERE_R_OUTER) };
-    const { assert!(PRESSURE > 0.0) };
-    const { assert!(MU > 0.0) };
-    const { assert!(LAMBDA == 4.0 * MU) };
-    const { assert!(CELL_SIZE > 0.0) };
+    const {
+        assert!(
+            LAYERED_SPHERE_R_CAVITY > 0.0,
+            "cavity radius must be positive"
+        );
+    };
+    const {
+        assert!(
+            LAYERED_SPHERE_R_CAVITY < LAYERED_SPHERE_R_OUTER,
+            "cavity radius must be less than outer sphere radius"
+        );
+    };
+    const {
+        assert!(
+            LAYERED_SPHERE_BBOX_HALF_EXTENT > LAYERED_SPHERE_R_OUTER,
+            "bounding box half-extent must exceed outer sphere radius"
+        );
+    };
+    const { assert!(PRESSURE > 0.0, "internal pressure must be positive") };
+    const { assert!(MU > 0.0, "shear modulus MU must be positive") };
+    const { assert!(LAMBDA == 4.0 * MU, "material must satisfy LAMBDA == 4 * MU") };
+    const { assert!(CELL_SIZE > 0.0, "BCC CELL_SIZE must be positive") };
     // BCC + stuffing canonical bbox-margin ratio per Phase 3 / IV-4.
-    const { assert!(LAYERED_SPHERE_BBOX_HALF_EXTENT / CELL_SIZE >= 6.0) };
+    const {
+        assert!(
+            LAYERED_SPHERE_BBOX_HALF_EXTENT / CELL_SIZE >= 6.0,
+            "bbox half-extent to cell-size ratio must be at least 6"
+        );
+    };
     // Single-material analytic well-conditioning: denominator
     // `K + 4μ·R_b³/R_a³` is positive at any positive (μ, λ, R_a, R_b)
     // with R_b > R_a, so no further conditioning gate is needed
     // (vs row 11's 6×6 `κ < 1e12` gate for the three-shell case).
-    const { assert!(MAX_NEWTON_ITER > 0) };
-    const { assert!(STATIC_DT > 0.0) };
+    const { assert!(MAX_NEWTON_ITER > 0, "MAX_NEWTON_ITER must be positive") };
+    const { assert!(STATIC_DT > 0.0, "STATIC_DT must be positive") };
 }
 
 // =============================================================================

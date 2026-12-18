@@ -184,9 +184,9 @@ fn open_topped_box(side: f64) -> IndexedMesh {
 /// the missing top face's perimeter).
 fn verify_before(mesh: &IndexedMesh) {
     let report = validate_mesh(mesh);
-    assert_eq!(report.vertex_count, 8);
-    assert_eq!(report.face_count, 10);
-    assert!(report.is_manifold);
+    assert_eq!(report.vertex_count, 8, "open-topped box has 8 vertices");
+    assert_eq!(report.face_count, 10, "open-topped box has 10 faces");
+    assert!(report.is_manifold, "open-topped box should be manifold");
     assert!(
         !report.is_watertight,
         "open-topped box has the missing top face's perimeter as boundary",
@@ -195,7 +195,10 @@ fn verify_before(mesh: &IndexedMesh) {
         report.boundary_edge_count, 4,
         "open top contributes exactly 4 boundary edges",
     );
-    assert_eq!(report.non_manifold_edge_count, 0);
+    assert_eq!(
+        report.non_manifold_edge_count, 0,
+        "open-topped box should have no non-manifold edges",
+    );
     assert!(
         !report.is_inside_out,
         "outward winding ⇒ partial signed_volume integral is positive",
@@ -203,11 +206,17 @@ fn verify_before(mesh: &IndexedMesh) {
 
     let aabb = mesh.aabb();
     let want_max = SIDE_MM;
-    assert!(aabb.min.x.abs() < 1e-12 && aabb.min.y.abs() < 1e-12 && aabb.min.z.abs() < 1e-12);
+    assert!(
+        aabb.min.x.abs() < 1e-12 && aabb.min.y.abs() < 1e-12 && aabb.min.z.abs() < 1e-12,
+        "open-topped box AABB min should sit at origin; got {:?}",
+        aabb.min,
+    );
     assert!(
         (aabb.max.x - want_max).abs() < 1e-12
             && (aabb.max.y - want_max).abs() < 1e-12
             && (aabb.max.z - want_max).abs() < 1e-12,
+        "open-topped box AABB max should sit at ({want_max}, {want_max}, {want_max}); got {:?}",
+        aabb.max,
     );
 }
 
@@ -269,8 +278,14 @@ fn verify_topology(
     n: usize,
     n_inner_faces: usize,
 ) {
-    assert_eq!(stats.inner_vertex_count, n);
-    assert_eq!(stats.outer_vertex_count, n);
+    assert_eq!(
+        stats.inner_vertex_count, n,
+        "inner vertex count should match input vertex count",
+    );
+    assert_eq!(
+        stats.outer_vertex_count, n,
+        "outer vertex count should match input vertex count",
+    );
     assert_eq!(
         stats.boundary_size, 4,
         "open-top box has a single 4-edge boundary loop",
@@ -286,9 +301,21 @@ fn verify_topology(
         "shell faces = inner ({n_inner_faces}) + outer ({n_inner_faces}) + rim ({})",
         stats.rim_face_count,
     );
-    assert_eq!(shell.vertices.len(), 2 * n);
-    assert_eq!(shell.faces.len(), stats.total_face_count);
-    assert_eq!(stats.wall_method, WallGenerationMethod::Normal);
+    assert_eq!(
+        shell.vertices.len(),
+        2 * n,
+        "normal-offset shell should double vertex count",
+    );
+    assert_eq!(
+        shell.faces.len(),
+        stats.total_face_count,
+        "shell face count should match stats.total_face_count",
+    );
+    assert_eq!(
+        stats.wall_method,
+        WallGenerationMethod::Normal,
+        "fast preset should use normal wall generation",
+    );
     assert!(
         !offset_applied,
         "no .offset(...) call ⇒ offset_applied is false",
@@ -393,14 +420,20 @@ fn verify_validation(stats: &mesh_shell::ShellGenerationResult) -> Result<()> {
         .as_ref()
         .ok_or_else(|| anyhow!(".validate(true) override should populate stats.validation"))?;
     assert!(validation.is_watertight, "rim should close the open top");
-    assert!(validation.is_manifold);
+    assert!(validation.is_manifold, "shell should be manifold");
     assert!(
         validation.is_printable(),
         "shell is printable (watertight + manifold; `is_printable` does NOT \
          include winding — the separate assert below is what covers that)",
     );
-    assert_eq!(validation.boundary_edge_count, 0);
-    assert_eq!(validation.non_manifold_edge_count, 0);
+    assert_eq!(
+        validation.boundary_edge_count, 0,
+        "watertight shell should have zero boundary edges",
+    );
+    assert_eq!(
+        validation.non_manifold_edge_count, 0,
+        "manifold shell should have zero non-manifold edges",
+    );
     assert!(
         validation.has_consistent_winding,
         "rim quads oppose the reversed-inner / original-outer surface edges ⇒ consistent winding",

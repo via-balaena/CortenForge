@@ -194,8 +194,16 @@ fn verify_lattice_type_traits() {
         !LatticeType::Gyroid.is_strut_based(),
         "Gyroid is NOT strut-based",
     );
-    assert_eq!(LatticeType::Gyroid.recommended_resolution(), RESOLUTION);
-    assert_eq!(LatticeType::Gyroid.name(), "Gyroid");
+    assert_eq!(
+        LatticeType::Gyroid.recommended_resolution(),
+        RESOLUTION,
+        "Gyroid TPMS recommended resolution should match RESOLUTION",
+    );
+    assert_eq!(
+        LatticeType::Gyroid.name(),
+        "Gyroid",
+        "Gyroid lattice type display name should be \"Gyroid\"",
+    );
 }
 
 // =============================================================================
@@ -214,9 +222,16 @@ fn build_params() -> LatticeParams {
 /// Validate fields lock to expected values + `validate()` returns
 /// `Ok(())`. `with_density` clamps to `[0, 1]` so `0.5` stays exact.
 fn verify_params_validate(params: &LatticeParams) {
-    assert_eq!(params.lattice_type, LatticeType::Gyroid);
+    assert_eq!(
+        params.lattice_type,
+        LatticeType::Gyroid,
+        "tpms_gyroid fixture should use Gyroid lattice type",
+    );
     assert_relative_eq!(params.cell_size, CELL_SIZE, epsilon = TIGHT_TOL);
-    assert_eq!(params.resolution, RESOLUTION);
+    assert_eq!(
+        params.resolution, RESOLUTION,
+        "with_resolution should set params.resolution",
+    );
     assert_eq!(
         params.density.to_bits(),
         DENSITY.to_bits(),

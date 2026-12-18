@@ -273,6 +273,9 @@ todo = "deny"
 unimplemented = "deny"
 # Silent failure prevention: catch discarded Results and #[must_use] values
 let_underscore_must_use = "deny"
+# Restriction lints: explicit formatting over String + &str, and diagnostic messages on asserts
+string_add = "warn"
+missing_assert_message = "warn"
 
 # ============================================================================
 # WORKSPACE DEPENDENCIES

@@ -100,7 +100,7 @@ const RUNG7_K_DISC: f64 = -0.0972;
 /// editing a line. Worse, the failure this gate exists to catch is the Tet10→Tet4 element flip
 /// being reverted, and that arm now measures −0.1175: the margin to it collapsed from
 /// **4.68 × the tolerance to 1.01 ×**: the Tet4 arm sat just 0.0003 N·m/rad — **0.26 % of
-/// |k_disc|** — outside the old window, so a drift far smaller than this arc's measured
+/// `|k_disc|`** — outside the old window, so a drift far smaller than this arc's measured
 /// realization spread would have let a reverted flip pass.
 ///
 /// Dimensionless so it cannot rot that way again. At 5 % the window is 0.0049 and the margin
@@ -117,6 +117,7 @@ const LIT_EXTENSION_DEG: (f64, f64) = (2.5, 5.5);
 
 #[test]
 #[ignore = "needs $CF_L4_STL $CF_L5_STL $CF_DISC_STL (BodyParts3D, CC BY-SA, not committed)"]
+#[allow(clippy::too_many_lines)]
 fn l4_l5_coupled_flexion_extension_equilibrium() {
     println!("\n=== option (c) — coupled L4–L5 FSU equilibrium vs rung 7 ===\n");
 

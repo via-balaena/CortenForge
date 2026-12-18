@@ -6,9 +6,9 @@ use crate::clip_mesh_against_plane;
 use mesh_types::{IndexedMesh, Point3};
 use nalgebra::Vector3;
 
-/// Walk along `polyline`'s arc and return the position + local
-/// tangent at arc-length `distance_m` from `polyline[0]`. The
-/// tangent is the unit direction of the segment containing the
+/// Walk along `polyline`'s arc and return the position and local tangent at `distance_m` from `polyline[0]`.
+///
+/// The tangent is the unit direction of the segment containing the
 /// target point, pointing from `polyline[0]` toward
 /// `polyline[N-1]`. CSP.4b.3 — the load-bearing primitive for both
 /// the mesh-trim algorithm + the live overlay; both used to
@@ -22,6 +22,7 @@ use nalgebra::Vector3;
 /// for the panel-clamped slider range (max = half arc length per
 /// end), but explicit so future call sites that pass arbitrary
 /// distances don't hit a silent failure.
+#[must_use]
 pub fn point_along_polyline_at_arc_distance(
     polyline: &[Point3<f64>],
     distance_m: f64,
@@ -66,6 +67,7 @@ pub fn point_along_polyline_at_arc_distance(
 
 /// Total arc length of `polyline` in meters. Returns `0.0` for
 /// `< 2` points.
+#[must_use]
 pub fn polyline_arc_length_m(polyline: &[Point3<f64>]) -> f64 {
     polyline
         .windows(2)
@@ -73,10 +75,11 @@ pub fn polyline_arc_length_m(polyline: &[Point3<f64>]) -> f64 {
         .sum()
 }
 
-/// Trim `mesh` along its centerline polyline: clips off
-/// `trim_tip_mm` from the tip end (centerline\[0\]) and
-/// `trim_floor_mm` from the floor end (centerline\[N-1\]) of the
-/// polyline. Returns the trimmed mesh.
+/// Trim `mesh` along its centerline polyline and return the trimmed mesh.
+///
+/// Clips off `trim_tip_mm` from the tip end (`centerline[0]`) and
+/// `trim_floor_mm` from the floor end (`centerline[N-1]`) of the
+/// polyline.
 ///
 /// CSP.4b user-facing feature. The trim planes are perpendicular to
 /// the centerline tangent **at the cut point** (computed via
@@ -105,6 +108,7 @@ pub fn polyline_arc_length_m(polyline: &[Point3<f64>]) -> f64 {
 /// The trimmed mesh has new open boundaries at each non-zero cut.
 /// The caller is responsible for capping those — see
 /// [`auto_cap_open_boundaries`](crate::auto_cap_open_boundaries) for the auto-cap step.
+#[must_use]
 pub fn trim_mesh_along_centerline(
     mesh: &IndexedMesh,
     centerline: &[Point3<f64>],
@@ -144,10 +148,10 @@ pub fn trim_mesh_along_centerline(
     out
 }
 
-/// Trim the centerline polyline by the same distances applied to
-/// the mesh in [`trim_mesh_along_centerline`]: drop `trim_tip_mm`
-/// from the start (index 0 = tip) and `trim_floor_mm` from the end
-/// (index N-1 = floor). Both trims measured in millimeters along
+/// Trim the centerline polyline by the same distances applied in [`trim_mesh_along_centerline`].
+///
+/// Drops `trim_tip_mm` from the start (index 0 = tip) and `trim_floor_mm` from the end
+/// (index N-1 = floor). Both trims are measured in millimeters along
 /// the cumulative arc length.
 ///
 /// CSP.4b — keeps the `.prep.toml`'s `[centerline].points_m` line
@@ -158,6 +162,7 @@ pub fn trim_mesh_along_centerline(
 /// (`trim_tip_mm + trim_floor_mm >= total arc length`) — the
 /// caller's `[centerline]` block then drops out per the
 /// `skip_serializing_if` rule.
+#[must_use]
 pub fn trim_centerline_polyline(
     centerline: &[Point3<f64>],
     trim_tip_mm: f64,

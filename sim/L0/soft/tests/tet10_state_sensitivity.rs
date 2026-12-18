@@ -62,7 +62,10 @@ fn build() -> (CpuTet10NHSolver<Tet10Mesh>, Vec<f64>, Vec<usize>) {
         .filter(|&v| (pos[v as usize].z - EDGE).abs() < 1e-9)
         .map(|v| (v, LoadAxis::AxisZ))
         .collect();
-    assert!(!pinned.is_empty() && !loaded.is_empty());
+    assert!(
+        !pinned.is_empty() && !loaded.is_empty(),
+        "uniform block must have non-empty pinned and loaded faces"
+    );
     let mesh = Tet10Mesh::from_tet4(&cube);
     let p = mesh.positions();
     let mut rest = vec![0.0_f64; 3 * p.len()];

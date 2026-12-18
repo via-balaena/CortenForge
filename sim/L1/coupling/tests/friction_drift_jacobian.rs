@@ -51,7 +51,7 @@ fn coupled_drift_jacobian_matches_resolve_fd() {
     .with_friction(2.0, 0.1);
 
     // Advance to an engaged, tangentially-moving operating point.
-    let _ = c.coupled_trajectory_grip(120);
+    let _grip = c.coupled_trajectory_grip(120);
     let v_tan = c.data().qvel[0];
     assert!(
         v_tan.abs() > 1e-2,

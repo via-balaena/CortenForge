@@ -72,7 +72,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // coupled step); splitting it would scatter the recurrence's shared state.
     // expect_used: a rigid-step divergence is a programmer error surfaced loudly,
     // not recoverable for keystone-v1 (mirrors `step`'s rationale).
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_material_gradient(
         &mut self,
         n_steps: usize,
@@ -569,12 +569,16 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// gate, which differences this against a re-rolled forward oracle). Returns
     /// `(peak_fz, ∂peak_fz/∂param, peak_step)`. `param_idx`: 0 = μ, 1 = λ; the coupling's λ=4μ tie
     /// ⇒ the design gradient is the total `grad(0) + 4·grad(1)`. Normal-only (no friction) ⇒ no
-    /// PR3b adjoint gate. `&mut self`: advances the rollout, so rebuild a fresh coupling per call.
+    /// `PR3b` adjoint gate. `&mut self`: advances the rollout, so rebuild a fresh coupling per call.
+    ///
+    /// # Panics
+    /// Panics if `param_idx > 1`, if a moving end-effector contact geom is configured,
+    /// if the rigid step diverges, or if the soft solver fails to converge.
     #[must_use]
     // One coherent per-step tape-construction loop (mirrors `coupled_trajectory_material_gradient`,
     // tracking the peak fz_var); splitting it would scatter the recurrence's shared state.
     // expect_used: a rigid-step divergence is a programmer error surfaced loudly (mirrors `step`).
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_peak_force_gradient(
         &mut self,
         n_steps: usize,

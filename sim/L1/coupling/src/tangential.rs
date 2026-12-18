@@ -122,7 +122,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // One coherent per-step tape-construction loop (the grip forward + 9 chained nodes);
     // splitting it would scatter the recurrence's shared state. expect_used: a divergence is
     // a programmer error surfaced loudly (mirrors `step`).
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_tangential_material_gradient(
         &mut self,
         n_steps: usize,
@@ -333,7 +333,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     }
 
     /// The coupled tangential-trajectory gradient w.r.t. the Coulomb friction COEFFICIENT `μ_c`:
-    /// `(platen x after `n_steps`, ∂(platen x)/∂μ_c)`. Mirror of
+    /// `(platen x after n_steps, ∂(platen x)/∂μ_c)`. Mirror of
     /// [`Self::coupled_trajectory_tangential_material_gradient`] — same nine-node-per-step tape,
     /// same fresh-FK timing, same drift/reaction/carry — differing ONLY in the two places `μ_c`
     /// enters and a material parameter does not:
@@ -359,7 +359,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // One coherent per-step tape-construction loop (the grip forward + 9 chained nodes);
     // splitting it would scatter the recurrence's shared state. expect_used: a divergence is
     // a programmer error surfaced loudly (mirrors `step`).
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_tangential_friction_coeff_gradient(
         &mut self,
         n_steps: usize,

@@ -1,4 +1,4 @@
-//! Keystone friction leaf PR3a — the tangential friction GRIP in the FORWARD coupled solve.
+//! Keystone friction leaf `PR3a` — the tangential friction GRIP in the FORWARD coupled solve.
 //!
 //! A free-joint rigid platen presses onto a pinned Neo-Hookean soft block and is pushed
 //! sideways by tilted gravity. Frictionless, the platen's tangential motion sweeps over a
@@ -9,7 +9,7 @@
 //! solve (with the collider drift) → gripped contact wrench (force + off-COM moment) → rigid
 //! step.
 //!
-//! Forward-only (PR3a): the friction-coupled GRADIENT is PR3b. See
+//! Forward-only (`PR3a`): the friction-coupled GRADIENT is `PR3b`. See
 //! `docs/keystone/friction_recon.md`.
 
 // A missing/malformed fixture (MJCF load, body index) surfaces as a test panic — the

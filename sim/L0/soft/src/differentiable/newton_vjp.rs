@@ -311,7 +311,11 @@ impl MaterialStepVjp {
         free_dof_indices: Vec<usize>,
         dr_dp_free: Vec<f64>,
     ) -> Self {
-        debug_assert_eq!(free_dof_indices.len(), dr_dp_free.len());
+        debug_assert_eq!(
+            free_dof_indices.len(),
+            dr_dp_free.len(),
+            "dr_dp_free length must match free_dof_indices"
+        );
         Self {
             factor,
             n_dof,
@@ -432,8 +436,12 @@ impl StateStepVjp {
         m_over_dt2: Vec<f64>,
         m_over_dt: Vec<f64>,
     ) -> Self {
-        debug_assert_eq!(m_over_dt2.len(), n_dof);
-        debug_assert_eq!(m_over_dt.len(), n_dof);
+        debug_assert_eq!(
+            m_over_dt2.len(),
+            n_dof,
+            "m_over_dt2 length must match n_dof"
+        );
+        debug_assert_eq!(m_over_dt.len(), n_dof, "m_over_dt length must match n_dof");
         Self {
             factor,
             n_dof,
@@ -638,11 +646,25 @@ impl TrajectoryStepVjp {
         friction_xprev: Option<Vec<(usize, [Option<usize>; 3], Matrix3<f64>)>>,
     ) -> Self {
         let n_free = free_dof_indices.len();
-        debug_assert_eq!(m_over_dt2.len(), n_dof);
-        debug_assert_eq!(m_over_dt.len(), n_dof);
-        debug_assert_eq!(dr_dparam_free.len(), n_free);
-        debug_assert!(dr_dpose_free.iter().all(|d| d.len() == n_free));
-        debug_assert!(dr_ddrift_free.as_ref().is_none_or(|d| d.len() == n_free));
+        debug_assert_eq!(
+            m_over_dt2.len(),
+            n_dof,
+            "m_over_dt2 length must match n_dof"
+        );
+        debug_assert_eq!(m_over_dt.len(), n_dof, "m_over_dt length must match n_dof");
+        debug_assert_eq!(
+            dr_dparam_free.len(),
+            n_free,
+            "dr_dparam_free length must match n_free"
+        );
+        debug_assert!(
+            dr_dpose_free.iter().all(|d| d.len() == n_free),
+            "every dr_dpose_free column must have length n_free"
+        );
+        debug_assert!(
+            dr_ddrift_free.as_ref().is_none_or(|d| d.len() == n_free),
+            "dr_ddrift_free length must match n_free"
+        );
         Self {
             factor,
             n_dof,

@@ -6,9 +6,9 @@ use crate::{intersect_plane_with_mesh, polygon_area_3d, polygon_centroid_3d};
 use mesh_types::{IndexedMesh, Point3};
 use nalgebra::Vector3;
 
-/// Minimum projected slab area (m²) below which a slab's
-/// intersection polygon is treated as degenerate — its centroid is
-/// discarded and the polyline point at that slab is filled in by
+/// Minimum projected slab area (m²) below which a slab's intersection polygon is treated as degenerate.
+///
+/// Degenerate slab centroids are discarded and the polyline point at that slab is filled in by
 /// interpolation from neighboring non-degenerate slabs. 1e-8 m² =
 /// 0.01 mm² — well below any real cross-section on body-part scans
 /// (smallest expected: dome-tip slabs of a few mm² = 1e-6 m²) and
@@ -67,7 +67,7 @@ pub const MIN_SLAB_AREA_M2: f64 = 1e-8;
 ///   sub-pixel for typical mesh resolutions). The geometric
 ///   property is verified by `polygon_centroid_3d_density_independent`.
 ///
-/// **Performance**: O(n_slices × n_faces) per call ≈ 5M triangle-
+/// **Performance**: `O(n_slices × n_faces)` per call ≈ 5M triangle-
 /// plane intersections for `n_slices=30` and a 169k-face cleaned
 /// scan. ~50ms single-threaded; fine for both Cap-step and
 /// per-frame re-evaluation budgets.
@@ -87,7 +87,7 @@ pub const MIN_SLAB_AREA_M2: f64 = 1e-8;
 /// Number of iterative re-orientation passes after the initial
 /// spine_hint-perpendicular pass. Each pass re-runs the slab
 /// sampling with slab planes perpendicular to the local polyline
-/// tangent (instead of the global spine_hint axis), allowing the
+/// tangent (instead of the global `spine_hint` axis), allowing the
 /// centerline to track curved bodies (banana, bent limb) where a
 /// single global axis can't perpendicularly cut all parts of the
 /// body simultaneously. The polyline is `smooth_polyline`-damped
@@ -142,10 +142,10 @@ pub const CENTERLINE_REORIENT_PASSES: usize = 1;
 /// max-area cluster, so this threshold doesn't regress them.
 pub const CENTERLINE_MAIN_BODY_AREA_FRACTION: f64 = 0.95;
 
-/// One per-slab sample produced by intersecting a slab plane with
-/// the mesh and computing its area-weighted polygon centroid.
-/// Plus diagnostic metrics used by [`build_polyline_with_boundary_trim`]
-/// to classify quality.
+/// One per-slab sample produced by intersecting a slab plane with the mesh.
+///
+/// Stores the area-weighted polygon centroid plus diagnostic metrics used by
+/// [`build_polyline_with_boundary_trim`] to classify quality.
 #[derive(Clone, Copy, Debug)]
 pub struct SlabSample {
     centroid: Point3<f64>,
@@ -153,11 +153,11 @@ pub struct SlabSample {
     n_loops: usize,
 }
 
-/// Sample one slab: intersect the plane with the mesh, pick the
-/// largest-area loop, return its centroid + diagnostic metrics.
-/// `None` if no valid intersection (no loops, or the largest
-/// loop's area is below `MIN_SLAB_AREA_M2` numerical floor, or
-/// the polygon centroid is degenerate).
+/// Sample one slab: intersect the plane with the mesh, pick the largest-area loop, and return its centroid and metrics.
+///
+/// Returns `None` if there is no valid intersection (no loops, the largest
+/// loop's area is below `MIN_SLAB_AREA_M2`, or the polygon centroid is degenerate).
+#[must_use]
 pub fn compute_slab_sample(
     mesh: &IndexedMesh,
     plane_pt: &Point3<f64>,
@@ -182,12 +182,13 @@ pub fn compute_slab_sample(
     })
 }
 
-/// Compute per-vertex tangent direction along a polyline.
-/// Interior: central difference between neighbors. Endpoints:
-/// forward / backward difference. Each tangent is unit-normalized;
-/// zero-length segments produce a zero tangent (defensive — the
+/// Compute per-vertex unit tangent directions along a polyline.
+///
+/// Uses central differences in the interior and forward/backward differences at endpoints.
+/// Zero-length segments produce a zero tangent (defensive — the
 /// caller's slab plane normal would then be invalid, which the
 /// downstream intersection routine rejects).
+#[must_use]
 pub fn local_polyline_tangents(polyline: &[Point3<f64>]) -> Vec<Vector3<f64>> {
     let n = polyline.len();
     if n < 2 {
@@ -212,9 +213,9 @@ pub fn local_polyline_tangents(polyline: &[Point3<f64>]) -> Vec<Vector3<f64>> {
     tangents
 }
 
-/// Replace end-region slabs' tangents with the tangent of the
-/// nearest main-body slab. Fixes the dome / sphere-cut bias
-/// described at [`CENTERLINE_MAIN_BODY_AREA_FRACTION`]: end-region
+/// Replace end-region slabs' tangents with the tangent of the nearest main-body slab.
+///
+/// Fixes the dome / sphere-cut bias described at [`CENTERLINE_MAIN_BODY_AREA_FRACTION`]: end-region
 /// slabs' raw local tangents are biased along the slab normal
 /// (sphere-cap geometry), so iterating with those tangents
 /// re-creates the same biased orientation. Substituting the
@@ -226,6 +227,7 @@ pub fn local_polyline_tangents(polyline: &[Point3<f64>]) -> Vec<Vector3<f64>> {
 /// multi-loop or below the area threshold), returns the raw
 /// tangents unchanged — the algorithm degrades to local-tangent
 /// iteration rather than failing.
+#[must_use]
 pub fn correct_tangents_for_end_regions(
     raw_tangents: &[Vector3<f64>],
     is_main_body: &[bool],
@@ -288,6 +290,7 @@ pub fn correct_tangents_for_end_regions(
 /// 6. **All-degenerate fallback** (no high-quality slab anywhere;
 ///    pathological input): straight line along `fallback_axis`
 ///    through origin, evenly spaced over `[min_d, max_d]`.
+#[must_use]
 pub fn build_polyline_with_boundary_trim(
     samples: &[Option<SlabSample>],
     fallback_axis: Vector3<f64>,
@@ -392,6 +395,8 @@ pub fn build_polyline_with_boundary_trim(
     polyline
 }
 
+/// Compute the scan's centerline polyline as `n_slices` area-weighted cross-section centroids along `spine_hint`.
+#[must_use]
 pub fn compute_centerline_polyline(
     mesh: &IndexedMesh,
     spine_hint: Vector3<f64>,
@@ -516,6 +521,7 @@ pub fn compute_centerline_polyline(
 /// smooths without flattening overall curvature.
 ///
 /// No-op for polylines with < 3 points (no interior to smooth).
+#[must_use]
 pub fn smooth_polyline(polyline: &[Point3<f64>], iterations: usize) -> Vec<Point3<f64>> {
     if polyline.len() < 3 || iterations == 0 {
         return polyline.to_vec();

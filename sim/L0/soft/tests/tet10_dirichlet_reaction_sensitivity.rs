@@ -46,7 +46,10 @@ fn build() -> (CpuTet10NHSolver<Tet10Mesh>, Vec<f64>, Vec<VertexId>) {
     let upper: Vec<VertexId> = (0..n_corners as VertexId)
         .filter(|&v| (pos[v as usize].z - EDGE).abs() < 1e-9)
         .collect();
-    assert!(!lower.is_empty() && !upper.is_empty());
+    assert!(
+        !lower.is_empty() && !upper.is_empty(),
+        "uniform block must have non-empty lower and upper faces"
+    );
     let mut pinned = lower;
     pinned.extend(upper.iter().copied());
 

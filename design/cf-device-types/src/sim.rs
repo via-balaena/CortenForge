@@ -28,7 +28,7 @@ pub struct SimLayer {
     pub anchor_key: String,
     /// Slacker mass as a fraction of the base silicone's Part A+B
     /// mass — `0.0` for the base alone, matches the
-    /// [`crate::LayerSpec`]`.slacker_fraction` semantics. The
+    /// [`crate::LayerSpec::slacker_fraction`] semantics. The
     /// TB-tabulated fractions are `{0.0, 0.25, 0.50, 0.75, 1.00}` per
     /// the Smooth-On Slacker Technical Bulletin (rev 011524DH);
     /// [`crate::slacker::support`] returns the curve. Off-curve
@@ -81,7 +81,9 @@ pub enum SlackerResolution {
 }
 
 /// Which scalar field drives the heat-map gradient — `Ψ` (J/m³) or
-/// `‖P‖_F` (Pa). The Insertion Sim pipeline pre-computes vertex
+/// `‖P‖_F` (Pa).
+///
+/// The Insertion Sim pipeline pre-computes vertex
 /// colors for BOTH modes, so the user can toggle between them
 /// without re-running the ramp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -100,7 +102,7 @@ impl ScalarMode {
     /// `InsertionSimOutputs::per_step_scalar_fields` +
     /// `InsertionSimOutputs::scalar_min_max`.
     #[must_use]
-    pub fn buffer_index(self) -> usize {
+    pub const fn buffer_index(self) -> usize {
         match self {
             Self::EnergyDensity => 0,
             Self::StressFrobenius => 1,
@@ -109,7 +111,7 @@ impl ScalarMode {
 
     /// Short user-facing label.
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::EnergyDensity => "Ψ (J/m³)",
             Self::StressFrobenius => "‖P‖ (Pa)",

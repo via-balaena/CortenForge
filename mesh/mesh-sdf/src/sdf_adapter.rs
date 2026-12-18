@@ -82,6 +82,7 @@ impl Sdf for CachedGridSdf {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::test_fixtures::unit_tetrahedron;
@@ -90,7 +91,6 @@ mod tests {
     /// Construct the canonical `Signed<TriMeshDistance, PseudoNormalSign>`
     /// composition — the blanket `impl<D, S> Sdf for Signed<D, S>`
     /// is what these tests pin.
-    #[allow(clippy::expect_used)]
     fn mesh_sdf_for_tetrahedron() -> Signed<crate::TriMeshDistance, crate::PseudoNormalSign> {
         let distance = crate::TriMeshDistance::new(unit_tetrahedron())
             .expect("tetrahedron fixture has four faces");
@@ -365,7 +365,6 @@ mod tests {
     /// each lift and unlift an exact no-op, so this stays the behaviour #712 measured —
     /// and `with_scale_1_reproduces_the_committed_pre_normalisation_column` is what
     /// proves that claim rather than asserting it.
-    #[allow(clippy::expect_used)]
     fn plain_sdf(
         mesh: &mesh_types::IndexedMesh,
     ) -> Signed<crate::TriMeshDistance, crate::PseudoNormalSign> {
@@ -386,7 +385,6 @@ mod tests {
     /// test-only adapter (`cf_fsu_model`'s `NormalisedOracle`) and reading its behaviour
     /// as the primitive's; a replica that can drift from what ships is the same hazard
     /// one crate over. There is now nothing to drift.
-    #[allow(clippy::expect_used)]
     fn normalised_sdf(
         mesh: &mesh_types::IndexedMesh,
         s: f64,
@@ -782,7 +780,6 @@ mod tests {
     /// convention end-to-end on a known fixture (signed-distance
     /// negative interior, positive below the bottom face, outward
     /// gradient pointing -z below).
-    #[allow(clippy::expect_used)]
     #[test]
     fn cached_grid_sdf_adapter_honors_sdf_sign_convention() {
         let distance = crate::TriMeshDistance::new(unit_tetrahedron())

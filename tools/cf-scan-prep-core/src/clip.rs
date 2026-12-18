@@ -8,6 +8,7 @@ use nalgebra::Vector3;
 
 /// Linear interpolation between two `Point3<f64>` positions.
 /// `t = 0` returns `a`; `t = 1` returns `b`.
+#[must_use]
 pub fn lerp_point(a: &Point3<f64>, b: &Point3<f64>, t: f64) -> Point3<f64> {
     Point3::new(
         a.x + t * (b.x - a.x),
@@ -44,6 +45,7 @@ pub fn lerp_point(a: &Point3<f64>, b: &Point3<f64>, t: f64) -> Point3<f64> {
 /// vertices appended; `remove_unreferenced_vertices` strips the
 /// dropped (all-below) original vertices afterwards so the result is
 /// tight.
+#[must_use]
 pub fn clip_mesh_against_plane_eq(
     mesh: &IndexedMesh,
     plane_normal: Vector3<f64>,
@@ -119,9 +121,9 @@ pub fn clip_mesh_against_plane_eq(
 // `ClipState`. The shared `clip_mesh_against_plane_eq` primitive
 // below is still load-bearing for `trim_mesh_along_centerline`.
 
-/// Clip `mesh` against an arbitrary plane defined by a point on the
-/// plane and a normal. Kept side: where
-/// `(p - plane_point) · plane_normal >= 0`. CSP.4b — used by
+/// Clip `mesh` against an arbitrary plane defined by a point and unit normal.
+///
+/// Kept side: where `(p - plane_point) · plane_normal >= 0`. CSP.4b — used by
 /// [`trim_mesh_along_centerline`](crate::trim_mesh_along_centerline) to clip each end of the centerline
 /// at a user-chosen distance.
 ///
@@ -129,6 +131,7 @@ pub fn clip_mesh_against_plane_eq(
 /// dot product producing signed distances. Callers passing a
 /// non-unit normal will get a clip that succeeds but with wrong
 /// intersection-point math; cheaper than asserting here.
+#[must_use]
 pub fn clip_mesh_against_plane(
     mesh: &IndexedMesh,
     plane_point: Point3<f64>,

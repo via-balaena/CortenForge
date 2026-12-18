@@ -49,7 +49,10 @@ fn build() -> (CpuTet10NHSolver<Tet10Mesh>, Vec<f64>, usize) {
     let top: Vec<VertexId> = (0..n_corners as VertexId)
         .filter(|&v| (pos[v as usize].z - EDGE).abs() < 1e-9)
         .collect();
-    assert!(!pinned.is_empty() && !top.is_empty());
+    assert!(
+        !pinned.is_empty() && !top.is_empty(),
+        "uniform block must have non-empty pinned and top faces"
+    );
     let loss_dof = 3 * top[0] as usize + 2;
 
     let mesh = Tet10Mesh::from_tet4(&cube);

@@ -35,7 +35,7 @@ const PARAMS: [f64; 3] = [0.08, -0.02, 0.01];
 
 // A single-hinge arm with a motor actuator, pushed sideways by tilted gravity — the policy observes
 // the joint state (angle, rate) and drives the gripped limb into the soft buffer (μ = soft_mu).
-fn scene() -> &'static str {
+const fn scene() -> &'static str {
     r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
   <worldbody>
@@ -65,7 +65,11 @@ fn gate_single(n: usize) {
     let (tip_x, mu_grad, theta_grad) =
         build(MU0).coupled_trajectory_design_policy_friction_gradient(&LinearFeedback, &PARAMS, n);
     let oracle = build(MU0).coupled_trajectory_policy_gripped_x(&LinearFeedback, &PARAMS, n);
-    assert_eq!(theta_grad.len(), PARAMS.len());
+    assert_eq!(
+        theta_grad.len(),
+        PARAMS.len(),
+        "policy gradient length must match PARAMS"
+    );
     assert!(
         (tip_x - oracle.x).abs() < 1e-12,
         "n={n}: tape forward tip_x {tip_x} != policy-gripped rollout {}",
@@ -142,7 +146,7 @@ fn design_policy_gradient_matches_fd_n40() {
 // A 2-link hinge CHAIN (nv = 2) with the motor + policy on the proximal joint — design + policy
 // (backprop-through-time) on a genuine multi-DOF topology, the analytic `chain_state_jacobian` carry
 // under friction + actuator load, with the material design leaf live.
-fn scene_2link() -> &'static str {
+const fn scene_2link() -> &'static str {
     r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
   <worldbody>

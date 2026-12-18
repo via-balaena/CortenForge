@@ -8,8 +8,9 @@ use sim_soft::{
 };
 
 /// A rigid-primitive contact constructible from a single posed [`Sdf`] primitive +
-/// `(κ, d̂)`, with an active-pair readout over the keystone block — the bridge that
-/// lets [`StaggeredCoupling`](crate::StaggeredCoupling) run over either [`PenaltyRigidContact`] (the stepping
+/// `(κ, d̂)`, with an active-pair readout over the keystone block.
+///
+/// This bridge trait lets [`StaggeredCoupling`](crate::StaggeredCoupling) run over either [`PenaltyRigidContact`] (the stepping
 /// stone) or [`IpcRigidContact`] (the C²-barrier successor). Defined here (a local
 /// trait) so the soft-side contact types need no change.
 ///
@@ -54,11 +55,11 @@ impl PlaneContact for IpcRigidContact {
 /// center` is the full pose; `eval`/`grad`/`hessian` forward to the inner sphere
 /// (translation leaves the Hessian — the curvature #415 added — unchanged, so the
 /// curved-normal pose sensitivity is the sphere's own `∇²sd`).
-pub(super) type PosedSphere = TranslatedSdf<SphereSdf>;
+pub type PosedSphere = TranslatedSdf<SphereSdf>;
 
 /// Pose a [`SphereSdf`] of the given `radius` at world `center` — the keystone's
 /// finite curved end-effector (`PosedSphere`).
-pub(super) fn posed_sphere(radius: f64, center: Vec3) -> PosedSphere {
+pub const fn posed_sphere(radius: f64, center: Vec3) -> PosedSphere {
     TranslatedSdf {
         inner: SphereSdf { radius },
         offset: center,
@@ -67,7 +68,7 @@ pub(super) fn posed_sphere(radius: f64, center: Vec3) -> PosedSphere {
 
 /// The rigid collider geometry [`StaggeredCoupling`](crate::StaggeredCoupling) poses against the soft block.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Collider {
+pub enum Collider {
     /// The infinite downward half-space (the keystone #402–#406 scene; default) —
     /// `build_contact` constructs a [`RigidPlane`](sim_soft::RigidPlane), optionally orientation-tracking
     /// under [`StaggeredCoupling::with_rotating_normal`](crate::StaggeredCoupling::with_rotating_normal).
@@ -83,4 +84,4 @@ pub(super) enum Collider {
 }
 
 /// The soft Newton solver the coupling builds per step, over contact type `C`.
-pub(super) type SoftSolver<C> = CpuNewtonSolver<Tet4, HandBuiltTetMesh, C, NeoHookean, 4, 1>;
+pub type SoftSolver<C> = CpuNewtonSolver<Tet4, HandBuiltTetMesh, C, NeoHookean, 4, 1>;

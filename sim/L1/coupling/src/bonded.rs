@@ -708,7 +708,7 @@ fn face_wrench(react: &[f64], verts: &[VertexId], targets: &[Vec3], c: Vec3) -> 
 }
 
 /// Read a world-frame vertex vector from a vertex-major xyz slice.
-fn vec3_at(s: &[f64], i: usize) -> Vec3 {
+const fn vec3_at(s: &[f64], i: usize) -> Vec3 {
     Vec3::new(s[3 * i], s[3 * i + 1], s[3 * i + 2])
 }
 

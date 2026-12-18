@@ -5,9 +5,9 @@
 use mesh_types::{Aabb, Bounded, IndexedMesh, Point3};
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 
-/// Compute the **post-Reorient** AABB of the raw scan AABB in
-/// physics-frame **millimeters**. Used by the Recenter panel's
-/// `[Center origin]` and `[Floor -> z=0]` click handlers to figure out
+/// Compute the **post-Reorient** AABB of the raw scan AABB in physics-frame **millimeters**.
+///
+/// Used by the Recenter panel's `[Center origin]` and `[Floor -> z=0]` click handlers to figure out
 /// where the rotated mesh actually sits in space.
 ///
 /// Walks the 8 corners of the raw AABB, rotates each by `rot_physics`
@@ -16,6 +16,7 @@ use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 /// because the Recenter sliders + status messages all work in mm
 /// (workshop convention; matches the Scan Info panel's AABB display
 /// units).
+#[must_use]
 pub fn rotated_aabb_around_centroid_physics_mm(
     rot_physics: UnitQuaternion<f64>,
     raw_aabb_m: &Aabb,
@@ -75,6 +76,7 @@ pub fn rotated_aabb_around_centroid_physics_mm(
 /// `(I - R) * centroid` is folded into the bake formula uniformly
 /// so the cleaned STL on disk, the viewport mesh + wireframe, and
 /// the cap / centerline overlays all agree.
+#[must_use]
 pub fn bake_vertex_with_pivot(
     point: &Point3<f64>,
     rotation: UnitQuaternion<f64>,
@@ -114,12 +116,14 @@ pub fn bake_vertex_with_pivot(
 /// the mold geometry. Auto-PCA gives a deterministic starting
 /// orientation that the user can then nudge with the existing
 /// sliders.
+#[must_use]
 pub fn compute_pca_orientation(vertices: &[Point3<f64>]) -> Option<UnitQuaternion<f64>> {
     if vertices.len() < 3 {
         return None;
     }
 
     // Mean-center.
+    #[allow(clippy::cast_precision_loss)]
     let n = vertices.len() as f64;
     let mut centroid = Vector3::zeros();
     for v in vertices {
@@ -171,9 +175,9 @@ pub fn compute_pca_orientation(vertices: &[Point3<f64>]) -> Option<UnitQuaternio
     UnitQuaternion::rotation_between(&principal, &Vector3::z())
 }
 
-/// Apply the PCA-derived rotation to all vertices in `mesh`, taking
-/// the principal axis to `+Z`. Returns the quaternion that was
-/// applied (or `None` if PCA was degenerate — coincident vertices,
+/// Apply the PCA-derived rotation to all vertices in `mesh`, taking the principal axis to `+Z`.
+///
+/// Returns the quaternion that was applied (or `None` if PCA was degenerate — coincident vertices,
 /// < 3 verts, or all-zero covariance).
 ///
 /// Operates on the mesh after auto-center, so the rotation pivot is
@@ -230,7 +234,7 @@ pub fn auto_center_in_place(mesh: &mut IndexedMesh) -> Vector3<f64> {
 /// `factor` is exactly `1.0` (skips the f64 vertex walk for the
 /// `--stl-units m` identity case).
 pub fn scale_vertices_in_place(mesh: &mut IndexedMesh, factor: f64) {
-    if factor == 1.0 {
+    if factor.to_bits() == 1.0_f64.to_bits() {
         return;
     }
     for v in &mut mesh.vertices {

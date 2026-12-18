@@ -21,21 +21,8 @@ tier_up_features = { bevy = "L1" }
 [lib]
 name = "cf_device_types"
 
-# Matches cf-device-design's lint posture (the crate this code was
-# lifted out of). Workspace `pedantic = warn` is intentionally NOT
-# inherited because the moved code (CavityState's MAINTENANCE NOTE
-# paragraph, the slacker TB tables' verbose docs, the LayerSpec
-# slider-range rationale) was authored against the binary's lenient
-# posture and would generate ~20 pre-existing pedantic warnings
-# (long-doc-first-paragraph + missing-const-fn + match-same-arms in
-# slacker::support) on extraction.
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
+[lints]
+workspace = true
 
 [features]
 # Off by default → a headless, types-only crate. Enabling `bevy` adds

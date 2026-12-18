@@ -29,3 +29,6 @@ thiserror = { workspace = true }
 [dev-dependencies]
 # Approximate equality for numeric tests
 approx = { workspace = true }
+
+[lints]
+workspace = true

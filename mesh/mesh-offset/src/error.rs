@@ -48,8 +48,8 @@ pub enum OffsetError {
 impl From<mesh_sdf::FloodFilledSdfBuildError> for OffsetError {
     fn from(err: mesh_sdf::FloodFilledSdfBuildError) -> Self {
         match err {
-            mesh_sdf::FloodFilledSdfBuildError::Sdf(e) => OffsetError::SdfError(e),
-            mesh_sdf::FloodFilledSdfBuildError::Flood(e) => OffsetError::FloodFill(e),
+            mesh_sdf::FloodFilledSdfBuildError::Sdf(e) => Self::SdfError(e),
+            mesh_sdf::FloodFilledSdfBuildError::Flood(e) => Self::FloodFill(e),
         }
     }
 }

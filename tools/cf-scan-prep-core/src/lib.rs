@@ -4,6 +4,12 @@
 //! Everything here operates on [`mesh_types::IndexedMesh`] + nalgebra types.
 //! Nothing here depends on Bevy, egui, or any renderer.
 
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
 mod cap;
 mod centerline;
 mod clip;
@@ -339,7 +345,7 @@ mod tests {
         vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
     }
     /// Build the STL-style (per-triangle unshared) version of an
-    /// IndexedMesh — `mesh_io::load_stl` produces this layout because
+    /// `IndexedMesh` — `mesh_io::load_stl` produces this layout because
     /// binary STL stores each triangle's 3 vertices independently
     /// without index sharing. cf-scan-prep's hygiene pass is supposed
     /// to weld these back to the shared layout downstream
@@ -474,23 +480,23 @@ mod tests {
                 .all(|v| v.coords.iter().all(|c| c.is_finite())),
             "auto-PCA produced non-finite vertices"
         );
-        let post_z_range_max = mesh
+        let post_vertical_extent = mesh
             .vertices
             .iter()
             .map(|v| v.z.abs())
             .fold(0.0_f64, f64::max);
-        let post_x_range_max = mesh
+        let post_lateral_extent = mesh
             .vertices
             .iter()
             .map(|v| v.x.abs())
             .fold(0.0_f64, f64::max);
         assert!(
-            (post_z_range_max - 0.05).abs() < 1e-9,
-            "post Z extent: {post_z_range_max}"
+            (post_vertical_extent - 0.05).abs() < 1e-9,
+            "post Z extent: {post_vertical_extent}"
         );
         assert!(
-            post_x_range_max < 1e-9,
-            "post X extent should collapse: {post_x_range_max}"
+            post_lateral_extent < 1e-9,
+            "post X extent should collapse: {post_lateral_extent}"
         );
 
         // Quaternion identity-check: not identity (we actually rotated).
@@ -803,7 +809,7 @@ mod tests {
     /// `+90°` about Y the half-extents `(50, 50, 100)` mm in
     /// `(x, y, z)` rotate to `(100, 50, 50)` mm. After translating the
     /// rotated centered AABB back to centroid (in mm `(150, 0, 300)`),
-    /// the world AABB is centroid ± rotated_half_extents.
+    /// the world AABB is centroid ± `rotated_half_extents`.
     ///
     /// **This test is THE pivot-vs-origin discriminator** — under the
     /// old origin-pivot helper, the rotated AABB would be far from the
@@ -968,7 +974,7 @@ mod tests {
     fn plane_fit_degenerate_input_returns_fallback() {
         let too_few = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
         let (_, _, r_sq) = fit_plane_to_points(&too_few);
-        assert_eq!(r_sq, 0.0);
+        assert_eq!(r_sq.to_bits(), 0.0_f64.to_bits());
     }
     /// `orient_cap_normal_outward` flips the normal so it points
     /// away from the side containing more mesh vertices. Build a
@@ -993,8 +999,7 @@ mod tests {
         // Outward = away from majority = -Z.
         assert!(
             oriented.z < 0.0,
-            "expected outward normal to point -Z; got {:?}",
-            oriented,
+            "expected outward normal to point -Z; got {oriented:?}",
         );
     }
     /// Cap-face 3D winding emission anchor for
@@ -1009,7 +1014,7 @@ mod tests {
     /// would compute inward face normals from the winding and shade
     /// cap faces DARK; mesh-io's `save_stl` would write inverted
     /// facet normals to disk for 3rd-party STL tools (Meshlab,
-    /// ParaView, slicers).
+    /// `ParaView`, slicers).
     ///
     /// ⚠ This anchor used to close with "all in-tree SDF consumers
     /// tolerate either winding … so the bug was visualization-only".
@@ -1031,7 +1036,7 @@ mod tests {
     /// triangles, no base triangulation). Apex at (0, 0, +1); base
     /// at z=0 with 4 corner verts. The open base is the boundary loop.
     /// `orient_cap_normal_outward` checks vertex distribution — 4 verts
-    /// at z=0 (no sign), 1 at z=+1 (above) → returns -plane_normal →
+    /// at z=0 (no sign), 1 at z=+1 (above) → returns `-plane_normal` →
     /// outward = -Z. After cap, every cap-face cross product must
     /// point -Z (outward, away from apex).
     #[test]
@@ -1102,15 +1107,15 @@ mod tests {
             "expected exactly 1 loop; got {}",
             loops.len()
         );
-        let loop0 = &loops[0];
+        let first_loop = &loops[0];
         assert!(
-            loop0.len() >= 4,
+            first_loop.len() >= 4,
             "expected ≥ 4 verts on square cross-section; got {}",
-            loop0.len()
+            first_loop.len()
         );
         // Every vertex sits at z=0.5 and on the boundary of the
         // unit square (x or y coordinate equals 0 or 1).
-        for p in loop0 {
+        for p in first_loop {
             assert!((p.z - 0.5).abs() < 1e-9, "vert {p:?} not on z=0.5 plane");
             let on_boundary = (p.x.abs() < 1e-9 || (p.x - 1.0).abs() < 1e-9)
                 || (p.y.abs() < 1e-9 || (p.y - 1.0).abs() < 1e-9);
@@ -1121,9 +1126,9 @@ mod tests {
         }
         // Polygon-level geometric properties: area = 1.0, centroid
         // = (0.5, 0.5, 0.5).
-        let area = polygon_area_3d(loop0, &plane_n);
+        let area = polygon_area_3d(first_loop, &plane_n);
         assert!((area - 1.0).abs() < 1e-9, "area should be 1.0; got {area}");
-        let c = polygon_centroid_3d(loop0, &plane_n).expect("non-degenerate square");
+        let c = polygon_centroid_3d(first_loop, &plane_n).expect("non-degenerate square");
         assert!((c.x - 0.5).abs() < 1e-9, "centroid x: {c:?}");
         assert!((c.y - 0.5).abs() < 1e-9, "centroid y: {c:?}");
         assert!((c.z - 0.5).abs() < 1e-9, "centroid z: {c:?}");
@@ -1225,12 +1230,12 @@ mod tests {
             Point3::new(1.0, 1.0, 0.0),
             Point3::new(1.0, 0.0, 0.0),
         ];
-        let c_ccw = polygon_centroid_3d(&ccw, &n).unwrap();
-        let c_cw = polygon_centroid_3d(&cw, &n).unwrap();
-        let diff = (c_ccw.coords - c_cw.coords).norm();
+        let centroid_counter_clockwise = polygon_centroid_3d(&ccw, &n).unwrap();
+        let centroid_clockwise = polygon_centroid_3d(&cw, &n).unwrap();
+        let diff = (centroid_counter_clockwise.coords - centroid_clockwise.coords).norm();
         assert!(
             diff < 1e-12,
-            "winding changed centroid: ccw={c_ccw:?}, cw={c_cw:?}"
+            "winding changed centroid: ccw={centroid_counter_clockwise:?}, cw={centroid_clockwise:?}"
         );
     }
     /// `polygon_centroid_3d` returns `None` for degenerate inputs:
@@ -1327,7 +1332,9 @@ mod tests {
             |ring, seg, _theta| {
                 // Asymmetric noise: amplitude tied to (ring + seg)
                 // so different rings have different noise patterns.
-                NOISE_MAG * (((ring * 7 + seg * 13) % 11) as f64 / 11.0 - 0.5)
+                #[allow(clippy::cast_precision_loss)]
+                let noise = ((ring * 7 + seg * 13) % 11) as f64;
+                NOISE_MAG * (noise / 11.0 - 0.5)
             },
         );
 
@@ -1410,13 +1417,11 @@ mod tests {
         // same circle.
         let mut thetas: Vec<f64> = Vec::new();
         for k in 0..24 {
-            #[allow(clippy::cast_precision_loss)]
-            let f = (k as f64 + 0.5) / 24.0;
+            let f = (f64::from(k) + 0.5) / 24.0;
             thetas.push(-std::f64::consts::FRAC_PI_2 + f * std::f64::consts::PI);
         }
         for k in 0..6 {
-            #[allow(clippy::cast_precision_loss)]
-            let f = (k as f64 + 0.5) / 6.0;
+            let f = (f64::from(k) + 0.5) / 6.0;
             thetas.push(std::f64::consts::FRAC_PI_2 + f * std::f64::consts::PI);
         }
         let mesh = make_density_biased_cylinder_mesh(20, &thetas, RADIUS, 0.2);
@@ -1442,7 +1447,7 @@ mod tests {
     }
     /// **Spec test #4 (degenerate-slab interpolation)** — a needle
     /// cone (radius 1.0 at z=−0.5 → 0.00001 at z=+0.5) has its
-    /// tip-end slabs fall below MIN_SLAB_AREA_M2 (π × 1e-5² ≈
+    /// tip-end slabs fall below `MIN_SLAB_AREA_M2` (π × 1e-5² ≈
     /// 3e-10 m² < 1e-8 m²). Those degenerate slabs must be filled
     /// in by linear interpolation / axial extrapolation; the
     /// polyline length should match `n_slices` exactly (no gaps)
@@ -1469,7 +1474,7 @@ mod tests {
     /// whose body axis has been rotated 30° around Y produces a
     /// centerline that follows the ROTATED body axis, not the
     /// world Z axis. The algorithm uses `spine_hint` (not world
-    /// directions) for slicing, so any spine_hint direction works.
+    /// directions) for slicing, so any `spine_hint` direction works.
     #[test]
     fn centerline_algorithm_xyz_independent() {
         let mut mesh = make_closed_frustum_mesh(20, 32, 0.05, 0.05, 0.2, |_, _, _| 0.0);
@@ -1509,7 +1514,7 @@ mod tests {
         assert_eq!(trimmed.faces, mesh.faces);
     }
     /// Degenerate centerline (< 2 points) is a no-op. Defensive
-    /// against the "Cap → Scan not yet clicked" path (CapState
+    /// against the "Cap → Scan not yet clicked" path (`CapState`
     /// centerline empty); the save handler skips trim entirely in
     /// that case, but the function itself guards too.
     #[test]
@@ -1537,8 +1542,8 @@ mod tests {
         // Connect into a chain of "triangles" with shared verts.
         // (Geometrically degenerate but valid topology; serves the
         // trim test.)
-        for i in 0..9 {
-            mesh.faces.push([i as u32, (i + 1) as u32, (i + 2) as u32]);
+        for i in 0_u32..9 {
+            mesh.faces.push([i, i + 1, i + 2]);
         }
         // Centerline from tip (z=0) to floor (z=0.1). Trim floor
         // by 30 mm → clip plane at z = 0.07.
@@ -1848,7 +1853,7 @@ mod tests {
         // Regular-ish pentagon at unit radius.
         let verts = (0..5)
             .map(|i| {
-                let theta = i as f64 * std::f64::consts::TAU / 5.0;
+                let theta = f64::from(i) * std::f64::consts::TAU / 5.0;
                 (theta.cos(), theta.sin())
             })
             .collect::<Vec<_>>();
@@ -1981,7 +1986,7 @@ mod tests {
         assert!(main_faces_before >= CLEANUP_MIN_COMPONENT_FACES);
         // Add a stray 1-face island far from the main grid (so
         // welding doesn't accidentally merge it in).
-        let v0 = mesh.vertices.len() as u32;
+        let v0 = u32::try_from(mesh.vertices.len()).unwrap();
         mesh.vertices.push(Point3::new(100.0, 0.0, 0.0));
         mesh.vertices.push(Point3::new(101.0, 0.0, 0.0));
         mesh.vertices.push(Point3::new(100.5, 1.0, 0.0));
@@ -2052,8 +2057,7 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0),
+                .map_or(0, |d| d.as_nanos()),
         ));
         std::fs::create_dir_all(&tmp_root)?;
         let stl_path = tmp_root.join("scan.cleaned.stl");
@@ -2066,7 +2070,7 @@ mod tests {
         assert!(!stl_path.with_extension("stl.tmp").exists());
         assert!(!toml_path.with_extension("toml.tmp").exists());
         // Cleanup.
-        let _ = std::fs::remove_dir_all(&tmp_root);
+        drop(std::fs::remove_dir_all(&tmp_root));
         Ok(())
     }
 
@@ -2086,7 +2090,10 @@ mod tests {
         radius_tip: f64,
         height: f64,
     ) -> IndexedMesh {
-        assert!(n_rings >= 2 && n_segs >= 3);
+        assert!(
+            n_rings >= 2 && n_segs >= 3,
+            "open_base_frustum requires at least 2 rings and 3 segments"
+        );
         let mut mesh = IndexedMesh::with_capacity(n_rings * n_segs + 1, 2 * n_rings * n_segs);
         for r in 0..n_rings {
             #[allow(clippy::cast_precision_loss)]
@@ -2146,7 +2153,7 @@ mod tests {
     /// XY distance from the axis — the radius of a reconstruction ring
     /// vertex, computed without reusing the production basis.
     fn axial_radius(p: Point3<f64>) -> f64 {
-        (p.x * p.x + p.y * p.y).sqrt()
+        p.x.hypot(p.y)
     }
 
     // ----- perpendicular_basis_for ------------------------------------
@@ -2160,7 +2167,7 @@ mod tests {
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(0.0, 1.0, 0.0),
             Vector3::new(1.0, 2.0, 3.0).normalize(),
-            Vector3::new(-0.3, 0.4, -0.86602540378).normalize(),
+            Vector3::new(-0.3, 0.4, -0.866_025_403_78).normalize(),
         ] {
             let (u, v) = perpendicular_basis_for(n);
             assert!((u.norm() - 1.0).abs() < 1e-12, "u not unit for {n:?}");
@@ -2178,7 +2185,7 @@ mod tests {
     /// The `n.x.abs() < 0.9` guard exists so the Gram-Schmidt seed is
     /// never parallel to `n`. `n = +X` takes the else-branch; without
     /// the guard the subtraction would leave the zero vector and
-    /// `normalize()` would produce NaN.
+    /// `normalize()` would produce `NaN`.
     #[test]
     fn perpendicular_basis_stays_finite_when_n_is_the_x_axis() {
         let (u, v) = perpendicular_basis_for(Vector3::new(1.0, 0.0, 0.0));
@@ -2324,11 +2331,9 @@ mod tests {
         // test passes with the guard gone. Six per side does it; three did
         // not, and the surviving mutant is what said so.
         for k in 0..24 {
-            #[allow(clippy::cast_precision_loss)]
-            let th = (k as f64) * std::f64::consts::TAU / 24.0;
+            let th = f64::from(k) * std::f64::consts::TAU / 24.0;
             for j in 0..6 {
-                #[allow(clippy::cast_precision_loss)]
-                let d = (j as f64) * 0.002;
+                let d = f64::from(j) * 0.002;
                 // below the cut (s < 0)
                 mesh.vertices
                     .push(Point3::new(0.5 * th.cos(), 0.5 * th.sin(), -0.005 - d));
@@ -2346,7 +2351,8 @@ mod tests {
             0.030,
         );
         assert_eq!(
-            baseline, after,
+            baseline.map(f64::to_bits),
+            after.map(f64::to_bits),
             "vertices outside the reference zone changed the profile"
         );
     }
@@ -2419,11 +2425,9 @@ mod tests {
         let (r_base, r_tip, height) = (0.020_f64, 0.030_f64, 0.060_f64);
         let mut mesh = open_base_frustum(6, 120, r_base, r_tip, height);
         for k in 0..120 {
-            #[allow(clippy::cast_precision_loss)]
-            let th = (k as f64) * std::f64::consts::TAU / 120.0;
+            let th = f64::from(k) * std::f64::consts::TAU / 120.0;
             for j in 0..4 {
-                #[allow(clippy::cast_precision_loss)]
-                let d = (j as f64) * 0.002;
+                let d = f64::from(j) * 0.002;
                 mesh.vertices
                     .push(Point3::new(0.4 * th.cos(), 0.4 * th.sin(), -0.004 - d));
                 mesh.vertices
@@ -2498,8 +2502,7 @@ mod tests {
         auto_cap_open_boundaries(&mut expected);
 
         let short = vec![Point3::new(0.0, 0.0, 0.0)];
-        let got =
-            apply_reconstruction(mesh.clone(), &short, 10.0, 20.0, ReconstructShape::Constant);
+        let got = apply_reconstruction(mesh, &short, 10.0, 20.0, ReconstructShape::Constant);
         assert_eq!(got.vertices.len(), expected.vertices.len());
         assert_eq!(got.faces.len(), expected.faces.len());
         assert!(
@@ -2517,7 +2520,7 @@ mod tests {
         auto_cap_open_boundaries(&mut expected);
 
         let cl = axis_centerline(0.040, 5);
-        let got = apply_reconstruction(mesh.clone(), &cl, 0.0, 20.0, ReconstructShape::Constant);
+        let got = apply_reconstruction(mesh, &cl, 0.0, 20.0, ReconstructShape::Constant);
         assert_eq!(got.vertices.len(), expected.vertices.len());
         assert_eq!(got.faces.len(), expected.faces.len());
     }
@@ -2657,6 +2660,7 @@ mod tests {
 
         let got = apply_reconstruction(mesh, &cl, 8.0, 25.0, ReconstructShape::Constant);
 
+        #[allow(clippy::cast_precision_loss)]
         let t_k = 2.0 / RECONSTRUCT_RING_COUNT as f64;
         let blend = t_k * t_k * (3.0 - 2.0 * t_k);
         let expected = (1.5 * radius).mul_add(1.0 - blend, radius * blend);

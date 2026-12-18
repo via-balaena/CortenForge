@@ -111,11 +111,10 @@ fn loss(step: &BondStep, cl: SpatialVector, cu: SpatialVector) -> f64 {
 /// Perturb `body`'s pose along world-frame twist DOF `m` (0..3 angular, 3..6 linear) by
 /// `eps` on a fresh sandwich, re-probe, and return the loss.
 fn loss_perturbed(body: usize, m: usize, eps: f64, goff: f64) -> f64 {
-    let (lower, upper) = operating_poses();
+    let mut poses: [_; 2] = operating_poses().into();
     let (cl, cu) = cotangents();
     let mut c = build(goff);
-    let mut poses = [lower, upper];
-    let slot = if body == LOWER { 0 } else { 1 };
+    let slot = usize::from(body != LOWER);
     let (pos, quat) = poses[slot];
     poses[slot] = if m < 3 {
         // angular: world-frame rotation about xpos (left-multiply).

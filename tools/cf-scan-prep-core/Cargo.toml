@@ -49,10 +49,5 @@ toml = { workspace = true }
 # Error chaining for the reconstruction / save-prep paths.
 anyhow = { workspace = true }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
+[lints]
+workspace = true

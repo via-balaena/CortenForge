@@ -1,6 +1,7 @@
 //! Unit tests for the staggered soft↔rigid coupling + its differentiable
 //! gradient family (single-step, trajectory, articulated, actuated, policy).
 #![cfg(test)]
+#![allow(clippy::expect_used)]
 
 use super::*;
 use nalgebra::UnitQuaternion;
@@ -595,7 +596,7 @@ fn actuator_friction_grip_smoke() {
     let (cap_tip, frames) =
         build().coupled_trajectory_policy_gripped_capture(&LinearFeedback, &params, 3);
     assert!(
-        cap_tip.x == pol.x && frames.len() == 4,
+        cap_tip.x.to_bits() == pol.x.to_bits() && frames.len() == 4,
         "capture must byte-match the scalar oracle and yield n_steps+1 frames, \
          got tip {} vs {} / {} frames",
         cap_tip.x,
@@ -742,7 +743,7 @@ fn analytic_state_jacobian_follows_a_held_wrench_and_the_damper_flags() {
 /// torque, nonzero per-joint `qvel`). Run on a planar (parallel-axis) 2-link, a SPATIAL
 /// (non-parallel-axis, off-axis COM) 2-link, and a SPATIAL 3-link — the spatial cases
 /// exercise the off-diagonal kinematics and depend on the sim-core Coriolis fixes (the
-/// `∂S/∂q` ancestor term + the multi-hop bias-acceleration X_b transport) for their unloaded
+/// `∂S/∂q` ancestor term + the multi-hop bias-acceleration `X_b` transport) for their unloaded
 /// `A`; the 3-link additionally exercises multi-hop ancestors. Pins the full chain assembly:
 /// the case-split geometric-stiffness Hessian `G`, the mass-directional derivative `dMu` (the
 /// `∂M⁻¹/∂q` term that vanishes for a single hinge), and the `A + Δt·M⁻¹·(G − dMu)`
@@ -969,7 +970,7 @@ fn loaded_state_jacobian_ball_velocity_block_matches_analytic() {
 #[test]
 // similar_names: paired gradient-probe locals (analytic vs FD, per-param) read clearly in the
 // derivative math here; renaming would obscure the intended pairing.
-#[allow(clippy::similar_names)]
+#[allow(clippy::similar_names, clippy::too_many_lines)]
 fn contact_wrench_node_matches_readout_fd() {
     const HINGE_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -1230,7 +1231,7 @@ fn step_kinematic_poses_at_set_center_and_engages() {
 #[test]
 // similar_names: paired gradient-probe locals (analytic vs FD, per-param) read clearly in the
 // derivative math here; renaming would obscure the intended pairing.
-#[allow(clippy::similar_names)]
+#[allow(clippy::similar_names, clippy::too_many_lines)]
 fn sphere_contact_wrench_node_matches_readout_fd() {
     const HINGE_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -1372,7 +1373,7 @@ fn sphere_contact_wrench_node_matches_readout_fd() {
 #[test]
 // similar_names: paired gradient-probe locals (analytic vs FD, per-param) read clearly in the
 // derivative math here; renaming would obscure the intended pairing.
-#[allow(clippy::similar_names)]
+#[allow(clippy::similar_names, clippy::too_many_lines)]
 fn sphere_contact_wrench_node_centre_matches_readout_fd() {
     const HINGE_MJCF: &str = r#"<mujoco>
   <option gravity="0 0 -9.81" timestep="0.001"/>
@@ -1501,7 +1502,7 @@ fn sphere_contact_wrench_node_centre_matches_readout_fd() {
 #[test]
 // similar_names: paired gradient-probe locals (analytic vs FD, per-param) read clearly in the
 // derivative math here; renaming would obscure the intended pairing.
-#[allow(clippy::similar_names)]
+#[allow(clippy::similar_names, clippy::too_many_lines)]
 fn friction_wrench_node_centre_matches_readout_fd() {
     const HINGE_MJCF: &str = r#"<mujoco>
   <option gravity="1.0 0 -9.81" timestep="0.001"/>
@@ -1606,7 +1607,7 @@ fn friction_wrench_node_centre_matches_readout_fd() {
         .collect();
     let mut w_total = SpatialVector::zeros();
     let (fverts, f_total) =
-        assemble_friction_wrench(pv, &positions, com, &mut w_total, Some(pose_dforce));
+        assemble_friction_wrench(pv, &positions, com, &mut w_total, Some(&pose_dforce));
     assert!(!fverts.is_empty(), "config must be friction-engaged");
     let node = FrictionWrenchTrajVjp {
         verts: fverts,
@@ -1708,7 +1709,7 @@ fn control_gradient_smoke() {
     let k = 1;
     let eps = 1e-2;
     let mut up = controls.clone();
-    let mut dn = controls.clone();
+    let mut dn = controls;
     up[k] += eps;
     dn[k] -= eps;
     let fd = (coupling().coupled_trajectory_control_z(&up)
@@ -1934,7 +1935,7 @@ fn fingerprint(v: &[f64]) -> (u64, f64) {
 /// `daf611c6`): captured after the refactor they would be tautologically green.
 ///
 /// Deliberately on the license-free 2-cell [`bonded_fsu`] block rather than the real
-/// BodyParts3D disc: every real-anatomy probe is `#[ignore]`d + env-gated, so a golden
+/// `BodyParts3D` disc: every real-anatomy probe is `#[ignore]`d + env-gated, so a golden
 /// there could never run in CI. The parameterization is purely type-level and both
 /// monomorphizations instantiate the *same* generic bodies in `resolve` / `face_wrench` /
 /// `Bond`, so the small fixture exercises the identical code path. (A literal `to_bits`
@@ -1947,6 +1948,8 @@ fn fingerprint(v: &[f64]) -> (u64, f64) {
 /// targets, over a compression probe and a flexion probe on one warm-started sandwich —
 /// rather than a single reduced scalar.
 #[test]
+// Parallel compression/flexion golden constants share descriptive prefixes by design.
+#[allow(clippy::similar_names)]
 fn bonded_tet4_reaction_byte_identical_golden() {
     use nalgebra::UnitQuaternion;
     use sim_soft::Vec3;

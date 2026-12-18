@@ -83,8 +83,8 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     }
 
     /// Enable the **rotating contact normal**: the contact plane's outward normal
-    /// tracks the rigid body's orientation (`n̂ = R(q)·(0,0,−1)`, `offset = xipos·n̂
-    /// + clearance`) rather than the fixed downward `(0,0,−1)`, so a tilted body
+    /// tracks the rigid body's orientation (`n̂ = R(q)·(0,0,−1)`,
+    /// `offset = xipos·n̂ + clearance`) rather than the fixed downward `(0,0,−1)`, so a tilted body
     /// presents a tilted contact face and the coupled gradient flows through the
     /// normal's `q`-dependence (`∂n̂/∂q = −[n̂]×·J_ang`). Reduces to the flat plane at
     /// `R = I`. Opt-in (default off) because it changes the contact physics and is
@@ -203,7 +203,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
 
     /// Read-only access to the rigid engine state.
     #[must_use]
-    pub fn data(&self) -> &MjData {
+    pub const fn data(&self) -> &MjData {
         &self.data
     }
 
@@ -277,7 +277,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// Call before each soft step with the striker's world centre; the contact then
     /// engages there. The direct counterpart to [`Self::with_contact_geom`] (which
     /// reads the centre from a rigid geom). A no-op for the infinite plane collider.
-    pub fn set_sphere_center(&mut self, center: Vec3) {
+    pub const fn set_sphere_center(&mut self, center: Vec3) {
         self.sphere_center_override = Some(center);
     }
 

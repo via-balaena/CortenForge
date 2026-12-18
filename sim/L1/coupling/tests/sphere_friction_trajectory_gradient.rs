@@ -1,7 +1,7 @@
 //! Curved-collider (sphere) FRICTION grip — the composition smoke + engagement invariant the
 //! coupling gradient harness can't express, and the canonical note on the INTRINSIC ~2e-3 floor.
 //!
-//! The μ_c curvature gate (`coupled_trajectory_tangential_friction_coeff_gradient` on a finite
+//! The `μ_c` curvature gate (`coupled_trajectory_tangential_friction_coeff_gradient` on a finite
 //! `SphereSdf` — the friction force Jacobian's `DN·C` curved-normal term, zero for the plane) is
 //! folded into the `sphere·friction-coeff[μ_c]` row of `tests/coupling_grad_harness.rs`, which
 //! asserts the same FD match against the same `coupled_trajectory_grip(n).x` oracle at the same
@@ -15,7 +15,7 @@
 //!   WEAK (the friction reaction barely depends on the block's Neo-Hookean μ in creep slip) that the
 //!   curved `DN·C` term sits below the FD noise floor — zeroing the curvature leaves the rel
 //!   essentially unchanged, so it can't be a discriminating harness row. Its curvature correctness
-//!   is inherited by construction (it shares every curvature-bearing factory with the μ_c gate above
+//!   is inherited by construction (it shares every curvature-bearing factory with the `μ_c` gate above
 //!   and the single-step suite); this is a wiring/gross-error tripwire only.
 //! - the **z-engagement** — the harness bands only the LOSS (the tip-`x` slide, ~5e-5 here), so this
 //!   state-level guard on the platen HEIGHT `z` isn't expressible as a loss band.
@@ -23,7 +23,7 @@
 //! ## Accuracy / scope — the ~2e-3 floor is INTRINSIC (do not chase it; a spike falsified the fix).
 //! Each curved-friction term is MACHINE-EXACT, gated per-term by the single-step FD isolation suite
 //! `sim/L0/soft/tests/friction_sphere_tangent.rs` (`∂F/∂x*`, `∂F/∂height`, `∂x*/∂μ_c`, …, plus the
-//! reverse-mode `A⁻ᵀ == A⁻¹` check) — that suite is the rigorous validation. The end-to-end μ_c row
+//! reverse-mode `A⁻ᵀ == A⁻¹` check) — that suite is the rigorous validation. The end-to-end `μ_c` row
 //! composes them over a rollout and is bounded NOT by the gradient (exact) but by the FORWARD
 //! SOLVER: the frozen-lag friction on a curved contact plateaus at a ~1e-10 forward residual it
 //! cannot drive lower, and the IFT adjoint (which assumes `r(x*) = 0`) amplifies that residual by
@@ -88,7 +88,7 @@ fn final_x_mat(soft_mu: f64, n: usize) -> f64 {
     c.coupled_trajectory_grip(n).x
 }
 
-/// Z-ENGAGEMENT invariant (the state guard the μ_c harness row's tip-`x` loss band can't express):
+/// Z-ENGAGEMENT invariant (the state guard the `μ_c` harness row's tip-`x` loss band can't express):
 /// over the curved-contact creep horizon the platen must stay in the contact penalty band on its
 /// HEIGHT `z`, so the `sphere·friction-coeff[μ_c]` gradient the harness gates is taken in the
 /// intended engaged regime rather than after the curved patch has slipped off.
@@ -109,7 +109,7 @@ fn sphere_grip_stays_engaged() {
 /// floor — zeroing the curvature leaves the rel essentially unchanged, so a curvature regression
 /// would NOT trip this and it can't be a discriminating harness row. The material method's curvature
 /// CORRECTNESS is inherited by construction: it shares every curvature-bearing factory (the curved
-/// tangent `A`, `FrictionReactionTrajVjp`, `active_pair_force_factors`) with the μ_c harness row
+/// tangent `A`, `FrictionReactionTrajVjp`, `active_pair_force_factors`) with the `μ_c` harness row
 /// (which DOES discriminate the term) and the single-step suite; only the collider-agnostic material
 /// residual RHS differs. The block ties `λ = 4μ` (`d/dμ|_{λ=4μ} = ∂/∂μ + 4·∂/∂λ`).
 #[test]

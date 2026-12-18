@@ -42,3 +42,6 @@ cf-fsu-geometry = { workspace = true }
 cf-fsu-model = { workspace = true }
 # IndexedMesh type used directly on the vertebra load → oracle → frame path.
 cf-geometry = { workspace = true }
+
+[lints]
+workspace = true

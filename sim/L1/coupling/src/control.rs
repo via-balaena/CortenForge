@@ -620,7 +620,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             });
             let n_pose = if moving_ee { 3 } else { 1 };
             let (fverts, f_fric_total) =
-                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce);
+                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce.as_deref());
             let w_total_var = tape.push_custom(
                 &[w_normal_var, x_next_var, pose_var, s_var, drift_var, x_var],
                 Tensor::from_slice(w_total.as_slice(), &[6]),
@@ -738,7 +738,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // splitting it would scatter the recurrence's shared state.
     // expect_used: a rigid-step divergence is a programmer error surfaced loudly,
     // not recoverable for keystone-v1 (mirrors `step`'s rationale).
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_control_gradient(&mut self, controls: &[f64]) -> (f64, Vec<f64>) {
         // Free-body control: sphere-capable but no moving-EE centre carry yet.
         self.require_no_moving_ee();

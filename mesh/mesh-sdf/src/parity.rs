@@ -222,18 +222,18 @@ impl RayBins {
 /// Whether the ray from `origin` along `direction` meets `triangle` ahead of
 /// its origin (Möller–Trumbore, either side of the triangle).
 fn crosses(triangle: &[Point3<f64>; 3], origin: Point3<f64>, direction: Vector3<f64>) -> bool {
-    let [a, b, c] = *triangle;
-    let (ab, ac) = (b - a, c - a);
-    let p = direction.cross(&ac);
-    let det = ab.dot(&p);
+    let [v0, v1, v2] = *triangle;
+    let (ab, ac) = (v1 - v0, v2 - v0);
+    let pvec = direction.cross(&ac);
+    let det = ab.dot(&pvec);
     if det == 0.0 {
         return false;
     }
-    let to = origin - a;
-    let u = to.dot(&p) / det;
-    let q = to.cross(&ab);
-    let v = direction.dot(&q) / det;
-    let t = ac.dot(&q) / det;
+    let to = origin - v0;
+    let u = to.dot(&pvec) / det;
+    let qvec = to.cross(&ab);
+    let v = direction.dot(&qvec) / det;
+    let t = ac.dot(&qvec) / det;
     u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0
 }
 
@@ -248,6 +248,7 @@ impl Sign for ParitySign {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::PseudoNormalSign;

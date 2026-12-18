@@ -105,7 +105,11 @@ impl ConvexHull {
     /// Debug-asserts that `start < vertices.len()`.
     #[must_use]
     pub fn hill_climb(&self, direction: &Vector3<f64>, start: usize) -> usize {
-        debug_assert!(start < self.vertices.len());
+        debug_assert!(
+            start < self.vertices.len(),
+            "hill_climb start index {start} out of range for {} vertices",
+            self.vertices.len()
+        );
 
         let mut current = start.min(self.vertices.len().saturating_sub(1));
         let mut current_dot = self.vertices[current].coords.dot(direction);

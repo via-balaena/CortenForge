@@ -2103,7 +2103,10 @@ fn write_v2_artifacts(
     {
         let [entry_neg, entry_pos] = pieces_pair;
         let layer_index = entry_neg.layer_index;
-        debug_assert_eq!(plug_entry.layer_index, layer_index);
+        debug_assert_eq!(
+            plug_entry.layer_index, layer_index,
+            "pending plug layer index must match mold pieces pair"
+        );
 
         save_stl(&entry_neg.mesh, &entry_neg.path, true).map_err(|source| CastError::MeshIo {
             path: entry_neg.path.clone(),

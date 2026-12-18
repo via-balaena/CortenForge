@@ -113,8 +113,15 @@ fn evaluate_with_gradient(theta_val: f64) -> (f64, f64) {
     let reward_scalar = rb.score_with(&gradcheck_weights());
 
     let (grad, estimate) = fm.gradient(&theta, &tape);
-    assert!(matches!(estimate, GradientEstimate::Exact));
-    assert_eq!(grad.shape(), [1]);
+    assert!(
+        matches!(estimate, GradientEstimate::Exact),
+        "expected Exact gradient estimate, got {estimate:?}"
+    );
+    assert_eq!(
+        grad.shape(),
+        [1],
+        "scalar theta gradient must have shape [1]"
+    );
 
     (grad.as_slice()[0], reward_scalar)
 }
@@ -273,8 +280,15 @@ fn evaluate_two_isolated_with_gradient(theta_val: f64) -> (f64, f64) {
     let reward_scalar = rb.score_with(&gradcheck_weights());
 
     let (grad, estimate) = fm.gradient(&theta, &tape);
-    assert!(matches!(estimate, GradientEstimate::Exact));
-    assert_eq!(grad.shape(), [1]);
+    assert!(
+        matches!(estimate, GradientEstimate::Exact),
+        "expected Exact gradient estimate, got {estimate:?}"
+    );
+    assert_eq!(
+        grad.shape(),
+        [1],
+        "scalar theta gradient must have shape [1]"
+    );
 
     (grad.as_slice()[0], reward_scalar)
 }

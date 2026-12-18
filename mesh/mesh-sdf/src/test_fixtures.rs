@@ -19,6 +19,7 @@
 // surfaced it — `cargo clippy` never complained, because the crate's own
 // `cfg_attr(not(test), deny(..))` correctly exempts test builds.
 #![cfg(test)]
+#![allow(clippy::expect_used)]
 
 use mesh_types::{IndexedMesh, Point3};
 
@@ -32,10 +33,7 @@ use crate::sdf::{PseudoNormalSign, TriMeshDistance};
 /// the scale rule through it, and `health::tests` uses `scale = 1.0` to reconstruct the
 /// pre-α.1 oracle as a control. It was briefly duplicated in the two modules, which is the
 /// exact thing this file's own doc says it exists to prevent.
-pub(crate) fn build_sdf_at(
-    mesh: &IndexedMesh,
-    scale: f64,
-) -> Signed<TriMeshDistance, PseudoNormalSign> {
+pub fn build_sdf_at(mesh: &IndexedMesh, scale: f64) -> Signed<TriMeshDistance, PseudoNormalSign> {
     let distance = TriMeshDistance::with_scale(mesh.clone(), scale).expect("fixture is non-empty");
     let sign = PseudoNormalSign::from_distance(&distance);
     Signed { distance, sign }
@@ -46,7 +44,7 @@ pub(crate) fn build_sdf_at(
 /// Bottom face winding `[0, 2, 1]` is CCW from below — the outward
 /// face normal of the bottom is `-z`. The other three faces wind CCW
 /// from outside.
-pub(crate) fn unit_tetrahedron() -> IndexedMesh {
+pub fn unit_tetrahedron() -> IndexedMesh {
     let mut mesh = IndexedMesh::new();
     mesh.vertices.push(Point3::new(0.0, 0.0, 0.0));
     mesh.vertices.push(Point3::new(1.0, 0.0, 0.0));
@@ -73,7 +71,7 @@ pub(crate) fn unit_tetrahedron() -> IndexedMesh {
 /// Counts are `u32` — the same type `IndexedMesh` indexes faces with — so the
 /// whole construction is cast-free: `f64::from(u32)` is lossless, and no vertex
 /// id is ever narrowed.
-pub(crate) fn uv_sphere(radius: f64, n_lat: u32, n_lon: u32) -> IndexedMesh {
+pub fn uv_sphere(radius: f64, n_lat: u32, n_lon: u32) -> IndexedMesh {
     assert!(n_lat >= 2 && n_lon >= 3, "degenerate sphere tessellation");
     let mut mesh = IndexedMesh::new();
     mesh.vertices.push(Point3::new(0.0, 0.0, radius)); // north pole

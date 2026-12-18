@@ -238,6 +238,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::float_cmp)]
     fn signed_flips_distance_by_sign_oracle() {
         let inside = Signed {
             distance: ConstDistance(2.5),

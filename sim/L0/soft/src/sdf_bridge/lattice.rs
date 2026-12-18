@@ -458,10 +458,10 @@ fn vertex_id_in_range(
     ny: u32,
     nz: u32,
 ) -> u32 {
-    debug_assert!(i_off < nx);
-    debug_assert!(j_off < ny);
-    debug_assert!(k_off < nz);
-    debug_assert!(tag <= 1);
+    debug_assert!(i_off < nx, "i_off ({i_off}) out of range for nx={nx}");
+    debug_assert!(j_off < ny, "j_off ({j_off}) out of range for ny={ny}");
+    debug_assert!(k_off < nz, "k_off ({k_off}) out of range for nz={nz}");
+    debug_assert!(tag <= 1, "BCC lattice tag must be 0 or 1, got {tag}");
     let n_per = nx * ny * nz;
     let in_layer = k_off * nx * ny + j_off * nx + i_off;
     if tag == 0 { in_layer } else { n_per + in_layer }

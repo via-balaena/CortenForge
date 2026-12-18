@@ -145,8 +145,16 @@ fn verify_strut_free_fns() {
     ) else {
         unreachable!("non-degenerate tapered strut must produce a mesh");
     };
-    assert_eq!(tapered.vertex_count(), VERTS_PER_STRUT);
-    assert_eq!(tapered.face_count(), TRIS_PER_STRUT);
+    assert_eq!(
+        tapered.vertex_count(),
+        VERTS_PER_STRUT,
+        "tapered strut should have the same vertex count as a uniform strut",
+    );
+    assert_eq!(
+        tapered.face_count(),
+        TRIS_PER_STRUT,
+        "tapered strut should have the same face count as a uniform strut",
+    );
 
     // (3) Zero-length strut → None.
     let degenerate = generate_strut(
@@ -215,8 +223,16 @@ fn verify_lattice_type_traits() {
         !LatticeType::Cubic.is_tpms(),
         "Cubic is NOT a TPMS (no implicit surface)",
     );
-    assert_eq!(LatticeType::Cubic.recommended_resolution(), 10);
-    assert_eq!(LatticeType::Cubic.name(), "Cubic");
+    assert_eq!(
+        LatticeType::Cubic.recommended_resolution(),
+        10,
+        "Cubic strut lattice recommended resolution is 10",
+    );
+    assert_eq!(
+        LatticeType::Cubic.name(),
+        "Cubic",
+        "Cubic lattice type display name should be \"Cubic\"",
+    );
 }
 
 // =============================================================================
@@ -238,7 +254,11 @@ fn build_params() -> LatticeParams {
 /// Lock fields to expected values + assert `validate()` returns
 /// `Ok(())`. `with_density` clamps to `[0, 1]` so `1.0` stays exact.
 fn verify_params_validate(params: &LatticeParams) {
-    assert_eq!(params.lattice_type, LatticeType::Cubic);
+    assert_eq!(
+        params.lattice_type,
+        LatticeType::Cubic,
+        "strut_cubic fixture should use Cubic lattice type",
+    );
     assert_relative_eq!(params.cell_size, CELL_SIZE, epsilon = TIGHT_TOL);
     assert_relative_eq!(params.strut_thickness, STRUT_THICKNESS, epsilon = TIGHT_TOL);
     assert_eq!(

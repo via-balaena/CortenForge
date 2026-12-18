@@ -26,7 +26,7 @@ use sim_coupling::{LinearFeedback, StaggeredCoupling};
 
 // A single-hinge arm with a motor actuator, pushed sideways by tilted gravity — the policy
 // observes the joint state (angle, rate) and drives the gripped limb.
-fn scene() -> &'static str {
+const fn scene() -> &'static str {
     r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
   <worldbody>
@@ -68,7 +68,11 @@ fn gate_single(n: usize) {
     let (tip_x, grad) =
         build(true).coupled_trajectory_policy_friction_gradient(&LinearFeedback, &PARAMS, n);
     let oracle = build(true).coupled_trajectory_policy_gripped_x(&LinearFeedback, &PARAMS, n);
-    assert_eq!(grad.len(), PARAMS.len());
+    assert_eq!(
+        grad.len(),
+        PARAMS.len(),
+        "policy gradient length must match PARAMS"
+    );
     assert!(
         (tip_x - oracle.x).abs() < 1e-12,
         "n={n}: tape forward tip_x {tip_x} != policy-gripped rollout {}",

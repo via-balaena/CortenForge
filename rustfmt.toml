@@ -12,7 +12,7 @@
 # trailing_semicolon); none applied. The import rule imports_granularity = "Module"
 # encoded is a review rule now: docs/STANDARDS.md, "Style Base".
 
-edition = "2021"
+edition = "2024"
 max_width = 100
 tab_spaces = 4
 newline_style = "Unix"

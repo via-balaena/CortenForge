@@ -565,7 +565,11 @@ fn build_grid(sdf: &ScanSdf) -> Vec<GridSample> {
 /// Returns `(raycast_inside, heuristic_inside, divergence)` for the
 /// museum-plaque summary.
 fn verify_grid_consistency(grid: &[GridSample]) -> (usize, usize, usize) {
-    assert_eq!(grid.len(), GRID_TOTAL);
+    assert_eq!(
+        grid.len(),
+        GRID_TOTAL,
+        "grid sample count should equal GRID_TOTAL",
+    );
 
     // (1) Closed-form-vs-trait identity.
     for g in grid {
