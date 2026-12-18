@@ -118,15 +118,24 @@ pub enum OptimizerConfig {
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde requires &f64
-fn serialize_grad_norm<S: serde::Serializer>(val: &f64, s: S) -> Result<S::Ok, S::Error> {
-    if val.is_infinite() {
+pub(crate) fn serialize_grad_norm<S: serde::Serializer>(
+    val: &f64,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    if *val == f64::INFINITY {
         s.serialize_none()
+    } else if val.is_finite() {
+        s.serialize_some(val)
     } else {
-        s.serialize_f64(*val)
+        Err(serde::ser::Error::custom(format!(
+            "invalid max_grad_norm value: {val}"
+        )))
     }
 }
 
-fn deserialize_grad_norm<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+pub(crate) fn deserialize_grad_norm<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<f64, D::Error> {
     let opt: Option<f64> = Option::deserialize(d)?;
     Ok(opt.unwrap_or(f64::INFINITY))
 }
@@ -167,7 +176,8 @@ impl OptimizerConfig {
 // ── Adam ───────────────────────────────────────────────────────────────────
 
 /// Adam optimizer (Kingma & Ba, 2015) with optional gradient clipping.
-struct Adam {
+#[derive(Clone)]
+pub(crate) struct Adam {
     params: Vec<f64>,
     m: Vec<f64>,
     v: Vec<f64>,
@@ -180,7 +190,14 @@ struct Adam {
 }
 
 impl Adam {
-    fn new(n_params: usize, lr: f64, beta1: f64, beta2: f64, eps: f64, max_grad_norm: f64) -> Self {
+    pub(crate) fn new(
+        n_params: usize,
+        lr: f64,
+        beta1: f64,
+        beta2: f64,
+        eps: f64,
+        max_grad_norm: f64,
+    ) -> Self {
         Self {
             params: vec![0.0; n_params],
             m: vec![0.0; n_params],
@@ -192,6 +209,52 @@ impl Adam {
             eps,
             max_grad_norm,
         }
+    }
+
+    /// Returns `true` iff all first- and second-moment accumulators are finite.
+    pub(crate) fn moments_finite(&self) -> bool {
+        self.m.iter().all(|x| x.is_finite()) && self.v.iter().all(|x| x.is_finite())
+    }
+}
+
+/// Compute an overflow-safe L2 gradient clipping scale factor in `(0, 1]`.
+///
+/// Uses max-abs scaling so finite gradients with components up to `f64::MAX`
+/// never overflow `g * g` to `+inf`. Returns `1.0` when `max_grad_norm` is
+/// non-finite (e.g. `+inf` = no clipping) or `‖gradient‖₂ ≤ max_grad_norm`.
+pub(crate) fn clip_scale_l2(gradient: &[f64], max_grad_norm: f64) -> f64 {
+    if !max_grad_norm.is_finite() {
+        return 1.0;
+    }
+    let max_abs = gradient.iter().fold(0.0_f64, |m, &g| {
+        let a = g.abs();
+        if m.is_nan() || a.is_nan() {
+            f64::NAN
+        } else {
+            m.max(a)
+        }
+    });
+    if !max_abs.is_finite() || max_abs == 0.0 {
+        return 1.0;
+    }
+    let scaled_sq: f64 = gradient
+        .iter()
+        .map(|&g| {
+            let r = g / max_abs;
+            r * r
+        })
+        .sum();
+    let sqrt_scaled = scaled_sq.sqrt();
+    let norm = max_abs * sqrt_scaled;
+    if norm.is_finite() {
+        if norm > max_grad_norm {
+            max_grad_norm / norm
+        } else {
+            1.0
+        }
+    } else {
+        let ratio = (max_grad_norm / max_abs) / sqrt_scaled;
+        if ratio < 1.0 { ratio } else { 1.0 }
     }
 }
 
@@ -223,14 +286,8 @@ fn adam_update(
         gradient.len(),
     );
 
-    // Gradient clipping by L2 norm.
-    let grad_norm_sq: f64 = gradient.iter().map(|g| g * g).sum();
-    let grad_norm = grad_norm_sq.sqrt();
-    let clip_scale = if grad_norm > max_grad_norm {
-        max_grad_norm / grad_norm
-    } else {
-        1.0
-    };
+    // Overflow-safe gradient clipping by L2 norm.
+    let clip_scale = clip_scale_l2(gradient, max_grad_norm);
 
     *t += 1;
     #[allow(clippy::cast_precision_loss)] // t < 2^52 in practice
@@ -250,11 +307,26 @@ fn adam_update(
         // Update biased second raw moment estimate.
         v[i] = beta2.mul_add(v[i], (1.0 - beta2) * g * g);
 
-        // Bias-corrected estimates.
+        // Bias-corrected estimates (avoid intermediate `v[i] / bc2` overflow before sqrt).
         let m_hat = m[i] / bc1;
         let v_hat = v[i] / bc2;
+        let v_hat_sqrt = if v_hat.is_finite() {
+            v_hat.sqrt()
+        } else {
+            v[i].sqrt() / bc2.sqrt()
+        };
 
-        params[i] += direction * lr * m_hat / (v_hat.sqrt() + eps);
+        // Preserve standard `(direction * lr * m_hat) / denom` rounding for
+        // normal finite values (bit-identical to baseline Adam trajectories),
+        // falling back to `direction * lr * (m_hat / denom)` only when
+        // `direction * lr * m_hat` overflows.
+        let num = direction * lr * m_hat;
+        let denom = v_hat_sqrt + eps;
+        params[i] += if num.is_finite() {
+            num / denom
+        } else {
+            direction * lr * (m_hat / denom)
+        };
     }
 }
 

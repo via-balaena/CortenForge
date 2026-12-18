@@ -83,3 +83,11 @@ impl fmt::Display for RolloutError {
 // (it is a `Debug`-only failure value), so it cannot be returned as a `&dyn Error`
 // cause. The structured `source` field above exposes it for programmatic inspection.
 impl std::error::Error for RolloutError {}
+
+impl From<RolloutError> for sim_autograd::InfeasibleDesign {
+    /// A coupled-rollout fail-close is reported as an infeasible design (its
+    /// `Display` names the failing step and soft-solver failure).
+    fn from(e: RolloutError) -> Self {
+        Self::new(e.to_string())
+    }
+}

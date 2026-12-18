@@ -11,6 +11,7 @@
 //!
 //! ## Foundation
 //! - [`autograd`] — pure-Rust `Tensor`, reverse-mode `Tape`/`Var`/`VjpOp`, and Adam optimizer.
+//! - [`codesign`] — pluggable co-design optimization seam (`CoDesignProblem`, `ScalarObjective`, `DesignOptimizer`, built-in `AdamDesignOptimizer` and `FdGradientDescent`).
 //! - [`types`] — shared simulation types: `BodyId`, `Pose`.
 //!
 //! ## Physics engines & model I/O
@@ -54,6 +55,10 @@
 /// Pure-Rust `Tensor`, reverse-mode `Tape`/`Var`/`VjpOp`, and Adam optimizer.
 pub use sim_autograd as autograd;
 
+/// Pluggable co-design optimization seam (`CoDesignProblem`, `ScalarObjective`,
+/// `DesignOptimizer`, `AdamDesignOptimizer`, `FdGradientDescent`, and ask–tell drivers).
+pub use sim_autograd::codesign;
+
 /// Shared simulation types: `BodyId`, `Pose`.
 pub use sim_types as types;
 
@@ -93,6 +98,14 @@ pub mod prelude {
     // Foundation types
     pub use sim_types::{BodyId, Pose};
 
+    // Pluggable co-design optimization seam
+    pub use sim_autograd::codesign::{
+        AdamConfig, AdamDesignOptimizer, CandidateEvaluation, CoDesignProblem, DesignOptimizer,
+        EvaluatedPoint, FdConfig, FdGradientDescent, FiniteDiffProblem, InfeasibleDesign,
+        IterRecord, Normalized, OptError, OptResult, ProblemSpec, RunConfig, ScalarObjective,
+        StopReason, optimize_scalar_with, optimize_with, optimize_with_batch_evaluator,
+    };
+
     // The coupling keystone driver
     pub use sim_coupling::StaggeredCoupling;
 }
@@ -111,6 +124,7 @@ mod tests {
         assert!(std::mem::size_of::<mujoco::MjModel>() < usize::MAX);
         assert!(std::mem::size_of::<bridge::DerivativeConfig>() < usize::MAX);
         assert!(std::mem::size_of::<coupling::CoupledStep>() < usize::MAX);
+        assert!(std::mem::size_of::<codesign::RunConfig>() < usize::MAX);
     }
 
     #[test]

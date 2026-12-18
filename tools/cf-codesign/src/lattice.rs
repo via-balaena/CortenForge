@@ -201,7 +201,13 @@ impl<const D: usize> LatticeTarget<D> {
         self.check_len(p);
         let areas = self.to_physical(p);
         let compliance = self.truss.compliance(&areas).map_err(infeasible)?;
-        Ok(compliance + self.penalty_weight * self.volume(&areas))
+        let loss = compliance + self.penalty_weight * self.volume(&areas);
+        if !loss.is_finite() {
+            return Err(InfeasibleDesign::new(format!(
+                "lattice objective overflowed to non-finite value ({loss})"
+            )));
+        }
+        Ok(loss)
     }
 
     /// Learning rate and iteration budget suited to this convex, log-space
@@ -283,8 +289,9 @@ impl<const D: usize> CoDesignProblem for LatticeTarget<D> {
     /// `dAₑ/d(ln Aₑ) = Aₑ` log-chain factor: `∂J/∂pₑ = Aₑ·(∂C/∂Aₑ + w·Lₑ)`.
     ///
     /// # Errors
-    /// Returns [`InfeasibleDesign`] if the truss is a mechanism at these areas (or an
-    /// area has overflowed out of log-space).
+    /// Returns [`InfeasibleDesign`] if the truss is a mechanism at these areas,
+    /// an area has overflowed out of log-space, or the objective/gradient
+    /// overflows to a non-finite value.
     ///
     /// # Panics
     /// Panics if `p.len() != n_struts`.
@@ -296,10 +303,27 @@ impl<const D: usize> CoDesignProblem for LatticeTarget<D> {
             .compliance_sensitivity(&areas)
             .map_err(infeasible)?;
         let loss = compliance + self.penalty_weight * self.volume(&areas);
-        let grad = (0..areas.len())
+        let grad: Vec<f64> = (0..areas.len())
             .map(|e| areas[e] * (dc_da[e] + self.penalty_weight * self.lengths[e]))
             .collect();
+        if !(loss.is_finite() && grad.iter().all(|g| g.is_finite())) {
+            return Err(InfeasibleDesign::new(format!(
+                "lattice objective/gradient overflowed to non-finite value ({loss})"
+            )));
+        }
         Ok((loss, grad))
+    }
+
+    /// Scalar objective `J = C(A) + w·Σ Aₑ·Lₑ` without computing sensitivities.
+    ///
+    /// # Errors
+    /// Returns [`InfeasibleDesign`] if the truss is a mechanism or the objective
+    /// overflows to a non-finite value.
+    ///
+    /// # Panics
+    /// Panics if `p.len() != n_struts`.
+    fn try_evaluate_loss(&self, p: &[f64]) -> Result<f64, InfeasibleDesign> {
+        self.objective(p)
     }
 
     // No `lower_bounds`: areas are reparametrized as `ln Aₑ` (positive by
