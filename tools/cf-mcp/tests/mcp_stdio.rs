@@ -3168,6 +3168,79 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Compile-time `count_n_jmom` tendon depth scan, non-disjoint flex contact `jac_sum` merge,
+    // articulated `<equality><flexstrain>` `cell_strain_jac`, `RK4` 4x collision passes, and
+    // `discrete` PCG `flex_interp_kernel` `81 * nv` zero-fill.
+    let mut jmom_tendon_depth_bomb = String::from(
+        r#"<mujoco><option solver="CG" iterations="0" ccd_iterations="1"/><worldbody><site name="s0"/>"#,
+    );
+    for i in 0..60 {
+        jmom_tendon_depth_bomb.push_str("<body>");
+        if i == 0 {
+            jmom_tendon_depth_bomb.push_str(r#"<joint type="hinge"/>"#);
+        }
+    }
+    jmom_tendon_depth_bomb.push_str(r#"<site name="s1"/>"#);
+    jmom_tendon_depth_bomb.push_str(&"</body>".repeat(60));
+    jmom_tendon_depth_bomb.push_str(r#"</worldbody><tendon><spatial name="t0"><site site="s0"/>"#);
+    jmom_tendon_depth_bomb.push_str(&r#"<site site="s1"/>"#.repeat(9_999));
+    jmom_tendon_depth_bomb.push_str("</spatial></tendon><actuator>");
+    jmom_tendon_depth_bomb.push_str(&r#"<motor tendon="t0"/>"#.repeat(2_000));
+    jmom_tendon_depth_bomb.push_str("</actuator></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": jmom_tendon_depth_bomb })
+        )
+        .contains("safety limit")
+    );
+    let merge_branch_joints = r#"<joint type="hinge"/>"#.repeat(34);
+    let flex_verts400 = "0 0 -0.1 ".repeat(400);
+    let flex_con_jac_merge_bomb = format!(
+        r#"<mujoco><size memory="16M"/><option integrator="Euler" solver="CG" iterations="0" ccd_iterations="1"/><worldbody><geom type="plane" size="100 100 0.1" condim="1" adhesion="1"/><body name="trunk"><joint type="hinge"/><replicate count="27"><body>{merge_branch_joints}</body></replicate></body></worldbody><deformable><flex name="f" dim="3" dof="quadratic" cellcount="1 1 1" body="world" vertex="{}" element="0 1 2 3"/></deformable></mujoco>"#,
+        flex_verts400.trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": flex_con_jac_merge_bomb })
+        )
+        .contains("safety limit")
+    );
+    let flexstrain_cell_jac_bomb = format!(
+        r#"<mujoco><option integrator="Euler" solver="CG" iterations="0" ccd_iterations="1"/><compiler><lengthrange mode="all" inttotal="0.3" timestep="0.01"/></compiler><worldbody><body name="b0"><joint name="j0" type="hinge"/>{}</body><replicate count="26"><body>{site_trn_joints}</body></replicate></worldbody><deformable><flex name="f" dim="3" dof="quadratic" cellcount="1 1 1" body="world" vertex="0 0 0 1 0 0 0 1 0 0 0 1" element="0 1 2 3"/></deformable><equality>{}</equality><actuator><motor joint="j0"/></actuator></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(29),
+        r#"<flexstrain flex="f"/>"#.repeat(7)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": flexstrain_cell_jac_bomb })
+        )
+        .contains("safety limit")
+    );
+    let rk4_hfield_coll_4x_bomb = r#"<mujoco><option integrator="RK4" solver="CG" iterations="0" ccd_iterations="1"/><asset><hfield name="h" nrow="200" ncol="200" size="1 1 1 0.1"/></asset><worldbody><geom type="hfield" hfield="h"/><replicate count="24"><geom type="box" size="1 1 1"/></replicate></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": rk4_hfield_coll_4x_bomb })
+        )
+        .contains("safety limit")
+    );
+    let discrete_pcg_zero_fill_bomb = r#"<mujoco><size memory="24K"/><option integrator="discrete" solver="CG" iterations="1000" ls_iterations="0" ccd_iterations="1"/><worldbody><replicate count="485"><body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/></body></replicate><replicate count="26"><body><joint type="hinge"/></body></replicate></worldbody><deformable><flex name="f" dim="3" dof="quadratic" cellcount="1 1 1" body="world" vertex="0 0 0 1 0 0 0 1 0 0 0 1" element="0 1 2 3"/></deformable></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_pcg_zero_fill_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
