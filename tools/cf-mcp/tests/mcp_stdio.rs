@@ -2836,6 +2836,140 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // `transmission` (`TrnType::Body` & dense `Site`), `tendon_armature` + dense `tendon_dot`,
+    // `<spool>` chain cap, dense `add_jtbj` fluid derivatives, `passive::adhesion`, and
+    // `solver="CG" iterations="0"` `efc_J` baseline floor.
+    let body_trn_joints = r#"<joint type="hinge"/>"#.repeat(20);
+    let adhesion_body_trn_bomb = format!(
+        r#"<mujoco><size memory="24M"/><option jacobian="dense" solver="CG" iterations="0"/><worldbody><body name="b1">{body_trn_joints}<replicate count="256"><geom type="sphere" size="0.1" margin="0.2" gap="0.2"/></replicate></body><body name="b2">{body_trn_joints}<replicate count="256"><geom type="sphere" size="0.1" pos="0 0 0.25" margin="0.2" gap="0.2"/></replicate></body><replicate count="8"><body>{body_trn_joints}</body></replicate></worldbody><actuator>{}</actuator></mujoco>"#,
+        r#"<adhesion body="b1"/>"#.repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": adhesion_body_trn_bomb })
+        )
+        .contains("safety limit")
+    );
+    let site_trn_joints = r#"<joint type="hinge"/>"#.repeat(30);
+    let site_trn_rollout_bomb = format!(
+        r#"<mujoco><worldbody><body>{site_trn_joints}<site name="s1"/><site name="s2"/><geom type="sphere" size="0.1" mass="1"/></body><replicate count="9"><body>{site_trn_joints}<geom type="sphere" size="0.1" mass="1"/></body></replicate></worldbody><actuator>{}</actuator></mujoco>"#,
+        r#"<general site="s1" refsite="s2" gear="1 0 0 1 0 0"/>"#.repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_step_rollout",
+            json!({ "xml": site_trn_rollout_bomb, "n_steps": 20 })
+        )
+        .contains("safety limit")
+    );
+    let arm_chain_joints = r#"<joint type="hinge"/>"#.repeat(25);
+    let mut tendon_armature_bomb = String::from(
+        r#"<mujoco><size memory="1M"/><option solver="CG" iterations="0"/><worldbody>"#,
+    );
+    for i in 0..40 {
+        use std::fmt::Write as _;
+        write!(
+            tendon_armature_bomb,
+            r#"<body>{arm_chain_joints}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    tendon_armature_bomb.push_str("</worldbody><tendon>");
+    let mut single_arm_spatial = String::from(r#"<spatial armature="1">"#);
+    for i in 0..40 {
+        use std::fmt::Write as _;
+        write!(single_arm_spatial, r#"<site site="s{i}"/>"#).expect("write");
+    }
+    single_arm_spatial.push_str("</spatial>");
+    tendon_armature_bomb.push_str(&single_arm_spatial.repeat(120));
+    tendon_armature_bomb.push_str("</tendon></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": tendon_armature_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut tendon_dot_dense_bomb = String::from(
+        r#"<mujoco><size memory="1M"/><option jacobian="dense" solver="CG" iterations="0"/><worldbody>"#,
+    );
+    for i in 0..200 {
+        use std::fmt::Write as _;
+        write!(
+            tendon_dot_dense_bomb,
+            r#"<body>{stem_joints}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    tendon_dot_dense_bomb.push_str("</worldbody><tendon>");
+    let mut long_spatial = String::from(r#"<spatial armature="1">"#);
+    for i in 0..200 {
+        use std::fmt::Write as _;
+        write!(long_spatial, r#"<site site="s{i}"/>"#).expect("write");
+    }
+    long_spatial.push_str("</spatial>");
+    tendon_dot_dense_bomb.push_str(&long_spatial.repeat(17));
+    tendon_dot_dense_bomb.push_str("</tendon></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": tendon_dot_dense_bomb })
+        )
+        .contains("safety limit")
+    );
+    let spool_chain_run_bomb = format!(
+        r#"<mujoco><worldbody><geom name="c0" type="cylinder" size="0.1 0.1"/><site name="s0"/><site name="s1"/></worldbody><tendon><spatial><site site="s0"/>{}<site site="s1"/></spatial></tendon></mujoco>"#,
+        r#"<spool geom="c0"/>"#.repeat(9)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": spool_chain_run_bomb })
+        )
+        .contains("safety limit")
+    );
+    let dense_fluid_joints = r#"<joint type="hinge"/>"#.repeat(16);
+    let dense_fluid_deriv_bomb = format!(
+        r#"<mujoco><size memory="1M"/><option jacobian="dense" integrator="implicitfast" density="1.2" viscosity="0.1" solver="CG" iterations="0"/><worldbody><body>{dense_fluid_joints}<replicate count="100"><geom type="sphere" size="0.1" contype="0" conaffinity="0" fluidshape="ellipsoid"/></replicate></body><replicate count="124"><body>{dense_fluid_joints}</body></replicate></worldbody></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": dense_fluid_deriv_bomb })
+        )
+        .contains("safety limit")
+    );
+    let passive_adhesion_bomb = format!(
+        r#"<mujoco><size memory="24M"/><option jacobian="dense" solver="CG" iterations="0"/><worldbody><body>{dense_fluid_joints}<replicate count="256"><geom type="sphere" size="0.1" margin="0.2" gap="0.2" adhesion="1"/></replicate></body><body>{dense_fluid_joints}<replicate count="256"><geom type="sphere" size="0.1" pos="0 0 0.25" margin="0.2" gap="0.2" adhesion="1"/></replicate></body><replicate count="123"><body>{dense_fluid_joints}</body></replicate></worldbody></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": passive_adhesion_bomb })
+        )
+        .contains("safety limit")
+    );
+    let cg_zero_iter_efcj_bomb = format!(
+        r#"<mujoco><size memory="64M"/><option jacobian="dense" solver="CG" iterations="0"/><worldbody><body name="b0">{dense_fluid_joints}<geom type="sphere" size="0.1" mass="1"/></body><body name="b1">{dense_fluid_joints}<geom type="sphere" size="0.1" mass="1"/></body><replicate count="123"><body>{dense_fluid_joints}<geom type="sphere" size="0.1" mass="1"/></body></replicate></worldbody><equality>{}</equality></mujoco>"#,
+        r#"<weld body1="b0" body2="b1"/>"#.repeat(500)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_step_rollout",
+            json!({ "xml": cg_zero_iter_efcj_bomb, "n_steps": 10 })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

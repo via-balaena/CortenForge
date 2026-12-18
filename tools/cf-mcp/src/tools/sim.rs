@@ -217,8 +217,10 @@ struct XmlStepWorkProfile {
     eff_chain_dofs: u64,
     /// Effective Hessian clique width (`primal_factor_h` Cholesky width).
     eff_clique: u64,
-    /// Per-stage velocity-derivative work (`implicit`/`implicitfast` `smooth_vel` + `rne_vel`, `discrete` fluid).
-    deriv_work_per_stage: u64,
+    /// Effective `efc_J` row width (`nv` in dense mode, `eff_clique` in sparse mode).
+    efc_j_width: u64,
+    /// Per-stage non-solver work (`smooth_vel`/`rne_vel`, `transmission`, tendons, `adhesion`).
+    stage_extra_work: u64,
     /// Solver and `<option><flag>` mode governing per-step solver work.
     solver_mode: SolverMode,
     /// Integrator stages per step (`4` for `RK4`, `1` otherwise).
@@ -404,9 +406,13 @@ struct XmlSafetyState {
     raw_wraps: u64,
     cur_spatial_geom_run: u64,
     raw_spatial_chain_ops: u64,
+    has_tendon_armature: bool,
+    has_adhesion: bool,
     raw_actuators: u64,
     raw_wide_actuators: u64,
     default_actuator_is_wide: bool,
+    raw_body_actuators: u64,
+    default_actuator_is_body: bool,
     raw_lr_actuators: u64,
     default_actuator_is_lr: bool,
     explicit_raw_na: u64,
@@ -1049,6 +1055,7 @@ fn check_tag_resource_limits(
     } else {
         state.tag_depth()
     };
+    record_adhesion_and_armature_flags(tag, attrs, state)?;
 
     match cur_entry {
         Some((XmlSection::Actuator, sec_depth)) => {
@@ -1074,29 +1081,7 @@ fn check_tag_resource_limits(
             }
             Ok(())
         }
-        Some((XmlSection::Tendon, _)) => {
-            if matches!(tag, "spatial" | "fixed") {
-                flush_spatial_geom_run(state);
-                state.raw_tendons = state.raw_tendons.saturating_add(1);
-                record_inline_user_len(attrs, "nuser_tendon", state)?;
-            } else {
-                state.raw_wraps = state.raw_wraps.saturating_add(1);
-                if tag == "geom" {
-                    let run = state
-                        .cur_spatial_geom_run
-                        .saturating_add(state.active_replicate_mult());
-                    if run > MAX_XML_SPATIAL_GEOM_RUN {
-                        return Err(ToolError::InvalidInput(format!(
-                            "consecutive `<geom>` wraps in `<tendon><spatial>` ({run}) exceed safety limit ({MAX_XML_SPATIAL_GEOM_RUN})"
-                        )));
-                    }
-                    state.cur_spatial_geom_run = run;
-                } else {
-                    flush_spatial_geom_run(state);
-                }
-            }
-            Ok(())
-        }
+        Some((XmlSection::Tendon, _)) => check_tendon_section_tag(tag, attrs, state),
         Some((XmlSection::Contact, _)) => {
             if tag == "pair" {
                 state.raw_pairs = state.raw_pairs.saturating_add(1);
@@ -1121,6 +1106,58 @@ fn check_tag_resource_limits(
             check_world_or_asset_tag(tag, attrs, self_closing, state)
         }
     }
+}
+
+fn check_tendon_section_tag(
+    tag: &str,
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if matches!(tag, "spatial" | "fixed") {
+        flush_spatial_geom_run(state);
+        state.raw_tendons = state.raw_tendons.saturating_add(1);
+        record_inline_user_len(attrs, "nuser_tendon", state)?;
+    } else {
+        state.raw_wraps = state.raw_wraps.saturating_add(1);
+        if matches!(tag, "geom" | "spool") {
+            let run = state
+                .cur_spatial_geom_run
+                .saturating_add(state.active_replicate_mult());
+            if run > MAX_XML_SPATIAL_GEOM_RUN {
+                return Err(ToolError::InvalidInput(format!(
+                    "consecutive `<{tag}>` wraps in `<tendon><spatial>` ({run}) exceed safety limit ({MAX_XML_SPATIAL_GEOM_RUN})"
+                )));
+            }
+            state.cur_spatial_geom_run = run;
+        } else {
+            flush_spatial_geom_run(state);
+        }
+    }
+    Ok(())
+}
+
+fn record_adhesion_and_armature_flags(
+    tag: &str,
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if matches!(tag, "geom" | "pair" | "flex" | "flexcomp" | "contact") {
+        for (_, v) in attrs.iter().filter(|(k, _)| k == "adhesion") {
+            reject_xml_entity("adhesion", v)?;
+            if v.trim().parse::<f64>() != Ok(0.0) {
+                state.has_adhesion = true;
+            }
+        }
+    }
+    if matches!(tag, "spatial" | "fixed" | "tendon") {
+        for (_, v) in attrs.iter().filter(|(k, _)| k == "armature") {
+            reject_xml_entity("tendon.armature", v)?;
+            if v.trim().parse::<f64>() != Ok(0.0) {
+                state.has_tendon_armature = true;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_custom_section_tag(
@@ -1177,7 +1214,8 @@ fn check_actuator_child(
     state.raw_actuators = state.raw_actuators.saturating_add(1);
     record_inline_user_len(attrs, "nuser_actuator", state)?;
     let mut is_muscle_or_user = tag == "muscle";
-    let mut is_wide = tag == "orientation";
+    let mut is_body = tag == "adhesion";
+    let mut is_wide = tag == "orientation" || is_body;
     let mut is_stateful = matches!(
         tag,
         "cylinder" | "muscle" | "intvelocity" | "dcmotor" | "pid" | "orientation"
@@ -1199,7 +1237,11 @@ fn check_actuator_child(
                     is_stateful = true;
                 }
             }
-            "site" | "refsite" | "body" | "cranksite" | "tendon" => is_wide = true,
+            "body" => {
+                is_body = true;
+                is_wide = true;
+            }
+            "site" | "refsite" | "cranksite" | "tendon" => is_wide = true,
             "actdim" => {
                 let t = v.trim();
                 if t != "-1" {
@@ -1229,6 +1271,9 @@ fn check_actuator_child(
     }
     if is_wide {
         state.raw_wide_actuators = state.raw_wide_actuators.saturating_add(1);
+    }
+    if is_body {
+        state.raw_body_actuators = state.raw_body_actuators.saturating_add(1);
     }
     if let Some(d) = explicit_actdim {
         state.explicit_raw_na = state.explicit_raw_na.saturating_add(d);
@@ -1263,6 +1308,10 @@ fn check_default_actuator_tag(
     if tag == "orientation" {
         state.default_actuator_is_wide = true;
     }
+    if tag == "adhesion" {
+        state.default_actuator_is_body = true;
+        state.default_actuator_is_wide = true;
+    }
     if matches!(
         tag,
         "cylinder" | "muscle" | "intvelocity" | "dcmotor" | "pid" | "orientation"
@@ -1284,7 +1333,11 @@ fn check_default_actuator_tag(
                     state.max_default_actdim = state.max_default_actdim.max(5);
                 }
             }
-            "site" | "refsite" | "body" | "cranksite" | "tendon" => {
+            "body" => {
+                state.default_actuator_is_body = true;
+                state.default_actuator_is_wide = true;
+            }
+            "site" | "refsite" | "cranksite" | "tendon" => {
                 state.default_actuator_is_wide = true;
             }
             "actdim" => {
@@ -3191,6 +3244,7 @@ fn estimate_solver_work(
     nd: u64,
     discrete_rank1_nnz: u64,
     eff_clique: u64,
+    efc_j_width: u64,
     mode: SolverMode,
     iterations: u64,
     ls_iterations: u64,
@@ -3230,6 +3284,9 @@ fn estimate_solver_work(
     if nefc == 0 {
         return discrete_work;
     }
+    // `make_constraint`, `fwd_constraint_core`, `warmstart`, and `sol_primal` init unconditionally
+    // sweep `efc_J` (`>= 5` passes) whenever `nefc > 0`, even when `solver="CG"` and `iterations == 0`.
+    let efc_base_work = nefc.saturating_mul(efc_j_width.max(1)).saturating_mul(5);
     // `forward.rs`: dual `sol_noslip` runs whenever `PGS` is active OR `!PRIMALNOSLIP`.
     let dual_noslip = is_pgs || !mode.primalnoslip;
     let pgs_iters = if is_pgs { iterations } else { 0 }.saturating_add(if dual_noslip {
@@ -3261,7 +3318,8 @@ fn estimate_solver_work(
         )
         .saturating_add(init_chol)
         .saturating_mul(primal_outer);
-    pgs_work
+    efc_base_work
+        .saturating_add(pgs_work)
         .saturating_add(ar_work)
         .saturating_add(primal_work)
         .saturating_add(discrete_work)
@@ -3494,37 +3552,51 @@ struct SparseJacobianStats {
     est_body_jac: u64,
     eff_chain_dofs: u64,
     eff_wide_actuators: u64,
+    eff_body_actuators: u64,
     est_njmom: u64,
     est_njten: u64,
     discrete_rank1_nnz: u64,
 }
 
-fn estimate_velocity_deriv_work(
+#[allow(clippy::too_many_arguments)]
+fn estimate_stage_extra_work(
     state: &XmlSafetyState,
     total_bodies: u64,
     total_dofs: u64,
     sparse: SparseJacobianStats,
-) -> u64 {
+    eff_wraps: u64,
+    max_contacts: u64,
+    det_nefc: u64,
+    step_nefc: u64,
+    is_dense: bool,
+) -> (u64, u64) {
+    let jac_width = if is_dense {
+        total_dofs.max(1)
+    } else {
+        sparse.eff_chain_dofs.max(1)
+    };
     let has_fluid = state.option_density_nonzero || state.option_viscosity_nonzero;
     let eff_fluid_ellip = if state.default_geom_fluid_ellipsoid {
         state.total_geoms
     } else {
         state.total_fluid_ellipsoid_geoms
     };
-    let chain_sq = sparse
-        .eff_chain_dofs
-        .max(1)
-        .saturating_mul(sparse.eff_chain_dofs.max(1));
-    if state.option_is_implicit || state.option_is_implicitfast {
+    // Dense `add_jtbj` scales `O(chain * nv)`; sparse `add_jtbj_sparse` scales `O(chain^2)`.
+    let fluid_jac_ops = sparse.eff_chain_dofs.max(1).saturating_mul(jac_width);
+    let box_fluid_factor = if state.option_density_nonzero && state.option_viscosity_nonzero {
+        12
+    } else {
+        6
+    };
+    let deriv_work = if state.option_is_implicit || state.option_is_implicitfast {
         let fluid_work = if has_fluid {
             eff_fluid_ellip
                 .saturating_mul(36)
-                .saturating_add(total_bodies.saturating_mul(6))
-                .saturating_mul(chain_sq)
+                .saturating_add(total_bodies.saturating_mul(box_fluid_factor))
+                .saturating_mul(fluid_jac_ops)
         } else {
             0
         };
-        // `actuator_vel` + `passive_vel` call `add_jtbj_sparse` (`O(nnz_j * max(nnz_j, chain))`).
         let act_ten_work = sparse
             .est_njmom
             .saturating_add(sparse.est_njten)
@@ -3541,14 +3613,62 @@ fn estimate_velocity_deriv_work(
             .saturating_add(act_ten_work)
             .saturating_add(rne_vel_work)
     } else if state.option_is_discrete && has_fluid {
-        // `eff_shift` runs `ellipsoid_fluid(..., flg_dragonly=true)` (18 nonzeros) / `inertia_box_fluid` (6).
         eff_fluid_ellip
             .saturating_mul(18)
-            .saturating_add(total_bodies.saturating_mul(6))
-            .saturating_mul(chain_sq)
+            .saturating_add(total_bodies.saturating_mul(box_fluid_factor))
+            .saturating_mul(fluid_jac_ops)
     } else {
         0
-    }
+    };
+
+    // `smooth::transmission`: `Site`/`So3`/`SliderCrank` run dense `jac_site` (`~26 * nv`)
+    // even in sparse mode; `TrnType::Body` scans all contacts (`jac_dif_pair`) + `mul_jac_t_vec`.
+    let wide_trn_work = sparse
+        .eff_wide_actuators
+        .saturating_mul(total_dofs.max(1))
+        .saturating_mul(26);
+    let body_trn_con_work = sparse
+        .eff_body_actuators
+        .saturating_mul(max_contacts)
+        .saturating_mul(jac_width)
+        .saturating_mul(13);
+    let body_trn_efc_step = sparse
+        .eff_body_actuators
+        .saturating_mul(step_nefc)
+        .saturating_mul(jac_width);
+    let body_trn_efc_lr = sparse
+        .eff_body_actuators
+        .saturating_mul(det_nefc)
+        .saturating_mul(jac_width);
+
+    // `smooth::tendon` scans `ten_J_colind` per wrap (`O(nwrap * nv)`);
+    // `tendon_armature` runs `O(ntendon * nv^2 / 2)` + `tendon_dot` (`O(nwrap * jac_width * 26)`).
+    let tendon_seg_scan = eff_wraps.saturating_mul(total_dofs.max(1));
+    let tendon_armature_work = if state.has_tendon_armature {
+        sparse
+            .est_njten
+            .saturating_mul(total_dofs.saturating_add(1))
+            .saturating_div(2)
+            .saturating_add(eff_wraps.saturating_mul(jac_width).saturating_mul(26))
+    } else {
+        0
+    };
+    let adhesion_work = if state.has_adhesion {
+        max_contacts.saturating_mul(jac_width).saturating_mul(26)
+    } else {
+        0
+    };
+
+    let common = deriv_work
+        .saturating_add(wide_trn_work)
+        .saturating_add(tendon_seg_scan)
+        .saturating_add(tendon_armature_work);
+    let step_extra = common
+        .saturating_add(body_trn_con_work)
+        .saturating_add(body_trn_efc_step)
+        .saturating_add(adhesion_work);
+    let lr_extra = common.saturating_add(body_trn_efc_lr);
+    (step_extra, lr_extra)
 }
 
 const fn solver_mode_from_state(state: &XmlSafetyState) -> SolverMode {
@@ -3605,20 +3725,37 @@ fn check_step_and_lr_work_budget(
         max_contacts,
     );
     let stages = if state.option_is_rk4 { 4 } else { 1 };
+    let is_dense =
+        state.option_jacobian_dense || (!state.option_jacobian_sparse && total_dofs < 60);
+    let efc_j_width = if is_dense {
+        total_dofs.max(1)
+    } else {
+        eff_clique.max(1)
+    };
     let solver_mode = solver_mode_from_state(state);
     // `factor_i` / `factor_lu_sparse` runs `O(nv * chain_dofs^2 / 3)` per stage.
     let factor_work = total_dofs
         .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_div(3);
-    let deriv_work_per_stage =
-        estimate_velocity_deriv_work(state, total_bodies, total_dofs, sparse);
+    let (stage_extra_work, lr_extra_work) = estimate_stage_extra_work(
+        state,
+        total_bodies,
+        total_dofs,
+        sparse,
+        eff_wraps,
+        max_contacts,
+        det_nefc,
+        step_nefc,
+        is_dense,
+    );
     let step_solver = estimate_solver_work(
         step_nefc,
         total_dofs,
         sparse.est_nd,
         sparse.discrete_rank1_nnz,
         eff_clique,
+        efc_j_width,
         solver_mode,
         state.option_iterations,
         state.option_ls_iterations,
@@ -3626,7 +3763,7 @@ fn check_step_and_lr_work_budget(
     );
     let stage_work = factor_work
         .saturating_add(sparse.est_nd.max(total_dofs))
-        .saturating_add(deriv_work_per_stage)
+        .saturating_add(stage_extra_work)
         .saturating_add(step_solver)
         .saturating_mul(stages);
     let per_step_work = 1_u64.max(
@@ -3642,12 +3779,57 @@ fn check_step_and_lr_work_budget(
         )));
     }
 
+    check_lengthrange_work_budget(
+        state,
+        total_dofs,
+        sparse,
+        det_nefc,
+        eff_clique,
+        efc_j_width,
+        solver_mode,
+        factor_work,
+        lr_extra_work,
+        sensor_geom_ops,
+        stages,
+        total_lr_steps,
+    )?;
+    Ok(XmlStepWorkProfile {
+        sensor_geom_ops,
+        collision_geom_ops,
+        collision_fma_work,
+        det_nefc,
+        step_nefc,
+        eff_chain_dofs: sparse.eff_chain_dofs.max(1),
+        eff_clique,
+        efc_j_width,
+        stage_extra_work,
+        solver_mode,
+        integrator_stages: stages,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_lengthrange_work_budget(
+    state: &XmlSafetyState,
+    total_dofs: u64,
+    sparse: SparseJacobianStats,
+    det_nefc: u64,
+    eff_clique: u64,
+    efc_j_width: u64,
+    solver_mode: SolverMode,
+    factor_work: u64,
+    lr_extra_work: u64,
+    sensor_geom_ops: u64,
+    stages: u64,
+    total_lr_steps: u64,
+) -> Result<(), ToolError> {
     let lr_solver = estimate_solver_work(
         det_nefc,
         total_dofs,
         sparse.est_nd,
         sparse.discrete_rank1_nnz,
         eff_clique,
+        efc_j_width,
         solver_mode,
         state.option_iterations,
         state.option_ls_iterations,
@@ -3659,7 +3841,7 @@ fn check_step_and_lr_work_budget(
             .saturating_add(
                 factor_work
                     .saturating_add(sparse.est_nd.max(total_dofs))
-                    .saturating_add(deriv_work_per_stage)
+                    .saturating_add(lr_extra_work)
                     .saturating_add(lr_solver)
                     .saturating_mul(stages),
             ),
@@ -3670,18 +3852,7 @@ fn check_step_and_lr_work_budget(
             "estimated `<lengthrange>` simulation work ({lr_work}) exceeds safety limit ({MAX_SIM_ROLLOUT_WORK})"
         )));
     }
-    Ok(XmlStepWorkProfile {
-        sensor_geom_ops,
-        collision_geom_ops,
-        collision_fma_work,
-        det_nefc,
-        step_nefc,
-        eff_chain_dofs: sparse.eff_chain_dofs.max(1),
-        eff_clique,
-        deriv_work_per_stage,
-        solver_mode,
-        integrator_stages: stages,
-    })
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3754,6 +3925,13 @@ fn check_sparse_jacobian_budget(
             .raw_wide_actuators
             .saturating_mul(state.total_replicate_product)
     };
+    let eff_body_actuators = if state.default_actuator_is_body {
+        eff_actuators
+    } else {
+        state
+            .raw_body_actuators
+            .saturating_mul(state.total_replicate_product)
+    };
     let est_njmom = eff_wide_actuators
         .saturating_mul(total_dofs)
         .saturating_mul(3)
@@ -3800,6 +3978,7 @@ fn check_sparse_jacobian_budget(
         est_body_jac,
         eff_chain_dofs,
         eff_wide_actuators,
+        eff_body_actuators,
         est_njmom,
         est_njten,
         discrete_rank1_nnz,
@@ -4200,7 +4379,7 @@ fn check_arena_budget(
 
 fn check_memory_spec(raw: &str) -> Result<Option<u64>, ToolError> {
     let trimmed = raw.trim();
-    if trimmed == "-1" || trimmed == "0" {
+    if trimmed == "-1" {
         return Ok(None);
     }
     let split = trimmed
@@ -4531,8 +4710,10 @@ fn execute_rollout_steps(
 
     for step_idx in 1..=n_steps {
         let mut step_nefc = u64::try_from(data.nefc).unwrap_or(0);
-        if prev_cnstr_full > 0 && step_nefc == 0 {
-            step_nefc = work_profile.step_nefc;
+        if (prev_cnstr_full > 0 && step_nefc == 0)
+            || (work_profile.integrator_stages > 1 && model.ngeom > 0)
+        {
+            step_nefc = step_nefc.max(work_profile.step_nefc);
         }
         let base_step_work = estimate_rollout_step_work(model, work_profile, step_nefc);
         cumulative_work = cumulative_work.saturating_add(base_step_work);
@@ -4633,6 +4814,7 @@ fn estimate_rollout_step_work(
         nd,
         discrete_rank1_nnz,
         work_profile.eff_clique,
+        work_profile.efc_j_width,
         work_profile.solver_mode,
         iters,
         ls_iters,
@@ -4640,7 +4822,7 @@ fn estimate_rollout_step_work(
     );
     let stage_work = factor_work
         .saturating_add(nd.max(nv))
-        .saturating_add(work_profile.deriv_work_per_stage)
+        .saturating_add(work_profile.stage_extra_work)
         .saturating_add(solver_work)
         .saturating_mul(stages);
     1_u64.max(
