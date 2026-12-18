@@ -3281,6 +3281,57 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // `discrete` passive flex `O(ncon^2)` `contact_pair_multiplicity` scan and
+    // `discrete` + `CG` `eff_prec_fold_tree_blocks` quadratic Gram folding at `iterations="0"`.
+    let flex_verts91 = "0 0 -100 ".repeat(91);
+    let flex_bodies91 = format!("b1 b2 {}", "b1 ".repeat(89));
+    let discrete_flex_con_mult_sq_bomb = format!(
+        r#"<mujoco><size memory="5M"/><option integrator="discrete" solver="CG" iterations="0" ls_iterations="0" ccd_iterations="1"/><worldbody><replicate count="114"><geom type="plane" size="1 1 1"/></replicate><body name="b1"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body><body name="b2"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body></worldbody><deformable><flex name="f" dim="2" body="{}" vertex="{}" element="0 1 2"><contact passive="true" condim="1"/></flex></deformable></mujoco>"#,
+        flex_bodies91.trim(),
+        flex_verts91.trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_flex_con_mult_sq_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut discrete_cg_fold_blocks_bomb = String::from(
+        r#"<mujoco><size memory="48M"/><option integrator="discrete" solver="CG" jacobian="sparse" iterations="0" ls_iterations="0" ccd_iterations="1"/><worldbody>"#,
+    );
+    for i in 0..150 {
+        use std::fmt::Write as _;
+        write!(
+            discrete_cg_fold_blocks_bomb,
+            r#"<body><joint name="ja{i}" type="hinge"/><joint name="jb{i}" type="hinge"/><joint name="jc{i}" type="hinge"/></body>"#
+        )
+        .expect("write");
+    }
+    discrete_cg_fold_blocks_bomb.push_str(
+        r#"<body name="bf0"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body><body name="bf1"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body><body name="bf2"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body></worldbody><deformable><flex name="f" dim="2" body="bf0 bf1 bf2" vertex="0 0 0 1 0 0 0 1 0" element="0 1 2"/></deformable><tendon><fixed name="t0">"#,
+    );
+    for i in 0..150 {
+        use std::fmt::Write as _;
+        write!(
+            discrete_cg_fold_blocks_bomb,
+            r#"<joint joint="ja{i}" coef="1"/><joint joint="jb{i}" coef="1"/><joint joint="jc{i}" coef="1"/>"#
+        )
+        .expect("write");
+    }
+    discrete_cg_fold_blocks_bomb.push_str("</fixed></tendon><equality>");
+    discrete_cg_fold_blocks_bomb.push_str(&r#"<tendon tendon1="t0"/>"#.repeat(2_000));
+    discrete_cg_fold_blocks_bomb.push_str("</equality></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_cg_fold_blocks_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

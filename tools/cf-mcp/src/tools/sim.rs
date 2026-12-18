@@ -3436,20 +3436,30 @@ fn estimate_solver_work(
     // `primal_init_newton` unconditionally runs `make_hessian` (`J^T D J` = `nefc * w*(w+1)/2` +
     // `eff_lower` Gram under `discrete`) and Cholesky even when `iterations == 0`; `hessian_cone_folded`
     // and `ndowndate >= 32` full rebuilds can repeat `J^T D J` during Newton iterations.
-    let hessian_asm = if is_newton {
-        let w = efc_j_width.max(1);
-        nefc.saturating_mul(w)
-            .saturating_mul(w.saturating_add(1))
-            .saturating_div(2)
+    // Under `integrator="discrete" solver="CG"`, `eff_prec_fold_tree_blocks` (`eff_accum_row_to_blocks`)
+    // similarly folds `efc_J` (`nefc * w*(w+1)/2`) and `eff_rank1_next` (`nr1 * clique / 2`) before
+    // the iteration loop (even at `iterations == 0`).
+    let w = efc_j_width.max(1);
+    let efc_gram = nefc
+        .saturating_mul(w)
+        .saturating_mul(w.saturating_add(1))
+        .saturating_div(2);
+    let hessian_asm = if is_newton { efc_gram } else { 0 };
+    let discrete_cg_fold = if mode.is_discrete && mode.kind == SolverKind::Cg {
+        efc_gram.saturating_add(
+            discrete_rank1_nnz
+                .saturating_mul(eff_clique.max(1))
+                .saturating_div(2),
+        )
     } else {
         0
     };
-    let init_newton = if is_newton {
+    let init_primal = if is_newton {
         newton_chol
             .saturating_add(hessian_asm)
             .saturating_add(discrete_gram)
     } else {
-        0
+        discrete_cg_fold
     };
     let primal_outer = if !is_pgs && mode.primalnoslip {
         1_u64.saturating_add(noslip_iterations)
@@ -3463,7 +3473,7 @@ fn estimate_solver_work(
                 .saturating_add(newton_chol)
                 .saturating_add(hessian_asm),
         )
-        .saturating_add(init_newton)
+        .saturating_add(init_primal)
         .saturating_mul(primal_outer);
     efc_base_work
         .saturating_add(pgs_work)
@@ -3770,6 +3780,7 @@ fn estimate_velocity_deriv_work(
                 .est_nd
                 .saturating_add(sparse.est_body_jac)
                 .saturating_mul(72)
+                .saturating_add(total_dofs.saturating_mul(total_dofs).saturating_div(2))
         } else {
             0
         };
@@ -3819,11 +3830,15 @@ const fn estimate_discrete_flex_work(
     } else {
         prod
     };
+    // `eff_contact_build` -> `contact_pair_multiplicity` scans `0..ncon` with 320-byte `MjContact::eq`
+    // comparisons (`O(ncon^2)`) per step when `integrator="discrete"` has passive flex contacts.
+    let con_mult_scan = max_contacts.saturating_mul(max_contacts).saturating_mul(8);
     let con_k_work = max_contacts
         .saturating_mul(3)
         .saturating_mul(nv_con)
         .saturating_mul(nv_con.saturating_add(1))
-        .saturating_div(2);
+        .saturating_div(2)
+        .saturating_add(con_mult_scan);
     (asm_work.saturating_add(con_k_work), asm_work)
 }
 
