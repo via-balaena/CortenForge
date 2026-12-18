@@ -122,10 +122,14 @@ pub(crate) fn serialize_grad_norm<S: serde::Serializer>(
     val: &f64,
     s: S,
 ) -> Result<S::Ok, S::Error> {
-    if val.is_infinite() {
+    if *val == f64::INFINITY {
         s.serialize_none()
+    } else if val.is_finite() {
+        s.serialize_some(val)
     } else {
-        s.serialize_f64(*val)
+        Err(serde::ser::Error::custom(format!(
+            "invalid max_grad_norm value: {val}"
+        )))
     }
 }
 
@@ -200,6 +204,47 @@ impl Adam {
     }
 }
 
+/// Compute an overflow-safe L2 gradient clipping scale factor in `(0, 1]`.
+///
+/// Uses max-abs scaling so finite gradients with components up to `f64::MAX`
+/// never overflow `g * g` to `+inf`. Returns `1.0` when `max_grad_norm` is
+/// non-finite (e.g. `+inf` = no clipping) or `‖gradient‖₂ ≤ max_grad_norm`.
+pub(crate) fn clip_scale_l2(gradient: &[f64], max_grad_norm: f64) -> f64 {
+    if !max_grad_norm.is_finite() {
+        return 1.0;
+    }
+    let max_abs = gradient.iter().fold(0.0_f64, |m, &g| {
+        let a = g.abs();
+        if m.is_nan() || a.is_nan() {
+            f64::NAN
+        } else {
+            m.max(a)
+        }
+    });
+    if !max_abs.is_finite() || max_abs == 0.0 {
+        return 1.0;
+    }
+    let scaled_sq: f64 = gradient
+        .iter()
+        .map(|&g| {
+            let r = g / max_abs;
+            r * r
+        })
+        .sum();
+    let sqrt_scaled = scaled_sq.sqrt();
+    let norm = max_abs * sqrt_scaled;
+    if norm.is_finite() {
+        if norm > max_grad_norm {
+            max_grad_norm / norm
+        } else {
+            1.0
+        }
+    } else {
+        let ratio = (max_grad_norm / max_abs) / sqrt_scaled;
+        if ratio < 1.0 { ratio } else { 1.0 }
+    }
+}
+
 /// Core Adam update — shared between `step` and `step_in_place`.
 ///
 /// Operates on borrowed slices so the same math works whether params
@@ -228,14 +273,8 @@ fn adam_update(
         gradient.len(),
     );
 
-    // Gradient clipping by L2 norm.
-    let grad_norm_sq: f64 = gradient.iter().map(|g| g * g).sum();
-    let grad_norm = grad_norm_sq.sqrt();
-    let clip_scale = if grad_norm > max_grad_norm {
-        max_grad_norm / grad_norm
-    } else {
-        1.0
-    };
+    // Overflow-safe gradient clipping by L2 norm.
+    let clip_scale = clip_scale_l2(gradient, max_grad_norm);
 
     *t += 1;
     #[allow(clippy::cast_precision_loss)] // t < 2^52 in practice

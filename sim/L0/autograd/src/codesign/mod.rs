@@ -43,18 +43,40 @@ pub use builtin::{AdamConfig, AdamDesignOptimizer, FdConfig, FdGradientDescent};
 // Serde helpers for non-finite sentinel values (JSON-safe round-trips)
 // =============================================================================
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum FloatWire {
+    Finite(f64),
+    Tag(String),
+}
+
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde requires &f64
-fn serialize_nan_as_null<S: serde::Serializer>(val: &f64, s: S) -> Result<S::Ok, S::Error> {
+fn serialize_non_finite_f64<S: serde::Serializer>(val: &f64, s: S) -> Result<S::Ok, S::Error> {
     if val.is_nan() {
         s.serialize_none()
+    } else if *val == f64::INFINITY {
+        s.serialize_some("Infinity")
+    } else if *val == f64::NEG_INFINITY {
+        s.serialize_some("-Infinity")
     } else {
-        s.serialize_f64(*val)
+        s.serialize_some(val)
     }
 }
 
-fn deserialize_null_as_nan<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-    let opt: Option<f64> = Option::deserialize(d)?;
-    Ok(opt.unwrap_or(f64::NAN))
+fn deserialize_non_finite_f64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    let opt: Option<FloatWire> = Option::deserialize(d)?;
+    match opt {
+        None => Ok(f64::NAN),
+        Some(FloatWire::Finite(v)) => Ok(v),
+        Some(FloatWire::Tag(tag)) => match tag.as_str() {
+            "Infinity" => Ok(f64::INFINITY),
+            "-Infinity" => Ok(f64::NEG_INFINITY),
+            "NaN" => Ok(f64::NAN),
+            other => Err(serde::de::Error::custom(format!(
+                "invalid non-finite float sentinel: {other}"
+            ))),
+        },
+    }
 }
 
 #[allow(clippy::ref_option)] // serde field helper signature matches &Option<Vec<f64>>
@@ -65,16 +87,18 @@ fn serialize_lower_bounds<S: serde::Serializer>(
     match val {
         None => s.serialize_none(),
         Some(bounds) => {
-            let encoded: Vec<Option<f64>> = bounds
-                .iter()
-                .map(|&b| {
-                    if b == f64::NEG_INFINITY {
-                        None
-                    } else {
-                        Some(b)
-                    }
-                })
-                .collect();
+            let mut encoded = Vec::with_capacity(bounds.len());
+            for &b in bounds {
+                if b == f64::NEG_INFINITY {
+                    encoded.push(None);
+                } else if b.is_finite() {
+                    encoded.push(Some(b));
+                } else {
+                    return Err(serde::ser::Error::custom(format!(
+                        "invalid lower bound value: {b}"
+                    )));
+                }
+            }
             s.serialize_some(&encoded)
         }
     }
@@ -99,10 +123,18 @@ fn serialize_upper_bounds<S: serde::Serializer>(
     match val {
         None => s.serialize_none(),
         Some(bounds) => {
-            let encoded: Vec<Option<f64>> = bounds
-                .iter()
-                .map(|&b| if b == f64::INFINITY { None } else { Some(b) })
-                .collect();
+            let mut encoded = Vec::with_capacity(bounds.len());
+            for &b in bounds {
+                if b == f64::INFINITY {
+                    encoded.push(None);
+                } else if b.is_finite() {
+                    encoded.push(Some(b));
+                } else {
+                    return Err(serde::ser::Error::custom(format!(
+                        "invalid upper bound value: {b}"
+                    )));
+                }
+            }
             s.serialize_some(&encoded)
         }
     }
@@ -113,6 +145,57 @@ fn deserialize_upper_bounds<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<Vec<f64>>, D::Error> {
     let opt: Option<Vec<Option<f64>>> = Option::deserialize(d)?;
     Ok(opt.map(|v| v.into_iter().map(|b| b.unwrap_or(f64::INFINITY)).collect()))
+}
+
+/// Overflow-safe interpolation between two finite points with `alpha in (0, 1]`.
+pub(crate) fn lerp_finite(prev: f64, target: f64, alpha: f64) -> f64 {
+    let diff = target - prev;
+    if diff.is_finite() {
+        alpha.mul_add(diff, prev)
+    } else {
+        (1.0 - alpha).mul_add(prev, alpha * target)
+    }
+}
+
+fn finite_pos_diff(a: f64, b: f64) -> Option<f64> {
+    let d = a - b;
+    (d.is_finite() && d > 0.0).then_some(d)
+}
+
+/// Compute an overflow-safe finite-difference derivative using central difference
+/// when both sides have a finite positive span and finite quotient, falling back
+/// cleanly to forward or backward one-sided differences.
+pub(crate) fn fd_derivative(
+    x_i: f64,
+    f0: f64,
+    plus: Option<(f64, f64)>,
+    minus: Option<(f64, f64)>,
+) -> Option<f64> {
+    if let (Some((xp, fp)), Some((xm, fm))) = (plus, minus)
+        && let Some(dx) = finite_pos_diff(xp, xm)
+    {
+        let g = (fp - fm) / dx;
+        if g.is_finite() {
+            return Some(g);
+        }
+    }
+    if let Some((xp, fp)) = plus
+        && let Some(dx) = finite_pos_diff(xp, x_i)
+    {
+        let g = (fp - f0) / dx;
+        if g.is_finite() {
+            return Some(g);
+        }
+    }
+    if let Some((xm, fm)) = minus
+        && let Some(dx) = finite_pos_diff(x_i, xm)
+    {
+        let g = (f0 - fm) / dx;
+        if g.is_finite() {
+            return Some(g);
+        }
+    }
+    None
 }
 
 // =============================================================================
@@ -356,6 +439,16 @@ pub struct FiniteDiffProblem<'a> {
     relative_step: bool,
 }
 
+impl fmt::Debug for FiniteDiffProblem<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FiniteDiffProblem")
+            .field("n_params", &self.inner.n_params())
+            .field("step", &self.step)
+            .field("relative_step", &self.relative_step)
+            .finish()
+    }
+}
+
 impl<'a> FiniteDiffProblem<'a> {
     /// Create a finite-difference wrapper with absolute perturbation step `step`.
     ///
@@ -452,7 +545,12 @@ impl CoDesignProblem for FiniteDiffProblem<'_> {
             let x_i = params[i];
             let lb_i = lower.as_ref().map_or(f64::NEG_INFINITY, |v| v[i]);
             let ub_i = upper.as_ref().map_or(f64::INFINITY, |v| v[i]);
-            if lb_i.is_nan() || ub_i.is_nan() || lb_i > ub_i {
+            if lb_i.is_nan()
+                || ub_i.is_nan()
+                || lb_i == f64::INFINITY
+                || ub_i == f64::NEG_INFINITY
+                || lb_i > ub_i
+            {
                 return Err(InfeasibleDesign::new(format!(
                     "invalid bounds at parameter {i}: lower={lb_i}, upper={ub_i}"
                 )));
@@ -482,6 +580,7 @@ impl CoDesignProblem for FiniteDiffProblem<'_> {
                     .try_evaluate_loss(&trial)
                     .ok()
                     .filter(|v| v.is_finite())
+                    .map(|fp| (x_plus, fp))
             } else {
                 None
             };
@@ -492,27 +591,18 @@ impl CoDesignProblem for FiniteDiffProblem<'_> {
                     .try_evaluate_loss(&trial)
                     .ok()
                     .filter(|v| v.is_finite())
+                    .map(|fm| (x_minus, fm))
             } else {
                 None
             };
 
             trial[i] = x_i;
 
-            let g_i = match (f_plus, f_minus) {
-                (Some(fp), Some(fm)) => (fp - fm) / (x_plus - x_minus),
-                (Some(fp), None) => (fp - f0) / (x_plus - x_i),
-                (None, Some(fm)) => (f0 - fm) / (x_i - x_minus),
-                (None, None) => {
-                    return Err(InfeasibleDesign::new(format!(
-                        "finite-difference perturbation infeasible on both sides of parameter {i}"
-                    )));
-                }
-            };
-            if !g_i.is_finite() {
+            let Some(g_i) = fd_derivative(x_i, f0, f_plus, f_minus) else {
                 return Err(InfeasibleDesign::new(format!(
-                    "finite-difference gradient non-finite at parameter {i}"
+                    "finite-difference perturbation infeasible or non-finite on parameter {i}"
                 )));
-            }
+            };
             grad[i] = g_i;
         }
 
@@ -858,6 +948,7 @@ pub trait DesignOptimizer: Send {
 /// Driver stopping and evaluation controls for [`optimize_with`],
 /// [`optimize_scalar_with`], and [`optimize_with_batch_evaluator`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 #[non_exhaustive]
 pub struct RunConfig {
     /// Maximum number of ask–tell rounds. Default: `300`.
@@ -875,8 +966,15 @@ pub struct RunConfig {
     /// Ignored when the problem reports `loss_lower_bound() == None`.
     /// `0.0` disables the loss criterion. Default: `1e-10`.
     pub loss_tol: f64,
-    /// Clamp `initial_params` and every candidate returned by `ask()` to
-    /// `[lower_bounds, upper_bounds]` before evaluation. Default: `true`.
+    /// Driver-side clamping of `initial_params` and every candidate returned by
+    /// `ask()` to `[lower_bounds, upper_bounds]` before evaluation. Default: `true`.
+    ///
+    /// Note: this controls only **driver-side** clamping (letting external
+    /// penalty/barrier optimizers evaluate slightly outside box bounds when set
+    /// to `false`). Box-aware optimizers — including the built-in
+    /// [`AdamDesignOptimizer`] and [`FdGradientDescent`] — still project their
+    /// own iterates onto `ProblemSpec`'s bounds; omit bounds on the problem to
+    /// run completely unconstrained.
     pub clamp_to_bounds: bool,
 }
 
@@ -1002,15 +1100,15 @@ pub struct IterRecord {
     pub params: Vec<f64>,
     /// Loss at `params`.
     #[serde(
-        serialize_with = "serialize_nan_as_null",
-        deserialize_with = "deserialize_null_as_nan"
+        serialize_with = "serialize_non_finite_f64",
+        deserialize_with = "deserialize_non_finite_f64"
     )]
     pub loss: f64,
     /// `‖gradient‖∞` at `params`, or `NaN` when no gradient was evaluated
     /// (e.g. a derivative-free [`DesignOptimizer`]).
     #[serde(
-        serialize_with = "serialize_nan_as_null",
-        deserialize_with = "deserialize_null_as_nan"
+        serialize_with = "serialize_non_finite_f64",
+        deserialize_with = "deserialize_non_finite_f64"
     )]
     pub grad_inf: f64,
 }
@@ -1044,8 +1142,8 @@ pub struct OptResult {
     pub params: Vec<f64>,
     /// Loss at [`Self::params`] (`NaN` if no feasible point was scored).
     #[serde(
-        serialize_with = "serialize_nan_as_null",
-        deserialize_with = "deserialize_null_as_nan"
+        serialize_with = "serialize_non_finite_f64",
+        deserialize_with = "deserialize_non_finite_f64"
     )]
     pub loss: f64,
     /// Optimization rounds / iterations performed.
@@ -1057,8 +1155,8 @@ pub struct OptResult {
     /// `‖gradient‖∞` at the last scored iterate (`NaN` when no gradient was
     /// evaluated or when a gradient contained `NaN`).
     #[serde(
-        serialize_with = "serialize_nan_as_null",
-        deserialize_with = "deserialize_null_as_nan"
+        serialize_with = "serialize_non_finite_f64",
+        deserialize_with = "deserialize_non_finite_f64"
     )]
     pub final_grad_inf: f64,
     /// Per-iteration `(params, loss, ‖grad‖∞)` history.
@@ -1107,7 +1205,7 @@ fn backtrack_to_feasible(
     let mut alpha = 0.5;
     loop {
         for (i, p) in params.iter_mut().enumerate() {
-            *p = prev[i] + alpha * (stepped[i] - prev[i]);
+            *p = lerp_finite(prev[i], stepped[i], alpha);
         }
         clamp_bounds(params, lower, upper);
         *evals += 1;
@@ -1456,8 +1554,8 @@ fn finalize_batch_result(
             loss: f64::NAN,
             iters: rounds_completed,
             evals: total_evals,
-            stop_reason: if total_evals == 0 && stop_reason == StopReason::MaxEvals {
-                StopReason::MaxEvals
+            stop_reason: if total_evals == 0 {
+                stop_reason
             } else {
                 StopReason::Infeasible
             },
@@ -1527,7 +1625,7 @@ where
     for _ in 0..cfg.max_iters {
         let mut batch = optimizer.ask();
         if batch.is_empty() {
-            stop_reason = if best.is_some() {
+            stop_reason = if best.is_some() || total_evals == 0 {
                 StopReason::OptimizerStopped
             } else {
                 StopReason::Infeasible
@@ -1615,6 +1713,16 @@ pub struct Normalized<'a> {
     inner: &'a dyn CoDesignProblem,
     loss_scale: f64,
     log_space: bool,
+}
+
+impl fmt::Debug for Normalized<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Normalized")
+            .field("n_params", &self.inner.n_params())
+            .field("loss_scale", &self.loss_scale)
+            .field("log_space", &self.log_space)
+            .finish()
+    }
 }
 
 impl<'a> Normalized<'a> {
@@ -1720,12 +1828,15 @@ impl<'a> Normalized<'a> {
 
     /// Run [`optimize_with`] using any pluggable [`DesignOptimizer`] with the
     /// physical↔normalized mapping bracketed so `x0_physical` and all returned
-    /// `params` stay in physical units.
+    /// `params` (and `history[*].params`) stay in physical units.
+    ///
+    /// Note that returned `loss` and `final_grad_inf` remain in the normalized
+    /// space the optimizer worked in.
     ///
     /// # Errors
-    /// Returns [`OptError`] if `x0_physical` has the wrong length, contains
-    /// non-finite values, or (in `log_space`) contains a non-positive value, or
-    /// if the underlying [`optimize_with`] call fails.
+    /// Returns [`OptError`] if `n_params() == 0`, `x0_physical` has the wrong
+    /// length, contains non-finite values, or (in `log_space`) contains a
+    /// non-positive value, or if the underlying [`optimize_with`] call fails.
     pub fn optimize_with(
         &self,
         x0_physical: &[f64],
@@ -1733,6 +1844,9 @@ impl<'a> Normalized<'a> {
         cfg: &RunConfig,
     ) -> Result<OptResult, OptError> {
         let n = self.n_params();
+        if n == 0 {
+            return Err(OptError::ZeroParams);
+        }
         if x0_physical.len() != n {
             return Err(OptError::DimensionMismatch {
                 context: "initial_params",
@@ -1780,12 +1894,19 @@ impl CoDesignProblem for Normalized<'_> {
 
     fn try_evaluate(&self, params: &[f64]) -> Result<(f64, Vec<f64>), InfeasibleDesign> {
         let physical = self.to_physical(params);
+        if physical.iter().any(|x| !x.is_finite()) {
+            return Err(InfeasibleDesign::new(format!(
+                "Normalized log_space parameter overflowed to non-finite physical params {physical:?}"
+            )));
+        }
         let (loss, grad) = self.inner.try_evaluate(&physical)?;
-        debug_assert_eq!(
-            grad.len(),
-            physical.len(),
-            "inner CoDesignProblem returned a gradient of the wrong length",
-        );
+        if grad.len() != physical.len() {
+            return Err(InfeasibleDesign::new(format!(
+                "inner CoDesignProblem returned gradient length {}, expected {}",
+                grad.len(),
+                physical.len(),
+            )));
+        }
         let scaled: Vec<f64> = grad
             .iter()
             .zip(&physical)
@@ -1795,23 +1916,30 @@ impl CoDesignProblem for Normalized<'_> {
             })
             .collect();
         let scaled_loss = loss * self.loss_scale;
-        assert!(
-            scaled_loss.is_finite() && scaled.iter().all(|g| g.is_finite()),
-            "Normalized produced a non-finite loss/gradient at params {physical:?} \
-             (loss {scaled_loss}; a log_space parameter may have overflowed to ±inf)",
-        );
+        if !(scaled_loss.is_finite() && scaled.iter().all(|g| g.is_finite())) {
+            return Err(InfeasibleDesign::new(format!(
+                "Normalized produced a non-finite loss/gradient at params {physical:?} \
+                 (loss {scaled_loss}; a log_space parameter may have overflowed to ±inf)"
+            )));
+        }
         Ok((scaled_loss, scaled))
     }
 
     fn try_evaluate_loss(&self, params: &[f64]) -> Result<f64, InfeasibleDesign> {
         let physical = self.to_physical(params);
+        if physical.iter().any(|x| !x.is_finite()) {
+            return Err(InfeasibleDesign::new(format!(
+                "Normalized log_space parameter overflowed to non-finite physical params {physical:?}"
+            )));
+        }
         let loss = self.inner.try_evaluate_loss(&physical)?;
         let scaled_loss = loss * self.loss_scale;
-        assert!(
-            scaled_loss.is_finite(),
-            "Normalized produced a non-finite loss at params {physical:?} \
-             (loss {scaled_loss}; a log_space parameter may have overflowed to ±inf)",
-        );
+        if !scaled_loss.is_finite() {
+            return Err(InfeasibleDesign::new(format!(
+                "Normalized produced a non-finite loss at params {physical:?} \
+                 (loss {scaled_loss}; a log_space parameter may have overflowed to ±inf)"
+            )));
+        }
         Ok(scaled_loss)
     }
 

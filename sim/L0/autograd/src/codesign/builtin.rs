@@ -9,6 +9,8 @@
 //!   in parallel, with automatic one-sided boundary stencils and 1-point
 //!   feasibility backtracking.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::optimizer::{Optimizer, OptimizerConfig, deserialize_grad_norm, serialize_grad_norm};
@@ -56,6 +58,7 @@ fn validate_adam_hyperparams(
 
 /// Hyperparameters for [`AdamDesignOptimizer`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 #[non_exhaustive]
 pub struct AdamConfig {
     /// Adam learning rate (default `1e-2`).
@@ -168,6 +171,7 @@ struct AdamState {
     spec: ProblemSpec,
     opt: Box<dyn Optimizer>,
     next_candidate: Option<Vec<f64>>,
+    pending: bool,
     last_feasible: Option<Vec<f64>>,
     full_step_target: Option<Vec<f64>>,
     backtrack_count: usize,
@@ -181,6 +185,15 @@ struct AdamState {
 pub struct AdamDesignOptimizer {
     config: AdamConfig,
     state: Option<AdamState>,
+}
+
+impl fmt::Debug for AdamDesignOptimizer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdamDesignOptimizer")
+            .field("config", &self.config)
+            .field("initialized", &self.state.is_some())
+            .finish()
+    }
 }
 
 impl AdamDesignOptimizer {
@@ -241,6 +254,7 @@ impl DesignOptimizer for AdamDesignOptimizer {
             spec: spec.clone(),
             opt,
             next_candidate: Some(start),
+            pending: false,
             last_feasible: None,
             full_step_target: None,
             backtrack_count: 0,
@@ -250,84 +264,140 @@ impl DesignOptimizer for AdamDesignOptimizer {
     }
 
     fn ask(&mut self) -> Vec<Vec<f64>> {
-        self.state
-            .as_ref()
-            .and_then(|s| s.next_candidate.clone())
-            .map_or_else(Vec::new, |cand| vec![cand])
+        let Some(state) = self.state.as_mut() else {
+            return Vec::new();
+        };
+        let Some(cand) = state.next_candidate.clone() else {
+            state.pending = false;
+            return Vec::new();
+        };
+        state.pending = true;
+        vec![cand]
     }
 
     fn tell(&mut self, evaluations: &[CandidateEvaluation]) -> Result<(), OptError> {
         let Some(state) = self.state.as_mut() else {
             return Err(OptError::NotInitialized);
         };
-        if evaluations.len() != 1 {
-            return Err(OptError::EvaluationCountMismatch {
-                expected: 1,
-                actual: evaluations.len(),
+        if !state.pending {
+            return Err(OptError::OptimizerError {
+                optimizer: "adam".to_owned(),
+                message: "tell() called without a preceding ask()".to_owned(),
             });
         }
 
-        let eval = &evaluations[0];
+        let eval = validate_adam_evaluation(evaluations, state.spec.n_params)?;
         if let Ok(pt) = &eval.outcome {
             let Some(ref grad) = pt.gradient else {
                 return Err(OptError::GradientRequired {
                     optimizer: "adam".to_owned(),
                 });
             };
-            if grad.len() != state.spec.n_params {
-                return Err(OptError::DimensionMismatch {
-                    context: "gradient",
-                    expected: state.spec.n_params,
-                    actual: grad.len(),
-                });
-            }
-
+            let snap = state.opt.snapshot("adam");
             let mut next = eval.params.clone();
-            state.last_feasible = Some(eval.params.clone());
             state.opt.step_in_place(&mut next, grad, false);
             state.spec.clamp(&mut next);
             if next.iter().any(|v| !v.is_finite()) {
+                state.opt.load_snapshot(&snap);
                 return Err(OptError::OptimizerError {
                     optimizer: "adam".to_owned(),
                     message: "Adam step produced non-finite parameters".to_owned(),
                 });
             }
+            state.pending = false;
+            state.last_feasible = Some(eval.params.clone());
             state.full_step_target = Some(next.clone());
             state.backtrack_count = 0;
             state.backtrack_alpha = 1.0;
             state.next_candidate = Some(next);
         } else {
-            if !self.config.reject_infeasible {
-                state.next_candidate = None;
-                return Ok(());
-            }
-            let (Some(prev), Some(target)) = (&state.last_feasible, &state.full_step_target) else {
-                // Initial guess itself was infeasible — stop cleanly.
-                state.next_candidate = None;
-                return Ok(());
-            };
-            state.backtrack_count += 1;
-            state.backtrack_alpha *= 0.5;
-            if state.backtrack_count > self.config.max_backtrack_halvings
-                || state.backtrack_alpha == 0.0
-            {
-                state.next_candidate = None;
-                return Ok(());
-            }
-            let alpha = state.backtrack_alpha;
-            let mut trial: Vec<f64> = prev
-                .iter()
-                .zip(target)
-                .map(|(&p, &t)| alpha.mul_add(t - p, p))
-                .collect();
-            state.spec.clamp(&mut trial);
-            if trial == *prev {
-                state.next_candidate = None;
-            } else {
-                state.next_candidate = Some(trial);
-            }
+            state.pending = false;
+            advance_adam_backtrack(state, &self.config);
         }
         Ok(())
+    }
+}
+
+fn validate_adam_evaluation(
+    evaluations: &[CandidateEvaluation],
+    n_params: usize,
+) -> Result<&CandidateEvaluation, OptError> {
+    if evaluations.len() != 1 {
+        return Err(OptError::EvaluationCountMismatch {
+            expected: 1,
+            actual: evaluations.len(),
+        });
+    }
+    let eval = &evaluations[0];
+    if eval.params.len() != n_params {
+        return Err(OptError::DimensionMismatch {
+            context: "evaluation params",
+            expected: n_params,
+            actual: eval.params.len(),
+        });
+    }
+    if let Some(idx) = eval.params.iter().position(|v| !v.is_finite()) {
+        return Err(OptError::NonFiniteInput {
+            context: "evaluation params",
+            index: idx,
+        });
+    }
+    if let Ok(pt) = &eval.outcome {
+        if !pt.loss.is_finite() {
+            return Err(OptError::NonFiniteInput {
+                context: "evaluation loss",
+                index: 0,
+            });
+        }
+        let Some(ref grad) = pt.gradient else {
+            return Err(OptError::GradientRequired {
+                optimizer: "adam".to_owned(),
+            });
+        };
+        if grad.len() != n_params {
+            return Err(OptError::DimensionMismatch {
+                context: "gradient",
+                expected: n_params,
+                actual: grad.len(),
+            });
+        }
+        if let Some(idx) = grad.iter().position(|v| !v.is_finite()) {
+            return Err(OptError::NonFiniteInput {
+                context: "gradient",
+                index: idx,
+            });
+        }
+    }
+    Ok(eval)
+}
+
+fn advance_adam_backtrack(state: &mut AdamState, config: &AdamConfig) {
+    if !config.reject_infeasible {
+        state.next_candidate = None;
+        return;
+    }
+    let (Some(prev), Some(target)) = (&state.last_feasible, &state.full_step_target) else {
+        // Initial guess itself was infeasible — stop cleanly.
+        state.next_candidate = None;
+        return;
+    };
+    state.backtrack_count += 1;
+    state.backtrack_alpha *= 0.5;
+    if state.backtrack_count > config.max_backtrack_halvings || state.backtrack_alpha == 0.0 {
+        state.next_candidate = None;
+        return;
+    }
+    let alpha = state.backtrack_alpha;
+    let mut trial: Vec<f64> = prev
+        .iter()
+        .zip(target)
+        .map(|(&p, &t)| super::lerp_finite(p, t, alpha))
+        .collect();
+    state.spec.clamp(&mut trial);
+    if trial == *prev {
+        state.next_candidate = None;
+    } else {
+        state.next_candidate = Some(trial);
     }
 }
 
@@ -337,6 +407,7 @@ impl DesignOptimizer for AdamDesignOptimizer {
 
 /// Hyperparameters for [`FdGradientDescent`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 #[non_exhaustive]
 pub struct FdConfig {
     /// Step size / learning rate (default `0.05`).
@@ -483,6 +554,15 @@ pub struct FdGradientDescent {
     state: Option<FdState>,
 }
 
+impl fmt::Debug for FdGradientDescent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FdGradientDescent")
+            .field("config", &self.config)
+            .field("initialized", &self.state.is_some())
+            .finish()
+    }
+}
+
 impl FdGradientDescent {
     /// Construct an [`FdGradientDescent`] optimizer from `config`.
     ///
@@ -561,6 +641,7 @@ impl DesignOptimizer for FdGradientDescent {
             return Vec::new();
         };
         if state.done {
+            state.pending = None;
             return Vec::new();
         }
         if state.backtrack_count > 0 {
@@ -594,12 +675,17 @@ impl DesignOptimizer for FdGradientDescent {
             }
             pinned.push(false);
 
-            let base_h = if self.config.relative_step {
-                self.config.fd_step * x_i.abs().max(1.0)
+            let h = if self.config.relative_step {
+                let scale = x_i.abs().max(1.0);
+                let base_h = self.config.fd_step * scale;
+                if base_h.is_finite() {
+                    base_h * state.stencil_scale
+                } else {
+                    (self.config.fd_step * state.stencil_scale) * scale
+                }
             } else {
-                self.config.fd_step
+                self.config.fd_step * state.stencil_scale
             };
-            let h = base_h * state.stencil_scale;
             if !h.is_finite() || h <= 0.0 {
                 slots.push((None, None));
                 continue;
@@ -644,6 +730,19 @@ impl DesignOptimizer for FdGradientDescent {
         let Some(state) = self.state.as_mut() else {
             return Err(OptError::NotInitialized);
         };
+        let expected_len = match state.pending.as_ref() {
+            None => {
+                return Err(OptError::OptimizerError {
+                    optimizer: "fd-gd".to_owned(),
+                    message: "tell() called without a preceding ask()".to_owned(),
+                });
+            }
+            Some(FdPendingBatch::BacktrackProbe) => 1,
+            Some(FdPendingBatch::Stencil { expected_len, .. }) => *expected_len,
+        };
+
+        validate_fd_evaluations(evaluations, expected_len, state.spec.n_params)?;
+
         let Some(pending) = state.pending.take() else {
             return Err(OptError::OptimizerError {
                 optimizer: "fd-gd".to_owned(),
@@ -653,12 +752,6 @@ impl DesignOptimizer for FdGradientDescent {
 
         match pending {
             FdPendingBatch::BacktrackProbe => {
-                if evaluations.len() != 1 {
-                    return Err(OptError::EvaluationCountMismatch {
-                        expected: 1,
-                        actual: evaluations.len(),
-                    });
-                }
                 if evaluations[0].outcome.is_ok() {
                     // Backtrack succeeded: resume full stencil from this feasible point.
                     state.current.clone_from(&evaluations[0].params);
@@ -676,25 +769,26 @@ impl DesignOptimizer for FdGradientDescent {
                 expected_len,
                 slots,
                 pinned,
-            } => step_fd_stencil(
-                state,
-                &self.config,
-                evaluations,
-                expected_len,
-                &slots,
-                &pinned,
-            ),
+            } => {
+                if let Err(err) = step_fd_stencil(state, &self.config, evaluations, &slots, &pinned)
+                {
+                    state.pending = Some(FdPendingBatch::Stencil {
+                        expected_len,
+                        slots,
+                        pinned,
+                    });
+                    return Err(err);
+                }
+                Ok(())
+            }
         }
     }
 }
 
-fn step_fd_stencil(
-    state: &mut FdState,
-    config: &FdConfig,
+fn validate_fd_evaluations(
     evaluations: &[CandidateEvaluation],
     expected_len: usize,
-    slots: &[(Option<usize>, Option<usize>)],
-    pinned: &[bool],
+    n_params: usize,
 ) -> Result<(), OptError> {
     if evaluations.len() != expected_len {
         return Err(OptError::EvaluationCountMismatch {
@@ -702,6 +796,39 @@ fn step_fd_stencil(
             actual: evaluations.len(),
         });
     }
+    for (i, eval) in evaluations.iter().enumerate() {
+        if eval.params.len() != n_params {
+            return Err(OptError::DimensionMismatch {
+                context: "evaluation params",
+                expected: n_params,
+                actual: eval.params.len(),
+            });
+        }
+        if let Some(j) = eval.params.iter().position(|v| !v.is_finite()) {
+            return Err(OptError::NonFiniteInput {
+                context: "evaluation params",
+                index: j,
+            });
+        }
+        if let Ok(ref pt) = eval.outcome
+            && !pt.loss.is_finite()
+        {
+            return Err(OptError::NonFiniteInput {
+                context: "evaluation loss",
+                index: i,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn step_fd_stencil(
+    state: &mut FdState,
+    config: &FdConfig,
+    evaluations: &[CandidateEvaluation],
+    slots: &[(Option<usize>, Option<usize>)],
+    pinned: &[bool],
+) -> Result<(), OptError> {
     let Ok(ref center_pt) = evaluations[0].outcome else {
         advance_fd_backtrack(state, config.max_backtrack_halvings);
         return Ok(());
@@ -709,7 +836,6 @@ fn step_fd_stencil(
 
     let center_x = &evaluations[0].params;
     let f0 = center_pt.loss;
-    state.last_feasible = Some(center_x.clone());
 
     let n = state.spec.n_params;
     let mut grad = vec![0.0; n];
@@ -737,26 +863,19 @@ fn step_fd_stencil(
                 .map(|pt| (evaluations[idx].params[i], pt.loss))
         });
 
-        let g_i = match (plus_eval, minus_eval) {
-            (Some((xp, fp)), Some((xm, fm))) if (xp - xm) > 0.0 => Some((fp - fm) / (xp - xm)),
-            (Some((xp, fp)), _) if (xp - center_x[i]) > 0.0 => Some((fp - f0) / (xp - center_x[i])),
-            (_, Some((xm, fm))) if (center_x[i] - xm) > 0.0 => Some((f0 - fm) / (center_x[i] - xm)),
-            _ => None,
-        };
-
-        if let Some(g) = g_i
-            && g.is_finite()
-        {
+        if let Some(g) = super::fd_derivative(center_x[i], f0, plus_eval, minus_eval) {
             grad[i] = g;
             usable_unpinned += 1;
         }
     }
 
     if unpinned_count == 0 {
+        state.last_feasible = Some(center_x.clone());
         state.done = true;
         return Ok(());
     }
     if usable_unpinned == 0 {
+        state.last_feasible = Some(center_x.clone());
         state.stencil_shrinks += 1;
         state.stencil_scale *= 0.5;
         if state.stencil_shrinks > config.max_backtrack_halvings || state.stencil_scale == 0.0 {
@@ -765,31 +884,30 @@ fn step_fd_stencil(
         return Ok(());
     }
 
-    state.stencil_scale = 1.0;
-    state.stencil_shrinks = 0;
-
     let mut next = center_x.clone();
+    let snap = state.opt.as_ref().map(|opt| opt.snapshot("fd-gd"));
     if let Some(ref mut opt) = state.opt {
         opt.step_in_place(&mut next, &grad, false);
     } else {
-        let g_norm = grad.iter().map(|g| g * g).sum::<f64>().sqrt();
-        let scale = if g_norm > config.max_grad_norm {
-            config.max_grad_norm / g_norm
-        } else {
-            1.0
-        };
+        let scale = crate::optimizer::clip_scale_l2(&grad, config.max_grad_norm);
         for (p, &g) in next.iter_mut().zip(&grad) {
-            *p -= config.lr * g * scale;
+            *p -= config.lr * (g * scale);
         }
     }
     state.spec.clamp(&mut next);
     if next.iter().any(|v| !v.is_finite()) {
+        if let (Some(opt), Some(snap)) = (state.opt.as_mut(), snap.as_ref()) {
+            opt.load_snapshot(snap);
+        }
         return Err(OptError::OptimizerError {
             optimizer: "fd-gd".to_owned(),
             message: "FD-GD step produced non-finite parameters".to_owned(),
         });
     }
 
+    state.last_feasible = Some(center_x.clone());
+    state.stencil_scale = 1.0;
+    state.stencil_shrinks = 0;
     state.full_step_target = Some(next.clone());
     state.current = next;
     state.backtrack_count = 0;
@@ -812,7 +930,7 @@ fn advance_fd_backtrack(state: &mut FdState, max_halvings: usize) {
     let mut trial: Vec<f64> = prev
         .iter()
         .zip(target)
-        .map(|(&p, &t)| alpha.mul_add(t - p, p))
+        .map(|(&p, &t)| super::lerp_finite(p, t, alpha))
         .collect();
     state.spec.clamp(&mut trial);
     if trial == *prev {
@@ -1560,6 +1678,787 @@ mod tests {
                 .with_max_grad_norm(0.0)
                 .validate()
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn adam_direct_tell_validation_and_rollback() {
+        let spec = ProblemSpec::new(vec![1.0, 2.0], None, None, Some(0.0)).unwrap();
+        let mut adam = AdamDesignOptimizer::with_lr(0.1).unwrap();
+        adam.init(&spec).unwrap();
+
+        // Unpaired tell() before ask() fails closed.
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                vec![1.0, 2.0],
+                EvaluatedPoint::with_gradient(1.0, vec![0.1, 0.2]),
+            )])
+            .unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "adam"
+        ));
+
+        let batch = adam.ask();
+        assert_eq!(batch.len(), 1);
+
+        // Wrong count, wrong params len, non-finite params, non-finite loss, non-finite grad
+        // all fail without clearing `pending`.
+        assert!(matches!(
+            adam.tell(&[]).unwrap_err(),
+            OptError::EvaluationCountMismatch {
+                expected: 1,
+                actual: 0
+            }
+        ));
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                vec![1.0],
+                EvaluatedPoint::with_gradient(1.0, vec![0.1, 0.2]),
+            )])
+            .unwrap_err(),
+            OptError::DimensionMismatch {
+                context: "evaluation params",
+                ..
+            }
+        ));
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                vec![f64::NAN, 2.0],
+                EvaluatedPoint::with_gradient(1.0, vec![0.1, 0.2]),
+            )])
+            .unwrap_err(),
+            OptError::NonFiniteInput {
+                context: "evaluation params",
+                index: 0
+            }
+        ));
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                vec![1.0, 2.0],
+                EvaluatedPoint::with_gradient(f64::INFINITY, vec![0.1, 0.2]),
+            )])
+            .unwrap_err(),
+            OptError::NonFiniteInput {
+                context: "evaluation loss",
+                index: 0
+            }
+        ));
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                vec![1.0, 2.0],
+                EvaluatedPoint::with_gradient(1.0, vec![0.1, f64::NAN]),
+            )])
+            .unwrap_err(),
+            OptError::NonFiniteInput {
+                context: "gradient",
+                index: 1
+            }
+        ));
+
+        // Valid retry succeeds after all rejected tell() calls, then double tell() is rejected.
+        adam.tell(&[CandidateEvaluation::feasible(
+            batch[0].clone(),
+            EvaluatedPoint::with_gradient(1.0, vec![0.1, 0.2]),
+        )])
+        .unwrap();
+        assert!(matches!(
+            adam.tell(&[CandidateEvaluation::feasible(
+                batch[0].clone(),
+                EvaluatedPoint::with_gradient(1.0, vec![0.1, 0.2]),
+            )])
+            .unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "adam"
+        ));
+    }
+
+    #[test]
+    fn adam_direct_tell_overflow_rollback_and_post_termination() {
+        let spec = ProblemSpec::new(vec![1.0, 2.0], None, None, Some(0.0)).unwrap();
+
+        // Non-finite step overflow restores internal Adam state and keeps `pending == true`.
+        let mut overflow_adam = AdamDesignOptimizer::with_lr(1e308).unwrap();
+        overflow_adam.init(&spec).unwrap();
+        let _ = overflow_adam.ask();
+        assert!(matches!(
+            overflow_adam
+                .tell(&[CandidateEvaluation::feasible(
+                    vec![1e308, 0.0],
+                    EvaluatedPoint::with_gradient(1.0, vec![-1.0, 0.0]),
+                )])
+                .unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "adam"
+        ));
+        overflow_adam
+            .tell(&[CandidateEvaluation::feasible(
+                vec![0.0, 0.0],
+                EvaluatedPoint::with_gradient(1.0, vec![0.0, 0.0]),
+            )])
+            .unwrap();
+
+        // Post-termination tell() is also rejected cleanly.
+        let mut done_adam = AdamDesignOptimizer::with_lr(0.1).unwrap();
+        done_adam.init(&spec).unwrap();
+        let b0 = done_adam.ask();
+        done_adam
+            .tell(&[CandidateEvaluation::infeasible(
+                b0[0].clone(),
+                InfeasibleDesign::new("bad start"),
+            )])
+            .unwrap();
+        assert!(done_adam.ask().is_empty());
+        assert!(matches!(
+            done_adam
+                .tell(&[CandidateEvaluation::infeasible(
+                    b0[0].clone(),
+                    InfeasibleDesign::new("late"),
+                )])
+                .unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "adam"
+        ));
+    }
+
+    #[test]
+    fn fd_direct_tell_validation_and_rollback() {
+        let spec = ProblemSpec::new(vec![1.0, 2.0], None, None, Some(0.0)).unwrap();
+        let mut fd = FdGradientDescent::with_lr_and_step(0.1, 1e-4).unwrap();
+        fd.init(&spec).unwrap();
+        assert!(matches!(
+            fd.tell(&[]).unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "fd-gd"
+        ));
+
+        let fd_batch = fd.ask();
+        assert_eq!(fd_batch.len(), 5);
+
+        // Wrong count / wrong params len / non-finite params / non-finite loss preserve `pending`.
+        assert!(matches!(
+            fd.tell(&[]).unwrap_err(),
+            OptError::EvaluationCountMismatch {
+                expected: 5,
+                actual: 0
+            }
+        ));
+        let mut bad_len_evals: Vec<CandidateEvaluation> = fd_batch
+            .iter()
+            .map(|p| CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(1.0)))
+            .collect();
+        bad_len_evals[2].params = vec![0.0];
+        assert!(matches!(
+            fd.tell(&bad_len_evals).unwrap_err(),
+            OptError::DimensionMismatch {
+                context: "evaluation params",
+                ..
+            }
+        ));
+        let mut bad_param_evals: Vec<CandidateEvaluation> = fd_batch
+            .iter()
+            .map(|p| CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(1.0)))
+            .collect();
+        bad_param_evals[1].params[1] = f64::NEG_INFINITY;
+        assert!(matches!(
+            fd.tell(&bad_param_evals).unwrap_err(),
+            OptError::NonFiniteInput {
+                context: "evaluation params",
+                index: 1
+            }
+        ));
+        let mut bad_loss_evals: Vec<CandidateEvaluation> = fd_batch
+            .iter()
+            .map(|p| CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(1.0)))
+            .collect();
+        bad_loss_evals[3].outcome = Ok(EvaluatedPoint::loss_only(f64::NAN));
+        assert!(matches!(
+            fd.tell(&bad_loss_evals).unwrap_err(),
+            OptError::NonFiniteInput {
+                context: "evaluation loss",
+                index: 3
+            }
+        ));
+
+        // Valid retry succeeds because `pending` was preserved across all errors above!
+        let good_evals: Vec<CandidateEvaluation> = fd_batch
+            .iter()
+            .map(|p| {
+                let loss = p[0] * p[0] + p[1] * p[1];
+                CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(loss))
+            })
+            .collect();
+        fd.tell(&good_evals).unwrap();
+
+        // Non-finite FD-GD step restores `pending` and Adam snapshot cleanly.
+        let mut overflow_fd = FdGradientDescent::with_lr_and_step(1e308, 1.0).unwrap();
+        let spec1 = ProblemSpec::new(vec![1e308], None, None, None).unwrap();
+        overflow_fd.init(&spec1).unwrap();
+        let ob = overflow_fd.ask();
+        let bad_step_evals: Vec<CandidateEvaluation> = ob
+            .iter()
+            .map(|p| {
+                let loss = if p[0] < 1e308 { 1e308 } else { 0.0 };
+                CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(loss))
+            })
+            .collect();
+        assert!(matches!(
+            overflow_fd.tell(&bad_step_evals).unwrap_err(),
+            OptError::OptimizerError { ref optimizer, .. } if optimizer == "fd-gd"
+        ));
+        // Retry with safe zero-slope evaluations succeeds because `pending` was restored.
+        let retry_evals: Vec<CandidateEvaluation> = ob
+            .iter()
+            .map(|p| CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(0.0)))
+            .collect();
+        overflow_fd.tell(&retry_evals).unwrap();
+    }
+
+    struct HugeStepOptimizer {
+        step: usize,
+    }
+
+    impl DesignOptimizer for HugeStepOptimizer {
+        fn name(&self) -> &'static str {
+            "huge-step"
+        }
+        fn needs_gradient(&self) -> bool {
+            false
+        }
+        fn init(&mut self, _spec: &ProblemSpec) -> Result<(), OptError> {
+            self.step = 0;
+            Ok(())
+        }
+        fn ask(&mut self) -> Vec<Vec<f64>> {
+            match self.step {
+                0 => vec![vec![0.0, 0.0], vec![800.0, 0.0]],
+                _ => Vec::new(),
+            }
+        }
+        fn tell(&mut self, evals: &[CandidateEvaluation]) -> Result<(), OptError> {
+            assert!(evals[0].outcome.is_ok());
+            assert!(evals[1].outcome.is_err());
+            self.step += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn normalized_log_space_overflow_and_grad_len_fail_closed() {
+        struct StrictFiniteProblem {
+            wrong_grad_len: bool,
+        }
+
+        impl CoDesignProblem for StrictFiniteProblem {
+            fn n_params(&self) -> usize {
+                2
+            }
+
+            fn evaluate(&self, p: &[f64]) -> (f64, Vec<f64>) {
+                self.try_evaluate(p).unwrap_or_else(|e| panic!("{e}"))
+            }
+
+            fn try_evaluate(&self, p: &[f64]) -> Result<(f64, Vec<f64>), InfeasibleDesign> {
+                assert!(
+                    p.iter().all(|v| v.is_finite()),
+                    "Normalized must never forward non-finite physical params: {p:?}"
+                );
+                let grad = if self.wrong_grad_len {
+                    vec![1.0]
+                } else {
+                    vec![2.0 * (p[0] - 1.0), 2.0 * (p[1] - 1.0)]
+                };
+                Ok(((p[0] - 1.0).powi(2) + (p[1] - 1.0).powi(2), grad))
+            }
+
+            fn try_evaluate_loss(&self, p: &[f64]) -> Result<f64, InfeasibleDesign> {
+                assert!(
+                    p.iter().all(|v| v.is_finite()),
+                    "Normalized must never forward non-finite physical params: {p:?}"
+                );
+                Ok((p[0] - 1.0).powi(2) + (p[1] - 1.0).powi(2))
+            }
+
+            fn loss_lower_bound(&self) -> Option<f64> {
+                Some(0.0)
+            }
+        }
+
+        let prob = StrictFiniteProblem {
+            wrong_grad_len: false,
+        };
+        let norm = Normalized::new(&prob, 1.0, true);
+        // exp(800.0) overflows to +inf -> fail-closed InfeasibleDesign without panicking or calling inner.
+        assert!(norm.try_evaluate(&[800.0, 0.0]).is_err());
+        assert!(norm.try_evaluate_loss(&[800.0, 0.0]).is_err());
+
+        // Inner returning wrong gradient length returns Err(InfeasibleDesign) cleanly.
+        let bad_grad_prob = StrictFiniteProblem {
+            wrong_grad_len: true,
+        };
+        let norm_bad = Normalized::new(&bad_grad_prob, 1.0, false);
+        assert!(norm_bad.try_evaluate(&[1.0, 1.0]).is_err());
+
+        // Normalized::optimize_with survives an external optimizer proposing `[800.0, 0.0]`.
+        let mut huge = HugeStepOptimizer { step: 0 };
+        let res = norm
+            .optimize_with(&[1.0, 1.0], &mut huge, &RunConfig::default())
+            .unwrap();
+        assert_eq!(res.stop_reason, StopReason::LossTol);
+        assert!(res.params.iter().all(|v| v.is_finite()));
+    }
+
+    struct LinearSlope {
+        lower: Option<Vec<f64>>,
+        upper: Option<Vec<f64>>,
+    }
+
+    impl ScalarObjective for LinearSlope {
+        fn n_params(&self) -> usize {
+            1
+        }
+        fn try_evaluate_loss(&self, p: &[f64]) -> Result<f64, InfeasibleDesign> {
+            Ok(0.5 * p[0])
+        }
+        fn lower_bounds(&self) -> Option<Vec<f64>> {
+            self.lower.clone()
+        }
+        fn upper_bounds(&self) -> Option<Vec<f64>> {
+            self.upper.clone()
+        }
+        fn loss_lower_bound(&self) -> Option<f64> {
+            None
+        }
+    }
+
+    #[test]
+    fn fd_denominator_overflow_relative_shrink_and_invalid_bounds() {
+        // step = 1e308 at x = 0: x_plus = 1e308, x_minus = -1e308 -> x_plus - x_minus == +inf,
+        // while f(±1e308) = ±5e307 are finite. Must fall back to one-sided difference and recover
+        // exact slope 0.5 (not 0.0!).
+        let lin = LinearSlope {
+            lower: None,
+            upper: None,
+        };
+        let fd_prob = FiniteDiffProblem::new(&lin, 1e308).unwrap();
+        let (_loss, grad) = fd_prob.try_evaluate(&[0.0]).unwrap();
+        assert!(
+            (grad[0] - 0.5).abs() < 1e-12,
+            "expected exact fallback slope 0.5, got {}",
+            grad[0]
+        );
+
+        // Same overflow-safe fallback in FdGradientDescent.
+        let mut fd_opt = FdGradientDescent::new(
+            FdConfig::default()
+                .with_lr(1.0)
+                .with_fd_step(1e308)
+                .with_relative_step(false)
+                .with_use_adam(false),
+        )
+        .unwrap();
+        let spec = ProblemSpec::new(vec![0.0], None, None, None).unwrap();
+        fd_opt.init(&spec).unwrap();
+        let batch = fd_opt.ask();
+        let evals: Vec<CandidateEvaluation> = batch
+            .iter()
+            .map(|p| {
+                CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(0.5 * p[0]))
+            })
+            .collect();
+        fd_opt.tell(&evals).unwrap();
+        let next = fd_opt.ask();
+        assert!(
+            (next[0][0] - (-0.5)).abs() < 1e-12,
+            "expected descent to -0.5, got {}",
+            next[0][0]
+        );
+
+        // FiniteDiffProblem rejects lb == +inf and ub == -inf cleanly.
+        let invalid_lower = LinearSlope {
+            lower: Some(vec![f64::INFINITY]),
+            upper: None,
+        };
+        assert!(
+            FiniteDiffProblem::new(&invalid_lower, 1e-4)
+                .unwrap()
+                .try_evaluate(&[0.0])
+                .is_err()
+        );
+        let invalid_upper = LinearSlope {
+            lower: None,
+            upper: Some(vec![f64::NEG_INFINITY]),
+        };
+        assert!(
+            FiniteDiffProblem::new(&invalid_upper, 1e-4)
+                .unwrap()
+                .try_evaluate(&[0.0])
+                .is_err()
+        );
+
+        // Relative step overflow (fd_step = 10.0, x = 1e308) shrinks to finite h instead of sticking at +inf.
+        let mut shrink_fd = FdGradientDescent::new(
+            FdConfig::default()
+                .with_lr(1.0)
+                .with_fd_step(10.0)
+                .with_relative_step(true)
+                .with_use_adam(false),
+        )
+        .unwrap();
+        shrink_fd
+            .init(&ProblemSpec::new(vec![1e308], None, None, None).unwrap())
+            .unwrap();
+        let mut got_perturbation = false;
+        for _ in 0..8 {
+            let b = shrink_fd.ask();
+            if b.len() > 1 {
+                got_perturbation = true;
+                break;
+            }
+            let evs: Vec<CandidateEvaluation> = b
+                .iter()
+                .map(|p| CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(0.0)))
+                .collect();
+            shrink_fd.tell(&evs).unwrap();
+        }
+        assert!(
+            got_perturbation,
+            "expected stencil shrink to recover finite relative perturbation"
+        );
+    }
+
+    struct ImmediateStop;
+
+    impl DesignOptimizer for ImmediateStop {
+        fn name(&self) -> &'static str {
+            "immediate-stop"
+        }
+        fn needs_gradient(&self) -> bool {
+            false
+        }
+        fn init(&mut self, _spec: &ProblemSpec) -> Result<(), OptError> {
+            Ok(())
+        }
+        fn ask(&mut self) -> Vec<Vec<f64>> {
+            Vec::new()
+        }
+        fn tell(&mut self, _evaluations: &[CandidateEvaluation]) -> Result<(), OptError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn overflow_safe_grad_clipping_lerp_and_round0_optimizer_stopped() {
+        use crate::optimizer::clip_scale_l2;
+
+        // Overflow-safe clip_scale_l2 for huge finite gradients.
+        let s1 = clip_scale_l2(&[1e200], 1.0);
+        assert!((1e200 * s1 - 1.0).abs() < 1e-12);
+        assert_eq!(clip_scale_l2(&[1e200], 1e250), 1.0);
+        let s_huge = clip_scale_l2(&[1e308, 1e308], 1e308);
+        assert!(s_huge.is_finite() && s_huge > 0.0 && s_huge < 1.0);
+        assert!((s_huge - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+
+        // FdGradientDescent (use_adam = false) with lr = 1e200, grad = [1e110], max_grad_norm = 1.0
+        // multiplies lr * (g * scale) without overflowing (lr * g).
+        let mut fd = FdGradientDescent::new(
+            FdConfig::default()
+                .with_lr(1e200)
+                .with_fd_step(1.0)
+                .with_relative_step(false)
+                .with_use_adam(false)
+                .with_max_grad_norm(1.0),
+        )
+        .unwrap();
+        fd.init(&ProblemSpec::new(vec![0.0], None, None, None).unwrap())
+            .unwrap();
+        let batch = fd.ask();
+        let evals: Vec<CandidateEvaluation> = batch
+            .iter()
+            .map(|p| {
+                CandidateEvaluation::feasible(p.clone(), EvaluatedPoint::loss_only(1e110 * p[0]))
+            })
+            .collect();
+        fd.tell(&evals).unwrap();
+        let next = fd.ask();
+        assert!(next[0][0].is_finite());
+        assert!((next[0][0] - (-1e200)).abs() / 1e200 < 1e-12);
+
+        // Overflow-safe midpoint interpolation between -1e308 and +1e308.
+        let mid = super::super::lerp_finite(-1e308, 1e308, 0.5);
+        assert!(mid.is_finite() && mid == 0.0);
+
+        // Round-0 empty ask() reports StopReason::OptimizerStopped (not Infeasible).
+        let spec = ProblemSpec::new(vec![1.0], None, None, None).unwrap();
+        let res = optimize_with_batch_evaluator(
+            &spec,
+            &mut ImmediateStop,
+            &RunConfig::default(),
+            |_, _| panic!("must not evaluate when ask() returns empty on round 0"),
+        )
+        .unwrap();
+        assert_eq!(res.stop_reason, StopReason::OptimizerStopped);
+        assert_eq!(res.evals, 0);
+        assert_eq!(res.iters, 0);
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Wire {
+        None,
+        F64(f64),
+        Str(String),
+    }
+
+    struct WireSer;
+
+    impl serde::Serializer for WireSer {
+        type Ok = Wire;
+        type Error = serde::de::value::Error;
+        type SerializeSeq = serde::ser::Impossible<Wire, Self::Error>;
+        type SerializeTuple = serde::ser::Impossible<Wire, Self::Error>;
+        type SerializeTupleStruct = serde::ser::Impossible<Wire, Self::Error>;
+        type SerializeTupleVariant = serde::ser::Impossible<Wire, Self::Error>;
+        type SerializeMap = serde::ser::Impossible<Wire, Self::Error>;
+        type SerializeStruct = serde::ser::Impossible<Wire, Self::Error>;
+        type SerializeStructVariant = serde::ser::Impossible<Wire, Self::Error>;
+
+        fn serialize_f64(self, v: f64) -> Result<Wire, Self::Error> {
+            Ok(Wire::F64(v))
+        }
+        fn serialize_str(self, v: &str) -> Result<Wire, Self::Error> {
+            Ok(Wire::Str(v.to_owned()))
+        }
+        fn serialize_none(self) -> Result<Wire, Self::Error> {
+            Ok(Wire::None)
+        }
+        fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Wire, Self::Error> {
+            value.serialize(self)
+        }
+        fn serialize_bool(self, _: bool) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i8(self, _: i8) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i16(self, _: i16) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i32(self, _: i32) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_i64(self, _: i64) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u8(self, _: u8) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u16(self, _: u16) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u32(self, _: u32) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_u64(self, _: u64) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_f32(self, _: f32) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_char(self, _: char) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_bytes(self, _: &[u8]) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_unit(self) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_unit_struct(self, _: &'static str) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_unit_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+        ) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_newtype_struct<T: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: &T,
+        ) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_newtype_variant<T: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: &T,
+        ) -> Result<Wire, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStruct, Self::Error> {
+            unreachable!()
+        }
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStructVariant, Self::Error> {
+            unreachable!()
+        }
+    }
+
+    struct WireDe(Wire);
+
+    impl<'de> serde::Deserializer<'de> for WireDe {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            match self.0 {
+                Wire::None => visitor.visit_none(),
+                Wire::F64(v) => visitor.visit_f64(v),
+                Wire::Str(s) => visitor.visit_string(s),
+            }
+        }
+
+        fn deserialize_option<V: serde::de::Visitor<'de>>(
+            self,
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            match self.0 {
+                Wire::None => visitor.visit_none(),
+                other => visitor.visit_some(Self(other)),
+            }
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes
+            byte_buf unit unit_struct newtype_struct seq tuple tuple_struct
+            map struct enum identifier ignored_any
+        }
+    }
+
+    struct ZeroParamProb;
+
+    impl CoDesignProblem for ZeroParamProb {
+        fn n_params(&self) -> usize {
+            0
+        }
+        fn evaluate(&self, _: &[f64]) -> (f64, Vec<f64>) {
+            (0.0, Vec::new())
+        }
+        fn loss_lower_bound(&self) -> Option<f64> {
+            None
+        }
+    }
+
+    #[test]
+    fn debug_impls_and_serde_defaults_and_sentinels() {
+        let obj = BlackBoxQuadratic {
+            target: [1.0, 2.0],
+            lower: None,
+            upper: None,
+            feasible_max_x: f64::INFINITY,
+        };
+        let fd_prob = FiniteDiffProblem::new(&obj, 1e-4).unwrap();
+        let norm = Normalized::new(&fd_prob, 2.0, true);
+        let adam = AdamDesignOptimizer::with_lr(0.05).unwrap();
+        let fd = FdGradientDescent::with_lr_and_step(0.05, 1e-4).unwrap();
+
+        assert!(format!("{fd_prob:?}").contains("FiniteDiffProblem"));
+        assert!(format!("{norm:?}").contains("Normalized"));
+        assert!(format!("{adam:?}").contains("AdamDesignOptimizer"));
+        assert!(format!("{fd:?}").contains("FdGradientDescent"));
+
+        // `#[serde(default)]` deserializes empty maps to exact Default values.
+        let empty_map = || {
+            serde::de::value::MapDeserializer::<
+                std::iter::Empty<(&str, ())>,
+                serde::de::value::Error,
+            >::new(std::iter::empty())
+        };
+        assert_eq!(
+            RunConfig::deserialize(empty_map()).unwrap(),
+            RunConfig::default()
+        );
+        assert_eq!(
+            AdamConfig::deserialize(empty_map()).unwrap(),
+            AdamConfig::default()
+        );
+        assert_eq!(
+            FdConfig::deserialize(empty_map()).unwrap(),
+            FdConfig::default()
+        );
+
+        // Non-finite sentinel serde round-trip preserves NaN, +inf, -inf, and finite values.
+        let round_trip = |val: f64| {
+            let wire = super::super::serialize_non_finite_f64(&val, WireSer).unwrap();
+            super::super::deserialize_non_finite_f64(WireDe(wire)).unwrap()
+        };
+        assert_eq!(round_trip(3.25), 3.25);
+        assert_eq!(round_trip(f64::INFINITY), f64::INFINITY);
+        assert_eq!(round_trip(f64::NEG_INFINITY), f64::NEG_INFINITY);
+        assert!(round_trip(f64::NAN).is_nan());
+        assert!(
+            super::super::deserialize_non_finite_f64(WireDe(Wire::Str("NaN".to_owned())))
+                .unwrap()
+                .is_nan()
+        );
+        assert!(
+            super::super::deserialize_non_finite_f64(WireDe(Wire::Str("Bogus".to_owned())))
+                .is_err()
+        );
+
+        // `serialize_grad_norm` only maps +inf to None and rejects NaN / -inf.
+        assert_eq!(
+            serialize_grad_norm(&f64::INFINITY, WireSer).unwrap(),
+            Wire::None
+        );
+        assert_eq!(serialize_grad_norm(&1.5, WireSer).unwrap(), Wire::F64(1.5));
+        assert!(serialize_grad_norm(&f64::NAN, WireSer).is_err());
+        assert!(serialize_grad_norm(&f64::NEG_INFINITY, WireSer).is_err());
+
+        // `Normalized::optimize_with` checks ZeroParams before DimensionMismatch.
+        let zp = ZeroParamProb;
+        let zp_norm = Normalized::new(&zp, 1.0, false);
+        let mut adam2 = AdamDesignOptimizer::with_lr(0.1).unwrap();
+        assert_eq!(
+            zp_norm
+                .optimize_with(&[1.0], &mut adam2, &RunConfig::default())
+                .unwrap_err(),
+            OptError::ZeroParams
         );
     }
 }

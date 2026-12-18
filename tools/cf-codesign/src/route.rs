@@ -317,7 +317,32 @@ impl CoDesignProblem for RouteTarget {
         (loss, grad)
     }
 
+    fn try_evaluate(&self, params: &[f64]) -> Result<(f64, Vec<f64>), InfeasibleDesign> {
+        if params.len() != self.n_params() {
+            return Err(InfeasibleDesign::new(format!(
+                "route params length {} != 3·n_interior {}",
+                params.len(),
+                self.n_params(),
+            )));
+        }
+        let (loss, grad) = self.evaluate(params);
+        if loss.is_finite() && grad.iter().all(|g| g.is_finite()) {
+            Ok((loss, grad))
+        } else {
+            Err(InfeasibleDesign::new(format!(
+                "degenerate or non-finite route objective/gradient ({loss})"
+            )))
+        }
+    }
+
     fn try_evaluate_loss(&self, params: &[f64]) -> Result<f64, InfeasibleDesign> {
+        if params.len() != self.n_params() {
+            return Err(InfeasibleDesign::new(format!(
+                "route params length {} != 3·n_interior {}",
+                params.len(),
+                self.n_params(),
+            )));
+        }
         let loss = self.objective(params);
         if loss.is_finite() {
             Ok(loss)
@@ -697,7 +722,32 @@ impl CoDesignProblem for ConduitTarget {
         (loss, grad)
     }
 
+    fn try_evaluate(&self, params: &[f64]) -> Result<(f64, Vec<f64>), InfeasibleDesign> {
+        if params.len() != self.n_params() {
+            return Err(InfeasibleDesign::new(format!(
+                "conduit params length {} != 3·n_interior + 1 = {}",
+                params.len(),
+                self.n_params(),
+            )));
+        }
+        let (loss, grad) = self.evaluate(params);
+        if loss.is_finite() && grad.iter().all(|g| g.is_finite()) {
+            Ok((loss, grad))
+        } else {
+            Err(InfeasibleDesign::new(format!(
+                "degenerate or non-finite conduit objective/gradient ({loss})"
+            )))
+        }
+    }
+
     fn try_evaluate_loss(&self, params: &[f64]) -> Result<f64, InfeasibleDesign> {
+        if params.len() != self.n_params() {
+            return Err(InfeasibleDesign::new(format!(
+                "conduit params length {} != 3·n_interior + 1 = {}",
+                params.len(),
+                self.n_params(),
+            )));
+        }
         let loss = self.objective(params);
         if loss.is_finite() {
             Ok(loss)
