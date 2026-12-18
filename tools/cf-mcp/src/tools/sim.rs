@@ -65,6 +65,38 @@ const MAX_XML_NUMERIC_TOTAL: u64 = 100_000;
 const MAX_XML_BUILTIN_MESHES: u64 = 32;
 /// Maximum `<option *iterations / sdf_initpoints>` count to prevent CPU exhaustion.
 const MAX_XML_OPTION_ITERATIONS: u64 = 1_000;
+/// Maximum `<texture>` elements permitted in an MJCF model.
+const MAX_XML_TEXTURES: usize = 256;
+/// Maximum single dimension (`width` or `height`) on a `<camera resolution="..."/>`.
+const MAX_XML_CAMERA_DIM: u64 = 1_024;
+/// Maximum pixel count (`w * h`) on a `<camera resolution="..."/>`.
+const MAX_XML_CAMERA_PIXELS: u64 = 65_536;
+/// Maximum `actdim` permitted on a single actuator.
+const MAX_XML_ACTUATOR_DIM: u64 = 64;
+/// Maximum cumulative actuator activation states (`na`) across a model.
+const MAX_XML_TOTAL_NA: u64 = 4_096;
+/// Maximum `dim` or `num` permitted on a single `<sensor>` child.
+const MAX_XML_SENSOR_DIM: u64 = 1_024;
+/// Maximum cumulative `sensordata` scalars across a model (`512 KiB`).
+const MAX_XML_TOTAL_SENSORDATA: u64 = 65_536;
+/// Maximum cumulative raycasts across all camera `<rangefinder>` sensors.
+const MAX_XML_RANGEFINDER_RAYS: u64 = 16_384;
+/// Maximum `nsample` history entries on a single sensor or actuator.
+const MAX_XML_HISTORY_NSAMPLE: u64 = 4_096;
+/// Maximum cumulative `data.history` scalars across a model (`512 KiB`).
+const MAX_XML_TOTAL_HISTORY: u64 = 65_536;
+/// Maximum cumulative tendon wrap entries (`nwrap`) across a model.
+const MAX_XML_TENDON_WRAPS: u64 = 10_000;
+/// Maximum `element` tokens on a single `<flex>` or `<flexcomp>` (4,000 tets).
+const MAX_XML_FLEX_ELEMENTS_SINGLE: u64 = 16_000;
+/// Maximum cumulative `element` tokens across all `<flex>` / `<flexcomp>` elements.
+const MAX_XML_FLEX_ELEMENTS_TOTAL: u64 = 32_000;
+/// Maximum cumulative `<skin>` geometry/weight tokens across a model.
+const MAX_XML_SKIN_TOKENS_TOTAL: u64 = 64_000;
+/// Maximum integration steps per actuator in `<compiler><lengthrange>`.
+const MAX_XML_LENGTHRANGE_STEPS: u32 = 2_000;
+/// Maximum cumulative `<compiler><lengthrange>` integration steps across all targeted actuators.
+const MAX_XML_LENGTHRANGE_TOTAL_STEPS: u64 = 50_000;
 
 fn load_model_from_args(
     ctx: &ToolContext<'_>,
@@ -154,10 +186,18 @@ enum XmlSection {
     Default,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PendingTexture {
+    width: Option<u64>,
+    height: Option<u64>,
+    explicit_is_2d: Option<bool>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 struct XmlSafetyState {
-    replicate_stack: Vec<u64>,
-    section_stack: Vec<XmlSection>,
+    tag_depth: usize,
+    replicate_stack: Vec<(u64, usize)>,
+    section_stack: Vec<(XmlSection, usize)>,
     max_replicate_mult: u64,
     total_bodies: u64,
     total_joints: u64,
@@ -169,8 +209,20 @@ struct XmlSafetyState {
     total_cameras: u64,
     total_lights: u64,
     raw_tendons: u64,
+    raw_wraps: u64,
     raw_actuators: u64,
+    raw_lr_actuators: u64,
+    explicit_raw_na: u64,
+    untyped_raw_actuators: u64,
+    max_default_actdim: u64,
+    untyped_nsample_actuators: u64,
+    max_default_act_nsample: u64,
     raw_sensors: u64,
+    raw_sensordata: u64,
+    raw_history_scalars: u64,
+    rangefinder_cam_sensors: Vec<u64>,
+    tactile_sensors: Vec<u64>,
+    max_camera_pixels: u64,
     raw_equalities: u64,
     raw_pairs: u64,
     total_keys: u64,
@@ -188,24 +240,36 @@ struct XmlSafetyState {
     nuser_sensor: u64,
     max_default_joint_dofs: u64,
     max_default_flex_order: u64,
+    saw_interpolated_default_flex: bool,
     total_hfield_cells: u64,
-    total_texture_pixels: u64,
-    untyped_texture_count: u64,
-    max_seen_tex_w: u64,
-    max_seen_tex_h: u64,
+    textures: Vec<PendingTexture>,
+    default_tex_w: Option<u64>,
+    default_tex_h: Option<u64>,
+    saw_default_tex_2d: bool,
+    saw_default_tex_cube: bool,
     total_flexcomp_points: u64,
+    last_flexcomp_points: u64,
+    total_flex_element_tokens: u64,
+    total_skin_tokens: u64,
     untyped_flexcomp_cellcounts: Vec<(Vec<u64>, u64, u64)>,
+    untyped_flexcomp_omitted_cellcounts: Vec<(u64, u64)>,
     mesh_flexcomp_copies: u64,
     max_mesh_vertices: u64,
     total_numeric_scalars: u64,
     builtin_mesh_count: u64,
     max_seen_mesh_p0: f64,
+    max_seen_mesh_p1: f64,
     has_supersphere_or_supertorus_mesh: bool,
+    has_wedge_or_plate_mesh: bool,
+    lengthrange_mode_none: bool,
+    lengthrange_mode_all: bool,
+    lengthrange_steps: u64,
 }
 
 impl Default for XmlSafetyState {
     fn default() -> Self {
         Self {
+            tag_depth: 0,
             replicate_stack: Vec::new(),
             section_stack: Vec::new(),
             max_replicate_mult: 1,
@@ -220,8 +284,20 @@ impl Default for XmlSafetyState {
             total_cameras: 0,
             total_lights: 0,
             raw_tendons: 0,
+            raw_wraps: 0,
             raw_actuators: 0,
+            raw_lr_actuators: 0,
+            explicit_raw_na: 0,
+            untyped_raw_actuators: 0,
+            max_default_actdim: 0,
+            untyped_nsample_actuators: 0,
+            max_default_act_nsample: 0,
             raw_sensors: 0,
+            raw_sensordata: 0,
+            raw_history_scalars: 0,
+            rangefinder_cam_sensors: Vec::new(),
+            tactile_sensors: Vec::new(),
+            max_camera_pixels: 1,
             raw_equalities: 0,
             raw_pairs: 0,
             total_keys: 0,
@@ -239,19 +315,31 @@ impl Default for XmlSafetyState {
             nuser_sensor: 0,
             max_default_joint_dofs: 1,
             max_default_flex_order: 1,
+            saw_interpolated_default_flex: false,
             total_hfield_cells: 0,
-            total_texture_pixels: 0,
-            untyped_texture_count: 0,
-            max_seen_tex_w: 0,
-            max_seen_tex_h: 0,
+            textures: Vec::new(),
+            default_tex_w: None,
+            default_tex_h: None,
+            saw_default_tex_2d: false,
+            saw_default_tex_cube: false,
             total_flexcomp_points: 0,
+            last_flexcomp_points: 0,
+            total_flex_element_tokens: 0,
+            total_skin_tokens: 0,
             untyped_flexcomp_cellcounts: Vec::new(),
+            untyped_flexcomp_omitted_cellcounts: Vec::new(),
             mesh_flexcomp_copies: 0,
             max_mesh_vertices: 0,
             total_numeric_scalars: 0,
             builtin_mesh_count: 0,
             max_seen_mesh_p0: 0.0,
+            max_seen_mesh_p1: 0.0,
             has_supersphere_or_supertorus_mesh: false,
+            has_wedge_or_plate_mesh: false,
+            lengthrange_mode_none: false,
+            lengthrange_mode_all: false,
+            // MuJoCo default: inttotal = 10.0, timestep = 0.01 => 1,000 steps.
+            lengthrange_steps: 1_000,
         }
     }
 }
@@ -260,16 +348,14 @@ impl XmlSafetyState {
     fn active_replicate_mult(&self) -> u64 {
         self.replicate_stack
             .iter()
-            .copied()
+            .map(|&(count, _)| count)
             .fold(1_u64, u64::saturating_mul)
     }
 
-    fn current_section(&self) -> Option<XmlSection> {
-        self.section_stack.last().copied()
-    }
-
     fn in_default(&self) -> bool {
-        self.section_stack.contains(&XmlSection::Default)
+        self.section_stack
+            .iter()
+            .any(|&(sec, _)| sec == XmlSection::Default)
     }
 
     const fn current_dofs(&self) -> u64 {
@@ -356,14 +442,21 @@ fn reject_unsafe_xml(raw_xml: &str) -> Result<(), ToolError> {
                 .next()
                 .unwrap_or(close_raw)
                 .to_ascii_lowercase();
-            if close_local == "replicate" {
+            let closing_depth = state.tag_depth;
+            if close_local == "replicate"
+                && state
+                    .replicate_stack
+                    .last()
+                    .is_some_and(|&(_, d)| d == closing_depth)
+            {
                 let _ = state.replicate_stack.pop();
             }
             if let Some(sec) = section_for_tag(&close_local)
-                && state.section_stack.last() == Some(&sec)
+                && state.section_stack.last() == Some(&(sec, closing_depth))
             {
                 let _ = state.section_stack.pop();
             }
+            state.tag_depth = state.tag_depth.saturating_sub(1);
             i = i + 2 + end + 1;
             continue;
         }
@@ -392,9 +485,9 @@ fn scan_opening_tag(
         .next()
         .unwrap_or(raw_tag)
         .to_ascii_lowercase();
-    if tag_local == "include" || tag_local == "model" {
+    if matches!(tag_local.as_str(), "include" | "model" | "attach") {
         return Err(ToolError::InvalidInput(format!(
-            "external `<{tag_local}>` elements are disabled in sandboxed MCP mode"
+            "`<{tag_local}>` elements are disabled in sandboxed MCP mode"
         )));
     }
 
@@ -428,63 +521,81 @@ fn scan_opening_tag(
             ));
         }
 
-        let attr_start = i;
-        while i < bytes.len()
-            && !is_xml_ws(bytes[i])
-            && bytes[i] != b'='
-            && bytes[i] != b'>'
-            && bytes[i] != b'/'
-        {
-            i += 1;
-        }
-        if i == attr_start {
-            return Err(ToolError::InvalidInput(
-                "malformed XML: empty attribute name".to_owned(),
-            ));
-        }
-        let raw_attr = &xml[attr_start..i];
-        let attr_local = raw_attr
-            .rsplit(':')
-            .next()
-            .unwrap_or(raw_attr)
-            .to_ascii_lowercase();
-        if is_external_file_attr(&attr_local) {
-            return Err(ToolError::InvalidInput(format!(
-                "external file/directory attribute `{raw_attr}` on `<{raw_tag}>` is disabled in sandboxed MCP mode"
-            )));
-        }
-
-        while i < bytes.len() && is_xml_ws(bytes[i]) {
-            i += 1;
-        }
-        if i >= bytes.len() || bytes[i] != b'=' {
-            return Err(ToolError::InvalidInput(format!(
-                "malformed XML: expected `=` after attribute `{raw_attr}`"
-            )));
-        }
-        i += 1;
-        while i < bytes.len() && is_xml_ws(bytes[i]) {
-            i += 1;
-        }
-        if i >= bytes.len() || (bytes[i] != b'"' && bytes[i] != b'\'') {
-            return Err(ToolError::InvalidInput(format!(
-                "malformed XML: attribute `{raw_attr}` value must be quoted"
-            )));
-        }
-        let quote = bytes[i];
-        i += 1;
-        let val_start = i;
-        let Some(rel_end) = bytes[i..].iter().position(|&b| b == quote) else {
-            return Err(ToolError::InvalidInput(format!(
-                "malformed XML: unclosed quote for attribute `{raw_attr}`"
-            )));
-        };
-        let val = &xml[val_start..i + rel_end];
+        let (attr_local, val) = parse_xml_attr(xml, bytes, &mut i, raw_tag)?;
         attrs.push((attr_local, val));
-        i += rel_end + 1;
     }
 
+    if !self_closing {
+        state.tag_depth = state.tag_depth.saturating_add(1);
+    }
     check_tag_resource_limits(&tag_local, &attrs, self_closing, state)
+}
+
+fn parse_xml_attr<'a>(
+    xml: &'a str,
+    bytes: &[u8],
+    i: &mut usize,
+    raw_tag: &str,
+) -> Result<(String, &'a str), ToolError> {
+    let attr_start = *i;
+    while *i < bytes.len()
+        && !is_xml_ws(bytes[*i])
+        && bytes[*i] != b'='
+        && bytes[*i] != b'>'
+        && bytes[*i] != b'/'
+    {
+        *i += 1;
+    }
+    if *i == attr_start {
+        return Err(ToolError::InvalidInput(
+            "malformed XML: empty attribute name".to_owned(),
+        ));
+    }
+    let raw_attr = &xml[attr_start..*i];
+    let attr_local = raw_attr
+        .rsplit(':')
+        .next()
+        .unwrap_or(raw_attr)
+        .to_ascii_lowercase();
+    if is_external_file_attr(&attr_local) {
+        return Err(ToolError::InvalidInput(format!(
+            "external file/directory attribute `{raw_attr}` on `<{raw_tag}>` is disabled in sandboxed MCP mode"
+        )));
+    }
+
+    while *i < bytes.len() && is_xml_ws(bytes[*i]) {
+        *i += 1;
+    }
+    if *i >= bytes.len() || bytes[*i] != b'=' {
+        return Err(ToolError::InvalidInput(format!(
+            "malformed XML: expected `=` after attribute `{raw_attr}`"
+        )));
+    }
+    *i += 1;
+    while *i < bytes.len() && is_xml_ws(bytes[*i]) {
+        *i += 1;
+    }
+    if *i >= bytes.len() || (bytes[*i] != b'"' && bytes[*i] != b'\'') {
+        return Err(ToolError::InvalidInput(format!(
+            "malformed XML: attribute `{raw_attr}` value must be quoted"
+        )));
+    }
+    let quote = bytes[*i];
+    *i += 1;
+    let val_start = *i;
+    let Some(rel_end) = bytes[*i..].iter().position(|&b| b == quote) else {
+        return Err(ToolError::InvalidInput(format!(
+            "malformed XML: unclosed quote for attribute `{raw_attr}`"
+        )));
+    };
+    let val = &xml[val_start..*i + rel_end];
+    if val.contains("&#") {
+        return Err(ToolError::InvalidInput(format!(
+            "numeric XML character entities are not permitted in attribute `{raw_attr}`"
+        )));
+    }
+    *i += rel_end + 1;
+    Ok((attr_local, val))
 }
 
 fn check_tag_resource_limits(
@@ -493,39 +604,59 @@ fn check_tag_resource_limits(
     self_closing: bool,
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
-    if let Some(sec) = section_for_tag(tag) {
+    let cur_entry = state.section_stack.last().copied();
+    let cur_sec = cur_entry.map(|(sec, _)| sec);
+    if (cur_sec.is_none() || (cur_sec == Some(XmlSection::Default) && tag == "default"))
+        && let Some(sec) = section_for_tag(tag)
+    {
         if !self_closing {
-            state.section_stack.push(sec);
+            state.section_stack.push((sec, state.tag_depth));
         }
         return Ok(());
     }
+    let elem_depth = if self_closing {
+        state.tag_depth.saturating_add(1)
+    } else {
+        state.tag_depth
+    };
 
-    match state.current_section() {
-        Some(XmlSection::Actuator) => {
-            state.raw_actuators = state.raw_actuators.saturating_add(1);
-            return Ok(());
+    match cur_entry {
+        Some((XmlSection::Actuator, sec_depth)) => {
+            if elem_depth == sec_depth.saturating_add(1) {
+                check_actuator_child(tag, attrs, state)
+            } else {
+                Ok(())
+            }
         }
-        Some(XmlSection::Sensor) => {
-            state.raw_sensors = state.raw_sensors.saturating_add(1);
-            return Ok(());
+        Some((XmlSection::Sensor, sec_depth)) => {
+            if elem_depth == sec_depth.saturating_add(1) {
+                check_sensor_child(tag, attrs, state)
+            } else {
+                Ok(())
+            }
         }
-        Some(XmlSection::Equality) => {
-            state.raw_equalities = state.raw_equalities.saturating_add(1);
-            return Ok(());
+        Some((XmlSection::Equality, sec_depth)) => {
+            if elem_depth == sec_depth.saturating_add(1) {
+                state.raw_equalities = state.raw_equalities.saturating_add(1);
+            }
+            Ok(())
         }
-        Some(XmlSection::Tendon) => {
+        Some((XmlSection::Tendon, _)) => {
             if matches!(tag, "spatial" | "fixed") {
                 state.raw_tendons = state.raw_tendons.saturating_add(1);
+                record_inline_user_len(attrs, "nuser_tendon", state)?;
+            } else {
+                state.raw_wraps = state.raw_wraps.saturating_add(1);
             }
-            return Ok(());
+            Ok(())
         }
-        Some(XmlSection::Contact) => {
+        Some((XmlSection::Contact, _)) => {
             if tag == "pair" {
                 state.raw_pairs = state.raw_pairs.saturating_add(1);
             }
-            return Ok(());
+            Ok(())
         }
-        Some(XmlSection::Keyframe) => {
+        Some((XmlSection::Keyframe, _)) => {
             if tag == "key" {
                 state.total_keys = state.total_keys.saturating_add(1);
                 if state.total_keys > MAX_XML_NKEY {
@@ -534,12 +665,208 @@ fn check_tag_resource_limits(
                     )));
                 }
             }
-            return Ok(());
+            Ok(())
         }
-        Some(XmlSection::Default) | None => {}
+        Some((XmlSection::Default, _)) | None => {
+            check_world_or_asset_tag(tag, attrs, self_closing, state)
+        }
+    }
+}
+
+fn record_inline_user_len(
+    attrs: &[(String, &str)],
+    nuser_key: &str,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "user") {
+        reject_xml_entity("user", raw)?;
+        let count = raw.split_whitespace().count() as u64;
+        if count > MAX_XML_NUSER {
+            return Err(ToolError::InvalidInput(format!(
+                "inline `user` attribute ({count} scalars) exceeds safety limit ({MAX_XML_NUSER})"
+            )));
+        }
+        record_nuser_attr(nuser_key, count, state);
+    }
+    Ok(())
+}
+
+fn check_actuator_child(
+    tag: &str,
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    state.raw_actuators = state.raw_actuators.saturating_add(1);
+    record_inline_user_len(attrs, "nuser_actuator", state)?;
+    let mut is_muscle_or_user = tag == "muscle";
+    let mut is_stateful = matches!(tag, "cylinder" | "muscle" | "intvelocity" | "dcmotor");
+    let mut explicit_actdim: Option<u64> = None;
+    let mut explicit_nsample: Option<u64> = None;
+    for (k, v) in attrs {
+        match k.as_str() {
+            "gaintype" | "biastype" | "dyntype" => {
+                reject_xml_entity(k, v)?;
+                let lower = v.trim().to_ascii_lowercase();
+                if matches!(lower.as_str(), "muscle" | "user") {
+                    is_muscle_or_user = true;
+                }
+                if k == "dyntype" && lower != "none" {
+                    is_stateful = true;
+                }
+            }
+            "actdim" => {
+                let t = v.trim();
+                if t != "-1" {
+                    let n = parse_u64_attr("actuator.actdim", t)?;
+                    if n > MAX_XML_ACTUATOR_DIM {
+                        return Err(ToolError::InvalidInput(format!(
+                            "actuator `actdim` ({n}) exceeds safety limit ({MAX_XML_ACTUATOR_DIM})"
+                        )));
+                    }
+                    explicit_actdim = Some(explicit_actdim.unwrap_or(0).max(n));
+                }
+            }
+            "nsample" => {
+                let n = parse_u64_attr("actuator.nsample", v)?;
+                if n > MAX_XML_HISTORY_NSAMPLE {
+                    return Err(ToolError::InvalidInput(format!(
+                        "actuator `nsample` ({n}) exceeds safety limit ({MAX_XML_HISTORY_NSAMPLE})"
+                    )));
+                }
+                explicit_nsample = Some(explicit_nsample.unwrap_or(0).max(n));
+            }
+            _ => {}
+        }
+    }
+    if is_muscle_or_user {
+        state.raw_lr_actuators = state.raw_lr_actuators.saturating_add(1);
+    }
+    if let Some(d) = explicit_actdim {
+        state.explicit_raw_na = state.explicit_raw_na.saturating_add(d);
+    } else if is_stateful {
+        state.explicit_raw_na = state.explicit_raw_na.saturating_add(4);
+        state.untyped_raw_actuators = state.untyped_raw_actuators.saturating_add(1);
+    } else {
+        state.untyped_raw_actuators = state.untyped_raw_actuators.saturating_add(1);
+    }
+    if let Some(ns) = explicit_nsample {
+        if ns > 0 {
+            let hist = ns.saturating_mul(2).saturating_add(2);
+            state.raw_history_scalars = state.raw_history_scalars.saturating_add(hist);
+        }
+    } else {
+        state.untyped_nsample_actuators = state.untyped_nsample_actuators.saturating_add(1);
+    }
+    Ok(())
+}
+
+fn check_default_actuator_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    record_inline_user_len(attrs, "nuser_actuator", state)?;
+    for (k, v) in attrs {
+        match k.as_str() {
+            "dyntype" => {
+                reject_xml_entity("default.dyntype", v)?;
+                if !v.trim().eq_ignore_ascii_case("none") {
+                    state.max_default_actdim = state.max_default_actdim.max(4);
+                }
+            }
+            "actdim" => {
+                let t = v.trim();
+                if t != "-1" {
+                    let n = parse_u64_attr("default.actdim", t)?;
+                    if n > MAX_XML_ACTUATOR_DIM {
+                        return Err(ToolError::InvalidInput(format!(
+                            "default actuator `actdim` ({n}) exceeds safety limit ({MAX_XML_ACTUATOR_DIM})"
+                        )));
+                    }
+                    state.max_default_actdim = state.max_default_actdim.max(n);
+                }
+            }
+            "nsample" => {
+                let n = parse_u64_attr("default.nsample", v)?;
+                if n > MAX_XML_HISTORY_NSAMPLE {
+                    return Err(ToolError::InvalidInput(format!(
+                        "default actuator `nsample` ({n}) exceeds safety limit ({MAX_XML_HISTORY_NSAMPLE})"
+                    )));
+                }
+                state.max_default_act_nsample = state.max_default_act_nsample.max(n);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_sensor_child(
+    tag: &str,
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    state.raw_sensors = state.raw_sensors.saturating_add(1);
+    record_inline_user_len(attrs, "nuser_sensor", state)?;
+    let mut nsample: u64 = 0;
+    let mut explicit_dim: Option<u64> = None;
+    let mut explicit_num: Option<u64> = None;
+    let mut has_camera = false;
+    for (k, v) in attrs {
+        match k.as_str() {
+            "nsample" => {
+                let n = parse_u64_attr("sensor.nsample", v)?;
+                if n > MAX_XML_HISTORY_NSAMPLE {
+                    return Err(ToolError::InvalidInput(format!(
+                        "sensor `nsample` ({n}) exceeds safety limit ({MAX_XML_HISTORY_NSAMPLE})"
+                    )));
+                }
+                nsample = nsample.max(n);
+            }
+            "dim" => {
+                let n = parse_u64_attr("sensor.dim", v)?;
+                if n > MAX_XML_SENSOR_DIM {
+                    return Err(ToolError::InvalidInput(format!(
+                        "sensor `dim` ({n}) exceeds safety limit ({MAX_XML_SENSOR_DIM})"
+                    )));
+                }
+                explicit_dim = Some(explicit_dim.unwrap_or(0).max(n));
+            }
+            "num" => {
+                let n = parse_u64_attr("sensor.num", v)?;
+                if n > MAX_XML_SENSOR_DIM {
+                    return Err(ToolError::InvalidInput(format!(
+                        "sensor `num` ({n}) exceeds safety limit ({MAX_XML_SENSOR_DIM})"
+                    )));
+                }
+                explicit_num = Some(explicit_num.unwrap_or(0).max(n));
+            }
+            "camera" => has_camera = true,
+            _ => {}
+        }
     }
 
-    check_world_or_asset_tag(tag, attrs, self_closing, state)
+    let dim: u64 = match tag {
+        "user" => explicit_dim.unwrap_or(1),
+        "contact" => explicit_num.unwrap_or(1).saturating_mul(17),
+        "rangefinder" if has_camera => {
+            state.rangefinder_cam_sensors.push(nsample);
+            return Ok(());
+        }
+        "rangefinder" => 10,
+        "tactile" => {
+            state.tactile_sensors.push(nsample);
+            return Ok(());
+        }
+        _ => 6,
+    };
+    state.raw_sensordata = state.raw_sensordata.saturating_add(dim);
+    if nsample > 0 {
+        let hist = nsample
+            .saturating_mul(dim.saturating_add(1))
+            .saturating_add(2);
+        state.raw_history_scalars = state.raw_history_scalars.saturating_add(hist);
+    }
+    Ok(())
 }
 
 fn check_world_or_asset_tag(
@@ -556,7 +883,9 @@ fn check_world_or_asset_tag(
     match tag {
         "size" => check_size_tag(attrs, state),
         "option" => check_option_tag(attrs),
+        "lengthrange" => check_lengthrange_tag(attrs, state),
         "body" | "link" => {
+            record_inline_user_len(attrs, "nuser_body", state)?;
             state.total_bodies = state.total_bodies.saturating_add(mult);
             if state.total_bodies > u64::try_from(MAX_SIM_BODIES).unwrap_or(10_000) {
                 return Err(ToolError::InvalidInput(format!(
@@ -566,6 +895,7 @@ fn check_world_or_asset_tag(
             Ok(())
         }
         "geom" => {
+            record_inline_user_len(attrs, "nuser_geom", state)?;
             state.total_geoms = state.total_geoms.saturating_add(mult);
             if state.total_geoms > u64::try_from(MAX_SIM_GEOMS).unwrap_or(20_000) {
                 return Err(ToolError::InvalidInput(format!(
@@ -576,6 +906,7 @@ fn check_world_or_asset_tag(
         }
         "joint" | "freejoint" => check_joint_tag(tag, attrs, mult, state),
         "site" => {
+            record_inline_user_len(attrs, "nuser_site", state)?;
             state.total_sites = state.total_sites.saturating_add(mult);
             if state.total_sites > MAX_XML_SITES {
                 return Err(ToolError::InvalidInput(format!(
@@ -584,15 +915,7 @@ fn check_world_or_asset_tag(
             }
             Ok(())
         }
-        "camera" => {
-            state.total_cameras = state.total_cameras.saturating_add(mult);
-            if state.total_cameras > MAX_XML_CAMERAS_OR_LIGHTS {
-                return Err(ToolError::InvalidInput(format!(
-                    "model camera count exceeds safety limit ({MAX_XML_CAMERAS_OR_LIGHTS})"
-                )));
-            }
-            Ok(())
-        }
+        "camera" => check_camera_tag(attrs, mult, state),
         "light" => {
             state.total_lights = state.total_lights.saturating_add(mult);
             if state.total_lights > MAX_XML_CAMERAS_OR_LIGHTS {
@@ -607,10 +930,166 @@ fn check_world_or_asset_tag(
         "texture" => check_texture_tag(attrs, state),
         "flex" => check_flex_tag(attrs, state),
         "flexcomp" => check_flexcomp_tag(attrs, state),
+        "edge" => check_flexcomp_edge_tag(attrs, state),
+        "skin" | "bone" => check_skin_tag(attrs, state),
+        "mimic" => {
+            state.raw_equalities = state.raw_equalities.saturating_add(1);
+            Ok(())
+        }
         "mesh" => check_mesh_builtin_tag(attrs, state),
         "numeric" => check_numeric_tag(attrs, state),
+        "general" | "motor" | "position" | "velocity" | "intvelocity" | "damper" | "cylinder"
+        | "muscle" | "adhesion" | "dcmotor" | "plugin"
+            if state.in_default() =>
+        {
+            check_default_actuator_tag(attrs, state)
+        }
+        "tendon" if state.in_default() => record_inline_user_len(attrs, "nuser_tendon", state),
+        "sensor" if state.in_default() => record_inline_user_len(attrs, "nuser_sensor", state),
         _ => Ok(()),
     }
+}
+
+fn check_camera_tag(
+    attrs: &[(String, &str)],
+    mult: u64,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    record_inline_user_len(attrs, "nuser_cam", state)?;
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "resolution") {
+        reject_xml_entity("camera.resolution", raw)?;
+        let mut prod: u64 = 1;
+        for tok in raw.split_whitespace() {
+            let n = parse_u64_attr("camera.resolution", tok)?;
+            if n > MAX_XML_CAMERA_DIM {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<camera resolution>` dimension ({n}) exceeds safety limit ({MAX_XML_CAMERA_DIM})"
+                )));
+            }
+            prod = prod.saturating_mul(n.max(1));
+            if prod > MAX_XML_CAMERA_PIXELS {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<camera resolution>` pixel count ({prod}) exceeds safety limit ({MAX_XML_CAMERA_PIXELS})"
+                )));
+            }
+        }
+        state.max_camera_pixels = state.max_camera_pixels.max(prod);
+    }
+    state.total_cameras = state.total_cameras.saturating_add(mult);
+    if state.total_cameras > MAX_XML_CAMERAS_OR_LIGHTS {
+        return Err(ToolError::InvalidInput(format!(
+            "model camera count exceeds safety limit ({MAX_XML_CAMERAS_OR_LIGHTS})"
+        )));
+    }
+    Ok(())
+}
+
+fn check_lengthrange_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    let mut inttotal: f64 = 10.0;
+    let mut timestep: f64 = 0.01;
+    for (k, v) in attrs {
+        match k.as_str() {
+            "mode" => {
+                reject_xml_entity("lengthrange.mode", v)?;
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "none" => {
+                        state.lengthrange_mode_none = true;
+                        state.lengthrange_mode_all = false;
+                    }
+                    "all" => {
+                        state.lengthrange_mode_none = false;
+                        state.lengthrange_mode_all = true;
+                    }
+                    _ => {
+                        state.lengthrange_mode_none = false;
+                        state.lengthrange_mode_all = false;
+                    }
+                }
+            }
+            "inttotal" => {
+                let val: f64 = v.trim().parse().map_err(|_| {
+                    ToolError::InvalidInput(format!("invalid `<lengthrange inttotal=\"{v}\">`"))
+                })?;
+                if !val.is_finite() || val < 0.0 {
+                    return Err(ToolError::InvalidInput(format!(
+                        "invalid `<lengthrange inttotal=\"{v}\">`"
+                    )));
+                }
+                inttotal = val;
+            }
+            "timestep" => {
+                let val: f64 = v.trim().parse().map_err(|_| {
+                    ToolError::InvalidInput(format!("invalid `<lengthrange timestep=\"{v}\">`"))
+                })?;
+                if !val.is_finite() || val <= 0.0 {
+                    return Err(ToolError::InvalidInput(format!(
+                        "invalid `<lengthrange timestep=\"{v}\">`"
+                    )));
+                }
+                timestep = val;
+            }
+            _ => {}
+        }
+    }
+    if !state.lengthrange_mode_none {
+        let ratio = (inttotal / timestep).ceil();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = if !ratio.is_finite() || ratio > f64::from(MAX_XML_LENGTHRANGE_STEPS) {
+            return Err(ToolError::InvalidInput(format!(
+                "`<lengthrange>` integration steps exceed safety limit ({MAX_XML_LENGTHRANGE_STEPS})"
+            )));
+        } else {
+            ratio as u64
+        };
+        state.lengthrange_steps = state.lengthrange_steps.max(steps);
+    }
+    Ok(())
+}
+
+fn check_flexcomp_edge_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if state.in_default() {
+        return Ok(());
+    }
+    for (_, v) in attrs.iter().filter(|(k, _)| k == "equality") {
+        reject_xml_entity("edge.equality", v)?;
+        let lower = v.trim().to_ascii_lowercase();
+        if !matches!(lower.as_str(), "false" | "0" | "none" | "") {
+            let eqs = if lower == "strain" {
+                state.last_flexcomp_points.max(1)
+            } else {
+                1
+            };
+            state.raw_equalities = state
+                .raw_equalities
+                .saturating_add(eqs.saturating_mul(state.active_replicate_mult()));
+        }
+    }
+    Ok(())
+}
+
+fn check_skin_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Result<(), ToolError> {
+    for (k, v) in attrs {
+        if matches!(
+            k.as_str(),
+            "vertex" | "face" | "texcoord" | "vertid" | "vertweight"
+        ) {
+            reject_xml_entity(k, v)?;
+            let count = v.split_whitespace().count() as u64;
+            state.total_skin_tokens = state.total_skin_tokens.saturating_add(count);
+            if state.total_skin_tokens > MAX_XML_SKIN_TOKENS_TOTAL {
+                return Err(ToolError::InvalidInput(format!(
+                    "cumulative `<skin>` geometry/weight tokens exceed safety limit ({MAX_XML_SKIN_TOKENS_TOTAL})"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_joint_tag(
@@ -619,6 +1098,7 @@ fn check_joint_tag(
     mult: u64,
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
+    record_inline_user_len(attrs, "nuser_jnt", state)?;
     let has_explicit_type = tag == "freejoint" || attrs.iter().any(|(k, _)| k == "type");
     let mut dofs: u64 = if tag == "freejoint" { 6 } else { 0 };
     for (_, raw_ty) in attrs.iter().filter(|(k, _)| k == "type") {
@@ -699,7 +1179,7 @@ fn check_replicate_tag(
     }
     state.max_replicate_mult = state.max_replicate_mult.max(next_mult);
     if !self_closing {
-        state.replicate_stack.push(max_count);
+        state.replicate_stack.push((max_count, state.tag_depth));
     }
     Ok(())
 }
@@ -732,14 +1212,30 @@ fn check_texture_tag(
     attrs: &[(String, &str)],
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
-    let mut max_w: u64 = 0;
-    let mut max_h: u64 = 0;
-    let mut is_2d = false;
+    let mut width: Option<u64> = None;
+    let mut height: Option<u64> = None;
+    let mut saw_2d = false;
     let mut saw_cube = false;
     for (k, v) in attrs {
         match k.as_str() {
-            "width" | "nwidth" => max_w = max_w.max(parse_u64_attr("texture.width", v)?),
-            "height" | "nheight" => max_h = max_h.max(parse_u64_attr("texture.height", v)?),
+            "width" | "nwidth" => {
+                let w = parse_u64_attr("texture.width", v)?;
+                if w > MAX_XML_TEXTURE_DIM {
+                    return Err(ToolError::InvalidInput(format!(
+                        "`<texture>` width ({w}) exceeds safety limit ({MAX_XML_TEXTURE_DIM})"
+                    )));
+                }
+                width = Some(width.unwrap_or(0).max(w));
+            }
+            "height" | "nheight" => {
+                let h = parse_u64_attr("texture.height", v)?;
+                if h > MAX_XML_TEXTURE_DIM {
+                    return Err(ToolError::InvalidInput(format!(
+                        "`<texture>` height ({h}) exceeds safety limit ({MAX_XML_TEXTURE_DIM})"
+                    )));
+                }
+                height = Some(height.unwrap_or(0).max(h));
+            }
             "nchannel" => {
                 let nch = parse_u64_attr("texture.nchannel", v)?;
                 if nch > 4 {
@@ -751,77 +1247,69 @@ fn check_texture_tag(
             "type" => {
                 reject_xml_entity("texture.type", v)?;
                 match v.trim().to_ascii_lowercase().as_str() {
-                    "2d" | "plane" => is_2d = true,
+                    "2d" | "plane" => saw_2d = true,
                     _ => saw_cube = true,
                 }
             }
             _ => {}
         }
     }
-    state.max_seen_tex_w = state.max_seen_tex_w.max(max_w);
-    state.max_seen_tex_h = state.max_seen_tex_h.max(max_h);
-    if max_w == 0 && max_h == 0 && !state.in_default() {
-        state.untyped_texture_count = state.untyped_texture_count.saturating_add(1);
-    }
-    let eff_w = if max_w > 0 {
-        max_w
-    } else {
-        state.max_seen_tex_w
-    };
-    let eff_h = if max_h > 0 {
-        max_h
-    } else {
-        state.max_seen_tex_h
-    };
-    // MuJoCo defaults omitted `type` to cube/skybox, where height is `6 * width`.
-    let treat_as_cube = saw_cube || !is_2d;
-    let pixels = if treat_as_cube && eff_w > 0 {
-        if eff_w > MAX_XML_CUBE_TEXTURE_DIM {
-            return Err(ToolError::InvalidInput(format!(
-                "cube/skybox `<texture>` width ({eff_w}) exceeds safety limit ({MAX_XML_CUBE_TEXTURE_DIM})"
-            )));
+    if state.in_default() {
+        if let Some(w) = width {
+            state.default_tex_w = Some(state.default_tex_w.unwrap_or(0).max(w));
         }
-        eff_w
-            .saturating_mul(eff_w)
-            .saturating_mul(6)
-            .max(eff_w.saturating_mul(eff_h))
-    } else if eff_w > 0 && eff_h == 0 {
-        eff_w.saturating_mul(eff_w)
-    } else if eff_h > 0 && eff_w == 0 {
-        eff_h.saturating_mul(eff_h)
-    } else {
-        eff_w.saturating_mul(eff_h)
-    };
-    state.total_texture_pixels = state.total_texture_pixels.saturating_add(pixels);
-    if eff_w > MAX_XML_TEXTURE_DIM
-        || eff_h > MAX_XML_TEXTURE_DIM
-        || pixels > MAX_XML_TEXTURE_PIXELS
-        || state.total_texture_pixels > MAX_XML_TEXTURE_PIXELS
-    {
+        if let Some(h) = height {
+            state.default_tex_h = Some(state.default_tex_h.unwrap_or(0).max(h));
+        }
+        if saw_2d {
+            state.saw_default_tex_2d = true;
+        }
+        if saw_cube || !saw_2d {
+            state.saw_default_tex_cube = true;
+        }
+        return Ok(());
+    }
+    if state.textures.len() >= MAX_XML_TEXTURES {
         return Err(ToolError::InvalidInput(format!(
-            "`<texture>` size ({eff_w}x{eff_h}) exceeds safety limit ({MAX_XML_TEXTURE_PIXELS} pixels)"
+            "`<texture>` count exceeds safety limit ({MAX_XML_TEXTURES})"
         )));
     }
+    let explicit_is_2d = if saw_cube {
+        Some(false)
+    } else if saw_2d {
+        Some(true)
+    } else {
+        None
+    };
+    state.textures.push(PendingTexture {
+        width,
+        height,
+        explicit_is_2d,
+    });
     Ok(())
 }
 
 fn parse_flex_dof_order(
     attrs: &[(String, &str)],
     default_order: u64,
-) -> Result<(u64, bool), ToolError> {
+    default_interpolated: bool,
+) -> Result<(u64, bool, bool), ToolError> {
     let mut has_explicit = false;
+    let mut is_interpolated = default_interpolated;
     let mut order = default_order;
     for (_, raw_dof) in attrs.iter().filter(|(k, _)| k == "dof") {
         reject_xml_entity("flex.dof", raw_dof)?;
         has_explicit = true;
-        let o = match raw_dof.trim().to_ascii_lowercase().as_str() {
-            "full" | "radial" | "trilinear" | "2d" => 1,
-            "quadratic" => 2,
-            _ => 3,
+        let (o, interp) = match raw_dof.trim().to_ascii_lowercase().as_str() {
+            "full" | "radial" | "2d" => (1, false),
+            "trilinear" => (1, true),
+            "quadratic" => (2, true),
+            _ => (3, true),
         };
         order = order.max(o);
+        is_interpolated = is_interpolated || interp;
     }
-    Ok((order, has_explicit))
+    Ok((order, has_explicit, is_interpolated))
 }
 
 fn cellcount_nodes(axes: &[u64], order: u64) -> Result<u64, ToolError> {
@@ -838,8 +1326,37 @@ fn cellcount_nodes(axes: &[u64], order: u64) -> Result<u64, ToolError> {
     Ok(prod)
 }
 
+fn check_flex_element_tokens(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "element") {
+        reject_xml_entity("flex.element", raw)?;
+        let count = raw.split_whitespace().count() as u64;
+        state.total_flex_element_tokens = state.total_flex_element_tokens.saturating_add(count);
+        if count > MAX_XML_FLEX_ELEMENTS_SINGLE
+            || state.total_flex_element_tokens > MAX_XML_FLEX_ELEMENTS_TOTAL
+        {
+            return Err(ToolError::InvalidInput(format!(
+                "flex `element` count exceeds safety limit ({MAX_XML_FLEX_ELEMENTS_SINGLE} per item, {MAX_XML_FLEX_ELEMENTS_TOTAL} total)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn check_flex_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Result<(), ToolError> {
-    let (order, _) = parse_flex_dof_order(attrs, 1)?;
+    let (order, _, _) = parse_flex_dof_order(attrs, 1, false)?;
+    check_flex_element_tokens(attrs, state)?;
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "vertex") {
+        reject_xml_entity("flex.vertex", raw)?;
+        let verts = (raw.split_whitespace().count() as u64).div_ceil(3);
+        if verts > MAX_XML_FLEXCOMP_POINTS {
+            return Err(ToolError::InvalidInput(format!(
+                "`<flex>` vertex count ({verts}) exceeds safety limit ({MAX_XML_FLEXCOMP_POINTS})"
+            )));
+        }
+    }
     for (_, raw) in attrs.iter().filter(|(k, _)| k == "cellcount") {
         let mut axes = Vec::new();
         for tok in raw.split_whitespace() {
@@ -909,6 +1426,7 @@ fn flexcomp_count_points(
     }
 
     for (_, raw) in attrs.iter().filter(|(k, _)| k == "point") {
+        reject_xml_entity("flexcomp.point", raw)?;
         let verts = (raw.split_whitespace().count() as u64).div_ceil(3);
         if verts > MAX_XML_FLEXCOMP_POINTS {
             return Err(ToolError::InvalidInput(format!(
@@ -924,14 +1442,21 @@ fn check_flexcomp_tag(
     attrs: &[(String, &str)],
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
-    let (order, has_explicit_dof) = parse_flex_dof_order(attrs, state.max_default_flex_order)?;
+    let (order, has_explicit_dof, is_interpolated) = parse_flex_dof_order(
+        attrs,
+        state.max_default_flex_order,
+        state.saw_interpolated_default_flex,
+    )?;
     if state.in_default() {
         if has_explicit_dof {
             state.max_default_flex_order = state.max_default_flex_order.max(order);
+            state.saw_interpolated_default_flex =
+                state.saw_interpolated_default_flex || is_interpolated;
         }
         return Ok(());
     }
 
+    check_flex_element_tokens(attrs, state)?;
     let mult = state.active_replicate_mult();
     let mut kind = String::new();
     let mut has_mesh_attr = false;
@@ -959,6 +1484,7 @@ fn check_flexcomp_tag(
         is_mesh_based || kind == "direct",
     )?;
 
+    let mut saw_cellcount = false;
     for (_, raw) in attrs.iter().filter(|(k, _)| k == "cellcount") {
         let mut axes = Vec::new();
         for tok in raw.split_whitespace() {
@@ -966,13 +1492,30 @@ fn check_flexcomp_tag(
                 axes.push(parse_u64_attr("flexcomp.cellcount", tok)?);
             }
         }
-        let prod = cellcount_nodes(&axes, order)?;
-        if !has_explicit_dof && !axes.is_empty() {
-            state.untyped_flexcomp_cellcounts.push((axes, mult, prod));
+        if !axes.is_empty() {
+            saw_cellcount = true;
+            let prod = cellcount_nodes(&axes, order)?;
+            if !has_explicit_dof {
+                state.untyped_flexcomp_cellcounts.push((axes, mult, prod));
+            }
+            max_points = max_points.max(prod);
         }
-        max_points = max_points.max(prod);
+    }
+    // Interpolated `flexcomp` (`trilinear`/`quadratic`) with omitted `cellcount`
+    // defaults to `[1, 1, 1]` cells => `(order + 1)^3` node bodies (`8` / `27`).
+    if !saw_cellcount {
+        if is_interpolated {
+            let min_nodes = order.saturating_add(1).saturating_pow(3);
+            max_points = max_points.max(min_nodes);
+        }
+        if !has_explicit_dof {
+            state
+                .untyped_flexcomp_omitted_cellcounts
+                .push((mult, max_points));
+        }
     }
 
+    state.last_flexcomp_points = max_points;
     let expanded = max_points.saturating_mul(mult);
     state.total_flexcomp_points = state.total_flexcomp_points.saturating_add(expanded);
     state.total_bodies = state.total_bodies.saturating_add(expanded);
@@ -1014,8 +1557,12 @@ fn check_mesh_builtin_tag(
     let mut local_max_p0: f64 = 0.0;
     let mut local_max_p1: f64 = 0.0;
     for (_, raw_vert) in attrs.iter().filter(|(k, _)| k == "vertex") {
+        reject_xml_entity("mesh.vertex", raw_vert)?;
         let verts = (raw_vert.split_whitespace().count() as u64).div_ceil(3);
         state.max_mesh_vertices = state.max_mesh_vertices.max(verts);
+    }
+    for (_, raw_face) in attrs.iter().filter(|(k, _)| k == "face") {
+        reject_xml_entity("mesh.face", raw_face)?;
     }
     for (_, raw_params) in attrs.iter().filter(|(k, _)| k == "params") {
         let vals: Result<Vec<f64>, ToolError> = raw_params
@@ -1038,6 +1585,7 @@ fn check_mesh_builtin_tag(
         local_max_p0 = local_max_p0.max(p0);
         local_max_p1 = local_max_p1.max(p1);
         state.max_seen_mesh_p0 = state.max_seen_mesh_p0.max(p0);
+        state.max_seen_mesh_p1 = state.max_seen_mesh_p1.max(p1);
         if p0 > 256.0 || p1 > 256.0 || p0 * p1 > 16_384.0 {
             return Err(ToolError::InvalidInput(
                 "`<mesh>` resolution `params` exceed safety limit".to_owned(),
@@ -1057,6 +1605,11 @@ fn check_mesh_builtin_tag(
     } else {
         state.max_seen_mesh_p0
     };
+    let eff_p1 = if local_max_p1 > 0.0 {
+        local_max_p1
+    } else {
+        state.max_seen_mesh_p1
+    };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     for kind in &builtins {
         let est_verts: u64 = match kind.as_str() {
@@ -1071,8 +1624,9 @@ fn check_mesh_builtin_tag(
                 r.saturating_mul(r)
             }
             "wedge" | "plate" => {
+                state.has_wedge_or_plate_mesh = true;
                 let rx = (eff_p0.ceil() as u64).saturating_add(1);
-                let ry = (local_max_p1.ceil() as u64).saturating_add(1);
+                let ry = (eff_p1.ceil() as u64).saturating_add(1);
                 rx.saturating_mul(ry)
             }
             "sphere" => 2_600,
@@ -1189,29 +1743,136 @@ fn record_nuser_attr(attr: &str, n: u64, state: &mut XmlSafetyState) {
     }
 }
 
-/// Enforce cumulative entity, deferred `<default>`, `nuser_*`, keyframe, and
-/// quadratic arena allocation budgets *before* handing XML to `cortenforge-mj-compile`.
+/// Enforce cumulative entity, deferred `<default>`, texture, sensor, actuator,
+/// `nuser_*`, keyframe, lengthrange, and quadratic arena allocation budgets
+/// *before* handing XML to `cortenforge-mj-compile`.
 fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
-    if state.has_supersphere_or_supertorus_mesh && state.max_seen_mesh_p0 > 64.0 {
+    if (state.has_supersphere_or_supertorus_mesh && state.max_seen_mesh_p0 > 64.0)
+        || (state.has_wedge_or_plate_mesh
+            && (state.max_seen_mesh_p0 > 128.0 || state.max_seen_mesh_p1 > 128.0))
+    {
         return Err(ToolError::InvalidInput(
             "procedural `<mesh builtin>` resolution params exceed safety limit".to_owned(),
         ));
     }
 
-    if state.untyped_texture_count > 0 && (state.max_seen_tex_w > 0 || state.max_seen_tex_h > 0) {
-        let per_tex = state
-            .max_seen_tex_w
-            .saturating_mul(state.max_seen_tex_w)
-            .saturating_mul(6)
-            .max(state.max_seen_tex_w.saturating_mul(state.max_seen_tex_h));
-        let extra = per_tex.saturating_mul(state.untyped_texture_count);
-        if state.total_texture_pixels.saturating_add(extra) > MAX_XML_TEXTURE_PIXELS {
+    finalize_texture_budget(state)?;
+    let (total_bodies, total_dofs) = finalize_flex_budget(state)?;
+
+    let eff_tendons = state.raw_tendons.saturating_mul(state.max_replicate_mult);
+    let eff_wraps = state.raw_wraps.saturating_mul(state.max_replicate_mult);
+    let eff_actuators = state.raw_actuators.saturating_mul(state.max_replicate_mult);
+    let eff_sensors = state.raw_sensors.saturating_mul(state.max_replicate_mult);
+    let eff_equalities = state
+        .raw_equalities
+        .saturating_mul(state.max_replicate_mult);
+    let eff_pairs = state.raw_pairs.saturating_mul(state.max_replicate_mult);
+
+    if eff_tendons > MAX_XML_GLOBAL_OBJECTS
+        || eff_actuators > MAX_XML_GLOBAL_OBJECTS
+        || eff_sensors > MAX_XML_GLOBAL_OBJECTS
+        || eff_equalities > MAX_XML_GLOBAL_OBJECTS
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "expanded tendon/actuator/sensor/equality count exceeds safety limit ({MAX_XML_GLOBAL_OBJECTS})"
+        )));
+    }
+    if eff_wraps > MAX_XML_TENDON_WRAPS {
+        return Err(ToolError::InvalidInput(format!(
+            "expanded tendon wrap count ({eff_wraps}) exceeds safety limit ({MAX_XML_TENDON_WRAPS})"
+        )));
+    }
+    if eff_pairs > MAX_XML_PAIRS {
+        return Err(ToolError::InvalidInput(format!(
+            "expanded contact pair count ({eff_pairs}) exceeds safety limit ({MAX_XML_PAIRS})"
+        )));
+    }
+
+    let total_na = finalize_sensor_and_actuator_budget(state, eff_actuators)?;
+
+    let user_scalars = total_bodies
+        .saturating_mul(state.nuser_body)
+        .saturating_add(state.total_joints.saturating_mul(state.nuser_jnt))
+        .saturating_add(state.total_geoms.saturating_mul(state.nuser_geom))
+        .saturating_add(state.total_sites.saturating_mul(state.nuser_site))
+        .saturating_add(state.total_cameras.saturating_mul(state.nuser_cam))
+        .saturating_add(eff_tendons.saturating_mul(state.nuser_tendon))
+        .saturating_add(eff_actuators.saturating_mul(state.nuser_actuator))
+        .saturating_add(eff_sensors.saturating_mul(state.nuser_sensor));
+    let user_bytes = user_scalars.saturating_mul(8);
+    if user_bytes > MAX_XML_AUX_BUFFER_BYTES {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated `nuser_*` buffer size ({user_bytes} bytes) exceeds safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
+        )));
+    }
+
+    let key_bytes = state
+        .total_keys
+        .saturating_mul(
+            total_dofs
+                .saturating_mul(2)
+                .saturating_add(total_na)
+                .saturating_add(eff_actuators)
+                .saturating_add(total_bodies.saturating_mul(7))
+                .saturating_add(16),
+        )
+        .saturating_mul(8);
+    if key_bytes > MAX_XML_AUX_BUFFER_BYTES {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated keyframe buffer size ({key_bytes} bytes) exceeds safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
+        )));
+    }
+
+    check_arena_budget(
+        state,
+        total_bodies,
+        total_dofs,
+        total_na,
+        eff_actuators,
+        eff_tendons,
+        eff_wraps,
+        eff_equalities,
+    )
+}
+
+fn finalize_texture_budget(state: &XmlSafetyState) -> Result<(), ToolError> {
+    let mut total_pixels: u64 = 0;
+    for tex in &state.textures {
+        let eff_w = tex.width.or(state.default_tex_w).unwrap_or(0);
+        let eff_h = tex.height.or(state.default_tex_h).unwrap_or(0);
+        let treat_as_cube = match tex.explicit_is_2d {
+            Some(true) => false,
+            Some(false) => true,
+            None => state.saw_default_tex_cube || !state.saw_default_tex_2d,
+        };
+        let pixels = if treat_as_cube && eff_w > 0 {
+            if eff_w > MAX_XML_CUBE_TEXTURE_DIM {
+                return Err(ToolError::InvalidInput(format!(
+                    "cube/skybox `<texture>` width ({eff_w}) exceeds safety limit ({MAX_XML_CUBE_TEXTURE_DIM})"
+                )));
+            }
+            eff_w
+                .saturating_mul(eff_w)
+                .saturating_mul(6)
+                .max(eff_w.saturating_mul(eff_h))
+        } else if eff_w > 0 && eff_h == 0 {
+            eff_w.saturating_mul(eff_w)
+        } else if eff_h > 0 && eff_w == 0 {
+            eff_h.saturating_mul(eff_h)
+        } else {
+            eff_w.saturating_mul(eff_h)
+        };
+        total_pixels = total_pixels.saturating_add(pixels);
+        if total_pixels > MAX_XML_TEXTURE_PIXELS {
             return Err(ToolError::InvalidInput(format!(
-                "deferred `<texture>` size exceeds safety limit ({MAX_XML_TEXTURE_PIXELS} pixels)"
+                "`<texture>` size ({eff_w}x{eff_h}) exceeds safety limit ({MAX_XML_TEXTURE_PIXELS} pixels)"
             )));
         }
     }
+    Ok(())
+}
 
+fn finalize_flex_budget(state: &XmlSafetyState) -> Result<(u64, u64), ToolError> {
     let mut deferred_flex_points: u64 = state
         .mesh_flexcomp_copies
         .saturating_mul(state.max_mesh_vertices);
@@ -1219,6 +1880,16 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
         let nodes = cellcount_nodes(axes, state.max_default_flex_order)?;
         deferred_flex_points = deferred_flex_points
             .saturating_add(nodes.saturating_sub(*counted).saturating_mul(*mult));
+    }
+    if state.saw_interpolated_default_flex {
+        let min_nodes = state
+            .max_default_flex_order
+            .saturating_add(1)
+            .saturating_pow(3);
+        for &(mult, counted) in &state.untyped_flexcomp_omitted_cellcounts {
+            deferred_flex_points = deferred_flex_points
+                .saturating_add(min_nodes.saturating_sub(counted).saturating_mul(mult));
+        }
     }
     let total_flex_points = state
         .total_flexcomp_points
@@ -1242,67 +1913,110 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
             "model velocity DOFs ({total_dofs}) exceed safety limit ({MAX_SIM_NV})"
         )));
     }
-
-    let eff_tendons = state.raw_tendons.saturating_mul(state.max_replicate_mult);
-    let eff_actuators = state.raw_actuators.saturating_mul(state.max_replicate_mult);
-    let eff_sensors = state.raw_sensors.saturating_mul(state.max_replicate_mult);
-    let eff_equalities = state
-        .raw_equalities
-        .saturating_mul(state.max_replicate_mult);
-    let eff_pairs = state.raw_pairs.saturating_mul(state.max_replicate_mult);
-
-    if eff_tendons > MAX_XML_GLOBAL_OBJECTS
-        || eff_actuators > MAX_XML_GLOBAL_OBJECTS
-        || eff_sensors > MAX_XML_GLOBAL_OBJECTS
-        || eff_equalities > MAX_XML_GLOBAL_OBJECTS
-    {
-        return Err(ToolError::InvalidInput(format!(
-            "expanded tendon/actuator/sensor/equality count exceeds safety limit ({MAX_XML_GLOBAL_OBJECTS})"
-        )));
-    }
-    if eff_pairs > MAX_XML_PAIRS {
-        return Err(ToolError::InvalidInput(format!(
-            "expanded contact pair count ({eff_pairs}) exceeds safety limit ({MAX_XML_PAIRS})"
-        )));
-    }
-
-    let user_scalars = total_bodies
-        .saturating_mul(state.nuser_body)
-        .saturating_add(state.total_joints.saturating_mul(state.nuser_jnt))
-        .saturating_add(state.total_geoms.saturating_mul(state.nuser_geom))
-        .saturating_add(state.total_sites.saturating_mul(state.nuser_site))
-        .saturating_add(state.total_cameras.saturating_mul(state.nuser_cam))
-        .saturating_add(eff_tendons.saturating_mul(state.nuser_tendon))
-        .saturating_add(eff_actuators.saturating_mul(state.nuser_actuator))
-        .saturating_add(eff_sensors.saturating_mul(state.nuser_sensor));
-    let user_bytes = user_scalars.saturating_mul(8);
-    if user_bytes > MAX_XML_AUX_BUFFER_BYTES {
-        return Err(ToolError::InvalidInput(format!(
-            "estimated `nuser_*` buffer size ({user_bytes} bytes) exceeds safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
-        )));
-    }
-
-    let key_bytes = state
-        .total_keys
-        .saturating_mul(
-            total_dofs
-                .saturating_mul(2)
-                .saturating_add(eff_actuators)
-                .saturating_add(16),
-        )
-        .saturating_mul(8);
-    if key_bytes > MAX_XML_AUX_BUFFER_BYTES {
-        return Err(ToolError::InvalidInput(format!(
-            "estimated keyframe buffer size ({key_bytes} bytes) exceeds safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
-        )));
-    }
-
-    check_arena_budget(state, total_dofs, eff_equalities)
+    Ok((total_bodies, total_dofs))
 }
 
+fn finalize_sensor_and_actuator_budget(
+    state: &XmlSafetyState,
+    eff_actuators: u64,
+) -> Result<u64, ToolError> {
+    let raw_na = state.explicit_raw_na.saturating_add(
+        state
+            .untyped_raw_actuators
+            .saturating_mul(state.max_default_actdim),
+    );
+    let total_na = raw_na.saturating_mul(state.max_replicate_mult);
+    if total_na > MAX_XML_TOTAL_NA {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated actuator activation states ({total_na}) exceed safety limit ({MAX_XML_TOTAL_NA})"
+        )));
+    }
+
+    let mut raw_sensordata = state.raw_sensordata;
+    let mut raw_history = state.raw_history_scalars;
+    if state.max_default_act_nsample > 0 {
+        let per_act_hist = state
+            .max_default_act_nsample
+            .saturating_mul(2)
+            .saturating_add(2);
+        raw_history = raw_history
+            .saturating_add(state.untyped_nsample_actuators.saturating_mul(per_act_hist));
+    }
+
+    let mut total_rf_rays: u64 = 0;
+    for &nsample in &state.rangefinder_cam_sensors {
+        let rays = state
+            .max_camera_pixels
+            .saturating_mul(state.max_replicate_mult);
+        total_rf_rays = total_rf_rays.saturating_add(rays);
+        if total_rf_rays > MAX_XML_RANGEFINDER_RAYS {
+            return Err(ToolError::InvalidInput(format!(
+                "camera `<rangefinder>` ray count ({total_rf_rays}) exceeds safety limit ({MAX_XML_RANGEFINDER_RAYS})"
+            )));
+        }
+        let dim = state.max_camera_pixels.saturating_mul(10);
+        raw_sensordata = raw_sensordata.saturating_add(dim);
+        if nsample > 0 {
+            let hist = nsample
+                .saturating_mul(dim.saturating_add(1))
+                .saturating_add(2);
+            raw_history = raw_history.saturating_add(hist);
+        }
+    }
+
+    let tactile_dim = state.max_mesh_vertices.saturating_mul(3).max(3);
+    for &nsample in &state.tactile_sensors {
+        raw_sensordata = raw_sensordata.saturating_add(tactile_dim);
+        if nsample > 0 {
+            let hist = nsample
+                .saturating_mul(tactile_dim.saturating_add(1))
+                .saturating_add(2);
+            raw_history = raw_history.saturating_add(hist);
+        }
+    }
+
+    let total_sensordata = raw_sensordata.saturating_mul(state.max_replicate_mult);
+    if total_sensordata > MAX_XML_TOTAL_SENSORDATA {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated sensor data size ({total_sensordata} scalars) exceeds safety limit ({MAX_XML_TOTAL_SENSORDATA})"
+        )));
+    }
+
+    let total_history = raw_history.saturating_mul(state.max_replicate_mult);
+    if total_history > MAX_XML_TOTAL_HISTORY {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated sensor/actuator history buffer ({total_history} scalars) exceeds safety limit ({MAX_XML_TOTAL_HISTORY})"
+        )));
+    }
+
+    if !state.lengthrange_mode_none {
+        let targeted = if state.lengthrange_mode_all {
+            eff_actuators
+        } else {
+            state
+                .raw_lr_actuators
+                .saturating_mul(state.max_replicate_mult)
+        };
+        let total_lr_steps = targeted.saturating_mul(state.lengthrange_steps);
+        if total_lr_steps > MAX_XML_LENGTHRANGE_TOTAL_STEPS {
+            return Err(ToolError::InvalidInput(format!(
+                "estimated `<lengthrange>` integration steps ({total_lr_steps}) exceed safety limit ({MAX_XML_LENGTHRANGE_TOTAL_STEPS})"
+            )));
+        }
+    }
+
+    Ok(total_na)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_arena_budget(
     state: &XmlSafetyState,
+    total_bodies: u64,
     total_dofs: u64,
+    total_na: u64,
+    eff_actuators: u64,
+    eff_tendons: u64,
+    eff_wraps: u64,
     eff_equalities: u64,
 ) -> Result<(), ToolError> {
     // Mirror `cortenforge-mj-compile`'s quadratic `compute_narena` formula so
@@ -1315,8 +2029,20 @@ fn check_arena_budget(
         let ndense = eff_njmax
             .saturating_add(eff_equalities)
             .saturating_add(total_dofs);
+        let nlinear = total_dofs
+            .saturating_mul(2)
+            .saturating_add(eff_actuators)
+            .saturating_add(total_na)
+            .saturating_add(total_bodies)
+            .saturating_add(state.total_joints)
+            .saturating_add(state.total_geoms)
+            .saturating_add(state.total_sites)
+            .saturating_add(eff_equalities)
+            .saturating_add(eff_tendons)
+            .saturating_add(eff_wraps);
         let est_arena = 40_u64
             .saturating_mul(ndense.saturating_mul(ndense))
+            .saturating_add(160_u64.saturating_mul(nlinear))
             .saturating_add(12_u64.saturating_mul(eff_njmax.saturating_mul(eff_njmax)))
             .saturating_add(24_u64.saturating_mul(eff_njmax.saturating_mul(total_dofs)))
             .saturating_add(eff_nconmax.saturating_mul(512))

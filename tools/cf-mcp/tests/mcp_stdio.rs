@@ -1645,6 +1645,20 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         r#"<mujoco><size memory="1M" nuser_site="1024"/><worldbody><replicate count="1024"><body>{}</body></replicate></worldbody></mujoco>"#,
         "<site/>".repeat(20)
     );
+    let mut trailing_default_2d_tex = String::from("<mujoco><asset>");
+    for i in 0..20 {
+        write!(
+            trailing_default_2d_tex,
+            r#"<texture name="t{i}" type="2d" builtin="flat" height="64"/>"#
+        )
+        .expect("format tex");
+    }
+    trailing_default_2d_tex
+        .push_str(r#"</asset><default><texture type="2d" width="4096" height="1"/></default><worldbody/></mujoco>"#);
+    let inline_user_overflow = format!(
+        r#"<mujoco><worldbody><body name="u" user="{}"/></worldbody></mujoco>"#,
+        "0 ".repeat(1_025).trim()
+    );
     let oom_xmls: &[&str] = &[
         r#"<mujoco><size memory="100G"/><worldbody/></mujoco>"#,
         r#"<mujoco><size nstack="500000000"/><worldbody/></mujoco>"#,
@@ -1653,15 +1667,26 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         r#"<mujoco><size nkey="100000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><size nuser_body="1000000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><option iterations="2000000000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><compiler><lengthrange mode="all" inttotal="1e9" timestep="1e-6" uselimit="false"/></compiler><worldbody><body><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><motor joint="j"/></actuator></mujoco>"#,
+        r#"<mujoco><sensor><user dim="500000000"/></sensor><worldbody/></mujoco>"#,
+        r#"<mujoco><sensor><contact num="500000000" data="force"/></sensor><worldbody/></mujoco>"#,
+        r#"<mujoco><size memory="1M" nuser_sensor="1024"/><worldbody><replicate count="1024"><body name="b"><geom name="g" type="sphere" size="0.1"/></body></replicate></worldbody><sensor><contact geom1="g" data="found"/><contact geom1="g" data="found"/><contact geom1="g" data="found"/></sensor></mujoco>"#,
+        r#"<mujoco><worldbody><camera name="c" resolution="50000 50000"/></worldbody><sensor><rangefinder camera="c" data="dist"/></sensor></mujoco>"#,
+        r#"<mujoco><worldbody><camera name="c" resolution="200 200"/></worldbody><sensor><rangefinder camera="c" data="dist"/></sensor></mujoco>"#,
+        r#"<mujoco><worldbody><body><joint name="j" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><general joint="j" dyntype="user" actdim="500000000"/></actuator></mujoco>"#,
+        r#"<mujoco><worldbody><body><geom type="sphere" size="0.1"/></body></worldbody><sensor><clock nsample="16777216"/></sensor></mujoco>"#,
+        r#"<mujoco><asset><mesh name="m" builtin="plate" params="128 128"/></asset><worldbody><body name="b"><geom name="g" type="mesh" mesh="m"/></body></worldbody><sensor><tactile geom="g" mesh="m"/><tactile geom="g" mesh="m"/></sensor></mujoco>"#,
         r#"<mujoco><asset><hfield name="h" nrow="46340" ncol="46340" size="1 1 1 1"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="26000" height="26000"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t0" type="cube" builtin="flat" width="4096"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><default><texture width="4000"/></default><asset><texture name="t" type="2d" builtin="flat" height="4000"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><texture name="t1" builtin="flat" height="1"/><texture name="t2" builtin="flat" height="1"/></asset><default><texture width="800"/></default><worldbody/></mujoco>"#,
         r#"<mujoco><worldbody><replicate count="100"><replicate count="100"><body name="b"><geom type="sphere" size="0.1"/></body></replicate></replicate></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><replicate count="400"><body><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><joint/><joint/><joint/></body></replicate></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="500 500 500" spacing=".1 .1 .1"/></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" dim="3" count="7 7 7" spacing="1 1 1"/></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" dim="3" count="3 3 3" spacing="1 1 1" dof="quadratic" cellcount="5 5 5"/></worldbody></mujoco>"#,
+        r#"<mujoco><size njmax="1"/><worldbody><replicate count="40"><flexcomp name="f" type="direct" dim="3" dof="quadratic" point="0 0 0 1 0 0 0 1 0 0 0 1" element="0 1 2 3"/></replicate></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="2 2 2" dof="trilinear" cellcount="500 500 500"/></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" dim="3"/></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><replicate count="10"><flexcomp name="f"/></replicate></worldbody></mujoco>"#,
@@ -1674,6 +1699,8 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         r#"<mujoco><custom><numeric name="n0" size="10000000"/></custom><worldbody/></mujoco>"#,
         &repeated_hfields,
         &replicated_sites,
+        &trailing_default_2d_tex,
+        &inline_user_overflow,
     ];
     for bomb in oom_xmls {
         let err = call_tool_err(&server, "sim_inspect_model", json!({ "xml": bomb }));
@@ -1682,6 +1709,15 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             "expected OOM safety guard for `{bomb}`, got: {err}"
         );
     }
+    let err_attach = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><worldbody><body name="b0"><geom type="sphere" size="0.1"/></body><body name="b1"><attach body="b0" prefix="a"/></body></worldbody></mujoco>"# }),
+    );
+    assert!(
+        err_attach.contains("disabled in sandboxed MCP mode"),
+        "got: {err_attach}"
+    );
     let err_entity_builtin = call_tool_err(
         &server,
         "sim_inspect_model",
@@ -1691,6 +1727,47 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         err_entity_builtin.contains("character entities"),
         "got: {err_entity_builtin}"
     );
+    let err_entity_point = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><worldbody><flexcomp name="f" type="direct" dim="1" point="0&#x20;0&#x20;0&#x20;1&#x20;0&#x20;0"/></worldbody></mujoco>"# }),
+    );
+    assert!(
+        err_entity_point.contains("character entities"),
+        "got: {err_entity_point}"
+    );
+
+    // Larger XML safety regressions (flex element count & URDF mimic equalities) on default limit server.
+    let big_server = McpServer::with_builtin_tools(ServerConfig::new(ws.path()).expect("big cfg"));
+    let huge_flex_elems = format!(
+        r#"<mujoco><deformable><flex name="f" dim="3" body="world" vertex="0 0 0 1 0 0 0 1 0 0 0 1" element="{}"/></deformable><worldbody/></mujoco>"#,
+        "0 1 2 3 ".repeat(4_500).trim()
+    );
+    let err_flex_elems = call_tool_err(
+        &big_server,
+        "sim_inspect_model",
+        json!({ "xml": huge_flex_elems }),
+    );
+    assert!(
+        err_flex_elems.contains("safety limit"),
+        "got: {err_flex_elems}"
+    );
+    let mut mimic_urdf =
+        String::from(r#"<robot name="m"><mujoco><size njmax="1"/></mujoco><link name="l0"/>"#);
+    for k in 1..=1_250 {
+        write!(
+            mimic_urdf,
+            r#"<link name="l{k}"/><joint name="j{k}" type="revolute"><parent link="l0"/><child link="l{k}"/><mimic joint="j1"/></joint>"#
+        )
+        .expect("format mimic");
+    }
+    mimic_urdf.push_str("</robot>");
+    let err_mimic = call_tool_err(
+        &big_server,
+        "sim_inspect_model",
+        json!({ "xml": mimic_urdf, "format": "urdf" }),
+    );
+    assert!(err_mimic.contains("safety limit"), "got: {err_mimic}");
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

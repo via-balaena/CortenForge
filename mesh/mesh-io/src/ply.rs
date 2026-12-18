@@ -282,7 +282,7 @@ fn validate_ply_header(header: &Header, payload_bytes_available: u64) -> IoResul
         let per_elem_heap = element
             .properties
             .values()
-            .map(|p| 64_u64.saturating_add(p.name.len() as u64))
+            .map(|p| 128_u64.saturating_add(p.name.len() as u64))
             .fold(256_u64, u64::saturating_add);
         est_heap_bytes =
             est_heap_bytes.saturating_add(per_elem_heap.saturating_mul(element.count as u64));
@@ -391,7 +391,7 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
     if let Some(face_elements) = payload.get("face") {
         mesh.faces.reserve(face_elements.len());
         for element in face_elements {
-            let indices = get_index_list(element);
+            let indices = get_index_list(element)?;
             if indices.len() >= 3 {
                 let fan_tris = indices.len() - 2;
                 if mesh.faces.len().saturating_add(fan_tris) > MAX_PLY_TRIANGLES {
@@ -401,8 +401,7 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
                 }
                 // Triangulate if necessary (fan triangulation for convex polygons)
                 for i in 1..indices.len() - 1 {
-                    mesh.faces
-                        .push([indices[0] as u32, indices[i] as u32, indices[i + 1] as u32]);
+                    mesh.faces.push([indices[0], indices[i], indices[i + 1]]);
                 }
             }
         }
@@ -420,23 +419,75 @@ fn get_float_property(element: &DefaultElement, key: &str) -> Option<f32> {
     }
 }
 
-/// Extract vertex index list from a face element.
-fn get_index_list(element: &DefaultElement) -> Vec<usize> {
+fn check_face_polygon_len(len: usize) -> IoResult<()> {
+    if len.saturating_sub(2) > MAX_PLY_TRIANGLES {
+        return Err(IoError::invalid_content(format!(
+            "PLY face polygon ({len} vertices) exceeds safety limit ({MAX_PLY_TRIANGLES} triangles)"
+        )));
+    }
+    Ok(())
+}
+
+/// Extract vertex index list from a face element, checking polygon length before
+/// allocating and rejecting negative indices cleanly.
+fn get_index_list(element: &DefaultElement) -> IoResult<Vec<u32>> {
     // Try common property names for face indices
     for key in &["vertex_indices", "vertex_index"] {
         if let Some(prop) = element.get(*key) {
             return match prop {
-                Property::ListInt(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListUInt(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListUChar(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListChar(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListShort(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListUShort(v) => v.iter().map(|&i| i as usize).collect(),
+                Property::ListInt(v) => {
+                    check_face_polygon_len(v.len())?;
+                    v.iter()
+                        .map(|&i| {
+                            u32::try_from(i).map_err(|_| {
+                                IoError::invalid_content(format!(
+                                    "PLY face contains out-of-bounds negative vertex index {i}"
+                                ))
+                            })
+                        })
+                        .collect()
+                }
+                Property::ListUInt(v) => {
+                    check_face_polygon_len(v.len())?;
+                    Ok(v.clone())
+                }
+                Property::ListUChar(v) => {
+                    check_face_polygon_len(v.len())?;
+                    Ok(v.iter().map(|&i| u32::from(i)).collect())
+                }
+                Property::ListChar(v) => {
+                    check_face_polygon_len(v.len())?;
+                    v.iter()
+                        .map(|&i| {
+                            u32::try_from(i).map_err(|_| {
+                                IoError::invalid_content(format!(
+                                    "PLY face contains out-of-bounds negative vertex index {i}"
+                                ))
+                            })
+                        })
+                        .collect()
+                }
+                Property::ListShort(v) => {
+                    check_face_polygon_len(v.len())?;
+                    v.iter()
+                        .map(|&i| {
+                            u32::try_from(i).map_err(|_| {
+                                IoError::invalid_content(format!(
+                                    "PLY face contains out-of-bounds negative vertex index {i}"
+                                ))
+                            })
+                        })
+                        .collect()
+                }
+                Property::ListUShort(v) => {
+                    check_face_polygon_len(v.len())?;
+                    Ok(v.iter().map(|&i| u32::from(i)).collect())
+                }
                 _ => continue,
             };
         }
     }
-    Vec::new()
+    Ok(Vec::new())
 }
 
 /// Save a mesh to a PLY file.
@@ -964,7 +1015,7 @@ pub fn load_ply_attributed<P: AsRef<Path>>(path: P) -> IoResult<AttributedMesh> 
     if let Some(fs) = payload.get("face") {
         indexed.faces.reserve(fs.len());
         for el in fs {
-            let idx = get_index_list(el);
+            let idx = get_index_list(el)?;
             if idx.len() >= 3 {
                 let fan_tris = idx.len() - 2;
                 if indexed.faces.len().saturating_add(fan_tris) > MAX_PLY_TRIANGLES {
@@ -973,9 +1024,7 @@ pub fn load_ply_attributed<P: AsRef<Path>>(path: P) -> IoResult<AttributedMesh> 
                     )));
                 }
                 for i in 1..idx.len() - 1 {
-                    indexed
-                        .faces
-                        .push([idx[0] as u32, idx[i] as u32, idx[i + 1] as u32]);
+                    indexed.faces.push([idx[0], idx[i], idx[i + 1]]);
                 }
             }
         }
