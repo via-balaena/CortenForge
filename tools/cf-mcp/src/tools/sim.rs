@@ -127,6 +127,8 @@ const MAX_XML_SPATIAL_GEOM_RUN: u64 = 8;
 const MAX_XML_FLEX_ELEMENTS_SINGLE: u64 = 16_000;
 /// Maximum cumulative `element` / attribute tokens across all `<flex>` / `<flexcomp>` elements.
 const MAX_XML_FLEX_ELEMENTS_TOTAL: u64 = 32_000;
+/// Maximum interpolated (`trilinear`/`quadratic`) flex cells (bounds compile-time FCM quadrature & Jacobi eigendecomp).
+const MAX_XML_INTERP_FLEX_CELLS: u64 = 16;
 /// Maximum cumulative `<skin>` geometry/weight tokens across a model.
 const MAX_XML_SKIN_TOKENS_TOTAL: u64 = 64_000;
 /// Maximum bidirectional integration steps per actuator in `<compiler><lengthrange>`.
@@ -221,6 +223,8 @@ struct XmlStepWorkProfile {
     efc_j_width: u64,
     /// Expanded count of `*limit{pos,vel,frc}` sensors (each scans `0..nefc` per step).
     eff_limit_sensors: u64,
+    /// Interpolated flex per-pass matvec FMAs (also charged per `discrete` PCG/SGS iteration).
+    eff_interp_flex_work: u64,
     /// Per-stage non-solver work (`smooth_vel`/`rne_vel`, `transmission`, tendons, `adhesion`, flex interp).
     stage_extra_work: u64,
     /// Solver and `<option><flag>` mode governing per-step solver work.
@@ -473,6 +477,7 @@ struct XmlSafetyState {
     last_flexcomp_points: u64,
     raw_flex_vertices: u64,
     raw_flex_lattice_nodes: u64,
+    raw_interp_flex_cells: u64,
     raw_interp_flex_work: u64,
     untyped_interp_flex_cells: u64,
     untyped_flex_omitted_lattice: u64,
@@ -2389,6 +2394,7 @@ const fn record_interp_flex_work(
     state: &mut XmlSafetyState,
 ) {
     if is_interpolated {
+        state.raw_interp_flex_cells = state.raw_interp_flex_cells.saturating_add(cells);
         state.raw_interp_flex_work = state
             .raw_interp_flex_work
             .saturating_add(cells.saturating_mul(interp_cell_matvec_fmas(order)));
@@ -2439,28 +2445,18 @@ fn check_flex_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Resul
                 .fold(1_u64, |acc, &n| acc.saturating_mul(n.max(1)));
             let nodes = cellcount_nodes(&axes, order)?;
             state.raw_flex_lattice_nodes = state.raw_flex_lattice_nodes.saturating_add(nodes);
-            if is_interpolated {
-                state.raw_interp_flex_work = state
-                    .raw_interp_flex_work
-                    .saturating_add(cells.saturating_mul(interp_cell_matvec_fmas(order)));
-            } else if !has_explicit_dof {
-                state.untyped_interp_flex_cells =
-                    state.untyped_interp_flex_cells.saturating_add(cells);
-            }
+            record_interp_flex_work(cells, order, is_interpolated, has_explicit_dof, state);
         }
     }
     if !saw_cellcount {
         if is_interpolated {
             let min_nodes = order.saturating_add(1).saturating_pow(3);
             state.raw_flex_lattice_nodes = state.raw_flex_lattice_nodes.saturating_add(min_nodes);
-            state.raw_interp_flex_work = state
-                .raw_interp_flex_work
-                .saturating_add(interp_cell_matvec_fmas(order));
         } else if !has_explicit_dof {
             state.untyped_flex_omitted_lattice =
                 state.untyped_flex_omitted_lattice.saturating_add(1);
-            state.untyped_interp_flex_cells = state.untyped_interp_flex_cells.saturating_add(1);
         }
+        record_interp_flex_work(1, order, is_interpolated, has_explicit_dof, state);
     }
     if state.raw_flex_lattice_nodes > MAX_XML_FLEXCOMP_POINTS {
         return Err(ToolError::InvalidInput(format!(
@@ -3148,12 +3144,22 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
 
     let max_contacts = check_conbuffer_budget(state, est_flex_elems, total_flex_verts, eff_pairs)?;
 
+    let sparse_stats = check_sparse_jacobian_budget(
+        state,
+        total_bodies,
+        total_dofs,
+        eff_actuators,
+        eff_tendons,
+        est_flex_elems,
+    )?;
+
     let (total_na, total_lr_steps, sensor_geom_ops) = finalize_sensor_and_actuator_budget(
         state,
+        flex,
+        sparse_stats.eff_chain_dofs,
         eff_actuators,
         deferred_mesh_verts,
         deferred_mesh_faces,
-        est_flex_elems,
         max_contacts,
     )?;
 
@@ -3169,22 +3175,13 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         est_flex_elems,
     )?;
 
-    let sparse_stats = check_sparse_jacobian_budget(
-        state,
-        total_bodies,
-        total_dofs,
-        eff_actuators,
-        eff_tendons,
-        est_flex_elems,
-    )?;
-
     let eff_spatial_chain_ops = state
         .raw_spatial_chain_ops
         .saturating_add(spatial_chain_cubic_ops(state.cur_spatial_geom_run))
         .saturating_mul(state.total_replicate_product);
     check_compile_const_work_budget(
-        total_bodies,
-        total_dofs,
+        state,
+        flex,
         sparse_stats.est_nd,
         sparse_stats.eff_chain_dofs,
         eff_tendons,
@@ -3374,13 +3371,11 @@ fn estimate_solver_work(
     }
     let is_pgs = mode.kind == SolverKind::Pgs;
     let is_newton = mode.kind == SolverKind::Newton;
-    let newton_chol = if is_newton {
-        nv.saturating_mul(eff_clique)
-            .saturating_mul(eff_clique)
-            .saturating_div(3)
-    } else {
-        0
-    };
+    let chol_work = nv
+        .saturating_mul(eff_clique)
+        .saturating_mul(eff_clique)
+        .saturating_div(3);
+    let newton_chol = if is_newton { chol_work } else { 0 };
     let discrete_matvec = if mode.is_discrete {
         nd.max(nv)
             .saturating_add(discrete_rank1_nnz.saturating_mul(2))
@@ -3388,14 +3383,18 @@ fn estimate_solver_work(
         nd.max(nv)
     };
     let discrete_work = if mode.is_discrete {
-        // `integrator="discrete"` runs `eff_solve` (`eff_solve_newton` / SGS / PCG over `nJten + nJmom + nJfe`)
-        // independently of `nefc == 0` and of `solver="PGS"`.
+        // `integrator="discrete"` runs `eff_solve` (`eff_solve_newton` / SGS / PCG over
+        // `nJten + nJmom + nJfe + eff_interp_flex_work`) and `eff_chol_numeric_blocked` (`O(nv*clique^2/6)`)
+        // independently of `nefc == 0`, `iterations == 0`, and `solver`.
         if is_newton {
             iterations
                 .max(1)
                 .saturating_mul(newton_chol.max(discrete_matvec))
         } else {
-            iterations.max(1).saturating_mul(discrete_matvec)
+            iterations
+                .max(1)
+                .saturating_mul(discrete_matvec)
+                .saturating_add(chol_work.saturating_div(2))
         }
     } else {
         0
@@ -3567,8 +3566,8 @@ const fn flush_spatial_geom_run(state: &mut XmlSafetyState) {
 
 #[allow(clippy::too_many_arguments)]
 fn check_compile_const_work_budget(
-    total_bodies: u64,
-    total_dofs: u64,
+    state: &XmlSafetyState,
+    flex: FlexBudgetStats,
     est_nd: u64,
     eff_chain_dofs: u64,
     eff_tendons: u64,
@@ -3576,21 +3575,36 @@ fn check_compile_const_work_budget(
     eff_actuators: u64,
     eff_spatial_chain_ops: u64,
 ) -> Result<(), ToolError> {
-    // Compile-time `set_compiled_const`:
+    if flex.eff_interp_flex_cells > MAX_XML_INTERP_FLEX_CELLS {
+        return Err(ToolError::InvalidInput(format!(
+            "interpolated `<flex>`/`<flexcomp>` cell count ({}) exceeds safety limit ({MAX_XML_INTERP_FLEX_CELLS})",
+            flex.eff_interp_flex_cells
+        )));
+    }
+    // Compile-time `set_compiled_const` + `compile_flexes`:
     // - `make_tendon_sparse`: `O(nwrap * chain_dofs * nv)` linear scans.
     // - `set_inertia0` + `set_damp_ratio`: `(6*nbody + nv + ntendon + 2*nu)` `solve_ld` calls (`~nD` FMAs).
     // - `kinematics0`: spatial tendon cylinder-chain `wrap_chain_impl` / `chain_dp` ops.
+    // - `compile_flexes`: FCM subcell quadrature + `81x81` Jacobi `eigendecompose_stiffness` on cut cells.
     let tendon_sparse_work = eff_wraps
         .saturating_mul(eff_chain_dofs.max(1))
-        .saturating_mul(total_dofs.max(1));
-    let inertia_damp_rhs = total_bodies
+        .saturating_mul(flex.total_dofs.max(1));
+    let inertia_damp_rhs = flex
+        .total_bodies
         .saturating_mul(6)
-        .saturating_add(total_dofs)
+        .saturating_add(flex.total_dofs)
         .saturating_add(eff_tendons)
         .saturating_add(eff_actuators.saturating_mul(2));
-    let inertia_damp_work = inertia_damp_rhs.saturating_mul(est_nd.max(total_dofs));
+    let inertia_damp_work = inertia_damp_rhs.saturating_mul(est_nd.max(flex.total_dofs));
+    let flex_compile_mult: u64 = if state.raw_flex_equalities > 0 {
+        2_000
+    } else {
+        200
+    };
+    let flex_compile_work = flex.eff_interp_flex_work.saturating_mul(flex_compile_mult);
     let compile_const_work = tendon_sparse_work
         .saturating_add(inertia_damp_work)
+        .saturating_add(flex_compile_work)
         .saturating_add(eff_spatial_chain_ops.saturating_mul(GEOM_OP_WORK_WEIGHT));
     if compile_const_work > MAX_SIM_ROLLOUT_WORK {
         return Err(ToolError::InvalidInput(format!(
@@ -3731,17 +3745,56 @@ fn estimate_velocity_deriv_work(
     }
 }
 
+const fn estimate_discrete_flex_work(
+    state: &XmlSafetyState,
+    flex: FlexBudgetStats,
+    sparse: SparseJacobianStats,
+    max_contacts: u64,
+) -> (u64, u64) {
+    if !state.option_is_discrete || (flex.total_flex_verts == 0 && flex.eff_interp_flex_work == 0) {
+        return (0, 0);
+    }
+    let chain = if sparse.eff_chain_dofs > 0 {
+        sparse.eff_chain_dofs
+    } else {
+        1
+    };
+    let chain_sq = chain.saturating_mul(chain);
+    // `flex_stiff_assemble_general` (`npe^2 * (3*L^2 + 9*L)`) + `flex_scatter_block_gen` (`48 * elems * L^2`).
+    let interp_asm = flex
+        .eff_interp_flex_work
+        .saturating_div(6)
+        .saturating_mul(chain_sq.saturating_add(chain.saturating_mul(3)));
+    let elem_asm = flex
+        .est_flex_elems
+        .saturating_mul(48)
+        .saturating_mul(chain_sq);
+    let asm_work = interp_asm.saturating_add(elem_asm);
+    // `eff_con_k_fill`: up to `3 * nv_con * (nv_con + 1) / 2` FMAs per flex contact (even when `nefc == 0`).
+    let nodes_per_con: u64 = if flex.eff_interp_flex_work > 0 { 27 } else { 4 };
+    let prod = chain.saturating_mul(nodes_per_con);
+    let nv_con = if flex.total_dofs < prod {
+        flex.total_dofs
+    } else {
+        prod
+    };
+    let con_k_work = max_contacts
+        .saturating_mul(3)
+        .saturating_mul(nv_con)
+        .saturating_mul(nv_con.saturating_add(1))
+        .saturating_div(2);
+    (asm_work.saturating_add(con_k_work), asm_work)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn estimate_stage_extra_work(
     state: &XmlSafetyState,
-    total_bodies: u64,
-    total_dofs: u64,
+    flex: FlexBudgetStats,
     sparse: SparseJacobianStats,
     eff_tendons: u64,
     eff_wraps: u64,
     eff_actuators: u64,
     eff_sensors: u64,
-    eff_interp_flex_work: u64,
     max_contacts: u64,
     det_nefc: u64,
     step_nefc: u64,
@@ -3749,6 +3802,8 @@ fn estimate_stage_extra_work(
     is_dense: bool,
 ) -> (u64, u64, u64) {
     let rep = state.total_replicate_product;
+    let total_bodies = flex.total_bodies;
+    let total_dofs = flex.total_dofs;
     let jac_width = if is_dense {
         total_dofs.max(1)
     } else {
@@ -3756,6 +3811,8 @@ fn estimate_stage_extra_work(
     };
     let deriv_work =
         estimate_velocity_deriv_work(state, total_bodies, total_dofs, sparse, jac_width);
+    let (discrete_flex_step, discrete_flex_lr) =
+        estimate_discrete_flex_work(state, flex, sparse, max_contacts);
 
     // `smooth::transmission`: `Site`/`So3`/`SliderCrank` run dense `jac_site` (`~26 * nv`)
     // even in sparse mode; `TrnType::Body` scans all contacts (`jac_dif_pair`) + `mul_jac_t_vec` (`efc_j_width`).
@@ -3826,14 +3883,16 @@ fn estimate_stage_extra_work(
         .saturating_add(tendon_armature_work)
         .saturating_add(act_gear_scan)
         .saturating_add(sensor_scan_common)
-        .saturating_add(eff_interp_flex_work)
+        .saturating_add(flex.eff_interp_flex_work)
         .saturating_add(object_kin_floor);
     let step_extra = common
+        .saturating_add(discrete_flex_step)
         .saturating_add(body_trn_con_work)
         .saturating_add(body_trn_efc_step)
         .saturating_add(adhesion_work)
         .saturating_add(limit_scan_step);
     let lr_extra = common
+        .saturating_add(discrete_flex_lr)
         .saturating_add(body_trn_efc_lr)
         .saturating_add(limit_scan_lr);
     (step_extra, lr_extra, eff_limit_sensors)
@@ -3861,6 +3920,7 @@ struct FlexBudgetStats {
     total_dofs: u64,
     est_flex_elems: u64,
     total_flex_verts: u64,
+    eff_interp_flex_cells: u64,
     eff_interp_flex_work: u64,
 }
 
@@ -3907,14 +3967,12 @@ fn compute_stage_work_inputs(
     };
     let (stage_extra_work, lr_extra_work, eff_limit_sensors) = estimate_stage_extra_work(
         state,
-        flex.total_bodies,
-        flex.total_dofs,
+        flex,
         sparse,
         eff_tendons,
         eff_wraps,
         eff_actuators,
         eff_sensors,
-        flex.eff_interp_flex_work,
         max_contacts,
         det_nefc,
         step_nefc,
@@ -3976,11 +4034,14 @@ fn check_step_and_lr_work_budget(
         .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_div(3);
+    let discrete_matvec_nnz = sparse
+        .discrete_rank1_nnz
+        .saturating_add(flex.eff_interp_flex_work);
     let step_solver = estimate_solver_work(
         sw.step_nefc,
         flex.total_dofs,
         sparse.est_nd,
-        sparse.discrete_rank1_nnz,
+        discrete_matvec_nnz,
         sw.eff_clique,
         sw.efc_j_width,
         solver_mode,
@@ -4009,6 +4070,7 @@ fn check_step_and_lr_work_budget(
         state,
         flex.total_dofs,
         sparse,
+        discrete_matvec_nnz,
         sw.det_nefc,
         sw.eff_clique,
         sw.efc_j_width,
@@ -4029,6 +4091,7 @@ fn check_step_and_lr_work_budget(
         eff_clique: sw.eff_clique,
         efc_j_width: sw.efc_j_width,
         eff_limit_sensors: sw.eff_limit_sensors,
+        eff_interp_flex_work: flex.eff_interp_flex_work,
         stage_extra_work: sw.stage_extra_work,
         solver_mode,
         integrator_stages: stages,
@@ -4040,6 +4103,7 @@ fn check_lengthrange_work_budget(
     state: &XmlSafetyState,
     total_dofs: u64,
     sparse: SparseJacobianStats,
+    discrete_matvec_nnz: u64,
     det_nefc: u64,
     eff_clique: u64,
     efc_j_width: u64,
@@ -4054,7 +4118,7 @@ fn check_lengthrange_work_budget(
         det_nefc,
         total_dofs,
         sparse.est_nd,
-        sparse.discrete_rank1_nnz,
+        discrete_matvec_nnz,
         eff_clique,
         efc_j_width,
         solver_mode,
@@ -4348,13 +4412,17 @@ fn finalize_flex_budget(
         .div_ceil(2)
         .saturating_add(eff_flexcomp_points.saturating_mul(6));
     let total_flex_verts = eff_flex_verts.saturating_add(total_flex_points);
-    let deferred_interp_work = if state.saw_interpolated_default_flex {
-        state
-            .untyped_interp_flex_cells
-            .saturating_mul(interp_cell_matvec_fmas(state.max_default_flex_order))
+    let deferred_interp_cells = if state.saw_interpolated_default_flex {
+        state.untyped_interp_flex_cells
     } else {
         0
     };
+    let eff_interp_flex_cells = state
+        .raw_interp_flex_cells
+        .saturating_add(deferred_interp_cells)
+        .saturating_mul(rep);
+    let deferred_interp_work =
+        deferred_interp_cells.saturating_mul(interp_cell_matvec_fmas(state.max_default_flex_order));
     let eff_interp_flex_work = state
         .raw_interp_flex_work
         .saturating_add(deferred_interp_work)
@@ -4365,16 +4433,54 @@ fn finalize_flex_budget(
         total_dofs,
         est_flex_elems,
         total_flex_verts,
+        eff_interp_flex_cells,
         eff_interp_flex_work,
     })
 }
 
+const fn estimate_insidesite_work(
+    state: &XmlSafetyState,
+    rep: u64,
+    ccd_iters: u64,
+    support_cost: u64,
+) -> u64 {
+    let geoms = if state.total_geoms > 0 {
+        state.total_geoms
+    } else {
+        1
+    };
+    state
+        .raw_insidesite_body_enclosed
+        .saturating_mul(rep)
+        .saturating_mul(geoms)
+        .saturating_mul(6)
+        .saturating_mul(ccd_iters)
+        .saturating_mul(support_cost)
+        .saturating_add(
+            state
+                .raw_insidesite_single_enclosed
+                .saturating_mul(rep)
+                .saturating_mul(6)
+                .saturating_mul(ccd_iters)
+                .saturating_mul(support_cost),
+        )
+        .saturating_add(
+            state
+                .raw_insidesite_other
+                .saturating_mul(rep)
+                .saturating_mul(geoms)
+                .saturating_mul(support_cost),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_sensor_work_budget(
     state: &XmlSafetyState,
+    flex: FlexBudgetStats,
+    eff_chain_dofs: u64,
     total_cam_rf_rays: u64,
     eff_max_mesh_vertices: u64,
     eff_max_mesh_faces: u64,
-    est_flex_elems: u64,
     max_contacts: u64,
 ) -> Result<u64, ToolError> {
     let rep = state.total_replicate_product;
@@ -4384,7 +4490,7 @@ fn check_sensor_work_budget(
     let per_geom_ray_cost = 1_u64
         .max(eff_max_mesh_faces)
         .max(max_hfield_prisms)
-        .max(est_flex_elems);
+        .max(flex.est_flex_elems);
     let raycast_ops = total_rays
         .saturating_mul(state.total_geoms.max(1))
         .saturating_mul(per_geom_ray_cost);
@@ -4421,43 +4527,41 @@ fn check_sensor_work_budget(
         .saturating_mul(state.total_geoms.max(1))
         .saturating_mul(pair_geom_cost);
     let geom_dist_work = eff_geom_dist.saturating_mul(pair_geom_cost);
-    let insidesite_work = state
-        .raw_insidesite_body_enclosed
-        .saturating_mul(rep)
-        .saturating_mul(state.total_geoms.max(1))
-        .saturating_mul(6)
-        .saturating_mul(ccd_iters)
-        .saturating_mul(support_cost)
-        .saturating_add(
-            state
-                .raw_insidesite_single_enclosed
-                .saturating_mul(rep)
-                .saturating_mul(6)
-                .saturating_mul(ccd_iters)
-                .saturating_mul(support_cost),
-        )
-        .saturating_add(
-            state
-                .raw_insidesite_other
-                .saturating_mul(rep)
-                .saturating_mul(state.total_geoms.max(1))
-                .saturating_mul(support_cost),
-        );
+    let insidesite_work = estimate_insidesite_work(state, rep, ccd_iters, support_cost);
     let tactile_work = (state.tactile_sensors.len() as u64)
         .saturating_mul(rep)
-        .saturating_mul(eff_max_mesh_vertices.max(1))
-        .saturating_mul(state.total_geoms.max(1));
+        .saturating_mul(
+            eff_max_mesh_vertices
+                .max(1)
+                .saturating_mul(state.total_geoms.max(1))
+                .saturating_add(max_contacts.saturating_mul(2)),
+        );
     let touch_site_cost = if state.saw_mesh_site {
         1_u64.max(eff_max_mesh_faces)
     } else {
         1
     };
+    // `<sensor><contact data="linvel angvel"/>` calls `contact_jacobian_vel` -> `jac_sum_with_scratch`
+    // across up to 27 node bodies on interpolated flex contacts (`O(nv_con * 24)`).
+    let contact_sensor_cost = touch_site_cost.max(if flex.total_flex_verts > 0 {
+        flex.total_dofs
+            .min(eff_chain_dofs.max(1).saturating_mul(27))
+            .saturating_mul(24)
+    } else {
+        eff_chain_dofs.max(1).saturating_mul(12)
+    });
     let touch_and_contact_work = state
         .raw_touch_sensors
-        .saturating_add(state.raw_contact_sensors)
         .saturating_mul(rep)
         .saturating_mul(max_contacts)
-        .saturating_mul(touch_site_cost);
+        .saturating_mul(touch_site_cost)
+        .saturating_add(
+            state
+                .raw_contact_sensors
+                .saturating_mul(rep)
+                .saturating_mul(max_contacts)
+                .saturating_mul(contact_sensor_cost),
+        );
     let sensor_work = body_dist_work
         .saturating_add(geom_dist_work)
         .saturating_add(insidesite_work)
@@ -4471,12 +4575,14 @@ fn check_sensor_work_budget(
     Ok(raycast_ops.saturating_add(sensor_work))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_sensor_and_actuator_budget(
     state: &XmlSafetyState,
+    flex: FlexBudgetStats,
+    eff_chain_dofs: u64,
     eff_actuators: u64,
     eff_max_mesh_vertices: u64,
     eff_max_mesh_faces: u64,
-    est_flex_elems: u64,
     max_contacts: u64,
 ) -> Result<(u64, u64, u64), ToolError> {
     let rep = state.total_replicate_product;
@@ -4550,10 +4656,11 @@ fn finalize_sensor_and_actuator_budget(
 
     let sensor_and_ray_work = check_sensor_work_budget(
         state,
+        flex,
+        eff_chain_dofs,
         total_rf_rays,
         eff_max_mesh_vertices,
         eff_max_mesh_faces,
-        est_flex_elems,
         max_contacts,
     )?;
 
@@ -5077,7 +5184,8 @@ fn estimate_rollout_step_work(
     let discrete_rank1_nnz = u64::try_from(model.nJten)
         .unwrap_or(0)
         .saturating_add(u64::try_from(model.nJmom).unwrap_or(0))
-        .saturating_add(u64::try_from(model.nJfe).unwrap_or(0));
+        .saturating_add(u64::try_from(model.nJfe).unwrap_or(0))
+        .saturating_add(work_profile.eff_interp_flex_work);
     let solver_work = estimate_solver_work(
         nefc,
         nv,
