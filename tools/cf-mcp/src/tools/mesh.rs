@@ -2,9 +2,11 @@
 //! tools powered by `cortenforge::mesh`.
 
 use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
-use cortenforge::mesh::io::{self, MeshFormat};
+use cortenforge::mesh::io;
 use cortenforge::mesh::measure;
 use cortenforge::mesh::printability::{
     IssueSeverity, PrinterConfig, find_optimal_orientation, validate_for_printing,
@@ -17,15 +19,26 @@ use cortenforge::mesh::types::IndexedMesh;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::sandbox::SandboxError;
 use crate::tools::{
     McpTool, ToolContext, ToolError, json_f64, parse_args, require_finite, require_non_neg_finite,
     require_pos_finite, require_vec3_pos_finite,
 };
 
-/// Maximum estimated voxels for `mesh_shell` high-quality / offset SDF paths.
-const MAX_SHELL_VOXELS: u32 = 4_000_000;
+/// Maximum estimated voxels for `mesh_shell` high-quality / offset SDF paths
+/// (accounts for dual `ScalarGrid` + flood-fill allocations in `mesh-offset`).
+const MAX_SHELL_VOXELS: u32 = 2_000_000;
 /// Maximum orientation samples accepted by `mesh_printability`.
 const MAX_ORIENTATION_SAMPLES: usize = 256;
+/// Maximum vertices accepted from a loaded mesh file.
+const MAX_MESH_VERTICES: usize = 2_000_000;
+/// Maximum faces accepted from a loaded mesh file.
+const MAX_MESH_FACES: usize = 4_000_000;
+/// Safe upper bound on `|coord| / (2 * weld_epsilon)` so spatial-hash cell
+/// indices never approach `i64::MAX`.
+const MAX_WELD_GRID_COORD: f64 = 4.0e18;
+/// Coordinate magnitude cap for PCA OBB computation (`d^2` stays finite).
+const MAX_OBB_COORD: f64 = 1.0e150;
 
 fn mesh_report_json(report: &MeshReport) -> Value {
     let winding = report.winding.map(|w| {
@@ -105,24 +118,139 @@ fn canon_bits(v: f64) -> u64 {
     }
 }
 
+fn check_mesh_file_limits(
+    resolved: &Path,
+    raw_path: &str,
+    max_file_bytes: u64,
+) -> Result<(), ToolError> {
+    let meta = fs::metadata(resolved).map_err(|source| SandboxError::Io {
+        path: raw_path.to_owned(),
+        source,
+    })?;
+    let file_len = meta.len();
+    if file_len > max_file_bytes {
+        return Err(SandboxError::FileTooLarge {
+            path: raw_path.to_owned(),
+            max_bytes: max_file_bytes,
+        }
+        .into());
+    }
+
+    if SupportedMeshFormat::from_path(resolved) == Some(SupportedMeshFormat::Stl) {
+        let mut file = File::open(resolved).map_err(|source| SandboxError::Io {
+            path: raw_path.to_owned(),
+            source,
+        })?;
+        let mut header = [0_u8; 84];
+        let n = file.read(&mut header).map_err(|source| SandboxError::Io {
+            path: raw_path.to_owned(),
+            source,
+        })?;
+        if n == 84 {
+            let text = String::from_utf8_lossy(&header[..80]);
+            let starts_solid = text.trim_start().starts_with("solid");
+            let face_count = u32::from_le_bytes([header[80], header[81], header[82], header[83]]);
+            let expected_bin_len =
+                84_u64.saturating_add(50_u64.saturating_mul(u64::from(face_count)));
+            let is_binary =
+                !starts_solid || header[..80].contains(&0) || file_len == expected_bin_len;
+            if is_binary {
+                if u64::from(face_count) > MAX_MESH_FACES as u64 {
+                    return Err(ToolError::Execution(format!(
+                        "binary STL `{raw_path}` declares {face_count} faces, exceeding safety limit ({MAX_MESH_FACES})"
+                    )));
+                }
+                if expected_bin_len > file_len {
+                    return Err(ToolError::Execution(format!(
+                        "binary STL `{raw_path}` is truncated: header declares {face_count} faces ({expected_bin_len} bytes) but file is {file_len} bytes"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_loaded_mesh(mesh: &IndexedMesh, raw_path: &str) -> Result<(), ToolError> {
+    if mesh.vertices.len() > MAX_MESH_VERTICES {
+        return Err(ToolError::Execution(format!(
+            "mesh `{raw_path}` has {} vertices, exceeding safety limit ({MAX_MESH_VERTICES})",
+            mesh.vertices.len()
+        )));
+    }
+    if mesh.faces.len() > MAX_MESH_FACES {
+        return Err(ToolError::Execution(format!(
+            "mesh `{raw_path}` has {} faces, exceeding safety limit ({MAX_MESH_FACES})",
+            mesh.faces.len()
+        )));
+    }
+    if let Some((idx, v)) = mesh
+        .vertices
+        .iter()
+        .enumerate()
+        .find(|(_, v)| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite())
+    {
+        return Err(ToolError::Execution(format!(
+            "mesh `{raw_path}` vertex {idx} has non-finite coordinates ({}, {}, {})",
+            v.x, v.y, v.z
+        )));
+    }
+    let n_verts = mesh.vertices.len();
+    for (face_idx, face) in mesh.faces.iter().enumerate() {
+        for &vi in face {
+            if (vi as usize) >= n_verts {
+                return Err(ToolError::Execution(format!(
+                    "mesh `{raw_path}` face {face_idx} references out-of-bounds vertex index {vi} (vertex_count = {n_verts})"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn max_abs_coord(mesh: &IndexedMesh) -> f64 {
+    mesh.vertices.iter().fold(0.0_f64, |acc, v| {
+        acc.max(v.x.abs()).max(v.y.abs()).max(v.z.abs())
+    })
+}
+
+fn check_weld_epsilon_range(mesh: &IndexedMesh, weld_epsilon: f64) -> Result<(), ToolError> {
+    let cell_size = 2.0 * weld_epsilon;
+    let max_coord = max_abs_coord(mesh);
+    if !cell_size.is_finite()
+        || cell_size <= 0.0
+        || !(max_coord / cell_size).is_finite()
+        || max_coord / cell_size >= MAX_WELD_GRID_COORD
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "`weld_epsilon` ({weld_epsilon}) is too small for mesh coordinate magnitude ({max_coord:e})"
+        )));
+    }
+    Ok(())
+}
+
 fn load_indexed_mesh(
     ctx: &ToolContext<'_>,
     raw_path: &str,
     dedup_stl: bool,
 ) -> Result<(IndexedMesh, Vec<String>, usize), ToolError> {
     let resolved = ctx.root().resolve_read(raw_path)?;
-    match MeshFormat::from_path(&resolved) {
-        Some(MeshFormat::Obj) => {
+    let fmt = detect_supported_format(&resolved, raw_path)?;
+    check_mesh_file_limits(&resolved, raw_path, ctx.max_file_bytes())?;
+    match fmt {
+        SupportedMeshFormat::Obj => {
             let attr = io::load_obj_attributed(&resolved).map_err(|e| {
                 ToolError::Execution(format!("failed to load OBJ `{raw_path}`: {e}"))
             })?;
+            validate_loaded_mesh(&attr.geometry, raw_path)?;
             let groups: Vec<String> = attr.face_groups.keys().cloned().collect();
             Ok((attr.geometry, groups, 0))
         }
-        Some(MeshFormat::Stl) => {
+        SupportedMeshFormat::Stl => {
             let mut mesh = io::load_mesh(&resolved).map_err(|e| {
                 ToolError::Execution(format!("failed to load STL `{raw_path}`: {e}"))
             })?;
+            validate_loaded_mesh(&mesh, raw_path)?;
             let merged = if dedup_stl {
                 deduplicate_exact_vertices(&mut mesh)
             } else {
@@ -130,10 +258,11 @@ fn load_indexed_mesh(
             };
             Ok((mesh, Vec::new(), merged))
         }
-        _ => {
+        SupportedMeshFormat::Ply | SupportedMeshFormat::ThreeMf => {
             let mesh = io::load_mesh(&resolved).map_err(|e| {
                 ToolError::Execution(format!("failed to load mesh `{raw_path}`: {e}"))
             })?;
+            validate_loaded_mesh(&mesh, raw_path)?;
             Ok((mesh, Vec::new(), 0))
         }
     }
@@ -188,7 +317,10 @@ impl McpTool for MeshInspectTool {
         let dims = measure::dimensions(&mesh);
         let components = repair::find_connected_components(&mesh);
 
-        let obb_json = if req.include_obb && !mesh.vertices.is_empty() {
+        let obb_json = if req.include_obb
+            && !mesh.vertices.is_empty()
+            && max_abs_coord(&mesh) <= MAX_OBB_COORD
+        {
             let obb = measure::oriented_bounding_box(&mesh);
             let ext = obb.extents();
             Some(json!({
@@ -202,6 +334,7 @@ impl McpTool for MeshInspectTool {
 
         Ok(json!({
             "path": req.path,
+            "is_empty": mesh.faces.is_empty(),
             "report": mesh_report_json(&report),
             "component_count": components.component_count,
             "face_groups": face_groups,
@@ -275,8 +408,7 @@ impl McpTool for MeshRepairTool {
 
     fn call(&self, ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
         let req: MeshRepairArgs = parse_args(args)?;
-        let (mut mesh, _, _) = load_indexed_mesh(ctx, &req.input_path, false)?;
-        let out_path = ctx.root().resolve_write(&req.output_path)?;
+        let _ = detect_supported_format(Path::new(&req.output_path), &req.output_path)?;
 
         let mut params = match req.preset.as_deref().unwrap_or("default") {
             "default" => RepairParams::default(),
@@ -292,6 +424,16 @@ impl McpTool for MeshRepairTool {
         if let Some(eps) = req.weld_epsilon {
             params.weld_epsilon = require_pos_finite("weld_epsilon", eps)?;
         }
+        if let Some(max_edges) = req.max_hole_edges
+            && !(3..=10_000).contains(&max_edges)
+        {
+            return Err(ToolError::InvalidInput(format!(
+                "`max_hole_edges` must be in 3..=10000, got {max_edges}"
+            )));
+        }
+
+        let (mut mesh, _, _) = load_indexed_mesh(ctx, &req.input_path, false)?;
+        check_weld_epsilon_range(&mesh, params.weld_epsilon)?;
 
         let before = repair::validate_mesh(&mesh);
         let summary = repair::repair_mesh(&mut mesh, &params);
@@ -300,11 +442,6 @@ impl McpTool for MeshRepairTool {
         }
         let holes_filled = if req.fill_holes {
             let max_edges = req.max_hole_edges.unwrap_or(64);
-            if !(3..=10_000).contains(&max_edges) {
-                return Err(ToolError::InvalidInput(format!(
-                    "`max_hole_edges` must be in 3..=10000, got {max_edges}"
-                )));
-            }
             fill_holes(&mut mesh, max_edges)
                 .map_err(|e| ToolError::Execution(format!("hole filling failed: {e}")))?
         } else {
@@ -316,11 +453,12 @@ impl McpTool for MeshRepairTool {
         }
         let after = repair::validate_mesh(&mesh);
 
+        let out_path = ctx.root().resolve_write(&req.output_path)?;
         io::save_mesh(&mesh, &out_path)
             .map_err(|e| ToolError::Execution(format!("failed to save repaired mesh: {e}")))?;
 
         Ok(json!({
-            "output_path": out_path.display().to_string(),
+            "output_path": ctx.root().relative_display(&out_path),
             "summary": {
                 "initial_vertices": summary.initial_vertices,
                 "initial_faces": summary.initial_faces,
@@ -378,21 +516,22 @@ impl McpTool for MeshConvertTool {
 
     fn call(&self, ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
         let req: MeshConvertArgs = parse_args(args)?;
+        let out_fmt = detect_supported_format(Path::new(&req.output_path), &req.output_path)?;
         let in_path = ctx.root().resolve_read(&req.input_path)?;
-        let out_path = ctx.root().resolve_write(&req.output_path)?;
-
         let in_fmt = detect_supported_format(&in_path, &req.input_path)?;
-        let out_fmt = detect_supported_format(&out_path, &req.output_path)?;
+        check_mesh_file_limits(&in_path, &req.input_path, ctx.max_file_bytes())?;
 
-        if in_fmt == MeshFormat::Obj && out_fmt == MeshFormat::Obj {
+        if in_fmt == SupportedMeshFormat::Obj && out_fmt == SupportedMeshFormat::Obj {
             let attr = io::load_obj_attributed(&in_path)
                 .map_err(|e| ToolError::Execution(format!("failed to load OBJ: {e}")))?;
+            validate_loaded_mesh(&attr.geometry, &req.input_path)?;
+            let out_path = ctx.root().resolve_write(&req.output_path)?;
             io::save_obj_attributed(&attr, &out_path)
                 .map_err(|e| ToolError::Execution(format!("failed to save OBJ: {e}")))?;
             return Ok(json!({
                 "input_format": in_fmt.extension(),
                 "output_format": out_fmt.extension(),
-                "output_path": out_path.display().to_string(),
+                "output_path": ctx.root().relative_display(&out_path),
                 "vertex_count": attr.geometry.vertices.len(),
                 "face_count": attr.geometry.faces.len(),
                 "face_groups_preserved": attr.face_groups.len(),
@@ -401,14 +540,16 @@ impl McpTool for MeshConvertTool {
 
         let mut mesh = io::load_mesh(&in_path)
             .map_err(|e| ToolError::Execution(format!("failed to load mesh: {e}")))?;
-        if in_fmt == MeshFormat::Stl && out_fmt != MeshFormat::Stl {
+        validate_loaded_mesh(&mesh, &req.input_path)?;
+        if in_fmt == SupportedMeshFormat::Stl && out_fmt != SupportedMeshFormat::Stl {
             deduplicate_exact_vertices(&mut mesh);
         }
+        let out_path = ctx.root().resolve_write(&req.output_path)?;
         match out_fmt {
-            MeshFormat::Stl => io::save_stl(&mesh, &out_path, req.binary),
-            MeshFormat::Obj => io::save_obj(&mesh, &out_path),
-            MeshFormat::Ply => io::save_ply(&mesh, &out_path, req.binary),
-            MeshFormat::ThreeMf => io::save_3mf(&mesh, &out_path),
+            SupportedMeshFormat::Stl => io::save_stl(&mesh, &out_path, req.binary),
+            SupportedMeshFormat::Obj => io::save_obj(&mesh, &out_path),
+            SupportedMeshFormat::Ply => io::save_ply(&mesh, &out_path, req.binary),
+            SupportedMeshFormat::ThreeMf => io::save_3mf(&mesh, &out_path),
         }
         .map_err(|e| ToolError::Execution(format!("failed to save mesh: {e}")))?;
 
@@ -416,15 +557,50 @@ impl McpTool for MeshConvertTool {
             "input_format": in_fmt.extension(),
             "output_format": out_fmt.extension(),
             "binary": req.binary,
-            "output_path": out_path.display().to_string(),
+            "output_path": ctx.root().relative_display(&out_path),
             "vertex_count": mesh.vertex_count(),
             "face_count": mesh.face_count(),
         }))
     }
 }
 
-fn detect_supported_format(path: &Path, raw: &str) -> Result<MeshFormat, ToolError> {
-    MeshFormat::from_path(path).ok_or_else(|| {
+/// Mesh formats supported by `cf-mcp` (independent of optional `mesh-io`
+/// feature unification such as `step`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SupportedMeshFormat {
+    Stl,
+    Obj,
+    Ply,
+    ThreeMf,
+}
+
+impl SupportedMeshFormat {
+    pub(crate) fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "stl" => Some(Self::Stl),
+            "obj" => Some(Self::Obj),
+            "ply" => Some(Self::Ply),
+            "3mf" => Some(Self::ThreeMf),
+            _ => None,
+        }
+    }
+
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::Stl => "stl",
+            Self::Obj => "obj",
+            Self::Ply => "ply",
+            Self::ThreeMf => "3mf",
+        }
+    }
+}
+
+pub(crate) fn detect_supported_format(
+    path: &Path,
+    raw: &str,
+) -> Result<SupportedMeshFormat, ToolError> {
+    SupportedMeshFormat::from_path(path).ok_or_else(|| {
         ToolError::InvalidInput(format!(
             "unsupported mesh extension for `{raw}` (supported: .stl, .obj, .ply, .3mf)"
         ))
@@ -474,7 +650,7 @@ impl McpTool for MeshPrintabilityTool {
                 "technology": { "type": "string", "enum": ["fdm", "sla", "sls", "mjf"], "description": "3D printing technology preset (default: `fdm`)." },
                 "min_wall_thickness": { "type": "number", "exclusiveMinimum": 0.0, "description": "Optional minimum wall thickness override (mm)." },
                 "max_overhang_angle": { "type": "number", "minimum": 0.0, "maximum": 90.0, "description": "Optional max overhang angle from vertical in degrees (0..=90)." },
-                "build_volume": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Optional build volume [x, y, z] in mm." },
+                "build_volume": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0.0 }, "minItems": 3, "maxItems": 3, "description": "Optional build volume [x, y, z] in mm (> 0)." },
                 "suggest_orientation": { "type": "boolean", "description": "Run optimal print-orientation search (default: false)." },
                 "orientation_samples": { "type": "integer", "minimum": 1, "maximum": 256, "description": "Candidate orientation samples when suggest_orientation is true (default: 24)." }
             }
@@ -483,7 +659,13 @@ impl McpTool for MeshPrintabilityTool {
 
     fn call(&self, ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
         let req: MeshPrintabilityArgs = parse_args(args)?;
-        let (mesh, _, _) = load_indexed_mesh(ctx, &req.path, true)?;
+        if let Some(samples) = req.orientation_samples
+            && (samples == 0 || samples > MAX_ORIENTATION_SAMPLES)
+        {
+            return Err(ToolError::InvalidInput(format!(
+                "`orientation_samples` must be in 1..={MAX_ORIENTATION_SAMPLES}, got {samples}"
+            )));
+        }
 
         let mut cfg = match req.technology.as_deref().unwrap_or("fdm") {
             "fdm" => PrinterConfig::fdm_default(),
@@ -512,6 +694,8 @@ impl McpTool for MeshPrintabilityTool {
             let b = require_vec3_pos_finite("build_volume", bv)?;
             cfg = cfg.with_build_volume(b[0], b[1], b[2]);
         }
+
+        let (mesh, _, _) = load_indexed_mesh(ctx, &req.path, true)?;
 
         let val = validate_for_printing(&mesh, &cfg)
             .map_err(|e| ToolError::Execution(format!("printability validation failed: {e}")))?;
@@ -548,11 +732,6 @@ impl McpTool for MeshPrintabilityTool {
 
         let orientation = if req.suggest_orientation {
             let samples = req.orientation_samples.unwrap_or(24);
-            if samples == 0 || samples > MAX_ORIENTATION_SAMPLES {
-                return Err(ToolError::InvalidInput(format!(
-                    "`orientation_samples` must be in 1..={MAX_ORIENTATION_SAMPLES}, got {samples}"
-                )));
-            }
             let opt = find_optimal_orientation(&mesh, &cfg, samples);
             let q = opt.rotation.quaternion();
             Some(json!({
@@ -625,7 +804,7 @@ impl McpTool for MeshShellTool {
                 "output_path": { "type": "string", "description": "Workspace-relative path for generated shell mesh." },
                 "wall_thickness": { "type": "number", "exclusiveMinimum": 0.0, "description": "Shell wall thickness (mm, > 0)." },
                 "offset": { "type": "number", "description": "Optional pre-offset before shelling (mm)." },
-                "voxel_size": { "type": "number", "exclusiveMinimum": 0.0, "description": "Optional voxel size for high_quality SDF shelling." },
+                "voxel_size": { "type": "number", "exclusiveMinimum": 0.0, "description": "Optional voxel size (mm) for `high_quality` SDF shelling and `offset` SDF pre-offset." },
                 "method": { "type": "string", "enum": ["fast", "high_quality"], "description": "Wall generation method (default: `fast`)." }
             }
         })
@@ -649,8 +828,8 @@ impl McpTool for MeshShellTool {
             )));
         }
 
+        let _ = detect_supported_format(Path::new(&req.output_path), &req.output_path)?;
         let (mesh, _, _) = load_indexed_mesh(ctx, &req.input_path, true)?;
-        let out_path = ctx.root().resolve_write(&req.output_path)?;
 
         if offset.is_some() {
             let off_vox = voxel_size.unwrap_or(0.75);
@@ -660,6 +839,7 @@ impl McpTool for MeshShellTool {
             // `ShellBuilder::high_quality()` defaults `sdf_voxel_size_mm` to 0.3 mm.
             let sdf_vox = voxel_size.unwrap_or(0.3);
             check_shell_voxel_budget(&mesh, wall, offset.unwrap_or(0.0), sdf_vox)?;
+            check_weld_epsilon_range(&mesh, sdf_vox * 1e-3)?;
         }
 
         // Apply preset (`high_quality` / `fast`) BEFORE `.voxel_size()` because
@@ -682,14 +862,16 @@ impl McpTool for MeshShellTool {
             .map_err(|e| ToolError::Execution(format!("shell generation failed: {e}")))?;
         let validation = validate_shell(&built.mesh);
 
+        let out_path = ctx.root().resolve_write(&req.output_path)?;
         io::save_mesh(&built.mesh, &out_path)
             .map_err(|e| ToolError::Execution(format!("failed to save shell mesh: {e}")))?;
 
         let issue_texts: Vec<String> = validation.issues.iter().map(|i| format!("{i:?}")).collect();
 
         Ok(json!({
-            "output_path": out_path.display().to_string(),
+            "output_path": ctx.root().relative_display(&out_path),
             "method": method,
+            "effective_wall_method": format!("{:?}", built.shell_stats.wall_method),
             "vertex_count": built.mesh.vertex_count(),
             "face_count": built.mesh.face_count(),
             "is_printable": validation.is_printable(),
@@ -706,15 +888,37 @@ fn check_shell_voxel_budget(
     voxel_size: f64,
 ) -> Result<(), ToolError> {
     let dims = measure::dimensions(mesh);
-    let pad = 2.0 * (wall + offset.abs()) + 4.0 * voxel_size;
-    let extents = [dims.width + pad, dims.depth + pad, dims.height + pad];
+    // `OffsetConfig::default()` pads by 5 cells on each side (`10 * voxel_size`
+    // across each axis) in addition to `wall + |offset|` per side.
+    let extension = (wall + offset.abs()) + 5.0 * voxel_size;
+    if !extension.is_finite() {
+        return Err(ToolError::InvalidInput(
+            "shell offset/wall/voxel_size extension overflowed to non-finite".to_owned(),
+        ));
+    }
+    let mins = [
+        dims.min.x - extension,
+        dims.min.y - extension,
+        dims.min.z - extension,
+    ];
+    let maxs = [
+        dims.max.x + extension,
+        dims.max.y + extension,
+        dims.max.z + extension,
+    ];
     let max_cells = u64::from(MAX_SHELL_VOXELS);
     let max_cells_f64 = f64::from(MAX_SHELL_VOXELS);
     let mut voxels: u64 = 1;
-    for e in extents {
-        if !e.is_finite() || e / voxel_size > max_cells_f64 {
+    for i in 0..3 {
+        let e = maxs[i] - mins[i];
+        if !mins[i].is_finite()
+            || !maxs[i].is_finite()
+            || !e.is_finite()
+            || e < 0.0
+            || e / voxel_size > max_cells_f64
+        {
             return Err(ToolError::InvalidInput(format!(
-                "high_quality shell voxel_size {voxel_size} exceeds safety budget ({MAX_SHELL_VOXELS} cells)"
+                "shell SDF voxel_size {voxel_size} exceeds safety budget ({MAX_SHELL_VOXELS} cells)"
             )));
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -722,7 +926,7 @@ fn check_shell_voxel_budget(
         voxels = voxels.saturating_mul(n);
         if voxels > max_cells {
             return Err(ToolError::InvalidInput(format!(
-                "estimated high_quality shell grid ({voxels} cells) exceeds safety limit ({MAX_SHELL_VOXELS}); increase `voxel_size`"
+                "estimated shell SDF grid ({voxels} cells) exceeds safety limit ({MAX_SHELL_VOXELS}); increase `voxel_size`"
             )));
         }
     }

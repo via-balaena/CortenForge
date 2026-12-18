@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use cf_mcp::{
     CliAction, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE,
-    LATEST_PROTOCOL_VERSION, McpServer, McpTool, SandboxError, ServerConfig, ToolContext,
-    ToolError, WorkspaceRoot, cli_usage, parse_cli_args,
+    JsonRpcResponse, LATEST_PROTOCOL_VERSION, McpServer, McpTool, SandboxError, ServerConfig,
+    ToolContext, ToolError, WorkspaceRoot, cli_usage, parse_cli_args,
 };
 use serde_json::{Value, json};
 
@@ -763,7 +763,13 @@ fn protocol_server_and_cli_edge_cases() {
     let bad_params = server
         .handle_value(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": 42 }))
         .expect("bad params");
-    assert_eq!(bad_params.error.expect("err").code, ERR_INVALID_PARAMS);
+    assert_eq!(bad_params.error.expect("err").code, ERR_INVALID_REQUEST);
+
+    // JsonRpcResponse implements DeserializeOwned (Cow<'static, str>).
+    let serialized_resp = serde_json::to_string(&big_uint).expect("serialize");
+    let roundtrip_resp: JsonRpcResponse =
+        serde_json::from_str(&serialized_resp).expect("deserialize owned");
+    assert_eq!(roundtrip_resp.jsonrpc, "2.0");
 
     // initialize edge cases: omitted params, null protocolVersion, bad protocolVersion, non-object params.
     let init_no_params = server
@@ -962,8 +968,9 @@ fn sandbox_edge_cases_and_xml_include_isolation() {
         ));
     }
 
-    // Security check: MJCF `<include file="..."/>` cannot read files outside workspace root
-    // because `bridge::load_xml` passes `vfs = None` and never reads arbitrary host files.
+    // Security check: `cortenforge-mj-compile` falls back to `std::fs::read` when
+    // `vfs = None`, so `sim.rs`'s XML safety scanner is the explicit sandbox boundary
+    // blocking `<include>`, `<model>`, DTDs, and external `file*`/`*dir` attributes.
     let secret_inc = outside.path().join("secret_body.xml");
     fs::write(
         &secret_inc,
@@ -1462,4 +1469,320 @@ fn all_design_mesh_sim_and_soft_ops_and_validation_errors() {
 
     // 5. sdk_info rejects unexpected arguments.
     assert!(call_tool_err(&server, "sdk_info", json!({ "extra": 1 })).contains("no arguments"));
+}
+
+#[test]
+fn security_hardening_oom_panics_oracles_and_protocols() {
+    let ws = TempWorkspace::new("sec_hardening");
+    let cfg = ServerConfig::new(ws.path())
+        .expect("cfg")
+        .with_max_line_bytes(1024)
+        .with_max_file_bytes(4096);
+    let server = McpServer::with_builtin_tools(cfg);
+
+    // H1: 84-byte binary STL claiming u32::MAX faces rejected without OOM.
+    let mut stl_bomb = vec![0_u8; 84];
+    stl_bomb[80..84].copy_from_slice(&u32::MAX.to_le_bytes());
+    fs::write(ws.path().join("bomb.stl"), &stl_bomb).expect("write stl bomb");
+    let err_stl_bomb = call_tool_err(&server, "mesh_inspect", json!({ "path": "bomb.stl" }));
+    assert!(
+        err_stl_bomb.contains("exceeding safety limit") || err_stl_bomb.contains("truncated"),
+        "expected STL header guard error, got: {err_stl_bomb}"
+    );
+
+    // H1: oversized mesh file rejected by max_file_bytes.
+    fs::write(ws.path().join("huge.obj"), "v 0 0 0\n".repeat(1000)).expect("write huge obj");
+    let err_huge_mesh = call_tool_err(&server, "mesh_inspect", json!({ "path": "huge.obj" }));
+    assert!(err_huge_mesh.contains("exceeds maximum"));
+
+    // H2: corrupt PLY with out-of-bounds and negative face indices rejected (zero panic).
+    let oob_ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 999999\n";
+    fs::write(ws.path().join("oob.ply"), oob_ply).expect("write oob ply");
+    let err_oob = call_tool_err(&server, "mesh_inspect", json!({ "path": "oob.ply" }));
+    assert!(err_oob.contains("out-of-bounds"), "got: {err_oob}");
+
+    let neg_ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 -1\n";
+    fs::write(ws.path().join("neg.ply"), neg_ply).expect("write neg ply");
+    let err_neg = call_tool_err(
+        &server,
+        "mesh_convert",
+        json!({ "input_path": "neg.ply", "output_path": "out.stl" }),
+    );
+    assert!(err_neg.contains("out-of-bounds"), "got: {err_neg}");
+
+    // H2: binary STL containing NaN vertex coordinate rejected cleanly.
+    let mut nan_stl = vec![0_u8; 84 + 50];
+    nan_stl[80..84].copy_from_slice(&1_u32.to_le_bytes());
+    nan_stl[84 + 12..84 + 16].copy_from_slice(&f32::NAN.to_le_bytes());
+    fs::write(ws.path().join("nan.stl"), &nan_stl).expect("write nan stl");
+    let err_nan_stl = call_tool_err(&server, "mesh_inspect", json!({ "path": "nan.stl" }));
+    assert!(err_nan_stl.contains("non-finite"), "got: {err_nan_stl}");
+
+    // H3: subnormal scale.factor rejected cleanly (zero interval_scale_uniform clamp panic).
+    let err_subnormal = call_tool_err(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": { "op": "scale", "factor": 1e-310, "child": { "op": "sphere", "radius": 1.0 } },
+            "tolerance": 1.0
+        }),
+    );
+    assert!(
+        err_subnormal.contains("scale.factor"),
+        "got: {err_subnormal}"
+    );
+
+    // H4: <200-byte MJCF OOM bombs + oversized inline XML rejected before compilation.
+    let oom_xmls = [
+        r#"<mujoco><size memory="100G"/><worldbody/></mujoco>"#,
+        r#"<mujoco><size nstack="500000000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><hfield name="h" nrow="46340" ncol="46340" size="1 1 1 1"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="26000" height="26000"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="100"><replicate count="100"><body name="b"><geom type="sphere" size="0.1"/></body></replicate></replicate></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="500 500 500" spacing=".1 .1 .1"/></worldbody></mujoco>"#,
+    ];
+    for bomb in oom_xmls {
+        let err = call_tool_err(&server, "sim_inspect_model", json!({ "xml": bomb }));
+        assert!(
+            err.contains("safety limit"),
+            "expected OOM safety guard for `{bomb}`, got: {err}"
+        );
+    }
+    let huge_inline = format!(
+        "<mujoco><worldbody><!-- {} --></worldbody></mujoco>",
+        "a".repeat(5000)
+    );
+    let err_inline_big = call_tool_err(&server, "sim_inspect_model", json!({ "xml": huge_inline }));
+    assert!(
+        err_inline_big.contains("exceeds maximum"),
+        "got: {err_inline_big}"
+    );
+
+    // H5: weld_epsilon overflow guard in mesh_repair & extreme-coord shell guard.
+    fs::write(
+        ws.path().join("tri.obj"),
+        "v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n",
+    )
+    .expect("write tri");
+    let err_weld_tiny = call_tool_err(
+        &server,
+        "mesh_repair",
+        json!({ "input_path": "tri.obj", "output_path": "never_created/r.obj", "weld_epsilon": 1e-300 }),
+    );
+    assert!(err_weld_tiny.contains("too small"), "got: {err_weld_tiny}");
+    // M2: invalid call must NOT create nested parent directory!
+    assert!(!ws.path().join("never_created").exists());
+
+    fs::write(
+        ws.path().join("extreme.obj"),
+        "v 1e308 0 0\nv 0 10 0\nv 0 0 10\nf 1 2 3\n",
+    )
+    .expect("write extreme");
+    let err_shell_ovf = call_tool_err(
+        &server,
+        "mesh_shell",
+        json!({
+            "input_path": "extreme.obj",
+            "output_path": "never_created2/s.stl",
+            "wall_thickness": 1.0,
+            "offset": 5e307,
+            "voxel_size": 1e307,
+            "method": "fast"
+        }),
+    );
+    assert!(
+        err_shell_ovf.contains("safety") || err_shell_ovf.contains("overflowed"),
+        "got: {err_shell_ovf}"
+    );
+    assert!(!ws.path().join("never_created2").exists());
+
+    // H5: flat sheet 325x325x0 with offset=1.0, voxel_size=0.5 accounts for 10*voxel_size padding.
+    fs::write(
+        ws.path().join("sheet.obj"),
+        "v 0 0 0\nv 325 0 0\nv 325 325 0\nv 0 325 0\nf 1 2 3\nf 1 3 4\n",
+    )
+    .expect("write sheet");
+    let err_sheet = call_tool_err(
+        &server,
+        "mesh_shell",
+        json!({
+            "input_path": "sheet.obj",
+            "output_path": "sheet_out.stl",
+            "wall_thickness": 2.0,
+            "offset": 1.0,
+            "voxel_size": 0.5,
+            "method": "fast"
+        }),
+    );
+    assert!(err_sheet.contains("safety limit"), "got: {err_sheet}");
+
+    // M1 & L4: host existence oracle eliminated & root path not disclosed.
+    let err_existing = call_tool_err(&server, "mesh_inspect", json!({ "path": "/etc/hosts" }));
+    let err_missing = call_tool_err(
+        &server,
+        "mesh_inspect",
+        json!({ "path": "/etc/definitely_nonexistent_cf_mcp_probe" }),
+    );
+    assert!(err_existing.contains("escapes workspace root"));
+    assert!(err_missing.contains("escapes workspace root"));
+    assert!(!err_existing.contains(&ws.path().display().to_string()));
+
+    // M3: disjoint intersect & tighter infill voxel budget.
+    let err_disjoint = call_tool_err(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": {
+                "op": "intersect",
+                "a": { "op": "sphere", "radius": 1.0 },
+                "b": { "op": "translate", "offset": [10.0, 0.0, 0.0], "child": { "op": "sphere", "radius": 1.0 } }
+            },
+            "tolerance": 1.0
+        }),
+    );
+    assert!(
+        err_disjoint.contains("empty bounding box"),
+        "got: {err_disjoint}"
+    );
+
+    let err_infill_budget = call_tool_err(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": {
+                "op": "infill",
+                "kind": "gyroid",
+                "scale": 1.0,
+                "lattice_thickness": 0.5,
+                "wall_thickness": 1.0,
+                "child": { "op": "cuboid", "half_extents": [50.0, 50.0, 50.0] }
+            },
+            "tolerance": 1.0
+        }),
+    );
+    assert!(
+        err_infill_budget.contains("safety limit"),
+        "got: {err_infill_budget}"
+    );
+
+    // M4: extended XML LFI regression matrix + BOM + `<light dir="..."/>` allowed.
+    let lfi_xmls = [
+        r#"<mujoco><asset><model name="m" file="/etc/passwd"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><texture name="t" fileleft="/etc/passwd"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><hfield name="h" file="/etc/passwd"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><skin name="s" file="/etc/passwd"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><worldbody><flexcomp name="f" file="/etc/passwd"/></worldbody></mujoco>"#,
+        r#"<mujoco><INCLUDE file="/etc/passwd"/><worldbody/></mujoco>"#,
+        r#"<mujoco><ns:include file="/etc/passwd"/><worldbody/></mujoco>"#,
+        "\u{feff}<mujoco><include file=\"/etc/passwd\"/><worldbody/></mujoco>",
+    ];
+    for xml in lfi_xmls {
+        let err = call_tool_err(&server, "sim_inspect_model", json!({ "xml": xml }));
+        assert!(
+            err.contains("disabled in sandboxed MCP mode"),
+            "expected LFI block for `{xml}`, got: {err}"
+        );
+    }
+    let ok_light = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "xml": "\u{feff}<mujoco><worldbody><light dir=\"0 0 -1\"/><body name=\"b\"><geom type=\"sphere\" size=\"0.1\"/></body></worldbody></mujoco>"
+        }),
+    );
+    assert_eq!(ok_light["dimensions"]["nbody"], 2);
+
+    // M5: sim_step_rollout reports `diverged` and `samples_truncated`.
+    let rollout_ok = call_tool_ok(
+        &server,
+        "sim_step_rollout",
+        json!({
+            "xml": r#"<mujoco><worldbody><body name="b"><joint type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#,
+            "n_steps": 5,
+            "sample_every": 1
+        }),
+    );
+    assert_eq!(rollout_ok["diverged"], false);
+    assert_eq!(rollout_ok["samples_truncated"], false);
+
+    // L2: CRLF exact max_line_bytes (1024 payload + \r\n) accepted cleanly in serve_io.
+    let prefix = r#"{"jsonrpc":"2.0","id":""#;
+    let suffix = r#"","method":"ping"}"#;
+    let pad_len = 1024 - prefix.len() - suffix.len();
+    let exact_crlf = format!("{prefix}{}{suffix}\r\n", "a".repeat(pad_len));
+    assert_eq!(exact_crlf.len(), 1026);
+    let mut crlf_out = Vec::new();
+    server
+        .serve_io(Cursor::new(exact_crlf.as_bytes()), &mut crlf_out)
+        .expect("serve_io crlf");
+    let crlf_resp: Value =
+        serde_json::from_str(String::from_utf8(crlf_out).expect("utf8").trim()).expect("json");
+    assert!(
+        crlf_resp["error"].is_null(),
+        "CRLF exact limit failed: {crlf_resp}"
+    );
+
+    // L3: max_hole_edges & orientation_samples validated even when booleans are false.
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_repair",
+            json!({ "input_path": "tri.obj", "output_path": "out_r.obj", "fill_holes": false, "max_hole_edges": 2 })
+        )
+        .contains("max_hole_edges")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_printability",
+            json!({ "path": "tri.obj", "suggest_orientation": false, "orientation_samples": 0 })
+        )
+        .contains("orientation_samples")
+    );
+
+    // L4: output_path is workspace-relative (not canonical host path).
+    let rel_check = call_tool_ok(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": { "op": "sphere", "radius": 3.0 },
+            "tolerance": 1.5,
+            "output_path": "rel/sphere.stl"
+        }),
+    );
+    assert_eq!(rel_check["output_path"], "rel/sphere.stl");
+
+    // L5: extreme 1e200 coordinates skip OBB cleanly without NaN.
+    fs::write(
+        ws.path().join("huge_coord.obj"),
+        "v 1e200 0 0\nv 0 1e200 0\nv 0 0 1e200\nf 1 2 3\n",
+    )
+    .expect("write huge_coord");
+    let huge_insp = call_tool_ok(&server, "mesh_inspect", json!({ "path": "huge_coord.obj" }));
+    assert!(huge_insp["obb"].is_null());
+    assert_eq!(huge_insp["is_empty"], false);
+
+    // L6: soft_tet_mesh_inspect rejects > 64 field channels.
+    let mut too_many_fields = serde_json::Map::new();
+    for k in 0..65 {
+        too_many_fields.insert(
+            format!("f_{k}"),
+            json!({ "location": "cell", "scalars": [1.0] }),
+        );
+    }
+    let err_many_fields = call_tool_err(
+        &server,
+        "soft_tet_mesh_inspect",
+        json!({
+            "tet_mesh": {
+                "vertices": [[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],
+                "tets": [[0,1,2,3]]
+            },
+            "fields": Value::Object(too_many_fields)
+        }),
+    );
+    assert!(
+        err_many_fields.contains("safety limit"),
+        "got: {err_many_fields}"
+    );
 }

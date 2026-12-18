@@ -581,10 +581,15 @@ fn interval_rotate(
 
 fn interval_scale_uniform(child: &FieldNode, s: f64, aabb: &Aabb) -> (f64, f64) {
     let inv_s = 1.0 / s;
-    let scaled = Aabb::new(
-        Point3::new(aabb.min.x * inv_s, aabb.min.y * inv_s, aabb.min.z * inv_s),
-        Point3::new(aabb.max.x * inv_s, aabb.max.y * inv_s, aabb.max.z * inv_s),
-    );
+    if !inv_s.is_finite() {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
+    let min = Point3::new(aabb.min.x * inv_s, aabb.min.y * inv_s, aabb.min.z * inv_s);
+    let max = Point3::new(aabb.max.x * inv_s, aabb.max.y * inv_s, aabb.max.z * inv_s);
+    if !min.iter().all(|v| v.is_finite()) || !max.iter().all(|v| v.is_finite()) {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
+    let scaled = Aabb::new(min, max);
     let (lo, hi) = child.evaluate_interval(&scaled);
     (lo * s, hi * s)
 }

@@ -1,11 +1,15 @@
 //! Declarative CSG / implicit-SDF solid construction and meshing tool
 //! (`design_solid_to_mesh`) powered by `cortenforge::cf_design`.
 
+use std::path::Path;
+
 use cortenforge::cf_design::{InfillKind, Solid};
 use cortenforge::mesh::{io, measure, repair};
 use cortenforge::sim::bridge::nalgebra::{UnitQuaternion, Vector3};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::tools::mesh::detect_supported_format;
 
 use crate::tools::{
     McpTool, ToolContext, ToolError, json_f64, parse_args, require_finite, require_non_neg_finite,
@@ -18,9 +22,16 @@ pub const MAX_CSG_DEPTH: usize = 64;
 pub const MAX_CSG_NODES: usize = 512;
 /// Maximum estimated voxel grid cells before refusing to mesh (prevents OOM).
 pub const MAX_MESH_VOXELS: u32 = 4_000_000;
+/// Tighter voxel grid budget when `infill` ops are present (periodic lattices
+/// defeat interval pruning and allocate denser edge/corner caches).
+pub const MAX_INFILL_MESH_VOXELS: u32 = 500_000;
 /// Maximum `infill` operations allowed in one CSG tree (prevents exponential
 /// cloning of child subtrees).
 pub const MAX_CSG_INFILL_OPS: usize = 4;
+/// Minimum well-conditioned uniform scale factor (`1.0 / factor` stays finite).
+const MIN_SCALE_FACTOR: f64 = 1e-9;
+/// Maximum well-conditioned uniform scale factor.
+const MAX_SCALE_FACTOR: f64 = 1e9;
 
 /// Declarative CSG / SDF solid specification accepted by `design_solid_to_mesh`.
 #[derive(Debug, Clone, Deserialize)]
@@ -176,9 +187,18 @@ impl McpTool for DesignSolidToMeshTool {
             )));
         }
 
+        if let Some(ref raw_out) = req.output_path {
+            let _ = detect_supported_format(Path::new(raw_out), raw_out)?;
+        }
+
         let mut budget = BuildBudget::default();
         let solid = build_solid(&req.solid, 0, &mut budget)?;
-        check_voxel_budget(&solid, tol)?;
+        let voxel_cap = if budget.infill_ops > 0 {
+            MAX_INFILL_MESH_VOXELS
+        } else {
+            MAX_MESH_VOXELS
+        };
+        check_voxel_budget(&solid, tol, voxel_cap)?;
 
         let attributed = if mesher_name == "dual_contouring" {
             solid.mesh_dc(tol)
@@ -191,7 +211,7 @@ impl McpTool for DesignSolidToMeshTool {
             let resolved = ctx.root().resolve_write(raw_out)?;
             io::save_mesh(&indexed, &resolved)
                 .map_err(|e| ToolError::Execution(format!("failed to save mesh: {e}")))?;
-            Some(resolved.display().to_string())
+            Some(ctx.root().relative_display(&resolved))
         } else {
             None
         };
@@ -367,6 +387,11 @@ fn build_modifier(
         }
         SolidSpec::Scale { child, factor } => {
             let f = require_pos_finite("factor", *factor)?;
+            if !(MIN_SCALE_FACTOR..=MAX_SCALE_FACTOR).contains(&f) {
+                return Err(ToolError::InvalidInput(format!(
+                    "`scale.factor` must be in [{MIN_SCALE_FACTOR:e}, {MAX_SCALE_FACTOR:e}], got {f}"
+                )));
+            }
             Ok(build_solid(child, depth + 1, budget)?.scale_uniform(f))
         }
         SolidSpec::Shell { child, thickness } => {
@@ -422,12 +447,22 @@ fn build_modifier(
     }
 }
 
-fn check_voxel_budget(solid: &Solid, tolerance: f64) -> Result<(), ToolError> {
+fn check_voxel_budget(solid: &Solid, tolerance: f64, max_voxels: u32) -> Result<(), ToolError> {
     let Some(bounds) = solid.bounds() else {
         return Err(ToolError::InvalidInput(
             "solid has unbounded geometry and cannot be meshed".to_owned(),
         ));
     };
+    if !bounds.min.iter().all(|v| v.is_finite()) || !bounds.max.iter().all(|v| v.is_finite()) {
+        return Err(ToolError::InvalidInput(
+            "solid bounding box is non-finite".to_owned(),
+        ));
+    }
+    if bounds.min.x > bounds.max.x || bounds.min.y > bounds.max.y || bounds.min.z > bounds.max.z {
+        return Err(ToolError::InvalidInput(
+            "solid has empty bounding box (e.g. disjoint intersection)".to_owned(),
+        ));
+    }
     let lip = solid.lipschitz_factor();
     if !lip.is_finite() || lip <= 0.0 {
         return Err(ToolError::InvalidInput(
@@ -448,13 +483,13 @@ fn check_voxel_budget(solid: &Solid, tolerance: f64) -> Result<(), ToolError> {
         ));
     }
     let dims = [size.x / cell_size, size.y / cell_size, size.z / cell_size];
-    let max_cells = u64::from(MAX_MESH_VOXELS);
-    let max_cells_f64 = f64::from(MAX_MESH_VOXELS);
+    let max_cells = u64::from(max_voxels);
+    let max_cells_f64 = f64::from(max_voxels);
     let mut voxels: u64 = 1;
     for d in dims {
         if !d.is_finite() || d > max_cells_f64 {
             return Err(ToolError::InvalidInput(format!(
-                "tolerance {tolerance} exceeds maximum meshing grid budget ({MAX_MESH_VOXELS} cells); increase `tolerance`"
+                "tolerance {tolerance} exceeds maximum meshing grid budget ({max_voxels} cells); increase `tolerance`"
             )));
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -462,7 +497,7 @@ fn check_voxel_budget(solid: &Solid, tolerance: f64) -> Result<(), ToolError> {
         voxels = voxels.saturating_mul(n);
         if voxels > max_cells {
             return Err(ToolError::InvalidInput(format!(
-                "estimated voxel grid ({voxels} cells) exceeds safety limit ({MAX_MESH_VOXELS}); increase `tolerance`"
+                "estimated voxel grid ({voxels} cells) exceeds safety limit ({max_voxels}); increase `tolerance`"
             )));
         }
     }

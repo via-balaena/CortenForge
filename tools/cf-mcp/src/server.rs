@@ -1,4 +1,4 @@
-//! Stateful stdio MCP server dispatching JSON-RPC 2.0 requests to registered
+//! Stdio MCP server dispatching JSON-RPC 2.0 requests to registered
 //! [`McpTool`] implementations.
 
 use std::collections::BTreeMap;
@@ -335,36 +335,53 @@ fn read_line_limited<R: BufRead>(
     max_bytes: usize,
 ) -> std::io::Result<LineRead> {
     out.clear();
+    // Allow one extra byte while buffering so a CRLF line whose payload is
+    // exactly `max_bytes` does not overflow before trailing `\r` is stripped.
+    let buf_cap = max_bytes.saturating_add(1);
     let mut exceeded = false;
     let mut saw_any = false;
 
     loop {
-        let chunk = reader.fill_buf()?;
+        let chunk = match reader.fill_buf() {
+            Ok(c) => c,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
         if chunk.is_empty() {
-            return if saw_any {
-                Ok(if exceeded {
-                    LineRead::TooLong
-                } else {
-                    LineRead::Line
-                })
+            if !saw_any {
+                return Ok(LineRead::Eof);
+            }
+            if !exceeded && out.len() > max_bytes {
+                exceeded = true;
+                out.clear();
+            }
+            return Ok(if exceeded {
+                LineRead::TooLong
             } else {
-                Ok(LineRead::Eof)
-            };
+                LineRead::Line
+            });
         }
         saw_any = true;
 
         if let Some(nl_pos) = chunk.iter().position(|&b| b == b'\n') {
             let segment = &chunk[..nl_pos];
             if !exceeded {
-                if out.len().saturating_add(segment.len()) > max_bytes {
+                if out.len().saturating_add(segment.len()) > buf_cap {
                     exceeded = true;
+                    out.clear();
                 } else {
                     out.extend_from_slice(segment);
                 }
             }
             reader.consume(nl_pos + 1);
-            if out.last() == Some(&b'\r') {
-                out.pop();
+            if !exceeded {
+                if out.last() == Some(&b'\r') {
+                    out.pop();
+                }
+                if out.len() > max_bytes {
+                    exceeded = true;
+                    out.clear();
+                }
             }
             return Ok(if exceeded {
                 LineRead::TooLong
@@ -375,7 +392,7 @@ fn read_line_limited<R: BufRead>(
 
         let len = chunk.len();
         if !exceeded {
-            if out.len().saturating_add(len) > max_bytes {
+            if out.len().saturating_add(len) > buf_cap {
                 exceeded = true;
                 out.clear();
             } else {

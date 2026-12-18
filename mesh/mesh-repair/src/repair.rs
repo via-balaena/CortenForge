@@ -339,7 +339,14 @@ pub fn weld_vertices(mesh: &mut IndexedMesh, epsilon: f64) -> usize {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let neighbor_cell = (cell.0 + dx, cell.1 + dy, cell.2 + dz);
+                    let (Some(nx), Some(ny), Some(nz)) = (
+                        cell.0.checked_add(dx),
+                        cell.1.checked_add(dy),
+                        cell.2.checked_add(dz),
+                    ) else {
+                        continue;
+                    };
+                    let neighbor_cell = (nx, ny, nz);
 
                     if let Some(candidates) = spatial_hash.get(&neighbor_cell) {
                         for &other_idx in candidates {

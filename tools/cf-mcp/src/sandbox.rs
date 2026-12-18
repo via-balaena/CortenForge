@@ -37,12 +37,10 @@ pub enum SandboxError {
     },
 
     /// The resolved path escapes the configured workspace root.
-    #[error("path `{path}` escapes workspace root `{root}`")]
+    #[error("path `{path}` escapes workspace root")]
     OutsideRoot {
         /// Raw caller-supplied path string.
         path: String,
-        /// Canonical workspace root.
-        root: PathBuf,
     },
 
     /// Writing through an existing symlink is refused to prevent symlink escape.
@@ -116,18 +114,36 @@ impl WorkspaceRoot {
         &self.canonical_root
     }
 
+    /// Format a canonical path under this root as a workspace-relative string
+    /// (with forward slashes) so tool outputs do not disclose host paths.
+    #[must_use]
+    pub fn relative_display(&self, canonical_path: &Path) -> String {
+        let rel = canonical_path
+            .strip_prefix(&self.canonical_root)
+            .unwrap_or(canonical_path);
+        rel.components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     /// Resolve an existing readable file path strictly inside this workspace root.
     ///
-    /// Relative paths are resolved against [`Self::path`]. Symlinks are
-    /// resolved via `fs::canonicalize` and rejected if their canonical target
-    /// escapes the root.
+    /// Relative paths are resolved against [`Self::path`]. Lexical confinement
+    /// is verified *before* any filesystem syscall so outside paths cannot be
+    /// probed for existence or permissions. Symlinks are resolved via
+    /// `fs::canonicalize` and rejected if their canonical target escapes the
+    /// root.
     ///
     /// # Errors
     /// Returns [`SandboxError`] if `raw` is malformed, missing, not a regular
     /// file, or resolves outside [`Self::path`].
     pub fn resolve_read(&self, raw: &str) -> Result<PathBuf, SandboxError> {
         validate_raw_path(raw)?;
-        let candidate = self.join_candidate(raw);
+        let candidate = self.lexical_confine(raw)?;
         let canonical =
             fs::canonicalize(&candidate).map_err(|e| SandboxError::NotReadableFile {
                 path: raw.to_owned(),
@@ -136,7 +152,6 @@ impl WorkspaceRoot {
         if !canonical.starts_with(&self.canonical_root) {
             return Err(SandboxError::OutsideRoot {
                 path: raw.to_owned(),
-                root: self.canonical_root.clone(),
             });
         }
         let meta = fs::metadata(&canonical).map_err(|source| SandboxError::Io {
@@ -155,12 +170,14 @@ impl WorkspaceRoot {
     /// Resolve a writable output file path strictly inside this workspace root.
     ///
     /// Creates missing intermediate subdirectories inside the root if needed
-    /// after verifying every ancestor stays within [`Self::path`]. Refuses to
-    /// overwrite an existing symlink or directory.
+    /// after verifying lexical and canonical confinement within [`Self::path`].
+    /// Refuses to overwrite an existing symlink, directory, FIFO, socket, or
+    /// other non-regular file.
     ///
     /// # Errors
     /// Returns [`SandboxError`] if `raw` is malformed, resolves outside
-    /// [`Self::path`], targets a symlink or directory, or parent creation fails.
+    /// [`Self::path`], targets a symlink or non-regular file, or parent
+    /// creation fails.
     pub fn resolve_write(&self, raw: &str) -> Result<PathBuf, SandboxError> {
         validate_raw_path(raw)?;
         if raw.ends_with('/')
@@ -177,7 +194,7 @@ impl WorkspaceRoot {
                 reason: "output path must name a file, not a directory, `.`, or `..`".to_owned(),
             });
         }
-        let candidate = self.join_candidate(raw);
+        let candidate = self.lexical_confine(raw)?;
 
         // Extract and validate final filename component lexically.
         let file_name = candidate
@@ -215,6 +232,12 @@ impl WorkspaceRoot {
                     reason: "output path is an existing directory".to_owned(),
                 });
             }
+            if !meta.file_type().is_file() {
+                return Err(SandboxError::InvalidPath {
+                    path: raw.to_owned(),
+                    reason: "output path is not a regular file".to_owned(),
+                });
+            }
         }
         Ok(final_path)
     }
@@ -240,7 +263,6 @@ impl WorkspaceRoot {
                 _ => {
                     return Err(SandboxError::OutsideRoot {
                         path: raw.to_owned(),
-                        root: self.canonical_root.clone(),
                     });
                 }
             }
@@ -263,7 +285,6 @@ impl WorkspaceRoot {
         if !canonical_ancestor.starts_with(&self.canonical_root) {
             return Err(SandboxError::OutsideRoot {
                 path: raw.to_owned(),
-                root: self.canonical_root.clone(),
             });
         }
         if !canonical_ancestor.is_dir() {
@@ -291,10 +312,64 @@ impl WorkspaceRoot {
         if !canonical_parent.starts_with(&self.canonical_root) {
             return Err(SandboxError::OutsideRoot {
                 path: raw.to_owned(),
-                root: self.canonical_root.clone(),
             });
         }
         Ok(canonical_parent)
+    }
+
+    /// Normalize `raw` purely lexically (no filesystem syscalls) and verify
+    /// that the resulting path stays inside `self.canonical_root`.
+    fn lexical_confine(&self, raw: &str) -> Result<PathBuf, SandboxError> {
+        let p = Path::new(raw);
+        if p.is_absolute() {
+            let mut normalized = PathBuf::new();
+            for comp in p.components() {
+                match comp {
+                    Component::Prefix(pref) => normalized.push(pref.as_os_str()),
+                    Component::RootDir => normalized.push(comp.as_os_str()),
+                    Component::CurDir => {}
+                    Component::Normal(part) => normalized.push(part),
+                    Component::ParentDir => {
+                        if !normalized.pop() {
+                            return Err(SandboxError::OutsideRoot {
+                                path: raw.to_owned(),
+                            });
+                        }
+                    }
+                }
+            }
+            if !normalized.starts_with(&self.canonical_root) {
+                return Err(SandboxError::OutsideRoot {
+                    path: raw.to_owned(),
+                });
+            }
+            return Ok(normalized);
+        }
+
+        let mut rel_parts: Vec<&std::ffi::OsStr> = Vec::new();
+        for comp in p.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(part) => rel_parts.push(part),
+                Component::ParentDir => {
+                    if rel_parts.pop().is_none() {
+                        return Err(SandboxError::OutsideRoot {
+                            path: raw.to_owned(),
+                        });
+                    }
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(SandboxError::OutsideRoot {
+                        path: raw.to_owned(),
+                    });
+                }
+            }
+        }
+        let mut out = self.canonical_root.clone();
+        for part in rel_parts {
+            out.push(part);
+        }
+        Ok(out)
     }
 
     /// Read a UTF-8 text file inside the workspace root with a strict byte limit.
@@ -340,15 +415,6 @@ impl WorkspaceRoot {
             path: raw.to_owned(),
             reason: format!("file is not valid UTF-8: {e}"),
         })
-    }
-
-    fn join_candidate(&self, raw: &str) -> PathBuf {
-        let p = Path::new(raw);
-        if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            self.canonical_root.join(p)
-        }
     }
 }
 

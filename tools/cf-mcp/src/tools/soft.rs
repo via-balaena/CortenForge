@@ -2,6 +2,7 @@
 //! capability discovery (`sdk_info`) MCP tools.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use cortenforge::mesh::io;
 use cortenforge::mesh::types::{Bounded, FieldLocation, FieldResult, Point3, TetMesh, Vector3};
@@ -11,7 +12,16 @@ use cortenforge::sim::soft::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::tools::mesh::detect_supported_format;
+
 use crate::tools::{McpTool, ToolContext, ToolError, json_f64, parse_args};
+
+/// Maximum vertices accepted by `soft_tet_mesh_inspect`.
+const MAX_SOFT_VERTICES: usize = 250_000;
+/// Maximum tetrahedra accepted by `soft_tet_mesh_inspect`.
+const MAX_SOFT_TETS: usize = 1_000_000;
+/// Maximum named field channels accepted by `soft_tet_mesh_inspect`.
+const MAX_SOFT_FIELDS: usize = 64;
 
 // =============================================================================
 // 1. soft_tet_mesh_inspect
@@ -71,7 +81,32 @@ impl McpTool for SoftTetMeshInspectTool {
             "properties": {
                 "tet_mesh": {
                     "type": "object",
-                    "description": "Inline Tet4 volumetric mesh: { vertices: [[x,y,z], ...], tets: [[a,b,c,d], ...], cell_groups?: { name: [tet_idx...] }, boundary_groups?: { name: [[a,b,c]...] } }."
+                    "required": ["vertices", "tets"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "vertices": {
+                            "type": "array",
+                            "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                            "description": "3D vertex positions [[x, y, z], ...]."
+                        },
+                        "tets": {
+                            "type": "array",
+                            "items": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 4, "maxItems": 4 },
+                            "description": "Right-handed Tet4 vertex index quadruples [[a, b, c, d], ...]."
+                        },
+                        "cell_groups": {
+                            "type": "object",
+                            "additionalProperties": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+                        },
+                        "boundary_groups": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 3, "maxItems": 3 }
+                            }
+                        }
+                    },
+                    "description": "Inline Tet4 volumetric mesh (mutually exclusive with `path`)."
                 },
                 "path": {
                     "type": "string",
@@ -79,7 +114,21 @@ impl McpTool for SoftTetMeshInspectTool {
                 },
                 "fields": {
                     "type": "object",
-                    "description": "Optional map of field name -> { location: \"vertex\"|\"cell\", unit?: string, scalars?: [f64...], vectors?: [[x,y,z]...] } to validate and project onto the boundary surface."
+                    "additionalProperties": {
+                        "type": "object",
+                        "required": ["location"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "location": { "type": "string", "enum": ["vertex", "cell"] },
+                            "unit": { "type": "string" },
+                            "scalars": { "type": "array", "items": { "type": "number" } },
+                            "vectors": {
+                                "type": "array",
+                                "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                            }
+                        }
+                    },
+                    "description": "Optional map of field name -> scalar or vector channel to validate and project onto the boundary surface."
                 },
                 "boundary_output_path": {
                     "type": "string",
@@ -91,41 +140,18 @@ impl McpTool for SoftTetMeshInspectTool {
 
     fn call(&self, ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
         let req: SoftTetMeshInspectArgs = parse_args(args)?;
-        let raw_mesh = match (req.tet_mesh, req.path.as_deref()) {
-            (Some(inline), None) => inline,
-            (None, Some(rel)) => {
-                let text = ctx
-                    .root()
-                    .read_to_string_limited(rel, ctx.max_file_bytes())?;
-                serde_json::from_str(&text)
-                    .map_err(|e| ToolError::InvalidInput(format!("invalid tet_mesh JSON: {e}")))?
-            }
-            (Some(_), Some(_)) => {
-                return Err(ToolError::InvalidInput(
-                    "specify either inline `tet_mesh` or `path`, not both".to_owned(),
-                ));
-            }
-            (None, None) => {
-                return Err(ToolError::InvalidInput(
-                    "must provide either inline `tet_mesh` or `path`".to_owned(),
-                ));
-            }
-        };
-
-        let mut tet_mesh = TetMesh::new(
-            raw_mesh
-                .vertices
-                .into_iter()
-                .map(|[x, y, z]| Point3::new(x, y, z))
-                .collect(),
-            raw_mesh.tets,
-        )
-        .map_err(|e| ToolError::InvalidInput(format!("invalid TetMesh: {e}")))?;
-        tet_mesh.cell_groups = raw_mesh.cell_groups;
-        tet_mesh.boundary_groups = raw_mesh.boundary_groups;
-        tet_mesh
-            .validate()
-            .map_err(|e| ToolError::InvalidInput(format!("invalid TetMesh: {e}")))?;
+        if let Some(ref out_rel) = req.boundary_output_path {
+            let _ = detect_supported_format(Path::new(out_rel), out_rel)?;
+        }
+        if let Some(ref fields) = req.fields
+            && fields.len() > MAX_SOFT_FIELDS
+        {
+            return Err(ToolError::InvalidInput(format!(
+                "`fields` has {} entries, exceeding safety limit ({MAX_SOFT_FIELDS})",
+                fields.len()
+            )));
+        }
+        let tet_mesh = load_and_validate_tet_mesh(ctx, req.tet_mesh, req.path.as_deref())?;
 
         let mat = NeoHookean::from_young_poisson(1.0e5, 0.3);
         let mats = vec![mat; tet_mesh.tet_count()];
@@ -160,7 +186,7 @@ impl McpTool for SoftTetMeshInspectTool {
             let out_path = ctx.root().resolve_write(out_rel)?;
             io::save_mesh(&projected_surface.geometry, &out_path)
                 .map_err(|e| ToolError::Execution(format!("failed to save boundary mesh: {e}")))?;
-            Some(out_path.display().to_string())
+            Some(ctx.root().relative_display(&out_path))
         } else {
             None
         };
@@ -188,6 +214,62 @@ impl McpTool for SoftTetMeshInspectTool {
             }
         }))
     }
+}
+
+fn load_and_validate_tet_mesh(
+    ctx: &ToolContext<'_>,
+    inline: Option<TetMeshJson>,
+    path: Option<&str>,
+) -> Result<TetMesh, ToolError> {
+    let raw_mesh = match (inline, path) {
+        (Some(mesh), None) => mesh,
+        (None, Some(rel)) => {
+            let text = ctx
+                .root()
+                .read_to_string_limited(rel, ctx.max_file_bytes())?;
+            serde_json::from_str(&text)
+                .map_err(|e| ToolError::InvalidInput(format!("invalid tet_mesh JSON: {e}")))?
+        }
+        (Some(_), Some(_)) => {
+            return Err(ToolError::InvalidInput(
+                "specify either inline `tet_mesh` or `path`, not both".to_owned(),
+            ));
+        }
+        (None, None) => {
+            return Err(ToolError::InvalidInput(
+                "must provide either inline `tet_mesh` or `path`".to_owned(),
+            ));
+        }
+    };
+
+    if raw_mesh.vertices.len() > MAX_SOFT_VERTICES {
+        return Err(ToolError::InvalidInput(format!(
+            "TetMesh has {} vertices, exceeding safety limit ({MAX_SOFT_VERTICES})",
+            raw_mesh.vertices.len()
+        )));
+    }
+    if raw_mesh.tets.len() > MAX_SOFT_TETS {
+        return Err(ToolError::InvalidInput(format!(
+            "TetMesh has {} tets, exceeding safety limit ({MAX_SOFT_TETS})",
+            raw_mesh.tets.len()
+        )));
+    }
+
+    let mut tet_mesh = TetMesh::new(
+        raw_mesh
+            .vertices
+            .into_iter()
+            .map(|[x, y, z]| Point3::new(x, y, z))
+            .collect(),
+        raw_mesh.tets,
+    )
+    .map_err(|e| ToolError::InvalidInput(format!("invalid TetMesh: {e}")))?;
+    tet_mesh.cell_groups = raw_mesh.cell_groups;
+    tet_mesh.boundary_groups = raw_mesh.boundary_groups;
+    tet_mesh
+        .validate()
+        .map_err(|e| ToolError::InvalidInput(format!("invalid TetMesh: {e}")))?;
+    Ok(tet_mesh)
 }
 
 fn build_field_result(

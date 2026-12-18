@@ -4,6 +4,8 @@
 //! `notifications/initialized`, `ping`, `tools/list`, `tools/call`) with zero
 //! external async/network framework dependencies.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -66,7 +68,7 @@ impl RpcError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonRpcResponse {
     /// Always `"2.0"`.
-    pub jsonrpc: &'static str,
+    pub jsonrpc: Cow<'static, str>,
     /// Echoed request ID (or `null` for parse / invalid-request errors).
     pub id: JsonRpcId,
     /// Successful response payload (mutually exclusive with `error`).
@@ -82,7 +84,7 @@ impl JsonRpcResponse {
     #[must_use]
     pub const fn ok(id: JsonRpcId, result: Value) -> Self {
         Self {
-            jsonrpc: "2.0",
+            jsonrpc: Cow::Borrowed("2.0"),
             id,
             result: Some(result),
             error: None,
@@ -93,7 +95,7 @@ impl JsonRpcResponse {
     #[must_use]
     pub const fn err(id: JsonRpcId, error: RpcError) -> Self {
         Self {
-            jsonrpc: "2.0",
+            jsonrpc: Cow::Borrowed("2.0"),
             id,
             result: None,
             error: Some(error),
@@ -190,7 +192,7 @@ pub(crate) fn parse_incoming(value: Value) -> Result<IncomingMessage, (JsonRpcId
             return Err((
                 err_id,
                 RpcError::new(
-                    ERR_INVALID_PARAMS,
+                    ERR_INVALID_REQUEST,
                     "`params` must be a JSON object, array, or omitted",
                 ),
             ));
