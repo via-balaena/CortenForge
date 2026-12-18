@@ -1945,10 +1945,15 @@ impl CoDesignProblem for Normalized<'_> {
             .map(|(&g, &x)| {
                 let dx_dp = if self.log_space { x } else { 1.0 };
                 let dg = dx_dp * g;
-                if dg.is_finite() {
+                if dg.is_finite() && (dg.abs() >= f64::MIN_POSITIVE || g == 0.0) {
                     self.loss_scale * dg
                 } else {
-                    (self.loss_scale * dx_dp) * g
+                    let s_dx = self.loss_scale * dx_dp;
+                    if s_dx.is_finite() {
+                        s_dx * g
+                    } else {
+                        self.loss_scale * dg
+                    }
                 }
             })
             .collect();

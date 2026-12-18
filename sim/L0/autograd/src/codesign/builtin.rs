@@ -2814,7 +2814,8 @@ mod tests {
         let err_lin_loss = norm_lin.try_evaluate_loss(&[f64::NAN, 0.0]).unwrap_err();
         assert!(!err_lin_loss.reason.contains("log_space"));
 
-        // Intermediate `loss_scale * x` overflow avoided when `x * g` is finite.
+        // Intermediate `loss_scale * x` overflow avoided when `x * g` is finite,
+        // and intermediate `x * g` underflow avoided when `loss_scale * x` is finite.
         let tiny_grad = ConstGradProb {
             loss: 0.0,
             grad: 1e-300,
@@ -2823,6 +2824,15 @@ mod tests {
         let norm_scale = Normalized::new(&tiny_grad, 1e200, true); // loss_scale = 1e200
         let (_, grad) = norm_scale.try_evaluate(&[1e200_f64.ln()]).unwrap();
         assert!(grad[0].is_finite() && (grad[0] - 1e100).abs() / 1e100 < 1e-12);
+
+        let subnormal_grad = ConstGradProb {
+            loss: 0.0,
+            grad: 1e-163,
+            lower_bound: Some(0.0),
+        };
+        let norm_underflow = Normalized::new(&subnormal_grad, 1e308, true);
+        let (_, grad_u) = norm_underflow.try_evaluate(&[1e-163_f64.ln()]).unwrap();
+        assert!(grad_u[0].is_finite() && (grad_u[0] - 1e-18).abs() / 1e-18 < 1e-12);
 
         // `fd_derivative` handles numerator overflow `fp - fm == +inf` when `dx > 1.0`.
         let g = super::super::fd_derivative(0.0, 0.0, Some((10.0, 1e308)), Some((-10.0, -1e308)));
