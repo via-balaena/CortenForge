@@ -1888,6 +1888,69 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     // Server remains healthy after caught engine panics.
     let after_panic = call_tool_ok(&server, "sdk_info", json!({}));
     assert_eq!(after_panic["headless"], true);
+
+    // Sparse Jacobian (`nJmom` / `nJfe` / `nM`) and `key_ctrl` / `springyield` plasticity budgets.
+    let so3_njmom_bomb = format!(
+        r#"<mujoco><size memory="1M"/><worldbody><replicate count="333"><body name="b"><freejoint/><geom type="sphere" size="0.1"/><site name="s0"/><site name="s1"/></body></replicate></worldbody><actuator>{}</actuator></mujoco>"#,
+        r#"<general gaintype="so3" biastype="so3" dyntype="none" gainprm="0" site="s0" refsite="s1"/>"#
+            .repeat(6)
+    );
+    let err_so3_njmom = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": so3_njmom_bomb }),
+    );
+    assert!(
+        err_so3_njmom.contains("safety limit"),
+        "got: {err_so3_njmom}"
+    );
+
+    let key_ctrl_plastic_bomb = format!(
+        r#"<mujoco><size nkey="1000" memory="1M"/><worldbody><replicate count="1000"><body name="b"><joint name="h" type="hinge" springyield="1"/><geom type="sphere" size="0.1"/></body></replicate></worldbody><tendon>{}</tendon><actuator>{}</actuator></mujoco>"#,
+        r#"<fixed springyield="1"><joint joint="h" coef="1"/></fixed>"#.repeat(2),
+        r#"<general gaintype="so3" biastype="so3" dyntype="none" gainprm="0" input="quat" joint="h"/>"#
+            .repeat(2)
+    );
+    let err_key_ctrl = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": key_ctrl_plastic_bomb }),
+    );
+    assert!(err_key_ctrl.contains("safety limit"), "got: {err_key_ctrl}");
+
+    // `sim_inspect_model` lists `0..nactuator` (not `0..nu`) for multi-input and 0-input actuators.
+    let ori_insp = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "xml": r#"<mujoco><worldbody><body name="b"><joint name="j" type="ball"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><orientation name="ori" joint="j" input="quat" kp="1"/></actuator></mujoco>"#
+        }),
+    );
+    assert_eq!(ori_insp["dimensions"]["nactuator"], 1);
+    assert_eq!(ori_insp["dimensions"]["nu"], 4);
+    assert_eq!(ori_insp["actuators"], json!(["ori"]));
+
+    let dc_insp = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "xml": r#"<mujoco><worldbody><body name="b"><joint name="h" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><actuator><dcmotor name="dc0" joint="h" input="none" motorconst="1" resistance="1"/></actuator></mujoco>"#
+        }),
+    );
+    assert_eq!(dc_insp["dimensions"]["nactuator"], 1);
+    assert_eq!(dc_insp["dimensions"]["nu"], 0);
+    assert_eq!(dc_insp["actuators"], json!(["dc0"]));
+
+    // Case-insensitive `<ROBOT>` URDF root honors `<mujoco><size memory="1M"/>`.
+    let upper_urdf = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "xml": r#"<ROBOT name="r"><mujoco><size memory="1M"/></mujoco><link name="base"><inertial><mass value="1"/><inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/></inertial></link></ROBOT>"#,
+            "format": "urdf"
+        }),
+    );
+    assert_eq!(upper_urdf["dimensions"]["nbody"], 1);
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

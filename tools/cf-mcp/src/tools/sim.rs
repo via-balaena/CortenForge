@@ -107,6 +107,8 @@ const MAX_XML_SKIN_TOKENS_TOTAL: u64 = 64_000;
 const MAX_XML_LENGTHRANGE_STEPS: u32 = 4_000;
 /// Maximum cumulative `<compiler><lengthrange>` integration steps across all targeted actuators.
 const MAX_XML_LENGTHRANGE_TOTAL_STEPS: u64 = 50_000;
+/// Maximum cumulative sparse Jacobian / mass-matrix non-zeros (`nJmom`, `nJfe`, `nJten`, `nM`, `nD`, `nC`).
+const MAX_SIM_SPARSE_NNZ: u64 = 2_000_000;
 
 fn catch_sim_panic<T, F>(context: &str, f: F) -> Result<T, ToolError>
 where
@@ -201,6 +203,21 @@ fn make_checked_data(model: &MjModel) -> Result<MjData, ToolError> {
             model.narena
         )));
     }
+    let max_nnz = i64::try_from(MAX_SIM_SPARSE_NNZ).unwrap_or(2_000_000);
+    for (label, count) in [
+        ("nJmom", model.nJmom),
+        ("nJfe", model.nJfe),
+        ("nJten", model.nJten),
+        ("nM", model.nM),
+        ("nD", model.nD),
+        ("nC", model.nC),
+    ] {
+        if count > max_nnz {
+            return Err(ToolError::Execution(format!(
+                "compiled model sparse dimension `{label}` ({count}) exceeds safety limit ({MAX_SIM_SPARSE_NNZ})"
+            )));
+        }
+    }
     mujoco::try_make_data(model)
         .map_err(|e| ToolError::Execution(format!("failed to allocate simulation data: {e}")))
 }
@@ -237,6 +254,11 @@ struct XmlSafetyState {
     total_joints: u64,
     explicit_joint_dofs: u64,
     default_typed_joints: u64,
+    body_dof_stack: Vec<(u64, u64, usize)>,
+    active_chain_explicit_dofs: u64,
+    active_chain_untyped_joints: u64,
+    max_chain_explicit_dofs: u64,
+    max_chain_untyped_joints: u64,
     flexcomp_dofs: u64,
     total_geoms: u64,
     total_sdf_geoms: u64,
@@ -247,6 +269,8 @@ struct XmlSafetyState {
     raw_tendons: u64,
     raw_wraps: u64,
     raw_actuators: u64,
+    raw_wide_actuators: u64,
+    default_actuator_is_wide: bool,
     raw_lr_actuators: u64,
     default_actuator_is_lr: bool,
     explicit_raw_na: u64,
@@ -332,6 +356,11 @@ impl XmlSafetyState {
             total_joints: 0,
             explicit_joint_dofs: 0,
             default_typed_joints: 0,
+            body_dof_stack: Vec::new(),
+            active_chain_explicit_dofs: 0,
+            active_chain_untyped_joints: 0,
+            max_chain_explicit_dofs: 0,
+            max_chain_untyped_joints: 0,
             flexcomp_dofs: 0,
             total_geoms: 0,
             total_sdf_geoms: 0,
@@ -342,6 +371,8 @@ impl XmlSafetyState {
             raw_tendons: 0,
             raw_wraps: 0,
             raw_actuators: 0,
+            raw_wide_actuators: 0,
+            default_actuator_is_wide: false,
             raw_lr_actuators: 0,
             default_actuator_is_lr: false,
             explicit_raw_na: 0,
@@ -438,7 +469,7 @@ impl XmlSafetyState {
     fn is_valid_mujoco_child(&self, self_closing: bool) -> bool {
         let p = self.parent_path(self_closing);
         if self.is_urdf {
-            p.len() == 2 && p[0] == "robot" && p[1] == "mujoco"
+            p.len() == 2 && p[0].eq_ignore_ascii_case("robot") && p[1] == "mujoco"
         } else {
             p.len() == 1 && p[0] == "mujoco"
         }
@@ -447,7 +478,10 @@ impl XmlSafetyState {
     fn is_valid_lengthrange_parent(&self, self_closing: bool) -> bool {
         let p = self.parent_path(self_closing);
         if self.is_urdf {
-            p.len() == 3 && p[0] == "robot" && p[1] == "mujoco" && p[2] == "compiler"
+            p.len() == 3
+                && p[0].eq_ignore_ascii_case("robot")
+                && p[1] == "mujoco"
+                && p[2] == "compiler"
         } else {
             p.len() == 2 && p[0] == "mujoco" && p[1] == "compiler"
         }
@@ -563,6 +597,18 @@ fn reject_unsafe_xml(raw_xml: &str, is_urdf: bool) -> Result<(), ToolError> {
                 return Err(ToolError::InvalidInput(format!(
                     "malformed XML: unexpected closing tag `</{close_raw}>`"
                 )));
+            }
+            if close_raw == "body"
+                && state
+                    .body_dof_stack
+                    .last()
+                    .is_some_and(|&(_, _, d)| d == closing_depth)
+                && let Some((bd, bu, _)) = state.body_dof_stack.pop()
+            {
+                state.active_chain_explicit_dofs =
+                    state.active_chain_explicit_dofs.saturating_sub(bd);
+                state.active_chain_untyped_joints =
+                    state.active_chain_untyped_joints.saturating_sub(bu);
             }
             if close_raw == "replicate"
                 && state
@@ -842,6 +888,7 @@ fn check_actuator_child(
     state.raw_actuators = state.raw_actuators.saturating_add(1);
     record_inline_user_len(attrs, "nuser_actuator", state)?;
     let mut is_muscle_or_user = tag == "muscle";
+    let mut is_wide = tag == "orientation";
     let mut is_stateful = matches!(
         tag,
         "cylinder" | "muscle" | "intvelocity" | "dcmotor" | "pid" | "orientation"
@@ -856,10 +903,14 @@ fn check_actuator_child(
                 if matches!(lower.as_str(), "muscle" | "user") {
                     is_muscle_or_user = true;
                 }
+                if lower == "so3" {
+                    is_wide = true;
+                }
                 if k == "dyntype" && lower != "none" {
                     is_stateful = true;
                 }
             }
+            "site" | "refsite" | "body" | "cranksite" | "tendon" => is_wide = true,
             "actdim" => {
                 let t = v.trim();
                 if t != "-1" {
@@ -886,6 +937,9 @@ fn check_actuator_child(
     }
     if is_muscle_or_user {
         state.raw_lr_actuators = state.raw_lr_actuators.saturating_add(1);
+    }
+    if is_wide {
+        state.raw_wide_actuators = state.raw_wide_actuators.saturating_add(1);
     }
     if let Some(d) = explicit_actdim {
         state.explicit_raw_na = state.explicit_raw_na.saturating_add(d);
@@ -917,6 +971,9 @@ fn check_default_actuator_tag(
     if tag == "muscle" {
         state.default_actuator_is_lr = true;
     }
+    if tag == "orientation" {
+        state.default_actuator_is_wide = true;
+    }
     if matches!(
         tag,
         "cylinder" | "muscle" | "intvelocity" | "dcmotor" | "pid" | "orientation"
@@ -931,9 +988,15 @@ fn check_default_actuator_tag(
                 if matches!(lower.as_str(), "muscle" | "user") {
                     state.default_actuator_is_lr = true;
                 }
+                if lower == "so3" {
+                    state.default_actuator_is_wide = true;
+                }
                 if k == "dyntype" && lower != "none" {
                     state.max_default_actdim = state.max_default_actdim.max(5);
                 }
+            }
+            "site" | "refsite" | "body" | "cranksite" | "tendon" => {
+                state.default_actuator_is_wide = true;
             }
             "actdim" => {
                 let t = v.trim();
@@ -1050,6 +1113,9 @@ fn check_world_or_asset_tag(
         "lengthrange" => check_lengthrange_tag(attrs, self_closing, state),
         "body" | "link" => {
             record_inline_user_len(attrs, "nuser_body", state)?;
+            if tag == "body" && !self_closing && !state.in_default() {
+                state.body_dof_stack.push((0, 0, state.tag_depth()));
+            }
             state.total_bodies = state.total_bodies.saturating_add(mult);
             if state.total_bodies > u64::try_from(MAX_SIM_BODIES).unwrap_or(10_000) {
                 return Err(ToolError::InvalidInput(format!(
@@ -1310,8 +1376,23 @@ fn check_joint_tag(
         state.explicit_joint_dofs = state
             .explicit_joint_dofs
             .saturating_add(dofs.saturating_mul(mult));
+        if let Some((bd, _, _)) = state.body_dof_stack.last_mut() {
+            *bd = bd.saturating_add(dofs);
+            state.active_chain_explicit_dofs =
+                state.active_chain_explicit_dofs.saturating_add(dofs);
+            state.max_chain_explicit_dofs = state
+                .max_chain_explicit_dofs
+                .max(state.active_chain_explicit_dofs);
+        }
     } else {
         state.default_typed_joints = state.default_typed_joints.saturating_add(mult);
+        if let Some((_, bu, _)) = state.body_dof_stack.last_mut() {
+            *bu = bu.saturating_add(1);
+            state.active_chain_untyped_joints = state.active_chain_untyped_joints.saturating_add(1);
+            state.max_chain_untyped_joints = state
+                .max_chain_untyped_joints
+                .max(state.active_chain_untyped_joints);
+        }
     }
     let current_dofs = state.current_dofs();
     if current_dofs > u64::try_from(MAX_SIM_NV).unwrap_or(2_000) {
@@ -2170,15 +2251,20 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
         )));
     }
 
-    // `m.key_plastic` allocates up to 6 scalars per flex element (`CompiledFlex::plastic_num`).
-    let est_nplastic = est_flex_elems.saturating_mul(6);
+    // `m.key_plastic` allocates up to 10 scalars per 1D/3D flex element plus joint `nq` & tendon plasticity.
+    let est_nplastic = est_flex_elems
+        .saturating_mul(10)
+        .saturating_add(total_dofs.saturating_mul(2))
+        .saturating_add(eff_tendons.saturating_mul(2));
+    // `m.key_ctrl` allocates up to `4 * nactuator` (SO3 `quat` / 4-input `dcmotor`);
+    // `m.key_qpos + m.key_qvel` uses up to `3 * nv` for ball/free joints.
     let key_bytes = state
         .total_keys
         .saturating_mul(
             total_dofs
-                .saturating_mul(2)
+                .saturating_mul(3)
                 .saturating_add(total_na)
-                .saturating_add(eff_actuators)
+                .saturating_add(eff_actuators.saturating_mul(4))
                 .saturating_add(total_bodies.saturating_mul(7))
                 .saturating_add(est_nplastic)
                 .saturating_add(16),
@@ -2189,6 +2275,14 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
             "estimated keyframe buffer size ({key_bytes} bytes) exceeds safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
         )));
     }
+
+    check_sparse_jacobian_budget(
+        state,
+        total_dofs,
+        eff_actuators,
+        eff_tendons,
+        est_flex_elems,
+    )?;
 
     check_arena_budget(
         state,
@@ -2201,6 +2295,49 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
         eff_wraps,
         eff_equalities,
     )
+}
+
+fn check_sparse_jacobian_budget(
+    state: &XmlSafetyState,
+    total_dofs: u64,
+    eff_actuators: u64,
+    eff_tendons: u64,
+    est_flex_elems: u64,
+) -> Result<(), ToolError> {
+    let eff_wide_actuators = if state.default_actuator_is_wide {
+        eff_actuators
+    } else {
+        state
+            .raw_wide_actuators
+            .saturating_mul(state.total_replicate_product)
+    };
+    let est_njmom = eff_wide_actuators
+        .saturating_mul(total_dofs)
+        .saturating_mul(3)
+        .saturating_add(eff_actuators.saturating_mul(6));
+    let est_njten = eff_tendons.saturating_mul(total_dofs);
+    // 3D tets can contribute up to 6 edges per element (`~3 * est_flex_elems` upper bound).
+    let est_njfe = est_flex_elems.saturating_mul(3).saturating_mul(total_dofs);
+    let eff_chain_dofs = if state.is_urdf {
+        total_dofs
+    } else {
+        state.max_chain_explicit_dofs.saturating_add(
+            state
+                .max_chain_untyped_joints
+                .saturating_mul(state.max_default_joint_dofs),
+        )
+    };
+    let est_nm = total_dofs.saturating_mul(eff_chain_dofs.max(1));
+    let total_sparse_nnz = est_njmom
+        .saturating_add(est_njten)
+        .saturating_add(est_njfe)
+        .saturating_add(est_nm);
+    if total_sparse_nnz > MAX_SIM_SPARSE_NNZ {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated sparse Jacobian/mass-matrix non-zeros ({total_sparse_nnz}) exceed safety limit ({MAX_SIM_SPARSE_NNZ})"
+        )));
+    }
+    Ok(())
 }
 
 fn finalize_texture_budget(state: &XmlSafetyState) -> Result<(), ToolError> {
@@ -2316,9 +2453,9 @@ fn finalize_flex_budget(
             "model velocity DOFs ({total_dofs}) exceed safety limit ({MAX_SIM_NV})"
         )));
     }
-    // Upper bound on compiled flex elements (explicit elements + up to 6 tets/point on procedural flexcomps).
+    // Upper bound on compiled flex elements (`div_ceil(2)` covers 1D edges + up to 6 tets/point on procedural flexcomps).
     let est_flex_elems = eff_flex_elems
-        .div_ceil(3)
+        .div_ceil(2)
         .saturating_add(eff_flexcomp_points.saturating_mul(6));
     Ok((total_bodies, total_joints, total_dofs, est_flex_elems))
 }
@@ -2591,7 +2728,7 @@ impl McpTool for SimInspectModelTool {
 
         let nbody = usize::try_from(model.nbody).unwrap_or(0);
         let njnt = usize::try_from(model.njnt).unwrap_or(0);
-        let nu = usize::try_from(model.nu).unwrap_or(0);
+        let nactuator = usize::try_from(model.nactuator).unwrap_or(0);
         let nsensor = usize::try_from(model.nsensor).unwrap_or(0);
 
         let bodies: Vec<String> = (0..nbody)
@@ -2602,7 +2739,7 @@ impl McpTool for SimInspectModelTool {
                 views::joint_name(&model, i).map_or_else(|| format!("joint_{i}"), str::to_owned)
             })
             .collect();
-        let actuators: Vec<String> = (0..nu)
+        let actuators: Vec<String> = (0..nactuator)
             .map(|i| {
                 views::actuator_name(&model, i)
                     .map_or_else(|| format!("actuator_{i}"), str::to_owned)
@@ -2621,6 +2758,7 @@ impl McpTool for SimInspectModelTool {
                 "nq": model.nq,
                 "nv": model.nv,
                 "nu": model.nu,
+                "nactuator": model.nactuator,
                 "ngeom": model.ngeom,
                 "nsite": model.nsite,
                 "nsensor": model.nsensor,
