@@ -1500,6 +1500,52 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         "expected PLY header guard error, got: {err_ply_bomb}"
     );
 
+    // PLY grammar panic guard: >u64::MAX version and element counts rejected before ply-rs parses.
+    fs::write(
+        ws.path().join("ver_ovf.ply"),
+        "ply\nformat ascii 99999999999999999999.0\nend_header\n",
+    )
+    .expect("write ver_ovf ply");
+    let err_ply_ver = call_tool_err(&server, "mesh_inspect", json!({ "path": "ver_ovf.ply" }));
+    assert!(
+        err_ply_ver.contains("out of range") || err_ply_ver.contains("PLY"),
+        "got: {err_ply_ver}"
+    );
+    fs::write(
+        ws.path().join("cnt_ovf.ply"),
+        "ply\nformat ascii 1.0\nelement vertex 99999999999999999999\nend_header\n",
+    )
+    .expect("write cnt_ovf ply");
+    let err_ply_cnt = call_tool_err(&server, "mesh_inspect", json!({ "path": "cnt_ovf.ply" }));
+    assert!(
+        err_ply_cnt.contains("out of range") || err_ply_cnt.contains("PLY"),
+        "got: {err_ply_cnt}"
+    );
+
+    // PLY overlong property declaration rejected cleanly before DefaultElement cloning.
+    let long_prop_ply = format!(
+        "ply\nformat binary_little_endian 1.0\nelement vertex 10\nproperty uchar {}\nend_header\n",
+        "a".repeat(400)
+    );
+    fs::write(ws.path().join("long_prop.ply"), long_prop_ply).expect("write long_prop ply");
+    let err_long_prop = call_tool_err(&server, "mesh_inspect", json!({ "path": "long_prop.ply" }));
+    assert!(
+        err_long_prop.contains("maximum length"),
+        "got: {err_long_prop}"
+    );
+
+    // OBJ overlong object/group name rejected cleanly.
+    let long_obj = format!(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\no {}\nf 1 2 3\n",
+        "a".repeat(400)
+    );
+    fs::write(ws.path().join("long_obj.obj"), long_obj).expect("write long_obj");
+    let err_long_obj = call_tool_err(&server, "mesh_inspect", json!({ "path": "long_obj.obj" }));
+    assert!(
+        err_long_obj.contains("maximum length"),
+        "got: {err_long_obj}"
+    );
+
     // OBJ active-group guard: `g` directive exceeding 256 distinct groups rejected cleanly.
     let mut g_line = String::from("g");
     for k in 0..300 {
@@ -1595,22 +1641,39 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             .map(|_| r#"<geom type="sphere" size="0.1"/>"#)
             .collect::<String>()
     );
-    let oom_xmls: [&str; 15] = [
+    let replicated_sites = format!(
+        r#"<mujoco><size memory="1M" nuser_site="1024"/><worldbody><replicate count="1024"><body>{}</body></replicate></worldbody></mujoco>"#,
+        "<site/>".repeat(20)
+    );
+    let oom_xmls: &[&str] = &[
         r#"<mujoco><size memory="100G"/><worldbody/></mujoco>"#,
         r#"<mujoco><size nstack="500000000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><size njmax="100000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><size njmax="1200"/><worldbody/></mujoco>"#,
         r#"<mujoco><size nkey="100000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><size nuser_body="1000000000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><option iterations="2000000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><asset><hfield name="h" nrow="46340" ncol="46340" size="1 1 1 1"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="26000" height="26000"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t0" type="cube" builtin="flat" width="4096"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><default><texture width="4000"/></default><asset><texture name="t" type="2d" builtin="flat" height="4000"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><worldbody><replicate count="100"><replicate count="100"><body name="b"><geom type="sphere" size="0.1"/></body></replicate></replicate></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="400"><body><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><joint/><joint/><joint/></body></replicate></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="500 500 500" spacing=".1 .1 .1"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><flexcomp name="f" type="grid" dim="3" count="7 7 7" spacing="1 1 1"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><flexcomp name="f" type="grid" dim="3" count="3 3 3" spacing="1 1 1" dof="quadratic" cellcount="5 5 5"/></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="2 2 2" dof="trilinear" cellcount="500 500 500"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><flexcomp name="f" dim="3"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="10"><flexcomp name="f"/></replicate></worldbody></mujoco>"#,
+        r#"<mujoco><asset><mesh name="m1" builtin="supersphere" params="64 1 1"/></asset><worldbody><flexcomp type="mesh" name="f" mesh="m1" dim="2"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><replicate count="350"><body><joint/></body></replicate></worldbody><default><joint type="free"/></default></mujoco>"#,
+        r#"<mujoco><deformable><flex name="f" cellcount="10 10 10" dof="quadratic" body="world" element="0 1 2"/></deformable><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="32" height="32" nchannel="99"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><mesh name="m0" builtin="supersphere" params="2800 1 1"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><default><mesh params="2800 1 1"/></default><asset><mesh name="m0" builtin="supersphere"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><custom><numeric name="n0" size="10000000"/></custom><worldbody/></mujoco>"#,
         &repeated_hfields,
+        &replicated_sites,
     ];
     for bomb in oom_xmls {
         let err = call_tool_err(&server, "sim_inspect_model", json!({ "xml": bomb }));
@@ -1619,6 +1682,15 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             "expected OOM safety guard for `{bomb}`, got: {err}"
         );
     }
+    let err_entity_builtin = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><asset><mesh name="m" builtin="&#x73;upersphere" params="256 1 1"/></asset><worldbody/></mujoco>"# }),
+    );
+    assert!(
+        err_entity_builtin.contains("character entities"),
+        "got: {err_entity_builtin}"
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

@@ -48,6 +48,12 @@ use crate::error::{IoError, IoResult};
 
 /// Maximum distinct active face groups permitted on a single OBJ `g` directive.
 const MAX_OBJ_ACTIVE_GROUPS: usize = 256;
+/// Maximum byte length of a single OBJ group (`g`/`o`) identifier.
+const MAX_OBJ_GROUP_NAME_BYTES: usize = 256;
+/// Maximum distinct named face groups permitted across an OBJ file.
+const MAX_OBJ_DISTINCT_GROUPS: usize = 65_536;
+/// Maximum total triangulated faces permitted in a single OBJ file.
+const MAX_OBJ_FACES: usize = 4_000_000;
 /// Maximum cumulative face-to-group assignments permitted across an OBJ file
 /// (prevents quadratic `groups × faces` memory amplification).
 const MAX_OBJ_GROUP_ASSIGNMENTS: usize = 10_000_000;
@@ -132,7 +138,6 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
 
         match parts[0] {
             "v" if parts.len() >= 4 => {
-                // Vertex: v x y z [w]
                 let x: f64 = parts[1].parse()?;
                 let y: f64 = parts[2].parse()?;
                 let z: f64 = parts[3].parse()?;
@@ -143,51 +148,15 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
                 }
                 mesh.vertices.push(Point3::new(x, y, z));
             }
-            "g" => {
-                active_groups.clear();
-                let mut seen: BTreeSet<&str> = BTreeSet::new();
-                for &name in &parts[1..] {
-                    if seen.insert(name) {
-                        if active_groups.len() >= MAX_OBJ_ACTIVE_GROUPS {
-                            return Err(IoError::invalid_content(format!(
-                                "OBJ `g` directive exceeds maximum active groups ({MAX_OBJ_ACTIVE_GROUPS})"
-                            )));
-                        }
-                        active_groups.push(name.to_owned());
-                    }
-                }
-            }
-            "o" => {
-                active_groups.clear();
-                if let Some(&name) = parts.get(1) {
-                    active_groups.push(name.to_owned());
-                }
-            }
-            "f" if parts.len() >= 4 => {
-                // Face: f v1 v2 v3 ... or f v1/vt1/vn1 v2/vt2/vn2 v3/vt3/vn3 ...
-                let indices: Result<Vec<u32>, _> =
-                    parts[1..].iter().map(|s| parse_face_vertex(s)).collect();
-                let indices = indices?;
-
-                // Triangulate polygon (fan triangulation)
-                if indices.len() >= 3 {
-                    let first = indices[0];
-                    for i in 1..(indices.len() - 1) {
-                        let face_idx = mesh.faces.len() as u32;
-                        mesh.faces.push([first, indices[i], indices[i + 1]]);
-                        total_group_assignments =
-                            total_group_assignments.saturating_add(active_groups.len());
-                        if total_group_assignments > MAX_OBJ_GROUP_ASSIGNMENTS {
-                            return Err(IoError::invalid_content(format!(
-                                "OBJ face-group assignments exceed safety limit ({MAX_OBJ_GROUP_ASSIGNMENTS})"
-                            )));
-                        }
-                        for group in &active_groups {
-                            face_groups.entry(group.clone()).or_default().push(face_idx);
-                        }
-                    }
-                }
-            }
+            "g" => parse_obj_groups(&parts[1..], &mut active_groups)?,
+            "o" => parse_obj_object(parts.get(1).copied(), &mut active_groups)?,
+            "f" if parts.len() >= 4 => parse_obj_face(
+                &parts[1..],
+                &mut mesh,
+                &active_groups,
+                &mut face_groups,
+                &mut total_group_assignments,
+            )?,
             // Ignore other elements (vt, vn, mtllib, usemtl, s, etc.)
             _ => {}
         }
@@ -209,6 +178,88 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
     let mut attr = AttributedMesh::new(mesh);
     attr.face_groups = face_groups;
     Ok(attr)
+}
+
+fn parse_obj_groups(names: &[&str], active_groups: &mut Vec<String>) -> IoResult<()> {
+    active_groups.clear();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for &name in names {
+        if name.len() > MAX_OBJ_GROUP_NAME_BYTES {
+            return Err(IoError::invalid_content(format!(
+                "OBJ group name exceeds maximum length ({MAX_OBJ_GROUP_NAME_BYTES} bytes)"
+            )));
+        }
+        if seen.insert(name) {
+            if active_groups.len() >= MAX_OBJ_ACTIVE_GROUPS {
+                return Err(IoError::invalid_content(format!(
+                    "OBJ `g` directive exceeds maximum active groups ({MAX_OBJ_ACTIVE_GROUPS})"
+                )));
+            }
+            active_groups.push(name.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn parse_obj_object(name: Option<&str>, active_groups: &mut Vec<String>) -> IoResult<()> {
+    active_groups.clear();
+    if let Some(name) = name {
+        if name.len() > MAX_OBJ_GROUP_NAME_BYTES {
+            return Err(IoError::invalid_content(format!(
+                "OBJ object name exceeds maximum length ({MAX_OBJ_GROUP_NAME_BYTES} bytes)"
+            )));
+        }
+        active_groups.push(name.to_owned());
+    }
+    Ok(())
+}
+
+fn parse_obj_face(
+    tokens: &[&str],
+    mesh: &mut IndexedMesh,
+    active_groups: &[String],
+    face_groups: &mut BTreeMap<String, Vec<u32>>,
+    total_group_assignments: &mut usize,
+) -> IoResult<()> {
+    // Face: f v1 v2 v3 ... or f v1/vt1/vn1 v2/vt2/vn2 v3/vt3/vn3 ...
+    let indices: Vec<u32> = tokens
+        .iter()
+        .map(|s| parse_face_vertex(s))
+        .collect::<IoResult<_>>()?;
+
+    // Triangulate polygon (fan triangulation)
+    if indices.len() >= 3 {
+        let fan_tris = indices.len() - 2;
+        if mesh.faces.len().saturating_add(fan_tris) > MAX_OBJ_FACES {
+            return Err(IoError::invalid_content(format!(
+                "OBJ face count exceeds safety limit ({MAX_OBJ_FACES})"
+            )));
+        }
+        let first = indices[0];
+        for i in 1..(indices.len() - 1) {
+            let face_idx = mesh.faces.len() as u32;
+            mesh.faces.push([first, indices[i], indices[i + 1]]);
+            *total_group_assignments = total_group_assignments.saturating_add(active_groups.len());
+            if *total_group_assignments > MAX_OBJ_GROUP_ASSIGNMENTS {
+                return Err(IoError::invalid_content(format!(
+                    "OBJ face-group assignments exceed safety limit ({MAX_OBJ_GROUP_ASSIGNMENTS})"
+                )));
+            }
+            for group in active_groups {
+                if let Some(list) = face_groups.get_mut(group) {
+                    list.push(face_idx);
+                } else {
+                    if face_groups.len() >= MAX_OBJ_DISTINCT_GROUPS {
+                        return Err(IoError::invalid_content(format!(
+                            "OBJ distinct face group count exceeds safety limit ({MAX_OBJ_DISTINCT_GROUPS})"
+                        )));
+                    }
+                    face_groups.insert(group.clone(), vec![face_idx]);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Parse a face vertex reference (e.g., "1", "1/2", "1/2/3", "1//3").
@@ -618,5 +669,19 @@ f 1 2 3 4
 
         // i64 > u32::MAX + 1 must error instead of wrapping to 0
         assert!(parse_face_vertex("4294967297").is_err());
+    }
+
+    #[test]
+    fn load_obj_rejects_oversized_group_names_and_too_many_distinct_groups() {
+        let long_name = "g".repeat(MAX_OBJ_GROUP_NAME_BYTES + 1);
+        let obj = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\no {long_name}\nf 1 2 3\n");
+        assert!(load_obj_attributed_from_reader(BufReader::new(obj.as_bytes())).is_err());
+
+        let mut many = String::from("v 0 0 0\nv 1 0 0\nv 0 1 0\n");
+        for i in 0..=MAX_OBJ_DISTINCT_GROUPS {
+            use std::fmt::Write;
+            writeln!(many, "o g{i}\nf 1 2 3").unwrap();
+        }
+        assert!(load_obj_attributed_from_reader(BufReader::new(many.as_bytes())).is_err());
     }
 }
