@@ -83,6 +83,8 @@ const MAX_XML_TOTAL_MESH_VERTICES: u64 = 16_384;
 const MAX_XML_TOTAL_MESH_FACES: u64 = 32_768;
 /// Maximum cumulative `sum(V_i^2) * compile_passes` mesh hull compilation budget (`2_048^2`).
 const MAX_XML_MESH_HULL_WORK: u64 = 4_194_304;
+/// Maximum compile-time SDF mesh octree depth (matches runtime `OCT_STOP_DEPTH = 4`).
+const MAX_SIM_SDF_OCTREE_DEPTH: i32 = 4;
 /// Maximum `<geom type="sdf"/>` elements permitted in a model (bounds 3D octree builds).
 const MAX_XML_SDF_GEOMS: u64 = 2;
 /// Maximum vertices on a `<mesh>` when `<geom type="sdf"/>` is present.
@@ -277,12 +279,19 @@ fn load_model_from_args(
     let work_profile = reject_unsafe_xml(&source_xml, is_urdf)?;
 
     let model = catch_sim_panic(&format!("failed to compile {fmt} model"), || {
-        if is_urdf {
-            bridge::load_urdf(&source_xml)
+        let mut spec = if is_urdf {
+            mujoco::parse_urdf_str(&source_xml)
         } else {
-            bridge::load_xml(&source_xml)
+            mujoco::parse_xml_str(&source_xml, None)
         }
-        .map_err(|e| ToolError::Execution(format!("failed to compile {fmt} model: {e}")))
+        .map_err(|e| ToolError::Execution(format!("failed to compile {fmt} model: {e}")))?;
+        // Runtime SDF collision (`OCT_STOP_DEPTH = 4`) descends at most depth 4; clamping
+        // `octree_maxdepth` avoids 64x compile-time depth-6 octree heap/CPU amplification.
+        for mesh in &mut spec.meshes {
+            mesh.octree_maxdepth = mesh.octree_maxdepth.clamp(0, MAX_SIM_SDF_OCTREE_DEPTH);
+        }
+        mujoco::compile_spec(&spec, None)
+            .map_err(|e| ToolError::Execution(format!("failed to compile {fmt} model: {e}")))
     })?;
     Ok((model, work_profile))
 }
@@ -3677,7 +3686,14 @@ fn check_compile_const_work_budget(
     } else {
         200
     };
-    let flex_compile_work = flex.eff_interp_flex_work.saturating_mul(flex_compile_mult);
+    let flex_compile_work = flex
+        .eff_interp_flex_work
+        .saturating_mul(flex_compile_mult)
+        .saturating_add(
+            flex.eff_interp_flex_cells
+                .saturating_mul(flex.est_flex_elems)
+                .saturating_mul(500),
+        );
     let compile_const_work = tendon_sparse_work
         .saturating_add(jmom_tendon_work)
         .saturating_add(inertia_damp_work)

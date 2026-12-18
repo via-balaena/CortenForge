@@ -3417,6 +3417,43 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Compile-time SDF mesh octree depth is clamped to `4` (matching runtime `OCT_STOP_DEPTH`),
+    // so two worst-case 15-sheet planar `inertia="shell"` SDF meshes compile fast in bounded RAM.
+    let mut sdf_verts = String::new();
+    let mut sdf_faces = String::new();
+    let h_xy = 0.909_089_f64;
+    let h_z = 0.909_091_f64;
+    for sheet in 0..15_i32 {
+        use std::fmt::Write as _;
+        let x = -0.875 + f64::from(sheet) * 0.125;
+        let base = sheet * 4;
+        write!(
+            sdf_verts,
+            "{x:.6} -{h_xy:.6} -{h_z:.6} {x:.6} {h_xy:.6} -{h_z:.6} {x:.6} {h_xy:.6} {h_z:.6} {x:.6} -{h_xy:.6} {h_z:.6} "
+        )
+        .expect("write");
+        write!(
+            sdf_faces,
+            "{base} {} {} {base} {} {} ",
+            base + 1,
+            base + 2,
+            base + 2,
+            base + 3
+        )
+        .expect("write");
+    }
+    sdf_verts.push_str("-0.909089 0 0 0.909089 0 0");
+    sdf_faces.push_str("60 0 1 61 56 57");
+    let sdf_octree_clamped = format!(
+        r#"<mujoco><asset><mesh name="m0" inertia="shell" vertex="{sdf_verts}" face="{sdf_faces}"/><mesh name="m1" inertia="shell" vertex="{sdf_verts}" face="{sdf_faces}"/></asset><worldbody><geom type="sdf" mesh="m0" contype="0" conaffinity="0"/><geom type="sdf" mesh="m1" contype="0" conaffinity="0"/></worldbody></mujoco>"#
+    );
+    let sdf_inspected = call_tool_ok(
+        &big_server,
+        "sim_inspect_model",
+        json!({ "xml": sdf_octree_clamped }),
+    );
+    assert_eq!(sdf_inspected["dimensions"]["ngeom"], 2);
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
