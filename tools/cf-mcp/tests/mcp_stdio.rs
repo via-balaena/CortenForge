@@ -2305,6 +2305,88 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Explicit `<pair>` hfield amplification, smooth ellipsoid EPA, `nconmax="0"` bypass,
+    // dense Newton Cholesky `O(nv^3/3)`, `implicit` LU `O(nv*chain^2/3)`, `<equality><flex>`,
+    // and `Plane×Flex` `conbuffer` bounds.
+    let dup_pair_hfield = format!(
+        r#"<mujoco><size memory="1M"/><asset><hfield name="h" nrow="256" ncol="256" size="1 1 1 0.1"/></asset><worldbody><geom name="hg" type="hfield" hfield="h"/><body name="b" pos="0 0 -1.5"><freejoint/><geom name="eg" type="ellipsoid" size="2 2 0.01"/></body></worldbody><contact>{}</contact></mujoco>"#,
+        r#"<pair geom1="hg" geom2="eg"/>"#.repeat(50)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": dup_pair_hfield })
+        )
+        .contains("safety limit")
+    );
+    let ellipsoid_epa_bomb = r#"<mujoco><option ccd_iterations="1000" ccd_tolerance="0" iterations="1" ls_iterations="1"/><worldbody><replicate count="200"><geom type="ellipsoid" size="1 0.8 0.6"/></replicate><body name="b"><freejoint/><replicate count="200"><geom type="ellipsoid" size="0.9 0.7 0.5"/></replicate></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": ellipsoid_epa_bomb })
+        )
+        .contains("safety limit")
+    );
+    let nconmax_zero_pgs = r#"<mujoco><size memory="64M" nconmax="0"/><option solver="PGS" jacobian="dense" iterations="1000" noslip_iterations="1000" tolerance="0"/><worldbody><replicate count="25"><geom type="sphere" size="1"/></replicate><body><freejoint/><replicate count="24"><geom type="sphere" size="1"/></replicate></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": nconmax_zero_pgs })
+        )
+        .contains("safety limit")
+    );
+    let dense_chol_bomb = r#"<mujoco><size memory="64M"/><option solver="Newton" jacobian="dense" iterations="1" ls_iterations="1" tolerance="0"/><worldbody><replicate count="400"><body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></worldbody><equality><weld body1="world"/></equality></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": dense_chol_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut implicit_chain = String::from(r#"<mujoco><option integrator="implicit"/><worldbody>"#);
+    for _ in 0..50 {
+        implicit_chain.push_str(r#"<body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1"/>"#);
+    }
+    implicit_chain.push_str(&"</body>".repeat(50));
+    implicit_chain.push_str("</worldbody></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": implicit_chain })
+        )
+        .contains("safety limit")
+    );
+    let flex_eq_bomb = format!(
+        r#"<mujoco><size memory="64M" nconmax="0"/><option solver="PGS" jacobian="dense" iterations="1000" noslip_iterations="1000" tolerance="0"/><worldbody><replicate count="40"><body><joint type="slide"/><joint type="slide"/><joint type="slide"/><geom type="sphere" size="0.1"/></body></replicate></worldbody><deformable><flex name="f" dim="3" body="world" vertex="0 0 0 1 0 0 0 1 0 0 0 1" element="{}"/></deformable><equality>{}</equality></mujoco>"#,
+        "0 1 2 3 ".repeat(60).trim(),
+        r#"<flex flex="f"/>"#.repeat(12)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": flex_eq_bomb })
+        )
+        .contains("safety limit")
+    );
+    let plane_flex_conbuf = format!(
+        r#"<mujoco><worldbody><replicate count="300"><geom type="plane" size="1 1 0.1"/></replicate></worldbody><deformable><flex name="f" dim="1" body="world" vertex="{}" element="0 1"/></deformable></mujoco>"#,
+        "0 0 0 ".repeat(900).trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": plane_flex_conbuf })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

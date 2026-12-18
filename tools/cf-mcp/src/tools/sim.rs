@@ -40,7 +40,7 @@ const MAX_XML_CAMERAS_OR_LIGHTS: u64 = 1_000;
 /// Maximum tendons, actuators, sensors, or equalities permitted in a model.
 const MAX_XML_GLOBAL_OBJECTS: u64 = 2_000;
 /// Maximum explicit contact `<pair>` entries permitted in a model.
-const MAX_XML_PAIRS: u64 = 5_000;
+const MAX_XML_PAIRS: u64 = 512;
 /// Maximum cumulative `<replicate count="..."/>` active nesting multiplier.
 const MAX_XML_REPLICATE_PRODUCT: u64 = 1_024;
 /// Maximum single dimension (`nrow` or `ncol`) on `<hfield>`.
@@ -185,12 +185,20 @@ where
 struct XmlStepWorkProfile {
     /// Expensive geometric sensor/raycast ops per step (`ray_triangle`, GJK, Hausdorff).
     sensor_geom_ops: u64,
-    /// Expensive geometric collision ops per step (hfield prism & mesh GJK pairs).
+    /// Expensive geometric collision ops per step (hfield prism pairs & base pairs).
     collision_geom_ops: u64,
-    /// Deterministic non-contact constraint rows (`6 * neq + constrained_joints + tendons`).
+    /// FMA-scale convex CCD/EPA & mesh collision work per step.
+    collision_fma_work: u64,
+    /// Deterministic non-contact constraint rows (`6 * neq + flex_eq_rows + joints + tendons`).
     det_nefc: u64,
+    /// Effective kinematic-chain DOF depth (`factor_i` / `factor_lu_sparse` block size).
+    eff_chain_dofs: u64,
+    /// Effective Hessian clique width (`primal_factor_h` Cholesky width).
+    eff_clique: u64,
     /// Whether `PGS` solver is selected in `<option solver="PGS"/>`.
     is_pgs: bool,
+    /// Whether `CG` solver is selected in `<option solver="CG"/>`.
+    is_cg: bool,
     /// Integrator stages per step (`4` for `RK4`, `1` otherwise).
     integrator_stages: u64,
 }
@@ -354,6 +362,8 @@ struct XmlSafetyState {
     default_geom_is_hfield: bool,
     total_mesh_geoms: u64,
     default_geom_is_mesh: bool,
+    total_ccd_geoms: u64,
+    default_geom_is_ccd: bool,
     total_non_sphere_geoms: u64,
     default_geom_non_sphere: bool,
     constrained_joints: u64,
@@ -389,6 +399,7 @@ struct XmlSafetyState {
     tactile_sensors: Vec<u64>,
     max_camera_pixels: u64,
     raw_equalities: u64,
+    raw_flex_equalities: u64,
     raw_pairs: u64,
     raw_excludes: u64,
     raw_tuples: u64,
@@ -454,7 +465,10 @@ struct XmlSafetyState {
     option_noslip_iterations: u64,
     option_ccd_iterations: u64,
     option_is_pgs: bool,
+    option_is_cg: bool,
     option_is_rk4: bool,
+    option_jacobian_dense: bool,
+    option_jacobian_sparse: bool,
     lengthrange_mode_none: bool,
     lengthrange_mode_all: bool,
     lengthrange_inttotal: f64,
@@ -1004,6 +1018,9 @@ fn check_tag_resource_limits(
         Some((XmlSection::Equality, sec_depth)) => {
             if elem_depth == sec_depth.saturating_add(1) {
                 state.raw_equalities = state.raw_equalities.saturating_add(1);
+                if matches!(tag, "flex" | "flexstrain") {
+                    state.raw_flex_equalities = state.raw_flex_equalities.saturating_add(1);
+                }
             }
             Ok(())
         }
@@ -1385,6 +1402,7 @@ fn check_world_or_asset_tag(
         "collision" | "visual" if state.is_urdf => {
             state.total_geoms = state.total_geoms.saturating_add(mult);
             state.total_non_sphere_geoms = state.total_non_sphere_geoms.saturating_add(mult);
+            state.total_ccd_geoms = state.total_ccd_geoms.saturating_add(mult);
             if state.total_geoms > u64::try_from(MAX_SIM_GEOMS).unwrap_or(512) {
                 return Err(ToolError::InvalidInput(format!(
                     "URDF geom count exceeds safety limit ({MAX_SIM_GEOMS})"
@@ -1489,6 +1507,7 @@ fn check_geom_tag(
     let mut is_sdf = false;
     let mut is_hfield = false;
     let mut is_mesh = false;
+    let mut is_ccd = false;
     let mut is_non_sphere = false;
     for (k, v) in attrs {
         match k.as_str() {
@@ -1498,6 +1517,7 @@ fn check_geom_tag(
                 match lower.as_str() {
                     "sdf" => {
                         is_sdf = true;
+                        is_ccd = true;
                         is_non_sphere = true;
                     }
                     "hfield" => {
@@ -1506,10 +1526,16 @@ fn check_geom_tag(
                     }
                     "mesh" => {
                         is_mesh = true;
+                        is_ccd = true;
                         is_non_sphere = true;
                     }
-                    "sphere" | "ellipsoid" => {}
-                    _ => is_non_sphere = true,
+                    "sphere" => {}
+                    "plane" => is_non_sphere = true,
+                    "ellipsoid" => is_ccd = true,
+                    _ => {
+                        is_ccd = true;
+                        is_non_sphere = true;
+                    }
                 }
             }
             "hfield" => {
@@ -1518,9 +1544,13 @@ fn check_geom_tag(
             }
             "mesh" => {
                 is_mesh = true;
+                is_ccd = true;
                 is_non_sphere = true;
             }
-            "fromto" => is_non_sphere = true,
+            "fromto" => {
+                is_ccd = true;
+                is_non_sphere = true;
+            }
             _ => {}
         }
     }
@@ -1528,6 +1558,7 @@ fn check_geom_tag(
         state.default_geom_is_sdf |= is_sdf;
         state.default_geom_is_hfield |= is_hfield;
         state.default_geom_is_mesh |= is_mesh;
+        state.default_geom_is_ccd |= is_ccd;
         state.default_geom_non_sphere |= is_non_sphere;
         return Ok(());
     }
@@ -1537,6 +1568,9 @@ fn check_geom_tag(
     }
     if is_mesh {
         state.total_mesh_geoms = state.total_mesh_geoms.saturating_add(mult);
+    }
+    if is_ccd {
+        state.total_ccd_geoms = state.total_ccd_geoms.saturating_add(mult);
     }
     if is_non_sphere {
         state.total_non_sphere_geoms = state.total_non_sphere_geoms.saturating_add(mult);
@@ -1663,9 +1697,9 @@ fn check_flexcomp_edge_tag(
             } else {
                 1
             };
-            state.raw_equalities = state
-                .raw_equalities
-                .saturating_add(eqs.saturating_mul(state.active_replicate_mult()));
+            let expanded_eqs = eqs.saturating_mul(state.active_replicate_mult());
+            state.raw_equalities = state.raw_equalities.saturating_add(expanded_eqs);
+            state.raw_flex_equalities = state.raw_flex_equalities.saturating_add(expanded_eqs);
         }
     }
     Ok(())
@@ -1812,11 +1846,19 @@ fn check_option_tag(
             }
             "solver" if valid_parent => {
                 reject_xml_entity("option.solver", v)?;
-                state.option_is_pgs = v.trim().eq_ignore_ascii_case("pgs");
+                let lower = v.trim().to_ascii_lowercase();
+                state.option_is_pgs = lower == "pgs";
+                state.option_is_cg = lower == "cg";
             }
             "integrator" if valid_parent => {
                 reject_xml_entity("option.integrator", v)?;
                 state.option_is_rk4 = v.trim().eq_ignore_ascii_case("rk4");
+            }
+            "jacobian" if valid_parent => {
+                reject_xml_entity("option.jacobian", v)?;
+                let lower = v.trim().to_ascii_lowercase();
+                state.option_jacobian_dense = lower == "dense";
+                state.option_jacobian_sparse = lower == "sparse";
             }
             _ => {}
         }
@@ -2742,7 +2784,7 @@ fn finalize_mesh_and_sdf_budget(state: &XmlSafetyState) -> Result<(u64, u64), To
 fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, ToolError> {
     let (deferred_mesh_verts, deferred_mesh_faces) = finalize_mesh_and_sdf_budget(state)?;
     finalize_texture_budget(state)?;
-    let (total_bodies, total_joints, total_dofs, est_flex_elems) =
+    let (total_bodies, total_joints, total_dofs, est_flex_elems, total_flex_verts) =
         finalize_flex_budget(state, deferred_mesh_verts, deferred_mesh_faces)?;
     if state.compiler_fusestatic && total_bodies > MAX_XML_FUSESTATIC_BODIES {
         return Err(ToolError::InvalidInput(format!(
@@ -2750,10 +2792,10 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         )));
     }
 
-    let (eff_tendons, eff_wraps, eff_actuators, eff_sensors, eff_equalities) =
+    let (eff_tendons, eff_wraps, eff_actuators, eff_sensors, eff_equalities, eff_pairs) =
         check_global_object_counts(state)?;
 
-    check_conbuffer_budget(state, est_flex_elems)?;
+    let max_contacts = check_conbuffer_budget(state, est_flex_elems, total_flex_verts, eff_pairs)?;
 
     let (total_na, total_lr_steps, sensor_geom_ops) = finalize_sensor_and_actuator_budget(
         state,
@@ -2761,6 +2803,7 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         deferred_mesh_verts,
         deferred_mesh_faces,
         est_flex_elems,
+        max_contacts,
     )?;
 
     check_aux_buffer_budgets(
@@ -2775,7 +2818,7 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         est_flex_elems,
     )?;
 
-    let est_nd = check_sparse_jacobian_budget(
+    let (est_nd, eff_chain_dofs) = check_sparse_jacobian_budget(
         state,
         total_bodies,
         total_dofs,
@@ -2789,9 +2832,14 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         total_bodies,
         total_dofs,
         est_nd,
+        eff_chain_dofs,
         eff_equalities,
         eff_tendons,
+        eff_wraps,
+        eff_pairs,
         est_flex_elems,
+        deferred_mesh_verts,
+        max_contacts,
         sensor_geom_ops,
         total_lr_steps,
     )?;
@@ -2812,7 +2860,7 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
 
 fn check_global_object_counts(
     state: &XmlSafetyState,
-) -> Result<(u64, u64, u64, u64, u64), ToolError> {
+) -> Result<(u64, u64, u64, u64, u64, u64), ToolError> {
     let rep = state.total_replicate_product;
     if state.total_replicates > 0 {
         let expanded_attr_bytes = state
@@ -2874,10 +2922,16 @@ fn check_global_object_counts(
         eff_actuators,
         eff_sensors,
         eff_equalities,
+        eff_pairs,
     ))
 }
 
-fn check_conbuffer_budget(state: &XmlSafetyState, est_flex_elems: u64) -> Result<(), ToolError> {
+fn check_conbuffer_budget(
+    state: &XmlSafetyState,
+    est_flex_elems: u64,
+    total_flex_verts: u64,
+    eff_pairs: u64,
+) -> Result<u64, ToolError> {
     let eff_hfield_geoms = if state.default_geom_is_hfield {
         state.total_geoms
     } else {
@@ -2896,7 +2950,8 @@ fn check_conbuffer_budget(state: &XmlSafetyState, est_flex_elems: u64) -> Result
     let sphere_geoms = state.total_geoms.saturating_sub(eff_non_sphere);
 
     // Mirror `collision/driver.rs::pair_max_contact`: `Box×Box = 8`, `Sphere×other = 1`,
-    // `Hfield/SDF/FlexElem = MJ_MAXCONPAIR (50)`, `MjPreContact (80 B) + flexbuffer (4 B)`.
+    // `Plane×Flex = 2 * flex_vertnum`, `Hfield/SDF/FlexElem/explicit <pair> = MJ_MAXCONPAIR (50)`,
+    // `MjPreContact (80 B) + flexbuffer (4 B)`.
     let non_sphere_pairs = eff_non_sphere
         .saturating_mul(eff_non_sphere.saturating_sub(1))
         .saturating_div(2);
@@ -2909,25 +2964,40 @@ fn check_conbuffer_budget(state: &XmlSafetyState, est_flex_elems: u64) -> Result
             est_flex_elems
                 .saturating_mul(est_flex_elems.saturating_sub(1))
                 .saturating_div(2),
-        );
+        )
+        .saturating_add(eff_pairs);
+    let plane_flex_con = state
+        .total_geoms
+        .saturating_mul(total_flex_verts)
+        .saturating_mul(2);
     let est_maxcon = non_sphere_pairs
         .saturating_mul(8)
         .saturating_add(sphere_pairs)
-        .saturating_add(high_con_pairs.saturating_mul(50));
+        .saturating_add(high_con_pairs.saturating_mul(50))
+        .saturating_add(plane_flex_con);
     let est_bytes = est_maxcon.saturating_mul(84);
     if est_bytes > MAX_SIM_CONBUFFER_BYTES {
         return Err(ToolError::InvalidInput(format!(
             "estimated narrowphase contact scratch ({est_bytes} bytes) exceeds safety limit ({MAX_SIM_CONBUFFER_BYTES} bytes)"
         )));
     }
-    Ok(())
+    // Engine ignores `nconmax` at runtime; active contacts are bounded only by candidate
+    // capacity and the actual `data.arena` byte limit.
+    let eff_arena = state
+        .explicit_memory_bytes
+        .unwrap_or_else(|| u64::from(MAX_SIM_ARENA_BYTES));
+    let contact_size = (std::mem::size_of::<mujoco::MjContact>() as u64).max(128);
+    Ok(est_maxcon.min(eff_arena.saturating_div(contact_size)))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn estimate_solver_work(
     nefc: u64,
     nv: u64,
     nd: u64,
+    eff_clique: u64,
     is_pgs: bool,
+    is_cg: bool,
     iterations: u64,
     ls_iterations: u64,
     noslip_iterations: u64,
@@ -2938,25 +3008,33 @@ fn estimate_solver_work(
     let pgs_iters = if is_pgs { iterations } else { 0 }.saturating_add(noslip_iterations);
     let primal_iters = if is_pgs { 0 } else { iterations };
     let pgs_work = pgs_iters.saturating_mul(nefc.saturating_mul(nefc));
+    let ar_work = if pgs_iters > 0 {
+        nefc.saturating_mul(nefc).saturating_mul(nv.max(1))
+    } else {
+        0
+    };
+    let newton_chol = if !is_pgs && !is_cg {
+        nv.saturating_mul(eff_clique)
+            .saturating_mul(eff_clique)
+            .saturating_div(3)
+    } else {
+        0
+    };
     let primal_work = primal_iters.saturating_mul(
         nefc.saturating_mul(nv.max(1).saturating_add(ls_iterations))
-            .saturating_add(nd.max(nv)),
+            .saturating_add(nd.max(nv))
+            .saturating_add(newton_chol),
     );
-    pgs_work.saturating_add(primal_work)
+    pgs_work.saturating_add(ar_work).saturating_add(primal_work)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_step_and_lr_work_budget(
+fn estimate_collision_work(
     state: &XmlSafetyState,
     total_bodies: u64,
-    total_dofs: u64,
-    est_nd: u64,
-    eff_equalities: u64,
-    eff_tendons: u64,
+    eff_pairs: u64,
     est_flex_elems: u64,
-    sensor_geom_ops: u64,
-    total_lr_steps: u64,
-) -> Result<XmlStepWorkProfile, ToolError> {
+    deferred_mesh_verts: u64,
+) -> (u64, u64) {
     let eff_hfield_geoms = if state.default_geom_is_hfield {
         state.total_geoms
     } else {
@@ -2967,6 +3045,11 @@ fn check_step_and_lr_work_budget(
     } else {
         state.total_mesh_geoms
     };
+    let eff_ccd_geoms = if state.default_geom_is_ccd {
+        state.total_geoms
+    } else {
+        state.total_ccd_geoms
+    };
     let base_pairs = total_bodies
         .saturating_mul(total_bodies)
         .saturating_div(2)
@@ -2976,53 +3059,145 @@ fn check_step_and_lr_work_budget(
                 .saturating_mul(state.total_geoms)
                 .saturating_div(4),
         );
-    let hfield_coll = eff_hfield_geoms
-        .saturating_mul(state.total_geoms)
+    let hfield_pairs = eff_hfield_geoms
+        .saturating_mul(state.total_geoms.saturating_add(est_flex_elems))
+        .saturating_add(if eff_hfield_geoms > 0 { eff_pairs } else { 0 });
+    let hfield_coll = hfield_pairs
         .saturating_mul(state.max_hfield_cells.max(1))
         .saturating_mul(2);
-    let mesh_coll = eff_mesh_geoms
-        .saturating_mul(state.total_geoms)
-        .saturating_mul(state.option_ccd_iterations.max(1));
-    let collision_geom_ops = base_pairs
-        .saturating_add(hfield_coll)
-        .saturating_add(mesh_coll);
+    let collision_geom_ops = base_pairs.saturating_add(hfield_coll);
 
+    let ccd_iters = state.option_ccd_iterations.max(1);
+    let ccd_pairs = eff_ccd_geoms
+        .saturating_mul(state.total_geoms.saturating_sub(1))
+        .saturating_div(2)
+        .saturating_add(eff_ccd_geoms.saturating_mul(est_flex_elems))
+        .saturating_add(if eff_ccd_geoms > 0 { eff_pairs } else { 0 });
+    let epa_work = ccd_pairs.saturating_mul(ccd_iters.saturating_mul(ccd_iters));
+    let mesh_pairs = eff_mesh_geoms
+        .saturating_mul(state.total_geoms)
+        .saturating_add(if eff_mesh_geoms > 0 { eff_pairs } else { 0 });
+    let mesh_work = mesh_pairs
+        .saturating_mul(ccd_iters)
+        .saturating_mul(deferred_mesh_verts.max(1));
+    (collision_geom_ops, epa_work.saturating_add(mesh_work))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_nefc_and_clique(
+    state: &XmlSafetyState,
+    total_dofs: u64,
+    eff_chain_dofs: u64,
+    eff_equalities: u64,
+    eff_tendons: u64,
+    eff_wraps: u64,
+    est_flex_elems: u64,
+    max_contacts: u64,
+) -> (u64, u64, u64) {
     let eff_constrained_joints = if state.default_joint_constrained {
         state.total_joints
     } else {
         state.constrained_joints
     };
+    let flex_eq_rows = state
+        .raw_flex_equalities
+        .saturating_mul(state.total_replicate_product)
+        .saturating_mul(est_flex_elems.max(1))
+        .saturating_mul(6);
     let det_nefc = eff_equalities
         .saturating_mul(6)
+        .saturating_add(flex_eq_rows)
         .saturating_add(eff_constrained_joints)
         .saturating_add(eff_tendons);
-    let eff_nconmax = state.explicit_nconmax.unwrap_or(500);
-    let max_contacts = state
-        .total_geoms
-        .saturating_mul(state.total_geoms.saturating_sub(1))
-        .saturating_div(2)
-        .saturating_add(state.total_geoms.saturating_mul(est_flex_elems))
-        .min(eff_nconmax);
-    let step_nefc = det_nefc.saturating_add(max_contacts.saturating_mul(6));
-    let integrator_stages = if state.option_is_rk4 { 4 } else { 1 };
 
-    let step_solver_work = estimate_solver_work(
+    let is_dense =
+        state.option_jacobian_dense || (!state.option_jacobian_sparse && total_dofs < 60);
+    let eff_clique = if is_dense {
+        total_dofs
+    } else {
+        total_dofs.min(
+            eff_chain_dofs
+                .max(1)
+                .saturating_add(eff_wraps)
+                .saturating_add(eff_equalities.saturating_mul(6)),
+        )
+    };
+    let eff_arena = state
+        .explicit_memory_bytes
+        .unwrap_or_else(|| u64::from(MAX_SIM_ARENA_BYTES));
+    let arena_nefc_cap = if state.option_is_pgs || state.option_noslip_iterations > 0 {
+        (eff_arena / 8).isqrt().min(eff_arena / 128)
+    } else {
+        eff_arena / 128
+    };
+    // `condim="6"` pyramidal contacts emit up to 10 constraint rows each.
+    let step_nefc = det_nefc
+        .saturating_add(max_contacts.saturating_mul(10))
+        .min(arena_nefc_cap.max(det_nefc));
+    (det_nefc, step_nefc, eff_clique)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_step_and_lr_work_budget(
+    state: &XmlSafetyState,
+    total_bodies: u64,
+    total_dofs: u64,
+    est_nd: u64,
+    eff_chain_dofs: u64,
+    eff_equalities: u64,
+    eff_tendons: u64,
+    eff_wraps: u64,
+    eff_pairs: u64,
+    est_flex_elems: u64,
+    deferred_mesh_verts: u64,
+    max_contacts: u64,
+    sensor_geom_ops: u64,
+    total_lr_steps: u64,
+) -> Result<XmlStepWorkProfile, ToolError> {
+    let (collision_geom_ops, collision_fma_work) = estimate_collision_work(
+        state,
+        total_bodies,
+        eff_pairs,
+        est_flex_elems,
+        deferred_mesh_verts,
+    );
+    let (det_nefc, step_nefc, eff_clique) = compute_nefc_and_clique(
+        state,
+        total_dofs,
+        eff_chain_dofs,
+        eff_equalities,
+        eff_tendons,
+        eff_wraps,
+        est_flex_elems,
+        max_contacts,
+    );
+    let stages = if state.option_is_rk4 { 4 } else { 1 };
+    // `factor_i` / `factor_lu_sparse` runs `O(nv * chain_dofs^2 / 3)` per stage.
+    let factor_work = total_dofs
+        .saturating_mul(eff_chain_dofs.max(1))
+        .saturating_mul(eff_chain_dofs.max(1))
+        .saturating_div(3);
+    let step_solver = estimate_solver_work(
         step_nefc,
         total_dofs,
         est_nd,
+        eff_clique,
         state.option_is_pgs,
+        state.option_is_cg,
         state.option_iterations,
         state.option_ls_iterations,
         state.option_noslip_iterations,
-    )
-    .saturating_mul(integrator_stages);
-    let geom_weighted = collision_geom_ops
-        .saturating_add(sensor_geom_ops)
-        .saturating_mul(GEOM_OP_WORK_WEIGHT);
+    );
+    let stage_work = factor_work
+        .saturating_add(est_nd.max(total_dofs))
+        .saturating_add(step_solver)
+        .saturating_mul(stages);
     let per_step_work = 1_u64.max(
-        geom_weighted
-            .saturating_add(est_nd.max(total_dofs).saturating_mul(integrator_stages))
-            .saturating_add(step_solver_work),
+        collision_geom_ops
+            .saturating_add(sensor_geom_ops)
+            .saturating_mul(GEOM_OP_WORK_WEIGHT)
+            .saturating_add(collision_fma_work)
+            .saturating_add(stage_work),
     );
     if per_step_work > MAX_SIM_STEP_WORK {
         return Err(ToolError::InvalidInput(format!(
@@ -3030,11 +3205,13 @@ fn check_step_and_lr_work_budget(
         )));
     }
 
-    let lr_solver_work = estimate_solver_work(
+    let lr_solver = estimate_solver_work(
         det_nefc,
         total_dofs,
         est_nd,
+        eff_clique,
         state.option_is_pgs,
+        state.option_is_cg,
         state.option_iterations,
         state.option_ls_iterations,
         state.option_noslip_iterations,
@@ -3042,8 +3219,12 @@ fn check_step_and_lr_work_budget(
     let lr_step_work = 1_u64.max(
         sensor_geom_ops
             .saturating_mul(GEOM_OP_WORK_WEIGHT)
-            .saturating_add(est_nd.max(total_dofs))
-            .saturating_add(lr_solver_work),
+            .saturating_add(
+                factor_work
+                    .saturating_add(est_nd.max(total_dofs))
+                    .saturating_add(lr_solver)
+                    .saturating_mul(stages),
+            ),
     );
     let lr_work = total_lr_steps.saturating_mul(lr_step_work);
     if lr_work > MAX_SIM_ROLLOUT_WORK {
@@ -3054,9 +3235,13 @@ fn check_step_and_lr_work_budget(
     Ok(XmlStepWorkProfile {
         sensor_geom_ops,
         collision_geom_ops,
+        collision_fma_work,
         det_nefc,
+        eff_chain_dofs: eff_chain_dofs.max(1),
+        eff_clique,
         is_pgs: state.option_is_pgs,
-        integrator_stages,
+        is_cg: state.option_is_cg,
+        integrator_stages: stages,
     })
 }
 
@@ -3122,7 +3307,7 @@ fn check_sparse_jacobian_budget(
     eff_actuators: u64,
     eff_tendons: u64,
     est_flex_elems: u64,
-) -> Result<u64, ToolError> {
+) -> Result<(u64, u64), ToolError> {
     let eff_wide_actuators = if state.default_actuator_is_wide {
         eff_actuators
     } else {
@@ -3170,7 +3355,7 @@ fn check_sparse_jacobian_budget(
             "estimated sparse Jacobian/mass-matrix non-zeros ({total_sparse_nnz}) exceed safety limit ({MAX_SIM_SPARSE_NNZ})"
         )));
     }
-    Ok(est_nd)
+    Ok((est_nd, eff_chain_dofs))
 }
 
 fn finalize_texture_budget(state: &XmlSafetyState) -> Result<(), ToolError> {
@@ -3214,7 +3399,7 @@ fn finalize_flex_budget(
     state: &XmlSafetyState,
     eff_max_mesh_vertices: u64,
     eff_max_mesh_faces: u64,
-) -> Result<(u64, u64, u64, u64), ToolError> {
+) -> Result<(u64, u64, u64, u64, u64), ToolError> {
     let rep = state.total_replicate_product;
     let mesh_flex_elem_tokens = state
         .raw_mesh_flexcomp_copies
@@ -3290,7 +3475,14 @@ fn finalize_flex_budget(
     let est_flex_elems = eff_flex_elems
         .div_ceil(2)
         .saturating_add(eff_flexcomp_points.saturating_mul(6));
-    Ok((total_bodies, total_joints, total_dofs, est_flex_elems))
+    let total_flex_verts = eff_flex_verts.saturating_add(total_flex_points);
+    Ok((
+        total_bodies,
+        total_joints,
+        total_dofs,
+        est_flex_elems,
+        total_flex_verts,
+    ))
 }
 
 fn check_sensor_work_budget(
@@ -3299,6 +3491,7 @@ fn check_sensor_work_budget(
     eff_max_mesh_vertices: u64,
     eff_max_mesh_faces: u64,
     est_flex_elems: u64,
+    max_contacts: u64,
 ) -> Result<u64, ToolError> {
     let rep = state.total_replicate_product;
     let total_rays =
@@ -3319,9 +3512,10 @@ fn check_sensor_work_budget(
 
     let ccd_iters = state.option_ccd_iterations.max(1);
     let support_cost = 1_u64.max(eff_max_mesh_vertices);
-    let pair_geom_cost = 1_u64
-        .max(support_cost.saturating_mul(ccd_iters))
-        .max(max_hfield_prisms.saturating_mul(ccd_iters));
+    let pair_geom_cost = max_hfield_prisms
+        .max(1)
+        .saturating_mul(support_cost)
+        .saturating_mul(ccd_iters);
     let eff_body_dist = state.raw_body_distance_sensors.saturating_mul(rep);
     let eff_geom_dist = state.raw_geom_distance_sensors.saturating_mul(rep);
     let body_dist_work = eff_body_dist
@@ -3355,13 +3549,6 @@ fn check_sensor_work_budget(
         .saturating_mul(rep)
         .saturating_mul(eff_max_mesh_vertices.max(1))
         .saturating_mul(state.total_geoms.max(1));
-    let eff_nconmax = state.explicit_nconmax.unwrap_or(500);
-    let max_contacts = state
-        .total_geoms
-        .saturating_mul(state.total_geoms.saturating_sub(1))
-        .saturating_div(2)
-        .saturating_add(state.total_geoms.saturating_mul(est_flex_elems))
-        .min(eff_nconmax);
     let touch_site_cost = if state.saw_mesh_site {
         1_u64.max(eff_max_mesh_faces)
     } else {
@@ -3369,15 +3556,10 @@ fn check_sensor_work_budget(
     };
     let touch_and_contact_work = state
         .raw_touch_sensors
+        .saturating_add(state.raw_contact_sensors)
         .saturating_mul(rep)
         .saturating_mul(max_contacts)
-        .saturating_mul(touch_site_cost)
-        .saturating_add(
-            state
-                .raw_contact_sensors
-                .saturating_mul(rep)
-                .saturating_mul(max_contacts),
-        );
+        .saturating_mul(touch_site_cost);
     let sensor_work = body_dist_work
         .saturating_add(geom_dist_work)
         .saturating_add(insidesite_work)
@@ -3397,6 +3579,7 @@ fn finalize_sensor_and_actuator_budget(
     eff_max_mesh_vertices: u64,
     eff_max_mesh_faces: u64,
     est_flex_elems: u64,
+    max_contacts: u64,
 ) -> Result<(u64, u64, u64), ToolError> {
     let rep = state.total_replicate_product;
     let raw_na = state.explicit_raw_na.saturating_add(
@@ -3473,6 +3656,7 @@ fn finalize_sensor_and_actuator_budget(
         eff_max_mesh_vertices,
         eff_max_mesh_faces,
         est_flex_elems,
+        max_contacts,
     )?;
 
     let mut total_lr_steps: u64 = 0;
@@ -3917,21 +4101,30 @@ fn estimate_rollout_step_work(
     let ls_iters = u64::try_from(model.opt.ls_iterations).unwrap_or(50);
     let noslip_iters = u64::try_from(model.opt.noslip_iterations).unwrap_or(0);
     let stages = work_profile.integrator_stages.max(1);
+    let factor_work = nv
+        .saturating_mul(work_profile.eff_chain_dofs.max(1))
+        .saturating_mul(work_profile.eff_chain_dofs.max(1))
+        .saturating_div(3);
     let solver_work = estimate_solver_work(
         nefc,
         nv,
         nd,
+        work_profile.eff_clique,
         work_profile.is_pgs,
+        work_profile.is_cg,
         iters,
         ls_iters,
         noslip_iters,
-    )
-    .saturating_mul(stages);
+    );
+    let stage_work = factor_work
+        .saturating_add(nd.max(nv))
+        .saturating_add(solver_work)
+        .saturating_mul(stages);
     1_u64.max(
         geom_ops
             .saturating_mul(GEOM_OP_WORK_WEIGHT)
-            .saturating_add(nd.max(nv).saturating_mul(stages))
-            .saturating_add(solver_work),
+            .saturating_add(work_profile.collision_fma_work)
+            .saturating_add(stage_work),
     )
 }
 
