@@ -72,7 +72,9 @@ const MAX_XML_TOTAL_MESH_FACES: u64 = 200_000;
 /// Maximum `<geom type="sdf"/>` elements permitted in a model (bounds 3D octree builds).
 const MAX_XML_SDF_GEOMS: u64 = 4;
 /// Maximum vertices on a `<mesh>` when `<geom type="sdf"/>` is present.
-const MAX_XML_SDF_MESH_VERTICES: u64 = 4_096;
+const MAX_XML_SDF_MESH_VERTICES: u64 = 1_024;
+/// Maximum faces on a `<mesh>` when `<geom type="sdf"/>` is present (bounds octree BFS queue).
+const MAX_XML_SDF_MESH_FACES: u64 = 2_048;
 /// Maximum `<option *iterations / sdf_initpoints>` count to prevent CPU exhaustion.
 const MAX_XML_OPTION_ITERATIONS: u64 = 1_000;
 /// Maximum `<texture>` elements permitted in an MJCF model.
@@ -113,8 +115,34 @@ const MAX_SIM_SPARSE_NNZ: u64 = 2_000_000;
 const MAX_XML_FRAMES: u64 = 10_000;
 /// Maximum total XML elements cloned inside `<replicate>` blocks.
 const MAX_XML_REPLICATED_TAGS: u64 = 50_000;
-/// Maximum byte length of identifier / affix attributes (`name`, `sep`, `class`, `childclass`).
+/// Maximum `<replicate>` elements permitted in a single model.
+const MAX_XML_REPLICATES: u64 = 128;
+/// Maximum `<replicate>` nesting depth permitted in a single model.
+const MAX_XML_REPLICATE_DEPTH: usize = 4;
+/// Maximum byte length of `<replicate sep="..."/>`.
+const MAX_XML_SEP_BYTES: usize = 32;
+/// Maximum byte length of non-data-array XML attributes (identifiers, references, scalar attrs).
 const MAX_XML_IDENT_BYTES: usize = 256;
+/// Maximum XML element nesting depth (prevents recursive parser stack overflow).
+const MAX_XML_DEPTH: usize = 64;
+/// Maximum `<default>` nesting depth.
+const MAX_XML_DEFAULT_DEPTH: usize = 16;
+/// Maximum `<default>` elements permitted in a single model.
+const MAX_XML_DEFAULTS: u64 = 256;
+/// Maximum `<material>` elements permitted in a single model.
+const MAX_XML_MATERIALS: u64 = 1_024;
+/// Maximum `<hfield>` elements permitted in a single model.
+const MAX_XML_HFIELDS: u64 = 256;
+/// Maximum `<flex>` elements permitted after `<replicate>` expansion.
+const MAX_XML_FLEXES: u64 = 256;
+/// Maximum `<skin>` elements permitted after `<replicate>` expansion.
+const MAX_XML_SKINS: u64 = 256;
+/// Maximum URDF `<link>` elements permitted in a single model (bounds tree assembly & drop depth).
+const MAX_XML_URDF_LINKS: u64 = 256;
+/// Maximum attributes permitted on a single XML opening tag (prevents `O(A^2)` duplicate scans).
+const MAX_XML_ATTRS_PER_TAG: usize = 128;
+/// Maximum total XML opening tags permitted in a single document.
+const MAX_XML_TOTAL_TAGS: u64 = 100_000;
 
 fn catch_sim_panic<T, F>(context: &str, f: F) -> Result<T, ToolError>
 where
@@ -254,13 +282,24 @@ struct XmlSafetyState {
     is_urdf: bool,
     saw_root: bool,
     tag_stack: Vec<String>,
-    replicate_stack: Vec<(u64, usize)>,
+    /// Stack of `(count, tag_depth, sep_bytes)` for enclosing `<replicate>` blocks.
+    replicate_stack: Vec<(u64, usize, u64)>,
     section_stack: Vec<(XmlSection, usize)>,
+    total_tags: u64,
+    total_replicates: u64,
     /// Cumulative product of every `<replicate count="..."/>` in the document
     /// (bounds both nested expansion and sibling `c^k` cross-product cloning).
     total_replicate_product: u64,
     total_replicated_tags: u64,
+    replicated_sep_bytes: u64,
+    expanded_inline_replicate_attr_bytes: u64,
     raw_replicable_attr_bytes: u64,
+    total_defaults: u64,
+    total_materials: u64,
+    total_hfields: u64,
+    total_texts: u64,
+    raw_flexes: u64,
+    raw_skins: u64,
     total_frames: u64,
     total_bodies: u64,
     total_joints: u64,
@@ -376,8 +415,22 @@ impl XmlSafetyState {
     fn active_replicate_mult(&self) -> u64 {
         self.replicate_stack
             .iter()
-            .map(|&(count, _)| count)
+            .map(|&(count, _, _)| count)
             .fold(1_u64, u64::saturating_mul)
+    }
+
+    fn active_sep_bytes(&self) -> u64 {
+        self.replicate_stack
+            .iter()
+            .map(|&(_, _, sep)| sep)
+            .fold(0_u64, u64::saturating_add)
+    }
+
+    fn default_depth(&self) -> usize {
+        self.section_stack
+            .iter()
+            .filter(|&&(sec, _)| sec == XmlSection::Default)
+            .count()
     }
 
     const fn tag_depth(&self) -> usize {
@@ -540,7 +593,7 @@ fn reject_unsafe_xml(raw_xml: &str, is_urdf: bool) -> Result<(), ToolError> {
                 && state
                     .replicate_stack
                     .last()
-                    .is_some_and(|&(_, d)| d == closing_depth)
+                    .is_some_and(|&(_, d, _)| d == closing_depth)
             {
                 let _ = state.replicate_stack.pop();
             }
@@ -584,12 +637,90 @@ fn validate_root_tag(raw_tag: &str, state: &mut XmlSafetyState) -> Result<(), To
     Ok(())
 }
 
+fn is_large_data_attr(raw_tag: &str, raw_attr: &str, in_default: bool) -> bool {
+    if in_default {
+        return raw_attr == "user";
+    }
+    match raw_attr {
+        "vertex" | "face" | "normal" | "texcoord" | "facetexcoord" | "elemtexcoord"
+        | "nodecoord" | "point" | "element" | "vertid" | "vertweight" | "elevation" | "qpos"
+        | "qvel" | "act" | "mpos" | "mquat" | "ctrl" | "plastic" | "user" | "data" => true,
+        "body" | "node" | "material" if matches!(raw_tag, "flex" | "flexcomp") => true,
+        "id" | "range" | "grid" | "gridrange" if raw_tag == "pin" => true,
+        _ => false,
+    }
+}
+
+fn record_replicated_tag_budget(
+    raw_tag: &str,
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if !state.replicate_stack.is_empty() {
+        let mult = state.active_replicate_mult();
+        let depth = state.replicate_stack.len() as u64;
+        state.total_replicated_tags = state
+            .total_replicated_tags
+            .saturating_add(mult.saturating_mul(depth));
+        if state.total_replicated_tags > MAX_XML_REPLICATED_TAGS {
+            return Err(ToolError::InvalidInput(format!(
+                "expanded `<replicate>` element count ({}) exceeds safety limit ({MAX_XML_REPLICATED_TAGS})",
+                state.total_replicated_tags
+            )));
+        }
+        state.replicated_sep_bytes = state
+            .replicated_sep_bytes
+            .saturating_add(state.active_sep_bytes().saturating_mul(mult));
+        if state.replicated_sep_bytes > MAX_XML_AUX_BUFFER_BYTES {
+            return Err(ToolError::InvalidInput(format!(
+                "expanded `<replicate>` separator bytes ({}) exceed safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)",
+                state.replicated_sep_bytes
+            )));
+        }
+        let scale = mult.saturating_mul(depth);
+        for (_, val) in attrs {
+            state.expanded_inline_replicate_attr_bytes = state
+                .expanded_inline_replicate_attr_bytes
+                .saturating_add((val.len() as u64).saturating_mul(scale));
+        }
+        if state.expanded_inline_replicate_attr_bytes > MAX_XML_AUX_BUFFER_BYTES {
+            return Err(ToolError::InvalidInput(format!(
+                "expanded `<replicate>` attribute bytes ({}) exceed safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)",
+                state.expanded_inline_replicate_attr_bytes
+            )));
+        }
+    } else if raw_tag == "replicate"
+        || !state.section_stack.is_empty()
+        || matches!(raw_tag, "flex" | "skin" | "bone")
+    {
+        for (_, val) in attrs {
+            state.raw_replicable_attr_bytes = state
+                .raw_replicable_attr_bytes
+                .saturating_add(val.len() as u64);
+        }
+    }
+    Ok(())
+}
+
 fn scan_opening_tag(
     xml: &str,
     bytes: &[u8],
     idx: &mut usize,
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
+    state.total_tags = state.total_tags.saturating_add(1);
+    if state.total_tags > MAX_XML_TOTAL_TAGS {
+        return Err(ToolError::InvalidInput(format!(
+            "XML element count ({}) exceeds safety limit ({MAX_XML_TOTAL_TAGS})",
+            state.total_tags
+        )));
+    }
+    if state.tag_stack.len() >= MAX_XML_DEPTH {
+        return Err(ToolError::InvalidInput(format!(
+            "XML nesting depth exceeds safety limit ({MAX_XML_DEPTH})"
+        )));
+    }
+
     let mut i = *idx + 1;
     let name_start = i;
     while i < bytes.len() && !is_xml_ws(bytes[i]) && bytes[i] != b'>' && bytes[i] != b'/' {
@@ -611,6 +742,7 @@ fn scan_opening_tag(
     }
     validate_root_tag(raw_tag, state)?;
 
+    let in_default = state.in_default();
     let mut attrs: Vec<(String, &str)> = Vec::new();
     let self_closing: bool;
     // Parse tag attributes, honoring single- and double-quoted values so `>`
@@ -641,7 +773,12 @@ fn scan_opening_tag(
             ));
         }
 
-        let (raw_attr, val) = parse_xml_attr(xml, bytes, &mut i, raw_tag)?;
+        if attrs.len() >= MAX_XML_ATTRS_PER_TAG {
+            return Err(ToolError::InvalidInput(format!(
+                "`<{raw_tag}>` attribute count exceeds safety limit ({MAX_XML_ATTRS_PER_TAG})"
+            )));
+        }
+        let (raw_attr, val) = parse_xml_attr(xml, bytes, &mut i, raw_tag, in_default)?;
         if attrs.iter().any(|(k, _)| k == &raw_attr) {
             return Err(ToolError::InvalidInput(format!(
                 "malformed XML: duplicate attribute `{raw_attr}` on `<{raw_tag}>`"
@@ -650,28 +787,7 @@ fn scan_opening_tag(
         attrs.push((raw_attr, val));
     }
 
-    if !state.replicate_stack.is_empty() {
-        state.total_replicated_tags = state
-            .total_replicated_tags
-            .saturating_add(state.active_replicate_mult());
-        if state.total_replicated_tags > MAX_XML_REPLICATED_TAGS {
-            return Err(ToolError::InvalidInput(format!(
-                "expanded `<replicate>` element count ({}) exceeds safety limit ({MAX_XML_REPLICATED_TAGS})",
-                state.total_replicated_tags
-            )));
-        }
-    }
-    if !state.replicate_stack.is_empty()
-        || raw_tag == "replicate"
-        || !state.section_stack.is_empty()
-        || matches!(raw_tag, "flex" | "skin" | "bone")
-    {
-        for (_, val) in &attrs {
-            state.raw_replicable_attr_bytes = state
-                .raw_replicable_attr_bytes
-                .saturating_add(val.len() as u64);
-        }
-    }
+    record_replicated_tag_budget(raw_tag, &attrs, state)?;
 
     if !self_closing {
         state.tag_stack.push(raw_tag.to_owned());
@@ -684,6 +800,7 @@ fn parse_xml_attr<'a>(
     bytes: &[u8],
     i: &mut usize,
     raw_tag: &str,
+    in_default: bool,
 ) -> Result<(String, &'a str), ToolError> {
     let attr_start = *i;
     while *i < bytes.len()
@@ -742,9 +859,13 @@ fn parse_xml_attr<'a>(
             "numeric XML character entities are not permitted in attribute `{raw_attr}`"
         )));
     }
-    if matches!(raw_attr, "name" | "sep" | "class" | "childclass")
-        && val.len() > MAX_XML_IDENT_BYTES
-    {
+    if raw_attr == "sep" && val.len() > MAX_XML_SEP_BYTES {
+        return Err(ToolError::InvalidInput(format!(
+            "attribute `sep` length ({} bytes) exceeds safety limit ({MAX_XML_SEP_BYTES} bytes)",
+            val.len()
+        )));
+    }
+    if !is_large_data_attr(raw_tag, raw_attr, in_default) && val.len() > MAX_XML_IDENT_BYTES {
         return Err(ToolError::InvalidInput(format!(
             "attribute `{raw_attr}` length ({} bytes) exceeds safety limit ({MAX_XML_IDENT_BYTES} bytes)",
             val.len()
@@ -767,6 +888,20 @@ fn check_tag_resource_limits(
     let can_enter_section = (cur_sec.is_none() && state.is_valid_mujoco_child(self_closing))
         || (cur_sec == Some(XmlSection::Default) && tag == "default");
     if can_enter_section && let Some(sec) = section_for_tag(tag) {
+        if sec == XmlSection::Default {
+            state.total_defaults = state.total_defaults.saturating_add(1);
+            if state.total_defaults > MAX_XML_DEFAULTS {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<default>` class count ({}) exceeds safety limit ({MAX_XML_DEFAULTS})",
+                    state.total_defaults
+                )));
+            }
+            if !self_closing && state.default_depth() >= MAX_XML_DEFAULT_DEPTH {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<default>` nesting depth exceeds safety limit ({MAX_XML_DEFAULT_DEPTH})"
+                )));
+            }
+        }
         if !self_closing {
             state.section_stack.push((sec, state.tag_depth()));
         }
@@ -816,19 +951,7 @@ fn check_tag_resource_limits(
             }
             Ok(())
         }
-        Some((XmlSection::Custom, _)) => {
-            if tag == "numeric" {
-                check_numeric_tag(attrs, state)
-            } else if tag == "tuple" {
-                state.raw_tuples = state.raw_tuples.saturating_add(1);
-                Ok(())
-            } else if tag == "element" {
-                state.raw_tuple_elements = state.raw_tuple_elements.saturating_add(1);
-                Ok(())
-            } else {
-                Ok(())
-            }
-        }
+        Some((XmlSection::Custom, _)) => check_custom_section_tag(tag, attrs, state),
         Some((XmlSection::Keyframe, _)) => {
             if tag == "key" {
                 state.total_keys = state.total_keys.saturating_add(1);
@@ -843,6 +966,34 @@ fn check_tag_resource_limits(
         Some((XmlSection::Default, _)) | None => {
             check_world_or_asset_tag(tag, attrs, self_closing, state)
         }
+    }
+}
+
+fn check_custom_section_tag(
+    tag: &str,
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    match tag {
+        "numeric" => check_numeric_tag(attrs, state),
+        "text" => {
+            state.total_texts = state.total_texts.saturating_add(1);
+            if state.total_texts > MAX_XML_GLOBAL_OBJECTS {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<custom><text>` count exceeds safety limit ({MAX_XML_GLOBAL_OBJECTS})"
+                )));
+            }
+            Ok(())
+        }
+        "tuple" => {
+            state.raw_tuples = state.raw_tuples.saturating_add(1);
+            Ok(())
+        }
+        "element" => {
+            state.raw_tuple_elements = state.raw_tuple_elements.saturating_add(1);
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -1095,20 +1246,7 @@ fn check_world_or_asset_tag(
         "size" => check_size_tag(attrs, self_closing, state),
         "option" => check_option_tag(attrs),
         "lengthrange" => check_lengthrange_tag(attrs, self_closing, state),
-        "body" | "link" => {
-            record_inline_user_len(attrs, "nuser_body", state)?;
-            if tag == "body" && !self_closing && !state.in_default() {
-                state.body_dof_stack.push((0, 0, state.tag_depth()));
-                state.max_body_depth = state.max_body_depth.max(state.body_dof_stack.len() as u64);
-            }
-            state.total_bodies = state.total_bodies.saturating_add(mult);
-            if state.total_bodies > u64::try_from(MAX_SIM_BODIES).unwrap_or(10_000) {
-                return Err(ToolError::InvalidInput(format!(
-                    "model body count exceeds safety limit ({MAX_SIM_BODIES})"
-                )));
-            }
-            Ok(())
-        }
+        "body" | "link" => check_body_or_link_tag(tag, attrs, self_closing, mult, state),
         "frame" => {
             state.total_frames = state.total_frames.saturating_add(mult);
             if state.total_frames > MAX_XML_FRAMES {
@@ -1150,13 +1288,27 @@ fn check_world_or_asset_tag(
             }
             Ok(())
         }
+        "material" if !state.in_default() => {
+            state.total_materials = state.total_materials.saturating_add(1);
+            if state.total_materials > MAX_XML_MATERIALS {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<material>` count exceeds safety limit ({MAX_XML_MATERIALS})"
+                )));
+            }
+            Ok(())
+        }
         "replicate" => check_replicate_tag(attrs, self_closing, state),
         "hfield" => check_hfield_tag(attrs, state),
         "texture" => check_texture_tag(attrs, state),
         "flex" => check_flex_tag(attrs, state),
         "flexcomp" => check_flexcomp_tag(attrs, state),
         "edge" => check_flexcomp_edge_tag(attrs, state),
-        "skin" | "bone" => check_skin_tag(attrs, state),
+        "skin" | "bone" => {
+            if tag == "skin" {
+                state.raw_skins = state.raw_skins.saturating_add(1);
+            }
+            check_skin_tag(attrs, state)
+        }
         "mimic" => {
             state.raw_equalities = state.raw_equalities.saturating_add(1);
             Ok(())
@@ -1170,6 +1322,32 @@ fn check_world_or_asset_tag(
         "sensor" if state.in_default() => record_inline_user_len(attrs, "nuser_sensor", state),
         _ => Ok(()),
     }
+}
+
+fn check_body_or_link_tag(
+    tag: &str,
+    attrs: &[(String, &str)],
+    self_closing: bool,
+    mult: u64,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    record_inline_user_len(attrs, "nuser_body", state)?;
+    if tag == "body" && !self_closing && !state.in_default() {
+        state.body_dof_stack.push((0, 0, state.tag_depth()));
+        state.max_body_depth = state.max_body_depth.max(state.body_dof_stack.len() as u64);
+    }
+    state.total_bodies = state.total_bodies.saturating_add(mult);
+    if state.is_urdf && tag == "link" && state.total_bodies > MAX_XML_URDF_LINKS + 1 {
+        return Err(ToolError::InvalidInput(format!(
+            "URDF `<link>` count exceeds safety limit ({MAX_XML_URDF_LINKS})"
+        )));
+    }
+    if state.total_bodies > u64::try_from(MAX_SIM_BODIES).unwrap_or(10_000) {
+        return Err(ToolError::InvalidInput(format!(
+            "model body count exceeds safety limit ({MAX_SIM_BODIES})"
+        )));
+    }
+    Ok(())
 }
 
 fn check_geom_tag(
@@ -1425,15 +1603,32 @@ fn check_replicate_tag(
     self_closing: bool,
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
+    state.total_replicates = state.total_replicates.saturating_add(1);
+    if state.total_replicates > MAX_XML_REPLICATES {
+        return Err(ToolError::InvalidInput(format!(
+            "`<replicate>` count ({}) exceeds safety limit ({MAX_XML_REPLICATES})",
+            state.total_replicates
+        )));
+    }
+    if !self_closing && state.replicate_stack.len() >= MAX_XML_REPLICATE_DEPTH {
+        return Err(ToolError::InvalidInput(format!(
+            "`<replicate>` nesting depth exceeds safety limit ({MAX_XML_REPLICATE_DEPTH})"
+        )));
+    }
     let mut max_count: u64 = 1;
-    for (_, raw) in attrs.iter().filter(|(k, _)| k == "count") {
-        let count = parse_u64_attr("replicate.count", raw)?;
-        if count > MAX_XML_REPLICATE_PRODUCT {
-            return Err(ToolError::InvalidInput(format!(
-                "`<replicate>` expansion exceeds safety limit ({MAX_XML_REPLICATE_PRODUCT})"
-            )));
+    let mut sep_len: u64 = 1;
+    for (k, raw) in attrs {
+        if k == "count" {
+            let count = parse_u64_attr("replicate.count", raw)?;
+            if count > MAX_XML_REPLICATE_PRODUCT {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<replicate>` expansion exceeds safety limit ({MAX_XML_REPLICATE_PRODUCT})"
+                )));
+            }
+            max_count = max_count.max(count.max(1));
+        } else if k == "sep" {
+            sep_len = sep_len.max(raw.len() as u64);
         }
-        max_count = max_count.max(count.max(1));
     }
     let next_nested = state.active_replicate_mult().saturating_mul(max_count);
     let next_total = state.total_replicate_product.saturating_mul(max_count);
@@ -1442,14 +1637,30 @@ fn check_replicate_tag(
             "`<replicate>` expansion exceeds safety limit ({MAX_XML_REPLICATE_PRODUCT})"
         )));
     }
+    // `replicate_into_body` creates one implicit `FrameSpec` per replicated copy.
+    state.total_frames = state.total_frames.saturating_add(next_nested);
+    if state.total_frames > MAX_XML_FRAMES {
+        return Err(ToolError::InvalidInput(format!(
+            "model frame count ({}) exceeds safety limit ({MAX_XML_FRAMES})",
+            state.total_frames
+        )));
+    }
     state.total_replicate_product = next_total;
     if !self_closing {
-        state.replicate_stack.push((max_count, state.tag_depth()));
+        state
+            .replicate_stack
+            .push((max_count, state.tag_depth(), sep_len.saturating_add(8)));
     }
     Ok(())
 }
 
 fn check_hfield_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Result<(), ToolError> {
+    state.total_hfields = state.total_hfields.saturating_add(1);
+    if state.total_hfields > MAX_XML_HFIELDS {
+        return Err(ToolError::InvalidInput(format!(
+            "`<hfield>` count exceeds safety limit ({MAX_XML_HFIELDS})"
+        )));
+    }
     let mut max_nrow: u64 = 0;
     let mut max_ncol: u64 = 0;
     for (k, v) in attrs {
@@ -1600,7 +1811,7 @@ fn check_flex_element_tokens(
     for (k, raw) in attrs {
         if matches!(
             k.as_str(),
-            "element" | "body" | "node" | "nodecoord" | "texcoord" | "elemtexcoord"
+            "element" | "body" | "node" | "material" | "nodecoord" | "texcoord" | "elemtexcoord"
         ) {
             reject_xml_entity(k, raw)?;
             let count = raw.split_whitespace().count() as u64;
@@ -1628,6 +1839,7 @@ fn check_flex_element_tokens(
 }
 
 fn check_flex_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Result<(), ToolError> {
+    state.raw_flexes = state.raw_flexes.saturating_add(1);
     let (order, _, _) = parse_flex_dof_order(attrs, 1, false)?;
     check_flex_element_tokens(attrs, 1, false, state)?;
     for (_, raw) in attrs.iter().filter(|(k, _)| k == "vertex") {
@@ -2178,6 +2390,11 @@ fn finalize_mesh_and_sdf_budget(state: &XmlSafetyState) -> Result<(u64, u64), To
             "`<geom type=\"sdf\">` mesh vertex count ({deferred_mesh_verts}) exceeds safety limit ({MAX_XML_SDF_MESH_VERTICES})"
         )));
     }
+    if eff_sdf_geoms > 0 && deferred_mesh_faces > MAX_XML_SDF_MESH_FACES {
+        return Err(ToolError::InvalidInput(format!(
+            "`<geom type=\"sdf\">` mesh face count ({deferred_mesh_faces}) exceeds safety limit ({MAX_XML_SDF_MESH_FACES})"
+        )));
+    }
     Ok((deferred_mesh_verts, deferred_mesh_faces))
 }
 
@@ -2191,13 +2408,23 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
         finalize_flex_budget(state, deferred_mesh_verts, deferred_mesh_faces)?;
 
     let rep = state.total_replicate_product;
-    if rep > 1 {
-        let expanded_attr_bytes = state.raw_replicable_attr_bytes.saturating_mul(rep);
+    if state.total_replicates > 0 {
+        let expanded_attr_bytes = state
+            .expanded_inline_replicate_attr_bytes
+            .saturating_add(state.raw_replicable_attr_bytes.saturating_mul(rep))
+            .saturating_add(state.replicated_sep_bytes);
         if expanded_attr_bytes > MAX_XML_AUX_BUFFER_BYTES {
             return Err(ToolError::InvalidInput(format!(
                 "expanded `<replicate>` attribute bytes ({expanded_attr_bytes} bytes) exceed safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
             )));
         }
+    }
+    if state.raw_flexes.saturating_mul(rep) > MAX_XML_FLEXES
+        || state.raw_skins.saturating_mul(rep) > MAX_XML_SKINS
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "expanded `<flex>`/`<skin>` count exceeds safety limit ({MAX_XML_FLEXES})"
+        )));
     }
     let eff_tendons = state.raw_tendons.saturating_mul(rep);
     let eff_wraps = state.raw_wraps.saturating_mul(rep);

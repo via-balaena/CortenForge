@@ -2030,6 +2030,128 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // `<replicate count="1">` depth/count, `<default>`/`<material>` cloning, SDF face cap,
+    // per-tag attribute count cap, XML nesting depth cap, and URDF `<link>` cap.
+    let nested_rep_one = format!(
+        "<mujoco><worldbody>{}<geom type=\"sphere\" size=\"0.1\"/>{}</worldbody></mujoco>",
+        r#"<replicate count="1" sep="abcd">"#.repeat(5),
+        "</replicate>".repeat(5)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": nested_rep_one })
+        )
+        .contains("safety limit")
+    );
+    let flat_rep_ones = format!(
+        "<mujoco><worldbody>{}</worldbody></mujoco>",
+        r#"<replicate count="1"/>"#.repeat(130)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": flat_rep_ones })
+        )
+        .contains("safety limit")
+    );
+    let long_default_mat = format!(
+        r#"<mujoco><default><geom material="{}"/></default><worldbody/></mujoco>"#,
+        "m".repeat(300)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": long_default_mat })
+        )
+        .contains("safety limit")
+    );
+    let mut many_defaults = String::from("<mujoco><default>");
+    for k in 0..260 {
+        write!(many_defaults, r#"<default class="d{k}"/>"#).expect("format default");
+    }
+    many_defaults.push_str("</default><worldbody/></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": many_defaults })
+        )
+        .contains("safety limit")
+    );
+    let deep_defaults = format!(
+        "<mujoco>{}{}</mujoco>",
+        "<default>".repeat(18),
+        "</default>".repeat(18)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": deep_defaults })
+        )
+        .contains("safety limit")
+    );
+    let mut many_materials = String::from("<mujoco><asset>");
+    for k in 0..1_030 {
+        write!(many_materials, r#"<material name="m{k}"/>"#).expect("format material");
+    }
+    many_materials.push_str("</asset><worldbody/></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": many_materials })
+        )
+        .contains("safety limit")
+    );
+    let sdf_face_bomb = format!(
+        r#"<mujoco><asset><mesh name="m" inertia="convex" vertex="-1 -1 -1 1 -1 -1 -1 1 -1 -1 -1 1" face="0 1 2 0 2 3 0 3 1 {}"/></asset><worldbody><geom type="sdf" mesh="m"/></worldbody></mujoco>"#,
+        "1 2 3 ".repeat(2_500).trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": sdf_face_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut many_attrs = String::from("<mujoco");
+    for k in 0..135 {
+        write!(many_attrs, r#" a{k}="0""#).expect("format attr");
+    }
+    many_attrs.push_str("/>");
+    assert!(
+        call_tool_err(&server, "sim_inspect_model", json!({ "xml": many_attrs }))
+            .contains("safety limit")
+    );
+    let deep_bodies = format!(
+        "<mujoco><worldbody>{}{}</worldbody></mujoco>",
+        "<body>".repeat(70),
+        "</body>".repeat(70)
+    );
+    assert!(
+        call_tool_err(&server, "sim_inspect_model", json!({ "xml": deep_bodies }))
+            .contains("safety limit")
+    );
+    let mut many_urdf_links = String::from(r#"<robot name="r">"#);
+    for k in 0..260 {
+        write!(many_urdf_links, r#"<link name="l{k}"/>"#).expect("format link");
+    }
+    many_urdf_links.push_str("</robot>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": many_urdf_links, "format": "urdf" })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
