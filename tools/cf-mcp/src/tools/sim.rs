@@ -97,6 +97,8 @@ const MAX_XML_RAYCAST_OPS: u64 = 2_000_000;
 const MAX_XML_SENSOR_WORK: u64 = 2_000_000;
 /// Maximum `<option *iterations / sdf_initpoints>` count to prevent CPU exhaustion.
 const MAX_XML_OPTION_ITERATIONS: u64 = 1_000;
+/// Maximum `<option ccd_iterations>` count (bounds `O(ccd_iterations^2)` EPA face scans).
+const MAX_XML_CCD_ITERATIONS: u64 = 100;
 /// Maximum `<texture>` elements permitted in an MJCF model.
 const MAX_XML_TEXTURES: usize = 256;
 /// Maximum single dimension (`width` or `height`) on a `<camera resolution="..."/>`.
@@ -181,6 +183,22 @@ where
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SolverKind {
+    #[default]
+    Newton,
+    Cg,
+    Pgs,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SolverMode {
+    kind: SolverKind,
+    is_discrete: bool,
+    primalnoslip: bool,
+    diagexact: bool,
+}
+
 #[derive(Clone, Copy, Default)]
 struct XmlStepWorkProfile {
     /// Expensive geometric sensor/raycast ops per step (`ray_triangle`, GJK, Hausdorff).
@@ -195,10 +213,8 @@ struct XmlStepWorkProfile {
     eff_chain_dofs: u64,
     /// Effective Hessian clique width (`primal_factor_h` Cholesky width).
     eff_clique: u64,
-    /// Whether `PGS` solver is selected in `<option solver="PGS"/>`.
-    is_pgs: bool,
-    /// Whether `CG` solver is selected in `<option solver="CG"/>`.
-    is_cg: bool,
+    /// Solver and `<option><flag>` mode governing per-step solver work.
+    solver_mode: SolverMode,
     /// Integrator stages per step (`4` for `RK4`, `1` otherwise).
     integrator_stages: u64,
 }
@@ -467,8 +483,12 @@ struct XmlSafetyState {
     option_is_pgs: bool,
     option_is_cg: bool,
     option_is_rk4: bool,
+    option_is_discrete: bool,
     option_jacobian_dense: bool,
     option_jacobian_sparse: bool,
+    option_ipc: bool,
+    option_primalnoslip: bool,
+    option_diagexact: bool,
     lengthrange_mode_none: bool,
     lengthrange_mode_all: bool,
     lengthrange_inttotal: f64,
@@ -550,6 +570,18 @@ impl XmlSafetyState {
                 && p[2] == "compiler"
         } else {
             p.len() == 2 && p[0] == "mujoco" && p[1] == "compiler"
+        }
+    }
+
+    fn is_valid_option_child(&self, self_closing: bool) -> bool {
+        let p = self.parent_path(self_closing);
+        if self.is_urdf {
+            p.len() == 3
+                && p[0].eq_ignore_ascii_case("robot")
+                && p[1] == "mujoco"
+                && p[2] == "option"
+        } else {
+            p.len() == 2 && p[0] == "mujoco" && p[1] == "option"
         }
     }
 
@@ -1385,6 +1417,7 @@ fn check_world_or_asset_tag(
     match tag {
         "size" => check_size_tag(attrs, self_closing, state),
         "option" => check_option_tag(attrs, self_closing, state),
+        "flag" => check_option_flag_tag(attrs, self_closing, state),
         "compiler" => check_compiler_tag(attrs, self_closing, state),
         "lengthrange" => check_lengthrange_tag(attrs, self_closing, state),
         "body" | "link" => check_body_or_link_tag(tag, attrs, self_closing, mult, state),
@@ -1818,6 +1851,43 @@ fn check_compiler_tag(
     Ok(())
 }
 
+fn check_option_flag_tag(
+    attrs: &[(String, &str)],
+    self_closing: bool,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if !state.is_valid_option_child(self_closing) {
+        return Ok(());
+    }
+    for (k, v) in attrs {
+        match k.as_str() {
+            "speculative" => {
+                reject_xml_entity("flag.speculative", v)?;
+                if v.trim().eq_ignore_ascii_case("enable") {
+                    return Err(ToolError::InvalidInput(
+                        "`<option><flag speculative=\"enable\"/>` is disabled in sandboxed MCP mode"
+                            .to_owned(),
+                    ));
+                }
+            }
+            "ipc" => {
+                reject_xml_entity("flag.ipc", v)?;
+                state.option_ipc = v.trim().eq_ignore_ascii_case("enable");
+            }
+            "primalnoslip" => {
+                reject_xml_entity("flag.primalnoslip", v)?;
+                state.option_primalnoslip = v.trim().eq_ignore_ascii_case("enable");
+            }
+            "diagexact" => {
+                reject_xml_entity("flag.diagexact", v)?;
+                state.option_diagexact = v.trim().eq_ignore_ascii_case("enable");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn check_option_tag(
     attrs: &[(String, &str)],
     self_closing: bool,
@@ -1826,8 +1896,19 @@ fn check_option_tag(
     let valid_parent = state.is_valid_mujoco_child(self_closing);
     for (k, v) in attrs {
         match k.as_str() {
-            "iterations" | "ls_iterations" | "noslip_iterations" | "ccd_iterations"
-            | "sdf_iterations" | "sdf_initpoints" => {
+            "ccd_iterations" => {
+                let n = parse_u64_attr(k, v)?;
+                if n > MAX_XML_CCD_ITERATIONS {
+                    return Err(ToolError::InvalidInput(format!(
+                        "`<option {k}=\"{n}\">` exceeds safety limit ({MAX_XML_CCD_ITERATIONS})"
+                    )));
+                }
+                if valid_parent {
+                    state.option_ccd_iterations = n;
+                }
+            }
+            "iterations" | "ls_iterations" | "noslip_iterations" | "sdf_iterations"
+            | "sdf_initpoints" => {
                 let n = parse_u64_attr(k, v)?;
                 if n > MAX_XML_OPTION_ITERATIONS {
                     return Err(ToolError::InvalidInput(format!(
@@ -1839,7 +1920,6 @@ fn check_option_tag(
                         "iterations" => state.option_iterations = n,
                         "ls_iterations" => state.option_ls_iterations = n,
                         "noslip_iterations" => state.option_noslip_iterations = n,
-                        "ccd_iterations" => state.option_ccd_iterations = n,
                         _ => {}
                     }
                 }
@@ -1852,7 +1932,9 @@ fn check_option_tag(
             }
             "integrator" if valid_parent => {
                 reject_xml_entity("option.integrator", v)?;
-                state.option_is_rk4 = v.trim().eq_ignore_ascii_case("rk4");
+                let lower = v.trim().to_ascii_lowercase();
+                state.option_is_rk4 = lower == "rk4";
+                state.option_is_discrete = lower == "discrete";
             }
             "jacobian" if valid_parent => {
                 reject_xml_entity("option.jacobian", v)?;
@@ -2782,6 +2864,12 @@ fn finalize_mesh_and_sdf_budget(state: &XmlSafetyState) -> Result<(u64, u64), To
 /// `nuser_*`, keyframe, lengthrange, and quadratic arena allocation budgets
 /// *before* handing XML to `cortenforge-mj-compile`.
 fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, ToolError> {
+    if state.option_is_discrete && state.option_ipc {
+        return Err(ToolError::InvalidInput(
+            "`<option integrator=\"discrete\"><flag ipc=\"enable\"/></option>` is disabled in sandboxed MCP mode"
+                .to_owned(),
+        ));
+    }
     let (deferred_mesh_verts, deferred_mesh_faces) = finalize_mesh_and_sdf_budget(state)?;
     finalize_texture_budget(state)?;
     let (total_bodies, total_joints, total_dofs, est_flex_elems, total_flex_verts) =
@@ -2996,35 +3084,62 @@ fn estimate_solver_work(
     nv: u64,
     nd: u64,
     eff_clique: u64,
-    is_pgs: bool,
-    is_cg: bool,
+    mode: SolverMode,
     iterations: u64,
     ls_iterations: u64,
     noslip_iterations: u64,
 ) -> u64 {
-    if nefc == 0 {
+    if nefc == 0 && !mode.is_discrete {
         return 0;
     }
-    let pgs_iters = if is_pgs { iterations } else { 0 }.saturating_add(noslip_iterations);
-    let primal_iters = if is_pgs { 0 } else { iterations };
-    let pgs_work = pgs_iters.saturating_mul(nefc.saturating_mul(nefc));
-    let ar_work = if pgs_iters > 0 {
-        nefc.saturating_mul(nefc).saturating_mul(nv.max(1))
-    } else {
-        0
-    };
-    let newton_chol = if !is_pgs && !is_cg {
+    let is_pgs = mode.kind == SolverKind::Pgs;
+    let is_newton = mode.kind == SolverKind::Newton;
+    let newton_chol = if is_newton {
         nv.saturating_mul(eff_clique)
             .saturating_mul(eff_clique)
             .saturating_div(3)
     } else {
         0
     };
-    let primal_work = primal_iters.saturating_mul(
-        nefc.saturating_mul(nv.max(1).saturating_add(ls_iterations))
-            .saturating_add(nd.max(nv))
-            .saturating_add(newton_chol),
-    );
+    if nefc == 0 {
+        // `integrator="discrete"` runs `eff_solve` (`eff_solve_newton` / CG / SGS) even when `nefc == 0`.
+        return if is_newton {
+            iterations
+                .max(1)
+                .saturating_mul(newton_chol.max(nd.max(nv)))
+        } else {
+            iterations.max(1).saturating_mul(nd.max(nv))
+        };
+    }
+    let pgs_iters = if is_pgs { iterations } else { 0 }.saturating_add(if mode.primalnoslip {
+        0
+    } else {
+        noslip_iterations
+    });
+    let primal_iters = if is_pgs { 0 } else { iterations };
+    let pgs_work = pgs_iters.saturating_mul(nefc.saturating_mul(nefc));
+    // `make_ar_numeric` runs whenever `is_dual` (`PGS`), dual `noslip`, or `diagexact` is active,
+    // regardless of `iterations == 0`.
+    let ar_work = if is_pgs || (!mode.primalnoslip && noslip_iterations > 0) || mode.diagexact {
+        nefc.saturating_mul(nefc).saturating_mul(nv.max(1))
+    } else {
+        0
+    };
+    // `primal_init_newton` runs at least one Cholesky factorization even when `iterations == 0`.
+    let init_chol = if is_newton { newton_chol } else { 0 };
+    let primal_outer = if mode.primalnoslip {
+        1_u64.saturating_add(noslip_iterations)
+    } else {
+        1
+    };
+    let primal_work = primal_iters
+        .saturating_mul(
+            nefc.saturating_mul(nv.max(1).saturating_add(ls_iterations))
+                .saturating_add(nd.max(nv))
+                .saturating_add(newton_chol),
+        )
+        .saturating_add(init_chol)
+        .saturating_mul(primal_outer);
     pgs_work.saturating_add(ar_work).saturating_add(primal_work)
 }
 
@@ -3062,21 +3177,39 @@ fn estimate_collision_work(
     let hfield_pairs = eff_hfield_geoms
         .saturating_mul(state.total_geoms.saturating_add(est_flex_elems))
         .saturating_add(if eff_hfield_geoms > 0 { eff_pairs } else { 0 });
-    let hfield_coll = hfield_pairs
+    let hfield_prisms = hfield_pairs
         .saturating_mul(state.max_hfield_cells.max(1))
         .saturating_mul(2);
-    let collision_geom_ops = base_pairs.saturating_add(hfield_coll);
+    let collision_geom_ops = base_pairs.saturating_add(hfield_prisms);
 
     let ccd_iters = state.option_ccd_iterations.max(1);
+    let flex_self_pairs = est_flex_elems
+        .saturating_mul(est_flex_elems.saturating_sub(1))
+        .saturating_div(2);
+    let hfield_epa_pairs =
+        if eff_ccd_geoms > 0 || state.total_geoms > eff_hfield_geoms || est_flex_elems > 0 {
+            hfield_prisms
+        } else {
+            0
+        };
     let ccd_pairs = eff_ccd_geoms
         .saturating_mul(state.total_geoms.saturating_sub(1))
-        .saturating_div(2)
         .saturating_add(eff_ccd_geoms.saturating_mul(est_flex_elems))
-        .saturating_add(if eff_ccd_geoms > 0 { eff_pairs } else { 0 });
+        .saturating_add(flex_self_pairs)
+        .saturating_add(if eff_ccd_geoms > 0 || est_flex_elems > 0 {
+            eff_pairs
+        } else {
+            0
+        })
+        .saturating_add(hfield_epa_pairs);
     let epa_work = ccd_pairs.saturating_mul(ccd_iters.saturating_mul(ccd_iters));
     let mesh_pairs = eff_mesh_geoms
         .saturating_mul(state.total_geoms)
-        .saturating_add(if eff_mesh_geoms > 0 { eff_pairs } else { 0 });
+        .saturating_add(if eff_mesh_geoms > 0 {
+            eff_pairs.saturating_add(hfield_prisms)
+        } else {
+            0
+        });
     let mesh_work = mesh_pairs
         .saturating_mul(ccd_iters)
         .saturating_mul(deferred_mesh_verts.max(1));
@@ -3099,11 +3232,11 @@ fn compute_nefc_and_clique(
     } else {
         state.constrained_joints
     };
+    // Quadratic `<equality><flexstrain>` emits up to 75 rows/cell; `<equality><flex>` up to `6 * elems`.
     let flex_eq_rows = state
         .raw_flex_equalities
         .saturating_mul(state.total_replicate_product)
-        .saturating_mul(est_flex_elems.max(1))
-        .saturating_mul(6);
+        .saturating_mul(est_flex_elems.max(1).saturating_mul(75));
     let det_nefc = eff_equalities
         .saturating_mul(6)
         .saturating_add(flex_eq_rows)
@@ -3112,15 +3245,14 @@ fn compute_nefc_and_clique(
 
     let is_dense =
         state.option_jacobian_dense || (!state.option_jacobian_sparse && total_dofs < 60);
+    let coupling_trees = 1_u64
+        .saturating_add(eff_wraps)
+        .saturating_add(eff_equalities)
+        .saturating_add(max_contacts);
     let eff_clique = if is_dense {
         total_dofs
     } else {
-        total_dofs.min(
-            eff_chain_dofs
-                .max(1)
-                .saturating_add(eff_wraps)
-                .saturating_add(eff_equalities.saturating_mul(6)),
-        )
+        total_dofs.min(eff_chain_dofs.max(1).saturating_mul(coupling_trees))
     };
     let eff_arena = state
         .explicit_memory_bytes
@@ -3172,6 +3304,18 @@ fn check_step_and_lr_work_budget(
         max_contacts,
     );
     let stages = if state.option_is_rk4 { 4 } else { 1 };
+    let solver_mode = SolverMode {
+        kind: if state.option_is_pgs {
+            SolverKind::Pgs
+        } else if state.option_is_cg {
+            SolverKind::Cg
+        } else {
+            SolverKind::Newton
+        },
+        is_discrete: state.option_is_discrete,
+        primalnoslip: state.option_primalnoslip,
+        diagexact: state.option_diagexact,
+    };
     // `factor_i` / `factor_lu_sparse` runs `O(nv * chain_dofs^2 / 3)` per stage.
     let factor_work = total_dofs
         .saturating_mul(eff_chain_dofs.max(1))
@@ -3182,8 +3326,7 @@ fn check_step_and_lr_work_budget(
         total_dofs,
         est_nd,
         eff_clique,
-        state.option_is_pgs,
-        state.option_is_cg,
+        solver_mode,
         state.option_iterations,
         state.option_ls_iterations,
         state.option_noslip_iterations,
@@ -3210,8 +3353,7 @@ fn check_step_and_lr_work_budget(
         total_dofs,
         est_nd,
         eff_clique,
-        state.option_is_pgs,
-        state.option_is_cg,
+        solver_mode,
         state.option_iterations,
         state.option_ls_iterations,
         state.option_noslip_iterations,
@@ -3239,8 +3381,7 @@ fn check_step_and_lr_work_budget(
         det_nefc,
         eff_chain_dofs: eff_chain_dofs.max(1),
         eff_clique,
-        is_pgs: state.option_is_pgs,
-        is_cg: state.option_is_cg,
+        solver_mode,
         integrator_stages: stages,
     })
 }
@@ -3514,8 +3655,8 @@ fn check_sensor_work_budget(
     let support_cost = 1_u64.max(eff_max_mesh_vertices);
     let pair_geom_cost = max_hfield_prisms
         .max(1)
-        .saturating_mul(support_cost)
-        .saturating_mul(ccd_iters);
+        .saturating_mul(ccd_iters)
+        .saturating_mul(support_cost.max(ccd_iters));
     let eff_body_dist = state.raw_body_distance_sensors.saturating_mul(rep);
     let eff_geom_dist = state.raw_geom_distance_sensors.saturating_mul(rep);
     let body_dist_work = eff_body_dist
@@ -4110,8 +4251,7 @@ fn estimate_rollout_step_work(
         nv,
         nd,
         work_profile.eff_clique,
-        work_profile.is_pgs,
-        work_profile.is_cg,
+        work_profile.solver_mode,
         iters,
         ls_iters,
         noslip_iters,

@@ -2387,6 +2387,156 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Hfield×ellipsoid prism EPA, Flex×Flex ElemElem EPA, `ccd_iterations` cap, sensor `ccd_iters^2`,
+    // `iterations="0"` PGS/Newton/discrete/diagexact, sparse cross-tree tendon clique,
+    // `primalnoslip`, quadratic `<equality><flexstrain>`, and disabled `ipc`/`speculative` flags.
+    let hfield_epa_prism_bomb = r#"<mujoco><asset><hfield name="h" nrow="220" ncol="220" size="1 1 1 0.1"/></asset><worldbody><geom type="hfield" hfield="h"/><body><freejoint/><geom type="ellipsoid" size="1 0.8 0.6"/></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": hfield_epa_prism_bomb })
+        )
+        .contains("safety limit")
+    );
+    let flex_elem_epa_bomb = format!(
+        r#"<mujoco><option ccd_iterations="100"/><worldbody/><deformable><flex name="f" dim="2" body="world" vertex="0 0 0 1 0 0 0 1 0" element="{}"/></deformable></mujoco>"#,
+        "0 1 2 ".repeat(120).trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": flex_elem_epa_bomb })
+        )
+        .contains("safety limit")
+    );
+    let pgs_zero_iter_ar_bomb = format!(
+        r#"<mujoco><option solver="PGS" jacobian="dense" iterations="0"/><worldbody><body name="b1"><freejoint/><geom type="sphere" size="0.1"/></body><body name="b2"><freejoint/><geom type="sphere" size="0.1"/></body></worldbody><equality>{}</equality></mujoco>"#,
+        r#"<weld body1="b1" body2="world"/>"#.repeat(460)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": pgs_zero_iter_ar_bomb })
+        )
+        .contains("safety limit")
+    );
+    let newton_zero_iter_chol_bomb = r#"<mujoco><option solver="Newton" jacobian="dense" iterations="0"/><worldbody><replicate count="100"><body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></worldbody><equality><weld body1="world"/></equality></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": newton_zero_iter_chol_bomb })
+        )
+        .contains("safety limit")
+    );
+    let discrete_zero_nefc_bomb = r#"<mujoco><option integrator="discrete" solver="Newton" jacobian="dense" iterations="0"/><worldbody><replicate count="100"><body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_zero_nefc_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut sparse_clique_tendon_bomb = String::from(
+        r#"<mujoco><option solver="Newton" jacobian="sparse" iterations="100"/><worldbody>"#,
+    );
+    let hinges50 = r#"<joint type="hinge"/>"#.repeat(50);
+    for i in 0..32 {
+        use std::fmt::Write as _;
+        write!(
+            sparse_clique_tendon_bomb,
+            r#"<body>{hinges50}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    sparse_clique_tendon_bomb.push_str("</worldbody><tendon><spatial>");
+    for i in 0..32 {
+        use std::fmt::Write as _;
+        write!(sparse_clique_tendon_bomb, r#"<site site="s{i}"/>"#).expect("write");
+    }
+    sparse_clique_tendon_bomb.push_str("</spatial></tendon></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": sparse_clique_tendon_bomb })
+        )
+        .contains("safety limit")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": r#"<mujoco><option integrator="discrete"><flag ipc="enable"/></option><worldbody/></mujoco>"# })
+        )
+        .contains("disabled in sandboxed MCP mode")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": r#"<mujoco><option><flag speculative="enable"/></option><worldbody/></mujoco>"# })
+        )
+        .contains("disabled in sandboxed MCP mode")
+    );
+    let primalnoslip_bomb = r#"<mujoco><option solver="Newton" jacobian="dense" iterations="10" noslip_iterations="1000"><flag primalnoslip="enable"/></option><worldbody><replicate count="15"><body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></worldbody><equality><weld body1="world"/></equality></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": primalnoslip_bomb })
+        )
+        .contains("safety limit")
+    );
+    let diagexact_bomb = format!(
+        r#"<mujoco><option solver="Newton" jacobian="dense" iterations="0"><flag diagexact="enable"/></option><worldbody><body name="b1"><freejoint/><geom type="sphere" size="0.1"/></body><body name="b2"><freejoint/><geom type="sphere" size="0.1"/></body></worldbody><equality>{}</equality></mujoco>"#,
+        r#"<weld body1="b1" body2="world"/>"#.repeat(460)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": diagexact_bomb })
+        )
+        .contains("safety limit")
+    );
+    let sensor_ccd_sq_bomb = format!(
+        r#"<mujoco><worldbody><geom name="e1" type="ellipsoid" size="1 0.8 0.6"/><geom name="e2" type="ellipsoid" size="0.9 0.7 0.5"/></worldbody><sensor>{}</sensor></mujoco>"#,
+        r#"<distance geom1="e1" geom2="e2"/>"#.repeat(900)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": sensor_ccd_sq_bomb })
+        )
+        .contains("safety limit")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": r#"<mujoco><option ccd_iterations="101"/><worldbody/></mujoco>"# })
+        )
+        .contains("safety limit")
+    );
+    let flexstrain_quad_eq_bomb = format!(
+        r#"<mujoco><option solver="PGS" jacobian="dense" iterations="1" noslip_iterations="0"/><worldbody><replicate count="20"><body><joint type="slide"/><joint type="slide"/><joint type="slide"/><geom type="sphere" size="0.1"/></body></replicate></worldbody><deformable><flex name="f" dim="3" body="world" vertex="0 0 0 1 0 0 0 1 0 0 0 1" element="{}"/></deformable><equality><flexstrain flex="f"/></equality></mujoco>"#,
+        "0 1 2 3 ".repeat(20).trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": flexstrain_quad_eq_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
