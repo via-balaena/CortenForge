@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -1480,7 +1481,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         .with_max_file_bytes(4096);
     let server = McpServer::with_builtin_tools(cfg);
 
-    // H1: 84-byte binary STL claiming u32::MAX faces rejected without OOM.
+    // Binary STL header guard: 84-byte file claiming u32::MAX faces rejected without OOM.
     let mut stl_bomb = vec![0_u8; 84];
     stl_bomb[80..84].copy_from_slice(&u32::MAX.to_le_bytes());
     fs::write(ws.path().join("bomb.stl"), &stl_bomb).expect("write stl bomb");
@@ -1490,12 +1491,35 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         "expected STL header guard error, got: {err_stl_bomb}"
     );
 
-    // H1: oversized mesh file rejected by max_file_bytes.
+    // Binary PLY header guard: 70-byte 0-property element claiming 1B entries rejected without OOM.
+    let ply_bomb = "ply\nformat binary_little_endian 1.0\nelement vertex 1000000000\nend_header\n";
+    fs::write(ws.path().join("bomb.ply"), ply_bomb).expect("write ply bomb");
+    let err_ply_bomb = call_tool_err(&server, "mesh_inspect", json!({ "path": "bomb.ply" }));
+    assert!(
+        err_ply_bomb.contains("zero properties") || err_ply_bomb.contains("safety limit"),
+        "expected PLY header guard error, got: {err_ply_bomb}"
+    );
+
+    // OBJ active-group guard: `g` directive exceeding 256 distinct groups rejected cleanly.
+    let mut g_line = String::from("g");
+    for k in 0..300 {
+        write!(g_line, " g{k}").expect("format group");
+    }
+    let obj_group_bomb = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\n{g_line}\nf 1 2 3\n");
+    fs::write(ws.path().join("group_bomb.obj"), obj_group_bomb).expect("write group bomb");
+    let err_obj_groups =
+        call_tool_err(&server, "mesh_inspect", json!({ "path": "group_bomb.obj" }));
+    assert!(
+        err_obj_groups.contains("maximum active groups"),
+        "expected OBJ active-group guard error, got: {err_obj_groups}"
+    );
+
+    // Oversized mesh file rejected by max_file_bytes.
     fs::write(ws.path().join("huge.obj"), "v 0 0 0\n".repeat(1000)).expect("write huge obj");
     let err_huge_mesh = call_tool_err(&server, "mesh_inspect", json!({ "path": "huge.obj" }));
     assert!(err_huge_mesh.contains("exceeds maximum"));
 
-    // H2: corrupt PLY with out-of-bounds and negative face indices rejected (zero panic).
+    // Corrupt PLY with out-of-bounds and negative face indices rejected (zero panic).
     let oob_ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 999999\n";
     fs::write(ws.path().join("oob.ply"), oob_ply).expect("write oob ply");
     let err_oob = call_tool_err(&server, "mesh_inspect", json!({ "path": "oob.ply" }));
@@ -1510,7 +1534,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     );
     assert!(err_neg.contains("out-of-bounds"), "got: {err_neg}");
 
-    // H2: binary STL containing NaN vertex coordinate rejected cleanly.
+    // Binary STL containing NaN vertex coordinate rejected cleanly.
     let mut nan_stl = vec![0_u8; 84 + 50];
     nan_stl[80..84].copy_from_slice(&1_u32.to_le_bytes());
     nan_stl[84 + 12..84 + 16].copy_from_slice(&f32::NAN.to_le_bytes());
@@ -1518,7 +1542,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     let err_nan_stl = call_tool_err(&server, "mesh_inspect", json!({ "path": "nan.stl" }));
     assert!(err_nan_stl.contains("non-finite"), "got: {err_nan_stl}");
 
-    // H3: subnormal scale.factor rejected cleanly (zero interval_scale_uniform clamp panic).
+    // Subnormal scale.factor rejected cleanly (zero interval_scale_uniform clamp panic).
     let err_subnormal = call_tool_err(
         &server,
         "design_solid_to_mesh",
@@ -1532,14 +1556,61 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         "got: {err_subnormal}"
     );
 
-    // H4: <200-byte MJCF OOM bombs + oversized inline XML rejected before compilation.
-    let oom_xmls = [
+    // Extreme translate + rotate inside subtract must never panic in interval rotation/clamp.
+    let extreme_sub = call_tool_ok(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": {
+                "op": "subtract",
+                "a": { "op": "sphere", "radius": 1.0 },
+                "b": {
+                    "op": "translate",
+                    "offset": [1.7e308, 1.7e308, 0.0],
+                    "child": {
+                        "op": "rotate_xyz",
+                        "angles_deg": [0.0, 0.0, 90.0],
+                        "child": { "op": "sphere", "radius": 1.0 }
+                    }
+                }
+            },
+            "tolerance": 1.0
+        }),
+    );
+    assert!(extreme_sub["vertex_count"].as_u64().is_some());
+
+    // Compact MJCF/URDF OOM bombs + oversized inline XML rejected before compilation.
+    let mut repeated_hfields = String::from("<mujoco><asset>");
+    for k in 0..10 {
+        write!(
+            repeated_hfields,
+            r#"<hfield name="h{k}" nrow="500" ncol="500" size="1 1 1 1"/>"#
+        )
+        .expect("format hfield");
+    }
+    repeated_hfields.push_str("</asset><worldbody/></mujoco>");
+    let replicated_geoms = format!(
+        r#"<mujoco><worldbody><replicate count="1024">{}</replicate></worldbody></mujoco>"#,
+        (0..25)
+            .map(|_| r#"<geom type="sphere" size="0.1"/>"#)
+            .collect::<String>()
+    );
+    let oom_xmls: [&str; 15] = [
         r#"<mujoco><size memory="100G"/><worldbody/></mujoco>"#,
         r#"<mujoco><size nstack="500000000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><size nkey="100000000"/><worldbody/></mujoco>"#,
+        r#"<mujoco><size nuser_body="1000000000"/><worldbody/></mujoco>"#,
         r#"<mujoco><asset><hfield name="h" nrow="46340" ncol="46340" size="1 1 1 1"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t" type="2d" builtin="flat" width="26000" height="26000"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><asset><texture name="t0" type="cube" builtin="flat" width="4096"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><default><texture width="4000"/></default><asset><texture name="t" type="2d" builtin="flat" height="4000"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><worldbody><replicate count="100"><replicate count="100"><body name="b"><geom type="sphere" size="0.1"/></body></replicate></replicate></worldbody></mujoco>"#,
         r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="500 500 500" spacing=".1 .1 .1"/></worldbody></mujoco>"#,
+        r#"<mujoco><worldbody><flexcomp name="f" type="grid" count="2 2 2" dof="trilinear" cellcount="500 500 500"/></worldbody></mujoco>"#,
+        r#"<mujoco><asset><mesh name="m0" builtin="supersphere" params="2800 1 1"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><default><mesh params="2800 1 1"/></default><asset><mesh name="m0" builtin="supersphere"/></asset><worldbody/></mujoco>"#,
+        r#"<mujoco><custom><numeric name="n0" size="10000000"/></custom><worldbody/></mujoco>"#,
+        &repeated_hfields,
     ];
     for bomb in oom_xmls {
         let err = call_tool_err(&server, "sim_inspect_model", json!({ "xml": bomb }));
@@ -1548,6 +1619,15 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             "expected OOM safety guard for `{bomb}`, got: {err}"
         );
     }
+    let err_rep_geoms = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": replicated_geoms }),
+    );
+    assert!(
+        err_rep_geoms.contains("safety limit"),
+        "expected replicate geom guard, got: {err_rep_geoms}"
+    );
     let huge_inline = format!(
         "<mujoco><worldbody><!-- {} --></worldbody></mujoco>",
         "a".repeat(5000)
@@ -1558,7 +1638,17 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         "got: {err_inline_big}"
     );
 
-    // H5: weld_epsilon overflow guard in mesh_repair & extreme-coord shell guard.
+    // Legitimate small texture, sentinel cellcount, and bounded size attrs remain allowed.
+    let ok_bounded_xml = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "xml": r#"<mujoco><size nkey="2" nuser_body="2"/><asset><texture name="chk" type="2d" builtin="checker" width="64" height="64"/></asset><worldbody><body name="b"><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#
+        }),
+    );
+    assert_eq!(ok_bounded_xml["dimensions"]["nbody"], 2);
+
+    // Spatial-hash overflow guard in mesh_repair & extreme-coord shell guard.
     fs::write(
         ws.path().join("tri.obj"),
         "v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n",
@@ -1570,7 +1660,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         json!({ "input_path": "tri.obj", "output_path": "never_created/r.obj", "weld_epsilon": 1e-300 }),
     );
     assert!(err_weld_tiny.contains("too small"), "got: {err_weld_tiny}");
-    // M2: invalid call must NOT create nested parent directory!
+    // Invalid call must not create nested parent directory before validation completes.
     assert!(!ws.path().join("never_created").exists());
 
     fs::write(
@@ -1596,7 +1686,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     );
     assert!(!ws.path().join("never_created2").exists());
 
-    // H5: flat sheet 325x325x0 with offset=1.0, voxel_size=0.5 accounts for 10*voxel_size padding.
+    // Flat sheet 325x325x0 with offset=1.0, voxel_size=0.5 accounts for 10*voxel_size padding.
     fs::write(
         ws.path().join("sheet.obj"),
         "v 0 0 0\nv 325 0 0\nv 325 325 0\nv 0 325 0\nf 1 2 3\nf 1 3 4\n",
@@ -1616,7 +1706,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     );
     assert!(err_sheet.contains("safety limit"), "got: {err_sheet}");
 
-    // M1 & L4: host existence oracle eliminated & root path not disclosed.
+    // Host existence oracle eliminated & root path not disclosed.
     let err_existing = call_tool_err(&server, "mesh_inspect", json!({ "path": "/etc/hosts" }));
     let err_missing = call_tool_err(
         &server,
@@ -1627,7 +1717,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     assert!(err_missing.contains("escapes workspace root"));
     assert!(!err_existing.contains(&ws.path().display().to_string()));
 
-    // M3: disjoint intersect & tighter infill voxel budget.
+    // Disjoint intersect & tighter infill voxel budget.
     let err_disjoint = call_tool_err(
         &server,
         "design_solid_to_mesh",
@@ -1665,7 +1755,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         "got: {err_infill_budget}"
     );
 
-    // M4: extended XML LFI regression matrix + BOM + `<light dir="..."/>` allowed.
+    // Extended XML LFI regression matrix + BOM + `<light dir="..."/>` allowed.
     let lfi_xmls = [
         r#"<mujoco><asset><model name="m" file="/etc/passwd"/></asset><worldbody/></mujoco>"#,
         r#"<mujoco><asset><texture name="t" fileleft="/etc/passwd"/></asset><worldbody/></mujoco>"#,
@@ -1692,7 +1782,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     );
     assert_eq!(ok_light["dimensions"]["nbody"], 2);
 
-    // M5: sim_step_rollout reports `diverged` and `samples_truncated`.
+    // Rollout reports `diverged` and `samples_truncated`.
     let rollout_ok = call_tool_ok(
         &server,
         "sim_step_rollout",
@@ -1705,7 +1795,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     assert_eq!(rollout_ok["diverged"], false);
     assert_eq!(rollout_ok["samples_truncated"], false);
 
-    // L2: CRLF exact max_line_bytes (1024 payload + \r\n) accepted cleanly in serve_io.
+    // CRLF exact max_line_bytes (1024 payload + \r\n) accepted cleanly in serve_io.
     let prefix = r#"{"jsonrpc":"2.0","id":""#;
     let suffix = r#"","method":"ping"}"#;
     let pad_len = 1024 - prefix.len() - suffix.len();
@@ -1722,7 +1812,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         "CRLF exact limit failed: {crlf_resp}"
     );
 
-    // L3: max_hole_edges & orientation_samples validated even when booleans are false.
+    // Range-checked optional params validated even when toggle flags are false.
     assert!(
         call_tool_err(
             &server,
@@ -1740,7 +1830,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         .contains("orientation_samples")
     );
 
-    // L4: output_path is workspace-relative (not canonical host path).
+    // `output_path` is workspace-relative (not canonical host path).
     let rel_check = call_tool_ok(
         &server,
         "design_solid_to_mesh",
@@ -1752,7 +1842,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     );
     assert_eq!(rel_check["output_path"], "rel/sphere.stl");
 
-    // L5: extreme 1e200 coordinates skip OBB cleanly without NaN.
+    // Extreme 1e200 coordinates skip OBB cleanly without NaN.
     fs::write(
         ws.path().join("huge_coord.obj"),
         "v 1e200 0 0\nv 0 1e200 0\nv 0 0 1e200\nf 1 2 3\n",
@@ -1762,7 +1852,7 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     assert!(huge_insp["obb"].is_null());
     assert_eq!(huge_insp["is_empty"], false);
 
-    // L6: soft_tet_mesh_inspect rejects > 64 field channels.
+    // `soft_tet_mesh_inspect` rejects > 64 field channels.
     let mut too_many_fields = serde_json::Map::new();
     for k in 0..65 {
         too_many_fields.insert(

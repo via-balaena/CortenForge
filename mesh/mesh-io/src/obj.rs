@@ -37,7 +37,7 @@
     clippy::cast_possible_wrap
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
@@ -45,6 +45,12 @@ use std::path::Path;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3};
 
 use crate::error::{IoError, IoResult};
+
+/// Maximum distinct active face groups permitted on a single OBJ `g` directive.
+const MAX_OBJ_ACTIVE_GROUPS: usize = 256;
+/// Maximum cumulative face-to-group assignments permitted across an OBJ file
+/// (prevents quadratic `groups × faces` memory amplification).
+const MAX_OBJ_GROUP_ASSIGNMENTS: usize = 10_000_000;
 
 /// Load a mesh from an OBJ file.
 ///
@@ -109,6 +115,7 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
     let mut mesh = IndexedMesh::new();
     let mut face_groups: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     let mut active_groups: Vec<String> = Vec::new();
+    let mut total_group_assignments: usize = 0;
 
     for line in reader.lines() {
         let line = line?;
@@ -138,8 +145,14 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
             }
             "g" => {
                 active_groups.clear();
+                let mut seen: BTreeSet<&str> = BTreeSet::new();
                 for &name in &parts[1..] {
-                    if !active_groups.iter().any(|existing| existing == name) {
+                    if seen.insert(name) {
+                        if active_groups.len() >= MAX_OBJ_ACTIVE_GROUPS {
+                            return Err(IoError::invalid_content(format!(
+                                "OBJ `g` directive exceeds maximum active groups ({MAX_OBJ_ACTIVE_GROUPS})"
+                            )));
+                        }
                         active_groups.push(name.to_owned());
                     }
                 }
@@ -162,6 +175,13 @@ fn load_obj_attributed_from_reader<R: BufRead>(reader: R) -> IoResult<Attributed
                     for i in 1..(indices.len() - 1) {
                         let face_idx = mesh.faces.len() as u32;
                         mesh.faces.push([first, indices[i], indices[i + 1]]);
+                        total_group_assignments =
+                            total_group_assignments.saturating_add(active_groups.len());
+                        if total_group_assignments > MAX_OBJ_GROUP_ASSIGNMENTS {
+                            return Err(IoError::invalid_content(format!(
+                                "OBJ face-group assignments exceed safety limit ({MAX_OBJ_GROUP_ASSIGNMENTS})"
+                            )));
+                        }
                         for group in &active_groups {
                             face_groups.entry(group.clone()).or_default().push(face_idx);
                         }

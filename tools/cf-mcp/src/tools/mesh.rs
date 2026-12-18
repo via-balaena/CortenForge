@@ -118,6 +118,20 @@ fn canon_bits(v: f64) -> u64 {
     }
 }
 
+/// Read up to `buf.len()` bytes, retrying `EINTR` and handling short reads.
+fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut total = 0usize;
+    while total < buf.len() {
+        match reader.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(total)
+}
+
 fn check_mesh_file_limits(
     resolved: &Path,
     raw_path: &str,
@@ -142,7 +156,7 @@ fn check_mesh_file_limits(
             source,
         })?;
         let mut header = [0_u8; 84];
-        let n = file.read(&mut header).map_err(|source| SandboxError::Io {
+        let n = read_up_to(&mut file, &mut header).map_err(|source| SandboxError::Io {
             path: raw_path.to_owned(),
             source,
         })?;
@@ -216,12 +230,13 @@ fn max_abs_coord(mesh: &IndexedMesh) -> f64 {
 
 fn check_weld_epsilon_range(mesh: &IndexedMesh, weld_epsilon: f64) -> Result<(), ToolError> {
     let cell_size = 2.0 * weld_epsilon;
+    if !cell_size.is_finite() || cell_size <= 0.0 {
+        return Err(ToolError::InvalidInput(format!(
+            "`weld_epsilon` ({weld_epsilon}) is out of representable range for vertex welding"
+        )));
+    }
     let max_coord = max_abs_coord(mesh);
-    if !cell_size.is_finite()
-        || cell_size <= 0.0
-        || !(max_coord / cell_size).is_finite()
-        || max_coord / cell_size >= MAX_WELD_GRID_COORD
-    {
+    if !(max_coord / cell_size).is_finite() || max_coord / cell_size >= MAX_WELD_GRID_COORD {
         return Err(ToolError::InvalidInput(format!(
             "`weld_epsilon` ({weld_epsilon}) is too small for mesh coordinate magnitude ({max_coord:e})"
         )));

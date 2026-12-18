@@ -19,24 +19,38 @@ const MAX_TRAJECTORY_SCALARS: usize = 1_000_000;
 const MAX_SIM_ARENA_BYTES: u32 = 64 * 1024 * 1024;
 /// Maximum bodies permitted in a compiled model.
 const MAX_SIM_BODIES: i64 = 10_000;
+/// Maximum geoms permitted in a compiled model.
+const MAX_SIM_GEOMS: i64 = 20_000;
 /// Maximum velocity DOFs (`nv`) permitted in a compiled model.
 const MAX_SIM_NV: i64 = 10_000;
-/// Maximum cumulative `<replicate count="..."/>` multiplication factor.
+/// Maximum cumulative `<replicate count="..."/>` active nesting multiplier.
 const MAX_XML_REPLICATE_PRODUCT: u64 = 1_024;
 /// Maximum single dimension (`nrow` or `ncol`) on `<hfield>`.
 const MAX_XML_HFIELD_DIM: u64 = 10_000;
-/// Maximum `<hfield nrow * ncol>` grid cells permitted in MJCF.
+/// Maximum cumulative `<hfield nrow * ncol>` grid cells permitted in MJCF.
 const MAX_XML_HFIELD_CELLS: u64 = 1_000_000;
-/// Maximum single dimension (`width` or `height`) on `<texture>`.
+/// Maximum single dimension (`width` or `height`) on a 2D `<texture>`.
 const MAX_XML_TEXTURE_DIM: u64 = 4_096;
-/// Maximum `<texture width * height>` texels permitted in MJCF.
+/// Maximum width on a cube/skybox `<texture>` (`6 * w * w` texels).
+const MAX_XML_CUBE_TEXTURE_DIM: u64 = 1_024;
+/// Maximum cumulative `<texture>` texels permitted across an MJCF model.
 const MAX_XML_TEXTURE_PIXELS: u64 = 4_000_000;
-/// Maximum `<flexcomp count="..."/>` point count permitted in MJCF.
-const MAX_XML_FLEXCOMP_POINTS: u64 = 100_000;
+/// Maximum cumulative `<flexcomp>` point/lattice nodes permitted in MJCF.
+const MAX_XML_FLEXCOMP_POINTS: u64 = 10_000;
 /// Maximum `<size nstack="..." nuserdata="..."/>` scalar count (8 `MiB` of `f64`).
 const MAX_XML_SIZE_SCALARS: u64 = 1_000_000;
 /// Maximum `<size njmax="..." nconmax="..."/>` count.
 const MAX_XML_SIZE_CONSTRAINTS: u64 = 100_000;
+/// Maximum `<size nkey="..."/>` keyframe count.
+const MAX_XML_NKEY: u64 = 1_000;
+/// Maximum `<size nuser_*="..."/>` per-element user scalar count.
+const MAX_XML_NUSER: u64 = 1_024;
+/// Maximum scalars on a single `<custom><numeric size="..."/>` element.
+const MAX_XML_NUMERIC_SINGLE: u64 = 10_000;
+/// Maximum cumulative `<custom><numeric>` scalars across a model.
+const MAX_XML_NUMERIC_TOTAL: u64 = 100_000;
+/// Maximum procedural `<mesh builtin="..."/>` elements in a model.
+const MAX_XML_BUILTIN_MESHES: u64 = 32;
 
 fn load_model_from_args(
     ctx: &ToolContext<'_>,
@@ -93,6 +107,12 @@ fn make_checked_data(model: &MjModel) -> Result<MjData, ToolError> {
             model.nbody
         )));
     }
+    if model.ngeom > MAX_SIM_GEOMS {
+        return Err(ToolError::Execution(format!(
+            "compiled model has {} geoms, exceeding safety limit ({MAX_SIM_GEOMS})",
+            model.ngeom
+        )));
+    }
     if model.nv > MAX_SIM_NV {
         return Err(ToolError::Execution(format!(
             "compiled model has {} velocity DOFs, exceeding safety limit ({MAX_SIM_NV})",
@@ -109,15 +129,27 @@ fn make_checked_data(model: &MjModel) -> Result<MjData, ToolError> {
         .map_err(|e| ToolError::Execution(format!("failed to allocate simulation data: {e}")))
 }
 
+#[derive(Default)]
 struct XmlSafetyState {
-    replicate_product: u64,
+    replicate_stack: Vec<u64>,
+    total_bodies: u64,
+    total_geoms: u64,
+    total_hfield_cells: u64,
+    total_texture_pixels: u64,
+    max_seen_tex_w: u64,
+    max_seen_tex_h: u64,
+    total_flexcomp_points: u64,
+    total_numeric_scalars: u64,
+    builtin_mesh_count: u64,
+    max_seen_mesh_p0: f64,
 }
 
-impl Default for XmlSafetyState {
-    fn default() -> Self {
-        Self {
-            replicate_product: 1,
-        }
+impl XmlSafetyState {
+    fn active_replicate_mult(&self) -> u64 {
+        self.replicate_stack
+            .iter()
+            .copied()
+            .fold(1_u64, u64::saturating_mul)
     }
 }
 
@@ -176,6 +208,15 @@ fn reject_unsafe_xml(raw_xml: &str) -> Result<(), ToolError> {
                     "malformed XML: unclosed closing tag".to_owned(),
                 ));
             };
+            let close_raw = xml[i + 2..i + 2 + end].trim();
+            let close_local = close_raw
+                .rsplit(':')
+                .next()
+                .unwrap_or(close_raw)
+                .to_ascii_lowercase();
+            if close_local == "replicate" {
+                let _ = state.replicate_stack.pop();
+            }
             i = i + 2 + end + 1;
             continue;
         }
@@ -211,6 +252,7 @@ fn scan_opening_tag(
     }
 
     let mut attrs: Vec<(String, &str)> = Vec::new();
+    let self_closing: bool;
     // Parse tag attributes, honoring single- and double-quoted values so `>`
     // inside attribute values cannot desync tag boundaries.
     loop {
@@ -224,12 +266,14 @@ fn scan_opening_tag(
         }
         if bytes[i] == b'>' {
             *idx = i + 1;
+            self_closing = false;
             break;
         }
         if bytes[i] == b'/' {
             i += 1;
             if i < bytes.len() && bytes[i] == b'>' {
                 *idx = i + 1;
+                self_closing = true;
                 break;
             }
             return Err(ToolError::InvalidInput(
@@ -293,87 +337,289 @@ fn scan_opening_tag(
         i += rel_end + 1;
     }
 
-    check_tag_resource_limits(&tag_local, &attrs, state)
+    check_tag_resource_limits(&tag_local, &attrs, self_closing, state)
 }
 
 fn check_tag_resource_limits(
     tag: &str,
     attrs: &[(String, &str)],
+    self_closing: bool,
     state: &mut XmlSafetyState,
 ) -> Result<(), ToolError> {
     match tag {
         "size" => check_size_tag(attrs),
-        "replicate" => {
-            for (_, raw) in attrs.iter().filter(|(k, _)| k == "count") {
-                let count = parse_u64_attr("replicate.count", raw)?;
-                state.replicate_product = state.replicate_product.saturating_mul(count.max(1));
-                if count > MAX_XML_REPLICATE_PRODUCT
-                    || state.replicate_product > MAX_XML_REPLICATE_PRODUCT
-                {
-                    return Err(ToolError::InvalidInput(format!(
-                        "`<replicate>` expansion exceeds safety limit ({MAX_XML_REPLICATE_PRODUCT})"
-                    )));
-                }
-            }
-            Ok(())
-        }
-        "hfield" => {
-            let mut max_nrow: u64 = 0;
-            let mut max_ncol: u64 = 0;
-            for (k, v) in attrs {
-                if k == "nrow" {
-                    max_nrow = max_nrow.max(parse_u64_attr("hfield.nrow", v)?);
-                } else if k == "ncol" {
-                    max_ncol = max_ncol.max(parse_u64_attr("hfield.ncol", v)?);
-                }
-            }
-            if max_nrow > MAX_XML_HFIELD_DIM
-                || max_ncol > MAX_XML_HFIELD_DIM
-                || max_nrow.saturating_mul(max_ncol) > MAX_XML_HFIELD_CELLS
-            {
+        "body" | "link" => {
+            state.total_bodies = state
+                .total_bodies
+                .saturating_add(state.active_replicate_mult());
+            if state.total_bodies > u64::try_from(MAX_SIM_BODIES).unwrap_or(10_000) {
                 return Err(ToolError::InvalidInput(format!(
-                    "`<hfield>` size ({max_nrow}x{max_ncol}) exceeds safety limit ({MAX_XML_HFIELD_CELLS} cells)"
+                    "model body count exceeds safety limit ({MAX_SIM_BODIES})"
                 )));
             }
             Ok(())
         }
-        "texture" => {
-            let mut max_w: u64 = 0;
-            let mut max_h: u64 = 0;
-            for (k, v) in attrs {
-                if k == "width" || k == "nwidth" {
-                    max_w = max_w.max(parse_u64_attr("texture.width", v)?);
-                } else if k == "height" || k == "nheight" {
-                    max_h = max_h.max(parse_u64_attr("texture.height", v)?);
-                }
-            }
-            if max_w > MAX_XML_TEXTURE_DIM
-                || max_h > MAX_XML_TEXTURE_DIM
-                || max_w.saturating_mul(max_h) > MAX_XML_TEXTURE_PIXELS
-            {
+        "geom" => {
+            state.total_geoms = state
+                .total_geoms
+                .saturating_add(state.active_replicate_mult());
+            if state.total_geoms > u64::try_from(MAX_SIM_GEOMS).unwrap_or(20_000) {
                 return Err(ToolError::InvalidInput(format!(
-                    "`<texture>` size ({max_w}x{max_h}) exceeds safety limit ({MAX_XML_TEXTURE_PIXELS} pixels)"
+                    "model geom count exceeds safety limit ({MAX_SIM_GEOMS})"
                 )));
             }
             Ok(())
         }
-        "flexcomp" => {
-            for (_, raw) in attrs.iter().filter(|(k, _)| k == "count") {
-                let mut prod: u64 = 1;
-                for tok in raw.split_whitespace() {
-                    let n = parse_u64_attr("flexcomp.count", tok)?;
-                    prod = prod.saturating_mul(n.max(1));
-                    if prod > MAX_XML_FLEXCOMP_POINTS {
-                        return Err(ToolError::InvalidInput(format!(
-                            "`<flexcomp>` count product exceeds safety limit ({MAX_XML_FLEXCOMP_POINTS})"
-                        )));
-                    }
-                }
-            }
-            Ok(())
-        }
+        "replicate" => check_replicate_tag(attrs, self_closing, state),
+        "hfield" => check_hfield_tag(attrs, state),
+        "texture" => check_texture_tag(attrs, state),
+        "flexcomp" => check_flexcomp_tag(attrs, state),
+        "mesh" => check_mesh_builtin_tag(attrs, state),
+        "numeric" => check_numeric_tag(attrs, state),
         _ => Ok(()),
     }
+}
+
+fn check_replicate_tag(
+    attrs: &[(String, &str)],
+    self_closing: bool,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    let mut max_count: u64 = 1;
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "count") {
+        let count = parse_u64_attr("replicate.count", raw)?;
+        if count > MAX_XML_REPLICATE_PRODUCT {
+            return Err(ToolError::InvalidInput(format!(
+                "`<replicate>` expansion exceeds safety limit ({MAX_XML_REPLICATE_PRODUCT})"
+            )));
+        }
+        max_count = max_count.max(count.max(1));
+    }
+    let next_mult = state.active_replicate_mult().saturating_mul(max_count);
+    if next_mult > MAX_XML_REPLICATE_PRODUCT {
+        return Err(ToolError::InvalidInput(format!(
+            "`<replicate>` expansion exceeds safety limit ({MAX_XML_REPLICATE_PRODUCT})"
+        )));
+    }
+    if !self_closing {
+        state.replicate_stack.push(max_count);
+    }
+    Ok(())
+}
+
+fn check_hfield_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Result<(), ToolError> {
+    let mut max_nrow: u64 = 0;
+    let mut max_ncol: u64 = 0;
+    for (k, v) in attrs {
+        if k == "nrow" {
+            max_nrow = max_nrow.max(parse_u64_attr("hfield.nrow", v)?);
+        } else if k == "ncol" {
+            max_ncol = max_ncol.max(parse_u64_attr("hfield.ncol", v)?);
+        }
+    }
+    let cells = max_nrow.saturating_mul(max_ncol);
+    state.total_hfield_cells = state.total_hfield_cells.saturating_add(cells);
+    if max_nrow > MAX_XML_HFIELD_DIM
+        || max_ncol > MAX_XML_HFIELD_DIM
+        || cells > MAX_XML_HFIELD_CELLS
+        || state.total_hfield_cells > MAX_XML_HFIELD_CELLS
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "`<hfield>` size ({max_nrow}x{max_ncol}) exceeds safety limit ({MAX_XML_HFIELD_CELLS} cells)"
+        )));
+    }
+    Ok(())
+}
+
+fn check_texture_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    let mut max_w: u64 = 0;
+    let mut max_h: u64 = 0;
+    let mut is_2d = false;
+    let mut saw_cube = false;
+    for (k, v) in attrs {
+        match k.as_str() {
+            "width" | "nwidth" => max_w = max_w.max(parse_u64_attr("texture.width", v)?),
+            "height" | "nheight" => max_h = max_h.max(parse_u64_attr("texture.height", v)?),
+            "type" => match v.trim().to_ascii_lowercase().as_str() {
+                "2d" | "plane" => is_2d = true,
+                _ => saw_cube = true,
+            },
+            _ => {}
+        }
+    }
+    state.max_seen_tex_w = state.max_seen_tex_w.max(max_w);
+    state.max_seen_tex_h = state.max_seen_tex_h.max(max_h);
+    let eff_w = if max_w > 0 {
+        max_w
+    } else {
+        state.max_seen_tex_w
+    };
+    let eff_h = if max_h > 0 {
+        max_h
+    } else {
+        state.max_seen_tex_h
+    };
+    // MuJoCo defaults omitted `type` to cube/skybox, where height is `6 * width`.
+    let treat_as_cube = saw_cube || !is_2d;
+    let pixels = if treat_as_cube && eff_w > 0 {
+        if eff_w > MAX_XML_CUBE_TEXTURE_DIM {
+            return Err(ToolError::InvalidInput(format!(
+                "cube/skybox `<texture>` width ({eff_w}) exceeds safety limit ({MAX_XML_CUBE_TEXTURE_DIM})"
+            )));
+        }
+        eff_w
+            .saturating_mul(eff_w)
+            .saturating_mul(6)
+            .max(eff_w.saturating_mul(eff_h))
+    } else if eff_w > 0 && eff_h == 0 {
+        eff_w.saturating_mul(eff_w)
+    } else if eff_h > 0 && eff_w == 0 {
+        eff_h.saturating_mul(eff_h)
+    } else {
+        eff_w.saturating_mul(eff_h)
+    };
+    state.total_texture_pixels = state.total_texture_pixels.saturating_add(pixels);
+    if eff_w > MAX_XML_TEXTURE_DIM
+        || eff_h > MAX_XML_TEXTURE_DIM
+        || pixels > MAX_XML_TEXTURE_PIXELS
+        || state.total_texture_pixels > MAX_XML_TEXTURE_PIXELS
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "`<texture>` size ({eff_w}x{eff_h}) exceeds safety limit ({MAX_XML_TEXTURE_PIXELS} pixels)"
+        )));
+    }
+    Ok(())
+}
+
+fn check_flexcomp_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    let mut max_points: u64 = 1;
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "count") {
+        let mut prod: u64 = 1;
+        for tok in raw.split_whitespace() {
+            let n = parse_u64_attr("flexcomp.count", tok)?;
+            prod = prod.saturating_mul(n.max(1));
+            if prod > MAX_XML_FLEXCOMP_POINTS {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<flexcomp>` count product exceeds safety limit ({MAX_XML_FLEXCOMP_POINTS})"
+                )));
+            }
+        }
+        max_points = max_points.max(prod);
+    }
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "cellcount") {
+        let mut prod: u64 = 1;
+        for tok in raw.split_whitespace() {
+            if tok == "-1" {
+                continue;
+            }
+            let n = parse_u64_attr("flexcomp.cellcount", tok)?;
+            prod = prod.saturating_mul(n.saturating_add(1));
+            if prod > MAX_XML_FLEXCOMP_POINTS {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<flexcomp>` cellcount exceeds safety limit ({MAX_XML_FLEXCOMP_POINTS})"
+                )));
+            }
+        }
+        max_points = max_points.max(prod);
+    }
+    let expanded = max_points.saturating_mul(state.active_replicate_mult());
+    state.total_flexcomp_points = state.total_flexcomp_points.saturating_add(expanded);
+    if state.total_flexcomp_points > MAX_XML_FLEXCOMP_POINTS {
+        return Err(ToolError::InvalidInput(format!(
+            "cumulative `<flexcomp>` points exceed safety limit ({MAX_XML_FLEXCOMP_POINTS})"
+        )));
+    }
+    Ok(())
+}
+
+fn check_mesh_builtin_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    let builtins: Vec<String> = attrs
+        .iter()
+        .filter(|(k, _)| k == "builtin")
+        .map(|(_, v)| v.trim().to_ascii_lowercase())
+        .collect();
+    if !builtins.is_empty() {
+        state.builtin_mesh_count = state.builtin_mesh_count.saturating_add(1);
+        if state.builtin_mesh_count > MAX_XML_BUILTIN_MESHES {
+            return Err(ToolError::InvalidInput(format!(
+                "procedural `<mesh builtin>` count exceeds safety limit ({MAX_XML_BUILTIN_MESHES})"
+            )));
+        }
+    }
+
+    let mut local_max_p0: f64 = 0.0;
+    for (_, raw_params) in attrs.iter().filter(|(k, _)| k == "params") {
+        let vals: Result<Vec<f64>, ToolError> = raw_params
+            .split_whitespace()
+            .map(|t| {
+                let v: f64 = t.parse().map_err(|_| {
+                    ToolError::InvalidInput(format!("invalid `<mesh params>` value `{t}`"))
+                })?;
+                if !v.is_finite() {
+                    return Err(ToolError::InvalidInput(format!(
+                        "non-finite `<mesh params>` value `{t}`"
+                    )));
+                }
+                Ok(v.abs())
+            })
+            .collect();
+        let vals = vals?;
+        let p0 = vals.first().copied().unwrap_or(0.0);
+        let p1 = vals.get(1).copied().unwrap_or(0.0);
+        local_max_p0 = local_max_p0.max(p0);
+        state.max_seen_mesh_p0 = state.max_seen_mesh_p0.max(p0);
+        if p0 > 256.0 || p1 > 256.0 || p0 * p1 > 16_384.0 {
+            return Err(ToolError::InvalidInput(
+                "`<mesh>` resolution `params` exceed safety limit".to_owned(),
+            ));
+        }
+        for kind in &builtins {
+            if matches!(kind.as_str(), "wedge" | "plate") && (p0 > 128.0 || p1 > 128.0) {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<mesh builtin=\"{kind}\">` resolution params exceed safety limit"
+                )));
+            }
+        }
+    }
+
+    let eff_p0 = if local_max_p0 > 0.0 {
+        local_max_p0
+    } else {
+        state.max_seen_mesh_p0
+    };
+    for kind in &builtins {
+        if matches!(kind.as_str(), "supersphere" | "supertorus") && eff_p0 > 64.0 {
+            return Err(ToolError::InvalidInput(format!(
+                "`<mesh builtin=\"{kind}\">` resolution params exceed safety limit"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_numeric_tag(
+    attrs: &[(String, &str)],
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "size") {
+        let n = parse_u64_attr("numeric.size", raw)?;
+        state.total_numeric_scalars = state.total_numeric_scalars.saturating_add(n);
+        if n > MAX_XML_NUMERIC_SINGLE || state.total_numeric_scalars > MAX_XML_NUMERIC_TOTAL {
+            return Err(ToolError::InvalidInput(format!(
+                "`<numeric size=\"{n}\">` exceeds safety limit ({MAX_XML_NUMERIC_SINGLE} per item, {MAX_XML_NUMERIC_TOTAL} total)"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn check_size_tag(attrs: &[(String, &str)]) -> Result<(), ToolError> {
@@ -398,6 +644,28 @@ fn check_size_tag(attrs: &[(String, &str)]) -> Result<(), ToolError> {
                     if n > MAX_XML_SIZE_CONSTRAINTS {
                         return Err(ToolError::InvalidInput(format!(
                             "`<size {k}=\"{t}\">` exceeds safety limit ({MAX_XML_SIZE_CONSTRAINTS})"
+                        )));
+                    }
+                }
+            }
+            "nkey" => {
+                let t = v.trim();
+                if t != "-1" {
+                    let n = parse_u64_attr(k, t)?;
+                    if n > MAX_XML_NKEY {
+                        return Err(ToolError::InvalidInput(format!(
+                            "`<size nkey=\"{t}\">` exceeds safety limit ({MAX_XML_NKEY})"
+                        )));
+                    }
+                }
+            }
+            attr if attr.starts_with("nuser_") => {
+                let t = v.trim();
+                if t != "-1" {
+                    let n = parse_u64_attr(attr, t)?;
+                    if n > MAX_XML_NUSER {
+                        return Err(ToolError::InvalidInput(format!(
+                            "`<size {attr}=\"{t}\">` exceeds safety limit ({MAX_XML_NUSER})"
                         )));
                     }
                 }

@@ -39,12 +39,87 @@ use std::path::Path;
 use mesh_types::{AttributedMesh, IndexedMesh, Point3, Vector3, VertexColor};
 use ply_rs::parser::Parser;
 use ply_rs::ply::{
-    Addable, DefaultElement, ElementDef, Encoding, Ply, Property, PropertyDef, PropertyType,
-    ScalarType,
+    Addable, DefaultElement, ElementDef, Encoding, Header, Ply, Property, PropertyDef,
+    PropertyType, ScalarType,
 };
 use ply_rs::writer::Writer;
 
 use crate::error::{IoError, IoResult};
+
+/// Maximum elements permitted in any single PLY section before rejecting.
+const MAX_PLY_ELEMENTS_PER_SECTION: usize = 4_000_000;
+/// Maximum cumulative elements permitted across all PLY sections.
+const MAX_PLY_TOTAL_ELEMENTS: usize = 8_000_000;
+
+/// Minimum serialized byte size of a single binary PLY property.
+const fn min_binary_property_bytes(prop: &PropertyDef) -> u64 {
+    match &prop.data_type {
+        PropertyType::Scalar(s) => scalar_byte_width(s),
+        PropertyType::List(count_type, _) => scalar_byte_width(count_type),
+    }
+}
+
+const fn scalar_byte_width(s: &ScalarType) -> u64 {
+    match s {
+        ScalarType::Char | ScalarType::UChar => 1,
+        ScalarType::Short | ScalarType::UShort => 2,
+        ScalarType::Int | ScalarType::UInt | ScalarType::Float => 4,
+        ScalarType::Double => 8,
+    }
+}
+
+/// Validate PLY header element counts against safety bounds and file length
+/// before calling `ply_rs::Parser::read_payload`.
+///
+/// Prevents 0-property binary elements (which consume 0 bytes per element in
+/// `ply-rs`) and forged headers claiming millions of elements from triggering
+/// unbounded memory allocation.
+fn validate_ply_header(header: &Header, file_len: u64) -> IoResult<()> {
+    let is_ascii = matches!(header.encoding, Encoding::Ascii);
+    let mut total_elements: usize = 0;
+    let mut min_payload_bytes: u64 = 0;
+
+    for element in header.elements.values() {
+        if element.count > 0 && element.properties.is_empty() {
+            return Err(IoError::invalid_content(format!(
+                "PLY element `{}` declares {} entries with zero properties",
+                element.name, element.count
+            )));
+        }
+        if element.count > MAX_PLY_ELEMENTS_PER_SECTION {
+            return Err(IoError::invalid_content(format!(
+                "PLY element `{}` count ({}) exceeds safety limit ({MAX_PLY_ELEMENTS_PER_SECTION})",
+                element.name, element.count
+            )));
+        }
+        total_elements = total_elements.saturating_add(element.count);
+        if total_elements > MAX_PLY_TOTAL_ELEMENTS {
+            return Err(IoError::invalid_content(format!(
+                "PLY total element count ({total_elements}) exceeds safety limit ({MAX_PLY_TOTAL_ELEMENTS})"
+            )));
+        }
+
+        let per_elem_min: u64 = if is_ascii {
+            1
+        } else {
+            element
+                .properties
+                .values()
+                .map(min_binary_property_bytes)
+                .fold(0_u64, u64::saturating_add)
+                .max(1)
+        };
+        let section_min = per_elem_min.saturating_mul(element.count as u64);
+        min_payload_bytes = min_payload_bytes.saturating_add(section_min);
+        if min_payload_bytes > file_len {
+            return Err(IoError::invalid_content(format!(
+                "PLY header declares at least {min_payload_bytes} payload bytes, exceeding file length ({file_len} bytes)"
+            )));
+        }
+    }
+
+    Ok(())
+}
 
 /// Load a mesh from a PLY file.
 ///
@@ -80,6 +155,7 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
             IoError::Io(e)
         }
     })?;
+    let file_len = file.metadata()?.len();
     let mut reader = BufReader::new(file);
 
     // Use generic DefaultElement parser - works for all element types
@@ -89,6 +165,7 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
     let header = parser
         .read_header(&mut reader)
         .map_err(|e| IoError::invalid_content(format!("failed to parse PLY header: {e}")))?;
+    validate_ply_header(&header, file_len)?;
 
     // Read the entire payload
     let payload = parser
@@ -649,11 +726,13 @@ pub fn load_ply_attributed<P: AsRef<Path>>(path: P) -> IoResult<AttributedMesh> 
             IoError::Io(e)
         }
     })?;
+    let file_len = file.metadata()?.len();
     let mut reader = BufReader::new(file);
     let parser = Parser::<DefaultElement>::new();
     let header = parser
         .read_header(&mut reader)
         .map_err(|e| IoError::invalid_content(format!("failed to parse PLY header: {e}")))?;
+    validate_ply_header(&header, file_len)?;
     let payload = parser
         .read_payload(&mut reader, &header)
         .map_err(|e| IoError::invalid_content(format!("failed to read PLY payload: {e}")))?;

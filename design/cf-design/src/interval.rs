@@ -246,8 +246,20 @@ impl FieldNode {
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
+/// Return `true` iff every AABB bound is finite and `min <= max` on all axes.
+fn aabb_is_valid(aabb: &Aabb) -> bool {
+    aabb.min.iter().all(|v| v.is_finite())
+        && aabb.max.iter().all(|v| v.is_finite())
+        && aabb.min.x <= aabb.max.x
+        && aabb.min.y <= aabb.max.y
+        && aabb.min.z <= aabb.max.z
+}
+
 /// Interval of `|p|` over an AABB — the range of distances from origin.
 fn norm_interval(aabb: &Aabb) -> (f64, f64) {
+    if !aabb_is_valid(aabb) {
+        return (0.0, f64::INFINITY);
+    }
     // Closest point to origin clamped to box
     let closest = Point3::new(
         0.0_f64.clamp(aabb.min.x, aabb.max.x),
@@ -564,6 +576,9 @@ fn interval_translate(child: &FieldNode, offset: &Vector3<f64>, aabb: &Aabb) -> 
             aabb.max.z - offset.z,
         ),
     );
+    if !aabb_is_valid(&shifted) {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
     child.evaluate_interval(&shifted)
 }
 
@@ -575,7 +590,13 @@ fn interval_rotate(
     let inv = q.inverse();
     let corners = aabb.corners();
     let rotated: Vec<Point3<f64>> = corners.iter().map(|c| inv.transform_point(c)).collect();
+    if rotated.iter().any(|p| !p.iter().all(|v| v.is_finite())) {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
     let rotated_aabb = Aabb::from_points(rotated.iter());
+    if !aabb_is_valid(&rotated_aabb) {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
     child.evaluate_interval(&rotated_aabb)
 }
 
@@ -667,7 +688,13 @@ fn interval_mirror(child: &FieldNode, normal: &Vector3<f64>, aabb: &Aabb) -> (f6
         }
     }
 
+    if points.iter().any(|p| !p.iter().all(|v| v.is_finite())) {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
     let child_aabb = Aabb::from_points(points.iter());
+    if !aabb_is_valid(&child_aabb) {
+        return (-f64::INFINITY, f64::INFINITY);
+    }
     child.evaluate_interval(&child_aabb)
 }
 
