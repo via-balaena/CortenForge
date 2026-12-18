@@ -26,7 +26,7 @@ use sim_coupling::{LinearFeedback, StaggeredCoupling};
 
 // A single-hinge arm with a motor actuator, pushed sideways by tilted gravity — the policy
 // observes the joint state (angle, rate) and drives the gripped limb.
-fn scene() -> &'static str {
+const fn scene() -> &'static str {
     r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
   <worldbody>

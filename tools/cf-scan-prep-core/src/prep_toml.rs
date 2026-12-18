@@ -23,24 +23,38 @@ use std::path::Path;
 // read only `[centerline]` and tolerate unknown sibling keys, so this
 // rename is downstream-safe.
 
+/// Top-level `.prep.toml` provenance document written beside a cleaned scan STL.
 #[derive(Serialize)]
 pub struct PrepToml {
+    /// Source scan metadata and load-time auto-normalization provenance.
     pub scan_prep: PrepScanPrepBlock,
+    /// Decimation provenance for `[simplify]`.
     pub simplify: PrepSimplifyBlock,
+    /// Surface smoothing provenance for `[smoothing]`.
     pub smoothing: PrepSmoothingBlock,
+    /// User-applied rigid rotation and translation provenance.
     pub transform: PrepTransformBlock,
+    /// Open-boundary cap detection and plane-fit provenance.
     pub caps: PrepCapsBlock,
+    /// World-frame centerline polyline, omitted when empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub centerline: Option<PrepCenterlineBlock>,
+    /// Centerline trim and floor-reconstruction provenance.
     pub centerline_trim: PrepCenterlineTrimBlock,
+    /// Output cleaned STL filename and world-frame AABB.
     pub output: PrepOutputBlock,
 }
 
+/// `[scan_prep]` provenance block capturing input STL identity and load-time alignment.
 #[derive(Serialize)]
 pub struct PrepScanPrepBlock {
+    /// Display path of the source STL file.
     pub source_stl: String,
+    /// Crate version of `cf-scan-prep-core` that wrote the provenance file.
     pub tool_version: &'static str,
+    /// RFC 3339 UTC generation timestamp.
     pub generated_at: String,
+    /// Unit label selected at STL load time (e.g. `"mm"` or `"m"`).
     pub stl_units_at_load: &'static str,
     /// Physics-frame translation auto-applied at load (CSP.3.5) so
     /// the scan's AABB centroid lands at origin. Provenance only —
@@ -58,8 +72,9 @@ pub struct PrepScanPrepBlock {
     pub auto_pca_quaternion: Option<[f64; 4]>,
 }
 
-/// `[simplify]` provenance — what decimation, if any, was applied at
-/// save time. Per spec §Output format. Records both the user-targeted
+/// `[simplify]` provenance — what decimation, if any, was applied at save time.
+///
+/// Per spec §Output format. Records both the user-targeted
 /// budget (slice 9.8: Simplify panel slider IS the save-time budget)
 /// and the actually-achieved face count, plus the originally-loaded
 /// count so the reduction ratio is visible.
@@ -128,21 +143,28 @@ pub const SMOOTHING_ALGORITHM_NAME: &str = "taubin_smooth_vertices";
 /// + `[transform.translation]` in TOML.
 #[derive(Serialize)]
 pub struct PrepTransformBlock {
+    /// Physics-frame rotation sub-table (`[transform.rotation]`).
     pub rotation: PrepRotationBlock,
+    /// Physics-frame translation sub-table (`[transform.translation]`).
     pub translation: PrepTranslationBlock,
 }
 
+/// `[transform.rotation]` provenance sub-table.
 #[derive(Serialize)]
 pub struct PrepRotationBlock {
     /// Physics-frame unit quaternion `(w, x, y, z)`. Source of truth
     /// for downstream reconstruction; the Euler angles below mirror
     /// the cf-scan-prep slider source-of-truth for human readability.
     pub quaternion: [f64; 4],
+    /// Roll Euler angle in degrees.
     pub roll_deg: f64,
+    /// Pitch Euler angle in degrees.
     pub pitch_deg: f64,
+    /// Yaw Euler angle in degrees.
     pub yaw_deg: f64,
 }
 
+/// `[transform.translation]` provenance sub-table.
 #[derive(Serialize)]
 pub struct PrepTranslationBlock {
     /// Physics-frame translation in meters. Spec §Output format
@@ -158,27 +180,35 @@ pub struct PrepTranslationBlock {
 // `[centerline]` and tolerate unknown sibling keys, so the
 // removal is downstream-safe.
 
+/// `[caps]` provenance block recording detected boundary loops and capping status.
 #[derive(Serialize)]
 pub struct PrepCapsBlock {
     /// Whether ear-clipping was applied at save time to close the
     /// included loops. Always `true` if any loops were detected
     /// AND included.
     pub applied: bool,
+    /// Per-loop plane-fit and inclusion records.
     pub loops: Vec<PrepCapLoop>,
 }
 
+/// One detected boundary loop entry under `[[caps.loops]]`.
 #[derive(Serialize)]
 pub struct PrepCapLoop {
+    /// Zero-based index of this loop in detection order.
     pub loop_index: usize,
+    /// Number of vertices around the closed boundary loop.
     pub vertex_count: usize,
+    /// Coefficient of determination (`R²`) of the least-squares plane fit.
     pub plane_fit_r_squared: f64,
     /// Physics-frame outward normal at scan time (pre-transform bake).
     pub plane_normal: [f64; 3],
     /// Physics-frame centroid at scan time.
     pub plane_centroid_m: [f64; 3],
+    /// Whether this loop was included for capping.
     pub included: bool,
 }
 
+/// `[centerline]` provenance block holding the baked world-frame centerline polyline.
 #[derive(Serialize)]
 pub struct PrepCenterlineBlock {
     /// Polyline in **post-bake, post-trim world-frame meters**
@@ -187,17 +217,20 @@ pub struct PrepCenterlineBlock {
     /// trim, this is the polyline between the trim cut planes, not
     /// the full pre-trim polyline.
     pub points_m: Vec<[f64; 3]>,
+    /// Centerline extraction algorithm identifier.
     pub algorithm: &'static str,
 }
 
-/// `[centerline_trim]` provenance — what user-driven centerline
-/// trim was applied at save time (CSP.4b). Always emitted, even
-/// when no trim was requested (the explicit `0.0 / 0.0` record
+/// `[centerline_trim]` provenance — user-driven centerline trim applied at save time (CSP.4b).
+///
+/// Always emitted, even when no trim was requested (the explicit `0.0 / 0.0` record
 /// makes "saved without trim" indistinguishable from an audit
 /// perspective).
 #[derive(Serialize)]
 pub struct PrepCenterlineTrimBlock {
+    /// Applied tip-end trim distance in millimeters.
     pub trim_tip_mm: f64,
+    /// Applied floor-end trim distance in millimeters.
     pub trim_floor_mm: f64,
     /// Number of boundary loops auto-capped after the trim cuts.
     /// For a "trim only the floor end" save on a closed-tip sock,
@@ -227,8 +260,10 @@ pub struct PrepReconstructSubBlock {
     pub reference_mm: f64,
 }
 
+/// `[output]` provenance block recording the written STL filename and bounds.
 #[derive(Serialize)]
 pub struct PrepOutputBlock {
+    /// Filename of the cleaned STL written alongside this `.prep.toml`.
     pub cleaned_stl: String,
     /// AABB of the cleaned mesh on disk (post-transform, post-cap,
     /// post-save-time-simplify), in meters. Spec §Output format
@@ -237,18 +272,24 @@ pub struct PrepOutputBlock {
     pub aabb_m: PrepAabbBlock,
 }
 
+/// Axis-aligned bounding box in meters (`[output.aabb_m]`).
 #[derive(Serialize)]
 pub struct PrepAabbBlock {
+    /// Minimum corner `[x, y, z]` in meters.
     pub min: [f64; 3],
+    /// Maximum corner `[x, y, z]` in meters.
     pub max: [f64; 3],
 }
 
-/// Algorithm identifier for `[simplify].algorithm`. Pinned literal so
-/// downstream audits can distinguish cf-scan-prep's boundary-preserving
+/// Algorithm identifier for `[simplify].algorithm`.
+///
+/// Pinned literal so downstream audits can distinguish cf-scan-prep's boundary-preserving
 /// quadric collapse from other decimation strategies (e.g.,
 /// cf-device-design's `simplify_sloppy` proxy).
 pub const SIMPLIFY_ALGORITHM_NAME: &str = "meshopt_quadric_edge_collapse";
 
+/// Version string for `[simplify].algorithm_version`.
+///
 /// ⚠ Still the version of `meshopt`, which `simplify.rs` no longer uses (it
 /// decimates with `baby_shark`) and the workspace no longer declares.
 /// Correcting it, and [`SIMPLIFY_ALGORITHM_NAME`], changes every `.prep.toml`
@@ -256,6 +297,7 @@ pub const SIMPLIFY_ALGORITHM_NAME: &str = "meshopt_quadric_edge_collapse";
 pub const SIMPLIFY_ALGORITHM_VERSION: &str = "0.6.2";
 
 /// Build the `.prep.toml` string from the current cf-scan-prep state.
+///
 /// Includes provenance for every transform / cap / centerline /
 /// simplify-at-save so v2 cf-cast (or a future audit) can reconstruct
 /// what cf-scan-prep did to produce the cleaned STL.
@@ -271,7 +313,11 @@ pub const SIMPLIFY_ALGORITHM_VERSION: &str = "0.6.2";
 /// `[output.aabb_m]` blocks. The caller computes them from the live
 /// `SimplifyState` / `OriginalScanMesh` / final cleaned mesh AABB so
 /// this function stays pure (no Res lookups).
-#[allow(clippy::too_many_arguments)]
+///
+/// # Errors
+///
+/// Returns an error if TOML serialization fails.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn build_prep_toml_string(
     source_stl: &Path,
     stl_units_label: &'static str,

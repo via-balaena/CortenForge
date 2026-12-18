@@ -29,7 +29,9 @@ pub enum ReconstructShape {
 /// sliders without un-applying the existing reconstruction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppliedReconstruct {
+    /// Reference-zone length in millimeters used for radial profile sampling.
     pub reference_mm: f64,
+    /// Extrusion shape variant applied during reconstruction.
     pub shape: ReconstructShape,
 }
 
@@ -63,20 +65,25 @@ pub struct AppliedReconstruct {
 //    new floor.
 
 /// Number of angular bins used when sampling the radial profile.
+///
 /// 24 = one bin every 15°. Coarser than the typical boundary-loop
 /// vertex count (hundreds) so each bin has multiple samples to
 /// median-filter against scan noise.
 pub const RECONSTRUCT_ANGLE_BINS: usize = 24;
 
-/// Number of subdivisions along the extruded sidewall. 8 keeps the
-/// reconstruction lightweight (8 × L new triangles per band, L =
+#[allow(clippy::cast_precision_loss)]
+const ANGLE_BINS_F64: f64 = RECONSTRUCT_ANGLE_BINS as f64;
+
+/// Number of subdivisions along the extruded sidewall.
+///
+/// 8 keeps the reconstruction lightweight (8 × L new triangles per band, L =
 /// boundary loop vertex count); enough for visual smoothness on
 /// the sock fixture's mostly-straight floor region.
 pub const RECONSTRUCT_RING_COUNT: usize = 8;
 
-/// Decide which of `loops` is the "floor end" loop — the LARGEST
-/// valid boundary loop. Used by [`apply_reconstruction`] to
-/// single out the loop the user wants to reconstruct (the cut
+/// Decide which of `loops` is the "floor end" loop — the LARGEST valid boundary loop.
+///
+/// Used by [`apply_reconstruction`] to single out the loop the user wants to reconstruct (the cut
 /// rim) vs. scan-noise stragglers.
 ///
 /// CSP.4e.2 fix-forward (2026-05-15): the initial implementation
@@ -100,6 +107,7 @@ pub const RECONSTRUCT_RING_COUNT: usize = 8;
 ///
 /// Returns the loop's index in `loops`, or `None` when no
 /// sufficiently-large valid loop exists.
+#[must_use]
 pub fn find_floor_loop_index(
     loops: &[holes::BoundaryLoop],
     _mesh: &IndexedMesh,
@@ -129,6 +137,7 @@ pub fn find_floor_loop_index(
 /// Standard Gram-Schmidt against a world axis that isn't parallel
 /// to `n`. Matches the heuristic in [`project_loop_to_plane_2d`](crate::project_loop_to_plane_2d)
 /// for consistency.
+#[must_use]
 pub fn perpendicular_basis_for(n: Vector3<f64>) -> (Vector3<f64>, Vector3<f64>) {
     let world_axis = if n.x.abs() < 0.9 {
         Vector3::new(1.0, 0.0, 0.0)
@@ -153,7 +162,7 @@ pub fn perpendicular_basis_for(n: Vector3<f64>) -> (Vector3<f64>, Vector3<f64>) 
 /// Without this override, downstream consumers (cf-cap-planes →
 /// cf-device-design candidate-A pinned-floor) clip the cavity against
 /// the stale pre-reconstruction plane, which lands MID-BODY (verified
-/// 2.73 mm offset on iter-1 sock_over_capsule). The cavity's iso=0
+/// 2.73 mm offset on iter-1 `sock_over_capsule`). The cavity's iso=0
 /// then traces a mid-body slice and the marching-cubes reconstruction
 /// shows "dripping-wax" rim artifacts at the cap plane (iter-1 visual
 /// gate failure, 2026-05-17). Recording the post-reconstruction plane
@@ -189,6 +198,7 @@ pub struct ReconstructedFloorPlane {
 /// Returns `None` when reconstruction would not produce a usable floor
 /// plane: zero floor trim, polyline too short after trimming, or a
 /// degenerate inward tangent.
+#[must_use]
 pub fn compute_reconstructed_floor_plane_physics(
     centerline_polyline_physics: &[Point3<f64>],
     applied_tip_mm: f64,
@@ -230,6 +240,7 @@ pub fn compute_reconstructed_floor_plane_physics(
 }
 
 /// Look-back distance for [`stable_inward_tangent`] in meters.
+///
 /// 20 mm averages enough centerline segments on a typical
 /// workshop scan (segment density ~5 mm; 20 mm = ~4 segments)
 /// to wash out the noisy single-segment tangent at the
@@ -238,10 +249,10 @@ pub fn compute_reconstructed_floor_plane_physics(
 /// whole-body PCA average).
 pub const STABLE_INWARD_TANGENT_LOOKBACK_M: f64 = 0.020;
 
-/// Estimate a stable inward tangent at the centerline polyline's
-/// last (cut) endpoint by walking back along the polyline by
-/// `lookback_m` arc-length, then taking the unit vector from
-/// that look-back point to the cut endpoint and **negating** it
+/// Estimate a stable inward tangent at the centerline polyline's last (cut) endpoint.
+///
+/// Walks back along the polyline by `lookback_m` arc-length, then takes the unit vector from
+/// that look-back point to the cut endpoint and **negates** it
 /// so the result points FROM the cut INTO the body (matching
 /// the convention used by [`apply_reconstruction`]'s
 /// `inward_tangent`).
@@ -260,6 +271,7 @@ pub const STABLE_INWARD_TANGENT_LOOKBACK_M: f64 = 0.020;
 /// the blend pass to project scan vertices onto a tilted global
 /// frame, producing visible spike artifacts. Look-back averaging
 /// over ~20 mm tames both.
+#[must_use]
 pub fn stable_inward_tangent(centerline: &[Point3<f64>], lookback_m: f64) -> Option<Vector3<f64>> {
     let n = centerline.len();
     if n < 2 || lookback_m <= 0.0 {
@@ -305,8 +317,10 @@ pub fn stable_inward_tangent(centerline: &[Point3<f64>], lookback_m: f64) -> Opt
     Some(dir / norm)
 }
 
-/// Bin the mesh vertices in the reference zone above the cut by
-/// angular position around the centerline, then take the median
+/// Sample the median radial profile per angular bin in the reference zone above the cut.
+///
+/// Bins the mesh vertices in the reference zone above the cut by
+/// angular position around the centerline, then takes the median
 /// radial distance per bin. Returns a length-M array of radii (M =
 /// [`RECONSTRUCT_ANGLE_BINS`]).
 ///
@@ -316,6 +330,7 @@ pub fn stable_inward_tangent(centerline: &[Point3<f64>], lookback_m: f64) -> Opt
 /// Bins with zero samples fall back to the overall median radius
 /// (so the bottom-fan reconstruction stays well-defined even with
 /// patchy reference data).
+#[must_use]
 pub fn sample_radial_profile(
     mesh: &IndexedMesh,
     cut_point: Point3<f64>,
@@ -325,7 +340,7 @@ pub fn sample_radial_profile(
     reference_zone_m: f64,
 ) -> [f64; RECONSTRUCT_ANGLE_BINS] {
     let mut bins: Vec<Vec<f64>> = (0..RECONSTRUCT_ANGLE_BINS).map(|_| Vec::new()).collect();
-    let bin_span = std::f64::consts::TAU / RECONSTRUCT_ANGLE_BINS as f64;
+    let bin_span = std::f64::consts::TAU / ANGLE_BINS_F64;
     for vtx in &mesh.vertices {
         let d = vtx.coords - cut_point.coords;
         let along = d.dot(&inward_tangent);
@@ -338,13 +353,14 @@ pub fn sample_radial_profile(
         }
         let proj_u = d.dot(&u);
         let proj_v = d.dot(&v);
-        let r = (proj_u * proj_u + proj_v * proj_v).sqrt();
+        let r = proj_u.hypot(proj_v);
         let angle = proj_v.atan2(proj_u);
         let normalized = if angle >= 0.0 {
             angle
         } else {
             angle + std::f64::consts::TAU
         };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let bin = ((normalized / bin_span) as usize).min(RECONSTRUCT_ANGLE_BINS - 1);
         bins[bin].push(r);
     }
@@ -370,9 +386,9 @@ pub fn sample_radial_profile(
     radii
 }
 
-/// Same reference-zone walk as [`sample_radial_profile`] but
-/// fits a **per-angle-bin linear regression** `r(s) = a + b·s`
-/// instead of taking the median. Used by the Extrapolate shape
+/// Fit a per-angle-bin linear regression `r(s) = a + b·s` across the reference zone.
+///
+/// Same reference-zone walk as [`sample_radial_profile`], used by the Extrapolate shape
 /// variant (CSP.4e.3.b) — extrapolating below the cut at `s < 0`
 /// gives a profile that continues the reference-zone trend
 /// (e.g., a sock that narrows toward the rim keeps narrowing
@@ -384,35 +400,37 @@ pub fn sample_radial_profile(
 ///
 /// Per-bin samples with < 2 points fall back to (overall median,
 /// slope 0) — flat reconstruction for that angle.
+#[must_use]
 pub fn sample_radial_profile_linear_fit(
     mesh: &IndexedMesh,
     cut_point: Point3<f64>,
     inward_tangent: Vector3<f64>,
-    u: Vector3<f64>,
-    v: Vector3<f64>,
+    u_axis: Vector3<f64>,
+    v_axis: Vector3<f64>,
     reference_zone_m: f64,
 ) -> ([f64; RECONSTRUCT_ANGLE_BINS], [f64; RECONSTRUCT_ANGLE_BINS]) {
     let mut bins: Vec<Vec<(f64, f64)>> = (0..RECONSTRUCT_ANGLE_BINS).map(|_| Vec::new()).collect();
-    let bin_span = std::f64::consts::TAU / RECONSTRUCT_ANGLE_BINS as f64;
+    let bin_span = std::f64::consts::TAU / ANGLE_BINS_F64;
     let mut all_radii: Vec<f64> = Vec::new();
     for vtx in &mesh.vertices {
-        let d = vtx.coords - cut_point.coords;
-        let s = d.dot(&inward_tangent);
-        if s <= 0.0 || s > reference_zone_m {
+        let delta = vtx.coords - cut_point.coords;
+        let along = delta.dot(&inward_tangent);
+        if along <= 0.0 || along > reference_zone_m {
             continue;
         }
-        let proj_u = d.dot(&u);
-        let proj_v = d.dot(&v);
-        let r = (proj_u * proj_u + proj_v * proj_v).sqrt();
+        let proj_u = delta.dot(&u_axis);
+        let proj_v = delta.dot(&v_axis);
+        let radius = proj_u.hypot(proj_v);
         let angle = proj_v.atan2(proj_u);
         let normalized = if angle >= 0.0 {
             angle
         } else {
             angle + std::f64::consts::TAU
         };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let bin = ((normalized / bin_span) as usize).min(RECONSTRUCT_ANGLE_BINS - 1);
-        bins[bin].push((s, r));
-        all_radii.push(r);
+        bins[bin].push((along, radius));
+        all_radii.push(radius);
     }
     // Fallback overall median for sparse bins.
     let overall = if all_radii.is_empty() {
@@ -433,44 +451,49 @@ pub fn sample_radial_profile_linear_fit(
         let n = samples.len() as f64;
         let sum_s: f64 = samples.iter().map(|(s, _)| s).sum();
         let sum_r: f64 = samples.iter().map(|(_, r)| r).sum();
-        let sum_s2: f64 = samples.iter().map(|(s, _)| s * s).sum();
-        let sum_sr: f64 = samples.iter().map(|(s, r)| s * r).sum();
-        let denom = n * sum_s2 - sum_s * sum_s;
+        let sum_s_sq: f64 = samples.iter().map(|(s, _)| s * s).sum();
+        let sum_cross: f64 = samples.iter().map(|(s, r)| s * r).sum();
+        let sum_s_squared = sum_s * sum_s;
+        let denom = n * sum_s_sq - sum_s_squared;
         if denom.abs() < f64::EPSILON {
             intercepts[i] = sum_r / n;
             slopes[i] = 0.0;
         } else {
-            slopes[i] = (n * sum_sr - sum_s * sum_r) / denom;
+            slopes[i] = (n * sum_cross - sum_s * sum_r) / denom;
             intercepts[i] = (sum_r - slopes[i] * sum_s) / n;
         }
     }
     (intercepts, slopes)
 }
 
-/// Taper rate for the Taper shape variant (CSP.4e.3.a). The new
-/// floor's radius is `1 - TAPER_AT_FLOOR` × the canonical
+/// Taper rate for the Taper shape variant (CSP.4e.3.a).
+///
+/// The new floor's radius is `1 - TAPER_AT_FLOOR` × the canonical
 /// profile; intermediate rings linearly interpolate. 0.3 = 30%
 /// reduction at the floor → visible-but-not-extreme pinch.
 pub const RECONSTRUCT_TAPER_AT_FLOOR: f64 = 0.3;
 
 /// Linearly interpolate the canonical radius at angle `angle`
 /// (radians, any value) from the M-bin profile.
+#[must_use]
 pub fn sample_radius_at_angle(radii: &[f64; RECONSTRUCT_ANGLE_BINS], angle: f64) -> f64 {
-    let bin_span = std::f64::consts::TAU / RECONSTRUCT_ANGLE_BINS as f64;
+    let bin_span = std::f64::consts::TAU / ANGLE_BINS_F64;
     let normalized = if angle >= 0.0 {
         angle
     } else {
         angle + std::f64::consts::TAU
     };
-    let pos = (normalized / bin_span) % RECONSTRUCT_ANGLE_BINS as f64;
+    let pos = (normalized / bin_span) % ANGLE_BINS_F64;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let lo_bin = (pos as usize) % RECONSTRUCT_ANGLE_BINS;
     let hi_bin = (lo_bin + 1) % RECONSTRUCT_ANGLE_BINS;
     let t = pos - pos.floor();
     radii[lo_bin] * (1.0 - t) + radii[hi_bin] * t
 }
 
-/// Apply floor reconstruction to `mesh`. The mesh MUST already be
-/// trim-cut (open boundary at the floor end); other open
+/// Apply floor reconstruction to `mesh`.
+///
+/// The mesh MUST already be trim-cut (open boundary at the floor end); other open
 /// boundaries (e.g., tip-end if tip was also trimmed) fall
 /// through to flat auto-cap inside this function's degenerate
 /// paths. CSP.4e.2 (Constant), CSP.4e.3 (Taper, Extrapolate).
@@ -512,6 +535,8 @@ pub fn sample_radius_at_angle(radii: &[f64; RECONSTRUCT_ANGLE_BINS], angle: f64)
 /// fixture at any non-zero blend, and `blend_zone_mm = 0` already
 /// looked "pretty much perfect" per user verification. The slider
 /// was carrying surface area without earning it.)
+#[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn apply_reconstruction(
     mut mesh: IndexedMesh,
     centerline: &[Point3<f64>],
@@ -619,18 +644,18 @@ pub fn apply_reconstruction(
     // smoothsteps each subsequent ring toward the canonical
     // profile, fading the noise out over K rings.
     let floor_loop = loops[floor_idx].clone();
-    let l = floor_loop.vertices.len();
-    let mut top_ring_angles = Vec::with_capacity(l);
-    let mut top_ring_radii = Vec::with_capacity(l);
+    let loop_len = floor_loop.vertices.len();
+    let mut top_ring_angles = Vec::with_capacity(loop_len);
+    let mut top_ring_radii = Vec::with_capacity(loop_len);
     for &vidx in &floor_loop.vertices {
-        if let Some(p) = mesh.vertices.get(vidx as usize).copied() {
-            let d = p.coords - centerline_last.coords;
-            let proj_u = d.dot(&u_axis);
-            let proj_v = d.dot(&v_axis);
+        if let Some(pt) = mesh.vertices.get(vidx as usize).copied() {
+            let delta = pt.coords - centerline_last.coords;
+            let proj_u = delta.dot(&u_axis);
+            let proj_v = delta.dot(&v_axis);
             let angle = proj_v.atan2(proj_u);
-            let r = (proj_u * proj_u + proj_v * proj_v).sqrt();
+            let radius = proj_u.hypot(proj_v);
             top_ring_angles.push(angle);
-            top_ring_radii.push(r);
+            top_ring_radii.push(radius);
         } else {
             top_ring_angles.push(0.0);
             top_ring_radii.push(0.0);
@@ -648,18 +673,18 @@ pub fn apply_reconstruction(
     // profile (from the blend pass), so the lerp degenerates to
     // smooth-all-the-way.
     let extrusion_dir = -inward_tangent;
-    let mut prev_ring: Vec<u32> = floor_loop.vertices.clone();
+    let mut prev_ring: Vec<u32> = floor_loop.vertices;
     for k in 1..=RECONSTRUCT_RING_COUNT {
         #[allow(clippy::cast_precision_loss)]
         let t_k = k as f64 / RECONSTRUCT_RING_COUNT as f64;
         let ring_blend = t_k * t_k * (3.0 - 2.0 * t_k);
         let ring_center = centerline_last.coords + extrusion_dir * extension_m * t_k;
-        let mut this_ring: Vec<u32> = Vec::with_capacity(l);
+        let mut this_ring: Vec<u32> = Vec::with_capacity(loop_len);
         for (i, &angle) in top_ring_angles.iter().enumerate() {
             let r_smooth = radius_at(angle, t_k);
             let r_top = top_ring_radii[i];
-            let r = r_top * (1.0 - ring_blend) + r_smooth * ring_blend;
-            let new_pos = ring_center + r * (u_axis * angle.cos() + v_axis * angle.sin());
+            let radius = r_top * (1.0 - ring_blend) + r_smooth * ring_blend;
+            let new_pos = ring_center + radius * (u_axis * angle.cos() + v_axis * angle.sin());
             #[allow(clippy::cast_possible_truncation)]
             let idx = mesh.vertices.len() as u32;
             mesh.vertices.push(Point3::from(new_pos));
@@ -670,10 +695,10 @@ pub fn apply_reconstruction(
         // Triangulate as (prev[i], prev[i+1], this[i+1]) +
         // (prev[i], this[i+1], this[i]). Winding chosen so the
         // outward normal points radially AWAY from the centerline.
-        for i in 0..l {
+        for i in 0..loop_len {
             let a = prev_ring[i];
-            let b = prev_ring[(i + 1) % l];
-            let c = this_ring[(i + 1) % l];
+            let b = prev_ring[(i + 1) % loop_len];
+            let c = this_ring[(i + 1) % loop_len];
             let d = this_ring[i];
             mesh.faces.push([a, b, c]);
             mesh.faces.push([a, c, d]);
@@ -688,9 +713,9 @@ pub fn apply_reconstruction(
     #[allow(clippy::cast_possible_truncation)]
     let center_idx = mesh.vertices.len() as u32;
     mesh.vertices.push(Point3::from(bottom_center));
-    for i in 0..l {
+    for i in 0..loop_len {
         let a = prev_ring[i];
-        let b = prev_ring[(i + 1) % l];
+        let b = prev_ring[(i + 1) % loop_len];
         mesh.faces.push([a, b, center_idx]);
     }
 
@@ -699,7 +724,8 @@ pub fn apply_reconstruction(
     // not, flip all the sidewall + cap face winding. This is a
     // one-shot heuristic — the boundary loop's CCW-vs-CW direction
     // depends on which end was trimmed, so we can't pre-compute.
-    let first_sidewall_face_idx = mesh.faces.len() - 2 * l * RECONSTRUCT_RING_COUNT - l;
+    let first_sidewall_face_idx =
+        mesh.faces.len() - 2 * loop_len * RECONSTRUCT_RING_COUNT - loop_len;
     if let Some(&[a, b, c]) = mesh.faces.get(first_sidewall_face_idx) {
         let va = mesh.vertices[a as usize];
         let vb = mesh.vertices[b as usize];
@@ -713,7 +739,7 @@ pub fn apply_reconstruction(
         let radial_only = radial_at_va - inward_tangent * radial_at_va.dot(&inward_tangent);
         if normal.dot(&radial_only) < 0.0 {
             // Flip every new face we added (last 2*L*K + L faces).
-            let new_face_count = 2 * l * RECONSTRUCT_RING_COUNT + l;
+            let new_face_count = 2 * loop_len * RECONSTRUCT_RING_COUNT + loop_len;
             let start = mesh.faces.len() - new_face_count;
             for face in mesh.faces.iter_mut().skip(start) {
                 face.swap(1, 2);

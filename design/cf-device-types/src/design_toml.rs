@@ -77,6 +77,7 @@ pub struct DesignToml {
     pub layers: Vec<LayerBlock>,
 }
 
+/// Tool and schema provenance block (`[device_design]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesignMetaBlock {
     /// `env!("CARGO_PKG_VERSION")` at write time. Provenance only —
@@ -88,6 +89,7 @@ pub struct DesignMetaBlock {
     pub schema_version: u32,
 }
 
+/// Reference to the cleaned scan mesh (`[scan_ref]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanRefBlock {
     /// Path to the cleaned STL. Stored verbatim; `--cleaned_stl` on
@@ -97,27 +99,37 @@ pub struct ScanRefBlock {
     pub cleaned_stl: String,
 }
 
+/// Serialized cavity state (`[cavity]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CavityBlock {
+    /// Cavity inset distance in meters.
     pub inset_m: f64,
+    /// Whether the cavity mesh is visible.
     pub visible: bool,
 }
 
+/// Serialized per-layer entry (`[[layers]]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayerBlock {
+    /// Radial thickness of this layer in meters.
     pub thickness_m: f64,
+    /// Base silicone material anchor key from [`LAYER_MATERIALS`].
     pub material_anchor_key: String,
+    /// Slacker mass fraction relative to Part A + Part B base mass.
     pub slacker_fraction: f64,
+    /// Whether this layer's outer surface mesh is visible.
     pub visible: bool,
 }
 
 // ── path resolution ─────────────────────────────────────────────────
 
-/// Resolve the design-TOML path: explicit `--design <PATH>` wins;
-/// else fall back to `<cleaned-stl-stem-minus-.cleaned>.design.toml`
+/// Resolve the design-TOML path: explicit `--design <PATH>` wins.
+///
+/// Otherwise falls back to `<cleaned-stl-stem-minus-.cleaned>.design.toml`
 /// next to the cleaned STL (parallels `resolve_prep_toml_path` in
 /// cf-device-design / cf-sim-research). Returns `None` only for the
 /// extremely-rare bare-filename-with-no-parent case.
+#[must_use]
 pub fn resolve_design_toml_path(cleaned_stl: &Path, explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return Some(p.to_path_buf());
@@ -144,6 +156,7 @@ pub fn resolve_design_toml_path(cleaned_stl: &Path, explicit: Option<&Path>) -> 
 /// "0.0031000000000000003". Round-trip is bit-stable since the load
 /// path reads the rounded value verbatim. Visual-pass finding 5 on
 /// the slice-7-9 PR review.
+#[must_use]
 pub fn build_design_toml(
     cleaned_stl: &Path,
     cavity: &CavityState,
@@ -209,7 +222,7 @@ pub fn save_design_toml(design: &DesignToml, path: &Path) -> Result<()> {
     if let Err(e) = std::fs::rename(&tmp, path) {
         // Best-effort cleanup so we don't leave the .tmp around if
         // the rename failed.
-        let _ = std::fs::remove_file(&tmp);
+        drop(std::fs::remove_file(&tmp));
         return Err(anyhow::Error::new(e).context(format!(
             "rename {} → {}",
             tmp.display(),
@@ -241,6 +254,12 @@ pub fn load_design_toml(path: &Path) -> Result<DesignToml> {
 
 /// Structural validation of a parsed [`DesignToml`]. Pulled out so
 /// the tests can run it on hand-built fixtures.
+///
+/// # Errors
+///
+/// Returns an error if `schema_version` is unsupported, `layers` is empty or
+/// exceeds [`LAYER_COUNT_MAX`], any layer uses an unknown anchor key or
+/// invalid thickness/Slacker value, or `cavity.inset_m` is negative/non-finite.
 pub fn validate_design_toml(design: &DesignToml) -> Result<()> {
     if design.device_design.schema_version > DESIGN_TOML_SCHEMA_VERSION {
         return Err(anyhow!(
@@ -295,10 +314,17 @@ pub fn validate_design_toml(design: &DesignToml) -> Result<()> {
 }
 
 /// Apply a validated [`DesignToml`] to the live `(CavityState,
-/// LayersState)` resources. The catalog-key lookup recovers the
+/// LayersState)` resources.
+///
+/// The catalog-key lookup recovers the
 /// `&'static str` reference that `LayerSpec` wants — `LAYER_MATERIALS`
 /// entries are compile-time constants, so the anchor key always has
 /// `'static` lifetime when it resolves to a catalog entry.
+///
+/// # Errors
+///
+/// Returns an error if any layer references a `material_anchor_key` not
+/// present in [`LAYER_MATERIALS`].
 pub fn apply_design_toml(
     design: &DesignToml,
     cavity: &mut CavityState,
@@ -341,22 +367,25 @@ pub fn apply_design_toml(
 fn iso8601_utc_now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     let days = secs / 86_400;
     let secs_in_day = secs % 86_400;
     let hours = secs_in_day / 3600;
     let minutes = (secs_in_day % 3600) / 60;
     let seconds = secs_in_day % 60;
-    let (year, month, day) = unix_days_to_ymd(days as i64);
+    let (year, month, day) = unix_days_to_ymd(days.cast_signed());
     format!("{year:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
 }
 
 /// Howard-Hinnant civil-from-days. Identical to cf-scan-prep's copy.
 // Howard-Hinnant's algorithm mixes i64 / u32 by design (era shift +
 // year/month derivation); the conversions are exact in-domain.
-#[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
-fn unix_days_to_ymd(z: i64) -> (i64, u32, u32) {
+#[allow(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation
+)]
+const fn unix_days_to_ymd(z: i64) -> (i64, u32, u32) {
     let z_shifted = z + 719_468;
     let era = if z_shifted >= 0 {
         z_shifted / 146_097
@@ -459,13 +488,13 @@ mod tests {
         let mut layers_loaded = LayersState { layers: vec![] };
         apply_design_toml(&parsed, &mut cavity_loaded, &mut layers_loaded).unwrap();
 
-        assert_eq!(cavity_loaded.inset_m, cavity.inset_m);
+        assert_eq!(cavity_loaded.inset_m.to_bits(), cavity.inset_m.to_bits());
         assert_eq!(cavity_loaded.visible, cavity.visible);
         assert_eq!(layers_loaded.layers.len(), layers.layers.len());
         for (a, b) in layers_loaded.layers.iter().zip(layers.layers.iter()) {
-            assert_eq!(a.thickness_m, b.thickness_m);
+            assert_eq!(a.thickness_m.to_bits(), b.thickness_m.to_bits());
             assert_eq!(a.material_anchor_key, b.material_anchor_key);
-            assert_eq!(a.slacker_fraction, b.slacker_fraction);
+            assert_eq!(a.slacker_fraction.to_bits(), b.slacker_fraction.to_bits());
             assert_eq!(a.visible, b.visible);
         }
     }
@@ -532,7 +561,7 @@ mod tests {
         assert!(msg.contains("not in the LAYER_MATERIALS catalog"));
     }
 
-    /// Negative thickness rejected; NaN rejected.
+    /// Negative thickness rejected; `NaN` rejected.
     #[test]
     fn invalid_thickness_rejected() {
         let mut design = build_design_toml(
@@ -546,7 +575,7 @@ mod tests {
         assert!(validate_design_toml(&design).is_err());
     }
 
-    /// Negative cavity inset rejected; NaN rejected.
+    /// Negative cavity inset rejected; `NaN` rejected.
     #[test]
     fn invalid_cavity_inset_rejected() {
         let mut design = build_design_toml(
@@ -582,12 +611,12 @@ mod tests {
         };
         let mut l = LayersState { layers: vec![] };
         apply_design_toml(&loaded, &mut c, &mut l).unwrap();
-        assert_eq!(c.inset_m, cavity.inset_m);
+        assert_eq!(c.inset_m.to_bits(), cavity.inset_m.to_bits());
         assert_eq!(l.layers.len(), 2);
 
         // Cleanup.
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&dir);
+        drop(std::fs::remove_file(&path));
+        drop(std::fs::remove_dir(&dir));
     }
 
     /// `round_to_micrometers` cleans up IEEE-754 noise without
@@ -599,7 +628,7 @@ mod tests {
     #[test]
     fn round_to_micrometers_strips_ieee754_noise() {
         // The noisy form the slider produces.
-        let noisy = 0.0031000000000000003_f64;
+        let noisy = 0.003_100_000_000_000_000_3_f64;
         let clean = round_to_micrometers(noisy);
         // The clean form should serialize without 17-digit noise.
         // We can't compare bit-equal because f64(0.0031) is itself
@@ -621,12 +650,18 @@ mod tests {
 
     /// Non-finite values pass through `round_to_micrometers`
     /// unchanged so the downstream `validate_design_toml` gate sees
-    /// the original NaN / inf and produces the precise diagnostic.
+    /// the original `NaN` / inf and produces the precise diagnostic.
     #[test]
     fn round_to_micrometers_pass_through_nonfinite() {
         assert!(round_to_micrometers(f64::NAN).is_nan());
-        assert_eq!(round_to_micrometers(f64::INFINITY), f64::INFINITY);
-        assert_eq!(round_to_micrometers(f64::NEG_INFINITY), f64::NEG_INFINITY);
+        assert_eq!(
+            round_to_micrometers(f64::INFINITY).to_bits(),
+            f64::INFINITY.to_bits()
+        );
+        assert_eq!(
+            round_to_micrometers(f64::NEG_INFINITY).to_bits(),
+            f64::NEG_INFINITY.to_bits()
+        );
     }
 
     /// End-to-end: build a `DesignToml` from a state whose
@@ -635,12 +670,12 @@ mod tests {
     #[test]
     fn build_design_toml_emits_clean_decimals() {
         let cavity = CavityState {
-            inset_m: 0.0031000000000000003,
+            inset_m: 0.003_100_000_000_000_000_3,
             visible: true,
         };
         let layers = LayersState {
             layers: vec![LayerSpec {
-                thickness_m: 0.010000000000000002,
+                thickness_m: 0.010_000_000_000_000_002,
                 material_anchor_key: "ECOFLEX_00_30",
                 slacker_fraction: 0.25,
                 visible: true,

@@ -28,7 +28,9 @@
 
 use std::fmt;
 
-/// Durometer scale for a Slacker-recipe hardness reading. Slacker
+/// Durometer scale for a Slacker-recipe hardness reading.
+///
+/// Slacker
 /// pushes silicones across scales: a Shore A base softens through
 /// Shore 00 (OO) into Shore 000 (OOO, the gel scale). These are
 /// distinct durometer scales — not cleanly interconvertible — so the
@@ -204,9 +206,8 @@ pub fn support(anchor_key: &str) -> Support {
         // 00-10 (or Ecoflex GEL).
         "ECOFLEX_00_10" => Support::NotRecommended,
         // Dragon Skin 15 / 20A / 30A are not covered by the Slacker
-        // TB — no guessed curve. `_` also catches any off-catalog
-        // key defensively.
-        "DRAGON_SKIN_15" | "DRAGON_SKIN_20A" | "DRAGON_SKIN_30A" => Support::NoData,
+        // TB — no guessed curve — and any off-catalog key also falls
+        // through defensively to `NoData`.
         _ => Support::NoData,
     }
 }

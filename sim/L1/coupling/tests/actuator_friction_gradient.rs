@@ -24,7 +24,7 @@ use sim_coupling::StaggeredCoupling;
 
 // A single-hinge arm with a motor actuator driving joint `j`, pushed sideways by tilted gravity
 // (so the tip arcs into the block top z = 0.1 and sweeps tangentially — a controlled friction grip).
-fn scene() -> &'static str {
+const fn scene() -> &'static str {
     r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
   <worldbody>

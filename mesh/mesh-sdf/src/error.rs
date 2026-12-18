@@ -88,7 +88,7 @@ pub enum SdfError {
         vertex_count: usize,
     },
 
-    /// A sampled deviation was non-finite (NaN or infinite) — the input
+    /// A sampled deviation was non-finite (`NaN` or infinite) — the input
     /// mesh vertices or the reference field are corrupt, so no meaningful
     /// fidelity score exists.
     #[error(
@@ -139,6 +139,7 @@ mod tests {
     /// back into the dated prose it replaced.
     #[test]
     fn every_variant_has_been_audited() {
+        #[allow(clippy::match_same_arms)]
         fn judgment(e: &SdfError) -> &'static str {
             match e {
                 // "Nothing exists to build from."

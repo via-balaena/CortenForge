@@ -231,7 +231,7 @@ impl SurfaceHealth {
     /// how close to the floor the mesh sits; a surface can be clean here with 99 % of its
     /// triangles under the floor, and `mesh-lattice`'s output routinely is.
     #[must_use]
-    pub fn has_zeroed_features(&self) -> bool {
+    pub const fn has_zeroed_features(&self) -> bool {
         self.zero_pseudo_normal_vertices > 0
             || self.zero_pseudo_normal_edges > 0
             || self.zero_face_normals > 0
@@ -553,7 +553,7 @@ mod tests {
         let broken_health = broken.distance.health();
         let (broken_wrong, checked) = wrong_signs(&broken, radius);
 
-        let fixed_distance = TriMeshDistance::new(mesh.clone()).expect("sphere is scalable");
+        let fixed_distance = TriMeshDistance::new(mesh).expect("sphere is scalable");
         let fixed_sign = PseudoNormalSign::from_distance(&fixed_distance);
         let fixed = Signed {
             distance: fixed_distance,
@@ -645,8 +645,8 @@ mod tests {
         // formulation would report 0.0 here rather than merely a slightly different value.
         let component = 3.074e-30_f32;
         assert_eq!(
-            component * component,
-            0.0,
+            (component * component).to_bits(),
+            0.0_f32.to_bits(),
             "the f32 square no longer underflows, so this fixture no longer reproduces the \
              bug and the assertion below is unearned"
         );

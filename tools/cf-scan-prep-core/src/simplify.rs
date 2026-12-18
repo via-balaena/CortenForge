@@ -22,12 +22,14 @@ use std::time::Instant;
 /// `≥ 2 ×` threshold cleanly separates the two and stays robust to
 /// partial welds. Used to surface the "Weld first" warning + to make
 /// the Cap → Scan message actionable when it detects per-triangle loops.
-pub fn mesh_looks_unwelded(vertex_count: usize, face_count: usize) -> bool {
+#[must_use]
+pub const fn mesh_looks_unwelded(vertex_count: usize, face_count: usize) -> bool {
     face_count > 0 && vertex_count >= face_count * 2
 }
 
-/// Default target face count for the Simplify panel slider per spec
-/// §Architectural decisions §Simplify algorithm: 10× over the 50k
+/// Default target face count for the Simplify panel slider.
+///
+/// Per spec §Architectural decisions §Simplify algorithm: 10× over the 50k
 /// surface-continuity floor, well below the 500k "may be sluggish"
 /// threshold, matches cf-cast's 2 mm-cell SDF sampling density
 /// × surface-continuity headroom.
@@ -46,9 +48,9 @@ pub const SIMPLIFY_TARGET_MAX: usize = 1_000_000;
 /// meters; tighter than any practical scan precision.
 pub const SIMPLIFY_WELD_EPSILON_M: f64 = 1e-6;
 
-/// Area threshold for `remove_degenerate_triangles` in the
-/// `build_cleaned_mesh` cleanup pass (CSP.3). Square meters; 1e-15 m²
-/// is well below cf-cast's 2 mm-cell SDF resolution (4e-6 m² per cell
+/// Area threshold (m²) for `remove_degenerate_triangles` in the save cleanup pass (CSP.3).
+///
+/// `1e-15` m² is well below cf-cast's 2 mm-cell SDF resolution (4e-6 m² per cell
 /// face) and below the f32 quantization floor meshopt operates at,
 /// so anything we strip here is FP noise the downstream couldn't have
 /// used anyway. Catches zero-area triangles from cap ear-clip
@@ -59,9 +61,9 @@ pub const SIMPLIFY_WELD_EPSILON_M: f64 = 1e-6;
 /// (`tools/cf-device-design/src/main.rs:419-425`).
 pub const CLEANUP_DEGENERATE_AREA_M2: f64 = 1e-15;
 
-/// Minimum face count for a connected component to survive the
-/// `build_cleaned_mesh` cleanup pass. Components smaller than this
-/// are dropped as scanner noise. 10 is conservative — a meaningful
+/// Minimum face count for a connected component to survive the save cleanup pass.
+///
+/// Components smaller than this are dropped as scanner noise. 10 is conservative — a meaningful
 /// shell (even a small cyst-like protrusion) has dozens of faces;
 /// noise islands are typically 1-3 stray triangles from scanner
 /// registration glitches or self-intersection artifacts. Spec
@@ -90,14 +92,14 @@ pub const CLEANUP_MIN_COMPONENT_FACES: usize = 10;
 ///
 /// Pipeline:
 ///
-///   1. **weld_vertices** — collapse 3N STL-unshared verts to ~N
+///   1. **`weld_vertices`** — collapse 3N STL-unshared verts to ~N
 ///      shared so collapse-edge algorithms can find topology.
-///   2. **remove_degenerate_triangles** — drop FP-noise zero-area
+///   2. **`remove_degenerate_triangles`** — drop FP-noise zero-area
 ///      triangles from cap ear-clip + clip intersection slivers.
-///   3. **remove_small_components** — drop scanner-noise islands
+///   3. **`remove_small_components`** — drop scanner-noise islands
 ///      (`< CLEANUP_MIN_COMPONENT_FACES` per shell). Spec assumes
 ///      the user pre-trimmed to single shell; this is the safety net.
-///   4. **remove_unreferenced_vertices** — tighten memory layout
+///   4. **`remove_unreferenced_vertices`** — tighten memory layout
 ///      after the other passes orphan vertices.
 ///
 /// Order matters: weld first (degenerate detection needs shared
@@ -148,9 +150,13 @@ pub fn cleanup_cleaned_mesh_for_disk(
 /// indicate the pre-prep pipeline is producing cleaner inputs).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CleanupReport {
+    /// Number of duplicate vertices welded.
     pub welded: usize,
+    /// Number of degenerate triangles removed.
     pub degenerate: usize,
+    /// Number of small disconnected noise components removed.
     pub small_components: usize,
+    /// Number of unreferenced vertices stripped.
     pub unreferenced: usize,
     /// Number of Taubin-smoothing iterations actually applied
     /// (returned by [`taubin_smooth_vertices`]; matches the
@@ -164,7 +170,8 @@ impl CleanupReport {
     /// Total operations across all five passes. Zero when the input
     /// was already disk-ready (no cleanup needed) AND the smoothing
     /// slider was at 0.
-    pub fn total(self) -> usize {
+    #[must_use]
+    pub const fn total(self) -> usize {
         self.welded + self.degenerate + self.small_components + self.unreferenced + self.smoothing
     }
 }
@@ -172,6 +179,7 @@ impl CleanupReport {
 /// Format an integer count with `k` / `M` suffixes for compact display
 /// in the Scan Info panel + Simplify panel + load-time auto-suggest
 /// banner. Mirrors the spec's wording (`"18.4k"`, `"3.35M"`).
+#[must_use]
 pub fn human_count(n: usize) -> String {
     // f64 keeps 53 bits of precision; usize → f64 is lossless for the
     // counts cf-scan-prep operates on (typical scans 10k-10M faces; the
@@ -189,7 +197,9 @@ pub fn human_count(n: usize) -> String {
 /// Result of [`simplify_mesh`]: the decimated mesh + wall-clock elapsed
 /// for the status-bar achievement message.
 pub struct SimplifyResult {
+    /// Decimated (or unchanged, if already within budget) mesh.
     pub mesh: IndexedMesh,
+    /// Wall-clock duration of the simplification call in seconds.
     pub elapsed_secs: f64,
 }
 
@@ -234,6 +244,7 @@ pub struct SimplifyResult {
 /// process abort. `handle_simplify_actions` pre-checks this case and
 /// surfaces a user-facing status message before invoking us; the guard
 /// here is belt-and-suspenders.
+#[must_use]
 pub fn simplify_mesh(original: &IndexedMesh, target_face_count: usize) -> SimplifyResult {
     let start = Instant::now();
 
@@ -309,6 +320,7 @@ pub fn simplify_mesh(original: &IndexedMesh, target_face_count: usize) -> Simpli
     let mut vid_to_dense: std::collections::HashMap<_, u32> = std::collections::HashMap::new();
     for vid in <CornerTableF as TriangleMesh>::vertices(&ct_mesh) {
         let pos = <CornerTableF as TriangleMesh>::position(&ct_mesh, vid);
+        #[allow(clippy::cast_possible_truncation)]
         let dense_idx = out_mesh.vertices.len() as u32;
         out_mesh.vertices.push(Point3::new(
             f64::from(pos[0]),

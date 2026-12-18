@@ -1,4 +1,4 @@
-//! Articulated FRICTION-COEFFICIENT (μ_c) gradient — the multi-horizon invariant the coupling
+//! Articulated FRICTION-COEFFICIENT (`μ_c`) gradient — the multi-horizon invariant the coupling
 //! gradient harness can't express.
 //!
 //! The per-horizon FD cells of
@@ -10,14 +10,14 @@
 //! forward-consistency and a `Comp::Live` non-vacuity floor.
 //!
 //! What the single-horizon rows CAN'T fold, kept here: the **hinge multi-horizon FD-match** — the
-//! μ_c gradient stays accurate (rel < 2e-5) as the rollout lengthens across the make, a liftoff,
+//! `μ_c` gradient stays accurate (rel < 2e-5) as the rollout lengthens across the make, a liftoff,
 //! and a re-touch (n = 5, 20, 40), a cross-horizon invariant a single-length matrix cell can't
-//! hold. (The 2-link start-engagement guard the μ_c gate also carried is NOT re-kept: it runs the
-//! byte-identical (μ = 3e3, μ_c = 2.5) baseline the articulated-material slim file's
+//! hold. (The 2-link start-engagement guard the `μ_c` gate also carried is NOT re-kept: it runs the
+//! byte-identical (`μ = 3e3`, `μ_c = 2.5`) baseline the articulated-material slim file's
 //! `articulated_friction_material_chain_starts_engaged` already asserts.)
 //!
-//! The μ_c FD has a V-shaped minimum at `ε = μ_c·1e-3` (rel ~2e-6): smaller steps hit round-off
-//! CANCELLATION (∂x/∂μ_c is a tiny change in a large tip coordinate), larger steps the O(ε²)
+//! The `μ_c` FD has a V-shaped minimum at `ε = μ_c·1e-3` (rel ~2e-6): smaller steps hit round-off
+//! CANCELLATION (`∂x/∂μ_c` is a tiny change in a large tip coordinate), larger steps the O(ε²)
 //! truncation of the near-linear friction response — so the step is `μ_c·1e-3`.
 
 #![allow(clippy::expect_used)]
@@ -50,7 +50,7 @@ fn build(fric_mu: f64) -> StaggeredCoupling {
     .with_friction(fric_mu, EPS_V)
 }
 
-/// `∂(tip x)_N/∂μ_c` from one tape, and a central FD of the full grip re-rollout at μ_c±ε.
+/// `∂(tip x)_N/∂μ_c` from one tape, and a central FD of the full grip re-rollout at `μ_c±ε`.
 fn tape_and_fd(n: usize) -> (f64, f64, f64) {
     let (tip_x, grad) =
         build(FRIC_MU).coupled_trajectory_tangential_friction_coeff_gradient_articulated(n);
@@ -66,8 +66,8 @@ fn tape_and_fd(n: usize) -> (f64, f64, f64) {
 }
 
 /// HINGE multi-horizon FD-match (the cross-horizon invariant the single-length matrix row can't
-/// express): the μ_c gradient stays accurate as the rollout lengthens across the make, a liftoff,
-/// and a re-touch. The non-vacuity floor guards a silently de-coupled μ_c channel from passing on
+/// express): the `μ_c` gradient stays accurate as the rollout lengthens across the make, a liftoff,
+/// and a re-touch. The non-vacuity floor guards a silently de-coupled `μ_c` channel from passing on
 /// `0 ≈ 0`.
 #[test]
 fn articulated_friction_coeff_gradient_matches_fd_at_all_lengths() {

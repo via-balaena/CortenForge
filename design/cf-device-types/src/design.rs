@@ -2,7 +2,9 @@
 //! layer stack, the silicone catalog the Layers panel offers.
 
 /// Cavity panel state — the user-dialed `inset_m` by which the
-/// cavity surface sits INSIDE the scan surface. Casting context: the
+/// cavity surface sits INSIDE the scan surface.
+///
+/// Casting context: the
 /// cavity is the void the appendage slides into; smaller than the
 /// scan so the silicone "skin" between cavity and scan stretches
 /// over the appendage, providing the snug fit. Stretch strain
@@ -32,7 +34,7 @@ impl CavityState {
     /// pre-strain on a typical scan cross-section. User dials UP for
     /// more pre-strain or DOWN to experiment.
     #[must_use]
-    pub fn default_for_scan() -> Self {
+    pub const fn default_for_scan() -> Self {
         Self {
             inset_m: CAVITY_DEFAULT_INSET_M,
             visible: true,
@@ -54,16 +56,17 @@ impl CavityState {
     ///
     /// For the FEM convergence-envelope research history behind the
     /// 8 mm value (Phase H4-2-C asymmetric one-sided bound,
-    /// 2026-05-19), see the cf-sim-research-side render_cavity_section
+    /// 2026-05-19), see the cf-sim-research-side `render_cavity_section`
     /// label and `docs/CANDIDATE_H4_FALSIFICATION_BOOKMARK.md` §5.4.
     #[must_use]
-    pub fn inset_slider_range_m() -> (f64, f64) {
+    pub const fn inset_slider_range_m() -> (f64, f64) {
         (0.0, CAVITY_INSET_SLIDER_MAX_M)
     }
 }
 
-/// Upper bound on [`CavityState::inset_slider_range_m`], in meters
-/// (8 mm). Single source of truth for the cavity slider's cap —
+/// Upper bound on [`CavityState::inset_slider_range_m`], in meters (8 mm).
+///
+/// Single source of truth for the cavity slider's cap —
 /// consumer binaries (cf-device-design + cf-sim-research) format
 /// their millimeter readouts from this const, and each carries a
 /// `cavity_inset_slider_range_zero_to_eight_mm` sentinel test
@@ -108,7 +111,9 @@ pub const LAYER_MATERIALS: &[(&str, &str, f64)] = &[
 ];
 
 /// Bulk density (kg/m³) for a layer's `material_anchor_key`, looked
-/// up in [`LAYER_MATERIALS`]. Falls back to 1070 kg/m³ (the Ecoflex/
+/// up in [`LAYER_MATERIALS`].
+///
+/// Falls back to 1070 kg/m³ (the Ecoflex/
 /// Dragon-Skin line median) for an unrecognized key — defensive only;
 /// every key the Layers panel can set comes from the catalog.
 #[must_use]
@@ -120,13 +125,16 @@ pub fn material_density(anchor_key: &str) -> f64 {
 }
 
 /// Maximum number of concentric silicone layers in the device wall.
+///
 /// 6 is a generous workshop cap; real designs typically use 1–3.
 /// Setting a finite cap keeps panel scroll predictable + the
 /// per-frame draw cost bounded.
 pub const LAYER_COUNT_MAX: usize = 6;
 
 /// Palette tinting the per-layer outer-surface mesh entities (and the
-/// per-layer rows in the read-only sim-research panel). Repeats if
+/// per-layer rows in the read-only sim-research panel).
+///
+/// Repeats if
 /// the layer count exceeds the palette length. Lifted to
 /// `cf-device-types` per `docs/archive/SIM_DECOUPLE_PHASE_3_RECON.md` §2.5.a
 /// so cf-device-design (3D shells + Sim panel layer rows) and
@@ -140,7 +148,9 @@ pub const LAYER_SURFACE_PALETTE: &[(f32, f32, f32)] = &[
     (0.95, 0.45, 0.70), // pink
 ];
 
-/// One concentric silicone layer in the device wall. Layers are
+/// One concentric silicone layer in the device wall.
+///
+/// Layers are
 /// ordered innermost-first: `layers[0]`'s inner surface = the cavity
 /// surface, `layers[i]`'s outer surface = `layers[i+1]`'s inner
 /// surface, `layers[N-1]`'s outer surface = the device's outer skin.
@@ -180,12 +190,14 @@ impl LayerSpec {
     /// FDM-printable mold-wall minimum; 20 mm upper bound is generous
     /// for any single layer.
     #[must_use]
-    pub fn thickness_slider_range_m() -> (f64, f64) {
+    pub const fn thickness_slider_range_m() -> (f64, f64) {
         (0.001, 0.020)
     }
 }
 
-/// Bevy resource carrying the ordered layer stack. Default state is a
+/// Bevy resource carrying the ordered layer stack.
+///
+/// Default state is a
 /// single Ecoflex 00-30 layer — the simplest buildable configuration.
 /// The user adds layers + dials each thickness via the Layers panel;
 /// the device wall total is the sum of layer thicknesses.

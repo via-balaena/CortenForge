@@ -27,9 +27,10 @@ pub struct CoupledStep {
 }
 
 /// Trajectory peak-pressure readout from
-/// [`StaggeredCoupling::coupled_trajectory_peak_pressure`](crate::StaggeredCoupling::coupled_trajectory_peak_pressure) — the measured
-/// contrast between local concentration (pressure) and total load (force)
-/// over a coupled impact rollout.
+/// [`StaggeredCoupling::coupled_trajectory_peak_pressure`](crate::StaggeredCoupling::coupled_trajectory_peak_pressure).
+///
+/// Captures the measured contrast between local concentration (pressure) and total load
+/// (force) over a coupled impact rollout.
 #[derive(Clone, Copy, Debug)]
 pub struct TrajectoryPeakPressure {
     /// Max per-face contact pressure (Pa) over the rollout — the worst local
@@ -45,8 +46,9 @@ pub struct TrajectoryPeakPressure {
     pub peak_step: Option<usize>,
 }
 
-/// One captured frame of a closed-loop **friction-grip** rollout — the per-step
-/// state a viewer replays (see
+/// One captured frame of a closed-loop **friction-grip** rollout.
+///
+/// Holds the per-step state a viewer replays (see
 /// [`StaggeredCoupling::coupled_trajectory_policy_gripped_capture`](crate::StaggeredCoupling::coupled_trajectory_policy_gripped_capture)).
 ///
 /// The capturing rollout shares its loop body with the scalar forward
@@ -98,24 +100,25 @@ pub struct GripRolloutFrame {
 /// terminal-outcome objective seeds `tip_x` (via `s_final`/`jx_final`); a trajectory-integrated
 /// objective seeds a cost summed over `qpos_steps` (the per-step policy-observed hinge angle). Built
 /// by `build_design_policy_tape`; consumed by the public design+policy gradients.
-pub(super) struct DesignPolicyTape {
-    pub(super) tape: Tape,
+pub struct DesignPolicyTape {
+    pub tape: Tape,
     /// The material design leaf (`μ`, with the `λ = 4μ` tie folded into its grip node).
-    pub(super) p_var: Var,
+    pub p_var: Var,
     /// The policy parameter leaves (`θ`), shared across steps.
-    pub(super) param_vars: Vec<Var>,
+    pub param_vars: Vec<Var>,
     /// The policy-observed hinge angle `qpos[0]` at the start of each step — the leaf a
     /// trajectory-integrated objective (e.g. a holding cost) regulates.
-    pub(super) qpos_steps: Vec<Var>,
+    pub qpos_steps: Vec<Var>,
     /// The terminal carried state (`[qpos; qvel]`), the parent of the terminal-`tip_x` seam node.
-    pub(super) s_final: Var,
+    pub s_final: Var,
     /// `∂tip_x/∂state` at the terminal config (the linear COM-Jacobian row), for `PoseSeamVjp`.
-    pub(super) jx_final: Vec<f64>,
+    pub jx_final: Vec<f64>,
     /// The terminal tangential drag `tip_x = xipos[body].x` (the terminal-outcome value).
-    pub(super) tip_x: f64,
+    pub tip_x: f64,
 }
 
 /// The state a [`DiffPolicy`](crate::DiffPolicy) observes each step — two loop-carried chassis-tape scalar [`Var`]s.
+///
 /// On the free platen these are the platen height `z` and vertical velocity `vz`
 /// ([`StaggeredCoupling::coupled_trajectory_policy_gradient`](crate::StaggeredCoupling::coupled_trajectory_policy_gradient)); on the articulated grip they are
 /// the hinge's joint angle and rate (`s[0]`, `s[nv]`,

@@ -19,11 +19,13 @@ pub struct ScanMesh(pub IndexedMesh);
 #[cfg_attr(feature = "bevy", derive(bevy::prelude::Resource))]
 pub struct ScanFilePath(pub PathBuf);
 
-/// Whether the scan mesh entity is visible this frame. Toggled by
+/// Whether the scan mesh entity is visible this frame.
+///
+/// Toggled by
 /// the "Show scan mesh" checkbox in the Scan Info panel. Useful when
 /// inspecting the cavity mesh, which sits INSIDE the scan and is
 /// occluded by the scan mesh when both are drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "bevy", derive(bevy::prelude::Resource))]
 pub struct ScanMeshVisible(pub bool);
 
@@ -59,10 +61,11 @@ pub struct ScanInfo {
     pub centerline_point_count: usize,
 }
 
-/// Bevy resource carrying the cf-scan-prep centerline polyline (in
-/// post-bake physics-frame meters — matches the cleaned STL's
-/// coordinate system). Empty when no `.prep.toml` is present or its
-/// `[centerline]` block is absent.
+/// Bevy resource carrying the cf-scan-prep centerline polyline.
+///
+/// Coordinates are in post-bake physics-frame meters (matching the
+/// cleaned STL's coordinate system). Empty when no `.prep.toml` is
+/// present or its `[centerline]` block is absent.
 #[derive(Default, Clone)]
 #[cfg_attr(feature = "bevy", derive(bevy::prelude::Resource))]
 pub struct Centerline {

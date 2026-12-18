@@ -71,14 +71,14 @@ impl Default for OffsetConfig {
 impl OffsetConfig {
     /// Create a new configuration with the given resolution.
     #[must_use]
-    pub fn with_resolution(mut self, resolution: f64) -> Self {
+    pub const fn with_resolution(mut self, resolution: f64) -> Self {
         self.resolution = resolution;
         self
     }
 
     /// Select the sign oracle. See [`SignOracle`] for tradeoffs.
     #[must_use]
-    pub fn with_sign_oracle(mut self, sign_oracle: SignOracle) -> Self {
+    pub const fn with_sign_oracle(mut self, sign_oracle: SignOracle) -> Self {
         self.sign_oracle = sign_oracle;
         self
     }
@@ -177,6 +177,7 @@ pub fn offset_mesh(
     let (min, max) = compute_bounds(mesh);
 
     // Extend bounds by the offset distance plus padding
+    #[allow(clippy::cast_precision_loss)]
     let extension = distance.abs() + config.padding as f64 * config.resolution;
     let extended_min = Point3::new(min.x - extension, min.y - extension, min.z - extension);
     let extended_max = Point3::new(max.x + extension, max.y + extension, max.z + extension);
@@ -286,6 +287,7 @@ fn sample_sdf_to_grid<D: UnsignedDistance, S: Sign>(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use mesh_types::Point3;

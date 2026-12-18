@@ -40,7 +40,7 @@ fn scatter_dfz_dxstar(factors: &[(usize, Vec3, f64)], cot: f64, slot: &mut [f64]
 // surfaced loudly, mirroring `rigid_step_probe`'s divergence-panic rationale.
 #[allow(clippy::expect_used)]
 #[must_use]
-pub(super) fn implicit_mass_inverse(model: &MjModel, data: &MjData) -> DMatrix<f64> {
+pub fn implicit_mass_inverse(model: &MjModel, data: &MjData) -> DMatrix<f64> {
     let mut m_impl = dense_mass_matrix(model, data);
     let disabled = DisableFlags::from_bits_retain(model.opt.disableflags.cast_unsigned());
     let damps = if model.opt.integrator == Integrator::Euler as i32 {
@@ -58,8 +58,9 @@ pub(super) fn implicit_mass_inverse(model: &MjModel, data: &MjData) -> DMatrix<f
         .expect("implicit mass matrix M + Δt·D must be invertible")
 }
 
-/// The rigid engine's **multi-DOF** velocity response to an applied spatial force
-/// on `body` — the matrix successor to the scalar free-body `∂vz'/∂fz = dt/m`
+/// The rigid engine's **multi-DOF** velocity response to an applied spatial force on `body`.
+///
+/// Matrix successor to the scalar free-body `∂vz'/∂fz = dt/m`
 /// ([`StaggeredCoupling::rigid_vz_response`](crate::StaggeredCoupling::rigid_vz_response)).
 ///
 /// Returns `∂qvel'/∂w = Δt · M_impl⁻¹ · J_comᵀ` for a wrench `w = [τ; f]` applied at
@@ -140,7 +141,7 @@ pub fn rigid_xfrc_column(model: &MjModel, data: &MjData, body: usize) -> DMatrix
 /// block `h` times this.
 /// Reduces to `I` as `θ → 0` (the linear / hinge limit). FD-validated against the real
 /// quaternion step in `tests/`.
-pub(super) fn right_jacobian_so3(phi: Vec3) -> Matrix3<f64> {
+pub fn right_jacobian_so3(phi: Vec3) -> Matrix3<f64> {
     let theta = phi.norm();
     #[rustfmt::skip]
     let skew = Matrix3::new(
@@ -234,7 +235,7 @@ impl ContactForceVjp {
     /// `(vertex_id, ∂fz/∂x_v, ∂fz/∂height)` (from
     /// `StaggeredCoupling::active_pair_force_factors`).
     #[must_use]
-    pub fn new(factors: Vec<(usize, Vec3, f64)>) -> Self {
+    pub const fn new(factors: Vec<(usize, Vec3, f64)>) -> Self {
         Self { factors }
     }
 }
@@ -266,9 +267,9 @@ impl VjpOp for ContactForceVjp {
 /// (keystone time-adjoint, PR2). Parents `[x_curr, x_prev]` (each `[n_dof]`),
 /// output `v` (`[n_dof]`); `∂L/∂x_curr += g/Δt`, `∂L/∂x_prev += −g/Δt`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct VelVjp {
-    pub(super) inv_dt: f64,
-    pub(super) n_dof: usize,
+pub struct VelVjp {
+    pub inv_dt: f64,
+    pub n_dof: usize,
 }
 
 impl VjpOp for VelVjp {
@@ -308,11 +309,11 @@ impl VjpOp for VelVjp {
 /// `∂height/∂z=1`). `H = 0` for the plane, where `n̂ = −ẑ` ⇒ this reduces to the flat
 /// `−cᵥ·n̂⊗n̂` / `+Σ cᵥ` (penalty `cᵥ = κ`, IPC `κ·b''(sd)`), byte-identical.
 #[derive(Clone, Debug)]
-pub(super) struct ContactForceTrajVjp {
+pub struct ContactForceTrajVjp {
     /// `(vertex_id, ∂fz/∂x_v, ∂fz/∂height)` per active contact pair, from
     /// [`StaggeredCoupling::active_pair_force_factors`](crate::StaggeredCoupling::active_pair_force_factors).
-    pub(super) factors: Vec<(usize, Vec3, f64)>,
-    pub(super) n_dof: usize,
+    pub factors: Vec<(usize, Vec3, f64)>,
+    pub n_dof: usize,
 }
 
 impl VjpOp for ContactForceTrajVjp {
@@ -348,9 +349,9 @@ impl VjpOp for ContactForceTrajVjp {
 /// velocity half. Parents `[vz, fz]` (`[1]`, `[1]`), output `vz'` (`[1]`); the
 /// constant gravity term drops out. `∂vz'/∂vz = a`, `∂vz'/∂fz = −Δt/m`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct VzCarryVjp {
-    pub(super) a: f64,
-    pub(super) neg_dt_over_m: f64,
+pub struct VzCarryVjp {
+    pub a: f64,
+    pub neg_dt_over_m: f64,
 }
 
 impl VjpOp for VzCarryVjp {
@@ -384,10 +385,10 @@ impl VjpOp for VzCarryVjp {
 /// separate so the passive (material-gradient) trajectory path stays a 2-parent
 /// node, byte-unchanged.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct VzControlCarryVjp {
-    pub(super) a: f64,
-    pub(super) neg_dt_over_m: f64,
-    pub(super) dt_over_m: f64,
+pub struct VzControlCarryVjp {
+    pub a: f64,
+    pub neg_dt_over_m: f64,
+    pub dt_over_m: f64,
 }
 
 impl VjpOp for VzControlCarryVjp {
@@ -419,8 +420,8 @@ impl VjpOp for VzControlCarryVjp {
 /// z + dt·vz_prev` to machine zero). Parents `[z, vz]` (`[1]`, `[1]`), output `z'`
 /// (`[1]`); `∂z'/∂z = 1`, `∂z'/∂vz = Δt`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ZCarryVjp {
-    pub(super) dt: f64,
+pub struct ZCarryVjp {
+    pub dt: f64,
 }
 
 impl VjpOp for ZCarryVjp {
@@ -451,8 +452,8 @@ impl VjpOp for ZCarryVjp {
 /// tangential velocity (the drift is read before the rigid step, like `ZCarryVjp`'s
 /// pre-update velocity).
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DriftFromVelVjp {
-    pub(super) dt: f64,
+pub struct DriftFromVelVjp {
+    pub dt: f64,
 }
 
 impl VjpOp for DriftFromVelVjp {
@@ -481,10 +482,10 @@ impl VjpOp for DriftFromVelVjp {
 /// config; `J_lin(q)` enters only at second order, captured by the per-step fresh FK). One
 /// parent `[s]` (the rigid state `[qpos(nv); qvel(nv)]`, `[2·nv]`), output `Δ_surf,x` (`[1]`).
 #[derive(Clone, Debug)]
-pub(super) struct DriftFromStateVjp {
-    pub(super) dt: f64,
+pub struct DriftFromStateVjp {
+    pub dt: f64,
     /// The x-row of the COM linear Jacobian `J_lin[0,:]` (length `nv`).
-    pub(super) jlin_x: Vec<f64>,
+    pub jlin_x: Vec<f64>,
 }
 
 impl VjpOp for DriftFromStateVjp {
@@ -518,11 +519,11 @@ impl VjpOp for DriftFromStateVjp {
 /// [`DiffPolicy`](crate::DiffPolicy) observes (e.g. a single hinge's joint angle `s[0]` or rate `s[nv]`), so the
 /// closed-loop control `u = π_θ(state)` feeds back through the matrix carry.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct StateComponentVjp {
+pub struct StateComponentVjp {
     /// The component index into `s = [qpos(nv); qvel(nv)]`.
-    pub(super) idx: usize,
+    pub idx: usize,
     /// The state length `2·nv` (parent shape).
-    pub(super) n_state: usize,
+    pub n_state: usize,
 }
 
 impl VjpOp for StateComponentVjp {
@@ -555,14 +556,14 @@ impl VjpOp for StateComponentVjp {
 /// `∂L/∂s[ang_dof + k] += cot · grad_tang[k]` over the joint's 3 ANGULAR tangent DOFs (the
 /// `qpos` tangent rows the position carry feeds), translation/`qvel` rows untouched.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct QuatComponentVjp {
+pub struct QuatComponentVjp {
     /// Start index of the free joint's angular tangent DOFs in `s` (`jnt_dof_adr + 3`).
-    pub(super) ang_dof: usize,
+    pub ang_dof: usize,
     /// `∂(q_vec[axis])/∂(body angular tangent)` — the `axis` row of `½(w·I + [v]_×)` at the
     /// final orientation.
-    pub(super) grad_tang: Vec3,
+    pub grad_tang: Vec3,
     /// The state length `2·nv` (parent shape).
-    pub(super) n_state: usize,
+    pub n_state: usize,
 }
 
 impl VjpOp for QuatComponentVjp {
@@ -608,13 +609,13 @@ impl VjpOp for QuatComponentVjp {
 /// such term; its only path to `fx` is via `x*`). `None` ⇒ four parents, byte-identical to the
 /// material path; `Some` ⇒ five parents `[x*, z, Δ_surf, x_prev, μ_c]` for the `∂/∂μ_c` gradient.
 #[derive(Clone, Debug)]
-pub(super) struct FrictionReactionTrajVjp {
-    pub(super) dforce_dx: Vec<f64>,
-    pub(super) dforce_dxprev: Vec<f64>,
-    pub(super) dforce_dheight: f64,
-    pub(super) dforce_ddrift: f64,
-    pub(super) dforce_dmu_c: Option<f64>,
-    pub(super) n_dof: usize,
+pub struct FrictionReactionTrajVjp {
+    pub dforce_dx: Vec<f64>,
+    pub dforce_dxprev: Vec<f64>,
+    pub dforce_dheight: f64,
+    pub dforce_ddrift: f64,
+    pub dforce_dmu_c: Option<f64>,
+    pub n_dof: usize,
 }
 
 impl VjpOp for FrictionReactionTrajVjp {
@@ -671,9 +672,9 @@ impl VjpOp for FrictionReactionTrajVjp {
 /// Generalizes the platen's scalar `∂plane/∂z = 1` (the 1-DOF special case where
 /// `J_z = [1]`). Keystone multi-DOF coupling, PR2.
 #[derive(Clone, Debug)]
-pub(super) struct PoseSeamVjp {
+pub struct PoseSeamVjp {
     /// `J_z`: the world-z row of the contact-point body Jacobian (length `nv`).
-    pub(super) jz: Vec<f64>,
+    pub jz: Vec<f64>,
 }
 
 impl VjpOp for PoseSeamVjp {
@@ -708,9 +709,9 @@ impl VjpOp for PoseSeamVjp {
 /// `∂centre/∂qvel = 0`, velocity half untouched), where `J_geom = ∂centre/∂qpos` is
 /// [`StaggeredCoupling::pose_centre_jacobian`](crate::StaggeredCoupling::pose_centre_jacobian) (the geom's linear world Jacobian).
 #[derive(Debug)]
-pub(super) struct PoseCentreVjp {
+pub struct PoseCentreVjp {
     /// `J_geom`: the contact-geom centre's linear world Jacobian (`3 × nv`).
-    pub(super) j_geom: DMatrix<f64>,
+    pub j_geom: DMatrix<f64>,
 }
 
 impl VjpOp for PoseCentreVjp {
@@ -748,7 +749,7 @@ impl VjpOp for PoseCentreVjp {
 /// rows 0–2 angular, 3–5 linear). The rotating-normal pose channel is expressed in
 /// this rigid-agnostic basis (the soft pose-adjoint and the wrench `∂w/∂T`); the
 /// [`PoseTwistSeamVjp`] seam then maps the twist cotangent through `J_spatial`.
-pub(super) fn twist_basis() -> [RigidTwist; 6] {
+pub fn twist_basis() -> [RigidTwist; 6] {
     let e = |i: usize| {
         let mut v = Vec3::zeros();
         v[i] = 1.0;
@@ -798,10 +799,10 @@ pub(super) fn twist_basis() -> [RigidTwist; 6] {
 /// FD-validated via the full-coupled rotating-normal gradient gate. Keystone
 /// rotating-normal leaf, PR2.
 #[derive(Clone, Debug)]
-pub(super) struct PoseTwistSeamVjp {
+pub struct PoseTwistSeamVjp {
     /// `J_spatial`: the body's spatial Jacobian at the world origin (`6 × nv`,
     /// `mj_jac_point` rows 0–2 angular / 3–5 linear). `∂T/∂qpos`.
-    pub(super) j_spatial: DMatrix<f64>,
+    pub j_spatial: DMatrix<f64>,
 }
 
 impl VjpOp for PoseTwistSeamVjp {
@@ -874,29 +875,29 @@ impl VjpOp for PoseTwistSeamVjp {
 /// the force redirecting as `n̂` rotates — is NEW vs the flat path), so
 /// `∂L/∂T_k = −Σᵢ (∂gᵢ/∂T_k)·(cot_f + cot_τ×dᵢ)`.
 #[derive(Clone, Debug)]
-pub(super) struct ContactWrenchTrajVjp {
+pub struct ContactWrenchTrajVjp {
     /// Per active pair `(vertex_id, soft-force gᵢ, normal n̂, curvature cᵥ,
     /// moment arm d = rᵢ − c, collider normal-curvature Hᵢ = ∇²sd)` at the
     /// linearization config. `Hᵢ = 0` for the constant-normal plane; for a finite curved
     /// collider it carries the geometric-stiffness term `f_mag·H` of `∂gᵢ/∂x_v` and `∂gᵢ/∂h`.
-    pub(super) active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)>,
+    pub active: Vec<(usize, Vec3, Vec3, f64, Vec3, Matrix3<f64>)>,
     /// The reaction force `f = −Σ gᵢ` (cached for `∂τ/∂c = [f]_×`).
-    pub(super) force: Vec3,
+    pub force: Vec3,
     /// The COM linear Jacobian `J_lin = ∂c/∂qpos` (`3 × nv`).
-    pub(super) jlin: DMatrix<f64>,
+    pub jlin: DMatrix<f64>,
     /// Soft-DOF count `3·n_vertices` (parent `x*` length).
-    pub(super) n_dof: usize,
+    pub n_dof: usize,
     /// Rigid-DOF count `nv` (parent `s` length is `2·nv`).
-    pub(super) nv: usize,
+    pub nv: usize,
     /// The pose channel: scalar height `h` (flat) or 6-DOF twist `T` (rotating).
-    pub(super) pose: WrenchPose,
+    pub pose: WrenchPose,
 }
 
 /// The contact-wrench node's pose dependence — the middle parent of
 /// [`ContactWrenchTrajVjp`]. `Height` is the flat scalar-`h` factor (parent `[1]`);
 /// `Twist` is the rotating-normal 6-DOF spatial-twist factor (parent `[6]`).
 #[derive(Clone, Debug)]
-pub(super) enum WrenchPose {
+pub enum WrenchPose {
     /// Flat plane: `∂w/∂h` (the S1 explicit force/moment-vs-height factor).
     Height,
     /// Moving end-effector: `∂w/∂(centre)` per translation basis direction — the
@@ -1064,21 +1065,21 @@ impl VjpOp for ContactWrenchTrajVjp {
 /// matrix-valued successor to the scalar `VzCarryVjp` + `ZCarryVjp` the free-body
 /// platen uses; generalized from the f_z-only column to the full spatial wrench.
 #[derive(Clone, Debug)]
-pub(super) struct RigidStateCarryVjp {
+pub struct RigidStateCarryVjp {
     /// The loaded transition Jacobian `J_state` (`2·nv × 2·nv`), indexed logically `j_state[(row, col)]`.
-    pub(super) j_state: DMatrix<f64>,
+    pub j_state: DMatrix<f64>,
     /// The wrench velocity response `G_vel = ∂(qvel')/∂w` (`nv × 6` = [`rigid_xfrc_column`]).
-    pub(super) g_vel: DMatrix<f64>,
+    pub g_vel: DMatrix<f64>,
     /// The wrench POSITION-row response `G_pos = ∂(tangent qpos')/∂w = D·G_vel` (`nv × 6`),
     /// `D` the integrator's tangent Jacobian (`Δt·I` Euclidean, `Δt·J_r` quaternion).
-    pub(super) g_pos: DMatrix<f64>,
+    pub g_pos: DMatrix<f64>,
     /// Optional ACTUATOR-control channel `G_act = ∂s'/∂ctrl` (`2·nv × nu`): the
     /// actuator drives `s' = J_state·s + G·w + G_act·u` where `u = ctrl`. When `Some`,
     /// the node takes a third parent `u` (`[nu]`) and `∂L/∂u[a] += Σᵢ G_act[(i,a)]·cot[i]`.
     /// `None` (the material/passive path) ⇒ two parents, byte-identical to the pre-actuator
     /// carry. Rows are `[G_act_pos; G_act_vel]` with `G_act_vel = Δt·M_impl⁻¹·∂qfrc_act/∂ctrl`
     /// and `G_act_pos = D·G_act_vel` (the same integrator tangent `D` as `G_pos`).
-    pub(super) g_act: Option<DMatrix<f64>>,
+    pub g_act: Option<DMatrix<f64>>,
 }
 
 impl VjpOp for RigidStateCarryVjp {
@@ -1142,25 +1143,25 @@ impl VjpOp for RigidStateCarryVjp {
 /// One active friction vertex carried by [`FrictionWrenchTrajVjp`] — the per-vertex friction
 /// force on the rigid body and its Jacobians, plus the moment arm about the COM.
 #[derive(Clone, Debug)]
-pub(super) struct FrictionWrenchVert {
+pub struct FrictionWrenchVert {
     /// The contacted soft vertex.
-    pub(super) vid: usize,
+    pub vid: usize,
     /// `∇D_v` — the friction force on the rigid body at `v`.
-    pub(super) force: Vec3,
+    pub force: Vec3,
     /// `d_v = r_v − c` — the moment arm about the COM `c` (`r_v = x*_v`, the soft vertex pos).
-    pub(super) arm: Vec3,
+    pub arm: Vec3,
     /// `∂force/∂x*` — row-major `3 × n_dof` ([`sim_soft::FrictionVertexForce::dforce_dx`]).
-    pub(super) dforce_dx: Vec<f64>,
+    pub dforce_dx: Vec<f64>,
     /// `∂force/∂x_prev` — row-major `3 × n_dof`.
-    pub(super) dforce_dxprev: Vec<f64>,
+    pub dforce_dxprev: Vec<f64>,
     /// `∂force/∂Δ_surf` along the build's `drift_dir`.
-    pub(super) dforce_ddrift: Vec3,
+    pub dforce_ddrift: Vec3,
     /// `∂force/∂(centre·e_k)` per pose-basis axis — `[∂force/∂height]` (length 1) for the scalar
     /// height channel, or the 3 translation axes `[x̂, ŷ, ẑ]` for a moving end-effector centre.
-    pub(super) dforce_dpose: Vec<Vec3>,
+    pub dforce_dpose: Vec<Vec3>,
     /// `∂force/∂μ_c = ∇D_v/μ_c` — the DIRECT Coulomb-coefficient channel (only threaded when the
     /// node carries a `μ_c` parent, i.e. the friction-coefficient gradient).
-    pub(super) dforce_dmu_c: Vec3,
+    pub dforce_dmu_c: Vec3,
 }
 
 /// Chassis-tape [`VjpOp`] folding the full TANGENTIAL friction GRIP wrench into the spatial
@@ -1180,23 +1181,23 @@ pub(super) struct FrictionWrenchVert {
 /// threads the DIRECT channel `∂L/∂μ_c += Σ_v co_v · (∇D_v/μ_c)` (the friction-coefficient
 /// gradient); without it, the material/passive path has 6 parents (byte-identical).
 #[derive(Clone, Debug)]
-pub(super) struct FrictionWrenchTrajVjp {
+pub struct FrictionWrenchTrajVjp {
     /// Per active friction vertex.
-    pub(super) verts: Vec<FrictionWrenchVert>,
+    pub verts: Vec<FrictionWrenchVert>,
     /// `f_fric_total = Σ ∇D_v` — the total friction force (for the COM `c(q)` feedback).
-    pub(super) f_total: Vec3,
+    pub f_total: Vec3,
     /// The COM linear Jacobian `J_lin = ∂c/∂qpos` (`3 × nv`).
-    pub(super) jlin: DMatrix<f64>,
+    pub jlin: DMatrix<f64>,
     /// Soft-DOF count `3·n_vertices`.
-    pub(super) n_dof: usize,
+    pub n_dof: usize,
     /// Rigid-DOF count `nv`.
-    pub(super) nv: usize,
+    pub nv: usize,
     /// Pose-parent component count: `1` for the scalar height channel, `3` for a moving
     /// end-effector centre (`[x̂, ŷ, ẑ]`). Must equal every vertex's `dforce_dpose.len()`.
-    pub(super) n_pose: usize,
+    pub n_pose: usize,
     /// When `true`, a 7th parent `μ_c` (`[1]`) is present and the `∂L/∂μ_c` direct channel is
     /// threaded; `false` ⇒ 6 parents, no `μ_c` channel.
-    pub(super) mu_c: bool,
+    pub mu_c: bool,
 }
 
 impl VjpOp for FrictionWrenchTrajVjp {
@@ -1309,19 +1310,19 @@ impl VjpOp for FrictionWrenchTrajVjp {
 /// convention (reference point, sign, index layout) shared by the forward reaction-wrench builders
 /// [`StaggeredCoupling::contact_wrench`](crate::StaggeredCoupling::contact_wrench), `contact_wrench_gripped`, and the free-body `step_core`,
 /// so a change to the definition lives in one place.
-pub(super) fn add_contact_moment(w: &mut SpatialVector, r: Vec3, f: Vec3, c: Vec3) {
+pub fn add_contact_moment(w: &mut SpatialVector, r: Vec3, f: Vec3, c: Vec3) {
     let tau = (r - c).cross(&f);
     w[0] += tau.x;
     w[1] += tau.y;
     w[2] += tau.z;
 }
 
-pub(super) fn assemble_friction_wrench(
+pub fn assemble_friction_wrench(
     pv: Vec<FrictionVertexForce>,
     positions: &[Vec3],
     c: Vec3,
     wrench: &mut SpatialVector,
-    pose_dforce: Option<Vec<Vec<Vec3>>>,
+    pose_dforce: Option<&[Vec<Vec3>]>,
 ) -> (Vec<FrictionWrenchVert>, Vec3) {
     let mut f_total = Vec3::zeros();
     let mut fverts = Vec::with_capacity(pv.len());
@@ -1335,9 +1336,8 @@ pub(super) fn assemble_friction_wrench(
         wrench[4] += p.force.y;
         wrench[5] += p.force.z;
         f_total += p.force;
-        let dforce_dpose = pose_dforce
-            .as_ref()
-            .map_or_else(|| vec![p.dforce_dheight], |rows| rows[i].clone());
+        let dforce_dpose =
+            pose_dforce.map_or_else(|| vec![p.dforce_dheight], |rows| rows[i].clone());
         fverts.push(FrictionWrenchVert {
             vid: p.vid as usize,
             force: p.force,

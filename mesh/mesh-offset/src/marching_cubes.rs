@@ -30,7 +30,7 @@ impl Default for MarchingCubesConfig {
 impl MarchingCubesConfig {
     /// Create config for extracting at a specific iso-value.
     #[must_use]
-    pub fn at_iso_value(iso_value: f64) -> Self {
+    pub const fn at_iso_value(iso_value: f64) -> Self {
         Self { iso_value }
     }
 }
@@ -160,9 +160,9 @@ fn process_cell(
     let tri_table = &TRI_TABLE[cube_index as usize];
     let mut i = 0;
     while i < 16 && tri_table[i] != -1 {
-        let e0 = tri_table[i] as usize;
-        let e1 = tri_table[i + 1] as usize;
-        let e2 = tri_table[i + 2] as usize;
+        let e0 = usize::from(tri_table[i].cast_unsigned());
+        let e1 = usize::from(tri_table[i + 1].cast_unsigned());
+        let e2 = usize::from(tri_table[i + 2].cast_unsigned());
         mesh.faces
             .push([edge_indices[e0], edge_indices[e2], edge_indices[e1]]);
         i += 3;
@@ -524,18 +524,19 @@ mod tests {
 
     /// §Q-5 root-cause gate (per
     /// `docs/CF_CAST_GEOMETRY_CRISPNESS_RECON.md`): mesh-offset's
-    /// marching_cubes MUST produce CCW outward winding (positive
-    /// signed_volume on a closed surface). Pre-fix, this test FAILS
-    /// because the face emission at line 160-162 uses raw TRI_TABLE
+    /// `marching_cubes` MUST produce CCW outward winding (positive
+    /// `signed_volume` on a closed surface). Pre-fix, this test FAILS
+    /// because the face emission at line 160-162 uses raw `TRI_TABLE`
     /// order without the e1/e2 swap that cf-design's `mesher.rs`
     /// applies for outward winding. After the fix (swap e1/e2 when
     /// pushing the face), this test PASSES.
     ///
-    /// Test geometry: a 6×6×6 ScalarGrid representing a cube SDF
-    /// (val<0 inside the inner 2×2×2 cube; val>0 outside). marching_cubes
+    /// Test geometry: a 6×6×6 `ScalarGrid` representing a cube SDF
+    /// (val<0 inside the inner 2×2×2 cube; val>0 outside). `marching_cubes`
     /// produces a triangle mesh of the inner cube's boundary; for
-    /// CCW outward winding, signed_volume is positive.
+    /// CCW outward winding, `signed_volume` is positive.
     #[test]
+    #[allow(clippy::cast_precision_loss)]
     fn marching_cubes_produces_outward_winding_on_cube_sdf() {
         let n = 6_usize;
         let cell_size = 1.0;

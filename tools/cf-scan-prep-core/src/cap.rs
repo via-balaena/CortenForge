@@ -8,8 +8,9 @@ use nalgebra::{Matrix3, Vector3};
 use std::collections::{HashMap, HashSet};
 
 /// One detected boundary loop on the scan, with its least-squares
-/// plane fit + per-loop user-decided cap-include state. Populated by
-/// the `[Scan]` button's run-once handler; consumed by
+/// plane fit and per-loop user-decided cap-include state.
+///
+/// Populated by the `[Scan]` button's run-once handler; consumed by
 /// `render_cap_section` (display) + `draw_cap_overlays` (gizmo
 /// linestrip + plane outline) + commit #12 (bake into cleaned STL on
 /// save).
@@ -32,6 +33,7 @@ pub struct DetectedCapLoop {
     /// both centroid + normal to project loop vertices onto the fit
     /// plane before triangulating into cap faces).
     pub plane_centroid: Point3<f64>,
+    /// Outward-oriented unit normal of the least-squares fit plane.
     pub plane_normal: Vector3<f64>,
     /// Plane-fit R²: 1.0 = perfectly planar loop; 0.0 = totally
     /// non-planar. Surfaced to the user so they can judge whether
@@ -45,10 +47,10 @@ pub struct DetectedCapLoop {
 }
 
 /// Detect all open boundary loops on `mesh`, fit a plane to each via
-/// SVD, orient the normal outward, and append ear-clipped cap faces
-/// (with outward-pointing 3D normals) that close every detected loop.
+/// SVD, orient the normal outward, and append cap faces closing each loop.
+///
 /// CSP.4b — runs after [`trim_mesh_along_centerline`](crate::trim_mesh_along_centerline) so the trim cuts
-/// get sealed.
+/// get sealed with outward-pointing 3D normals.
 ///
 /// Mutates `mesh` in place. Returns the number of loops capped.
 ///
@@ -102,10 +104,11 @@ pub fn auto_cap_open_boundaries(mesh: &mut IndexedMesh) -> usize {
     capped
 }
 
-/// Cap a single open boundary loop with a **centroid-fan**: append one
-/// new vertex at the loop's 3D centroid (which sits on the fit plane
+/// Cap a single open boundary loop with a **centroid-fan**.
+///
+/// Appends one new vertex at the loop's 3D centroid (which sits on the fit plane
 /// because `loop_points_projected` has already been snapped to it) and
-/// emit one cap triangle per perimeter edge fanning out from that
+/// emits one cap triangle per perimeter edge fanning out from that
 /// centroid.
 ///
 /// Replaces the [`triangulate_polygon_2d_earclip`] path that
@@ -187,11 +190,13 @@ pub fn emit_centroid_fan_cap(
     }
 }
 
-/// Detect all open boundary loops in `mesh`. Wraps `mesh-repair`'s
-/// `detect_holes`, which builds adjacency + walks boundary edges into
+/// Detect all open boundary loops in `mesh`.
+///
+/// Wraps `mesh-repair`'s `detect_holes`, which builds adjacency and walks boundary edges into
 /// closed vertex-index loops. Returns a `Vec<BoundaryLoop>` (each
 /// loop's `vertices` is an ordered list of vertex indices closing
 /// back to vertex 0).
+#[must_use]
 pub fn detect_boundary_loops(mesh: &IndexedMesh) -> Vec<holes::BoundaryLoop> {
     let adjacency = MeshAdjacency::build(&mesh.faces);
     holes::detect_holes(mesh, &adjacency)
@@ -218,6 +223,7 @@ pub fn detect_boundary_loops(mesh: &IndexedMesh) -> Vec<holes::BoundaryLoop> {
 /// Handles degenerate input: < 3 points returns an identity-ish
 /// fallback (`+Z` normal, centroid at origin, R² = 0). Real loops
 /// have ≥ 3 vertices via mesh-repair's `BoundaryLoop::is_valid`.
+#[must_use]
 pub fn fit_plane_to_points(points: &[Point3<f64>]) -> (Point3<f64>, Vector3<f64>, f64) {
     if points.len() < 3 {
         return (Point3::origin(), Vector3::new(0.0, 0.0, 1.0), 0.0);
@@ -254,12 +260,13 @@ pub fn fit_plane_to_points(points: &[Point3<f64>]) -> (Point3<f64>, Vector3<f64>
             (0, singular_values[0])
         };
 
-    let normal = if let Some(u) = &svd.u {
-        let col = u.column(min_idx);
-        Vector3::new(col[0], col[1], col[2])
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
+    let normal = svd.u.as_ref().map_or_else(
+        || Vector3::new(0.0, 0.0, 1.0),
+        |u| {
+            let col = u.column(min_idx);
+            Vector3::new(col[0], col[1], col[2])
+        },
+    );
 
     // R² = 1 - (min_sv² / sum_sv²). If all singular values are zero
     // (all points coincident), the plane is undefined; fall back to
@@ -278,7 +285,7 @@ pub fn fit_plane_to_points(points: &[Point3<f64>]) -> (Point3<f64>, Vector3<f64>
 /// Flip `normal` so it points **away from the mesh interior**.
 ///
 /// **Heuristic**: sample mesh vertices, count how many fall on each
-/// side of the plane (loop_centroid + normal · t). The side with the
+/// side of the plane (`loop_centroid + normal · t`). The side with the
 /// MORE vertices is the "interior" (since the mesh extends inward
 /// from the loop). The normal should point to the side with FEWER
 /// vertices. If the heuristic is ambiguous (~50/50 split — possible
@@ -290,6 +297,7 @@ pub fn fit_plane_to_points(points: &[Point3<f64>]) -> (Point3<f64>, Vector3<f64>
 /// triangulated cap winding determines outward direction; we need
 /// the normal to face away from the mesh interior so `mesh_sdf`
 /// computes correct inside/outside at commit #12.
+#[must_use]
 pub fn orient_cap_normal_outward(
     mesh: &IndexedMesh,
     plane_centroid: Point3<f64>,
@@ -313,6 +321,7 @@ pub fn orient_cap_normal_outward(
 /// Build a cap-loop record from a detected boundary loop: fits its
 /// plane, orients the normal outward, decides the default per-loop
 /// include flag based on vertex count.
+#[must_use]
 pub fn build_detected_cap_loop(
     mesh: &IndexedMesh,
     loop_data: &holes::BoundaryLoop,
@@ -339,9 +348,9 @@ pub fn build_detected_cap_loop(
     }
 }
 
-/// Identifies a mesh edge by the unordered pair of its vertex
-/// indices (`lo <= hi`). Used as a hash key to deduplicate
-/// plane-edge intersection points across the two faces that share
+/// Identifies a mesh edge by the unordered pair of its vertex indices (`lo <= hi`).
+///
+/// Used as a hash key to deduplicate plane-edge intersection points across the two faces that share
 /// each interior mesh edge — two adjacent triangles' segments meet
 /// at the SAME intersection point because they share the same edge
 /// key, so segment chaining is robust without coordinate-tolerance
@@ -361,9 +370,9 @@ impl MeshEdgeKey {
     }
 }
 
-/// SOS perturbation magnitude (meters) used by
-/// [`intersect_plane_with_mesh`] to push vertices with signed
-/// distance below this magnitude consistently to the positive side
+/// SOS perturbation magnitude (meters) used by [`intersect_plane_with_mesh`].
+///
+/// Pushes vertices with signed distance below this magnitude consistently to the positive side
 /// of the plane. With every vertex strictly off-plane after the
 /// perturbation, each plane-crossing triangle produces a well-
 /// defined 2-edge segment (no vertex-on-plane degenerate cases).
@@ -422,6 +431,7 @@ pub const PLANE_INTERSECTION_ON_PLANE_EPS_M: f64 = 1e-12;
 /// - Open / non-watertight mesh at the slice: incomplete loops
 ///   (segments with dead ends) are dropped by the `len >= 3` filter
 ///   — caller sees fewer / smaller loops than expected.
+#[must_use]
 pub fn intersect_plane_with_mesh(
     plane_point: &Point3<f64>,
     plane_normal: &Vector3<f64>,
@@ -476,7 +486,7 @@ pub fn intersect_plane_with_mesh(
         for e in 0..3 {
             let i = face[e];
             let j = face[(e + 1) % 3];
-            if signs[e] != signs[(e + 1) % 3] {
+            if (signs[e] > 0.0) != (signs[(e + 1) % 3] > 0.0) {
                 let key = MeshEdgeKey::new(i, j);
                 crossing.push(key);
 
@@ -573,6 +583,7 @@ pub fn intersect_plane_with_mesh(
 ///
 /// **Returns** `None` when the polygon has fewer than 3 vertices
 /// OR its total area projects to ≈ 0 (degenerate / collinear).
+#[must_use]
 pub fn polygon_centroid_3d(
     polygon: &[Point3<f64>],
     plane_normal: &Vector3<f64>,
@@ -598,13 +609,15 @@ pub fn polygon_centroid_3d(
     Some(Point3::from(centroid_accum / total_signed_area))
 }
 
-/// Unsigned area of a closed 3D polygon projected onto
-/// `plane_normal`. Same fan-triangulation + signed-area summation
-/// as [`polygon_centroid_3d`]; absolute value at the end so the
+/// Unsigned area of a closed 3D polygon projected onto `plane_normal`.
+///
+/// Uses the same fan-triangulation and signed-area summation as
+/// [`polygon_centroid_3d`], taking the absolute value at the end so the
 /// result is winding-invariant. Used by the centerline algorithm
 /// to (a) gate degenerate slabs below `MIN_SLAB_AREA_M2` and (b)
 /// pick the largest loop when a slab intersection produces
 /// multiple loops (non-convex body / multi-component slice).
+#[must_use]
 pub fn polygon_area_3d(polygon: &[Point3<f64>], plane_normal: &Vector3<f64>) -> f64 {
     if polygon.len() < 3 {
         return 0.0;
@@ -620,8 +633,9 @@ pub fn polygon_area_3d(polygon: &[Point3<f64>], plane_normal: &Vector3<f64>) -> 
     total_signed_area.abs()
 }
 
-/// Triangulate a 2D simple polygon via ear-clipping. Input: ordered
-/// polygon vertices (CCW or CW; algorithm reverses on the fly if
+/// Triangulate a 2D simple polygon via ear-clipping.
+///
+/// Input: ordered polygon vertices (CCW or CW; algorithm reverses on the fly if
 /// signed area is negative). Output: triangles as index triplets
 /// into the input vertex list. Always closes the polygon (last
 /// edge connects vertex `n-1` back to vertex `0`).
@@ -642,7 +656,7 @@ pub fn polygon_area_3d(polygon: &[Point3<f64>], plane_normal: &Vector3<f64>) -> 
 /// ear is convex + empty) before reducing to 3 vertices. Either the
 /// polygon is non-simple (self-intersecting) or near-degenerate. Fan
 /// from vertex 0 always works for star-shaped polygons; produces
-/// possibly-thin triangles but no NaN / inverted faces.
+/// possibly-thin triangles but no `NaN` / inverted faces.
 ///
 /// **No longer used in production** as of S1.1 2026-05-26 — both cap-
 /// fan call sites (`auto_cap_open_boundaries` + `build_cleaned_mesh`)
@@ -652,6 +666,7 @@ pub fn polygon_area_3d(polygon: &[Point3<f64>], plane_normal: &Vector3<f64>) -> 
 /// generic 2D-polygon ear-clip with its regression tests so the
 /// algorithm + its convention (CCW input → CCW output, fan-fallback
 /// for non-simple polys) stay documented in-tree.
+#[must_use]
 #[allow(dead_code)]
 pub fn triangulate_polygon_2d_earclip(verts_2d: &[(f64, f64)]) -> Vec<[u32; 3]> {
     let n = verts_2d.len();
@@ -739,12 +754,14 @@ pub fn triangulate_polygon_2d_earclip(verts_2d: &[(f64, f64)]) -> Vec<[u32; 3]> 
 }
 
 /// Standard 2D point-in-triangle test via barycentric sign check.
+///
 /// Returns `true` if `p` is strictly inside the triangle `(a, b, c)`.
 /// Points on edges return `false` to avoid spurious ear rejection
 /// from shared boundary vertices.
 ///
 /// Only used by [`triangulate_polygon_2d_earclip`] which itself is no
 /// longer used in production (see its docstring for rationale).
+#[must_use]
 #[allow(dead_code)]
 pub fn point_in_triangle_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
     let d1 = (p.0 - b.0) * (a.1 - b.1) - (a.0 - b.0) * (p.1 - b.1);
@@ -755,11 +772,12 @@ pub fn point_in_triangle_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64
     !(has_neg && has_pos)
 }
 
-/// Project a 3D loop onto its fit plane and return 2D coordinates
-/// for ear-clipping. Picks an arbitrary orthonormal basis in the
-/// plane (Gram-Schmidt against a non-parallel world axis); the
+/// Project a 3D loop onto its fit plane and return 2D coordinates for ear-clipping.
+///
+/// Picks an arbitrary orthonormal basis in the plane (Gram-Schmidt against a non-parallel world axis); the
 /// orientation of the 2D frame doesn't matter because the
 /// ear-clip handles CW/CCW input automatically.
+#[must_use]
 pub fn project_loop_to_plane_2d(
     loop_points_3d: &[Point3<f64>],
     plane_centroid: Point3<f64>,
@@ -787,13 +805,15 @@ pub fn project_loop_to_plane_2d(
 
 // ===== Move 2: orchestration fns (plain-data) =====
 
-/// Identify the floor loop in the [`DetectedCapLoop`] list for the
-/// reconstruction-plane override: the LARGEST valid loop, matching
+/// Identify the floor loop in the [`DetectedCapLoop`] list for the reconstruction-plane override.
+///
+/// Picks the LARGEST valid loop, matching
 /// [`find_floor_loop_index`](crate::find_floor_loop_index)'s pick-by-count heuristic (`MIN_RIM_LOOP_VERTS`
 /// = 10). The cut rim is overwhelmingly the largest loop on practical
 /// scans; small loops are scanner-noise stragglers and should keep
 /// their detected planes. Returns `None` when no sufficiently-large
 /// loop exists (in which case the override is skipped).
+#[must_use]
 pub fn floor_loop_index(loops: &[DetectedCapLoop]) -> Option<usize> {
     const MIN_RIM_LOOP_VERTS: usize = 10;
     loops

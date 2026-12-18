@@ -16,6 +16,8 @@
 //! 3. on a feasible design the `try_` `Ok` is byte-identical to the panic path (pure-refactor success
 //!    path — same tape, same backward).
 
+#![allow(clippy::expect_used)]
+
 use sim_bridge::{forward_checked, load_xml as load_model};
 use sim_coupling::{LinearFeedback, StaggeredCoupling};
 use sim_soft::SolverFailure;

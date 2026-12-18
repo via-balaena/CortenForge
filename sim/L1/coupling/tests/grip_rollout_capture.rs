@@ -9,7 +9,7 @@
 //! re-derivation.
 //!
 //! Gates:
-//! 1. the captured tip_x is BYTE-IDENTICAL to the scalar forward (the `None`/`Some`
+//! 1. the captured `tip_x` is BYTE-IDENTICAL to the scalar forward (the `None`/`Some`
 //!    capture paths are the same physics);
 //! 2. the frame count is `n_steps + 1` (a rest frame + one per step), each frame's
 //!    soft mesh has the right length, and the soft body genuinely deforms.
@@ -26,7 +26,7 @@ const N_STEPS: usize = 4;
 
 // The de-escalation grip: a hinge arm whose sphere tip sweeps tangentially into the
 // soft block under sideways gravity (the centroid-posed friction grip).
-fn fric_scene() -> &'static str {
+const fn fric_scene() -> &'static str {
     r#"<mujoco>
   <option gravity="2.0 0 -9.81" timestep="0.001"/>
   <worldbody>
@@ -51,7 +51,7 @@ fn build(soft_mu: f64) -> StaggeredCoupling {
     .with_friction(2.5, 0.1)
 }
 
-/// The captured rollout's terminal tip_x is byte-identical to the scalar forward —
+/// The captured rollout's terminal `tip_x` is byte-identical to the scalar forward —
 /// the capture path adds no physics, so the picture is the oracle's rollout exactly.
 #[test]
 fn capture_tip_x_is_byte_identical_to_scalar_forward() {
@@ -60,13 +60,15 @@ fn capture_tip_x_is_byte_identical_to_scalar_forward() {
     let (captured, _frames) =
         build(3.0e3).coupled_trajectory_policy_gripped_capture(&LinearFeedback, &PARAMS, N_STEPS);
     assert_eq!(
-        captured.x, scalar.x,
+        captured.x.to_bits(),
+        scalar.x.to_bits(),
         "captured tip_x {} must byte-match the scalar oracle {}",
-        captured.x, scalar.x
+        captured.x,
+        scalar.x
     );
     // The full COM vector matches too (not just the tracked .x component).
-    assert_eq!(captured.y, scalar.y);
-    assert_eq!(captured.z, scalar.z);
+    assert_eq!(captured.y.to_bits(), scalar.y.to_bits());
+    assert_eq!(captured.z.to_bits(), scalar.z.to_bits());
 }
 
 /// The capture yields `n_steps + 1` well-formed frames and the soft body deforms.

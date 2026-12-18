@@ -291,7 +291,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             });
             let n_pose = if moving_ee { 3 } else { 1 };
             let (fverts, f_fric_total) =
-                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce);
+                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce.as_deref());
             let w_total_var = tape.push_custom(
                 &[w_normal_var, x_next_var, pose_var, s_var, drift_var, x_var],
                 Tensor::from_slice(w_total.as_slice(), &[6]),
@@ -652,7 +652,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             });
             let n_pose = if moving_ee { 3 } else { 1 };
             let (fverts, f_fric_total) =
-                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce);
+                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce.as_deref());
             let w_total_var = tape.push_custom(
                 &[w_normal_var, x_next_var, pose_var, s_var, drift_var, x_var],
                 Tensor::from_slice(w_total.as_slice(), &[6]),
@@ -823,7 +823,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// Where [`Self::coupled_trajectory_design_policy_friction_gradient`] differentiates a *terminal*
     /// outcome (`tip_x_N`), this differentiates a cost summed over the WHOLE rollout: the squared
     /// deviation of the gripped limb's hinge angle from a held setpoint,
-    /// `L = Σₖ (qₖ − q_hold)²` (k = 0 … n_steps−1, `qₖ` = the policy-observed `qpos[0]` at the *start*
+    /// `L = Σₖ (qₖ − q_hold)²` (`k = 0 … n_steps−1`, `qₖ` = the policy-observed `qpos[0]` at the *start*
     /// of step k). Minimizing `L` over `(μ, θ)` co-designs a buffer + holding policy that keep the
     /// limb *pressed at `q_hold`* throughout — a sustained de-escalation grip, not a transient touch.
     /// (The k = 0 term is the fixed initial angle — a constant offset in `L` with zero gradient, so it
@@ -890,7 +890,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         }
         // Read L from the tape's forward value (single source of truth — the same node `backward`
         // differentiates), not a parallel hand-sum.
-        let cost_val = t.tape.value_tensor(cost_var).as_slice()[0];
+        let cost = t.tape.value_tensor(cost_var).as_slice()[0];
         t.tape.backward(cost_var);
         let mu_grad = t.tape.grad_tensor(t.p_var).as_slice()[0];
         let theta_grad: Vec<f64> = t
@@ -898,7 +898,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             .iter()
             .map(|&p| t.tape.grad_tensor(p).as_slice()[0])
             .collect();
-        Ok((cost_val, mu_grad, theta_grad))
+        Ok((cost, mu_grad, theta_grad))
     }
 
     /// Roll the coupled soft↔rigid system forward `n_steps` under a **closed-loop
@@ -938,7 +938,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // splitting it would scatter the recurrence's shared state.
     // expect_used: a rigid-step divergence is a programmer error surfaced loudly,
     // not recoverable for keystone-v1 (mirrors `step`'s rationale).
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_policy_gradient<P: DiffPolicy>(
         &mut self,
         policy: &P,
@@ -1321,7 +1321,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     // One coherent per-step tape-construction loop (fuses the material design leaf
     // and the policy leaves); splitting it would scatter the recurrence's state.
     // expect_used: a rigid-step divergence is a programmer error surfaced loudly.
-    #[allow(clippy::too_many_lines, clippy::expect_used)]
+    #[allow(clippy::too_many_lines, clippy::expect_used, clippy::similar_names)]
     pub fn coupled_trajectory_joint_gradient<P: DiffPolicy>(
         &mut self,
         policy: &P,

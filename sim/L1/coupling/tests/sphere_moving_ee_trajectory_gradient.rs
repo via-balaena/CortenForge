@@ -70,7 +70,7 @@ fn build(mu: f64) -> StaggeredCoupling {
 #[test]
 #[should_panic(expected = "moving end-effector")]
 fn moving_ee_panics_on_free_body_friction_gradient() {
-    let _ = build(MU0).coupled_trajectory_tangential_material_gradient(2, 0);
+    let _res = build(MU0).coupled_trajectory_tangential_material_gradient(2, 0);
 }
 
 /// Finding-1 regression: with a PLANE collider, `with_contact_geom` must be a NO-OP for the
@@ -105,11 +105,13 @@ fn plane_collider_ignores_contact_geom_in_gradient() {
     let (z0, g0) = build_plane(None).coupled_trajectory_material_gradient_articulated(4, 0);
     let (z1, g1) = build_plane(Some(0)).coupled_trajectory_material_gradient_articulated(4, 0);
     assert_eq!(
-        z0, z1,
+        z0.to_bits(),
+        z1.to_bits(),
         "plane + contact_geom must not change the forward value"
     );
     assert_eq!(
-        g0, g1,
+        g0.to_bits(),
+        g1.to_bits(),
         "plane + contact_geom must not change the gradient (with_contact_geom is a no-op for a plane)"
     );
 }

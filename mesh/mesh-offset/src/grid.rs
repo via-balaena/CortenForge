@@ -62,6 +62,11 @@ impl ScalarGrid {
     /// * `cell_size` - Target cell size
     /// * `padding` - Extra cells to add around bounds
     #[must_use]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
     pub fn from_bounds(min: Point3<f64>, max: Point3<f64>, cell_size: f64, padding: usize) -> Self {
         let extent = max - min;
         let padding_f = padding as f64 * cell_size;
@@ -77,19 +82,19 @@ impl ScalarGrid {
 
     /// Get grid dimensions.
     #[must_use]
-    pub fn dimensions(&self) -> (usize, usize, usize) {
+    pub const fn dimensions(&self) -> (usize, usize, usize) {
         self.dimensions
     }
 
     /// Get the grid origin (minimum corner).
     #[must_use]
-    pub fn origin(&self) -> Point3<f64> {
+    pub const fn origin(&self) -> Point3<f64> {
         self.origin
     }
 
     /// Get the cell size.
     #[must_use]
-    pub fn cell_size(&self) -> f64 {
+    pub const fn cell_size(&self) -> f64 {
         self.cell_size
     }
 
@@ -117,6 +122,7 @@ impl ScalarGrid {
 
     /// Get the world-space position of a grid point.
     #[must_use]
+    #[allow(clippy::cast_precision_loss)]
     pub fn position(&self, ix: usize, iy: usize, iz: usize) -> Point3<f64> {
         Point3::new(
             self.origin.x + ix as f64 * self.cell_size,
@@ -129,6 +135,7 @@ impl ScalarGrid {
     ///
     /// Returns `None` if the position is outside the grid.
     #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
     pub fn grid_coords(&self, point: Point3<f64>) -> Option<(usize, usize, usize)> {
         let offset = point - self.origin;
 
@@ -139,11 +146,11 @@ impl ScalarGrid {
         if ix >= 0
             && iy >= 0
             && iz >= 0
-            && (ix as usize) < self.dimensions.0
-            && (iy as usize) < self.dimensions.1
-            && (iz as usize) < self.dimensions.2
+            && ix.cast_unsigned() < self.dimensions.0
+            && iy.cast_unsigned() < self.dimensions.1
+            && iz.cast_unsigned() < self.dimensions.2
         {
-            Some((ix as usize, iy as usize, iz as usize))
+            Some((ix.cast_unsigned(), iy.cast_unsigned(), iz.cast_unsigned()))
         } else {
             None
         }
@@ -161,23 +168,24 @@ impl ScalarGrid {
 
     /// Get the total number of grid points.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.values.len()
     }
 
     /// Check if the grid is empty.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
 
     /// Convert 3D coordinates to linear index.
-    fn index(&self, ix: usize, iy: usize, iz: usize) -> usize {
+    const fn index(&self, ix: usize, iy: usize, iz: usize) -> usize {
         ix + iy * self.dimensions.0 + iz * self.dimensions.0 * self.dimensions.1
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use approx::assert_relative_eq;

@@ -136,17 +136,17 @@ impl TriMeshDistance {
     ///
     /// Always in the **caller's** units — the internal scale is not applied here.
     #[must_use]
-    pub fn mesh(&self) -> &IndexedMesh {
+    pub const fn mesh(&self) -> &IndexedMesh {
         &self.mesh
     }
 
     /// Borrow the shared parry `TriMesh`.
-    pub(crate) fn shared_tri_mesh(&self) -> &Arc<TriMesh> {
+    pub(crate) const fn shared_tri_mesh(&self) -> &Arc<TriMesh> {
         &self.tri_mesh
     }
 
     /// The internal power-of-two scale this oracle's BVH was built at.
-    pub(crate) fn scale(&self) -> f64 {
+    pub(crate) const fn scale(&self) -> f64 {
         self.scale
     }
 }
@@ -165,7 +165,7 @@ fn lift(p: Point3<f64>, scale: f64) -> Point3<f64> {
 /// `‖ab × ac‖` is twice the area, so a triangle at or under `f32::EPSILON / 2` is skipped
 /// — leaving a **zero** pseudo-normal, which parry's `dpt.dot(&pn) <= 0.0` inside test
 /// satisfies unconditionally. A zero pseudo-normal reports "inside" at any distance.
-pub(crate) fn area_floor() -> f64 {
+pub fn area_floor() -> f64 {
     f64::from(f32::EPSILON) / 2.0
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn area_floor() -> f64 {
 /// middle of a feasible band tens of binades wide, and
 /// `the_chosen_scale_is_insensitive_to_the_margin_across_decades` asserts that the
 /// **result does not depend on it** — which is a stronger claim than any fitted number.
-pub(crate) const AREA_MARGIN_BINADES: i32 = 40;
+pub const AREA_MARGIN_BINADES: i32 = 40;
 
 /// Largest internal coordinate magnitude the BVH may be built at.
 ///
@@ -307,7 +307,7 @@ fn mesh_scale_inputs(mesh: &IndexedMesh) -> SdfResult<(f64, f64)> {
 ///   derive a scale from). A shortfall against the margin is CLAMPED, not fatal — see
 ///   the reasoning at the clamp.
 /// - [`SdfError::FaceIndexOutOfRange`] via [`mesh_scale_inputs`].
-pub(crate) fn choose_scale(mesh: &IndexedMesh) -> SdfResult<f64> {
+pub fn choose_scale(mesh: &IndexedMesh) -> SdfResult<f64> {
     scale_for_margin(mesh, AREA_MARGIN_BINADES)
 }
 
@@ -320,7 +320,7 @@ pub(crate) fn choose_scale(mesh: &IndexedMesh) -> SdfResult<f64> {
 /// # Errors
 ///
 /// As `choose_scale`.
-pub(crate) fn scale_for_margin(mesh: &IndexedMesh, margin_binades: i32) -> SdfResult<f64> {
+pub fn scale_for_margin(mesh: &IndexedMesh, margin_binades: i32) -> SdfResult<f64> {
     Ok(scale_rule(mesh, margin_binades)?.chosen())
 }
 
@@ -331,7 +331,7 @@ pub(crate) fn scale_for_margin(mesh: &IndexedMesh, margin_binades: i32) -> SdfRe
 /// how far short of the requested margin a mesh landed, which means it needs `wanted` — a
 /// number `scale_for_margin` used to compute and throw away. One producer, queried twice.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ScaleRule {
+pub struct ScaleRule {
     /// Power-of-two exponent that would put the smallest triangle the full margin above
     /// [`area_floor`], ignoring the coordinate cap.
     pub wanted: f64,
@@ -364,7 +364,7 @@ impl ScaleRule {
 /// # Errors
 ///
 /// As [`choose_scale`].
-pub(crate) fn scale_rule(mesh: &IndexedMesh, margin_binades: i32) -> SdfResult<ScaleRule> {
+pub fn scale_rule(mesh: &IndexedMesh, margin_binades: i32) -> SdfResult<ScaleRule> {
     let (min_area, extent) = mesh_scale_inputs(mesh)?;
     // Written as a positive test so NaN falls through to the error arm rather than
     // slipping past a negated comparison: NaN is neither `> 0.0` nor `<= 0.0`.
@@ -517,7 +517,7 @@ impl<S: Sign> Signed<TriMeshDistance, S> {
     /// Borrow the source mesh the distance oracle's BVH was built
     /// over.
     #[must_use]
-    pub fn mesh(&self) -> &IndexedMesh {
+    pub const fn mesh(&self) -> &IndexedMesh {
         self.distance.mesh()
     }
 }
@@ -537,6 +537,7 @@ impl<S: Sign> Signed<TriMeshDistance, S> {
 ///
 /// The multiply happens in f64, before the narrowing, so for a power-of-two `scale` it
 /// is exact and the narrowing rounds the same way it would have at `scale = 1`.
+#[allow(clippy::cast_possible_truncation)]
 fn build_tri_mesh(mesh: &IndexedMesh, scale: f64) -> TriMesh {
     let vertices: Vec<ParryPoint<ParryReal>> = mesh
         .vertices
@@ -549,21 +550,23 @@ fn build_tri_mesh(mesh: &IndexedMesh, scale: f64) -> TriMesh {
             )
         })
         .collect();
-    let indices: Vec<[u32; 3]> = mesh.faces.to_vec();
+    let indices: Vec<[u32; 3]> = mesh.faces.clone();
     TriMesh::with_flags(vertices, indices, TriMeshFlags::ORIENTED)
 }
 
 #[inline]
+#[allow(clippy::cast_possible_truncation)]
 fn f64_to_parry(p: Point3<f64>) -> ParryPoint<ParryReal> {
     ParryPoint::new(p.x as ParryReal, p.y as ParryReal, p.z as ParryReal)
 }
 
 #[inline]
 fn parry_to_f64(p: ParryPoint<ParryReal>) -> Point3<f64> {
-    Point3::new(p.x as f64, p.y as f64, p.z as f64)
+    Point3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z))
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::test_fixtures::{build_sdf_at, unit_tetrahedron, uv_sphere};
@@ -845,7 +848,11 @@ mod tests {
         for p in probes {
             let d1 = sdf.unsigned_distance(p);
             let d2 = sdf.unsigned_distance(p);
-            assert_eq!(d1, d2, "unsigned_distance must be deterministic");
+            assert_eq!(
+                d1.to_bits(),
+                d2.to_bits(),
+                "unsigned_distance must be deterministic"
+            );
             assert!(d1.is_finite() && d1 >= 0.0);
 
             let signed = sdf.distance(p);
@@ -1207,6 +1214,7 @@ mod tests {
     /// asserted, and it is the regression gate for α.1's defect: at 2⁴⁸ this fixture had
     /// **every** vertex and **every** edge zeroed while `faces_skipped` read 0.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn the_oracle_is_sound_up_to_the_cap_and_breaks_past_it() {
         let mesh = uv_sphere(1.0, 24, 48);
         // Taken from the mesh by the same helper the scale rule uses, not written down as
@@ -1369,7 +1377,7 @@ mod tests {
             over > coordinate_cap() / extent,
             "the control scale must be OUTSIDE the cap or it is not a control"
         );
-        let broken = TriMeshDistance::with_scale(mesh.clone(), over)
+        let broken = TriMeshDistance::with_scale(mesh, over)
             .expect("sphere is non-empty")
             .health();
         println!("\npast the cap, 2^48: {broken}");
@@ -1532,7 +1540,7 @@ mod tests {
 
         // What the clamp actually bought, read off the artifact parry built rather than
         // modelled in f64 from the caller's mesh.
-        let health = TriMeshDistance::new(mesh.clone())
+        let health = TriMeshDistance::new(mesh)
             .expect("a sliver must clamp the scale, not make the mesh unscalable")
             .health();
         println!(

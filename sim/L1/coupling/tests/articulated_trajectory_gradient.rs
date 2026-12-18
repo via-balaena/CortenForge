@@ -11,7 +11,7 @@
 //! COM — including the off-COM contact **moment** `τ = −Σ(rᵢ−c)×gᵢ`. The tip COM
 //! (`xipos`, x ≈ −0.028 when tilted) is offset ~0.08 m from the block-top contact
 //! centroid (x ≈ 0.05), so the resultant genuinely misses the COM: routing the
-//! moment vs a pure force at the COM shifts the rollout materially (~4.5% in tip_z_N
+//! moment vs a pure force at the COM shifts the rollout materially (~4.5% in `tip_z_N`
 //! by n = 6, growing to ~7% by n = 10 — the forward model is first-order wrong
 //! without it). One `tape.backward` gives `∂(tip height)_N/∂μ` across the whole
 //! rollout.
@@ -37,7 +37,7 @@
 //! ONLY for nv = 1. The **fully-fresh formulation** — fresh-FK contact pose + fresh
 //! output + the true position-row carry `∂qpos'/∂w = Δt·G_vel` — is the correct
 //! differentiable formulation (and the fresh pose is more physically faithful). See
-//! docs/keystone/moment_residual_recon.md and docs/keystone/multilink_recon.md.
+//! `docs/keystone/moment_residual_recon.md` and `docs/keystone/multilink_recon.md`.
 //!
 //! **Quaternion joints (`nq ≠ nv`).** The carry is reformulated in SO(3)/SE(3) TANGENT
 //! space (SO(3)-aware FD `loaded_state_jacobian` + the position-row right Jacobian
@@ -47,7 +47,7 @@
 //! rows of the coupling gradient matrix (`tests/coupling_grad_harness.rs`). Both need an
 //! OFF-COM contact: a centered free platen is degenerate (`xipos.z` is orientation-blind, so
 //! the quaternion never enters the μ-gradient) — the `articulated_free_platen_exact_all_n`
-//! sweep below is that degenerate control. See docs/keystone/quaternion_joints_recon.md.
+//! sweep below is that degenerate control. See `docs/keystone/quaternion_joints_recon.md`.
 
 #![allow(clippy::expect_used)]
 

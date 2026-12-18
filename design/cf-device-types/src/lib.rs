@@ -24,6 +24,12 @@
 //! - [`design_toml`] — `.design.toml` Save/Open schema +
 //!   load/save/validate/apply helpers.
 
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
 pub mod design;
 pub mod design_toml;
 pub mod scan;

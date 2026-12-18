@@ -122,7 +122,8 @@ fn offcentre_moment_arm_law_is_exact() {
     // Premise: the infinite-plane contact is invariant to the COM's x ⇒ bit-identical F_z.
     assert!(f_pos > 0.0, "contact should be engaged, got F_z = {f_pos}");
     assert_eq!(
-        f_pos, f_neg,
+        f_pos.to_bits(),
+        f_neg.to_bits(),
         "plane contact must be COM-x-invariant: {f_pos} vs {f_neg}"
     );
 
@@ -146,12 +147,14 @@ fn offcentre_moment_arm_law_is_exact() {
 
     // Vertical reaction ⇒ no torque about z, exactly, at both offsets.
     assert_eq!(
-        w_pos[2], 0.0,
+        w_pos[2].to_bits(),
+        0.0_f64.to_bits(),
         "no spurious z-torque (+δ): ω_z = {}",
         w_pos[2]
     );
     assert_eq!(
-        w_neg[2], 0.0,
+        w_neg[2].to_bits(),
+        0.0_f64.to_bits(),
         "no spurious z-torque (−δ): ω_z = {}",
         w_neg[2]
     );

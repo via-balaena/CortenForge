@@ -77,7 +77,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
     /// (`chain_state_jacobian` — the case-split geometric-stiffness Hessian `G`, the
     /// `∂M⁻¹/∂q` directional derivative `dMu`, and the unloaded transition `A` at the CLEAN
     /// `xfrc = 0` operating point; the chain `A` relies on the sim-core Coriolis derivative —
-    /// the `∂S/∂q` ancestor term plus the bias-acceleration X_b transport for multi-hop chains).
+    /// the `∂S/∂q` ancestor term plus the bias-acceleration `X_b` transport for multi-hop chains).
     /// Free/quaternion joints use the FD `loaded_state_jacobian` (FD-carry).
     /// **Joint damping** is supported: the Euler `eulerdamp` wrench→velocity factor `G_vel`
     /// is `Δt·(M + Δt·D)⁻¹·Jᵀ` ([`rigid_xfrc_column`](crate::rigid_xfrc_column), `D = implicit_damping`; `M` where
@@ -657,7 +657,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             });
             let n_pose = if moving_ee { 3 } else { 1 };
             let (fverts, f_fric_total) =
-                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce);
+                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce.as_deref());
             let w_total_var = tape.push_custom(
                 &[w_normal_var, x_next_var, pose_var, s_var, drift_var, x_var],
                 Tensor::from_slice(w_total.as_slice(), &[6]),
@@ -954,7 +954,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
             });
             let n_pose = if moving_ee { 3 } else { 1 };
             let (fverts, f_fric_total) =
-                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce);
+                assemble_friction_wrench(pv, &positions, c, &mut w_total, pose_dforce.as_deref());
             let w_total_var = tape.push_custom(
                 &[
                     w_normal_var,

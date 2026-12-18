@@ -35,12 +35,13 @@ pub trait DiffPolicy {
 }
 
 /// A linear state-feedback policy `u = w_z·z + w_vz·vz + b`, parameters
-/// θ = `[w_z, w_vz, b]` (all **signed**). A genuine feedback law — the control
-/// depends on the platen state — physically a PD-style controller about the
-/// implicit setpoint `z_ref = −b/w_z` (with `w_z` the proportional and `w_vz` the
-/// derivative gain, both as signed weights). The smallest closed-loop policy that
-/// exercises the recurrence; a multilayer policy is a follow-on `DiffPolicy` impl
-/// (e.g. via the chassis `affine`/`tanh` primitives).
+/// θ = `[w_z, w_vz, b]` (all **signed**).
+///
+/// A genuine feedback law — the control depends on the platen state — physically
+/// a PD-style controller about the implicit setpoint `z_ref = −b/w_z` (with `w_z`
+/// the proportional and `w_vz` the derivative gain, both as signed weights). The
+/// smallest closed-loop policy that exercises the recurrence; a multilayer policy
+/// is a follow-on `DiffPolicy` impl (e.g. via the chassis `affine`/`tanh` primitives).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinearFeedback;
 

@@ -133,7 +133,7 @@
 //! (`∂x/∂μ_c` — its z-engagement guard is on the same baseline rollout the `tangential-material`
 //! slim file already holds), the `sphere-articulated-friction-material` channel (the curved
 //! hinge grip — its engagement smoke `|x| < 0.1` folds into a `value_bounds` loss band), and the
-//! `sphere-moving-ee-friction` channels (material + μ_c on a sphere that TRACKS the arm tip geom —
+//! `sphere-moving-ee-friction` channels (material + `μ_c` on a sphere that TRACKS the arm tip geom —
 //! the de-escalation capstone; the engagement smoke `x ∈ (0, 0.1)` folds into `value_bounds`), and
 //! the moving-EE and centroid-sphere `design-policy-friction` grip co-design gates (the μ + θ
 //! one-tape gradient — their files held nothing but that pure FD-match cell, and the `Comp::Live`
@@ -157,9 +157,9 @@
 //! x-slide loss band structurally can't express — engagement is a non-loss component here), and the
 //! `articulated-friction-material` channel (hinge + 2-link chain — the file keeps the hinge
 //! multi-horizon machine-exact sweep + the 2-link start-engagement guard), and the
-//! `articulated-friction-coeff` channel (μ_c — the file keeps only its own hinge multi-horizon
+//! `articulated-friction-coeff` channel (`μ_c` — the file keeps only its own hinge multi-horizon
 //! FD-match sweep; its 2-link start-engagement guard is redundant with the material file's, on the
-//! byte-identical baseline), and the `sphere-friction-coeff` channel (the μ_c curvature gate on a
+//! byte-identical baseline), and the `sphere-friction-coeff` channel (the `μ_c` curvature gate on a
 //! finite `SphereSdf` — the file keeps the weak-material composition smoke, which can't clear the
 //! FD-noise floor to be a curvature gate, plus its z-engagement guard), and the `actuator-friction`
 //! and `policy-friction` channels (the powered exo grip + the closed-loop de-escalation agent —
@@ -245,7 +245,7 @@ fn load_sphere_coupling() -> StaggeredCoupling {
 }
 
 /// The block's top-face vertex ids (the loaded set for the single-step load gate) — recovered
-/// from a mesh built with the SAME block params the coupling fixtures use (n_per_edge = 4,
+/// from a mesh built with the SAME block params the coupling fixtures use (`n_per_edge = 4`,
 /// edge = 0.1, μ/λ = MU0/LAMBDA0).
 fn load_top_face() -> Vec<VertexId> {
     let mesh = HandBuiltTetMesh::uniform_block(4, 0.1, &MaterialField::uniform(MU0, LAMBDA0));
@@ -683,7 +683,7 @@ fn friction_chain_coupling(soft_mu: f64, fric_mu: f64) -> StaggeredCoupling {
 /// same sideways-pushed platen as [`friction_grip_coupling`] but the half-plane swapped for a
 /// curved indenter, so the tangential grip's friction force Jacobian carries the curved-normal term
 /// `DN·C` (zero for the plane) as a soft vertex slides over the sphere. A compliant CONTACT
-/// (`κ = 2e3`, the best-conditioned curved+friction solve) keeps the μ_c FD near the ~2e-3
+/// (`κ = 2e3`, the best-conditioned curved+friction solve) keeps the `μ_c` FD near the ~2e-3
 /// curved-contact forward-solver floor. `soft_mu`/`fric_mu` are the two differentiated params, one
 /// per channel, FD'd by rebuilding (only `μ_c` becomes a row here — the weak material lever is a
 /// bespoke composition smoke, not a curvature gate).
@@ -1102,7 +1102,7 @@ fn control_case() -> GradCase {
     let controls: Vec<f64> = (0..10)
         .map(|k| if k % 2 == 0 { -1.5 } else { 1.0 })
         .collect();
-    let base = controls.clone();
+    let base = controls;
     GradCase {
         name: "control",
         value_bounds: None,
@@ -1129,7 +1129,7 @@ fn control_case() -> GradCase {
     }
 }
 
-/// POLICY — closed-loop `LinearFeedback` params θ = [w_z, w_vz, b] (call-slice
+/// POLICY — closed-loop `LinearFeedback` params θ = `[w_z, w_vz, b]` (call-slice
 /// through the recurrence).
 fn policy_case() -> GradCase {
     const THETA: [f64; 3] = [-20.0, -5.0, 2.0];
@@ -1378,7 +1378,7 @@ fn arm_material_case(
 }
 
 /// A ball-joint arm (`nq = 4, nv = 3`): a single arm on a ball joint whose off-COM tip
-/// presses the block, so ∂tip_z/∂μ flows THROUGH the quaternion DOFs. Shared by the FLAT
+/// presses the block, so `∂tip_z/∂μ` flows THROUGH the quaternion DOFs. Shared by the FLAT
 /// ball row (sharp tilt θ = 0.3, `half = 0.15` — the SO(3) carry on a fixed normal) and the
 /// rotating-normal ball row (gentle θ = 0.1 — the same scene with the normal tracking `q`).
 const BALL_ARM_MJCF: &str = r#"<mujoco>
@@ -1408,7 +1408,7 @@ const ROT_FREE_MJCF: &str = r#"<mujoco>
 /// The FLAT-normal off-COM free joint (`nq = 7, nv = 6`): the capstone exo's floating base.
 /// A stabilizing plate at the body origin PLUS an offset mass (`0.03, 0, −0.02`) puts the COM
 /// ~0.025 m horizontally off the contact-patch centroid, so the objective
-/// `xipos.z = body_z + (R·offset).z` reads the body ORIENTATION and ∂tip_z/∂μ flows through the
+/// `xipos.z = body_z + (R·offset).z` reads the body ORIENTATION and `∂tip_z/∂μ` flows through the
 /// SE(3) angular DOFs (a CENTERED free platen is orientation-blind — degenerate). Distinct from
 /// [`ROT_FREE_MJCF`]: sharper offset + lighter plate, the fixed-normal SE(3)-carry fixture.
 const FREE_OFFCOM_MJCF: &str = r#"<mujoco>
@@ -1821,7 +1821,7 @@ fn friction_tangential_material_case() -> GradCase {
 /// force Jacobian's `DN·C` term and sits at the ~2e-3 curved-contact forward-solver floor (n = 8,
 /// tol 5e-3, `Comp::Live` — the tip-`x` is ~5e-5 so there's no clean `x`-band; engagement stays in
 /// the slim file). Folds the plane `friction_coupled_trajectory_coeff_gradient.rs` (deleted — its
-/// z-guard is redundant with the material slim file's) and the μ_c gate of
+/// z-guard is redundant with the material slim file's) and the `μ_c` gate of
 /// `sphere_friction_trajectory_gradient.rs` (slimmed — it keeps the weak-material composition smoke
 /// + z-engagement the matrix can't express).
 fn friction_tangential_coeff_case(
@@ -1946,7 +1946,7 @@ fn friction_articulated_coeff_case(
 /// the dedicated `coupled_trajectory_actuated_gripped_x(controls).x` (the tip-`x` drag of the real
 /// gripped-actuated rollout). `build` selects the topology ([`powered_friction_hinge`], `nv = 1`
 /// analytic friction-loaded carry ⇒ machine-exact; [`powered_friction_chain`], `nv = 2` the exo
-/// topology via the analytic `chain_state_jacobian`). `Comp::Live` per control (each ∂tip_x/∂u_k is
+/// topology via the analytic `chain_state_jacobian`). `Comp::Live` per control (each `∂tip_x/∂u_k` is
 /// a strong lever, ~50000× the floor); no loss band (engagement is the tip HEIGHT `z`, a non-loss
 /// component kept in the slim file). Folds the single-point FD cells of
 /// `actuator_friction_gradient.rs`; that file keeps the single-hinge multi-horizon machine-exact
@@ -2020,7 +2020,7 @@ fn policy_friction_case(
 /// `soft_mu ± ε` (which moves μ AND the tied λ together — matching the tape's `[1, 4]` combined
 /// leaf, a relative ε since μ ≈ 3e3 is large), the θ components FD'd by re-calling the shared
 /// `coupled_trajectory_policy_gripped_x(θ).x` oracle (well-conditioned, absolute ε = 1e-6). The
-/// tape's forward tip_x is BIT-IDENTICAL to that oracle (`FORWARD_TOL` trivially met), so the FD is
+/// tape's forward `tip_x` is BIT-IDENTICAL to that oracle (`FORWARD_TOL` trivially met), so the FD is
 /// genuinely independent. `build` selects the topology / collider (single hinge, 2-link chain,
 /// moving-EE tracked sphere, centroid sphere); no loss band (engagement is the tip HEIGHT `z`, a
 /// non-loss component kept in the slim `design_policy_friction_gradient.rs`). Folds the single-point
@@ -2118,6 +2118,7 @@ fn grip_hold_case(
 
 /// The coverage matrix: `(scene, channel)` cells, grouped by scene. Adding a
 /// channel or scene is one row here.
+#[allow(clippy::too_many_lines)]
 fn cases() -> Vec<GradCase> {
     vec![
         // free platen

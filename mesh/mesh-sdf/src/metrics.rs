@@ -138,7 +138,7 @@ impl Default for SampleOptions {
 /// - [`SdfError::EmptyMesh`] if `mesh` has no faces.
 /// - [`SdfError::FaceIndexOutOfRange`] if a face references a vertex index
 ///   beyond the vertex list.
-/// - [`SdfError::NonFiniteDeviation`] if any sample evaluates to NaN or an
+/// - [`SdfError::NonFiniteDeviation`] if any sample evaluates to `NaN` or an
 ///   infinity (corrupt vertices or reference field) — surfaced rather than
 ///   silently reported as zero deviation.
 pub fn surface_deviation_to_sdf(
@@ -152,7 +152,7 @@ pub fn surface_deviation_to_sdf(
     validate_faces(mesh)?;
     let bary = barycentric_samples(opts.samples_per_triangle.max(1));
     let raw = sample_stats(mesh, &bary, |p| reference.eval(p));
-    finalize(raw, true)
+    finalize(&raw, true)
 }
 
 /// Symmetric sampled Hausdorff distance between two triangle meshes.
@@ -185,7 +185,7 @@ pub fn hausdorff_distance(
     let bary = barycentric_samples(opts.samples_per_triangle.max(1));
     let ab = sample_stats(a, &bary, |p| dist_b.distance(p));
     let ba = sample_stats(b, &bary, |p| dist_a.distance(p));
-    finalize(combine(ab, ba), false)
+    finalize(&combine(&ab, &ba), false)
 }
 
 // ── internals ───────────────────────────────────────────────────────────
@@ -251,14 +251,14 @@ fn halton(mut index: usize, base: usize) -> f64 {
     r
 }
 
-/// Walk every triangle's samples, evaluate `f` (signed deviation) at each,
+/// Walk every triangle's samples, evaluate `eval` (signed deviation) at each,
 /// and accumulate area-weighted statistics.
 fn sample_stats(
     mesh: &IndexedMesh,
     bary: &[[f64; 3]],
-    mut f: impl FnMut(Point3<f64>) -> f64,
+    mut eval: impl FnMut(Point3<f64>) -> f64,
 ) -> RawStats {
-    let mut s = RawStats {
+    let mut stats = RawStats {
         max_abs: 0.0,
         sum_w_abs: 0.0,
         sum_w_sq: 0.0,
@@ -271,44 +271,44 @@ fn sample_stats(
         non_finite: false,
     };
     for &face in &mesh.faces {
-        let a = mesh.vertices[face[0] as usize];
-        let b = mesh.vertices[face[1] as usize];
-        let c = mesh.vertices[face[2] as usize];
-        let area = 0.5 * (b - a).cross(&(c - a)).norm();
-        let w = area / bary.len() as f64;
+        let v0 = mesh.vertices[face[0] as usize];
+        let v1 = mesh.vertices[face[1] as usize];
+        let v2 = mesh.vertices[face[2] as usize];
+        let area = 0.5 * (v1 - v0).cross(&(v2 - v0)).norm();
+        let weight = area / bary.len() as f64;
         for &[wa, wb, wc] in bary {
-            let p = Point3::from(a.coords * wa + b.coords * wb + c.coords * wc);
-            let d = f(p);
-            s.n += 1;
+            let point = Point3::from(v0.coords * wa + v1.coords * wb + v2.coords * wc);
+            let dist = eval(point);
+            stats.n += 1;
             // A non-finite sample means corrupt input; flag it so the
             // public entry point can surface an error instead of letting
             // NaN's always-false comparisons leave a misleading zero max.
-            if !d.is_finite() {
-                s.non_finite = true;
+            if !dist.is_finite() {
+                stats.non_finite = true;
                 continue;
             }
-            let ad = d.abs();
-            if ad > s.max_abs {
-                s.max_abs = ad;
+            let abs_dist = dist.abs();
+            if abs_dist > stats.max_abs {
+                stats.max_abs = abs_dist;
             }
-            s.sum_w_abs += w * ad;
-            s.sum_w_sq += w * d * d;
-            s.sum_w += w;
-            s.sum_abs += ad;
-            s.sum_sq += d * d;
-            if d < s.min_signed {
-                s.min_signed = d;
+            stats.sum_w_abs += weight * abs_dist;
+            stats.sum_w_sq += weight * dist * dist;
+            stats.sum_w += weight;
+            stats.sum_abs += abs_dist;
+            stats.sum_sq += dist * dist;
+            if dist < stats.min_signed {
+                stats.min_signed = dist;
             }
-            if d > s.max_signed {
-                s.max_signed = d;
+            if dist > stats.max_signed {
+                stats.max_signed = dist;
             }
         }
     }
-    s
+    stats
 }
 
 /// Merge two one-sided passes into a symmetric accumulator.
-fn combine(a: RawStats, b: RawStats) -> RawStats {
+fn combine(a: &RawStats, b: &RawStats) -> RawStats {
     RawStats {
         max_abs: a.max_abs.max(b.max_abs),
         sum_w_abs: a.sum_w_abs + b.sum_w_abs,
@@ -331,7 +331,7 @@ fn combine(a: RawStats, b: RawStats) -> RawStats {
 /// Returns [`SdfError::NonFiniteDeviation`] if any sample was non-finite, or
 /// if the aggregates themselves come out non-finite (e.g. an area weight
 /// overflowed to infinity on a mesh with a huge-but-finite vertex).
-fn finalize(raw: RawStats, signed: bool) -> SdfResult<DeviationReport> {
+fn finalize(raw: &RawStats, signed: bool) -> SdfResult<DeviationReport> {
     if raw.non_finite {
         return Err(SdfError::NonFiniteDeviation);
     }
@@ -520,7 +520,7 @@ mod tests {
     fn build_from_tris(tris: &[[Point3<f64>; 3]]) -> IndexedMesh {
         let mut mesh = IndexedMesh::new();
         for [a, b, c] in tris {
-            let i = mesh.vertices.len() as u32;
+            let i = u32::try_from(mesh.vertices.len()).unwrap();
             mesh.vertices.push(*a);
             mesh.vertices.push(*b);
             mesh.vertices.push(*c);
@@ -715,7 +715,7 @@ mod tests {
         ));
     }
 
-    /// Reference SDF that always returns NaN — stands in for corrupt input.
+    /// Reference SDF that always returns `NaN` — stands in for corrupt input.
     struct NanSdf;
     impl Sdf for NanSdf {
         fn eval(&self, _p: Point3<f64>) -> f64 {
@@ -823,7 +823,7 @@ mod tests {
         // `a.max_abs`, or a `.min()`, would report ~0 and fail here.
         let a = icosphere(1.0, 1);
         let mut b = a.clone();
-        let base = b.vertices.len() as u32;
+        let base = u32::try_from(b.vertices.len()).unwrap();
         b.vertices.push(Point3::new(10.0, 0.0, 0.0));
         b.vertices.push(Point3::new(10.1, 0.0, 0.0));
         b.vertices.push(Point3::new(10.0, 0.1, 0.0));
