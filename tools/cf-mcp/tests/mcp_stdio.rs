@@ -1,0 +1,1465 @@
+//! End-to-end integration tests for the headless `cf-mcp` stdio MCP server.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
+
+use std::fs;
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use cf_mcp::{
+    CliAction, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE,
+    LATEST_PROTOCOL_VERSION, McpServer, McpTool, SandboxError, ServerConfig, ToolContext,
+    ToolError, WorkspaceRoot, cli_usage, parse_cli_args,
+};
+use serde_json::{Value, json};
+
+static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(0);
+
+struct TempWorkspace {
+    dir: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new(label: &str) -> Self {
+        let id = NEXT_TMP_ID.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("cf_mcp_test_{label}_{}_{id}", std::process::id()));
+        drop(fs::remove_dir_all(&dir));
+        fs::create_dir_all(&dir).expect("create temp workspace");
+        Self { dir }
+    }
+
+    fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.dir));
+    }
+}
+
+fn call_tool(server: &McpServer, name: &str, arguments: &Value) -> Value {
+    let resp = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": arguments,
+            }
+        }))
+        .expect("tools/call must return response");
+    assert!(
+        resp.error.is_none(),
+        "unexpected JSON-RPC error calling `{name}`: {:?}",
+        resp.error
+    );
+    resp.result.expect("result payload")
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn call_tool_ok(server: &McpServer, name: &str, arguments: Value) -> Value {
+    let res = call_tool(server, name, &arguments);
+    assert_eq!(
+        res["isError"],
+        Value::Bool(false),
+        "tool `{name}` returned error: {res}"
+    );
+    res["structuredContent"].clone()
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn call_tool_err(server: &McpServer, name: &str, arguments: Value) -> String {
+    let res = call_tool(server, name, &arguments);
+    assert_eq!(
+        res["isError"],
+        Value::Bool(true),
+        "expected tool `{name}` to return isError=true, got: {res}"
+    );
+    res["content"][0]["text"]
+        .as_str()
+        .expect("error text")
+        .to_owned()
+}
+
+#[test]
+fn mcp_protocol_lifecycle_errors_and_line_limits() {
+    let ws = TempWorkspace::new("protocol");
+    let cfg = ServerConfig::new(ws.path())
+        .expect("config")
+        .with_max_line_bytes(1024);
+    let server = McpServer::with_builtin_tools(cfg);
+
+    // 1. Initialize version negotiation: supported version echoed, unknown falls back to latest.
+    let init_old = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2024-11-05" }
+        }))
+        .expect("init response");
+    assert_eq!(
+        init_old.result.as_ref().expect("result")["protocolVersion"],
+        "2024-11-05"
+    );
+
+    let init_future = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": "init-2",
+            "method": "initialize",
+            "params": { "protocolVersion": "2099-01-01" }
+        }))
+        .expect("init response");
+    assert_eq!(
+        init_future.result.as_ref().expect("result")["protocolVersion"],
+        LATEST_PROTOCOL_VERSION
+    );
+
+    // 2. Notifications (omitted `id`) produce zero response; explicit `id: null` produces response.
+    assert!(
+        server
+            .handle_value(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }))
+            .is_none()
+    );
+    let ping_null = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "method": "ping"
+        }))
+        .expect("explicit null id must respond");
+    assert!(ping_null.error.is_none());
+
+    // 3. tools/list returns all 10 built-in tools in sorted order with valid schemas.
+    let list_resp = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/list"
+        }))
+        .expect("tools/list");
+    let tools = list_resp.result.expect("result")["tools"]
+        .as_array()
+        .expect("tools array")
+        .clone();
+    assert_eq!(tools.len(), 10);
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|t| t["name"].as_str().expect("name"))
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted);
+    for t in &tools {
+        assert_eq!(t["inputSchema"]["type"], "object");
+        assert!(!t["description"].as_str().expect("desc").is_empty());
+    }
+
+    // 4. Standard JSON-RPC 2.0 errors.
+    let parse_err = server.handle_json_line("{not json").expect("parse err");
+    assert_eq!(parse_err.error.expect("err").code, ERR_PARSE);
+
+    let batch_err = server.handle_json_line("[]").expect("batch err");
+    assert_eq!(batch_err.error.expect("err").code, ERR_INVALID_REQUEST);
+
+    let bad_ver = server
+        .handle_value(json!({ "jsonrpc": "1.0", "id": 4, "method": "ping" }))
+        .expect("bad version");
+    assert_eq!(bad_ver.error.expect("err").code, ERR_INVALID_REQUEST);
+
+    let bad_id = server
+        .handle_value(json!({ "jsonrpc": "2.0", "id": [1], "method": "ping" }))
+        .expect("bad id");
+    assert_eq!(bad_id.error.expect("err").code, ERR_INVALID_REQUEST);
+
+    let unknown_method = server
+        .handle_value(json!({ "jsonrpc": "2.0", "id": 5, "method": "no/such/method" }))
+        .expect("unknown method");
+    assert_eq!(
+        unknown_method.error.expect("err").code,
+        ERR_METHOD_NOT_FOUND
+    );
+
+    let unknown_tool = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": { "name": "nonexistent_tool", "arguments": {} }
+        }))
+        .expect("unknown tool");
+    assert_eq!(unknown_tool.error.expect("err").code, ERR_INVALID_PARAMS);
+
+    let bad_args = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": { "name": "sdk_info", "arguments": [1, 2, 3] }
+        }))
+        .expect("bad args");
+    assert_eq!(bad_args.error.expect("err").code, ERR_INVALID_PARAMS);
+
+    // 5. Overlong line in serve_io returns ERR_INVALID_REQUEST without OOM, then processes next line.
+    let huge_line = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{}\"}}\n",
+        "a".repeat(2048)
+    );
+    let follow_up = "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}\n";
+    let input = format!("\n{huge_line}{follow_up}");
+    let mut out = Vec::new();
+    server
+        .serve_io(Cursor::new(input.as_bytes()), &mut out)
+        .expect("serve_io");
+    let out_str = String::from_utf8(out).expect("utf8");
+    let lines: Vec<&str> = out_str.lines().collect();
+    assert_eq!(lines.len(), 2);
+    let r1: Value = serde_json::from_str(lines[0]).expect("json line 0");
+    assert_eq!(r1["error"]["code"], ERR_INVALID_REQUEST);
+    let r2: Value = serde_json::from_str(lines[1]).expect("json line 1");
+    assert_eq!(r2["id"], 9);
+    assert!(r2["result"].is_object());
+}
+
+#[test]
+fn sandbox_blocks_traversal_nul_oversize_and_symlinks() {
+    let ws = TempWorkspace::new("sandbox_root");
+    let outside = TempWorkspace::new("sandbox_outside");
+    let secret = outside.path().join("secret.txt");
+    fs::write(&secret, "<mujoco><worldbody/></mujoco>").expect("write secret");
+
+    let cfg = ServerConfig::new(ws.path())
+        .expect("config")
+        .with_max_file_bytes(1024);
+    let server = McpServer::with_builtin_tools(cfg);
+
+    // Traversal `..` blocked on read & write.
+    let err_read = call_tool_err(&server, "mesh_inspect", json!({ "path": "../escape.stl" }));
+    assert!(
+        err_read.contains("escapes") || err_read.contains("cannot be read"),
+        "unexpected error: {err_read}"
+    );
+    let err_write = call_tool_err(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": { "op": "sphere", "radius": 2.0 },
+            "tolerance": 0.5,
+            "output_path": "../escape.stl"
+        }),
+    );
+    assert!(
+        err_write.contains("escapes"),
+        "unexpected error: {err_write}"
+    );
+
+    // Absolute path outside root blocked.
+    let err_abs = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "path": secret.display().to_string() }),
+    );
+    assert!(err_abs.contains("escapes"), "unexpected error: {err_abs}");
+
+    // NUL byte blocked.
+    let err_nul = call_tool_err(&server, "mesh_inspect", json!({ "path": "a\0b.stl" }));
+    assert!(err_nul.contains("NUL"), "unexpected error: {err_nul}");
+
+    // Oversized text file blocked.
+    let big_xml = ws.path().join("big.xml");
+    fs::write(&big_xml, "x".repeat(2048)).expect("write big xml");
+    let err_big = call_tool_err(&server, "sim_inspect_model", json!({ "path": "big.xml" }));
+    assert!(
+        err_big.contains("exceeds maximum"),
+        "unexpected error: {err_big}"
+    );
+
+    // Symlink escaping root blocked on both read and write (Unix).
+    #[cfg(unix)]
+    {
+        let link_path = ws.path().join("escape_link.xml");
+        std::os::unix::fs::symlink(&secret, &link_path).expect("create symlink");
+        let err_sym_read = call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "path": "escape_link.xml" }),
+        );
+        assert!(
+            err_sym_read.contains("escapes"),
+            "unexpected symlink read error: {err_sym_read}"
+        );
+
+        let mesh_link = ws.path().join("escape_out.stl");
+        std::os::unix::fs::symlink(outside.path().join("pwn.stl"), &mesh_link)
+            .expect("create out symlink");
+        let err_sym_write = call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({
+                "solid": { "op": "sphere", "radius": 2.0 },
+                "tolerance": 0.5,
+                "output_path": "escape_out.stl"
+            }),
+        );
+        assert!(
+            err_sym_write.contains("symlink"),
+            "unexpected symlink write error: {err_sym_write}"
+        );
+    }
+}
+
+#[test]
+fn design_mesh_repair_convert_printability_and_shell_pipeline() {
+    let ws = TempWorkspace::new("mesh_pipeline");
+    let server = McpServer::with_builtin_tools(ServerConfig::new(ws.path()).expect("config"));
+
+    // 1. sdk_info
+    let info = call_tool_ok(&server, "sdk_info", json!({}));
+    assert_eq!(info["headless"], true);
+    assert_eq!(info["bevy_free"], true);
+    assert_eq!(
+        info["registered_tools"].as_array().expect("tools").len(),
+        10
+    );
+
+    // 2. design_solid_to_mesh: CSG block minus bore cylinder, exported to STL & dual-contouring OBJ.
+    let designed = call_tool_ok(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": {
+                "op": "subtract",
+                "a": {
+                    "op": "smooth_union",
+                    "a": { "op": "cuboid", "half_extents": [10.0, 10.0, 6.0] },
+                    "b": {
+                        "op": "translate",
+                        "offset": [0.0, 0.0, 4.0],
+                        "child": { "op": "sphere", "radius": 5.0 }
+                    },
+                    "k": 1.0
+                },
+                "b": { "op": "cylinder", "radius": 3.0, "half_height": 12.0 }
+            },
+            "tolerance": 1.5,
+            "mesher": "marching_cubes",
+            "output_path": "out/part.stl"
+        }),
+    );
+    assert!(designed["face_count"].as_u64().expect("faces") > 50);
+    assert_eq!(designed["is_watertight"], true);
+    assert!(ws.path().join("out/part.stl").is_file());
+
+    // Dual contouring & transform/domain ops coverage.
+    let dc = call_tool_ok(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": {
+                "op": "rotate_xyz",
+                "angles_deg": [0.0, 0.0, 45.0],
+                "child": {
+                    "op": "scale",
+                    "factor": 1.2,
+                    "child": {
+                        "op": "round",
+                        "radius": 0.5,
+                        "child": { "op": "capsule", "radius": 3.0, "half_height": 4.0 }
+                    }
+                }
+            },
+            "tolerance": 1.5,
+            "mesher": "dual_contouring"
+        }),
+    );
+    assert!(dc["face_count"].as_u64().expect("dc faces") > 20);
+
+    // Voxel budget DoS guard rejects tiny tolerance cleanly.
+    let err_dos = call_tool_err(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": { "op": "cuboid", "half_extents": [100.0, 100.0, 100.0] },
+            "tolerance": 0.01
+        }),
+    );
+    assert!(
+        err_dos.contains("budget") || err_dos.contains("safety limit"),
+        "expected voxel guard error, got: {err_dos}"
+    );
+
+    // 3. mesh_inspect on generated STL.
+    let inspected = call_tool_ok(&server, "mesh_inspect", json!({ "path": "out/part.stl" }));
+    assert_eq!(inspected["report"]["is_watertight"], true);
+    assert!(inspected["obb"].is_object());
+
+    // 4. mesh_convert: STL -> PLY (ASCII) -> 3MF, plus OBJ -> OBJ preserving face groups.
+    let conv_ply = call_tool_ok(
+        &server,
+        "mesh_convert",
+        json!({
+            "input_path": "out/part.stl",
+            "output_path": "out/part.ply",
+            "binary": false
+        }),
+    );
+    assert_eq!(conv_ply["output_format"], "ply");
+
+    let conv_3mf = call_tool_ok(
+        &server,
+        "mesh_convert",
+        json!({
+            "input_path": "out/part.ply",
+            "output_path": "out/part.3mf"
+        }),
+    );
+    assert_eq!(conv_3mf["output_format"], "3mf");
+
+    let grouped_obj = ws.path().join("grouped.obj");
+    fs::write(
+        &grouped_obj,
+        "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\ng base\nf 1 3 2\ng side\nf 1 2 4\nf 2 3 4\nf 3 1 4\n",
+    )
+    .expect("write grouped obj");
+    let obj_copy = call_tool_ok(
+        &server,
+        "mesh_convert",
+        json!({
+            "input_path": "grouped.obj",
+            "output_path": "grouped_copy.obj"
+        }),
+    );
+    assert_eq!(obj_copy["face_groups_preserved"], 2);
+    let obj_inspected = call_tool_ok(
+        &server,
+        "mesh_inspect",
+        json!({ "path": "grouped_copy.obj" }),
+    );
+    assert_eq!(obj_inspected["face_groups"], json!(["base", "side"]));
+
+    // 5. mesh_repair on mesh with duplicate vertices & degenerate face.
+    let broken_obj = ws.path().join("broken.obj");
+    fs::write(
+        &broken_obj,
+        "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nv 0 0 0\n\
+         f 1 3 2\nf 5 2 4\nf 2 3 4\nf 3 1 4\nf 1 1 2\n",
+    )
+    .expect("write broken obj");
+    let repaired = call_tool_ok(
+        &server,
+        "mesh_repair",
+        json!({
+            "input_path": "broken.obj",
+            "output_path": "repaired.stl",
+            "preset": "printing",
+            "fill_holes": true,
+            "fix_winding": true,
+            "keep_largest_component": true
+        }),
+    );
+    assert!(
+        repaired["summary"]["vertices_welded"]
+            .as_u64()
+            .expect("welded")
+            >= 1
+    );
+    assert!(
+        repaired["summary"]["degenerates_removed"]
+            .as_u64()
+            .expect("degen")
+            >= 1
+    );
+    assert_eq!(repaired["after"]["is_watertight"], true);
+
+    // 6. mesh_printability (FDM + orientation suggestion).
+    let printable = call_tool_ok(
+        &server,
+        "mesh_printability",
+        json!({
+            "path": "out/part.stl",
+            "technology": "fdm",
+            "min_wall_thickness": 0.8,
+            "max_overhang_angle": 45.0,
+            "build_volume": [220.0, 220.0, 250.0],
+            "suggest_orientation": true,
+            "orientation_samples": 12
+        }),
+    );
+    assert_eq!(printable["technology"], "FDM");
+    assert!(printable["recommended_orientation"].is_object());
+
+    // 7. mesh_shell (fast method on an open patch).
+    let patch_obj = ws.path().join("patch.obj");
+    fs::write(
+        &patch_obj,
+        "v 0 0 0\nv 20 0 0\nv 20 20 0\nv 0 20 0\nf 1 2 3\nf 1 3 4\n",
+    )
+    .expect("write patch");
+    let shelled = call_tool_ok(
+        &server,
+        "mesh_shell",
+        json!({
+            "input_path": "patch.obj",
+            "output_path": "out/shell.stl",
+            "wall_thickness": 2.0,
+            "method": "fast"
+        }),
+    );
+    assert!(shelled["face_count"].as_u64().expect("shell faces") > 4);
+    assert!(ws.path().join("out/shell.stl").is_file());
+}
+
+#[test]
+fn sim_inspect_rollout_and_soft_tet_exchange() {
+    let ws = TempWorkspace::new("sim_soft");
+    let server = McpServer::with_builtin_tools(ServerConfig::new(ws.path()).expect("config"));
+
+    let pendulum_xml = r#"
+<mujoco model="pendulum">
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="bob" pos="0 0 1">
+      <joint name="hinge" type="hinge" axis="0 1 0"/>
+      <geom type="sphere" size="0.1" mass="1.0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="torque" joint="hinge" gear="1"/>
+  </actuator>
+</mujoco>"#;
+
+    // 1. sim_inspect_model (inline MJCF)
+    let inspected = call_tool_ok(&server, "sim_inspect_model", json!({ "xml": pendulum_xml }));
+    assert_eq!(inspected["dimensions"]["nbody"], 2);
+    assert_eq!(inspected["dimensions"]["njnt"], 1);
+    assert_eq!(inspected["dimensions"]["nu"], 1);
+    assert_eq!(inspected["joints"], json!(["hinge"]));
+    assert_eq!(inspected["actuators"], json!(["torque"]));
+
+    // 2. sim_step_rollout (checked forward rollout with trajectory samples)
+    let rollout = call_tool_ok(
+        &server,
+        "sim_step_rollout",
+        json!({
+            "xml": pendulum_xml,
+            "n_steps": 50,
+            "qpos": [0.5],
+            "qvel": [0.0],
+            "ctrl": [0.2],
+            "sample_every": 10
+        }),
+    );
+    assert_eq!(rollout["steps_completed"], 50);
+    assert_eq!(rollout["samples"].as_array().expect("samples").len(), 5);
+    assert!((rollout["time"].as_f64().expect("time") - 0.1).abs() < 1e-12);
+
+    // Reject oversized step budget and bad qpos length.
+    let err_steps = call_tool_err(
+        &server,
+        "sim_step_rollout",
+        json!({ "xml": pendulum_xml, "n_steps": 500_000 }),
+    );
+    assert!(err_steps.contains("exceeds maximum"));
+    let err_qpos = call_tool_err(
+        &server,
+        "sim_step_rollout",
+        json!({ "xml": pendulum_xml, "n_steps": 1, "qpos": [0.1, 0.2] }),
+    );
+    assert!(err_qpos.contains("does not match"));
+
+    // 3. soft_tet_mesh_inspect (volumetric TetMesh + FieldResult + boundary export)
+    let soft = call_tool_ok(
+        &server,
+        "soft_tet_mesh_inspect",
+        json!({
+            "tet_mesh": {
+                "vertices": [
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0]
+                ],
+                "tets": [[0, 1, 2, 3]],
+                "cell_groups": { "core": [0] },
+                "boundary_groups": { "base": [[0, 2, 1]] }
+            },
+            "fields": {
+                "von_mises": { "location": "cell", "unit": "Pa", "scalars": [1250.0] },
+                "disp": {
+                    "location": "vertex",
+                    "unit": "m",
+                    "vectors": [
+                        [0.0, 0.0, 0.0],
+                        [0.01, 0.0, 0.0],
+                        [0.0, 0.01, 0.0],
+                        [0.0, 0.0, -0.02]
+                    ]
+                }
+            },
+            "boundary_output_path": "soft/boundary.ply"
+        }),
+    );
+    assert_eq!(soft["vertex_count"], 4);
+    assert_eq!(soft["tet_count"], 1);
+    assert_eq!(soft["boundary_face_count"], 4);
+    assert_eq!(soft["cell_groups"], json!(["core"]));
+    assert_eq!(soft["boundary_groups"], json!(["base"]));
+    let channels = soft["projected_surface"]["channels"]
+        .as_array()
+        .expect("channels");
+    assert!(channels.iter().any(|c| c == "von_mises"));
+    assert!(channels.iter().any(|c| c == "disp_mag"));
+    assert!(ws.path().join("soft/boundary.ply").is_file());
+}
+
+#[test]
+fn custom_downstream_tool_registration_and_cli_binary_stdio() {
+    struct CustomEchoTool;
+    impl McpTool for CustomEchoTool {
+        fn name(&self) -> &'static str {
+            "custom_echo"
+        }
+        fn description(&self) -> &'static str {
+            "Test custom tool registered by a downstream consumer."
+        }
+        fn input_schema(&self) -> Value {
+            json!({
+                "type": "object",
+                "properties": { "msg": { "type": "string" } }
+            })
+        }
+        fn call(&self, _ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
+            Ok(json!({ "echo": args["msg"] }))
+        }
+    }
+
+    let ws = TempWorkspace::new("cli_custom");
+    let mut server = McpServer::with_builtin_tools(ServerConfig::new(ws.path()).expect("config"));
+    server.register_tool(Box::new(CustomEchoTool));
+    assert_eq!(server.tool_names().len(), 11);
+
+    let echoed = call_tool_ok(&server, "custom_echo", json!({ "msg": "hello" }));
+    assert_eq!(echoed["echo"], "hello");
+
+    // End-to-end real binary over OS stdin/stdout pipes.
+    let bin = env!("CARGO_BIN_EXE_cf-mcp");
+    let help = Command::new(bin)
+        .arg("--help")
+        .output()
+        .expect("run --help");
+    assert!(help.status.success());
+    let ver = Command::new(bin)
+        .arg("--version")
+        .output()
+        .expect("run --version");
+    assert!(ver.status.success());
+    let bad = Command::new(bin)
+        .arg("--unknown-flag")
+        .output()
+        .expect("run bad flag");
+    assert_eq!(bad.status.code(), Some(2));
+
+    let mut child = Command::new(bin)
+        .arg("--root")
+        .arg(ws.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cf-mcp");
+
+    {
+        let stdin = child.stdin.as_mut().expect("stdin");
+        writeln!(
+            stdin,
+            "{}",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": LATEST_PROTOCOL_VERSION }
+            })
+        )
+        .expect("write init");
+        writeln!(
+            stdin,
+            "{}",
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+        )
+        .expect("write initialized");
+        writeln!(
+            stdin,
+            "{}",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "sdk_info", "arguments": {} }
+            })
+        )
+        .expect("write sdk_info");
+    }
+
+    let output = child.wait_with_output().expect("wait cf-mcp");
+    assert!(
+        output.status.success(),
+        "cf-mcp exited {:?}, stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "expected 2 responses (init + sdk_info), got:\n{stdout}"
+    );
+    let r1: Value = serde_json::from_str(lines[0]).expect("r1 json");
+    assert_eq!(r1["result"]["serverInfo"]["name"], "cf-mcp");
+    let r2: Value = serde_json::from_str(lines[1]).expect("r2 json");
+    assert_eq!(r2["result"]["isError"], false);
+    assert_eq!(r2["result"]["structuredContent"]["bevy_free"], true);
+}
+
+#[test]
+fn protocol_server_and_cli_edge_cases() {
+    let ws = TempWorkspace::new("proto_edges");
+    let cfg = ServerConfig::new(ws.path())
+        .expect("config")
+        .with_max_line_bytes(1024);
+    let empty_server = McpServer::empty(cfg.clone());
+    assert!(empty_server.tool_names().is_empty());
+    assert_eq!(empty_server.config().max_line_bytes, 1024);
+    assert!(format!("{empty_server:?}").contains("McpServer"));
+
+    let server = McpServer::with_builtin_tools(cfg);
+
+    // Unsigned 64-bit ID (> i64::MAX), float ID, missing/empty method, bad params.
+    let big_uint = server
+        .handle_json_line(r#"{"jsonrpc":"2.0","id":18446744073709551615,"method":"ping"}"#)
+        .expect("uint id");
+    assert!(big_uint.error.is_none());
+
+    let float_id = server
+        .handle_json_line(r#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#)
+        .expect("float id");
+    assert_eq!(float_id.error.expect("err").code, ERR_INVALID_REQUEST);
+
+    let empty_method = server
+        .handle_value(json!({ "jsonrpc": "2.0", "id": 1, "method": "" }))
+        .expect("empty method");
+    assert_eq!(empty_method.error.expect("err").code, ERR_INVALID_REQUEST);
+
+    let bad_params = server
+        .handle_value(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": 42 }))
+        .expect("bad params");
+    assert_eq!(bad_params.error.expect("err").code, ERR_INVALID_PARAMS);
+
+    // initialize edge cases: omitted params, null protocolVersion, bad protocolVersion, non-object params.
+    let init_no_params = server
+        .handle_value(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))
+        .expect("init no params");
+    assert_eq!(
+        init_no_params.result.expect("res")["protocolVersion"],
+        LATEST_PROTOCOL_VERSION
+    );
+    let init_bad_pv = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "initialize",
+            "params": { "protocolVersion": 123 }
+        }))
+        .expect("bad pv");
+    assert_eq!(init_bad_pv.error.expect("err").code, ERR_INVALID_PARAMS);
+    let init_arr = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "initialize",
+            "params": []
+        }))
+        .expect("arr params");
+    assert_eq!(init_arr.error.expect("err").code, ERR_INVALID_PARAMS);
+
+    // tools/call edge cases: non-object params, empty name, omitted arguments (defaults to {}).
+    let tc_non_obj = server
+        .handle_value(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": [] }))
+        .expect("non-obj");
+    assert_eq!(tc_non_obj.error.expect("err").code, ERR_INVALID_PARAMS);
+    let tc_empty_name = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": { "name": "" }
+        }))
+        .expect("empty name");
+    assert_eq!(tc_empty_name.error.expect("err").code, ERR_INVALID_PARAMS);
+    let tc_omitted_args = server
+        .handle_value(json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": { "name": "sdk_info" }
+        }))
+        .expect("omitted args");
+    assert_eq!(tc_omitted_args.result.expect("res")["isError"], false);
+
+    // serve_io: invalid UTF-8 line, overlong line at EOF without trailing newline, valid line without newline.
+    let mut raw_stream: Vec<u8> = Vec::new();
+    raw_stream.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    raw_stream.extend_from_slice(br#"{"jsonrpc":"2.0","id":10,"method":"ping"}"#);
+    let mut out = Vec::new();
+    server
+        .serve_io(Cursor::new(raw_stream), &mut out)
+        .expect("serve_io utf8+eof");
+    let lines: Vec<String> = String::from_utf8(out)
+        .expect("utf8")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(&lines[0]).expect("j0")["error"]["code"],
+        ERR_PARSE
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&lines[1]).expect("j1")["id"],
+        10
+    );
+
+    let overlong_eof = vec![b'x'; 2048];
+    let mut out2 = Vec::new();
+    server
+        .serve_io(Cursor::new(overlong_eof), &mut out2)
+        .expect("serve_io overlong eof");
+    let resp: Value =
+        serde_json::from_str(String::from_utf8(out2).expect("utf8").trim()).expect("json");
+    assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST);
+
+    // CLI argument parsing coverage.
+    assert!(cli_usage().contains("--root"));
+    assert!(matches!(
+        parse_cli_args(["cf-mcp".to_owned(), "--help".to_owned()]),
+        Ok(CliAction::Help)
+    ));
+    assert!(matches!(
+        parse_cli_args(["cf-mcp".to_owned(), "-V".to_owned()]),
+        Ok(CliAction::Version)
+    ));
+    let cli_action = parse_cli_args([
+        "cf-mcp".to_owned(),
+        "--root".to_owned(),
+        ws.path().display().to_string(),
+        "--max-line-bytes".to_owned(),
+        "4096".to_owned(),
+    ])
+    .expect("serve args");
+    assert!(
+        matches!(&cli_action, CliAction::Serve(c) if c.max_line_bytes == 4096),
+        "expected Serve(4096), got {cli_action:?}"
+    );
+    assert!(matches!(
+        parse_cli_args(["cf-mcp".to_owned()]),
+        Ok(CliAction::Serve(_))
+    ));
+    assert!(parse_cli_args(["cf-mcp".to_owned(), "--root".to_owned()]).is_err());
+    assert!(parse_cli_args(["cf-mcp".to_owned(), "--max-line-bytes".to_owned()]).is_err());
+    assert!(
+        parse_cli_args([
+            "cf-mcp".to_owned(),
+            "--max-line-bytes".to_owned(),
+            "notanint".to_owned(),
+        ])
+        .is_err()
+    );
+    assert!(parse_cli_args(["cf-mcp".to_owned(), "--bogus".to_owned()]).is_err());
+}
+
+#[test]
+fn sandbox_edge_cases_and_xml_include_isolation() {
+    let ws = TempWorkspace::new("sandbox_edges");
+    let outside = TempWorkspace::new("sandbox_edges_out");
+    let regular_file = ws.path().join("plain.txt");
+    fs::write(&regular_file, "hello").expect("write");
+
+    // WorkspaceRoot::new rejects missing path and regular file.
+    assert!(matches!(
+        WorkspaceRoot::new(ws.path().join("missing_root")),
+        Err(SandboxError::InvalidRoot { .. })
+    ));
+    assert!(matches!(
+        WorkspaceRoot::new(&regular_file),
+        Err(SandboxError::InvalidRoot { .. })
+    ));
+
+    let root = WorkspaceRoot::new(ws.path()).expect("root");
+    // Empty/whitespace paths rejected.
+    assert!(matches!(
+        root.resolve_read("   "),
+        Err(SandboxError::InvalidPath { .. })
+    ));
+    // Directory is not a readable regular file.
+    let sub_dir = ws.path().join("subdir");
+    fs::create_dir(&sub_dir).expect("mkdir");
+    assert!(matches!(
+        root.resolve_read("subdir"),
+        Err(SandboxError::NotReadableFile { .. })
+    ));
+    // resolve_write rejects existing directory, `.` / `..`, and regular-file parent.
+    assert!(matches!(
+        root.resolve_write("subdir"),
+        Err(SandboxError::InvalidPath { .. })
+    ));
+    assert!(matches!(
+        root.resolve_write("."),
+        Err(SandboxError::InvalidPath { .. })
+    ));
+    assert!(matches!(
+        root.resolve_write("plain.txt/child.stl"),
+        Err(SandboxError::InvalidPath { .. })
+    ));
+    // resolve_write creates nested subdirectories inside root.
+    let nested = root.resolve_write("a/b/c/model.stl").expect("nested");
+    assert!(nested.starts_with(root.path()));
+    assert!(nested.parent().expect("parent").is_dir());
+
+    // Invalid UTF-8 rejected by read_to_string_limited.
+    fs::write(ws.path().join("bad.bin"), [0xff, 0xfe, 0xfd]).expect("write bin");
+    assert!(matches!(
+        root.read_to_string_limited("bad.bin", 1024),
+        Err(SandboxError::InvalidPath { .. })
+    ));
+
+    #[cfg(unix)]
+    {
+        // Dangling symlink parent rejected cleanly (never passed to create_dir_all).
+        let dangling = ws.path().join("dangling_parent");
+        std::os::unix::fs::symlink(outside.path().join("does_not_exist"), &dangling)
+            .expect("dangling symlink");
+        assert!(matches!(
+            root.resolve_write("dangling_parent/sub/out.stl"),
+            Err(SandboxError::SymlinkWriteRejected { .. })
+        ));
+
+        // Live symlink parent escaping root rejected cleanly.
+        let out_dir_link = ws.path().join("escape_dir");
+        std::os::unix::fs::symlink(outside.path(), &out_dir_link).expect("dir symlink");
+        assert!(matches!(
+            root.resolve_write("escape_dir/sub/out.stl"),
+            Err(SandboxError::OutsideRoot { .. })
+        ));
+    }
+
+    // Security check: MJCF `<include file="..."/>` cannot read files outside workspace root
+    // because `bridge::load_xml` passes `vfs = None` and never reads arbitrary host files.
+    let secret_inc = outside.path().join("secret_body.xml");
+    fs::write(
+        &secret_inc,
+        r#"<mujoco><worldbody><body name="leaked"><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#,
+    )
+    .expect("write secret include");
+    let server = McpServer::with_builtin_tools(ServerConfig::new(ws.path()).expect("cfg"));
+    let include_xml = format!(
+        r#"<mujoco><include file="{}"/><worldbody/></mujoco>"#,
+        secret_inc.display()
+    );
+    let err_inc = call_tool_err(&server, "sim_inspect_model", json!({ "xml": include_xml }));
+    assert!(
+        err_inc.contains("disabled in sandboxed MCP mode"),
+        "MJCF include must not load external host files; got: {err_inc}"
+    );
+    let err_mesh = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><asset><mesh name="m" file="/etc/passwd"/></asset><worldbody/></mujoco>"# }),
+    );
+    assert!(err_mesh.contains("disabled in sandboxed MCP mode"));
+    let err_urdf_mesh = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "format": "urdf",
+            "xml": r#"<robot name="r"><link name="l"><visual><geometry><mesh filename="/etc/passwd"/></geometry></visual></link></robot>"#
+        }),
+    );
+    assert!(err_urdf_mesh.contains("disabled in sandboxed MCP mode"));
+    let err_meshdir = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><compiler meshdir="/etc"/><worldbody/></mujoco>"# }),
+    );
+    assert!(err_meshdir.contains("disabled in sandboxed MCP mode"));
+    let err_dtd = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<!DOCTYPE m [<!ENTITY x SYSTEM "file:///etc/passwd">]><mujoco><worldbody/></mujoco>"# }),
+    );
+    assert!(err_dtd.contains("disabled in sandboxed MCP mode"));
+    let err_quoted_gt = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<mujoco><asset><mesh name="a>b" file="/etc/passwd"/></asset><worldbody/></mujoco>"# }),
+    );
+    assert!(err_quoted_gt.contains("disabled in sandboxed MCP mode"));
+
+    // Comments and XML processing instructions remain permitted.
+    let ok_comment = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({
+            "xml": r#"<?xml version="1.0"?><mujoco><!-- <include file="/etc/passwd"/> --><worldbody><body name="my_file_body"><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#
+        }),
+    );
+    assert_eq!(ok_comment["dimensions"]["nbody"], 2);
+}
+
+#[test]
+fn all_design_mesh_sim_and_soft_ops_and_validation_errors() {
+    let ws = TempWorkspace::new("all_ops");
+    let server = McpServer::with_builtin_tools(ServerConfig::new(ws.path()).expect("cfg"));
+
+    // 1. Remaining CSG/SDF ops: ellipsoid, torus, cone, union, intersect, smooth_subtract,
+    // smooth_intersect, shell, offset, infill (gyroid & schwarz_p).
+    let combo = call_tool_ok(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": {
+                "op": "union",
+                "a": {
+                    "op": "smooth_intersect",
+                    "a": {
+                        "op": "offset",
+                        "distance": 0.2,
+                        "child": { "op": "ellipsoid", "radii": [5.0, 4.0, 3.0] }
+                    },
+                    "b": { "op": "torus", "major": 4.0, "minor": 2.0 },
+                    "k": 0.5
+                },
+                "b": {
+                    "op": "smooth_subtract",
+                    "a": {
+                        "op": "shell",
+                        "thickness": 1.0,
+                        "child": { "op": "cone", "radius": 4.0, "height": 6.0 }
+                    },
+                    "b": {
+                        "op": "intersect",
+                        "a": { "op": "sphere", "radius": 3.0 },
+                        "b": { "op": "cuboid", "half_extents": [2.5, 2.5, 2.5] }
+                    },
+                    "k": 0.3
+                }
+            },
+            "tolerance": 1.5
+        }),
+    );
+    assert!(combo["face_count"].as_u64().expect("faces") > 10);
+
+    for kind in ["gyroid", "schwarz_p"] {
+        let inf = call_tool_ok(
+            &server,
+            "design_solid_to_mesh",
+            json!({
+                "solid": {
+                    "op": "infill",
+                    "kind": kind,
+                    "scale": 0.6,
+                    "lattice_thickness": 0.8,
+                    "wall_thickness": 1.0,
+                    "child": { "op": "cuboid", "half_extents": [6.0, 6.0, 6.0] }
+                },
+                "tolerance": 2.0
+            }),
+        );
+        assert!(inf["face_count"].as_u64().expect("infill faces") > 10);
+    }
+
+    // Design validation errors: bad mesher, bad infill kind, nested infill, unknown field,
+    // non-positive radius, depth limit, node count limit.
+    assert!(
+        call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({ "solid": { "op": "sphere", "radius": 3.0 }, "tolerance": 1.0, "mesher": "bogus" })
+        )
+        .contains("mesher")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({
+                "solid": {
+                    "op": "infill",
+                    "kind": "voronoi",
+                    "scale": 1.0,
+                    "lattice_thickness": 0.5,
+                    "wall_thickness": 1.0,
+                    "child": { "op": "sphere", "radius": 3.0 }
+                },
+                "tolerance": 1.0
+            })
+        )
+        .contains("infill.kind")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({
+                "solid": {
+                    "op": "infill",
+                    "kind": "gyroid",
+                    "scale": 1.0,
+                    "lattice_thickness": 0.5,
+                    "wall_thickness": 1.0,
+                    "child": {
+                        "op": "infill",
+                        "kind": "gyroid",
+                        "scale": 1.0,
+                        "lattice_thickness": 0.5,
+                        "wall_thickness": 1.0,
+                        "child": { "op": "sphere", "radius": 3.0 }
+                    }
+                },
+                "tolerance": 1.0
+            })
+        )
+        .contains("nested `infill`")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({ "solid": { "op": "sphere", "radius": 3.0, "extra": 1 }, "tolerance": 1.0 })
+        )
+        .contains("unknown field")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({ "solid": { "op": "sphere", "radius": -1.0 }, "tolerance": 1.0 })
+        )
+        .contains("radius")
+    );
+    let mut deep = json!({ "op": "sphere", "radius": 2.0 });
+    for _ in 0..70 {
+        deep = json!({ "op": "offset", "distance": 0.0, "child": deep });
+    }
+    assert!(
+        call_tool_err(
+            &server,
+            "design_solid_to_mesh",
+            json!({ "solid": deep, "tolerance": 1.0 })
+        )
+        .contains("nesting depth")
+    );
+
+    // 2. Mesh inspect weld_stl=false vs true, repair presets/errors, convert formats/errors,
+    // printability presets/errors, shell high_quality + offset + budget guards.
+    let _ = call_tool_ok(
+        &server,
+        "design_solid_to_mesh",
+        json!({
+            "solid": { "op": "cuboid", "half_extents": [5.0, 5.0, 5.0] },
+            "tolerance": 2.5,
+            "output_path": "cube.stl"
+        }),
+    );
+    let raw_stl = call_tool_ok(
+        &server,
+        "mesh_inspect",
+        json!({ "path": "cube.stl", "include_obb": false, "weld_stl": false }),
+    );
+    assert_eq!(raw_stl["stl_vertices_deduplicated"], 0);
+    assert!(raw_stl["obb"].is_null());
+    assert_eq!(raw_stl["report"]["is_watertight"], false);
+
+    let welded_stl = call_tool_ok(
+        &server,
+        "mesh_inspect",
+        json!({ "path": "cube.stl", "weld_stl": true }),
+    );
+    assert!(
+        welded_stl["stl_vertices_deduplicated"]
+            .as_u64()
+            .expect("dedup")
+            > 0
+    );
+    assert_eq!(welded_stl["report"]["is_watertight"], true);
+
+    for preset in ["default", "scans", "cad"] {
+        let _ = call_tool_ok(
+            &server,
+            "mesh_repair",
+            json!({
+                "input_path": "cube.stl",
+                "output_path": format!("repaired_{preset}.obj"),
+                "preset": preset,
+                "weld_epsilon": 1e-4
+            }),
+        );
+    }
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_repair",
+            json!({ "input_path": "cube.stl", "output_path": "x.stl", "preset": "invalid" })
+        )
+        .contains("preset")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_repair",
+            json!({ "input_path": "cube.stl", "output_path": "x.stl", "weld_epsilon": 0.0 })
+        )
+        .contains("weld_epsilon")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_repair",
+            json!({
+                "input_path": "cube.stl",
+                "output_path": "x.stl",
+                "fill_holes": true,
+                "max_hole_edges": 2
+            })
+        )
+        .contains("max_hole_edges")
+    );
+
+    let _ = call_tool_ok(
+        &server,
+        "mesh_convert",
+        json!({ "input_path": "cube.stl", "output_path": "cube_out.stl", "binary": false }),
+    );
+    let _ = call_tool_ok(
+        &server,
+        "mesh_convert",
+        json!({ "input_path": "cube.stl", "output_path": "cube_out.obj" }),
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_convert",
+            json!({ "input_path": "cube.stl", "output_path": "cube.xyz" })
+        )
+        .contains("unsupported mesh extension")
+    );
+
+    for tech in ["sla", "sls", "mjf"] {
+        let r = call_tool_ok(
+            &server,
+            "mesh_printability",
+            json!({ "path": "cube.stl", "technology": tech }),
+        );
+        assert!(r["summary"].is_string());
+    }
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_printability",
+            json!({ "path": "cube.stl", "technology": "laser" })
+        )
+        .contains("technology")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_printability",
+            json!({ "path": "cube.stl", "max_overhang_angle": 95.0 })
+        )
+        .contains("max_overhang_angle")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_printability",
+            json!({ "path": "cube.stl", "suggest_orientation": true, "orientation_samples": 0 })
+        )
+        .contains("orientation_samples")
+    );
+
+    // mesh_shell: high_quality + offset + voxel budget guards + bad args.
+    let hq_shell = call_tool_ok(
+        &server,
+        "mesh_shell",
+        json!({
+            "input_path": "cube.stl",
+            "output_path": "cube_hq_shell.stl",
+            "wall_thickness": 2.0,
+            "offset": 0.5,
+            "voxel_size": 1.5,
+            "method": "high_quality"
+        }),
+    );
+    assert_eq!(hq_shell["method"], "high_quality");
+    assert!(hq_shell["face_count"].as_u64().expect("faces") > 0);
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_shell",
+            json!({
+                "input_path": "cube.stl",
+                "output_path": "dos.stl",
+                "wall_thickness": 2.0,
+                "voxel_size": 0.01,
+                "method": "high_quality"
+            })
+        )
+        .contains("safety")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_shell",
+            json!({
+                "input_path": "cube.stl",
+                "output_path": "dos_off.stl",
+                "wall_thickness": 2.0,
+                "offset": 1.0,
+                "voxel_size": 0.01,
+                "method": "fast"
+            })
+        )
+        .contains("safety")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "mesh_shell",
+            json!({
+                "input_path": "cube.stl",
+                "output_path": "bad.stl",
+                "wall_thickness": 2.0,
+                "method": "turbo"
+            })
+        )
+        .contains("method")
+    );
+
+    // 3. sim_inspect_model via file path and URDF, plus error paths.
+    let urdf = r#"
+<robot name="boxbot">
+  <link name="base">
+    <inertial>
+      <mass value="1.0"/>
+      <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/>
+    </inertial>
+    <collision>
+      <geometry><box size="0.2 0.2 0.2"/></geometry>
+    </collision>
+  </link>
+</robot>"#;
+    fs::write(ws.path().join("bot.urdf"), urdf).expect("write urdf");
+    let urdf_info = call_tool_ok(
+        &server,
+        "sim_inspect_model",
+        json!({ "path": "bot.urdf", "format": "urdf" }),
+    );
+    assert!(urdf_info["dimensions"]["nbody"].as_i64().expect("nbody") >= 1);
+
+    assert!(
+        call_tool_err(&server, "sim_inspect_model", json!({}))
+            .contains("either inline `xml` or workspace `path`")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": "<mujoco/>", "path": "bot.urdf" })
+        )
+        .contains("not both")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": "<mujoco/>", "format": "sdf" })
+        )
+        .contains("format")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_step_rollout",
+            json!({ "path": "bot.urdf", "format": "urdf", "n_steps": 1, "sample_every": 0 })
+        )
+        .contains("sample_every")
+    );
+
+    // 4. soft_tet_mesh_inspect from JSON file path + error branches.
+    let tet_json = json!({
+        "vertices": [[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],
+        "tets": [[0,1,2,3]]
+    });
+    fs::write(ws.path().join("tet.json"), tet_json.to_string()).expect("write tet");
+    let from_file = call_tool_ok(
+        &server,
+        "soft_tet_mesh_inspect",
+        json!({ "path": "tet.json" }),
+    );
+    assert_eq!(from_file["tet_count"], 1);
+
+    assert!(call_tool_err(&server, "soft_tet_mesh_inspect", json!({})).contains("either inline"));
+    assert!(
+        call_tool_err(
+            &server,
+            "soft_tet_mesh_inspect",
+            json!({ "tet_mesh": tet_json, "path": "tet.json" })
+        )
+        .contains("not both")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "soft_tet_mesh_inspect",
+            json!({
+                "path": "tet.json",
+                "fields": { "bad": { "location": "edge", "scalars": [1.0] } }
+            })
+        )
+        .contains("location")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "soft_tet_mesh_inspect",
+            json!({
+                "path": "tet.json",
+                "fields": { "both": { "location": "cell", "scalars": [1.0], "vectors": [[0.0,0.0,0.0]] } }
+            })
+        )
+        .contains("not both")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "soft_tet_mesh_inspect",
+            json!({
+                "path": "tet.json",
+                "fields": { "none": { "location": "cell" } }
+            })
+        )
+        .contains("either `scalars` or `vectors`")
+    );
+
+    // 5. sdk_info rejects unexpected arguments.
+    assert!(call_tool_err(&server, "sdk_info", json!({ "extra": 1 })).contains("no arguments"));
+}

@@ -4636,6 +4636,7 @@ fn applies_to_crate(crate_name: &str) -> bool {
             | "cf-msk-lib"
             | "cf-mjcf-emit"
             | "cf-codesign"
+            | "cf-mcp"
     ) {
         return false;
     }
@@ -7083,6 +7084,7 @@ serde = \"1\"
         assert!(!applies_to_crate("cf-msk-lib"));
         assert!(!applies_to_crate("cf-mjcf-emit"));
         assert!(!applies_to_crate("cf-codesign"));
+        assert!(!applies_to_crate("cf-mcp"));
     }
 
     #[test]

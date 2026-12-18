@@ -597,7 +597,7 @@ jobs:
               cortenforge-design cf-design-tests cf-fsu-geometry cf-routing cf-routing-tests cortenforge-sim
               cortenforge-mesh-types cortenforge-mesh-io cortenforge-mesh-repair cortenforge-mesh-loft cortenforge-mesh-select cortenforge-mesh-sdf cortenforge-mesh-offset
               cortenforge-mesh-shell cortenforge-mesh-measure cortenforge-mesh-printability cortenforge-mesh-lattice cortenforge-mesh
-              cortenforge cf-msk-lib cf-mjcf-emit cf-osim
+              cortenforge cf-msk-lib cf-mjcf-emit cf-osim cf-mcp
     steps:
       - uses: actions/checkout@v7
 
