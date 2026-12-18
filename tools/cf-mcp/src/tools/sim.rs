@@ -3383,6 +3383,16 @@ fn estimate_solver_work(
     } else {
         nd.max(nv)
     };
+    // `integrator="discrete" solver="Newton"` runs `eff_lower_cap_inner` + `eff_lower_inner`
+    // (`2 * sum_r nnz(r)^2 <= 2 * discrete_rank1_nnz * eff_clique`) in `eff_solve_newton`, and
+    // a second time inside `make_hessian` whenever `nefc > 0`.
+    let discrete_gram = if mode.is_discrete && is_newton {
+        discrete_rank1_nnz
+            .saturating_mul(eff_clique.max(1))
+            .saturating_mul(2)
+    } else {
+        0
+    };
     let discrete_work = if mode.is_discrete {
         // `integrator="discrete"` runs `eff_solve` (`eff_solve_newton` / SGS / PCG over
         // `nJten + nJmom + nJfe + eff_interp_flex_work`) and `eff_chol_numeric_blocked` (`O(nv*clique^2/6)`)
@@ -3391,6 +3401,7 @@ fn estimate_solver_work(
             iterations
                 .max(1)
                 .saturating_mul(newton_chol.max(discrete_matvec))
+                .saturating_add(discrete_gram)
         } else {
             iterations
                 .max(1)
@@ -3422,8 +3433,24 @@ fn estimate_solver_work(
     } else {
         0
     };
-    // `primal_init_newton` runs at least one Cholesky factorization even when `iterations == 0`.
-    let init_chol = if is_newton { newton_chol } else { 0 };
+    // `primal_init_newton` unconditionally runs `make_hessian` (`J^T D J` = `nefc * w*(w+1)/2` +
+    // `eff_lower` Gram under `discrete`) and Cholesky even when `iterations == 0`; `hessian_cone_folded`
+    // and `ndowndate >= 32` full rebuilds can repeat `J^T D J` during Newton iterations.
+    let hessian_asm = if is_newton {
+        let w = efc_j_width.max(1);
+        nefc.saturating_mul(w)
+            .saturating_mul(w.saturating_add(1))
+            .saturating_div(2)
+    } else {
+        0
+    };
+    let init_newton = if is_newton {
+        newton_chol
+            .saturating_add(hessian_asm)
+            .saturating_add(discrete_gram)
+    } else {
+        0
+    };
     let primal_outer = if !is_pgs && mode.primalnoslip {
         1_u64.saturating_add(noslip_iterations)
     } else {
@@ -3433,9 +3460,10 @@ fn estimate_solver_work(
         .saturating_mul(
             nefc.saturating_mul(nv.max(1).saturating_add(ls_iterations))
                 .saturating_add(discrete_matvec)
-                .saturating_add(newton_chol),
+                .saturating_add(newton_chol)
+                .saturating_add(hessian_asm),
         )
-        .saturating_add(init_chol)
+        .saturating_add(init_newton)
         .saturating_mul(primal_outer);
     efc_base_work
         .saturating_add(pgs_work)
@@ -3811,15 +3839,9 @@ const fn estimate_flex_con_and_strain_work(
         1
     };
     // Non-disjoint flex contact `jac_sum` / `adhesion_with_scratch` sparse merge:
-    // `O(ncon * (4 * nb * nv_con + 11 * nv))` (doubled when `has_adhesion` is active).
+    // `O(ncon * (6 * nb * nv_con + 20 * nv))` covering `condim >= 4` (`nrow = 6`) and flex self-contact.
     let flex_con_jac = if flex.total_flex_verts > 0 && max_contacts > 0 {
-        let nb: u64 = if flex.eff_interp_flex_work > 0 {
-            if state.raw_flexes > 1 { 54 } else { 27 }
-        } else if state.raw_flexes > 1 {
-            8
-        } else {
-            4
-        };
+        let nb: u64 = if flex.eff_interp_flex_work > 0 { 54 } else { 8 };
         let prod = chain.saturating_mul(nb);
         let nv_con = if flex.total_dofs < prod {
             flex.total_dofs
@@ -3829,8 +3851,8 @@ const fn estimate_flex_con_and_strain_work(
         let passes = if state.has_adhesion { 2_u64 } else { 1_u64 };
         max_contacts.saturating_mul(passes).saturating_mul(
             nb.saturating_mul(nv_con)
-                .saturating_mul(4)
-                .saturating_add(flex.total_dofs.saturating_mul(11)),
+                .saturating_mul(6)
+                .saturating_add(flex.total_dofs.saturating_mul(20)),
         )
     } else {
         0
@@ -4108,16 +4130,19 @@ fn check_step_and_lr_work_budget(
         .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_div(3);
-    // Include `flex_interp_kernel` per-iteration `81 * nv` zero-fill alongside cell matvecs.
+    // Include `flex_interp_kernel` per-iteration `81 * nv` zero-fill and matrix-free non-interpolated
+    // flex bending/stretching cost (`flex_bend_mul_range` + `flex_stretch_mul_range`).
     let interp_pcg_zero = if flex.eff_interp_flex_cells > 0 {
         flex.total_dofs.saturating_mul(81)
     } else {
         0
     };
+    let flex_mf_pcg = flex.est_flex_elems.saturating_mul(300);
     let discrete_matvec_nnz = sparse
         .discrete_rank1_nnz
         .saturating_add(flex.eff_interp_flex_work)
-        .saturating_add(interp_pcg_zero);
+        .saturating_add(interp_pcg_zero)
+        .saturating_add(flex_mf_pcg);
     let step_solver = estimate_solver_work(
         sw.step_nefc,
         flex.total_dofs,
@@ -5270,12 +5295,25 @@ fn estimate_rollout_step_work(
     } else {
         0
     };
+    let flex_mf_pcg = if model.nflex > 0 {
+        u64::try_from(model.nflexedge)
+            .unwrap_or(0)
+            .saturating_mul(200)
+            .saturating_add(
+                u64::try_from(model.nflexelem)
+                    .unwrap_or(0)
+                    .saturating_mul(50),
+            )
+    } else {
+        0
+    };
     let discrete_rank1_nnz = u64::try_from(model.nJten)
         .unwrap_or(0)
         .saturating_add(u64::try_from(model.nJmom).unwrap_or(0))
         .saturating_add(u64::try_from(model.nJfe).unwrap_or(0))
         .saturating_add(work_profile.eff_interp_flex_work)
-        .saturating_add(interp_pcg_zero);
+        .saturating_add(interp_pcg_zero)
+        .saturating_add(flex_mf_pcg);
     let solver_work = estimate_solver_work(
         nefc,
         nv,

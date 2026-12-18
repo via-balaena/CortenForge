@@ -3241,6 +3241,46 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // `Newton` `make_hessian` `J^T D J` at `iterations="0"`, `discrete` + `Newton` rank-1 Gram
+    // assembly (`eff_lower_cap` + `eff_lower`), and `discrete` + `CG` matrix-free 2D shell bending.
+    let newton_make_hessian_bomb = format!(
+        r#"<mujoco><size memory="64M"/><option solver="Newton" jacobian="dense" iterations="0" ls_iterations="0" ccd_iterations="1"/><worldbody><body name="b0">{fluid_chain_joints}</body></worldbody><equality>{}</equality></mujoco>"#,
+        r#"<weld body1="b0" body2="world"/>"#.repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": newton_make_hessian_bomb })
+        )
+        .contains("safety limit")
+    );
+    let gram_chain_joints = r#"<joint type="hinge"/>"#.repeat(150);
+    let discrete_newton_gram_bomb = format!(
+        r#"<mujoco><size memory="64M"/><option integrator="discrete" solver="Newton" iterations="0" ls_iterations="0" ccd_iterations="1"/><worldbody><body>{gram_chain_joints}<site name="s0"/></body><body>{gram_chain_joints}<site name="s1"/></body></worldbody><actuator>{}</actuator></mujoco>"#,
+        r#"<orientation site="s0" refsite="s1" kp="100"/>"#.repeat(800)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_newton_gram_bomb })
+        )
+        .contains("safety limit")
+    );
+    let discrete_cg_shell_bend_bomb = format!(
+        r#"<mujoco><size memory="16K"/><option integrator="discrete" solver="CG" iterations="1000" ls_iterations="0" ccd_iterations="1"/><worldbody><replicate count="50"><body><joint type="hinge"/></body></replicate></worldbody><deformable><flex name="f" dim="2" body="world" vertex="0 0 0 1 0 0 0 1 0" element="{}"/></deformable></mujoco>"#,
+        "0 1 2 ".repeat(72).trim()
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_cg_shell_bend_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
