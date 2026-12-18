@@ -103,16 +103,34 @@ pub fn load_3mf<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
     parse_3mf_model(&model_content)
 }
 
+/// Maximum uncompressed XML size accepted for a 3MF `.model` entry (64 `MiB`).
+/// Prevents decompression zip bombs from exhausting memory on untrusted files.
+const MAX_3MF_MODEL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Read a bounded UTF-8 string from a ZIP entry, rejecting oversized payloads.
+fn read_zip_entry_limited<R: Read>(mut reader: R) -> IoResult<String> {
+    let mut bytes = Vec::new();
+    reader
+        .by_ref()
+        .take(MAX_3MF_MODEL_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_3MF_MODEL_BYTES {
+        return Err(IoError::invalid_content(format!(
+            "3MF model entry exceeds maximum uncompressed size ({MAX_3MF_MODEL_BYTES} bytes)"
+        )));
+    }
+    String::from_utf8(bytes)
+        .map_err(|e| IoError::invalid_content(format!("3MF model entry is not valid UTF-8: {e}")))
+}
+
 /// Read the 3D model file from the archive.
 fn read_model_file<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> IoResult<String> {
     // Try standard path first
     let model_paths = ["3D/3dmodel.model", "3d/3dmodel.model", "3D/3DModel.model"];
 
     for model_path in &model_paths {
-        if let Ok(mut file) = archive.by_name(model_path) {
-            let mut content = String::new();
-            file.read_to_string(&mut content)?;
-            return Ok(content);
+        if let Ok(file) = archive.by_name(model_path) {
+            return read_zip_entry_limited(file);
         }
     }
 
@@ -127,12 +145,10 @@ fn read_model_file<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> IoRe
             .is_some_and(|ext| ext.eq_ignore_ascii_case("model"))
         {
             drop(file);
-            let mut file = archive
+            let file = archive
                 .by_index(i)
                 .map_err(|e| IoError::invalid_content(format!("failed to read model file: {e}")))?;
-            let mut content = String::new();
-            file.read_to_string(&mut content)?;
-            return Ok(content);
+            return read_zip_entry_limited(file);
         }
     }
 
@@ -306,7 +322,16 @@ fn parse_triangle_element(element: &BytesStart<'_>, vertex_offset: u32) -> IoRes
         }
     }
 
-    Ok([v1 + vertex_offset, v2 + vertex_offset, v3 + vertex_offset])
+    let i0 = v1
+        .checked_add(vertex_offset)
+        .ok_or_else(|| IoError::invalid_content("3MF triangle v1 index overflow"))?;
+    let i1 = v2
+        .checked_add(vertex_offset)
+        .ok_or_else(|| IoError::invalid_content("3MF triangle v2 index overflow"))?;
+    let i2 = v3
+        .checked_add(vertex_offset)
+        .ok_or_else(|| IoError::invalid_content("3MF triangle v3 index overflow"))?;
+    Ok([i0, i1, i2])
 }
 
 /// Save a mesh to a 3MF file.

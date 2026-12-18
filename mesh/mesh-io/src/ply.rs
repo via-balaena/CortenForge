@@ -33,18 +33,289 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use mesh_types::{AttributedMesh, IndexedMesh, Point3, Vector3, VertexColor};
 use ply_rs::parser::Parser;
 use ply_rs::ply::{
-    Addable, DefaultElement, ElementDef, Encoding, Ply, Property, PropertyDef, PropertyType,
-    ScalarType,
+    Addable, DefaultElement, ElementDef, Encoding, Header, Ply, Property, PropertyDef,
+    PropertyType, ScalarType,
 };
 use ply_rs::writer::Writer;
 
 use crate::error::{IoError, IoResult};
+
+/// Maximum elements permitted in any single PLY section before rejecting.
+const MAX_PLY_ELEMENTS_PER_SECTION: usize = 4_000_000;
+/// Maximum cumulative elements permitted across all PLY sections.
+const MAX_PLY_TOTAL_ELEMENTS: usize = 8_000_000;
+/// Maximum header bytes scanned before `end_header` (64 `KiB`).
+const MAX_PLY_HEADER_BYTES: usize = 64 * 1024;
+/// Maximum lines in a PLY header.
+const MAX_PLY_HEADER_LINES: usize = 512;
+/// Maximum length of a single PLY header line (1 `KiB`, accommodates comments).
+const MAX_PLY_HEADER_LINE_BYTES: usize = 1024;
+/// Maximum length of non-comment PLY header lines (`format`/`element`/`property`).
+const MAX_PLY_STRUCTURAL_LINE_BYTES: usize = 256;
+/// Maximum properties declared on a single PLY element.
+const MAX_PLY_PROPS_PER_ELEMENT: usize = 64;
+/// Maximum estimated `ply_rs::DefaultElement` heap allocation (256 `MiB`).
+const MAX_PLY_DEFAULT_ELEMENT_HEAP_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum byte length of a single ASCII PLY data line (1 `MiB`).
+const MAX_PLY_ASCII_LINE_BYTES: usize = 1024 * 1024;
+/// Maximum triangulated faces emitted by PLY fan triangulation.
+const MAX_PLY_TRIANGLES: usize = 4_000_000;
+
+/// Wrapper that bounds `BufRead::read_line` when `ply-rs` reads ASCII payload
+/// lines, preventing a single multi-megabyte line from allocating a huge
+/// `Vec<String>` inside `ply_rs`'s PEG tokenizer.
+struct BoundedAsciiPlyReader<R> {
+    inner: R,
+    max_line_bytes: usize,
+}
+
+impl<R: Read> Read for BoundedAsciiPlyReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl<R: BufRead> BufRead for BoundedAsciiPlyReader<R> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.inner.consume(amt);
+    }
+
+    fn read_line(&mut self, buf: &mut String) -> std::io::Result<usize> {
+        let mut raw = Vec::new();
+        let n = self
+            .inner
+            .by_ref()
+            .take((self.max_line_bytes + 1) as u64)
+            .read_until(b'\n', &mut raw)?;
+        if raw.len() > self.max_line_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "PLY ASCII data line exceeds maximum length ({} bytes)",
+                    self.max_line_bytes
+                ),
+            ));
+        }
+        let s = std::str::from_utf8(&raw)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        buf.push_str(s);
+        Ok(n)
+    }
+}
+
+/// Pre-validate raw PLY header lines before passing the stream to `ply-rs`.
+///
+/// `ply-rs 0.1.3`'s PEG grammar calls `.parse::<u64>().unwrap()` on version
+/// numbers and element counts, which panics on >`u64::MAX` integers. Scanning
+/// and bounding header bytes, line length, property count, version integers,
+/// and element counts first prevents both grammar panics and unbounded header
+/// reads, returning the exact header byte offset so payload validation can
+/// check remaining bytes accurately.
+fn prevalidate_ply_header_bytes(reader: &mut BufReader<File>) -> IoResult<u64> {
+    let mut header_bytes: usize = 0;
+    let mut line_count: usize = 0;
+    let mut current_props: usize = 0;
+    let mut saw_end_header = false;
+    let mut line_buf = Vec::new();
+
+    loop {
+        line_buf.clear();
+        let n = reader
+            .by_ref()
+            .take((MAX_PLY_HEADER_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut line_buf)?;
+        if n == 0 {
+            break;
+        }
+        if line_buf.len() > MAX_PLY_HEADER_LINE_BYTES {
+            return Err(IoError::invalid_content(format!(
+                "PLY header line exceeds maximum length ({MAX_PLY_HEADER_LINE_BYTES} bytes)"
+            )));
+        }
+        header_bytes = header_bytes.saturating_add(n);
+        if header_bytes > MAX_PLY_HEADER_BYTES {
+            return Err(IoError::invalid_content(format!(
+                "PLY header exceeds maximum length ({MAX_PLY_HEADER_BYTES} bytes)"
+            )));
+        }
+        line_count += 1;
+        if line_count > MAX_PLY_HEADER_LINES {
+            return Err(IoError::invalid_content(format!(
+                "PLY header exceeds maximum line count ({MAX_PLY_HEADER_LINES})"
+            )));
+        }
+
+        let line = std::str::from_utf8(&line_buf)
+            .map_err(|e| IoError::invalid_content(format!("PLY header is not valid UTF-8: {e}")))?
+            .trim_end_matches([' ', '\t', '\r', '\n']);
+        if line == "end_header" {
+            saw_end_header = true;
+            break;
+        }
+        let mut tokens = line.split_whitespace();
+        let keyword = tokens.next();
+        if !matches!(keyword, Some("comment" | "obj_info") | None)
+            && line.len() > MAX_PLY_STRUCTURAL_LINE_BYTES
+        {
+            return Err(IoError::invalid_content(format!(
+                "PLY header declaration exceeds maximum length ({MAX_PLY_STRUCTURAL_LINE_BYTES} bytes)"
+            )));
+        }
+        match keyword {
+            Some("format") => {
+                let _enc = tokens.next();
+                if let Some(ver) = tokens.next() {
+                    let Some((maj, min)) = ver.split_once('.') else {
+                        return Err(IoError::invalid_content(format!(
+                            "invalid PLY format version `{ver}`"
+                        )));
+                    };
+                    if maj.parse::<u32>().is_err() || min.parse::<u32>().is_err() {
+                        return Err(IoError::invalid_content(format!(
+                            "PLY format version `{ver}` out of range"
+                        )));
+                    }
+                }
+            }
+            Some("element") => {
+                current_props = 0;
+                let _name = tokens.next();
+                if let Some(raw_count) = tokens.next() {
+                    let count = raw_count.parse::<usize>().map_err(|_| {
+                        IoError::invalid_content(format!(
+                            "PLY element count `{raw_count}` out of range"
+                        ))
+                    })?;
+                    if count > MAX_PLY_ELEMENTS_PER_SECTION {
+                        return Err(IoError::invalid_content(format!(
+                            "PLY element count ({count}) exceeds safety limit ({MAX_PLY_ELEMENTS_PER_SECTION})"
+                        )));
+                    }
+                }
+            }
+            Some("property") => {
+                current_props += 1;
+                if current_props > MAX_PLY_PROPS_PER_ELEMENT {
+                    return Err(IoError::invalid_content(format!(
+                        "PLY element exceeds maximum property count ({MAX_PLY_PROPS_PER_ELEMENT})"
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !saw_end_header {
+        return Err(IoError::invalid_content(
+            "PLY header missing `end_header` terminator",
+        ));
+    }
+    reader.seek(SeekFrom::Start(0))?;
+    Ok(header_bytes as u64)
+}
+
+/// Minimum serialized byte size of a single binary PLY property.
+const fn min_binary_property_bytes(prop: &PropertyDef) -> u64 {
+    match &prop.data_type {
+        PropertyType::Scalar(s) => scalar_byte_width(s),
+        PropertyType::List(count_type, _) => scalar_byte_width(count_type),
+    }
+}
+
+const fn scalar_byte_width(s: &ScalarType) -> u64 {
+    match s {
+        ScalarType::Char | ScalarType::UChar => 1,
+        ScalarType::Short | ScalarType::UShort => 2,
+        ScalarType::Int | ScalarType::UInt | ScalarType::Float => 4,
+        ScalarType::Double => 8,
+    }
+}
+
+/// Validate PLY header element counts against safety bounds, remaining file
+/// payload bytes, and estimated `ply_rs::DefaultElement` heap footprint before
+/// calling `ply_rs::Parser::read_payload`.
+fn validate_ply_header(header: &Header, payload_bytes_available: u64) -> IoResult<()> {
+    let is_ascii = matches!(header.encoding, Encoding::Ascii);
+    let mut total_elements: usize = 0;
+    let mut min_payload_bytes: u64 = 0;
+    let mut est_heap_bytes: u64 = 0;
+
+    for element in header.elements.values() {
+        if element.count > 0 && element.properties.is_empty() {
+            return Err(IoError::invalid_content(format!(
+                "PLY element `{}` declares {} entries with zero properties",
+                element.name, element.count
+            )));
+        }
+        if element.properties.len() > MAX_PLY_PROPS_PER_ELEMENT {
+            return Err(IoError::invalid_content(format!(
+                "PLY element `{}` property count ({}) exceeds safety limit ({MAX_PLY_PROPS_PER_ELEMENT})",
+                element.name,
+                element.properties.len()
+            )));
+        }
+        if element.count > MAX_PLY_ELEMENTS_PER_SECTION {
+            return Err(IoError::invalid_content(format!(
+                "PLY element `{}` count ({}) exceeds safety limit ({MAX_PLY_ELEMENTS_PER_SECTION})",
+                element.name, element.count
+            )));
+        }
+        total_elements = total_elements.saturating_add(element.count);
+        if total_elements > MAX_PLY_TOTAL_ELEMENTS {
+            return Err(IoError::invalid_content(format!(
+                "PLY total element count ({total_elements}) exceeds safety limit ({MAX_PLY_TOTAL_ELEMENTS})"
+            )));
+        }
+
+        // `ply_rs::DefaultElement` is a `LinkedHashMap<String, Property>` that
+        // clones each property name string into every element entry.
+        let per_elem_heap = element
+            .properties
+            .values()
+            .map(|p| 128_u64.saturating_add(p.name.len() as u64))
+            .fold(256_u64, u64::saturating_add);
+        est_heap_bytes =
+            est_heap_bytes.saturating_add(per_elem_heap.saturating_mul(element.count as u64));
+        if est_heap_bytes > MAX_PLY_DEFAULT_ELEMENT_HEAP_BYTES {
+            return Err(IoError::invalid_content(format!(
+                "PLY estimated parser memory ({est_heap_bytes} bytes) exceeds safety limit ({MAX_PLY_DEFAULT_ELEMENT_HEAP_BYTES} bytes)"
+            )));
+        }
+
+        let per_elem_min: u64 = if is_ascii {
+            (element.properties.len() as u64)
+                .saturating_mul(2)
+                .saturating_sub(1)
+                .max(1)
+        } else {
+            element
+                .properties
+                .values()
+                .map(min_binary_property_bytes)
+                .fold(0_u64, u64::saturating_add)
+                .max(1)
+        };
+        let section_min = per_elem_min.saturating_mul(element.count as u64);
+        min_payload_bytes = min_payload_bytes.saturating_add(section_min);
+        if min_payload_bytes > payload_bytes_available {
+            return Err(IoError::invalid_content(format!(
+                "PLY header declares at least {min_payload_bytes} payload bytes, exceeding available payload ({payload_bytes_available} bytes)"
+            )));
+        }
+    }
+
+    Ok(())
+}
 
 /// Load a mesh from a PLY file.
 ///
@@ -80,7 +351,9 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
             IoError::Io(e)
         }
     })?;
+    let file_len = file.metadata()?.len();
     let mut reader = BufReader::new(file);
+    let header_bytes = prevalidate_ply_header_bytes(&mut reader)?;
 
     // Use generic DefaultElement parser - works for all element types
     let parser = Parser::<DefaultElement>::new();
@@ -89,10 +362,15 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
     let header = parser
         .read_header(&mut reader)
         .map_err(|e| IoError::invalid_content(format!("failed to parse PLY header: {e}")))?;
+    validate_ply_header(&header, file_len.saturating_sub(header_bytes))?;
 
-    // Read the entire payload
+    // Read the entire payload through the bounded-line adapter.
+    let mut bounded_reader = BoundedAsciiPlyReader {
+        inner: reader,
+        max_line_bytes: MAX_PLY_ASCII_LINE_BYTES,
+    };
     let payload = parser
-        .read_payload(&mut reader, &header)
+        .read_payload(&mut bounded_reader, &header)
         .map_err(|e| IoError::invalid_content(format!("failed to read PLY payload: {e}")))?;
 
     // Extract vertices
@@ -113,12 +391,17 @@ pub fn load_ply<P: AsRef<Path>>(path: P) -> IoResult<IndexedMesh> {
     if let Some(face_elements) = payload.get("face") {
         mesh.faces.reserve(face_elements.len());
         for element in face_elements {
-            let indices = get_index_list(element);
+            let indices = get_index_list(element)?;
             if indices.len() >= 3 {
+                let fan_tris = indices.len() - 2;
+                if mesh.faces.len().saturating_add(fan_tris) > MAX_PLY_TRIANGLES {
+                    return Err(IoError::invalid_content(format!(
+                        "PLY triangulated face count exceeds safety limit ({MAX_PLY_TRIANGLES})"
+                    )));
+                }
                 // Triangulate if necessary (fan triangulation for convex polygons)
                 for i in 1..indices.len() - 1 {
-                    mesh.faces
-                        .push([indices[0] as u32, indices[i] as u32, indices[i + 1] as u32]);
+                    mesh.faces.push([indices[0], indices[i], indices[i + 1]]);
                 }
             }
         }
@@ -136,23 +419,75 @@ fn get_float_property(element: &DefaultElement, key: &str) -> Option<f32> {
     }
 }
 
-/// Extract vertex index list from a face element.
-fn get_index_list(element: &DefaultElement) -> Vec<usize> {
+fn check_face_polygon_len(len: usize) -> IoResult<()> {
+    if len.saturating_sub(2) > MAX_PLY_TRIANGLES {
+        return Err(IoError::invalid_content(format!(
+            "PLY face polygon ({len} vertices) exceeds safety limit ({MAX_PLY_TRIANGLES} triangles)"
+        )));
+    }
+    Ok(())
+}
+
+/// Extract vertex index list from a face element, checking polygon length before
+/// allocating and rejecting negative indices cleanly.
+fn get_index_list(element: &DefaultElement) -> IoResult<Vec<u32>> {
     // Try common property names for face indices
     for key in &["vertex_indices", "vertex_index"] {
         if let Some(prop) = element.get(*key) {
             return match prop {
-                Property::ListInt(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListUInt(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListUChar(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListChar(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListShort(v) => v.iter().map(|&i| i as usize).collect(),
-                Property::ListUShort(v) => v.iter().map(|&i| i as usize).collect(),
+                Property::ListInt(v) => {
+                    check_face_polygon_len(v.len())?;
+                    v.iter()
+                        .map(|&i| {
+                            u32::try_from(i).map_err(|_| {
+                                IoError::invalid_content(format!(
+                                    "PLY face contains out-of-bounds negative vertex index {i}"
+                                ))
+                            })
+                        })
+                        .collect()
+                }
+                Property::ListUInt(v) => {
+                    check_face_polygon_len(v.len())?;
+                    Ok(v.clone())
+                }
+                Property::ListUChar(v) => {
+                    check_face_polygon_len(v.len())?;
+                    Ok(v.iter().map(|&i| u32::from(i)).collect())
+                }
+                Property::ListChar(v) => {
+                    check_face_polygon_len(v.len())?;
+                    v.iter()
+                        .map(|&i| {
+                            u32::try_from(i).map_err(|_| {
+                                IoError::invalid_content(format!(
+                                    "PLY face contains out-of-bounds negative vertex index {i}"
+                                ))
+                            })
+                        })
+                        .collect()
+                }
+                Property::ListShort(v) => {
+                    check_face_polygon_len(v.len())?;
+                    v.iter()
+                        .map(|&i| {
+                            u32::try_from(i).map_err(|_| {
+                                IoError::invalid_content(format!(
+                                    "PLY face contains out-of-bounds negative vertex index {i}"
+                                ))
+                            })
+                        })
+                        .collect()
+                }
+                Property::ListUShort(v) => {
+                    check_face_polygon_len(v.len())?;
+                    Ok(v.iter().map(|&i| u32::from(i)).collect())
+                }
                 _ => continue,
             };
         }
     }
-    Vec::new()
+    Ok(Vec::new())
 }
 
 /// Save a mesh to a PLY file.
@@ -649,13 +984,20 @@ pub fn load_ply_attributed<P: AsRef<Path>>(path: P) -> IoResult<AttributedMesh> 
             IoError::Io(e)
         }
     })?;
+    let file_len = file.metadata()?.len();
     let mut reader = BufReader::new(file);
+    let header_bytes = prevalidate_ply_header_bytes(&mut reader)?;
     let parser = Parser::<DefaultElement>::new();
     let header = parser
         .read_header(&mut reader)
         .map_err(|e| IoError::invalid_content(format!("failed to parse PLY header: {e}")))?;
+    validate_ply_header(&header, file_len.saturating_sub(header_bytes))?;
+    let mut bounded_reader = BoundedAsciiPlyReader {
+        inner: reader,
+        max_line_bytes: MAX_PLY_ASCII_LINE_BYTES,
+    };
     let payload = parser
-        .read_payload(&mut reader, &header)
+        .read_payload(&mut bounded_reader, &header)
         .map_err(|e| IoError::invalid_content(format!("failed to read PLY payload: {e}")))?;
 
     let mut indexed = IndexedMesh::new();
@@ -673,12 +1015,16 @@ pub fn load_ply_attributed<P: AsRef<Path>>(path: P) -> IoResult<AttributedMesh> 
     if let Some(fs) = payload.get("face") {
         indexed.faces.reserve(fs.len());
         for el in fs {
-            let idx = get_index_list(el);
+            let idx = get_index_list(el)?;
             if idx.len() >= 3 {
+                let fan_tris = idx.len() - 2;
+                if indexed.faces.len().saturating_add(fan_tris) > MAX_PLY_TRIANGLES {
+                    return Err(IoError::invalid_content(format!(
+                        "PLY triangulated face count exceeds safety limit ({MAX_PLY_TRIANGLES})"
+                    )));
+                }
                 for i in 1..idx.len() - 1 {
-                    indexed
-                        .faces
-                        .push([idx[0] as u32, idx[i] as u32, idx[i + 1] as u32]);
+                    indexed.faces.push([idx[0], idx[i], idx[i + 1]]);
                 }
             }
         }
@@ -1134,5 +1480,62 @@ mod tests {
         assert!((conf[0] - 0.1).abs() < 1e-6);
         assert!((conf[1] - 0.5).abs() < 1e-6);
         assert!((conf[2] - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn load_ply_rejects_grammar_overflows_heap_amplification_and_long_ascii_lines() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Version integer > u64::MAX must return Err instead of panicking inside ply-rs.
+        let bad_ver = dir.path().join("bad_ver.ply");
+        std::fs::write(
+            &bad_ver,
+            "ply\nformat ascii 999999999999999999999.0\nend_header\n",
+        )
+        .unwrap();
+        assert!(load_ply(&bad_ver).is_err());
+
+        // Element count > u64::MAX must return Err instead of panicking inside ply-rs.
+        let bad_cnt = dir.path().join("bad_cnt.ply");
+        std::fs::write(
+            &bad_cnt,
+            "ply\nformat ascii 1.0\nelement vertex 999999999999999999999\nproperty float x\nend_header\n",
+        )
+        .unwrap();
+        assert!(load_ply(&bad_cnt).is_err());
+
+        // Oversized property declaration line must be rejected before ply-rs parses it.
+        let long_prop = dir.path().join("long_prop.ply");
+        let prop_name = "p".repeat(MAX_PLY_STRUCTURAL_LINE_BYTES + 16);
+        std::fs::write(
+            &long_prop,
+            format!(
+                "ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty uchar {prop_name}\nend_header\n\x00"
+            ),
+        )
+        .unwrap();
+        assert!(load_ply(&long_prop).is_err());
+
+        // DefaultElement heap-footprint cap: 1M 1-byte binary elements (~1 MiB file)
+        // would expand to >300 MiB of LinkedHashMap entries inside ply-rs.
+        let mut header = Header::new();
+        header.encoding = Encoding::BinaryLittleEndian;
+        let mut elem = ElementDef::new("vertex".to_owned());
+        elem.count = 1_000_000;
+        elem.properties.add(PropertyDef::new(
+            "x".to_owned(),
+            PropertyType::Scalar(ScalarType::UChar),
+        ));
+        header.elements.add(elem);
+        assert!(validate_ply_header(&header, 1_000_000).is_err());
+
+        // Oversized single ASCII data line (> 1 MiB) must be rejected cleanly.
+        let long_line_path = dir.path().join("long_line.ply");
+        let mut long_ply =
+            String::from("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n");
+        long_ply.push_str(&"0 ".repeat(MAX_PLY_ASCII_LINE_BYTES / 2 + 16));
+        long_ply.push('\n');
+        std::fs::write(&long_line_path, long_ply).unwrap();
+        assert!(load_ply(&long_line_path).is_err());
     }
 }

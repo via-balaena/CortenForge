@@ -159,7 +159,10 @@ fn load_stl_binary_from_header<R: Read>(header: &[u8], mut reader: R) -> IoResul
         header[HEADER_SIZE + 3],
     ]);
 
-    let mut mesh = IndexedMesh::with_capacity((face_count as usize) * 3, face_count as usize);
+    // Cap initial preallocation so a truncated/malformed header claiming
+    // millions of faces cannot OOM-abort before `read_exact` hits EOF.
+    let prealloc_faces = (face_count as usize).min(65_536);
+    let mut mesh = IndexedMesh::with_capacity(prealloc_faces * 3, prealloc_faces);
 
     // Read triangles. `read_exact` (not `read`) because `BufReader::read`
     // returns at most the bytes remaining in BufReader's internal buffer

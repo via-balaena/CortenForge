@@ -2083,6 +2083,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cf-mcp"
+version = "0.9.0"
+dependencies = [
+ "cortenforge",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "cf-mesh-paint"
 version = "0.9.0"
 dependencies = [

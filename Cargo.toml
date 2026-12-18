@@ -45,6 +45,8 @@ members = [
     # Co-design optimizer (mission connective-tissue #2): gradient-based
     # optimization over the differentiable soft↔rigid coupling. See docs/codesign/.
     "tools/cf-codesign",
+    # Headless, zero-Bevy MCP server over the `cortenforge` SDK facade.
+    "tools/cf-mcp",
 
     # Shared Bevy-0.20 helpers (orbit camera + up-axis convention) consumed by
     # cf-viewer + sim-bevy + sim-bevy-soft.

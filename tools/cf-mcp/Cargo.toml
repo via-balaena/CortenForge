@@ -1,0 +1,27 @@
+[package]
+name = "cf-mcp"
+description = "Headless, zero-Bevy Model Context Protocol (MCP) server over the CortenForge SDK — exposes design, mesh, printability, rigid MuJoCo, and soft-FEM tools over stdio JSON-RPC 2.0."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Workspace tool composing the headless `cortenforge` SDK facade; no
+# `[package.metadata.cortenforge]` tier block — matches `tools/cf-codesign` and
+# `tools/cf-mjcf-emit` precedent.
+
+[dependencies]
+# The CortenForge headless SDK facade (sim + mesh + fabrication, zero Bevy/GPU).
+cortenforge = { workspace = true, features = ["sim", "mesh", "fabrication"] }
+# JSON-RPC 2.0 / MCP request, response, and tool-argument deserialization.
+serde = { workspace = true }
+# JSON-RPC 2.0 / MCP wire serialization and schema definitions.
+serde_json = { workspace = true }
+# Structured server, sandbox, protocol, and tool error types.
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
