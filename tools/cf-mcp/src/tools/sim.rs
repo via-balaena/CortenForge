@@ -107,8 +107,14 @@ const MAX_XML_SKIN_TOKENS_TOTAL: u64 = 64_000;
 const MAX_XML_LENGTHRANGE_STEPS: u32 = 4_000;
 /// Maximum cumulative `<compiler><lengthrange>` integration steps across all targeted actuators.
 const MAX_XML_LENGTHRANGE_TOTAL_STEPS: u64 = 50_000;
-/// Maximum cumulative sparse Jacobian / mass-matrix non-zeros (`nJmom`, `nJfe`, `nJten`, `nM`, `nD`, `nC`).
+/// Maximum cumulative sparse Jacobian / mass-matrix non-zeros (`nJmom`, `nJfe`, `nJten`, `nM`, `nD`, `nC`, `nB`).
 const MAX_SIM_SPARSE_NNZ: u64 = 2_000_000;
+/// Maximum `<frame>` elements permitted after `<replicate>` expansion.
+const MAX_XML_FRAMES: u64 = 10_000;
+/// Maximum total XML elements cloned inside `<replicate>` blocks.
+const MAX_XML_REPLICATED_TAGS: u64 = 50_000;
+/// Maximum byte length of identifier / affix attributes (`name`, `sep`, `class`, `childclass`).
+const MAX_XML_IDENT_BYTES: usize = 256;
 
 fn catch_sim_panic<T, F>(context: &str, f: F) -> Result<T, ToolError>
 where
@@ -211,6 +217,7 @@ fn make_checked_data(model: &MjModel) -> Result<MjData, ToolError> {
         ("nM", model.nM),
         ("nD", model.nD),
         ("nC", model.nC),
+        ("nB", model.nB),
     ] {
         if count > max_nnz {
             return Err(ToolError::Execution(format!(
@@ -241,20 +248,26 @@ struct PendingTexture {
     explicit_is_2d: Option<bool>,
 }
 
+#[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 struct XmlSafetyState {
     is_urdf: bool,
+    saw_root: bool,
     tag_stack: Vec<String>,
     replicate_stack: Vec<(u64, usize)>,
     section_stack: Vec<(XmlSection, usize)>,
     /// Cumulative product of every `<replicate count="..."/>` in the document
     /// (bounds both nested expansion and sibling `c^k` cross-product cloning).
     total_replicate_product: u64,
+    total_replicated_tags: u64,
+    raw_replicable_attr_bytes: u64,
+    total_frames: u64,
     total_bodies: u64,
     total_joints: u64,
     explicit_joint_dofs: u64,
     default_typed_joints: u64,
     body_dof_stack: Vec<(u64, u64, usize)>,
+    max_body_depth: u64,
     active_chain_explicit_dofs: u64,
     active_chain_untyped_joints: u64,
     max_chain_explicit_dofs: u64,
@@ -344,106 +357,19 @@ struct XmlSafetyState {
 }
 
 impl XmlSafetyState {
-    const fn new(is_urdf: bool) -> Self {
+    fn new(is_urdf: bool) -> Self {
         Self {
             is_urdf,
-            tag_stack: Vec::new(),
-            replicate_stack: Vec::new(),
-            section_stack: Vec::new(),
             total_replicate_product: 1,
             // World body is always present.
             total_bodies: 1,
-            total_joints: 0,
-            explicit_joint_dofs: 0,
-            default_typed_joints: 0,
-            body_dof_stack: Vec::new(),
-            active_chain_explicit_dofs: 0,
-            active_chain_untyped_joints: 0,
-            max_chain_explicit_dofs: 0,
-            max_chain_untyped_joints: 0,
-            flexcomp_dofs: 0,
-            total_geoms: 0,
-            total_sdf_geoms: 0,
-            default_geom_is_sdf: false,
-            total_sites: 0,
-            total_cameras: 0,
-            total_lights: 0,
-            raw_tendons: 0,
-            raw_wraps: 0,
-            raw_actuators: 0,
-            raw_wide_actuators: 0,
-            default_actuator_is_wide: false,
-            raw_lr_actuators: 0,
-            default_actuator_is_lr: false,
-            explicit_raw_na: 0,
-            untyped_raw_actuators: 0,
-            max_default_actdim: 0,
-            untyped_nsample_actuators: 0,
-            max_default_act_nsample: 0,
-            raw_sensors: 0,
-            raw_sensordata: 0,
-            raw_history_scalars: 0,
-            rangefinder_cam_sensors: Vec::new(),
-            tactile_sensors: Vec::new(),
             max_camera_pixels: 1,
-            raw_equalities: 0,
-            raw_pairs: 0,
-            raw_excludes: 0,
-            raw_tuples: 0,
-            raw_tuple_elements: 0,
-            total_keys: 0,
-            explicit_memory_bytes: None,
-            explicit_njmax: None,
-            explicit_nconmax: None,
-            explicit_nstack: 0,
-            nuser_body: 0,
-            nuser_jnt: 0,
-            nuser_geom: 0,
-            nuser_site: 0,
-            nuser_cam: 0,
-            nuser_tendon: 0,
-            nuser_actuator: 0,
-            nuser_sensor: 0,
             max_default_joint_dofs: 1,
             max_default_flex_order: 1,
-            saw_interpolated_default_flex: false,
-            total_hfield_cells: 0,
-            textures: Vec::new(),
-            default_tex_w: None,
-            default_tex_h: None,
-            saw_default_tex_2d: false,
-            saw_default_tex_cube: false,
-            total_flexcomp_points: 0,
-            raw_flexcomp_points: 0,
-            last_flexcomp_points: 0,
-            raw_flex_vertices: 0,
-            raw_flex_lattice_nodes: 0,
-            raw_flex_element_tokens: 0,
-            raw_flexcomp_element_tokens: 0,
-            total_flexcomp_element_tokens: 0,
-            raw_skin_tokens: 0,
-            untyped_flexcomp_cellcounts: Vec::new(),
-            untyped_flexcomp_omitted_cellcounts: Vec::new(),
-            raw_mesh_flexcomp_copies: 0,
-            total_meshes: 0,
-            untyped_mesh_count: 0,
-            default_has_builtin_mesh: false,
-            default_builtin_mesh_verts: 0,
-            total_mesh_vertices: 0,
-            total_mesh_faces: 0,
-            max_mesh_vertices: 0,
-            max_mesh_faces: 0,
-            total_numeric_scalars: 0,
-            builtin_mesh_count: 0,
-            max_seen_mesh_p0: 0.0,
-            max_seen_mesh_p1: 0.0,
-            has_supersphere_or_supertorus_mesh: false,
-            has_wedge_or_plate_mesh: false,
-            lengthrange_mode_none: false,
-            lengthrange_mode_all: false,
             // MuJoCo default: inttotal = 10.0, timestep = 0.01 (2 * 1,000 steps).
             lengthrange_inttotal: 10.0,
             lengthrange_timestep: 0.01,
+            ..Self::default()
         }
     }
 
@@ -635,6 +561,29 @@ fn reject_unsafe_xml(raw_xml: &str, is_urdf: bool) -> Result<(), ToolError> {
     finalize_xml_safety(&state)
 }
 
+fn validate_root_tag(raw_tag: &str, state: &mut XmlSafetyState) -> Result<(), ToolError> {
+    if state.tag_stack.is_empty() {
+        if state.saw_root {
+            return Err(ToolError::InvalidInput(
+                "malformed XML: unexpected content after root element".to_owned(),
+            ));
+        }
+        state.saw_root = true;
+        if state.is_urdf {
+            if !raw_tag.eq_ignore_ascii_case("robot") {
+                return Err(ToolError::InvalidInput(format!(
+                    "URDF model root element must be `<robot>`, got `<{raw_tag}>`"
+                )));
+            }
+        } else if raw_tag != "mujoco" {
+            return Err(ToolError::InvalidInput(format!(
+                "MJCF model root element must be `<mujoco>`, got `<{raw_tag}>` (set `format: \"urdf\"` for URDF models)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn scan_opening_tag(
     xml: &str,
     bytes: &[u8],
@@ -652,11 +601,15 @@ fn scan_opening_tag(
         .next()
         .unwrap_or(raw_tag)
         .to_ascii_lowercase();
-    if matches!(tag_local.as_str(), "include" | "model" | "attach") {
+    if matches!(
+        tag_local.as_str(),
+        "include" | "model" | "attach" | "plugin"
+    ) {
         return Err(ToolError::InvalidInput(format!(
             "`<{tag_local}>` elements are disabled in sandboxed MCP mode"
         )));
     }
+    validate_root_tag(raw_tag, state)?;
 
     let mut attrs: Vec<(String, &str)> = Vec::new();
     let self_closing: bool;
@@ -695,6 +648,29 @@ fn scan_opening_tag(
             )));
         }
         attrs.push((raw_attr, val));
+    }
+
+    if !state.replicate_stack.is_empty() {
+        state.total_replicated_tags = state
+            .total_replicated_tags
+            .saturating_add(state.active_replicate_mult());
+        if state.total_replicated_tags > MAX_XML_REPLICATED_TAGS {
+            return Err(ToolError::InvalidInput(format!(
+                "expanded `<replicate>` element count ({}) exceeds safety limit ({MAX_XML_REPLICATED_TAGS})",
+                state.total_replicated_tags
+            )));
+        }
+    }
+    if !state.replicate_stack.is_empty()
+        || raw_tag == "replicate"
+        || !state.section_stack.is_empty()
+        || matches!(raw_tag, "flex" | "skin" | "bone")
+    {
+        for (_, val) in &attrs {
+            state.raw_replicable_attr_bytes = state
+                .raw_replicable_attr_bytes
+                .saturating_add(val.len() as u64);
+        }
     }
 
     if !self_closing {
@@ -764,6 +740,14 @@ fn parse_xml_attr<'a>(
     if val.contains("&#") {
         return Err(ToolError::InvalidInput(format!(
             "numeric XML character entities are not permitted in attribute `{raw_attr}`"
+        )));
+    }
+    if matches!(raw_attr, "name" | "sep" | "class" | "childclass")
+        && val.len() > MAX_XML_IDENT_BYTES
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "attribute `{raw_attr}` length ({} bytes) exceeds safety limit ({MAX_XML_IDENT_BYTES} bytes)",
+            val.len()
         )));
     }
     *i += rel_end + 1;
@@ -1115,11 +1099,22 @@ fn check_world_or_asset_tag(
             record_inline_user_len(attrs, "nuser_body", state)?;
             if tag == "body" && !self_closing && !state.in_default() {
                 state.body_dof_stack.push((0, 0, state.tag_depth()));
+                state.max_body_depth = state.max_body_depth.max(state.body_dof_stack.len() as u64);
             }
             state.total_bodies = state.total_bodies.saturating_add(mult);
             if state.total_bodies > u64::try_from(MAX_SIM_BODIES).unwrap_or(10_000) {
                 return Err(ToolError::InvalidInput(format!(
                     "model body count exceeds safety limit ({MAX_SIM_BODIES})"
+                )));
+            }
+            Ok(())
+        }
+        "frame" => {
+            state.total_frames = state.total_frames.saturating_add(mult);
+            if state.total_frames > MAX_XML_FRAMES {
+                return Err(ToolError::InvalidInput(format!(
+                    "model frame count ({}) exceeds safety limit ({MAX_XML_FRAMES})",
+                    state.total_frames
                 )));
             }
             Ok(())
@@ -2196,6 +2191,14 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
         finalize_flex_budget(state, deferred_mesh_verts, deferred_mesh_faces)?;
 
     let rep = state.total_replicate_product;
+    if rep > 1 {
+        let expanded_attr_bytes = state.raw_replicable_attr_bytes.saturating_mul(rep);
+        if expanded_attr_bytes > MAX_XML_AUX_BUFFER_BYTES {
+            return Err(ToolError::InvalidInput(format!(
+                "expanded `<replicate>` attribute bytes ({expanded_attr_bytes} bytes) exceed safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
+            )));
+        }
+    }
     let eff_tendons = state.raw_tendons.saturating_mul(rep);
     let eff_wraps = state.raw_wraps.saturating_mul(rep);
     let eff_actuators = state.raw_actuators.saturating_mul(rep);
@@ -2235,6 +2238,52 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
 
     let total_na = finalize_sensor_and_actuator_budget(state, eff_actuators, deferred_mesh_verts)?;
 
+    check_aux_buffer_budgets(
+        state,
+        total_bodies,
+        total_joints,
+        total_dofs,
+        total_na,
+        eff_tendons,
+        eff_actuators,
+        eff_sensors,
+        est_flex_elems,
+    )?;
+
+    check_sparse_jacobian_budget(
+        state,
+        total_bodies,
+        total_dofs,
+        eff_actuators,
+        eff_tendons,
+        est_flex_elems,
+    )?;
+
+    check_arena_budget(
+        state,
+        total_bodies,
+        total_joints,
+        total_dofs,
+        total_na,
+        eff_actuators,
+        eff_tendons,
+        eff_wraps,
+        eff_equalities,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_aux_buffer_budgets(
+    state: &XmlSafetyState,
+    total_bodies: u64,
+    total_joints: u64,
+    total_dofs: u64,
+    total_na: u64,
+    eff_tendons: u64,
+    eff_actuators: u64,
+    eff_sensors: u64,
+    est_flex_elems: u64,
+) -> Result<(), ToolError> {
     let user_scalars = total_bodies
         .saturating_mul(state.nuser_body)
         .saturating_add(total_joints.saturating_mul(state.nuser_jnt))
@@ -2275,30 +2324,12 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
             "estimated keyframe buffer size ({key_bytes} bytes) exceeds safety limit ({MAX_XML_AUX_BUFFER_BYTES} bytes)"
         )));
     }
-
-    check_sparse_jacobian_budget(
-        state,
-        total_dofs,
-        eff_actuators,
-        eff_tendons,
-        est_flex_elems,
-    )?;
-
-    check_arena_budget(
-        state,
-        total_bodies,
-        total_joints,
-        total_dofs,
-        total_na,
-        eff_actuators,
-        eff_tendons,
-        eff_wraps,
-        eff_equalities,
-    )
+    Ok(())
 }
 
 fn check_sparse_jacobian_budget(
     state: &XmlSafetyState,
+    total_bodies: u64,
     total_dofs: u64,
     eff_actuators: u64,
     eff_tendons: u64,
@@ -2327,11 +2358,25 @@ fn check_sparse_jacobian_budget(
                 .saturating_mul(state.max_default_joint_dofs),
         )
     };
-    let est_nm = total_dofs.saturating_mul(eff_chain_dofs.max(1));
+    // `nD = 2*nM - nv` reaches ~`2 * nv * chain_dofs` on broom trees.
+    let est_nd = total_dofs
+        .saturating_mul(eff_chain_dofs.max(1))
+        .saturating_mul(2);
+    // `nB` (`B_colind`) sums `subtreedofs + ancestor_dofs` across all bodies.
+    let eff_body_depth = if state.is_urdf {
+        total_bodies
+    } else {
+        state.max_body_depth
+    };
+    let est_body_jac = eff_body_depth
+        .saturating_add(1)
+        .saturating_mul(total_dofs)
+        .saturating_add(total_bodies.saturating_mul(eff_chain_dofs.max(1)));
     let total_sparse_nnz = est_njmom
         .saturating_add(est_njten)
         .saturating_add(est_njfe)
-        .saturating_add(est_nm);
+        .saturating_add(est_nd)
+        .saturating_add(est_body_jac);
     if total_sparse_nnz > MAX_SIM_SPARSE_NNZ {
         return Err(ToolError::InvalidInput(format!(
             "estimated sparse Jacobian/mass-matrix non-zeros ({total_sparse_nnz}) exceed safety limit ({MAX_SIM_SPARSE_NNZ})"

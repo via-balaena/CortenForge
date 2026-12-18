@@ -1951,6 +1951,85 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         }),
     );
     assert_eq!(upper_urdf["dimensions"]["nbody"], 1);
+
+    // Format/root-element mismatch rejected (no silent MJCF->URDF fallback).
+    let err_urdf_as_mjcf = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": r#"<robot name="r"><link name="l"/></robot>"# }),
+    );
+    assert!(
+        err_urdf_as_mjcf.contains("MJCF model root"),
+        "got: {err_urdf_as_mjcf}"
+    );
+    let err_mjcf_as_urdf = call_tool_err(
+        &server,
+        "sim_inspect_model",
+        json!({ "xml": "<mujoco><worldbody/></mujoco>", "format": "urdf" }),
+    );
+    assert!(
+        err_mjcf_as_urdf.contains("URDF model root"),
+        "got: {err_mjcf_as_urdf}"
+    );
+
+    // `<frame>` replication, long `name`/`sep`, `<plugin>`, `nB`, and broom-tree `nD` guards.
+    let frame_bomb = format!(
+        r#"<mujoco><worldbody><replicate count="1024">{}</replicate></worldbody></mujoco>"#,
+        "<frame/>".repeat(15)
+    );
+    assert!(
+        call_tool_err(&server, "sim_inspect_model", json!({ "xml": frame_bomb }))
+            .contains("safety limit")
+    );
+    let long_name_xml = format!(
+        r#"<mujoco><worldbody><replicate count="10"><body name="{}"><geom type="sphere" size="0.1"/></body></replicate></worldbody></mujoco>"#,
+        "n".repeat(300)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": long_name_xml })
+        )
+        .contains("safety limit")
+    );
+    let long_sep_xml = format!(
+        r#"<mujoco><worldbody><replicate count="10" sep="{}"><body name="b"><geom type="sphere" size="0.1"/></body></replicate></worldbody></mujoco>"#,
+        "s".repeat(300)
+    );
+    assert!(
+        call_tool_err(&server, "sim_inspect_model", json!({ "xml": long_sep_xml }))
+            .contains("safety limit")
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": r#"<mujoco><worldbody><body><plugin plugin="p"/></body></worldbody></mujoco>"# })
+        )
+        .contains("disabled in sandboxed MCP mode")
+    );
+    let nb_bomb = format!(
+        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="999">{}</replicate></body></worldbody></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(1_414),
+        "<body/>".repeat(10)
+    );
+    assert!(
+        call_tool_err(&big_server, "sim_inspect_model", json!({ "xml": nb_bomb }))
+            .contains("safety limit")
+    );
+    let broom_nd_bomb = format!(
+        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="1010"><body><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></body></worldbody></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(990)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": broom_nd_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
