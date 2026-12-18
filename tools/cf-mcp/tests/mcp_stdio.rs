@@ -3332,6 +3332,91 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // `O(nactuator^2)` `tendon_act_frc_clamped` + `sin()` under `discrete` and `implicitfast`.
+    let tendon_actfrclimit_discrete_bomb = format!(
+        r#"<mujoco><option integrator="discrete" solver="CG" iterations="0" ls_iterations="0" ccd_iterations="1"/><default><general tendon="t0" dyntype="none" gaintype="dcmotor" biastype="dcmotor" gainprm="1 1" biasprm="1 1 0"/></default><worldbody><body><joint name="j0" type="hinge"/></body></worldbody><tendon><fixed name="t0" actuatorfrcrange="-1e6 1e6"><joint joint="j0" coef="1"/></fixed></tendon><actuator>{}</actuator></mujoco>"#,
+        "<general/>".repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": tendon_actfrclimit_discrete_bomb })
+        )
+        .contains("safety limit")
+    );
+    let tendon_actfrclimit_implicit_bomb = format!(
+        r#"<mujoco><option integrator="implicitfast" solver="CG" iterations="0" ls_iterations="0" ccd_iterations="1"/><default><tendon actuatorfrclimited="true" actuatorfrcrange="-1e6 1e6"/><general tendon="t0" dyntype="none" gaintype="dcmotor" biastype="dcmotor" gainprm="1 1" biasprm="1 1 0"/></default><worldbody><body><joint name="j0" type="hinge"/></body></worldbody><tendon><fixed name="t0"><joint joint="j0" coef="1"/></fixed></tendon><actuator>{}</actuator></mujoco>"#,
+        "<general/>".repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": tendon_actfrclimit_implicit_bomb })
+        )
+        .contains("safety limit")
+    );
+
+    // Centered `<flex>` (omitted `vertex`) must count `body` tokens and still trigger `discrete`
+    // passive flex `contact_pair_multiplicity` bounds.
+    let centered_bodies93 = format!("b0 b1 b2 {}", "b0 ".repeat(90));
+    let centered_flex_con_mult_sq_bomb = format!(
+        r#"<mujoco><size memory="16M"/><option integrator="discrete" solver="CG" iterations="0" ls_iterations="0" ccd_iterations="1"/><worldbody><replicate count="118"><geom type="plane" size="1 1 1"/></replicate><body name="b0" pos="0 0 -0.1"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body><body name="b1" pos="0.1 0 -0.1"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body><body name="b2" pos="0 0.1 -0.1"><joint type="slide"/><joint type="slide"/><joint type="slide"/></body></worldbody><deformable><flex name="f" dim="2" radius="0.01" body="{}" element="0 1 2"><contact passive="true" contype="1" conaffinity="1"/></flex></deformable></mujoco>"#,
+        centered_bodies93.trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": centered_flex_con_mult_sq_bomb })
+        )
+        .contains("safety limit")
+    );
+
+    // MultiCCD `O(npolygonmax^2)` `polygon_clip` / `aligned_faces` on high-gon mesh pairs
+    // (`sim_inspect_model` single-step and `sim_step_rollout`, covering Mesh×Mesh, Mesh×Box,
+    // Mesh×Hfield, and explicit `<contact><pair>`), plus `Hfield × Mesh` distance sensor guard.
+    let mut ring500 = String::from("0 0 1");
+    for k in 0..500_u32 {
+        use std::fmt::Write as _;
+        let theta = f64::from(k) * std::f64::consts::TAU / 500.0;
+        write!(ring500, " {:.5} {:.5} 0", theta.cos(), theta.sin()).expect("write");
+    }
+    let multiccd_mesh_inspect_bomb = format!(
+        r#"<mujoco><option iterations="0" ls_iterations="0" ccd_iterations="1"/><asset><mesh name="p" vertex="{ring500}"/></asset><worldbody><replicate count="5"><body><geom type="mesh" mesh="p"/></body></replicate></worldbody></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": multiccd_mesh_inspect_bomb })
+        )
+        .contains("compiled per-step simulation work")
+    );
+    let multiccd_mesh_rollout_bomb = format!(
+        r#"<mujoco><option iterations="0" ls_iterations="0" ccd_iterations="1"/><asset><mesh name="p" vertex="{ring500}"/><hfield name="hf" nrow="2" ncol="2" size="1 1 1 0.1"/></asset><worldbody><geom name="ghf" type="hfield" hfield="hf"/><body><geom name="gm1" type="mesh" mesh="p"/></body><body><geom name="gb" type="box" size="1 1 1"/></body></worldbody><contact><pair geom1="gm1" geom2="gb"/><pair geom1="gm1" geom2="ghf"/></contact></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_step_rollout",
+            json!({ "xml": multiccd_mesh_rollout_bomb, "n_steps": 100 })
+        )
+        .contains("rollout work")
+    );
+    let hfield_mesh_dist_sensor_bomb = format!(
+        r#"<mujoco><option iterations="0" ls_iterations="0" ccd_iterations="1"/><asset><mesh name="p" vertex="{ring500}"/><hfield name="hf" nrow="4" ncol="4" size="1 1 1 0.1"/></asset><worldbody><geom name="ghf" type="hfield" hfield="hf"/><body><geom name="gm" type="mesh" mesh="p"/></body></worldbody><sensor><distance geom1="ghf" geom2="gm"/></sensor></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": hfield_mesh_dist_sensor_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

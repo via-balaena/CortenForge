@@ -415,6 +415,7 @@ struct XmlSafetyState {
     cur_spatial_geom_run: u64,
     raw_spatial_chain_ops: u64,
     has_tendon_armature: bool,
+    has_tendon_actfrclimit: bool,
     has_act_damp_or_arm: bool,
     has_adhesion: bool,
     raw_actuators: u64,
@@ -1166,7 +1167,8 @@ fn record_adhesion_and_armature_flags(
         }
     }
     let is_act = is_actuator_tag(tag);
-    if matches!(tag, "spatial" | "fixed" | "tendon") || is_act {
+    let is_tendon = matches!(tag, "spatial" | "fixed" | "tendon");
+    if is_tendon || is_act {
         for (k, v) in attrs {
             match k.as_str() {
                 "armature" => {
@@ -1176,6 +1178,19 @@ fn record_adhesion_and_armature_flags(
                         if is_act {
                             state.has_act_damp_or_arm = true;
                         }
+                    }
+                }
+                "actuatorfrclimited" if is_tendon => {
+                    reject_xml_entity("tendon.actuatorfrclimited", v)?;
+                    let trimmed = v.trim();
+                    if trimmed.eq_ignore_ascii_case("true") || trimmed == "1" {
+                        state.has_tendon_actfrclimit = true;
+                    }
+                }
+                "actuatorfrcrange" if is_tendon => {
+                    reject_xml_entity("tendon.actuatorfrcrange", v)?;
+                    if v.split_whitespace().any(|t| t.parse::<f64>() != Ok(0.0)) {
+                        state.has_tendon_actfrclimit = true;
                     }
                 }
                 "damping" if is_act => {
@@ -2421,10 +2436,22 @@ fn check_flex_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Resul
     }
     state.raw_flexes = state.raw_flexes.saturating_add(1);
     check_flex_element_tokens(attrs, 1, false, state)?;
+    let mut explicit_verts: u64 = 0;
     for (_, raw) in attrs.iter().filter(|(k, _)| k == "vertex") {
         reject_xml_entity("flex.vertex", raw)?;
         let verts = (raw.split_whitespace().count() as u64).div_ceil(3);
-        state.raw_flex_vertices = state.raw_flex_vertices.saturating_add(verts);
+        explicit_verts = explicit_verts.saturating_add(verts);
+    }
+    let mut body_verts: u64 = 0;
+    for (_, raw) in attrs.iter().filter(|(k, _)| k == "body") {
+        reject_xml_entity("flex.body", raw)?;
+        let bodies = raw.split_whitespace().count() as u64;
+        body_verts = body_verts.saturating_add(bodies);
+    }
+    // Centered `<flex>` omits `vertex` (or leaves it empty) and derives `nvert = vertbody.len()`.
+    let flex_verts = explicit_verts.max(body_verts);
+    if flex_verts > 0 {
+        state.raw_flex_vertices = state.raw_flex_vertices.saturating_add(flex_verts);
         if state.raw_flex_vertices > MAX_XML_FLEXCOMP_POINTS {
             return Err(ToolError::InvalidInput(format!(
                 "`<flex>` vertex count ({}) exceeds safety limit ({MAX_XML_FLEXCOMP_POINTS})",
@@ -3584,7 +3611,7 @@ fn estimate_collision_work(
             0
         });
     let mesh_work = mesh_pairs
-        .saturating_mul(ccd_iters)
+        .saturating_mul(ccd_iters.max(16))
         .saturating_mul(deferred_mesh_verts.max(1));
     (collision_geom_ops, epa_work.saturating_add(mesh_work))
 }
@@ -3742,10 +3769,13 @@ struct SparseJacobianStats {
     discrete_rank1_nnz: u64,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn estimate_velocity_deriv_work(
     state: &XmlSafetyState,
     total_bodies: u64,
     total_dofs: u64,
+    eff_tendons: u64,
+    eff_actuators: u64,
     sparse: SparseJacobianStats,
     jac_width: u64,
 ) -> u64 {
@@ -3761,6 +3791,20 @@ fn estimate_velocity_deriv_work(
         12
     } else {
         6
+    };
+    // `tendon_act_frc_clamped` scans `0..nactuator` (evaluating `sin()` for `dcmotor`) per
+    // actuator (up to 3x under `discrete`, 1x under `implicit`/`implicitfast`) when any tendon
+    // has `tendon_actfrclimited`.
+    let tendon_clamp_work = if state.has_tendon_actfrclimit
+        && eff_tendons > 0
+        && eff_actuators > 0
+        && (state.option_is_discrete || state.option_is_implicit || state.option_is_implicitfast)
+    {
+        eff_actuators
+            .saturating_mul(eff_actuators)
+            .saturating_mul(32)
+    } else {
+        0
     };
     if state.option_is_implicit || state.option_is_implicitfast {
         let fluid_work = if has_fluid {
@@ -3787,11 +3831,17 @@ fn estimate_velocity_deriv_work(
         fluid_work
             .saturating_add(act_ten_work)
             .saturating_add(rne_vel_work)
-    } else if state.option_is_discrete && has_fluid {
-        eff_fluid_ellip
-            .saturating_mul(18)
-            .saturating_add(total_bodies.saturating_mul(box_fluid_factor))
-            .saturating_mul(fluid_jac_ops)
+            .saturating_add(tendon_clamp_work)
+    } else if state.option_is_discrete {
+        let fluid_work = if has_fluid {
+            eff_fluid_ellip
+                .saturating_mul(18)
+                .saturating_add(total_bodies.saturating_mul(box_fluid_factor))
+                .saturating_mul(fluid_jac_ops)
+        } else {
+            0
+        };
+        fluid_work.saturating_add(tendon_clamp_work)
     } else {
         0
     }
@@ -3803,7 +3853,9 @@ const fn estimate_discrete_flex_work(
     sparse: SparseJacobianStats,
     max_contacts: u64,
 ) -> (u64, u64) {
-    if !state.option_is_discrete || (flex.total_flex_verts == 0 && flex.eff_interp_flex_work == 0) {
+    if !state.option_is_discrete
+        || (state.raw_flexes == 0 && flex.total_flex_verts == 0 && flex.eff_interp_flex_work == 0)
+    {
         return (0, 0);
     }
     let chain = if sparse.eff_chain_dofs > 0 {
@@ -3855,7 +3907,7 @@ const fn estimate_flex_con_and_strain_work(
     };
     // Non-disjoint flex contact `jac_sum` / `adhesion_with_scratch` sparse merge:
     // `O(ncon * (6 * nb * nv_con + 20 * nv))` covering `condim >= 4` (`nrow = 6`) and flex self-contact.
-    let flex_con_jac = if flex.total_flex_verts > 0 && max_contacts > 0 {
+    let flex_con_jac = if (state.raw_flexes > 0 || flex.total_flex_verts > 0) && max_contacts > 0 {
         let nb: u64 = if flex.eff_interp_flex_work > 0 { 54 } else { 8 };
         let prod = chain.saturating_mul(nb);
         let nv_con = if flex.total_dofs < prod {
@@ -3916,8 +3968,15 @@ fn estimate_stage_extra_work(
     } else {
         sparse.eff_chain_dofs.max(1)
     };
-    let deriv_work =
-        estimate_velocity_deriv_work(state, total_bodies, total_dofs, sparse, jac_width);
+    let deriv_work = estimate_velocity_deriv_work(
+        state,
+        total_bodies,
+        total_dofs,
+        eff_tendons,
+        eff_actuators,
+        sparse,
+        jac_width,
+    );
     let (discrete_flex_step, discrete_flex_lr) =
         estimate_discrete_flex_work(state, flex, sparse, max_contacts);
     let (flex_con_jac, flexstrain_jac) =
@@ -4640,11 +4699,21 @@ fn check_sensor_work_budget(
     } else {
         0
     };
+    // `geom_distance_pair` dispatches `Hfield × Mesh` to `convex_hfield` -> `sub_convex` ->
+    // MultiCCD `polygon_clip` (`O(V^2)` per prism, even during `<lengthrange>`).
+    let hfield_mesh_sensor_cost = if max_hfield_prisms > 0 && eff_max_mesh_vertices > 0 {
+        max_hfield_prisms
+            .saturating_mul(eff_max_mesh_vertices)
+            .saturating_mul(eff_max_mesh_vertices)
+    } else {
+        0
+    };
     let pair_geom_cost = max_hfield_prisms
         .max(1)
         .saturating_mul(ccd_iters)
         .saturating_mul(support_cost.max(ccd_iters))
-        .max(sdf_sensor_cost);
+        .max(sdf_sensor_cost)
+        .max(hfield_mesh_sensor_cost);
     let eff_body_dist = state.raw_body_distance_sensors.saturating_mul(rep);
     let eff_geom_dist = state.raw_geom_distance_sensors.saturating_mul(rep);
     let body_dist_work = eff_body_dist
@@ -4970,12 +5039,13 @@ impl McpTool for SimInspectModelTool {
 
     fn call(&self, ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
         let req: SimInspectArgs = parse_args(args)?;
-        let (model, _) = load_model_from_args(
+        let (model, work_profile) = load_model_from_args(
             ctx,
             req.xml.as_deref(),
             req.path.as_deref(),
             req.format.as_deref(),
         )?;
+        check_compiled_step_work_budget(&model, work_profile)?;
         let mut data = make_checked_data(&model)?;
         catch_sim_panic("forward pass failed", || {
             bridge::forward_checked(&model, &mut data)
@@ -5118,6 +5188,7 @@ impl McpTool for SimStepRolloutTool {
             req.format.as_deref(),
         )?;
         let mut data = make_checked_data(&model)?;
+        check_compiled_step_work_budget(&model, work_profile)?;
         check_rollout_work_budget(&model, req.n_steps, work_profile, 0)?;
 
         apply_checked_slice("qpos", req.qpos.as_deref(), &mut data.qpos)?;
@@ -5265,6 +5336,100 @@ fn execute_rollout_steps(
     ))
 }
 
+fn estimate_model_multiccd_work(model: &MjModel) -> u64 {
+    if model.nmesh <= 0 {
+        return 0;
+    }
+    let mesh_t = mujoco::GeomType::Mesh as i32;
+    let box_t = mujoco::GeomType::Box as i32;
+    let cyl_t = mujoco::GeomType::Cylinder as i32;
+    let hf_t = mujoco::GeomType::Hfield as i32;
+    let ngeom = usize::try_from(model.ngeom).unwrap_or(0);
+    let mut mesh_geoms: u64 = 0;
+    let mut face_geoms: u64 = 0;
+    let mut hfield_geoms: u64 = 0;
+    for &gt in model.geom_type.iter().take(ngeom) {
+        if gt == mesh_t {
+            mesh_geoms = mesh_geoms.saturating_add(1);
+        } else if gt == hf_t {
+            hfield_geoms = hfield_geoms.saturating_add(1);
+        } else if gt == box_t || gt == cyl_t {
+            face_geoms = face_geoms.saturating_add(1);
+        }
+    }
+    if mesh_geoms == 0 {
+        return 0;
+    }
+    let hfield_assets = usize::try_from(model.nhfield).unwrap_or(0);
+    let mut max_hf_prisms: u64 = 1;
+    for h in 0..hfield_assets {
+        let nr = u64::try_from(model.hfield_nrow[h]).unwrap_or(0);
+        let nc = u64::try_from(model.hfield_ncol[h]).unwrap_or(0);
+        let prisms = nr
+            .saturating_sub(1)
+            .saturating_mul(nc.saturating_sub(1))
+            .saturating_mul(2);
+        max_hf_prisms = max_hf_prisms.max(prisms);
+    }
+    let npair = usize::try_from(model.npair).unwrap_or(0);
+    let mut exp_mesh_mesh: u64 = 0;
+    let mut exp_mesh_other: u64 = 0;
+    let mut exp_mesh_hf: u64 = 0;
+    for p in 0..npair {
+        let g1 = usize::try_from(model.pair_geom1[p]).unwrap_or(usize::MAX);
+        let g2 = usize::try_from(model.pair_geom2[p]).unwrap_or(usize::MAX);
+        let (Some(&t1), Some(&t2)) = (model.geom_type.get(g1), model.geom_type.get(g2)) else {
+            continue;
+        };
+        if t1 == mesh_t && t2 == mesh_t {
+            exp_mesh_mesh = exp_mesh_mesh.saturating_add(1);
+        } else if (t1 == mesh_t && t2 == hf_t) || (t2 == mesh_t && t1 == hf_t) {
+            exp_mesh_hf = exp_mesh_hf.saturating_add(1);
+        } else if (t1 == mesh_t && (t2 == box_t || t2 == cyl_t))
+            || (t2 == mesh_t && (t1 == box_t || t1 == cyl_t))
+        {
+            exp_mesh_other = exp_mesh_other.saturating_add(1);
+        }
+    }
+    let mesh_mesh_pairs = mesh_geoms
+        .saturating_mul(mesh_geoms.saturating_sub(1))
+        .saturating_div(2)
+        .saturating_add(exp_mesh_mesh);
+    let mesh_hf_prisms = mesh_geoms
+        .saturating_mul(hfield_geoms)
+        .saturating_add(exp_mesh_hf)
+        .saturating_mul(max_hf_prisms);
+    let mesh_face_pairs = mesh_mesh_pairs
+        .saturating_add(mesh_geoms.saturating_mul(face_geoms))
+        .saturating_add(exp_mesh_other)
+        .saturating_add(mesh_hf_prisms);
+    let npoly = u64::try_from(model.npolygonmax).unwrap_or(0);
+    let ndeg = u64::try_from(model.nmeshdegmax).unwrap_or(0);
+    // MultiCCD `polygon_clip` (`O(npolygonmax^2)`) on `Mesh × {Mesh, Box, Cylinder, Hfield}`
+    // pairs, plus `aligned_faces` / `aligned_face_edge` (`O(nmeshdegmax^2)` on `Mesh × Mesh`).
+    let clip_cost = npoly
+        .saturating_mul(npoly)
+        .saturating_mul(16)
+        .saturating_add(ndeg.saturating_mul(16));
+    let deg_sq_cost = ndeg.saturating_mul(ndeg).saturating_mul(16);
+    mesh_face_pairs
+        .saturating_mul(clip_cost)
+        .saturating_add(mesh_mesh_pairs.saturating_mul(deg_sq_cost))
+}
+
+fn check_compiled_step_work_budget(
+    model: &MjModel,
+    work_profile: XmlStepWorkProfile,
+) -> Result<(), ToolError> {
+    let step_work = estimate_rollout_step_work(model, work_profile, 0);
+    if step_work > MAX_SIM_STEP_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated compiled per-step simulation work ({step_work}) exceeds safety limit ({MAX_SIM_STEP_WORK})"
+        )));
+    }
+    Ok(())
+}
+
 fn estimate_rollout_step_work(
     model: &MjModel,
     work_profile: XmlStepWorkProfile,
@@ -5351,6 +5516,7 @@ fn estimate_rollout_step_work(
     let collision_step_work = coll_geom_ops
         .saturating_mul(GEOM_OP_WORK_WEIGHT)
         .saturating_add(work_profile.collision_fma_work)
+        .saturating_add(estimate_model_multiccd_work(model))
         .saturating_mul(coll_stages);
     1_u64.max(
         collision_step_work
