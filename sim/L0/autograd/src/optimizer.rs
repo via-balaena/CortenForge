@@ -316,7 +316,17 @@ fn adam_update(
             v[i].sqrt() / bc2.sqrt()
         };
 
-        params[i] += direction * lr * (m_hat / (v_hat_sqrt + eps));
+        // Preserve standard `(direction * lr * m_hat) / denom` rounding for
+        // normal finite values (bit-identical to baseline Adam trajectories),
+        // falling back to `direction * lr * (m_hat / denom)` only when
+        // `direction * lr * m_hat` overflows.
+        let num = direction * lr * m_hat;
+        let denom = v_hat_sqrt + eps;
+        params[i] += if num.is_finite() {
+            num / denom
+        } else {
+            direction * lr * (m_hat / denom)
+        };
     }
 }
 
