@@ -364,7 +364,10 @@ const fn min_or_nan(a: f64, b: f64) -> f64 {
 /// Maximum per-vertex velocity magnitude over a flat `[3·N]` velocity
 /// buffer. Propagates `NaN` if any velocity component is non-finite.
 fn max_vertex_velocity(v_flat: &[f64]) -> f64 {
-    debug_assert!(v_flat.len().is_multiple_of(3));
+    debug_assert!(
+        v_flat.len().is_multiple_of(3),
+        "flat velocity buffer length must be a multiple of 3",
+    );
     let mut max = 0.0_f64;
     let n_vertices = v_flat.len() / 3;
     for v in 0..n_vertices {
@@ -389,7 +392,10 @@ fn max_vertex_velocity(v_flat: &[f64]) -> f64 {
 /// step) are excluded so the mean tracks the actual sphere body, not the
 /// static auto-pinned orphan cohort.
 fn mean_referenced_z(x_flat: &[f64], referenced: &[VertexId]) -> f64 {
-    debug_assert!(x_flat.len().is_multiple_of(3));
+    debug_assert!(
+        x_flat.len().is_multiple_of(3),
+        "flat position buffer length must be a multiple of 3",
+    );
     let z_sum: f64 = referenced
         .iter()
         .map(|&v| x_flat[3 * (v as usize) + 2])
@@ -404,7 +410,10 @@ fn mean_referenced_z(x_flat: &[f64], referenced: &[VertexId]) -> f64 {
 /// `p.z < d̂`). Restricting to referenced vertices avoids tracking
 /// auto-pinned orphans whose `z` stays at the release-height initial.
 fn min_referenced_z(x_flat: &[f64], referenced: &[VertexId]) -> f64 {
-    debug_assert!(x_flat.len().is_multiple_of(3));
+    debug_assert!(
+        x_flat.len().is_multiple_of(3),
+        "flat position buffer length must be a multiple of 3",
+    );
     referenced
         .iter()
         .map(|&v| x_flat[3 * (v as usize) + 2])

@@ -296,7 +296,11 @@ fn build_params() -> LatticeParams {
 /// `Ok(())`. `density_at(p)` delegates to the wrapped density map at
 /// the gradient endpoints, matching `Gradient::evaluate` exactly.
 fn verify_params_validate(params: &LatticeParams) {
-    assert_eq!(params.lattice_type, LatticeType::OctetTruss);
+    assert_eq!(
+        params.lattice_type,
+        LatticeType::OctetTruss,
+        "density_gradient fixture should use OctetTruss lattice type",
+    );
     assert_relative_eq!(params.cell_size, CELL_SIZE, epsilon = TIGHT_TOL);
     assert_relative_eq!(params.strut_thickness, STRUT_THICKNESS, epsilon = TIGHT_TOL,);
     assert!(
@@ -446,7 +450,10 @@ fn verify_per_beam_r1_density_anchor(beam_data: &BeamLatticeData) -> R1Stats {
         EXPECTED_BEAM_COUNT,
         "every beam must be classified into exactly one of bottom / top",
     );
-    assert!(bottom_count > 0 && top_count > 0);
+    assert!(
+        bottom_count > 0 && top_count > 0,
+        "both bottom ({bottom_count}) and top ({top_count}) z-strata must be non-empty",
+    );
 
     let bottom_mean = bottom_sum / bottom_count as f64;
     let top_mean = top_sum / top_count as f64;
@@ -481,7 +488,11 @@ fn verify_per_beam_r1_density_anchor(beam_data: &BeamLatticeData) -> R1Stats {
          (iz=3 stratum, r1 ≈ 0.2012)",
     );
     // Sanity tolerance on max_at_high_z lower bound (analytical 0.2012).
-    assert!((max_at_high_z - four_radii[3]).abs() < SPOT_TOL);
+    assert!(
+        (max_at_high_z - four_radii[3]).abs() < SPOT_TOL,
+        "max_at_high_z ({max_at_high_z}) should match top stratum radius ({}) within {SPOT_TOL}",
+        four_radii[3],
+    );
 
     R1Stats {
         bottom_count,

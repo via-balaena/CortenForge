@@ -109,12 +109,16 @@ pub(super) fn residual_into(
     r: &mut [f64],
 ) {
     let _t = crate::profile::Timer::start(crate::profile::Phase::ResidualForm);
-    debug_assert_eq!(x_curr.len(), r.len());
-    debug_assert_eq!(x_prev.len(), r.len());
-    debug_assert_eq!(v_prev.len(), r.len());
-    debug_assert_eq!(f_int.len(), r.len());
-    debug_assert_eq!(f_ext.len(), r.len());
-    debug_assert_eq!(mass_per_dof.len(), r.len());
+    debug_assert_eq!(x_curr.len(), r.len(), "x_curr length must match residual");
+    debug_assert_eq!(x_prev.len(), r.len(), "x_prev length must match residual");
+    debug_assert_eq!(v_prev.len(), r.len(), "v_prev length must match residual");
+    debug_assert_eq!(f_int.len(), r.len(), "f_int length must match residual");
+    debug_assert_eq!(f_ext.len(), r.len(), "f_ext length must match residual");
+    debug_assert_eq!(
+        mass_per_dof.len(),
+        r.len(),
+        "mass_per_dof length must match residual"
+    );
     let dt2 = dt * dt;
     for i in 0..r.len() {
         let x_hat = dt.mul_add(v_prev[i], x_prev[i]);
@@ -240,7 +244,11 @@ pub(super) fn triplets_with_diagonal_offset(
 /// contact-dispatch step. Negligible vs FEM assembly even at the
 /// Hertzian fixture's finest-level scale.
 pub(super) fn slice_to_vec3s(x_flat: &[f64]) -> Vec<Vec3> {
-    debug_assert!(x_flat.len().is_multiple_of(3));
+    debug_assert!(
+        x_flat.len().is_multiple_of(3),
+        "flat position slice length {} must be a multiple of 3",
+        x_flat.len()
+    );
     let n = x_flat.len() / 3;
     let mut out = Vec::with_capacity(n);
     for v in 0..n {

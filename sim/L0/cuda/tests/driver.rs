@@ -388,7 +388,10 @@ fn refusal(stream: &Stream, function: &Function, grid: Grid, args: &[Arg<'_>]) -
     // SAFETY: the launch is refused before it reaches the driver.
     match unsafe { stream.launch(function, grid, args) } {
         Err(Error::Launch { function, message }) => {
-            assert_eq!(function, "axpy");
+            assert_eq!(
+                function, "axpy",
+                "refusal error must report axpy kernel name"
+            );
             message
         }
         other => panic!("{other:?}"),

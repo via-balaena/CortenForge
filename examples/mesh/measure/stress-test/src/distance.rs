@@ -624,8 +624,16 @@ pub fn run() -> Result<()> {
     print_summary(&cube_a, &cube_b, &p2p, hausdorff);
 
     let combined = build_combined(&cube_a, &cube_b);
-    assert_eq!(combined.vertices.len(), COMBINED_VERT_COUNT);
-    assert_eq!(combined.faces.len(), COMBINED_FACE_COUNT);
+    assert_eq!(
+        combined.vertices.len(),
+        COMBINED_VERT_COUNT,
+        "combined two-cube mesh vertex count should equal COMBINED_VERT_COUNT",
+    );
+    assert_eq!(
+        combined.faces.len(),
+        COMBINED_FACE_COUNT,
+        "combined two-cube mesh face count should equal COMBINED_FACE_COUNT",
+    );
 
     let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("out");
     std::fs::create_dir_all(&out_dir)?;

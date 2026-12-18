@@ -317,7 +317,11 @@ fn build_grid(s: &SphereSdf) -> Vec<GridSample> {
 /// function does NOT re-derive `SphereSdf::eval`'s own `‖p‖ − r`
 /// expression, which would be vacuous.)
 fn verify_grid_consistency(grid: &[GridSample]) -> (usize, usize, usize) {
-    assert_eq!(grid.len(), GRID_TOTAL);
+    assert_eq!(
+        grid.len(),
+        GRID_TOTAL,
+        "grid sample count should equal GRID_TOTAL",
+    );
 
     let mut interior = 0usize;
     let mut surface = 0usize;
@@ -348,7 +352,11 @@ fn verify_grid_consistency(grid: &[GridSample]) -> (usize, usize, usize) {
         }
     }
 
-    assert_eq!(interior + surface + exterior, GRID_TOTAL);
+    assert_eq!(
+        interior + surface + exterior,
+        GRID_TOTAL,
+        "grid sign buckets should partition GRID_TOTAL",
+    );
     (interior, surface, exterior)
 }
 
@@ -414,7 +422,11 @@ fn axis_derivative(eval: &[f64], i: usize, axis_idx: usize, stride: usize) -> f6
 /// secondary smoothing-error dip near the origin shell where curved
 /// shells are sampled at coarse spacing.
 fn finite_difference_grad_magnitude(eval: &[f64]) -> Vec<f32> {
-    assert_eq!(eval.len(), GRID_TOTAL);
+    assert_eq!(
+        eval.len(),
+        GRID_TOTAL,
+        "eval sample buffer length should equal GRID_TOTAL",
+    );
     let mut out = Vec::with_capacity(GRID_TOTAL);
     for ix in 0..GRID_RES {
         for iy in 0..GRID_RES {
@@ -460,7 +472,11 @@ fn finite_difference_grad_magnitude(eval: &[f64]) -> Vec<f32> {
 ///   field sampled at coarse spacing under-resolves the true
 ///   gradient.
 fn verify_fd_gradient_magnitude(grid: &[GridSample], fd_grad_mag: &[f32]) {
-    assert_eq!(fd_grad_mag.len(), grid.len());
+    assert_eq!(
+        fd_grad_mag.len(),
+        grid.len(),
+        "FD gradient magnitude count should match grid sample count",
+    );
 
     for (i, &m) in fd_grad_mag.iter().enumerate() {
         assert!(m.is_finite(), "fd_grad_mag[{i}] = {m} not finite");

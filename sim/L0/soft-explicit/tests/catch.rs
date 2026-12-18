@@ -296,7 +296,7 @@ fn rest_on_the_pad(mass: f64, transverse: f64, axial: f64) -> (f64, f64, f64, f6
         .filter(|(p, _)| p[2] == PAD_HEIGHT)
         .map(|(_, u)| u[2])
         .collect();
-    assert_eq!(tops.len(), 9);
+    assert_eq!(tops.len(), 9, "pad top face should have 9 vertices");
     let top = tops.iter().sum::<f64>() / 9.0;
     let (_, state) = stepper.body().unwrap();
     let body_drop = PAD_HEIGHT + base - state.pose.tz;

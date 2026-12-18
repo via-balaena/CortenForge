@@ -11,7 +11,10 @@
 /// Returns the interpolated radius at the given z (clamped to station range).
 pub fn loft_radius_at(stations: &[[f64; 2]], z: f64) -> f64 {
     let n = stations.len();
-    debug_assert!(n >= 2);
+    debug_assert!(
+        n >= 2,
+        "loft_radius_at requires at least 2 stations, got {n}"
+    );
 
     let z_clamped = z.clamp(stations[0][0], stations[n - 1][0]);
 
@@ -47,7 +50,10 @@ pub fn loft_radius_at(stations: &[[f64; 2]], z: f64) -> f64 {
 /// range and across a degenerate (zero-width) span.
 pub fn loft_radius_deriv(stations: &[[f64; 2]], z: f64) -> f64 {
     let n = stations.len();
-    debug_assert!(n >= 2);
+    debug_assert!(
+        n >= 2,
+        "loft_radius_deriv requires at least 2 stations, got {n}"
+    );
 
     let z_clamped = z.clamp(stations[0][0], stations[n - 1][0]);
 

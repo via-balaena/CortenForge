@@ -220,7 +220,10 @@ fn verify_builder_chain(params: &LatticeParams) {
     );
     assert_relative_eq!(params.cell_size, CELL_SIZE, epsilon = TIGHT_TOL);
     assert_relative_eq!(params.density, DENSITY, epsilon = TIGHT_TOL);
-    assert_eq!(params.resolution, RESOLUTION);
+    assert_eq!(
+        params.resolution, RESOLUTION,
+        "with_resolution should set params.resolution",
+    );
 }
 
 // =============================================================================

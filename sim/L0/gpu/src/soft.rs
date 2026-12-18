@@ -134,10 +134,22 @@ struct StepValues {
     _end: [f32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<Node>() == 68);
-const _: () = assert!(std::mem::size_of::<Element>() == 80);
-const _: () = assert!(std::mem::size_of::<Constants>() == 96);
-const _: () = assert!(std::mem::size_of::<StepValues>() == 96);
+const _: () = assert!(
+    std::mem::size_of::<Node>() == 68,
+    "Node layout must match soft.wgsl (68 bytes)"
+);
+const _: () = assert!(
+    std::mem::size_of::<Element>() == 80,
+    "Element layout must match soft.wgsl (80 bytes)"
+);
+const _: () = assert!(
+    std::mem::size_of::<Constants>() == 96,
+    "Constants layout must match soft.wgsl (96 bytes)"
+);
+const _: () = assert!(
+    std::mem::size_of::<StepValues>() == 96,
+    "StepValues layout must match soft.wgsl (96 bytes)"
+);
 
 /// A reduction (`soft.wgsl`'s `Reduction`).
 #[repr(C)]

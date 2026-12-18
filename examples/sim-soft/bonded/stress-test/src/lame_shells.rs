@@ -858,32 +858,107 @@ const fn verify_geometry_invariants() {
     // no-op; the const-block panics surface at compile time on a
     // regression and the source location anchors the dependency on the
     // geometry constants loud and user-facing.
-    const { assert!(LAYERED_SPHERE_R_CAVITY > 0.0) };
-    const { assert!(LAYERED_SPHERE_R_CAVITY < LAYERED_SPHERE_R_INNER_OUTER) };
-    const { assert!(LAYERED_SPHERE_R_INNER_OUTER < LAYERED_SPHERE_R_OUTER_INNER) };
-    const { assert!(LAYERED_SPHERE_R_OUTER_INNER < LAYERED_SPHERE_R_OUTER) };
-    const { assert!(LAYERED_SPHERE_BBOX_HALF_EXTENT > LAYERED_SPHERE_R_OUTER) };
-    const { assert!(PRESSURE > 0.0) };
+    const {
+        assert!(
+            LAYERED_SPHERE_R_CAVITY > 0.0,
+            "cavity radius must be positive"
+        );
+    };
+    const {
+        assert!(
+            LAYERED_SPHERE_R_CAVITY < LAYERED_SPHERE_R_INNER_OUTER,
+            "cavity radius must be less than inner shell outer radius"
+        );
+    };
+    const {
+        assert!(
+            LAYERED_SPHERE_R_INNER_OUTER < LAYERED_SPHERE_R_OUTER_INNER,
+            "inner shell outer radius must be less than outer shell inner radius"
+        );
+    };
+    const {
+        assert!(
+            LAYERED_SPHERE_R_OUTER_INNER < LAYERED_SPHERE_R_OUTER,
+            "outer shell inner radius must be less than outer sphere radius"
+        );
+    };
+    const {
+        assert!(
+            LAYERED_SPHERE_BBOX_HALF_EXTENT > LAYERED_SPHERE_R_OUTER,
+            "bounding box half-extent must exceed outer sphere radius"
+        );
+    };
+    const { assert!(PRESSURE > 0.0, "internal pressure must be positive") };
     // Decision J 1×/2×/1× symmetry + ordering: outer = inner < middle.
-    const { assert!(MU_INNER == MU_OUTER) };
-    const { assert!(LAMBDA_INNER == LAMBDA_OUTER) };
-    const { assert!(MU_INNER < MU_MIDDLE) };
-    const { assert!(LAMBDA_INNER < LAMBDA_MIDDLE) };
+    const {
+        assert!(
+            MU_INNER == MU_OUTER,
+            "inner and outer shear moduli must match"
+        );
+    };
+    const {
+        assert!(
+            LAMBDA_INNER == LAMBDA_OUTER,
+            "inner and outer lambdas must match"
+        );
+    };
+    const {
+        assert!(
+            MU_INNER < MU_MIDDLE,
+            "middle shell must have larger shear modulus"
+        );
+    };
+    const {
+        assert!(
+            LAMBDA_INNER < LAMBDA_MIDDLE,
+            "middle shell must have larger lambda"
+        );
+    };
     // λ = 4 μ ⇒ ν = 0.4 compressible regime per IV-3 + IV-5 deviation
     // from Decision J's near-incompressible Ecoflex (recovered at
     // Phase H Tet10 + F-bar).
-    const { assert!(LAMBDA_INNER == 4.0 * MU_INNER) };
-    const { assert!(LAMBDA_MIDDLE == 4.0 * MU_MIDDLE) };
-    const { assert!(LAMBDA_OUTER == 4.0 * MU_OUTER) };
+    const {
+        assert!(
+            LAMBDA_INNER == 4.0 * MU_INNER,
+            "inner shell must satisfy lambda == 4 * mu"
+        );
+    };
+    const {
+        assert!(
+            LAMBDA_MIDDLE == 4.0 * MU_MIDDLE,
+            "middle shell must satisfy lambda == 4 * mu"
+        );
+    };
+    const {
+        assert!(
+            LAMBDA_OUTER == 4.0 * MU_OUTER,
+            "outer shell must satisfy lambda == 4 * mu"
+        );
+    };
     // Cell size + bbox margin sanity: the BCC + stuffing pipeline
     // requires `bbox_half_extent / cell_size ≥ ~6` for stable surface
     // resolution (per Phase 3 / IV-4 canonical).
-    const { assert!(CELL_SIZE > 0.0) };
-    const { assert!(LAYERED_SPHERE_BBOX_HALF_EXTENT / CELL_SIZE >= 6.0) };
+    const { assert!(CELL_SIZE > 0.0, "BCC CELL_SIZE must be positive") };
+    const {
+        assert!(
+            LAYERED_SPHERE_BBOX_HALF_EXTENT / CELL_SIZE >= 6.0,
+            "bbox half-extent to cell-size ratio must be at least 6"
+        );
+    };
     // PHI threshold ordering (re-asserts the `LayeredScalarField`
     // constructor's strict-monotone-increasing thresholds invariant).
-    const { assert!(PHI_INNER_THRESHOLD < PHI_MIDDLE_THRESHOLD) };
-    const { assert!(PHI_MIDDLE_THRESHOLD < 0.0) };
+    const {
+        assert!(
+            PHI_INNER_THRESHOLD < PHI_MIDDLE_THRESHOLD,
+            "PHI_INNER_THRESHOLD must be strictly less than PHI_MIDDLE_THRESHOLD"
+        );
+    };
+    const {
+        assert!(
+            PHI_MIDDLE_THRESHOLD < 0.0,
+            "PHI_MIDDLE_THRESHOLD must lie inside the body (< 0)"
+        );
+    };
 }
 
 // =============================================================================

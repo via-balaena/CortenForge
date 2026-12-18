@@ -177,7 +177,11 @@ fn assert_every_sample_is_the_boxs(cuboid: Cuboid, baked: &BakedObstacle) {
             assert!((value - exact).abs() < MATCH, "{p}: {value} {exact}");
         }
     }
-    assert!(kept > 0 && kept < baked.fine.map.len());
+    assert!(
+        kept > 0 && kept < baked.fine.map.len(),
+        "sparse fine grid must keep some bricks and skip others (kept={kept}, map_len={})",
+        baked.fine.map.len()
+    );
 }
 
 #[test]

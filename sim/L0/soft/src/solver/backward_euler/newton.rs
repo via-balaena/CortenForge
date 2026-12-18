@@ -199,7 +199,7 @@ where
     #[allow(clippy::similar_names, clippy::cast_possible_truncation)]
     pub(super) fn check_validity_at_step_start(&self, x_curr: &[f64]) -> Result<(), SolverFailure> {
         let _t = crate::profile::Timer::start(crate::profile::Phase::ValidityCheck);
-        debug_assert_eq!(x_curr.len(), self.n_dof);
+        debug_assert_eq!(x_curr.len(), self.n_dof, "x_curr length must match n_dof");
         let materials = self.mesh.materials();
         // A gate that silently skips tets fails open, so the loop's extent is
         // asserted against the MESH rather than against a sibling cache. (It used
@@ -668,7 +668,7 @@ where
     /// Reads only the entries at `self.free_dof_indices`; pinned-DOF
     /// residual entries are excluded from the convergence test.
     fn free_residual_norm(&self, r_full: &[f64]) -> f64 {
-        debug_assert_eq!(r_full.len(), self.n_dof);
+        debug_assert_eq!(r_full.len(), self.n_dof, "r_full length must match n_dof");
         self.free_dof_indices
             .iter()
             .map(|&idx| r_full[idx] * r_full[idx])
@@ -1138,8 +1138,12 @@ where
         r_norm: f64,
         newton_iter: usize,
     ) -> Result<Vec<f64>, ArmijoStallInfo> {
-        debug_assert_eq!(x_curr.len(), self.n_dof);
-        debug_assert_eq!(delta_free.len(), self.n_free);
+        debug_assert_eq!(x_curr.len(), self.n_dof, "x_curr length must match n_dof");
+        debug_assert_eq!(
+            delta_free.len(),
+            self.n_free,
+            "delta_free length must match n_free"
+        );
         let mut alpha = 1.0;
         // trial_x is initialized from x_curr each iteration via the free-DOF
         // re-write below; pre-allocate the buffer once and reuse across

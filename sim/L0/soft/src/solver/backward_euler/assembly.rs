@@ -254,8 +254,8 @@ where
         f_int: &mut [f64],
     ) {
         let _t = crate::profile::Timer::start(crate::profile::Phase::AssembleForce);
-        debug_assert_eq!(x_curr.len(), self.n_dof);
-        debug_assert_eq!(f_int.len(), self.n_dof);
+        debug_assert_eq!(x_curr.len(), self.n_dof, "x_curr length must match n_dof");
+        debug_assert_eq!(f_int.len(), self.n_dof, "f_int length must match n_dof");
         f_int.fill(0.0);
         let materials = self.mesh.materials();
         if let Some(fbar) = &self.fbar_cache {
@@ -514,7 +514,7 @@ where
         dt: f64,
     ) -> Vec<Triplet<usize, usize, f64>> {
         let _t = crate::profile::Timer::start(crate::profile::Phase::AssembleTangent);
-        debug_assert_eq!(x_curr.len(), self.n_dof);
+        debug_assert_eq!(x_curr.len(), self.n_dof, "x_curr length must match n_dof");
         // `dt * dt` then `mass / dt2` matches the pre-commit-4 code's
         // mass-diagonal expression order (`mass_per_dof / (dt * dt)`).
         // Distinct from `mass * (1.0 / (dt * dt))` at the last bit — the
@@ -684,7 +684,10 @@ where
     )]
     #[must_use]
     pub(super) fn internal_force_tangent_matvec(&self, x: &[f64], v: &[f64]) -> Vec<f64> {
-        debug_assert!(x.len() == self.n_dof && v.len() == self.n_dof);
+        debug_assert!(
+            x.len() == self.n_dof && v.len() == self.n_dof,
+            "tangent matvec inputs x and v must have length n_dof"
+        );
         let mut out = vec![0.0_f64; self.n_dof];
 
         // Elastic tangent: for each element + each Gauss point,

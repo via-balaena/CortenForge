@@ -364,10 +364,27 @@ const fn verify_band_half_width_validity() {
     // past the body surface the inside-snap / outside-snap buckets could
     // empty. The `const { ... }` blocks panic at compile time on a
     // regression, anchoring the dependency loud and user-facing.
-    const { assert!(BAND_HALF_WIDTH > 0.0) };
-    const { assert!(BAND_HALF_WIDTH.is_finite()) };
-    const { assert!(R_INTERFACE - BAND_HALF_WIDTH > 0.0) };
-    const { assert!(R_INTERFACE + BAND_HALF_WIDTH < R_OUTER) };
+    const {
+        assert!(BAND_HALF_WIDTH > 0.0, "BAND_HALF_WIDTH must be positive");
+    };
+    const {
+        assert!(
+            BAND_HALF_WIDTH.is_finite(),
+            "BAND_HALF_WIDTH must be finite"
+        );
+    };
+    const {
+        assert!(
+            R_INTERFACE - BAND_HALF_WIDTH > 0.0,
+            "inner blend band edge must stay positive"
+        );
+    };
+    const {
+        assert!(
+            R_INTERFACE + BAND_HALF_WIDTH < R_OUTER,
+            "outer blend band edge must stay inside R_OUTER"
+        );
+    };
 }
 
 // =============================================================================

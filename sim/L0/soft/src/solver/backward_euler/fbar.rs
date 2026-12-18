@@ -140,7 +140,11 @@ impl FbarCache {
     {
         let n_vertices = mesh.n_vertices();
         let n_tets = mesh.n_tets();
-        debug_assert_eq!(geometries.len(), n_tets);
+        debug_assert_eq!(
+            geometries.len(),
+            n_tets,
+            "element geometries length must match mesh tet count"
+        );
         let mut nodal_volume = vec![0.0; n_vertices];
         let mut incident: Vec<Vec<(TetId, u8)>> = vec![Vec::new(); n_vertices];
         for tet_id in 0..n_tets as TetId {

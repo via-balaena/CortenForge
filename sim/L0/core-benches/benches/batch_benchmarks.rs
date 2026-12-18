@@ -74,7 +74,7 @@ fn bench_step_all(c: &mut Criterion) {
                     let failed = batch
                         .step(None, steps_per_iter, Stage::None)
                         .expect("MjBatch step");
-                    assert_eq!(failed, 0);
+                    assert_eq!(failed, 0, "MjBatch step failed in {failed} env(s)");
                 });
             },
         );

@@ -48,8 +48,8 @@ use mesh_types::{IndexedMesh, Point3, unit_cube};
 /// Returns an 11-vertex / 13-face broken mesh.
 fn build_broken_mesh() -> IndexedMesh {
     let mut mesh = unit_cube();
-    assert_eq!(mesh.vertices.len(), 8);
-    assert_eq!(mesh.faces.len(), 12);
+    assert_eq!(mesh.vertices.len(), 8, "unit cube starts with 8 vertices");
+    assert_eq!(mesh.faces.len(), 12, "unit cube starts with 12 faces");
 
     // unit_cube ordering: face[0] = [0,2,1] (dup target); face[1] = [0,3,2].
     let face0_copy = mesh.faces[0];
@@ -82,8 +82,12 @@ fn build_broken_mesh() -> IndexedMesh {
     // Defect 3: append an exact duplicate of original face[0].
     mesh.faces.push(face0_copy);
 
-    assert_eq!(mesh.vertices.len(), 11);
-    assert_eq!(mesh.faces.len(), 13);
+    assert_eq!(
+        mesh.vertices.len(),
+        11,
+        "broken mesh should have 11 vertices"
+    );
+    assert_eq!(mesh.faces.len(), 13, "broken mesh should have 13 faces");
     mesh
 }
 

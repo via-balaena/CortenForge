@@ -65,7 +65,11 @@ fn gate_single(n: usize) {
     let (tip_x, mu_grad, theta_grad) =
         build(MU0).coupled_trajectory_design_policy_friction_gradient(&LinearFeedback, &PARAMS, n);
     let oracle = build(MU0).coupled_trajectory_policy_gripped_x(&LinearFeedback, &PARAMS, n);
-    assert_eq!(theta_grad.len(), PARAMS.len());
+    assert_eq!(
+        theta_grad.len(),
+        PARAMS.len(),
+        "policy gradient length must match PARAMS"
+    );
     assert!(
         (tip_x - oracle.x).abs() < 1e-12,
         "n={n}: tape forward tip_x {tip_x} != policy-gripped rollout {}",

@@ -238,12 +238,18 @@ fn print_cross_section(shell: &IndexedMesh, z_mm: f64) {
 /// `closed_cube` topology or winding flips this.
 fn verify_before(mesh: &IndexedMesh) {
     let report = validate_mesh(mesh);
-    assert_eq!(report.vertex_count, 8);
-    assert_eq!(report.face_count, 12);
-    assert!(report.is_manifold);
+    assert_eq!(report.vertex_count, 8, "closed cube has 8 vertices");
+    assert_eq!(report.face_count, 12, "closed cube has 12 faces");
+    assert!(report.is_manifold, "closed cube should be manifold");
     assert!(report.is_watertight, "closed cube has no boundary edges");
-    assert_eq!(report.boundary_edge_count, 0);
-    assert_eq!(report.non_manifold_edge_count, 0);
+    assert_eq!(
+        report.boundary_edge_count, 0,
+        "closed cube has no boundary edges",
+    );
+    assert_eq!(
+        report.non_manifold_edge_count, 0,
+        "closed cube has no non-manifold edges",
+    );
     assert!(!report.is_inside_out, "outward winding ⇒ signed_volume > 0");
 
     let want_vol = SIDE_MM.powi(3);
@@ -254,11 +260,17 @@ fn verify_before(mesh: &IndexedMesh) {
     );
 
     let aabb = mesh.aabb();
-    assert!(aabb.min.x.abs() < 1e-12 && aabb.min.y.abs() < 1e-12 && aabb.min.z.abs() < 1e-12);
+    assert!(
+        aabb.min.x.abs() < 1e-12 && aabb.min.y.abs() < 1e-12 && aabb.min.z.abs() < 1e-12,
+        "closed cube AABB min should sit at origin; got {:?}",
+        aabb.min,
+    );
     assert!(
         (aabb.max.x - SIDE_MM).abs() < 1e-12
             && (aabb.max.y - SIDE_MM).abs() < 1e-12
             && (aabb.max.z - SIDE_MM).abs() < 1e-12,
+        "closed cube AABB max should sit at ({SIDE_MM}, {SIDE_MM}, {SIDE_MM}); got {:?}",
+        aabb.max,
     );
 }
 
@@ -312,8 +324,15 @@ fn verify_topology(
     let n_inner_verts = before.vertices.len();
     let n_inner_faces = before.faces.len();
 
-    assert_eq!(stats.inner_vertex_count, n_inner_verts);
-    assert_eq!(stats.wall_method, WallGenerationMethod::Sdf);
+    assert_eq!(
+        stats.inner_vertex_count, n_inner_verts,
+        "inner vertex count should match input vertex count",
+    );
+    assert_eq!(
+        stats.wall_method,
+        WallGenerationMethod::Sdf,
+        "high_quality preset should use SDF wall generation",
+    );
     assert_eq!(
         stats.boundary_size, 0,
         "closed input has no boundary loops → SDF rim short-circuits",
@@ -342,8 +361,13 @@ fn verify_topology(
     assert_eq!(
         shell.vertices.len(),
         n_inner_verts + stats.outer_vertex_count,
+        "shell vertices should equal inner + outer vertex counts",
     );
-    assert_eq!(shell.faces.len(), stats.total_face_count);
+    assert_eq!(
+        shell.faces.len(),
+        stats.total_face_count,
+        "shell faces should match stats.total_face_count",
+    );
     assert_eq!(
         stats.total_face_count,
         n_inner_faces + outer_face_count,
@@ -369,10 +393,16 @@ fn verify_validation(stats: &mesh_shell::ShellGenerationResult) -> Result<()> {
         validation.is_watertight,
         "SDF shell on closed input is watertight"
     );
-    assert!(validation.is_manifold);
-    assert!(validation.is_printable());
-    assert_eq!(validation.boundary_edge_count, 0);
-    assert_eq!(validation.non_manifold_edge_count, 0);
+    assert!(validation.is_manifold, "SDF shell should be manifold");
+    assert!(validation.is_printable(), "SDF shell should be printable");
+    assert_eq!(
+        validation.boundary_edge_count, 0,
+        "watertight SDF shell should have zero boundary edges",
+    );
+    assert_eq!(
+        validation.non_manifold_edge_count, 0,
+        "manifold SDF shell should have zero non-manifold edges",
+    );
     assert!(
         validation.has_consistent_winding,
         "closed-input SDF shell has no rim ⇒ no edge-direction conflict",

@@ -352,9 +352,24 @@ const fn verify_layered_field_thresholds_strictly_monotone() {
     // location anchors the dependency on threshold ordering loud and
     // user-facing. Mirrors the LayeredScalarField runtime invariant
     // (sim-soft `field/layered.rs:101-110`) at compile time.
-    const { assert!(R_INNER_OUTER < R_OUTER_INNER) };
-    const { assert!(R_OUTER_INNER < R_OUTER) };
-    const { assert!(PHI_INNER_THRESHOLD < PHI_MIDDLE_THRESHOLD) };
+    const {
+        assert!(
+            R_INNER_OUTER < R_OUTER_INNER,
+            "inner shell outer radius must be less than outer shell inner radius"
+        );
+    };
+    const {
+        assert!(
+            R_OUTER_INNER < R_OUTER,
+            "outer shell inner radius must be less than R_OUTER"
+        );
+    };
+    const {
+        assert!(
+            PHI_INNER_THRESHOLD < PHI_MIDDLE_THRESHOLD,
+            "layered scalar field thresholds must be strictly increasing"
+        );
+    };
 }
 
 // =============================================================================

@@ -597,24 +597,39 @@ const fn verify_geometry_invariants() {
     // no-op; the const-block panics surface at compile time on a
     // regression and the source location anchors the dependency on the
     // geometry constants loud and user-facing.
-    const { assert!(LENGTH > 0.0) };
-    const { assert!(BREADTH > 0.0) };
-    const { assert!(HEIGHT > 0.0) };
-    const { assert!(NX > 0) };
-    const { assert!(NY > 0) };
-    const { assert!(NZ >= 2) };
-    const { assert!(NZ.is_multiple_of(2)) };
+    const { assert!(LENGTH > 0.0, "beam LENGTH must be positive") };
+    const { assert!(BREADTH > 0.0, "beam BREADTH must be positive") };
+    const { assert!(HEIGHT > 0.0, "beam HEIGHT must be positive") };
+    const { assert!(NX > 0, "beam NX subdivision count must be positive") };
+    const { assert!(NY > 0, "beam NY subdivision count must be positive") };
+    const { assert!(NZ >= 2, "beam NZ must be at least 2 for a bilayer") };
+    const {
+        assert!(
+            NZ.is_multiple_of(2),
+            "beam NZ must be even for interface alignment"
+        );
+    };
     // Bilayer ordering: region B is strictly stiffer than region A —
     // anchored by Decision J's "2.0× multiplier" but enforced here as
     // a strict inequality so any future re-parameterisation that
     // accidentally swaps A and B fires loud at compile time. The
     // `tip_displacement_strictly_between_uniform_bounds` discriminating
     // assertion also depends on this ordering.
-    const { assert!(MU_A < MU_B) };
-    const { assert!(LAMBDA_A < LAMBDA_B) };
+    const {
+        assert!(
+            MU_A < MU_B,
+            "bilayer region B must have larger shear modulus than A"
+        );
+    };
+    const {
+        assert!(
+            LAMBDA_A < LAMBDA_B,
+            "bilayer region B must have larger lambda than A"
+        );
+    };
     // Interface plane lies strictly inside the body: `0 < H/2 < H`.
-    const { assert!(INTERFACE_Z > 0.0) };
-    const { assert!(INTERFACE_Z < HEIGHT) };
+    const { assert!(INTERFACE_Z > 0.0, "INTERFACE_Z must lie above beam bottom") };
+    const { assert!(INTERFACE_Z < HEIGHT, "INTERFACE_Z must lie below beam top") };
 }
 
 // =============================================================================
@@ -930,9 +945,21 @@ fn verify_interface_continuity_no_slip(snapshot: &SceneSnapshot, records: &[TetR
     let mid_pos = snapshot.rest_positions[mid_v];
     // Sanity: rest position is at (L/2, b/2, H/2) — IEEE-754 exact for
     // even NX/NY/NZ at our chosen geometry.
-    assert_eq!(mid_pos.x.to_bits(), (LENGTH / 2.0).to_bits());
-    assert_eq!(mid_pos.y.to_bits(), (BREADTH / 2.0).to_bits());
-    assert_eq!(mid_pos.z.to_bits(), INTERFACE_Z.to_bits());
+    assert_eq!(
+        mid_pos.x.to_bits(),
+        (LENGTH / 2.0).to_bits(),
+        "mid-beam interface vertex x should sit exactly at LENGTH / 2",
+    );
+    assert_eq!(
+        mid_pos.y.to_bits(),
+        (BREADTH / 2.0).to_bits(),
+        "mid-beam interface vertex y should sit exactly at BREADTH / 2",
+    );
+    assert_eq!(
+        mid_pos.z.to_bits(),
+        INTERFACE_Z.to_bits(),
+        "mid-beam interface vertex z should sit exactly at INTERFACE_Z",
+    );
     let mid_disp_z = snapshot.step.x_final[3 * mid_v + 2] - mid_pos.z;
     assert!(
         mid_disp_z > NON_TRIVIAL_DISP_THRESHOLD,

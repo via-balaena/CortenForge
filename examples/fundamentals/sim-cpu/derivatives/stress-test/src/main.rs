@@ -248,8 +248,8 @@ fn pendulum_with_integrator(integrator: &str) -> MjModel {
 /// Compute eigenvalues of a 2×2 matrix via the quadratic formula.
 /// Returns (λ1, λ2) as complex numbers (real, imag).
 fn eigenvalues_2x2(mat: &DMatrix<f64>) -> [(f64, f64); 2] {
-    assert_eq!(mat.nrows(), 2);
-    assert_eq!(mat.ncols(), 2);
+    assert_eq!(mat.nrows(), 2, "eigenvalues_2x2 requires a 2-row matrix");
+    assert_eq!(mat.ncols(), 2, "eigenvalues_2x2 requires a 2-column matrix");
     let m00 = mat[(0, 0)];
     let m01 = mat[(0, 1)];
     let m10 = mat[(1, 0)];
