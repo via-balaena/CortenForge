@@ -86,11 +86,11 @@ const MAX_XML_MESH_HULL_WORK: u64 = 4_194_304;
 /// Maximum `<geom type="sdf"/>` elements permitted in a model (bounds 3D octree builds).
 const MAX_XML_SDF_GEOMS: u64 = 2;
 /// Maximum vertices on a `<mesh>` when `<geom type="sdf"/>` is present.
-const MAX_XML_SDF_MESH_VERTICES: u64 = 256;
+const MAX_XML_SDF_MESH_VERTICES: u64 = 64;
 /// Maximum faces on a `<mesh>` when `<geom type="sdf"/>` is present (bounds octree BFS & SDF eval).
-const MAX_XML_SDF_MESH_FACES: u64 = 256;
+const MAX_XML_SDF_MESH_FACES: u64 = 64;
 /// Maximum `faces * sdf_geoms * compile_passes` SDF octree compilation budget.
-const MAX_XML_SDF_WORK: u64 = 256;
+const MAX_XML_SDF_WORK: u64 = 64;
 /// Maximum estimated per-step `<rangefinder>` raycast work (`rays * geoms * geom_complexity`).
 const MAX_XML_RAYCAST_OPS: u64 = 2_000_000;
 /// Maximum estimated per-step geometric distance / tactile sensor work.
@@ -205,16 +205,20 @@ struct SolverMode {
 struct XmlStepWorkProfile {
     /// Expensive geometric sensor/raycast ops per step (`ray_triangle`, GJK, Hausdorff).
     sensor_geom_ops: u64,
-    /// Expensive geometric collision ops per step (hfield prism pairs & base pairs).
+    /// Expensive geometric collision ops per step (hfield prism pairs, SDF octree, base pairs).
     collision_geom_ops: u64,
     /// FMA-scale convex CCD/EPA & mesh collision work per step.
     collision_fma_work: u64,
     /// Deterministic non-contact constraint rows (`6 * neq + flex_eq_rows + joints + tendons`).
     det_nefc: u64,
+    /// Pre-compile upper bound on active constraint rows (fallback if `CnstrFull` zeroes `data.nefc`).
+    step_nefc: u64,
     /// Effective kinematic-chain DOF depth (`factor_i` / `factor_lu_sparse` block size).
     eff_chain_dofs: u64,
     /// Effective Hessian clique width (`primal_factor_h` Cholesky width).
     eff_clique: u64,
+    /// Per-stage velocity-derivative work (`implicit`/`implicitfast` `smooth_vel` + `rne_vel`, `discrete` fluid).
+    deriv_work_per_stage: u64,
     /// Solver and `<option><flag>` mode governing per-step solver work.
     solver_mode: SolverMode,
     /// Integrator stages per step (`4` for `RK4`, `1` otherwise).
@@ -314,8 +318,10 @@ fn make_checked_data(model: &MjModel) -> Result<MjData, ToolError> {
             )));
         }
     }
-    mujoco::try_make_data(model)
-        .map_err(|e| ToolError::Execution(format!("failed to allocate simulation data: {e}")))
+    catch_sim_panic("failed to allocate simulation data", || {
+        mujoco::try_make_data(model)
+            .map_err(|e| ToolError::Execution(format!("failed to allocate simulation data: {e}")))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,6 +390,8 @@ struct XmlSafetyState {
     default_geom_is_ccd: bool,
     total_non_sphere_geoms: u64,
     default_geom_non_sphere: bool,
+    total_fluid_ellipsoid_geoms: u64,
+    default_geom_fluid_ellipsoid: bool,
     constrained_explicit_joint_rows: u64,
     constrained_untyped_joints: u64,
     default_joint_constrained: bool,
@@ -490,6 +498,10 @@ struct XmlSafetyState {
     option_is_cg: bool,
     option_is_rk4: bool,
     option_is_discrete: bool,
+    option_is_implicit: bool,
+    option_is_implicitfast: bool,
+    option_density_nonzero: bool,
+    option_viscosity_nonzero: bool,
     option_jacobian_dense: bool,
     option_jacobian_sparse: bool,
     option_ipc: bool,
@@ -1587,6 +1599,7 @@ fn check_geom_tag(
     let mut is_mesh = false;
     let mut is_ccd = false;
     let mut is_non_sphere = false;
+    let mut is_fluid_ellipsoid = false;
     for (k, v) in attrs {
         match k.as_str() {
             "type" => {
@@ -1629,6 +1642,13 @@ fn check_geom_tag(
                 is_ccd = true;
                 is_non_sphere = true;
             }
+            "fluidshape" => {
+                reject_xml_entity("geom.fluidshape", v)?;
+                let lower = v.trim().to_ascii_lowercase();
+                if !matches!(lower.as_str(), "none" | "" | "0" | "false") {
+                    is_fluid_ellipsoid = true;
+                }
+            }
             _ => {}
         }
     }
@@ -1638,6 +1658,7 @@ fn check_geom_tag(
         state.default_geom_is_mesh |= is_mesh;
         state.default_geom_is_ccd |= is_ccd;
         state.default_geom_non_sphere |= is_non_sphere;
+        state.default_geom_fluid_ellipsoid |= is_fluid_ellipsoid;
         return Ok(());
     }
     state.total_geoms = state.total_geoms.saturating_add(mult);
@@ -1652,6 +1673,9 @@ fn check_geom_tag(
     }
     if is_non_sphere {
         state.total_non_sphere_geoms = state.total_non_sphere_geoms.saturating_add(mult);
+    }
+    if is_fluid_ellipsoid {
+        state.total_fluid_ellipsoid_geoms = state.total_fluid_ellipsoid_geoms.saturating_add(mult);
     }
     if is_sdf {
         state.total_sdf_geoms = state.total_sdf_geoms.saturating_add(mult);
@@ -1991,6 +2015,16 @@ fn check_option_tag(
                 let lower = v.trim().to_ascii_lowercase();
                 state.option_is_rk4 = lower == "rk4";
                 state.option_is_discrete = lower == "discrete";
+                state.option_is_implicit = lower == "implicit";
+                state.option_is_implicitfast = lower == "implicitfast";
+            }
+            "density" if valid_parent => {
+                reject_xml_entity("option.density", v)?;
+                state.option_density_nonzero = v.trim().parse::<f64>() != Ok(0.0);
+            }
+            "viscosity" if valid_parent => {
+                reject_xml_entity("option.viscosity", v)?;
+                state.option_viscosity_nonzero = v.trim().parse::<f64>() != Ok(0.0);
             }
             "jacobian" if valid_parent => {
                 reject_xml_entity("option.jacobian", v)?;
@@ -2687,7 +2721,7 @@ fn check_size_tag(
         match k.as_str() {
             "memory" => {
                 let parsed = check_memory_spec(v)?;
-                if valid_parent {
+                if valid_parent && parsed.is_some() {
                     state.explicit_memory_bytes = parsed;
                 }
             }
@@ -2962,15 +2996,14 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         est_flex_elems,
     )?;
 
-    let (est_nd, eff_chain_dofs, eff_wide_actuators, discrete_rank1_nnz) =
-        check_sparse_jacobian_budget(
-            state,
-            total_bodies,
-            total_dofs,
-            eff_actuators,
-            eff_tendons,
-            est_flex_elems,
-        )?;
+    let sparse_stats = check_sparse_jacobian_budget(
+        state,
+        total_bodies,
+        total_dofs,
+        eff_actuators,
+        eff_tendons,
+        est_flex_elems,
+    )?;
 
     let eff_spatial_chain_ops = state
         .raw_spatial_chain_ops
@@ -2979,8 +3012,8 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
     check_compile_const_work_budget(
         total_bodies,
         total_dofs,
-        est_nd,
-        eff_chain_dofs,
+        sparse_stats.est_nd,
+        sparse_stats.eff_chain_dofs,
         eff_tendons,
         eff_wraps,
         eff_actuators,
@@ -2991,17 +3024,15 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         state,
         total_bodies,
         total_dofs,
-        est_nd,
-        eff_chain_dofs,
+        sparse_stats,
         eff_equalities,
         eff_tendons,
         eff_wraps,
-        eff_wide_actuators,
-        discrete_rank1_nnz,
         eff_pairs,
         est_flex_elems,
         total_flex_verts,
         deferred_mesh_verts,
+        deferred_mesh_faces,
         max_contacts,
         sensor_geom_ops.saturating_add(eff_spatial_chain_ops),
         total_lr_steps,
@@ -3242,11 +3273,17 @@ fn estimate_collision_work(
     eff_pairs: u64,
     est_flex_elems: u64,
     deferred_mesh_verts: u64,
+    deferred_mesh_faces: u64,
 ) -> (u64, u64) {
     let eff_hfield_geoms = if state.default_geom_is_hfield {
         state.total_geoms
     } else {
         state.total_hfield_geoms
+    };
+    let eff_sdf_geoms = if state.default_geom_is_sdf {
+        state.total_geoms
+    } else {
+        state.total_sdf_geoms
     };
     let eff_mesh_geoms = if state.default_geom_is_mesh {
         state.total_geoms
@@ -3273,7 +3310,35 @@ fn estimate_collision_work(
     let hfield_prisms = hfield_pairs
         .saturating_mul(state.max_hfield_cells.max(1))
         .saturating_mul(2);
-    let collision_geom_ops = base_pairs.saturating_add(hfield_prisms);
+    // `collide_sdf_pair` visits up to `8^4 = 4,096` depth-4 octree leaves; against a `Mesh` geom
+    // each leaf runs up to 2 `mesh_closest_signed_point` BVH queries (`O(faces)` triangle tests).
+    let sdf_mesh_pairs = eff_sdf_geoms.saturating_mul(eff_mesh_geoms).saturating_add(
+        if eff_sdf_geoms > 0 && eff_mesh_geoms > 0 {
+            eff_pairs
+        } else {
+            0
+        },
+    );
+    let sdf_other_pairs = eff_sdf_geoms
+        .saturating_mul(
+            state
+                .total_geoms
+                .saturating_sub(1)
+                .saturating_add(est_flex_elems),
+        )
+        .saturating_add(if eff_sdf_geoms > 0 {
+            eff_pairs.saturating_add(hfield_prisms)
+        } else {
+            0
+        });
+    let sdf_geom_ops = sdf_mesh_pairs
+        .saturating_mul(4_096)
+        .saturating_mul(deferred_mesh_faces.max(1))
+        .saturating_mul(2)
+        .saturating_add(sdf_other_pairs.saturating_mul(4_096));
+    let collision_geom_ops = base_pairs
+        .saturating_add(hfield_prisms)
+        .saturating_add(sdf_geom_ops);
 
     let ccd_iters = state.option_ccd_iterations.max(1);
     let flex_self_pairs = est_flex_elems
@@ -3408,7 +3473,10 @@ fn compute_nefc_and_clique(
     let eff_arena = state
         .explicit_memory_bytes
         .unwrap_or_else(|| u64::from(MAX_SIM_ARENA_BYTES));
-    let arena_nefc_cap = if state.option_is_pgs || state.option_noslip_iterations > 0 {
+    let is_dense_dual = is_dense
+        && (state.option_is_pgs
+            || (state.option_noslip_iterations > 0 && !state.option_primalnoslip));
+    let arena_nefc_cap = if is_dense_dual {
         (eff_arena / 8).isqrt().min(eff_arena / 128)
     } else {
         eff_arena / 128
@@ -3420,47 +3488,71 @@ fn compute_nefc_and_clique(
     (det_nefc, step_nefc, eff_clique)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_step_and_lr_work_budget(
+#[derive(Clone, Copy)]
+struct SparseJacobianStats {
+    est_nd: u64,
+    est_body_jac: u64,
+    eff_chain_dofs: u64,
+    eff_wide_actuators: u64,
+    est_njmom: u64,
+    est_njten: u64,
+    discrete_rank1_nnz: u64,
+}
+
+fn estimate_velocity_deriv_work(
     state: &XmlSafetyState,
     total_bodies: u64,
     total_dofs: u64,
-    est_nd: u64,
-    eff_chain_dofs: u64,
-    eff_equalities: u64,
-    eff_tendons: u64,
-    eff_wraps: u64,
-    eff_wide_actuators: u64,
-    discrete_rank1_nnz: u64,
-    eff_pairs: u64,
-    est_flex_elems: u64,
-    total_flex_verts: u64,
-    deferred_mesh_verts: u64,
-    max_contacts: u64,
-    sensor_geom_ops: u64,
-    total_lr_steps: u64,
-) -> Result<XmlStepWorkProfile, ToolError> {
-    let (collision_geom_ops, collision_fma_work) = estimate_collision_work(
-        state,
-        total_bodies,
-        eff_pairs,
-        est_flex_elems,
-        deferred_mesh_verts,
-    );
-    let (det_nefc, step_nefc, eff_clique) = compute_nefc_and_clique(
-        state,
-        total_dofs,
-        eff_chain_dofs,
-        eff_equalities,
-        eff_tendons,
-        eff_wraps,
-        eff_wide_actuators,
-        est_flex_elems,
-        total_flex_verts,
-        max_contacts,
-    );
-    let stages = if state.option_is_rk4 { 4 } else { 1 };
-    let solver_mode = SolverMode {
+    sparse: SparseJacobianStats,
+) -> u64 {
+    let has_fluid = state.option_density_nonzero || state.option_viscosity_nonzero;
+    let eff_fluid_ellip = if state.default_geom_fluid_ellipsoid {
+        state.total_geoms
+    } else {
+        state.total_fluid_ellipsoid_geoms
+    };
+    let chain_sq = sparse
+        .eff_chain_dofs
+        .max(1)
+        .saturating_mul(sparse.eff_chain_dofs.max(1));
+    if state.option_is_implicit || state.option_is_implicitfast {
+        let fluid_work = if has_fluid {
+            eff_fluid_ellip
+                .saturating_mul(36)
+                .saturating_add(total_bodies.saturating_mul(6))
+                .saturating_mul(chain_sq)
+        } else {
+            0
+        };
+        // `actuator_vel` + `passive_vel` call `add_jtbj_sparse` (`O(nnz_j * max(nnz_j, chain))`).
+        let act_ten_work = sparse
+            .est_njmom
+            .saturating_add(sparse.est_njten)
+            .saturating_mul(total_dofs.max(sparse.eff_chain_dofs.max(1)));
+        let rne_vel_work = if state.option_is_implicit {
+            sparse
+                .est_nd
+                .saturating_add(sparse.est_body_jac)
+                .saturating_mul(72)
+        } else {
+            0
+        };
+        fluid_work
+            .saturating_add(act_ten_work)
+            .saturating_add(rne_vel_work)
+    } else if state.option_is_discrete && has_fluid {
+        // `eff_shift` runs `ellipsoid_fluid(..., flg_dragonly=true)` (18 nonzeros) / `inertia_box_fluid` (6).
+        eff_fluid_ellip
+            .saturating_mul(18)
+            .saturating_add(total_bodies.saturating_mul(6))
+            .saturating_mul(chain_sq)
+    } else {
+        0
+    }
+}
+
+const fn solver_mode_from_state(state: &XmlSafetyState) -> SolverMode {
+    SolverMode {
         kind: if state.option_is_pgs {
             SolverKind::Pgs
         } else if state.option_is_cg {
@@ -3471,17 +3563,61 @@ fn check_step_and_lr_work_budget(
         is_discrete: state.option_is_discrete,
         primalnoslip: state.option_primalnoslip,
         diagexact: state.option_diagexact,
-    };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_step_and_lr_work_budget(
+    state: &XmlSafetyState,
+    total_bodies: u64,
+    total_dofs: u64,
+    sparse: SparseJacobianStats,
+    eff_equalities: u64,
+    eff_tendons: u64,
+    eff_wraps: u64,
+    eff_pairs: u64,
+    est_flex_elems: u64,
+    total_flex_verts: u64,
+    deferred_mesh_verts: u64,
+    deferred_mesh_faces: u64,
+    max_contacts: u64,
+    sensor_geom_ops: u64,
+    total_lr_steps: u64,
+) -> Result<XmlStepWorkProfile, ToolError> {
+    let (collision_geom_ops, collision_fma_work) = estimate_collision_work(
+        state,
+        total_bodies,
+        eff_pairs,
+        est_flex_elems,
+        deferred_mesh_verts,
+        deferred_mesh_faces,
+    );
+    let (det_nefc, step_nefc, eff_clique) = compute_nefc_and_clique(
+        state,
+        total_dofs,
+        sparse.eff_chain_dofs,
+        eff_equalities,
+        eff_tendons,
+        eff_wraps,
+        sparse.eff_wide_actuators,
+        est_flex_elems,
+        total_flex_verts,
+        max_contacts,
+    );
+    let stages = if state.option_is_rk4 { 4 } else { 1 };
+    let solver_mode = solver_mode_from_state(state);
     // `factor_i` / `factor_lu_sparse` runs `O(nv * chain_dofs^2 / 3)` per stage.
     let factor_work = total_dofs
-        .saturating_mul(eff_chain_dofs.max(1))
-        .saturating_mul(eff_chain_dofs.max(1))
+        .saturating_mul(sparse.eff_chain_dofs.max(1))
+        .saturating_mul(sparse.eff_chain_dofs.max(1))
         .saturating_div(3);
+    let deriv_work_per_stage =
+        estimate_velocity_deriv_work(state, total_bodies, total_dofs, sparse);
     let step_solver = estimate_solver_work(
         step_nefc,
         total_dofs,
-        est_nd,
-        discrete_rank1_nnz,
+        sparse.est_nd,
+        sparse.discrete_rank1_nnz,
         eff_clique,
         solver_mode,
         state.option_iterations,
@@ -3489,7 +3625,8 @@ fn check_step_and_lr_work_budget(
         state.option_noslip_iterations,
     );
     let stage_work = factor_work
-        .saturating_add(est_nd.max(total_dofs))
+        .saturating_add(sparse.est_nd.max(total_dofs))
+        .saturating_add(deriv_work_per_stage)
         .saturating_add(step_solver)
         .saturating_mul(stages);
     let per_step_work = 1_u64.max(
@@ -3508,8 +3645,8 @@ fn check_step_and_lr_work_budget(
     let lr_solver = estimate_solver_work(
         det_nefc,
         total_dofs,
-        est_nd,
-        discrete_rank1_nnz,
+        sparse.est_nd,
+        sparse.discrete_rank1_nnz,
         eff_clique,
         solver_mode,
         state.option_iterations,
@@ -3521,7 +3658,8 @@ fn check_step_and_lr_work_budget(
             .saturating_mul(GEOM_OP_WORK_WEIGHT)
             .saturating_add(
                 factor_work
-                    .saturating_add(est_nd.max(total_dofs))
+                    .saturating_add(sparse.est_nd.max(total_dofs))
+                    .saturating_add(deriv_work_per_stage)
                     .saturating_add(lr_solver)
                     .saturating_mul(stages),
             ),
@@ -3537,8 +3675,10 @@ fn check_step_and_lr_work_budget(
         collision_geom_ops,
         collision_fma_work,
         det_nefc,
-        eff_chain_dofs: eff_chain_dofs.max(1),
+        step_nefc,
+        eff_chain_dofs: sparse.eff_chain_dofs.max(1),
         eff_clique,
+        deriv_work_per_stage,
         solver_mode,
         integrator_stages: stages,
     })
@@ -3606,7 +3746,7 @@ fn check_sparse_jacobian_budget(
     eff_actuators: u64,
     eff_tendons: u64,
     est_flex_elems: u64,
-) -> Result<(u64, u64, u64, u64), ToolError> {
+) -> Result<SparseJacobianStats, ToolError> {
     let eff_wide_actuators = if state.default_actuator_is_wide {
         eff_actuators
     } else {
@@ -3655,12 +3795,15 @@ fn check_sparse_jacobian_budget(
         )));
     }
     let discrete_rank1_nnz = est_njten.saturating_add(est_njmom).saturating_add(est_njfe);
-    Ok((
+    Ok(SparseJacobianStats {
         est_nd,
+        est_body_jac,
         eff_chain_dofs,
         eff_wide_actuators,
+        est_njmom,
+        est_njten,
         discrete_rank1_nnz,
-    ))
+    })
 }
 
 fn finalize_texture_budget(state: &XmlSafetyState) -> Result<(), ToolError> {
@@ -3817,10 +3960,24 @@ fn check_sensor_work_budget(
 
     let ccd_iters = state.option_ccd_iterations.max(1);
     let support_cost = 1_u64.max(eff_max_mesh_vertices);
+    let eff_sdf_geoms = if state.default_geom_is_sdf {
+        state.total_geoms
+    } else {
+        state.total_sdf_geoms
+    };
+    let sdf_sensor_cost = if eff_sdf_geoms > 0 {
+        // `sdf::mesh_sdf` visits up to `8^4 = 4,096` depth-4 leaves × up to 2 BVH queries (`O(faces)`).
+        4_096_u64
+            .saturating_mul(eff_max_mesh_faces.max(1))
+            .saturating_mul(2)
+    } else {
+        0
+    };
     let pair_geom_cost = max_hfield_prisms
         .max(1)
         .saturating_mul(ccd_iters)
-        .saturating_mul(support_cost.max(ccd_iters));
+        .saturating_mul(support_cost.max(ccd_iters))
+        .max(sdf_sensor_cost);
     let eff_body_dist = state.raw_body_distance_sensors.saturating_mul(rep);
     let eff_geom_dist = state.raw_geom_distance_sensors.saturating_mul(rep);
     let body_dist_work = eff_body_dist
@@ -4299,67 +4456,30 @@ impl McpTool for SimStepRolloutTool {
         apply_checked_slice("qvel", req.qvel.as_deref(), &mut data.qvel)?;
         apply_checked_slice("ctrl", req.ctrl.as_deref(), &mut data.ctrl)?;
 
+        let mut prev_cnstr_full = cnstr_full_warning_count(&data);
+
         catch_sim_panic("initial forward pass failed", || {
             bridge::forward_checked(&model, &mut data)
                 .map_err(|e| ToolError::Execution(format!("initial forward pass failed: {e}")))
         })?;
-        let initial_nefc = u64::try_from(data.nefc).unwrap_or(0);
+        let cur_cnstr_full = cnstr_full_warning_count(&data);
+        let initial_nefc = if cur_cnstr_full > prev_cnstr_full {
+            work_profile.step_nefc
+        } else {
+            u64::try_from(data.nefc).unwrap_or(0)
+        };
+        prev_cnstr_full = cur_cnstr_full;
         check_rollout_work_budget(&model, req.n_steps, work_profile, initial_nefc)?;
 
-        let mut samples = Vec::new();
-        let mut sample_scalars: usize = 0;
-        let mut samples_truncated = false;
-        let per_sample_scalars = data.qpos.len().saturating_add(data.qvel.len());
-        let mut diverged = bridge::data_diverged(&data);
-        let mut diverged_step = if diverged { Some(0usize) } else { None };
-        let mut steps_completed = 0usize;
-        let mut cumulative_work: u64 = 0;
-
-        if !diverged {
-            for step_idx in 1..=req.n_steps {
-                let step_nefc = u64::try_from(data.nefc).unwrap_or(0);
-                cumulative_work = cumulative_work.saturating_add(estimate_rollout_step_work(
-                    &model,
-                    work_profile,
-                    step_nefc,
-                ));
-                if cumulative_work > MAX_SIM_ROLLOUT_WORK {
-                    return Err(ToolError::Execution(format!(
-                        "simulation rollout work ({cumulative_work}) exceeded safety limit ({MAX_SIM_ROLLOUT_WORK}) at step {step_idx}"
-                    )));
-                }
-                catch_sim_panic(&format!("simulation failed at step {step_idx}"), || {
-                    bridge::step_checked(&model, &mut data).map_err(|e| {
-                        ToolError::Execution(format!("simulation failed at step {step_idx}: {e}"))
-                    })
-                })?;
-                steps_completed = step_idx;
-                if bridge::data_diverged(&data) {
-                    diverged = true;
-                    diverged_step = Some(step_idx);
-                    break;
-                }
-                if let Some(stride) = req.sample_every
-                    && step_idx % stride == 0
-                {
-                    if samples.len() < MAX_TRAJECTORY_SAMPLES
-                        && sample_scalars.saturating_add(per_sample_scalars)
-                            <= MAX_TRAJECTORY_SCALARS
-                    {
-                        sample_scalars = sample_scalars.saturating_add(per_sample_scalars);
-                        samples.push(json!({
-                            "step": step_idx,
-                            "time": json_f64(data.time),
-                            "qpos": json_f64_slice(&data.qpos),
-                            "qvel": json_f64_slice(&data.qvel),
-                            "ncon": data.ncon,
-                        }));
-                    } else {
-                        samples_truncated = true;
-                    }
-                }
-            }
-        }
+        let (steps_completed, diverged, diverged_step, samples, samples_truncated) =
+            execute_rollout_steps(
+                &model,
+                &mut data,
+                work_profile,
+                req.n_steps,
+                req.sample_every,
+                prev_cnstr_full,
+            )?;
 
         Ok(json!({
             "steps_completed": steps_completed,
@@ -4380,6 +4500,99 @@ impl McpTool for SimStepRolloutTool {
             "samples": samples,
         }))
     }
+}
+
+fn cnstr_full_warning_count(data: &mujoco::MjData) -> i32 {
+    data.warning
+        .get(mujoco::WarningType::CnstrFull as usize)
+        .map_or(0, |w| w.number)
+}
+
+fn execute_rollout_steps(
+    model: &MjModel,
+    data: &mut mujoco::MjData,
+    work_profile: XmlStepWorkProfile,
+    n_steps: usize,
+    sample_every: Option<usize>,
+    mut prev_cnstr_full: i32,
+) -> Result<(usize, bool, Option<usize>, Vec<Value>, bool), ToolError> {
+    let mut samples = Vec::new();
+    let mut sample_scalars: usize = 0;
+    let mut samples_truncated = false;
+    let per_sample_scalars = data.qpos.len().saturating_add(data.qvel.len());
+    let mut diverged = bridge::data_diverged(data);
+    let mut diverged_step = if diverged { Some(0usize) } else { None };
+    let mut steps_completed = 0usize;
+    let mut cumulative_work: u64 = 0;
+
+    if diverged {
+        return Ok((0, diverged, diverged_step, samples, samples_truncated));
+    }
+
+    for step_idx in 1..=n_steps {
+        let mut step_nefc = u64::try_from(data.nefc).unwrap_or(0);
+        if prev_cnstr_full > 0 && step_nefc == 0 {
+            step_nefc = work_profile.step_nefc;
+        }
+        let base_step_work = estimate_rollout_step_work(model, work_profile, step_nefc);
+        cumulative_work = cumulative_work.saturating_add(base_step_work);
+        if cumulative_work > MAX_SIM_ROLLOUT_WORK {
+            return Err(ToolError::Execution(format!(
+                "simulation rollout work ({cumulative_work}) exceeded safety limit ({MAX_SIM_ROLLOUT_WORK}) at step {step_idx}"
+            )));
+        }
+        catch_sim_panic(&format!("simulation failed at step {step_idx}"), || {
+            bridge::step_checked(model, data).map_err(|e| {
+                ToolError::Execution(format!("simulation failed at step {step_idx}: {e}"))
+            })
+        })?;
+        let cur_cnstr_full = cnstr_full_warning_count(data);
+        if cur_cnstr_full > prev_cnstr_full {
+            if step_nefc < work_profile.step_nefc {
+                let overflow_work =
+                    estimate_rollout_step_work(model, work_profile, work_profile.step_nefc);
+                cumulative_work =
+                    cumulative_work.saturating_add(overflow_work.saturating_sub(base_step_work));
+            }
+            prev_cnstr_full = cur_cnstr_full;
+            if cumulative_work > MAX_SIM_ROLLOUT_WORK {
+                return Err(ToolError::Execution(format!(
+                    "simulation rollout work ({cumulative_work}) exceeded safety limit ({MAX_SIM_ROLLOUT_WORK}) at step {step_idx}"
+                )));
+            }
+        }
+        steps_completed = step_idx;
+        if bridge::data_diverged(data) {
+            diverged = true;
+            diverged_step = Some(step_idx);
+            break;
+        }
+        if let Some(stride) = sample_every
+            && step_idx % stride == 0
+        {
+            if samples.len() < MAX_TRAJECTORY_SAMPLES
+                && sample_scalars.saturating_add(per_sample_scalars) <= MAX_TRAJECTORY_SCALARS
+            {
+                sample_scalars = sample_scalars.saturating_add(per_sample_scalars);
+                samples.push(json!({
+                    "step": step_idx,
+                    "time": json_f64(data.time),
+                    "qpos": json_f64_slice(&data.qpos),
+                    "qvel": json_f64_slice(&data.qvel),
+                    "ncon": data.ncon,
+                }));
+            } else {
+                samples_truncated = true;
+            }
+        }
+    }
+    Ok((
+        steps_completed,
+        diverged,
+        diverged_step,
+        samples,
+        samples_truncated,
+    ))
 }
 
 fn estimate_rollout_step_work(
@@ -4427,6 +4640,7 @@ fn estimate_rollout_step_work(
     );
     let stage_work = factor_work
         .saturating_add(nd.max(nv))
+        .saturating_add(work_profile.deriv_work_per_stage)
         .saturating_add(solver_work)
         .saturating_mul(stages);
     1_u64.max(

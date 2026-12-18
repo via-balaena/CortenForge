@@ -2712,6 +2712,130 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Implicit/implicitfast/discrete velocity derivatives (`ellipsoid_fluid`, `rne_vel`,
+    // wide-actuator `add_jtbj_sparse`), Mesh-SDF narrowphase & `<geomdist>` sensor budgets,
+    // 64-face SDF octree cap, primalnoslip `arena_nefc_cap`, and sparse PGS 4M `AR` symbolic budget.
+    let fluid_chain_joints = r#"<joint type="hinge"/>"#.repeat(350);
+    let implicitfast_fluid_bomb = format!(
+        r#"<mujoco><option integrator="implicitfast" density="1.2" viscosity="0.1" solver="CG" iterations="0"/><worldbody><body>{fluid_chain_joints}<replicate count="512"><geom type="sphere" size="0.1" contype="0" conaffinity="0" fluidshape="ellipsoid"/></replicate></body></worldbody></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": implicitfast_fluid_bomb })
+        )
+        .contains("safety limit")
+    );
+    let discrete_fluid_bomb = format!(
+        r#"<mujoco><option integrator="discrete" density="1.2" solver="CG" iterations="0"/><worldbody><body>{fluid_chain_joints}<replicate count="512"><geom type="sphere" size="0.1" contype="0" conaffinity="0" fluidshape="ellipsoid"/></replicate></body></worldbody></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_fluid_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut implicit_rne_vel_bomb = String::from(
+        r#"<mujoco><option integrator="implicit" solver="CG" iterations="0"/><worldbody>"#,
+    );
+    for _ in 0..25 {
+        implicit_rne_vel_bomb.push_str("<body>");
+        implicit_rne_vel_bomb.push_str(&stem_joints);
+    }
+    implicit_rne_vel_bomb.push_str(
+        r#"<replicate count="200"><body><joint type="hinge"/><joint type="hinge"/><joint type="hinge"/></body></replicate>"#,
+    );
+    implicit_rne_vel_bomb.push_str(&"</body>".repeat(25));
+    implicit_rne_vel_bomb.push_str("</worldbody></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": implicit_rne_vel_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut implicitfast_act_vel_bomb = String::from(
+        r#"<mujoco><option integrator="implicitfast" solver="CG" iterations="0"/><worldbody>"#,
+    );
+    for i in 0..20 {
+        use std::fmt::Write as _;
+        write!(
+            implicitfast_act_vel_bomb,
+            r#"<body>{stem_joints}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    implicitfast_act_vel_bomb.push_str("</worldbody><actuator>");
+    implicitfast_act_vel_bomb
+        .push_str(&r#"<orientation kv="1" site="s1" refsite="s0"/>"#.repeat(500));
+    implicitfast_act_vel_bomb.push_str("</actuator></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": implicitfast_act_vel_bomb })
+        )
+        .contains("safety limit")
+    );
+    let cube_mesh = r#"<mesh name="m" vertex="-1 -1 -1 1 -1 -1 1 1 -1 -1 1 -1 -1 -1 1 1 -1 1 1 1 1 -1 1 1" face="0 2 1 0 3 2 4 5 6 4 6 7 0 1 5 0 5 4 2 3 7 2 7 6 0 4 7 0 7 3 1 2 6 1 6 5"/>"#;
+    let sdf_mesh_coll_bomb = format!(
+        r#"<mujoco><option ccd_iterations="1" iterations="0" solver="CG"/><asset>{cube_mesh}</asset><worldbody><body><joint type="hinge"/><geom type="sdf" mesh="m"/></body><body><joint type="hinge"/><replicate count="250"><geom type="mesh" mesh="m"/></replicate></body></worldbody></mujoco>"#
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": sdf_mesh_coll_bomb })
+        )
+        .contains("safety limit")
+    );
+    let sdf_geomdist_bomb = format!(
+        r#"<mujoco><option ccd_iterations="1"/><asset>{cube_mesh}</asset><worldbody><geom name="gs" type="sdf" mesh="m"/><geom name="gm" type="mesh" mesh="m"/></worldbody><sensor>{}</sensor></mujoco>"#,
+        r#"<distance geom1="gm" geom2="gs"/>"#.repeat(50)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": sdf_geomdist_bomb })
+        )
+        .contains("safety limit")
+    );
+    let sdf_octree_65_bomb = format!(
+        r#"<mujoco><asset><mesh name="m" inertia="convex" vertex="-1 -1 -1 1 -1 -1 -1 1 -1 -1 -1 1" face="{}"/></asset><worldbody><geom type="sdf" mesh="m"/></worldbody></mujoco>"#,
+        "0 1 2 ".repeat(65).trim()
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": sdf_octree_65_bomb })
+        )
+        .contains("safety limit")
+    );
+    let cg_primalnoslip_cap_bomb = r#"<mujoco><size memory="64M"/><option solver="CG" iterations="150" ls_iterations="50" noslip_iterations="1" ccd_iterations="1"><flag primalnoslip="enable"/></option><worldbody><body><joint type="hinge"/><replicate count="125"><geom type="box" size="1 1 1" condim="6"/></replicate></body><body><joint type="hinge"/><replicate count="125"><geom type="box" size="1 1 1" condim="6"/></replicate></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": cg_primalnoslip_cap_bomb })
+        )
+        .contains("safety limit")
+    );
+    let sparse_pgs_4m_bomb = r#"<mujoco><size memory="4M"/><option solver="PGS" iterations="0"/><worldbody><replicate count="80"><body><joint type="hinge"/><geom type="sphere" size="1"/></body></replicate></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": sparse_pgs_4m_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",
