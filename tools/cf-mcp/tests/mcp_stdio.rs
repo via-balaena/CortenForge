@@ -2537,6 +2537,181 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         )
         .contains("safety limit")
     );
+
+    // Spatial tendon cylinder-chain wrap cap & cubic budget, discrete wide-actuator clique,
+    // PGS + primalnoslip dual noslip, compile-time `set_compiled_const` (`make_tendon_sparse`
+    // + `set_inertia0`/`set_damp_ratio`), discrete CG rank-1 matvecs, URDF `<dynamics>`/`<limit>`,
+    // and MJCF `free` joint 6x frictionloss.
+    let spatial_chain_run_bomb = format!(
+        r#"<mujoco><worldbody><geom name="c0" type="cylinder" size="0.1 0.1"/><site name="s0"/><site name="s1"/></worldbody><tendon><spatial><site site="s0"/>{}<site site="s1"/></spatial></tendon></mujoco>"#,
+        r#"<geom geom="c0"/>"#.repeat(9)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": spatial_chain_run_bomb })
+        )
+        .contains("safety limit")
+    );
+    let spatial_chain_many_bomb = format!(
+        r#"<mujoco><worldbody><geom name="c0" type="cylinder" size="0.1 0.1"/><site name="s0"/><site name="s1"/></worldbody><tendon>{}</tendon></mujoco>"#,
+        format!(
+            r#"<spatial><site site="s0"/>{}<site site="s1"/></spatial>"#,
+            r#"<geom geom="c0"/>"#.repeat(8)
+        )
+        .repeat(400)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": spatial_chain_many_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut discrete_wide_act_bomb = String::from(
+        r#"<mujoco><option integrator="discrete" solver="Newton" jacobian="sparse" iterations="0"/><worldbody>"#,
+    );
+    for i in 0..40 {
+        use std::fmt::Write as _;
+        write!(
+            discrete_wide_act_bomb,
+            r#"<body>{hinges50}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    discrete_wide_act_bomb.push_str("</worldbody><actuator>");
+    for i in 0..39 {
+        use std::fmt::Write as _;
+        write!(
+            discrete_wide_act_bomb,
+            r#"<general site="s{i}" refsite="s39"/>"#
+        )
+        .expect("write");
+    }
+    discrete_wide_act_bomb.push_str("</actuator></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_wide_act_bomb })
+        )
+        .contains("safety limit")
+    );
+    let pgs_primalnoslip_bomb = format!(
+        r#"<mujoco><option solver="PGS" jacobian="dense" iterations="0" noslip_iterations="1000"><flag primalnoslip="enable"/></option><worldbody><body><joint name="j0" type="hinge"/><joint name="j1" type="hinge"/><geom type="sphere" size="0.1"/></body></worldbody><tendon>{}</tendon></mujoco>"#,
+        r#"<fixed frictionloss="1"><joint joint="j0" coef="1"/></fixed>"#.repeat(2_000)
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": pgs_primalnoslip_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut compile_tendon_sparse_bomb =
+        String::from(r#"<mujoco><option iterations="0"/><worldbody>"#);
+    let long_chain_joints = r#"<joint type="hinge"/>"#.repeat(250);
+    for i in 0..8 {
+        use std::fmt::Write as _;
+        write!(
+            compile_tendon_sparse_bomb,
+            r#"<body>{long_chain_joints}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    compile_tendon_sparse_bomb.push_str("</worldbody><tendon><spatial>");
+    compile_tendon_sparse_bomb.push_str(&r#"<site site="s0"/>"#.repeat(1_000));
+    compile_tendon_sparse_bomb.push_str("</spatial></tendon></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": compile_tendon_sparse_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut compile_inertia_damp_bomb = String::from(
+        r#"<mujoco><option iterations="0"/><compiler><lengthrange mode="none"/></compiler><worldbody>"#,
+    );
+    let stem_joints = r#"<joint type="hinge"/>"#.repeat(10);
+    for _ in 0..25 {
+        compile_inertia_damp_bomb.push_str("<body>");
+        compile_inertia_damp_bomb.push_str(&stem_joints);
+    }
+    compile_inertia_damp_bomb.push_str(
+        r#"<replicate count="200"><body><joint name="jl" type="hinge"/><joint type="hinge"/><joint type="hinge"/></body></replicate>"#,
+    );
+    compile_inertia_damp_bomb.push_str(&"</body>".repeat(25));
+    compile_inertia_damp_bomb.push_str("</worldbody><actuator>");
+    compile_inertia_damp_bomb
+        .push_str(&r#"<position joint="jl" kp="1" dampratio="1"/>"#.repeat(2_000));
+    compile_inertia_damp_bomb.push_str("</actuator></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": compile_inertia_damp_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut discrete_cg_rank1_bomb = String::from(
+        r#"<mujoco><option integrator="discrete" solver="CG" iterations="1000"/><worldbody>"#,
+    );
+    for i in 0..25 {
+        use std::fmt::Write as _;
+        write!(
+            discrete_cg_rank1_bomb,
+            r#"<body>{stem_joints}<site name="s{i}"/></body>"#
+        )
+        .expect("write");
+    }
+    discrete_cg_rank1_bomb.push_str("</worldbody><tendon>");
+    discrete_cg_rank1_bomb.push_str(
+        &r#"<spatial stiffness="100"><site site="s0"/><site site="s1"/></spatial>"#.repeat(120),
+    );
+    discrete_cg_rank1_bomb.push_str("</tendon><actuator>");
+    discrete_cg_rank1_bomb.push_str(&r#"<general site="s0" refsite="s1"/>"#.repeat(200));
+    discrete_cg_rank1_bomb.push_str("</actuator></mujoco>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": discrete_cg_rank1_bomb })
+        )
+        .contains("safety limit")
+    );
+    let mut urdf_dyn_lim_bomb = String::from(
+        r#"<robot name="r"><mujoco><option solver="Newton" jacobian="dense" iterations="1000"/></mujoco><link name="l0"/>"#,
+    );
+    for i in 1..255 {
+        use std::fmt::Write as _;
+        write!(
+            urdf_dyn_lim_bomb,
+            r#"<link name="l{i}"/><joint name="j{i}" type="revolute"><parent link="l0"/><child link="l{i}"/><dynamics friction="1"/><limit lower="0.1" upper="1"/></joint>"#
+        )
+        .expect("write");
+    }
+    urdf_dyn_lim_bomb.push_str("</robot>");
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": urdf_dyn_lim_bomb, "format": "urdf" })
+        )
+        .contains("safety limit")
+    );
+    let freejoint_friction_6x_bomb = r#"<mujoco><option solver="PGS" jacobian="dense" iterations="0" noslip_iterations="1000"/><worldbody><replicate count="155"><body><joint type="free" frictionloss="1"/></body></replicate></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": freejoint_friction_6x_bomb })
+        )
+        .contains("safety limit")
+    );
     let err_rep_geoms = call_tool_err(
         &server,
         "sim_inspect_model",

@@ -121,6 +121,8 @@ const MAX_XML_HISTORY_NSAMPLE: u64 = 4_096;
 const MAX_XML_TOTAL_HISTORY: u64 = 65_536;
 /// Maximum cumulative tendon wrap entries (`nwrap`) or `<tuple>` elements across a model.
 const MAX_XML_TENDON_WRAPS: u64 = 10_000;
+/// Maximum consecutive `<geom>` wraps in a `<tendon><spatial>` (bounds `O(m^2)` scratch & `O(m^3)` `chain_dp`).
+const MAX_XML_SPATIAL_GEOM_RUN: u64 = 8;
 /// Maximum `element` tokens on a single `<flex>` or `<flexcomp>` (4,000 tets).
 const MAX_XML_FLEX_ELEMENTS_SINGLE: u64 = 16_000;
 /// Maximum cumulative `element` / attribute tokens across all `<flex>` / `<flexcomp>` elements.
@@ -382,14 +384,18 @@ struct XmlSafetyState {
     default_geom_is_ccd: bool,
     total_non_sphere_geoms: u64,
     default_geom_non_sphere: bool,
-    constrained_joints: u64,
+    constrained_explicit_joint_rows: u64,
+    constrained_untyped_joints: u64,
     default_joint_constrained: bool,
+    last_urdf_joint_dofs: u64,
     total_sites: u64,
     saw_mesh_site: bool,
     total_cameras: u64,
     total_lights: u64,
     raw_tendons: u64,
     raw_wraps: u64,
+    cur_spatial_geom_run: u64,
+    raw_spatial_chain_ops: u64,
     raw_actuators: u64,
     raw_wide_actuators: u64,
     default_actuator_is_wide: bool,
@@ -1058,10 +1064,24 @@ fn check_tag_resource_limits(
         }
         Some((XmlSection::Tendon, _)) => {
             if matches!(tag, "spatial" | "fixed") {
+                flush_spatial_geom_run(state);
                 state.raw_tendons = state.raw_tendons.saturating_add(1);
                 record_inline_user_len(attrs, "nuser_tendon", state)?;
             } else {
                 state.raw_wraps = state.raw_wraps.saturating_add(1);
+                if tag == "geom" {
+                    let run = state
+                        .cur_spatial_geom_run
+                        .saturating_add(state.active_replicate_mult());
+                    if run > MAX_XML_SPATIAL_GEOM_RUN {
+                        return Err(ToolError::InvalidInput(format!(
+                            "consecutive `<geom>` wraps in `<tendon><spatial>` ({run}) exceed safety limit ({MAX_XML_SPATIAL_GEOM_RUN})"
+                        )));
+                    }
+                    state.cur_spatial_geom_run = run;
+                } else {
+                    flush_spatial_geom_run(state);
+                }
             }
             Ok(())
         }
@@ -1444,6 +1464,9 @@ fn check_world_or_asset_tag(
             Ok(())
         }
         "joint" | "freejoint" => check_joint_tag(tag, attrs, mult, state),
+        "dynamics" | "limit" if state.is_urdf => {
+            check_urdf_joint_child_tag(tag, attrs, mult, state)
+        }
         "site" => {
             record_inline_user_len(attrs, "nuser_site", state)?;
             for (k, v) in attrs {
@@ -1503,6 +1526,28 @@ fn check_world_or_asset_tag(
         "sensor" if state.in_default() => record_inline_user_len(attrs, "nuser_sensor", state),
         _ => Ok(()),
     }
+}
+
+fn check_urdf_joint_child_tag(
+    tag: &str,
+    attrs: &[(String, &str)],
+    mult: u64,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if tag == "dynamics" {
+        for (_, v) in attrs.iter().filter(|(k, _)| k == "friction") {
+            reject_xml_entity("dynamics.friction", v)?;
+            if v.trim().parse::<f64>() != Ok(0.0) {
+                state.constrained_explicit_joint_rows = state
+                    .constrained_explicit_joint_rows
+                    .saturating_add(state.last_urdf_joint_dofs.saturating_mul(mult));
+            }
+        }
+    } else if attrs.iter().any(|(k, _)| k == "lower" || k == "upper") {
+        state.constrained_explicit_joint_rows =
+            state.constrained_explicit_joint_rows.saturating_add(mult);
+    }
+    Ok(())
 }
 
 fn check_body_or_link_tag(
@@ -1794,8 +1839,19 @@ fn check_joint_tag(
         return Ok(());
     }
     state.total_joints = state.total_joints.saturating_add(mult);
+    if state.is_urdf && tag == "joint" {
+        state.last_urdf_joint_dofs = dofs;
+    }
     if has_constraint {
-        state.constrained_joints = state.constrained_joints.saturating_add(mult);
+        if has_explicit_type {
+            // Each DOF can emit 1 `FrictionDof` row plus up to 1 `LimitJoint` row.
+            state.constrained_explicit_joint_rows = state
+                .constrained_explicit_joint_rows
+                .saturating_add(dofs.saturating_add(1).saturating_mul(mult));
+        } else {
+            state.constrained_untyped_joints =
+                state.constrained_untyped_joints.saturating_add(mult);
+        }
     }
     if has_explicit_type {
         state.explicit_joint_dofs = state
@@ -2906,13 +2962,29 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         est_flex_elems,
     )?;
 
-    let (est_nd, eff_chain_dofs) = check_sparse_jacobian_budget(
-        state,
+    let (est_nd, eff_chain_dofs, eff_wide_actuators, discrete_rank1_nnz) =
+        check_sparse_jacobian_budget(
+            state,
+            total_bodies,
+            total_dofs,
+            eff_actuators,
+            eff_tendons,
+            est_flex_elems,
+        )?;
+
+    let eff_spatial_chain_ops = state
+        .raw_spatial_chain_ops
+        .saturating_add(spatial_chain_cubic_ops(state.cur_spatial_geom_run))
+        .saturating_mul(state.total_replicate_product);
+    check_compile_const_work_budget(
         total_bodies,
         total_dofs,
-        eff_actuators,
+        est_nd,
+        eff_chain_dofs,
         eff_tendons,
-        est_flex_elems,
+        eff_wraps,
+        eff_actuators,
+        eff_spatial_chain_ops,
     )?;
 
     let work_profile = check_step_and_lr_work_budget(
@@ -2924,11 +2996,14 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<XmlStepWorkProfile, Too
         eff_equalities,
         eff_tendons,
         eff_wraps,
+        eff_wide_actuators,
+        discrete_rank1_nnz,
         eff_pairs,
         est_flex_elems,
+        total_flex_verts,
         deferred_mesh_verts,
         max_contacts,
-        sensor_geom_ops,
+        sensor_geom_ops.saturating_add(eff_spatial_chain_ops),
         total_lr_steps,
     )?;
 
@@ -3083,6 +3158,7 @@ fn estimate_solver_work(
     nefc: u64,
     nv: u64,
     nd: u64,
+    discrete_rank1_nnz: u64,
     eff_clique: u64,
     mode: SolverMode,
     iterations: u64,
@@ -3101,33 +3177,47 @@ fn estimate_solver_work(
     } else {
         0
     };
-    if nefc == 0 {
-        // `integrator="discrete"` runs `eff_solve` (`eff_solve_newton` / CG / SGS) even when `nefc == 0`.
-        return if is_newton {
+    let discrete_matvec = if mode.is_discrete {
+        nd.max(nv)
+            .saturating_add(discrete_rank1_nnz.saturating_mul(2))
+    } else {
+        nd.max(nv)
+    };
+    let discrete_work = if mode.is_discrete {
+        // `integrator="discrete"` runs `eff_solve` (`eff_solve_newton` / SGS / PCG over `nJten + nJmom + nJfe`)
+        // independently of `nefc == 0` and of `solver="PGS"`.
+        if is_newton {
             iterations
                 .max(1)
-                .saturating_mul(newton_chol.max(nd.max(nv)))
+                .saturating_mul(newton_chol.max(discrete_matvec))
         } else {
-            iterations.max(1).saturating_mul(nd.max(nv))
-        };
-    }
-    let pgs_iters = if is_pgs { iterations } else { 0 }.saturating_add(if mode.primalnoslip {
-        0
+            iterations.max(1).saturating_mul(discrete_matvec)
+        }
     } else {
+        0
+    };
+    if nefc == 0 {
+        return discrete_work;
+    }
+    // `forward.rs`: dual `sol_noslip` runs whenever `PGS` is active OR `!PRIMALNOSLIP`.
+    let dual_noslip = is_pgs || !mode.primalnoslip;
+    let pgs_iters = if is_pgs { iterations } else { 0 }.saturating_add(if dual_noslip {
         noslip_iterations
+    } else {
+        0
     });
     let primal_iters = if is_pgs { 0 } else { iterations };
     let pgs_work = pgs_iters.saturating_mul(nefc.saturating_mul(nefc));
     // `make_ar_numeric` runs whenever `is_dual` (`PGS`), dual `noslip`, or `diagexact` is active,
     // regardless of `iterations == 0`.
-    let ar_work = if is_pgs || (!mode.primalnoslip && noslip_iterations > 0) || mode.diagexact {
+    let ar_work = if is_pgs || (dual_noslip && noslip_iterations > 0) || mode.diagexact {
         nefc.saturating_mul(nefc).saturating_mul(nv.max(1))
     } else {
         0
     };
     // `primal_init_newton` runs at least one Cholesky factorization even when `iterations == 0`.
     let init_chol = if is_newton { newton_chol } else { 0 };
-    let primal_outer = if mode.primalnoslip {
+    let primal_outer = if !is_pgs && mode.primalnoslip {
         1_u64.saturating_add(noslip_iterations)
     } else {
         1
@@ -3135,12 +3225,15 @@ fn estimate_solver_work(
     let primal_work = primal_iters
         .saturating_mul(
             nefc.saturating_mul(nv.max(1).saturating_add(ls_iterations))
-                .saturating_add(nd.max(nv))
+                .saturating_add(discrete_matvec)
                 .saturating_add(newton_chol),
         )
         .saturating_add(init_chol)
         .saturating_mul(primal_outer);
-    pgs_work.saturating_add(ar_work).saturating_add(primal_work)
+    pgs_work
+        .saturating_add(ar_work)
+        .saturating_add(primal_work)
+        .saturating_add(discrete_work)
 }
 
 fn estimate_collision_work(
@@ -3204,7 +3297,7 @@ fn estimate_collision_work(
         .saturating_add(hfield_epa_pairs);
     let epa_work = ccd_pairs.saturating_mul(ccd_iters.saturating_mul(ccd_iters));
     let mesh_pairs = eff_mesh_geoms
-        .saturating_mul(state.total_geoms)
+        .saturating_mul(state.total_geoms.saturating_add(est_flex_elems))
         .saturating_add(if eff_mesh_geoms > 0 {
             eff_pairs.saturating_add(hfield_prisms)
         } else {
@@ -3216,6 +3309,55 @@ fn estimate_collision_work(
     (collision_geom_ops, epa_work.saturating_add(mesh_work))
 }
 
+const fn spatial_chain_cubic_ops(geom_run: u64) -> u64 {
+    if geom_run < 2 {
+        return 0;
+    }
+    let n = geom_run.saturating_mul(2).saturating_add(2);
+    n.saturating_mul(n).saturating_mul(n)
+}
+
+const fn flush_spatial_geom_run(state: &mut XmlSafetyState) {
+    let ops = spatial_chain_cubic_ops(state.cur_spatial_geom_run);
+    state.raw_spatial_chain_ops = state.raw_spatial_chain_ops.saturating_add(ops);
+    state.cur_spatial_geom_run = 0;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_compile_const_work_budget(
+    total_bodies: u64,
+    total_dofs: u64,
+    est_nd: u64,
+    eff_chain_dofs: u64,
+    eff_tendons: u64,
+    eff_wraps: u64,
+    eff_actuators: u64,
+    eff_spatial_chain_ops: u64,
+) -> Result<(), ToolError> {
+    // Compile-time `set_compiled_const`:
+    // - `make_tendon_sparse`: `O(nwrap * chain_dofs * nv)` linear scans.
+    // - `set_inertia0` + `set_damp_ratio`: `(6*nbody + nv + ntendon + 2*nu)` `solve_ld` calls (`~nD` FMAs).
+    // - `kinematics0`: spatial tendon cylinder-chain `wrap_chain_impl` / `chain_dp` ops.
+    let tendon_sparse_work = eff_wraps
+        .saturating_mul(eff_chain_dofs.max(1))
+        .saturating_mul(total_dofs.max(1));
+    let inertia_damp_rhs = total_bodies
+        .saturating_mul(6)
+        .saturating_add(total_dofs)
+        .saturating_add(eff_tendons)
+        .saturating_add(eff_actuators.saturating_mul(2));
+    let inertia_damp_work = inertia_damp_rhs.saturating_mul(est_nd.max(total_dofs));
+    let compile_const_work = tendon_sparse_work
+        .saturating_add(inertia_damp_work)
+        .saturating_add(eff_spatial_chain_ops.saturating_mul(GEOM_OP_WORK_WEIGHT));
+    if compile_const_work > MAX_SIM_ROLLOUT_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated model compile constant-setup work ({compile_const_work}) exceeds safety limit ({MAX_SIM_ROLLOUT_WORK})"
+        )));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compute_nefc_and_clique(
     state: &XmlSafetyState,
@@ -3224,30 +3366,39 @@ fn compute_nefc_and_clique(
     eff_equalities: u64,
     eff_tendons: u64,
     eff_wraps: u64,
+    eff_wide_actuators: u64,
     est_flex_elems: u64,
+    total_flex_verts: u64,
     max_contacts: u64,
 ) -> (u64, u64, u64) {
-    let eff_constrained_joints = if state.default_joint_constrained {
-        state.total_joints
+    let eff_constrained_joint_rows = if state.default_joint_constrained {
+        total_dofs.saturating_add(state.total_joints)
     } else {
-        state.constrained_joints
+        state.constrained_explicit_joint_rows.saturating_add(
+            state
+                .constrained_untyped_joints
+                .saturating_mul(state.max_default_joint_dofs.max(1).saturating_add(1)),
+        )
     };
     // Quadratic `<equality><flexstrain>` emits up to 75 rows/cell; `<equality><flex>` up to `6 * elems`.
     let flex_eq_rows = state
         .raw_flex_equalities
         .saturating_mul(state.total_replicate_product)
         .saturating_mul(est_flex_elems.max(1).saturating_mul(75));
+    // Tendons can emit up to 2 rows each (`FrictionTendon` + `LimitTendon`).
     let det_nefc = eff_equalities
         .saturating_mul(6)
         .saturating_add(flex_eq_rows)
-        .saturating_add(eff_constrained_joints)
-        .saturating_add(eff_tendons);
+        .saturating_add(eff_constrained_joint_rows)
+        .saturating_add(eff_tendons.saturating_mul(2));
 
     let is_dense =
         state.option_jacobian_dense || (!state.option_jacobian_sparse && total_dofs < 60);
     let coupling_trees = 1_u64
         .saturating_add(eff_wraps)
         .saturating_add(eff_equalities)
+        .saturating_add(eff_wide_actuators)
+        .saturating_add(total_flex_verts)
         .saturating_add(max_contacts);
     let eff_clique = if is_dense {
         total_dofs
@@ -3279,8 +3430,11 @@ fn check_step_and_lr_work_budget(
     eff_equalities: u64,
     eff_tendons: u64,
     eff_wraps: u64,
+    eff_wide_actuators: u64,
+    discrete_rank1_nnz: u64,
     eff_pairs: u64,
     est_flex_elems: u64,
+    total_flex_verts: u64,
     deferred_mesh_verts: u64,
     max_contacts: u64,
     sensor_geom_ops: u64,
@@ -3300,7 +3454,9 @@ fn check_step_and_lr_work_budget(
         eff_equalities,
         eff_tendons,
         eff_wraps,
+        eff_wide_actuators,
         est_flex_elems,
+        total_flex_verts,
         max_contacts,
     );
     let stages = if state.option_is_rk4 { 4 } else { 1 };
@@ -3325,6 +3481,7 @@ fn check_step_and_lr_work_budget(
         step_nefc,
         total_dofs,
         est_nd,
+        discrete_rank1_nnz,
         eff_clique,
         solver_mode,
         state.option_iterations,
@@ -3352,6 +3509,7 @@ fn check_step_and_lr_work_budget(
         det_nefc,
         total_dofs,
         est_nd,
+        discrete_rank1_nnz,
         eff_clique,
         solver_mode,
         state.option_iterations,
@@ -3448,7 +3606,7 @@ fn check_sparse_jacobian_budget(
     eff_actuators: u64,
     eff_tendons: u64,
     est_flex_elems: u64,
-) -> Result<(u64, u64), ToolError> {
+) -> Result<(u64, u64, u64, u64), ToolError> {
     let eff_wide_actuators = if state.default_actuator_is_wide {
         eff_actuators
     } else {
@@ -3496,7 +3654,13 @@ fn check_sparse_jacobian_budget(
             "estimated sparse Jacobian/mass-matrix non-zeros ({total_sparse_nnz}) exceed safety limit ({MAX_SIM_SPARSE_NNZ})"
         )));
     }
-    Ok((est_nd, eff_chain_dofs))
+    let discrete_rank1_nnz = est_njten.saturating_add(est_njmom).saturating_add(est_njfe);
+    Ok((
+        est_nd,
+        eff_chain_dofs,
+        eff_wide_actuators,
+        discrete_rank1_nnz,
+    ))
 }
 
 fn finalize_texture_budget(state: &XmlSafetyState) -> Result<(), ToolError> {
@@ -4246,10 +4410,15 @@ fn estimate_rollout_step_work(
         .saturating_mul(work_profile.eff_chain_dofs.max(1))
         .saturating_mul(work_profile.eff_chain_dofs.max(1))
         .saturating_div(3);
+    let discrete_rank1_nnz = u64::try_from(model.nJten)
+        .unwrap_or(0)
+        .saturating_add(u64::try_from(model.nJmom).unwrap_or(0))
+        .saturating_add(u64::try_from(model.nJfe).unwrap_or(0));
     let solver_work = estimate_solver_work(
         nefc,
         nv,
         nd,
+        discrete_rank1_nnz,
         work_profile.eff_clique,
         work_profile.solver_mode,
         iters,
