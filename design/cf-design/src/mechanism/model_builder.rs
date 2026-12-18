@@ -41,8 +41,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use mujoco::compile::spec::{
-    ActuatorSpec, BodySpec, EqualitySpec, GeomSpec, InertiaFromGeom, JointSpec, Limited, MeshSpec,
-    SiteSpec, TendonSpec,
+    ActuatorSpec, BodySpec, EqualitySpec, ExcludeSpec, GeomSpec, InertiaFromGeom, JointSpec,
+    Limited, MeshSpec, SiteSpec, TendonSpec,
 };
 use mujoco::{
     BiasType, DynType, EqualityType, GainType, GeomType, JointType, LrMode, MjLROpt, MjModel,
@@ -55,7 +55,7 @@ use sim_bridge::{body_pos, body_quat};
 
 use crate::mechanism::analytical_shape::AnalyticalShape;
 
-use super::actuator::ActuatorKind;
+use super::actuator::{ActuatorKind, ActuatorTarget};
 use super::builder::{Mechanism, MechanismError};
 use super::joint::{JointDef, JointKind};
 use super::linkage::LinkageKind;
@@ -73,10 +73,26 @@ impl Mechanism {
     ///
     /// # Arguments
     ///
-    /// - `sdf_resolution`: SDF grid cell size in mm. Smaller = finer collision.
-    ///   Must resolve the thinnest wall (e.g., 0.5 for a 0.6mm socket wall).
+    /// - `sdf_resolution`: SDF grid cell size in mm. **Primary build and
+    ///   runtime collision speed knob**: SDF voxelization scales as
+    ///   `O(volume / sdf_resolution³)` and smaller cells produce deeper
+    ///   octrees and more per-step contact candidates. Choose the coarsest
+    ///   value that still resolves the thinnest load-bearing feature (e.g.,
+    ///   `0.5` mm for a 0.6 mm wall; `2.0`–`5.0` mm for larger parts).
     /// - `visual_resolution`: Marching cubes cell size for the visual mesh.
-    ///   Smaller = smoother rendering (e.g., 0.3 for high quality).
+    ///   Smaller = smoother rendering (e.g., `0.3` for high quality).
+    ///
+    /// # Performance & Units
+    ///
+    /// Models use **mm-kg-s** units (`gravity = -9810 mm/s²`, contact
+    /// `solref = [0.005, 1.0]`). Body mass and inertia are integrated at
+    /// [`Mechanism::mass_cell_size`] (default `1.0` mm — coarsen via
+    /// [`MechanismBuilder::mass_cell_size`](super::MechanismBuilder::mass_cell_size)
+    /// on large parts to avoid multi-second build times). Simulation timestep
+    /// defaults to `0.0005` s (2 kHz) and can be configured via
+    /// [`MechanismBuilder::timestep`](super::MechanismBuilder::timestep); keep
+    /// `solref[0] >= 2 * timestep` for contact stability (up to `0.0025` s at
+    /// the default `solref[0] = 0.005` s).
     ///
     /// # Errors
     ///
@@ -355,7 +371,7 @@ fn generate(
     spec.compiler.lr_opt.mode = LrMode::None as i32;
 
     spec.option.gravity = [0.0, 0.0, GRAVITY_MM_PER_S2];
-    spec.option.timestep = TIMESTEP_S;
+    spec.option.timestep = mechanism.timestep();
     spec.option.solver = SolverType::Newton as i32;
 
     for part in parts {
@@ -372,6 +388,7 @@ fn generate(
 
     let site_map = build_site_map(tendons);
 
+    let mass_cell_mm = mechanism.mass_cell_size();
     for &root in &roots {
         let body = build_body_spec(
             root,
@@ -380,8 +397,18 @@ fn generate(
             &children_of,
             &shapes_by_part,
             &site_map,
+            mass_cell_mm,
         );
         spec.world.add_body(body);
+    }
+
+    // ── Collision exclusions ────────────────────────────────────────
+    for (body1, body2) in mechanism.collision_excludes() {
+        spec.excludes.push(ExcludeSpec {
+            bodyname1: body1.clone(),
+            bodyname2: body2.clone(),
+            ..ExcludeSpec::default()
+        });
     }
 
     // ── Tendons ─────────────────────────────────────────────────────
@@ -403,7 +430,7 @@ fn generate(
     // ── Actuators ───────────────────────────────────────────────────
     for act in actuators {
         let (flo, fhi) = act.force_range();
-        let (ctrllimited, ctrlrange, gear) = if let Some((clo, chi)) = act.ctrl_range() {
+        let (ctrllimited, ctrlrange, scaled_gear) = if let Some((clo, chi)) = act.ctrl_range() {
             let max_ctrl = chi.abs().max(clo.abs());
             let max_force = fhi.abs().max(flo.abs());
             let g = if max_ctrl > 1e-10 {
@@ -416,35 +443,50 @@ fn generate(
             (Limited::False, [0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         };
 
-        let (gaintype, biastype, gainprm, biasprm) = match act.kind() {
-            ActuatorKind::Motor => (
-                GainType::Fixed,
-                BiasType::None,
-                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                [0.0; 10],
-            ),
+        let mut aspec = ActuatorSpec::default();
+        match act.kind() {
+            ActuatorKind::Motor => {
+                aspec.dyntype = DynType::None;
+                aspec.gaintype = GainType::Fixed;
+                aspec.biastype = BiasType::None;
+                aspec.gainprm = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+                aspec.biasprm = [0.0; 10];
+                aspec.gear = scaled_gear;
+            }
             ActuatorKind::Muscle => {
                 // MuJoCo default muscle gain/bias parameters:
                 // [range_lo, range_hi, force, scale, lmin, lmax, vmax, fpmax, fvmax].
                 let prm = [0.75, 1.05, -1.0, 200.0, 0.5, 1.6, 1.5, 1.3, 1.2, 0.0];
-                (GainType::Muscle, BiasType::Muscle, prm, prm)
+                aspec.dyntype = DynType::None;
+                aspec.gaintype = GainType::Muscle;
+                aspec.biastype = BiasType::Muscle;
+                aspec.gainprm = prm;
+                aspec.biasprm = prm;
+                aspec.gear = scaled_gear;
             }
-        };
+            ActuatorKind::Velocity => {
+                aspec.set_to_velocity(act.velocity_gain().unwrap_or(1.0));
+                // Keep gear = 1.0 so `ctrl` stays directly in velocity units
+                // (rad/s for revolute joints, mm/s for prismatic/tendon).
+                aspec.gear = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            }
+        }
 
-        let mut aspec = ActuatorSpec::default();
         act.name().clone_into(&mut aspec.name);
-        aspec.trntype = TrnType::Tendon;
-        aspec.dyntype = DynType::None;
-        act.tendon().clone_into(&mut aspec.target);
+        match act.target() {
+            ActuatorTarget::Tendon(tendon) => {
+                aspec.trntype = TrnType::Tendon;
+                tendon.clone_into(&mut aspec.target);
+            }
+            ActuatorTarget::Joint(joint) => {
+                aspec.trntype = TrnType::Joint;
+                joint.clone_into(&mut aspec.target);
+            }
+        }
         aspec.forcelimited = Limited::True;
         aspec.forcerange = [flo, fhi];
         aspec.ctrllimited = ctrllimited;
         aspec.ctrlrange = ctrlrange;
-        aspec.gear = gear;
-        aspec.gaintype = gaintype;
-        aspec.biastype = biastype;
-        aspec.gainprm = gainprm;
-        aspec.biasprm = biasprm;
         spec.actuators.push(aspec);
     }
 
@@ -528,6 +570,7 @@ fn build_body_spec(
     children_of: &HashMap<&str, Vec<&str>>,
     shapes_by_part: &HashMap<&str, Arc<dyn PhysicsShape>>,
     site_map: &HashMap<&str, Vec<(String, [f64; 3])>>,
+    mass_cell_mm: f64,
 ) -> BodySpec {
     let (_, part) = part_by_name[part_name];
     let body_anchor = joints_on
@@ -542,7 +585,7 @@ fn build_body_spec(
     let geom_offset = compute_geom_offset(part, joints_on);
 
     let mass_props =
-        super::mass::mass_properties(part.solid(), part.material().density, MASS_CELL_MM);
+        super::mass::mass_properties(part.solid(), part.material().density, mass_cell_mm);
     if let Some(mp) = mass_props {
         body.mass = mp.mass;
         let i = mp.inertia;
@@ -676,6 +719,7 @@ fn build_body_spec(
                 children_of,
                 shapes_by_part,
                 site_map,
+                mass_cell_mm,
             );
             body.add_body(child_body);
         }
@@ -3591,6 +3635,290 @@ mod tests {
             grid_contacts.len(),
             grid_x.len(),
             grid_avg
+        );
+    }
+
+    // =========================================================================
+    // Builder knobs: collision exclusion, mass_cell_size, timestep, joint drive
+    // =========================================================================
+
+    /// Excluding a pair of overlapping bodies removes contacts between them
+    /// while leaving contacts with other bodies intact.
+    #[test]
+    fn exclude_collision_suppresses_only_the_declared_pair() {
+        let post = Part::new("post", Solid::cuboid(Vector3::new(10.0, 10.0, 10.0)), pla())
+            .with_joint_origin(Vector3::zeros());
+        // Offset `arm` by 5 mm along +X so its faces genuinely interpenetrate `post`.
+        let arm = Part::new(
+            "arm",
+            Solid::cuboid(Vector3::new(10.0, 10.0, 10.0)).translate(Vector3::new(5.0, 0.0, 0.0)),
+            pla(),
+        )
+        .with_joint_origin(Vector3::zeros());
+        let third = Part::new(
+            "third",
+            Solid::cuboid(Vector3::new(10.0, 10.0, 10.0)),
+            pla(),
+        )
+        .with_joint_origin(Vector3::zeros());
+
+        let build = |exclude_post_arm: bool| {
+            let mut b = Mechanism::builder("exclude_test")
+                .part(post.clone())
+                .part(arm.clone())
+                .part(third.clone())
+                .joint(JointDef::new(
+                    "post_weld",
+                    "world",
+                    "post",
+                    JointKind::Fixed,
+                    Point3::origin(),
+                    Vector3::z(),
+                ))
+                .joint(JointDef::new(
+                    "hinge",
+                    "post",
+                    "arm",
+                    JointKind::Revolute,
+                    Point3::origin(),
+                    Vector3::y(),
+                ))
+                .joint(JointDef::new(
+                    "free_third",
+                    "world",
+                    "third",
+                    JointKind::Free,
+                    Point3::new(100.0, 0.0, 0.0),
+                    Vector3::z(),
+                ));
+            if exclude_post_arm {
+                b = b.exclude_collision("post", "arm");
+            }
+            b.build().to_model(4.0, 4.0).unwrap()
+        };
+
+        // Without exclusion: post (weld group 0) and arm overlap at the origin.
+        let m_no_ex = build(false);
+        assert_eq!(m_no_ex.nexclude, 0);
+        let mut d_no_ex = mujoco::make_data(&m_no_ex);
+        forward_checked(&m_no_ex, &mut d_no_ex).unwrap();
+        assert!(
+            d_no_ex.ncon > 0,
+            "overlapping post + arm must collide without exclude_collision"
+        );
+
+        // With exclusion: post-arm contacts vanish.
+        let m_ex = build(true);
+        assert_eq!(m_ex.nexclude, 1);
+        let mut d_ex = mujoco::make_data(&m_ex);
+        forward_checked(&m_ex, &mut d_ex).unwrap();
+        assert_eq!(
+            d_ex.ncon, 0,
+            "exclude_collision(post, arm) must suppress contacts between post and arm"
+        );
+
+        // Moving `third` onto `arm` (at x = 15, overlapping arm [−5, 15]) still
+        // generates contacts (contacts are NOT globally disabled).
+        let free_qpos_adr = m_ex.jnt_qposadr[1] as usize;
+        d_ex.qpos[free_qpos_adr] = 15.0;
+        forward_checked(&m_ex, &mut d_ex).unwrap();
+        assert!(
+            d_ex.ncon > 0,
+            "non-excluded body `third` overlapping `arm` must still generate contacts"
+        );
+    }
+
+    /// `mass_cell_size` and `timestep` apply identically to `to_model` and `to_mjcf`.
+    #[test]
+    fn mass_cell_size_and_timestep_match_between_to_model_and_to_mjcf() {
+        let solid = Solid::cuboid(Vector3::new(25.0, 20.0, 15.0));
+        let mat = pla();
+        let expected_mp = super::super::mass::mass_properties(&solid, mat.density, 5.0)
+            .expect("cuboid has finite mass properties");
+
+        let m = Mechanism::builder("knobs")
+            .part(Part::new("block", solid, mat))
+            .mass_cell_size(5.0)
+            .timestep(0.002)
+            .build();
+
+        let direct = m.to_model(5.0, 5.0).unwrap();
+        let xml = m.to_mjcf(5.0).unwrap();
+        let from_xml = mujoco::load_model_xml_str(&xml, None).unwrap();
+
+        assert!(direct.opt.timestep.is_finite());
+        assert!((direct.opt.timestep - 0.002).abs() < 1e-12);
+        assert!((from_xml.opt.timestep - 0.002).abs() < 1e-12);
+
+        let b_direct = body_id(&direct, "block").unwrap();
+        let b_xml = body_id(&from_xml, "block").unwrap();
+        assert!(direct.body_mass[b_direct].is_finite());
+        assert!(from_xml.body_mass[b_xml].is_finite());
+        assert!(
+            (direct.body_mass[b_direct] - expected_mp.mass).abs() < 1e-12,
+            "to_model mass {} != expected {}",
+            direct.body_mass[b_direct],
+            expected_mp.mass
+        );
+        assert!(
+            (from_xml.body_mass[b_xml] - expected_mp.mass).abs() < 1e-12,
+            "to_mjcf mass {} != expected {}",
+            from_xml.body_mass[b_xml],
+            expected_mp.mass
+        );
+    }
+
+    /// Direct joint velocity servo tracks positive, negative, and ctrl-clamped
+    /// target speeds in rad/s (`gear = 1.0`) and matches `to_mjcf` parameters.
+    #[test]
+    fn joint_velocity_drive_tracks_target_speed_and_matches_to_mjcf() {
+        let kv = 50.0;
+        let m = Mechanism::builder("wheel_drive")
+            .part(
+                Part::new("hub", Solid::cuboid(Vector3::new(4.0, 4.0, 4.0)), pla())
+                    .with_joint_origin(Vector3::zeros()),
+            )
+            .part(
+                Part::new("wheel", Solid::cylinder(10.0, 3.0), pla())
+                    .with_joint_origin(Vector3::zeros()),
+            )
+            .joint(JointDef::new(
+                "hub_weld",
+                "world",
+                "hub",
+                JointKind::Fixed,
+                Point3::origin(),
+                Vector3::z(),
+            ))
+            .joint(JointDef::new(
+                "axle",
+                "hub",
+                "wheel",
+                JointKind::Revolute,
+                Point3::origin(),
+                Vector3::z(),
+            ))
+            .actuator(
+                ActuatorDef::joint_velocity("drive", "axle", kv, (-1.0e6, 1.0e6))
+                    .with_ctrl_range(-20.0, 20.0),
+            )
+            .exclude_collision("hub", "wheel")
+            .build();
+
+        let model = m.to_model(2.0, 2.0).unwrap();
+        let xml = m.to_mjcf(2.0).unwrap();
+        let from_xml = mujoco::load_model_xml_str(&xml, None).unwrap();
+
+        // Structural parity between to_model() and to_mjcf() for velocity actuator.
+        assert_eq!(model.nactuator, 1);
+        assert_eq!(from_xml.nactuator, 1);
+        assert_eq!(model.actuator_trntype[0], mujoco::TrnType::Joint as i32);
+        assert_eq!(from_xml.actuator_trntype[0], mujoco::TrnType::Joint as i32);
+        assert_eq!(model.actuator_gaintype[0], mujoco::GainType::Fixed as i32);
+        assert_eq!(
+            from_xml.actuator_gaintype[0],
+            mujoco::GainType::Fixed as i32
+        );
+        assert_eq!(model.actuator_biastype[0], mujoco::BiasType::Affine as i32);
+        assert_eq!(
+            from_xml.actuator_biastype[0],
+            mujoco::BiasType::Affine as i32
+        );
+        assert!((model.actuator_gainprm[0] - kv).abs() < 1e-12);
+        assert!((from_xml.actuator_gainprm[0] - kv).abs() < 1e-12);
+        assert!((model.actuator_biasprm[2] + kv).abs() < 1e-12);
+        assert!((from_xml.actuator_biasprm[2] + kv).abs() < 1e-12);
+        assert!(
+            (model.actuator_gear[0] - 1.0).abs() < 1e-12,
+            "velocity drive gear must remain 1.0, got {}",
+            model.actuator_gear[0]
+        );
+        assert!((from_xml.actuator_gear[0] - 1.0).abs() < 1e-12);
+        assert_eq!(model.nexclude, from_xml.nexclude);
+
+        // Closed-loop tracking: +10 rad/s, then -5 rad/s, then clamped at +20 rad/s.
+        let mut data = mujoco::make_data(&model);
+        data.ctrl[0] = 10.0;
+        for _ in 0..400 {
+            step_checked(&model, &mut data).unwrap();
+        }
+        let v_pos = data.qvel[0];
+        assert!(
+            v_pos.is_finite() && (v_pos - 10.0).abs() < 0.05,
+            "expected wheel velocity ~10.0 rad/s, got {v_pos}"
+        );
+
+        data.ctrl[0] = -5.0;
+        for _ in 0..400 {
+            step_checked(&model, &mut data).unwrap();
+        }
+        let v_neg = data.qvel[0];
+        assert!(
+            v_neg.is_finite() && (v_neg + 5.0).abs() < 0.05,
+            "expected wheel velocity ~-5.0 rad/s, got {v_neg}"
+        );
+
+        // Command above ctrl_range (+50 -> clamped to +20 rad/s).
+        data.ctrl[0] = 50.0;
+        for _ in 0..400 {
+            step_checked(&model, &mut data).unwrap();
+        }
+        let v_clamped = data.qvel[0];
+        assert!(
+            v_clamped.is_finite() && (v_clamped - 20.0).abs() < 0.05,
+            "expected wheel velocity clamped to ~20.0 rad/s, got {v_clamped}"
+        );
+    }
+
+    /// Direct joint torque motor (`ActuatorDef::on_joint(..., Motor, ...)`)
+    /// accelerates a revolute joint with gear scaled from `ctrl_range`.
+    #[test]
+    fn joint_motor_applies_direct_joint_torque() {
+        let m = Mechanism::builder("joint_motor")
+            .part(
+                Part::new("hub", Solid::cuboid(Vector3::new(4.0, 4.0, 4.0)), pla())
+                    .with_joint_origin(Vector3::zeros()),
+            )
+            .part(
+                Part::new("rotor", Solid::cylinder(10.0, 3.0), pla())
+                    .with_joint_origin(Vector3::zeros()),
+            )
+            .joint(JointDef::new(
+                "hub_weld",
+                "world",
+                "hub",
+                JointKind::Fixed,
+                Point3::origin(),
+                Vector3::z(),
+            ))
+            .joint(JointDef::new(
+                "axle",
+                "hub",
+                "rotor",
+                JointKind::Revolute,
+                Point3::origin(),
+                Vector3::z(),
+            ))
+            .actuator(
+                ActuatorDef::on_joint("motor", "axle", ActuatorKind::Motor, (-200.0, 200.0))
+                    .with_ctrl_range(-1.0, 1.0),
+            )
+            .exclude_collision("hub", "rotor")
+            .build();
+
+        let model = m.to_model(2.0, 2.0).unwrap();
+        assert_eq!(model.actuator_trntype[0], mujoco::TrnType::Joint as i32);
+        assert!((model.actuator_gear[0] - 200.0).abs() < 1e-12);
+
+        let mut data = mujoco::make_data(&model);
+        data.ctrl[0] = 1.0;
+        for _ in 0..20 {
+            step_checked(&model, &mut data).unwrap();
+        }
+        assert!(
+            data.qvel[0].is_finite() && data.qvel[0] > 0.1,
+            "joint motor should spin rotor positively, got qvel={}",
+            data.qvel[0]
         );
     }
 }
