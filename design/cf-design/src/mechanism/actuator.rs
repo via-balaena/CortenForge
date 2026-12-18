@@ -116,6 +116,13 @@ impl ActuatorDef {
     /// - `force_range` — `(min, max)` torque/force the actuator can exert (in
     ///   model units: `kg·mm²/s²` for revolute, `kg·mm/s²` for prismatic).
     ///
+    /// Intended primarily for 1-DOF joints ([`super::JointKind::Revolute`] and
+    /// [`super::JointKind::Prismatic`]): because a scalar gear `[g, 0, 0, 0, 0, 0]`
+    /// is emitted, targeting [`super::JointKind::Ball`] drives only local-X
+    /// rotation, targeting [`super::JointKind::Free`] drives only world-X
+    /// translation, and [`ActuatorKind::Muscle`] cannot calibrate length ranges
+    /// on a free joint.
+    ///
     /// For [`ActuatorKind::Velocity`], `kv` defaults to `1.0` and can be
     /// customized with [`with_velocity_gain`](Self::with_velocity_gain).
     ///
@@ -141,7 +148,9 @@ impl ActuatorDef {
     /// clamped to `force_range`, where `ctrl` is the desired joint velocity
     /// (`rad/s` for revolute, `mm/s` for prismatic). Gear stays at `1.0` even
     /// when [`with_ctrl_range`](Self::with_ctrl_range) is set so `ctrl` remains
-    /// directly in velocity units.
+    /// directly in velocity units. Intended for 1-DOF joints (on multi-DOF
+    /// [`super::JointKind::Ball`] or [`super::JointKind::Free`] joints, scalar
+    /// gear `[1, 0, ...]` acts only on the first DOF component).
     ///
     /// # Panics
     ///

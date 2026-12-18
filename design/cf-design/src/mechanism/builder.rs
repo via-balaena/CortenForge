@@ -418,8 +418,8 @@ impl MechanismBuilder {
     /// `-9810 mm/s²`, contact `solref = [0.005, 1.0]`). Keep
     /// `solref[0] >= 2 * timestep` for contact stability (so at the default
     /// `solref[0] = 0.005` s, timesteps up to `0.0025` s stay inside the
-    /// stability bound; larger steps require raising `geom_solref[0]` on the
-    /// compiled model).
+    /// stability bound; larger steps require raising each colliding geom's
+    /// `solref[0]` (`geom_solref[2 * g]`) on the compiled model).
     ///
     /// # Panics
     ///

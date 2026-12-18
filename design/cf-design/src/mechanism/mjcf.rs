@@ -336,8 +336,8 @@ fn write_body(
     // mass an artefact of a rendering parameter.
     //
     // These are the same numbers `to_model` uses — one `mass_properties` call,
-    // integrated on a 1 mm grid, which agrees with cf-trike's closed-form
-    // volumes to ~0.1% at every cell size tried. `fullinertia` is MuJoCo's
+    // integrated at `mechanism.mass_cell_size()` (default 1 mm), which agrees
+    // with cf-trike's closed-form volumes to ~0.1% at every cell size tried. `fullinertia` is MuJoCo's
     // `[Ixx, Iyy, Izz, Ixy, Ixz, Iyz]` about the centre of mass, which is the
     // order and the sign convention `MassProperties` already uses.
     //

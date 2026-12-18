@@ -42,7 +42,7 @@ use std::sync::Arc;
 
 use mujoco::compile::spec::{
     ActuatorSpec, BodySpec, EqualitySpec, ExcludeSpec, GeomSpec, InertiaFromGeom, JointSpec,
-    Limited, MeshSpec, SiteSpec, TendonSpec,
+    Limited, MeshSpec, MuscleParams, SiteSpec, TendonSpec,
 };
 use mujoco::{
     BiasType, DynType, EqualityType, GainType, GeomType, JointType, LrMode, MjLROpt, MjModel,
@@ -454,14 +454,9 @@ fn generate(
                 aspec.gear = scaled_gear;
             }
             ActuatorKind::Muscle => {
-                // MuJoCo default muscle gain/bias parameters:
-                // [range_lo, range_hi, force, scale, lmin, lmax, vmax, fpmax, fvmax].
-                let prm = [0.75, 1.05, -1.0, 200.0, 0.5, 1.6, 1.5, 1.3, 1.2, 0.0];
-                aspec.dyntype = DynType::None;
-                aspec.gaintype = GainType::Muscle;
-                aspec.biastype = BiasType::Muscle;
-                aspec.gainprm = prm;
-                aspec.biasprm = prm;
+                aspec
+                    .set_to_muscle(MuscleParams::default())
+                    .expect("default MuscleParams has non-negative tausmooth");
                 aspec.gear = scaled_gear;
             }
             ActuatorKind::Velocity => {
@@ -3824,6 +3819,20 @@ mod tests {
             from_xml.actuator_biastype[0],
             mujoco::BiasType::Affine as i32
         );
+        assert_eq!(model.actuator_dyntype[0], mujoco::DynType::None as i32);
+        assert_eq!(from_xml.actuator_dyntype[0], mujoco::DynType::None as i32);
+        assert!(model.actuator_forcelimited[0]);
+        assert!(from_xml.actuator_forcelimited[0]);
+        assert!((model.actuator_forcerange[0] + 1.0e6).abs() < 1e-12);
+        assert!((model.actuator_forcerange[1] - 1.0e6).abs() < 1e-12);
+        assert!((from_xml.actuator_forcerange[0] + 1.0e6).abs() < 1e-12);
+        assert!((from_xml.actuator_forcerange[1] - 1.0e6).abs() < 1e-12);
+        assert!(model.actuator_ctrllimited[0]);
+        assert!(from_xml.actuator_ctrllimited[0]);
+        assert!((model.actuator_ctrlrange[0] + 20.0).abs() < 1e-12);
+        assert!((model.actuator_ctrlrange[1] - 20.0).abs() < 1e-12);
+        assert!((from_xml.actuator_ctrlrange[0] + 20.0).abs() < 1e-12);
+        assert!((from_xml.actuator_ctrlrange[1] - 20.0).abs() < 1e-12);
         assert!((model.actuator_gainprm[0] - kv).abs() < 1e-12);
         assert!((from_xml.actuator_gainprm[0] - kv).abs() < 1e-12);
         assert!((model.actuator_biasprm[2] + kv).abs() < 1e-12);
@@ -3919,6 +3928,121 @@ mod tests {
             data.qvel[0].is_finite() && data.qvel[0] > 0.1,
             "joint motor should spin rotor positively, got qvel={}",
             data.qvel[0]
+        );
+    }
+
+    /// Verify `to_model()` / `to_mjcf()` parity for `ActuatorKind::Muscle`
+    /// activation dynamics (`na`, `dyntype`, `dynprm`, `gainprm`, `biasprm`).
+    #[test]
+    fn muscle_to_model_matches_to_mjcf_activation_dynamics() {
+        let m = Mechanism::builder("muscle_parity")
+            .part(cuboid_part("palm"))
+            .part(cuboid_part("finger"))
+            .joint(
+                JointDef::new(
+                    "knuckle",
+                    "palm",
+                    "finger",
+                    JointKind::Revolute,
+                    Point3::new(5.0, 0.0, 0.0),
+                    Vector3::x(),
+                )
+                .with_range(-0.5, 0.5),
+            )
+            .tendon(TendonDef::new(
+                "flexor",
+                vec![
+                    TendonWaypoint::new("palm", Point3::new(0.0, 0.0, 4.0)),
+                    TendonWaypoint::new("finger", Point3::new(0.0, 2.0, 4.0)),
+                ],
+                1.0,
+            ))
+            .actuator(ActuatorDef::new(
+                "bicep",
+                "flexor",
+                ActuatorKind::Muscle,
+                (0.0, 200.0),
+            ))
+            .build();
+
+        let direct = m.to_model(2.0, 2.0).unwrap();
+        let xml = m.to_mjcf(2.0).unwrap();
+        let from_xml = mujoco::load_model_xml_str(&xml, None).unwrap();
+
+        assert_eq!(direct.na, 1, "muscle must allocate 1 activation state");
+        assert_eq!(from_xml.na, 1);
+        assert_eq!(direct.actuator_dyntype[0], mujoco::DynType::Muscle as i32);
+        assert_eq!(from_xml.actuator_dyntype[0], mujoco::DynType::Muscle as i32);
+        assert!((direct.actuator_dynprm[0] - 0.01).abs() < 1e-12);
+        assert!((from_xml.actuator_dynprm[0] - 0.01).abs() < 1e-12);
+        assert!((direct.actuator_dynprm[1] - 0.04).abs() < 1e-12);
+        assert!((from_xml.actuator_dynprm[1] - 0.04).abs() < 1e-12);
+        assert_eq!(direct.actuator_gainprm[..9], from_xml.actuator_gainprm[..9]);
+        assert_eq!(direct.actuator_biasprm[..9], from_xml.actuator_biasprm[..9]);
+    }
+
+    /// Verify `to_model()` / `to_mjcf()` parity for `ActuatorTarget::Tendon` ×
+    /// `ActuatorKind::Velocity`, `exclude_collision("world", ...)`, and
+    /// `Velocity` actuator `forcerange` saturation.
+    #[test]
+    fn tendon_velocity_world_exclude_and_force_saturation_parity() {
+        let m = Mechanism::builder("tendon_vel_parity")
+            .part(cuboid_part("palm"))
+            .part(cuboid_part("finger"))
+            .joint(
+                JointDef::new(
+                    "knuckle",
+                    "palm",
+                    "finger",
+                    JointKind::Revolute,
+                    Point3::new(5.0, 0.0, 0.0),
+                    Vector3::x(),
+                )
+                .with_range(-0.5, 0.5),
+            )
+            .tendon(TendonDef::new(
+                "flexor",
+                vec![
+                    TendonWaypoint::new("palm", Point3::new(0.0, 0.0, 4.0)),
+                    TendonWaypoint::new("finger", Point3::new(0.0, 2.0, 4.0)),
+                ],
+                1.0,
+            ))
+            .actuator(
+                ActuatorDef::new("tendon_vel", "flexor", ActuatorKind::Velocity, (-5.0, 5.0))
+                    .with_velocity_gain(100.0)
+                    .with_ctrl_range(-10.0, 10.0),
+            )
+            .exclude_collision("world", "finger")
+            .build();
+
+        let direct = m.to_model(2.0, 2.0).unwrap();
+        let xml = m.to_mjcf(2.0).unwrap();
+        let from_xml = mujoco::load_model_xml_str(&xml, None).unwrap();
+
+        // Tendon velocity actuator parity: gear stays 1.0, kv == 100.0.
+        assert_eq!(direct.actuator_trntype[0], mujoco::TrnType::Tendon as i32);
+        assert_eq!(from_xml.actuator_trntype[0], mujoco::TrnType::Tendon as i32);
+        assert!((direct.actuator_gear[0] - 1.0).abs() < 1e-12);
+        assert!((from_xml.actuator_gear[0] - 1.0).abs() < 1e-12);
+        assert!((direct.actuator_gainprm[0] - 100.0).abs() < 1e-12);
+        assert!((from_xml.actuator_gainprm[0] - 100.0).abs() < 1e-12);
+        assert!((direct.actuator_biasprm[2] + 100.0).abs() < 1e-12);
+        assert!((from_xml.actuator_biasprm[2] + 100.0).abs() < 1e-12);
+
+        // "world" exclude compiles identically on both paths.
+        assert_eq!(direct.nexclude, 1);
+        assert_eq!(from_xml.nexclude, 1);
+        assert_eq!(direct.exclude_signature[0], from_xml.exclude_signature[0]);
+
+        // Velocity actuator forcerange saturation: kv * ctrl = 100 * 10 = 1000 -> clamped to +5.0.
+        let mut data = mujoco::make_data(&direct);
+        data.ctrl[0] = 10.0;
+        forward_checked(&direct, &mut data).unwrap();
+        let f_sat = data.actuator_force[0];
+        assert!(
+            f_sat.is_finite() && (f_sat - 5.0).abs() < 1e-12,
+            "velocity actuator force should clamp to forcerange max 5.0, got {f_sat}"
         );
     }
 }
