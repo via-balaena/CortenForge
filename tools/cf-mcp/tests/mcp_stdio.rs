@@ -3455,17 +3455,19 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
     );
     assert_eq!(sdf_inspected["dimensions"]["ngeom"], 2);
 
-    // `<mesh face="0 1 2"/>` + `<site type="mesh"/>` + `<sensor><contact site="..."/>` must
+    // `<mesh face="0 1 2"/>` + `<site type="mesh"/>` + non-replicated `<touch site="s"/>` must
     // price `inside_site` using `2 * V` convex-hull polygons rather than explicit face count (`1`).
-    let mesh_site_contact_bomb = format!(
-        r#"<mujoco><size memory="1600K"/><option solver="CG" iterations="0" jacobian="sparse"/><asset><mesh name="m" inertia="convex" vertex="{ring500}" face="0 1 2"/></asset><worldbody><site name="s" type="mesh" mesh="m"/><replicate count="100"><body><joint type="slide"/><geom type="sphere" size="0.001" gap="10"/></body></replicate></worldbody><sensor>{}</sensor></mujoco>"#,
-        r#"<contact site="s" data="found"/>"#.repeat(4)
+    let sphere_bodies100 =
+        r#"<body><joint type="slide"/><geom type="sphere" size="0.001" gap="10"/></body>"#
+            .repeat(100);
+    let mesh_site_touch_bomb = format!(
+        r#"<mujoco><size memory="1600K"/><option solver="CG" iterations="0" jacobian="sparse"/><asset><mesh name="m" inertia="convex" vertex="{ring500}" face="0 1 2"/></asset><worldbody><site name="s" type="mesh" mesh="m"/>{sphere_bodies100}</worldbody><sensor><touch site="s"/></sensor></mujoco>"#
     );
     assert!(
         call_tool_err(
             &big_server,
             "sim_inspect_model",
-            json!({ "xml": mesh_site_contact_bomb })
+            json!({ "xml": mesh_site_touch_bomb })
         )
         .contains("safety limit")
     );
@@ -3480,6 +3482,18 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             json!({ "xml": sleep_flag_bomb })
         )
         .contains("disabled in sandboxed MCP mode")
+    );
+
+    // Camera `<rangefinder>` against an SDF geom must price 40-step `ray_sdf` octree raymarching
+    // (`320` geom-ops / ray) in `<lengthrange>` and `sim_step_rollout` regardless of `face` count.
+    let sdf_rangefinder_lr_bomb = r#"<mujoco><compiler><lengthrange mode="all" inttotal="8.64" timestep="0.01"/></compiler><asset><mesh name="m" vertex="0 0 0 100 0 0 0 100 0 0 0 100" face="0 1 2" inertia="convex"/></asset><worldbody><geom type="sdf" mesh="m"/><camera name="c" resolution="68 68" fovy="0.01" pos="1 1 0.0001"/><body name="b"><inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/><joint name="j" type="hinge"/></body></worldbody><actuator><motor joint="j"/></actuator><sensor><rangefinder camera="c"/></sensor></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": sdf_rangefinder_lr_bomb })
+        )
+        .contains("safety limit")
     );
     let err_rep_geoms = call_tool_err(
         &server,

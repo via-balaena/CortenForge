@@ -285,13 +285,26 @@ fn load_model_from_args(
             mujoco::parse_xml_str(&source_xml, None)
         }
         .map_err(|e| ToolError::Execution(format!("failed to compile {fmt} model: {e}")))?;
-        // Guard against `<option><flag sleep="enable"/>` bypassing post-compile budgets via
-        // `compile_spec`'s `asleep_init` validation `forward()` passes.
-        if mujoco::EnableFlags::from_bits_retain(spec.option.enableflags.cast_unsigned())
-            .contains(mujoco::EnableFlags::SLEEP)
-        {
+        // Belt-and-suspenders post-parse flag checks mirroring XML guards before `compile_spec`.
+        let enable_flags =
+            mujoco::EnableFlags::from_bits_retain(spec.option.enableflags.cast_unsigned());
+        if enable_flags.contains(mujoco::EnableFlags::SLEEP) {
             return Err(ToolError::InvalidInput(
                 "`<option><flag sleep=\"enable\"/>` is disabled in sandboxed MCP mode".to_owned(),
+            ));
+        }
+        if enable_flags.contains(mujoco::EnableFlags::SPECULATIVE) {
+            return Err(ToolError::InvalidInput(
+                "`<option><flag speculative=\"enable\"/>` is disabled in sandboxed MCP mode"
+                    .to_owned(),
+            ));
+        }
+        if spec.option.integrator == (mujoco::Integrator::Discrete as i32)
+            && enable_flags.contains(mujoco::EnableFlags::IPC)
+        {
+            return Err(ToolError::InvalidInput(
+                "`integrator=\"discrete\"` with `<flag ipc=\"enable\"/>` is disabled in sandboxed MCP mode"
+                    .to_owned(),
             ));
         }
         // Runtime SDF collision (`OCT_STOP_DEPTH = 4`) descends at most depth 4; clamping
@@ -4692,6 +4705,38 @@ const fn estimate_insidesite_work(
         )
 }
 
+fn check_rangefinder_work_budget(
+    state: &XmlSafetyState,
+    flex: FlexBudgetStats,
+    total_cam_rf_rays: u64,
+    eff_max_mesh_faces: u64,
+    max_hfield_prisms: u64,
+    eff_sdf_geoms: u64,
+) -> Result<u64, ToolError> {
+    let rep = state.total_replicate_product;
+    let total_rays =
+        total_cam_rf_rays.saturating_add(state.raw_site_rangefinders.saturating_mul(rep));
+    let per_geom_ray_cost = 1_u64
+        .max(eff_max_mesh_faces)
+        .max(max_hfield_prisms)
+        .max(flex.est_flex_elems);
+    let non_sdf_geoms = state.total_geoms.saturating_sub(eff_sdf_geoms);
+    // `ray_sdf` runs up to 40 depth-4 `oct_distance` evaluations (~320 geom-ops / 8,000 FMA units)
+    // per ray per SDF geom regardless of `mesh_facenum`, bypassing `multi_ray` cone culling.
+    let raycast_ops = total_rays.saturating_mul(
+        non_sdf_geoms
+            .max(u64::from(eff_sdf_geoms == 0))
+            .saturating_mul(per_geom_ray_cost)
+            .saturating_add(eff_sdf_geoms.saturating_mul(320)),
+    );
+    if raycast_ops > MAX_XML_RAYCAST_OPS {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated `<rangefinder>` raycast work ({raycast_ops}) exceeds safety limit ({MAX_XML_RAYCAST_OPS})"
+        )));
+    }
+    Ok(raycast_ops)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_sensor_work_budget(
     state: &XmlSafetyState,
@@ -4703,29 +4748,23 @@ fn check_sensor_work_budget(
     max_contacts: u64,
 ) -> Result<u64, ToolError> {
     let rep = state.total_replicate_product;
-    let total_rays =
-        total_cam_rf_rays.saturating_add(state.raw_site_rangefinders.saturating_mul(rep));
     let max_hfield_prisms = state.max_hfield_cells.saturating_mul(2);
-    let per_geom_ray_cost = 1_u64
-        .max(eff_max_mesh_faces)
-        .max(max_hfield_prisms)
-        .max(flex.est_flex_elems);
-    let raycast_ops = total_rays
-        .saturating_mul(state.total_geoms.max(1))
-        .saturating_mul(per_geom_ray_cost);
-    if raycast_ops > MAX_XML_RAYCAST_OPS {
-        return Err(ToolError::InvalidInput(format!(
-            "estimated `<rangefinder>` raycast work ({raycast_ops}) exceeds safety limit ({MAX_XML_RAYCAST_OPS})"
-        )));
-    }
-
-    let ccd_iters = state.option_ccd_iterations.max(1);
-    let support_cost = 1_u64.max(eff_max_mesh_vertices);
     let eff_sdf_geoms = if state.default_geom_is_sdf {
         state.total_geoms
     } else {
         state.total_sdf_geoms
     };
+    let raycast_ops = check_rangefinder_work_budget(
+        state,
+        flex,
+        total_cam_rf_rays,
+        eff_max_mesh_faces,
+        max_hfield_prisms,
+        eff_sdf_geoms,
+    )?;
+
+    let ccd_iters = state.option_ccd_iterations.max(1);
+    let support_cost = 1_u64.max(eff_max_mesh_vertices);
     let sdf_sensor_cost = if eff_sdf_geoms > 0 {
         // `sdf::mesh_sdf` visits up to `8^4 = 4,096` depth-4 leaves × up to 2 BVH queries (`O(faces)`).
         4_096_u64
