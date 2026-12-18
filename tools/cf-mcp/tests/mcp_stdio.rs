@@ -2010,17 +2010,16 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
         .contains("disabled in sandboxed MCP mode")
     );
     let nb_bomb = format!(
-        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="999">{}</replicate></body></worldbody></mujoco>"#,
-        r#"<joint type="hinge"/>"#.repeat(1_414),
-        "<body/>".repeat(10)
+        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="900"><body/></replicate></body></worldbody></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(1_500)
     );
     assert!(
         call_tool_err(&big_server, "sim_inspect_model", json!({ "xml": nb_bomb }))
             .contains("safety limit")
     );
     let broom_nd_bomb = format!(
-        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="1010"><body><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></body></worldbody></mujoco>"#,
-        r#"<joint type="hinge"/>"#.repeat(990)
+        r#"<mujoco><size memory="1M"/><worldbody><body name="p"><geom type="sphere" size="0.1"/>{}<replicate count="900"><body><joint type="hinge"/><geom type="sphere" size="0.1"/></body></replicate></body></worldbody></mujoco>"#,
+        r#"<joint type="hinge"/>"#.repeat(1_050)
     );
     assert!(
         call_tool_err(
@@ -2149,6 +2148,81 @@ fn security_hardening_oom_panics_oracles_and_protocols() {
             &big_server,
             "sim_inspect_model",
             json!({ "xml": many_urdf_links, "format": "urdf" })
+        )
+        .contains("safety limit")
+    );
+
+    // Rangefinder × geom × hfield/mesh raycast work, body-distance sensor work,
+    // mesh hull O(V^2) work, 3-pass SDF octree work, fusestatic O(B^2), and rollout work.
+    let rf_hfield_bomb = r#"<mujoco><asset><hfield name="h" nrow="10000" ncol="100" size="1 1 1 0.1"/></asset><worldbody><replicate count="200"><geom type="hfield" hfield="h" contype="0" conaffinity="0"/></replicate><body><camera name="c" resolution="64 64"/></body></worldbody><sensor><rangefinder camera="c"/></sensor></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": rf_hfield_bomb })
+        )
+        .contains("safety limit")
+    );
+    let body_dist_bomb = r#"<mujoco><worldbody><body name="b1"><replicate count="500"><geom type="sphere" size="0.1"/></replicate></body><body name="b2"><replicate count="500"><geom type="sphere" size="0.1"/></replicate></body></worldbody><sensor><distance body1="b1" body2="b2"/><distance body1="b1" body2="b2"/><distance body1="b1" body2="b2"/></sensor></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": body_dist_bomb })
+        )
+        .contains("safety limit")
+    );
+    let big_hull_mesh = format!(
+        r#"<mujoco><asset><mesh name="m" vertex="{}"/></asset><worldbody/></mujoco>"#,
+        "0 0 0 ".repeat(2_100).trim()
+    );
+    assert!(
+        call_tool_err(
+            &big_server,
+            "sim_inspect_model",
+            json!({ "xml": big_hull_mesh })
+        )
+        .contains("safety limit")
+    );
+    let multi_wedge_hull = format!(
+        "<mujoco><asset>{}</asset><worldbody/></mujoco>",
+        r#"<mesh builtin="wedge" params="30 30 179 89 0"/>"#.repeat(6)
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": multi_wedge_hull })
+        )
+        .contains("safety limit")
+    );
+    let sdf_multipass = format!(
+        r#"<mujoco><compiler discardvisual="true" fusestatic="true"/><asset><mesh name="m" inertia="convex" vertex="-1 -1 -1 1 -1 -1 -1 1 -1 -1 -1 1" face="0 1 2 0 2 3 0 3 1 {}"/></asset><worldbody><geom type="sdf" mesh="m"/></worldbody></mujoco>"#,
+        "1 2 3 ".repeat(100).trim()
+    );
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": sdf_multipass })
+        )
+        .contains("safety limit")
+    );
+    let fusestatic_bomb = r#"<mujoco><compiler fusestatic="true"/><worldbody><replicate count="300"><body/></replicate></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_inspect_model",
+            json!({ "xml": fusestatic_bomb })
+        )
+        .contains("safety limit")
+    );
+    let heavy_rollout_xml = r#"<mujoco><worldbody><replicate count="60"><geom type="box" size="0.1 0.1 0.1"/></replicate><body><joint type="hinge"/><replicate count="60"><geom type="box" size="0.1 0.1 0.1"/></replicate></body></worldbody></mujoco>"#;
+    assert!(
+        call_tool_err(
+            &server,
+            "sim_step_rollout",
+            json!({ "xml": heavy_rollout_xml, "n_steps": 100_000 })
         )
         .contains("safety limit")
     );

@@ -17,12 +17,18 @@ pub const MAX_TRAJECTORY_SAMPLES: usize = 1_000;
 const MAX_TRAJECTORY_SCALARS: usize = 1_000_000;
 /// Maximum MuJoCo data arena size permitted in sandboxed MCP calls (64 `MiB`).
 const MAX_SIM_ARENA_BYTES: u32 = 64 * 1024 * 1024;
-/// Maximum bodies permitted in a compiled model.
-const MAX_SIM_BODIES: i64 = 10_000;
-/// Maximum geoms permitted in a compiled model.
-const MAX_SIM_GEOMS: i64 = 20_000;
+/// Maximum bodies permitted in a compiled model (bounds `O(nbody^2)` collision scratch to `~6.3 MiB`).
+const MAX_SIM_BODIES: i64 = 1_024;
+/// Maximum geoms permitted in a compiled model (bounds two-body BVH midphase pairs).
+const MAX_SIM_GEOMS: i64 = 2_048;
+/// Maximum bodies permitted when `<compiler fusestatic="true"/>` is active (`O(B^2)` fusion).
+const MAX_XML_FUSESTATIC_BODIES: u64 = 256;
 /// Maximum velocity DOFs (`nv`) permitted in a compiled model.
 const MAX_SIM_NV: i64 = 2_000;
+/// Maximum estimated work units in a single validation/inspection simulation step.
+const MAX_SIM_STEP_WORK: u64 = 4_000_000;
+/// Maximum cumulative simulation work units across `<lengthrange>` or `sim_step_rollout`.
+const MAX_SIM_ROLLOUT_WORK: u64 = 20_000_000;
 /// Maximum sites permitted in a compiled model.
 const MAX_XML_SITES: u64 = 5_000;
 /// Maximum cameras or lights permitted in a compiled model.
@@ -65,16 +71,26 @@ const MAX_XML_NUMERIC_TOTAL: u64 = 100_000;
 const MAX_XML_BUILTIN_MESHES: u64 = 32;
 /// Maximum `<mesh>` asset elements permitted in a model.
 const MAX_XML_MESH_COUNT: u64 = 512;
+/// Maximum vertices on a single `<mesh>` (bounds `O(V^2)` convex hull & coplanar polygon merge).
+const MAX_XML_MESH_VERTICES_SINGLE: u64 = 2_048;
 /// Maximum cumulative inline + procedural `<mesh>` vertices permitted in a model.
-const MAX_XML_TOTAL_MESH_VERTICES: u64 = 100_000;
+const MAX_XML_TOTAL_MESH_VERTICES: u64 = 16_384;
 /// Maximum cumulative inline `<mesh face>` triangles permitted in a model.
-const MAX_XML_TOTAL_MESH_FACES: u64 = 200_000;
+const MAX_XML_TOTAL_MESH_FACES: u64 = 32_768;
+/// Maximum cumulative `sum(V_i^2) * compile_passes` mesh hull compilation budget (`2_048^2`).
+const MAX_XML_MESH_HULL_WORK: u64 = 4_194_304;
 /// Maximum `<geom type="sdf"/>` elements permitted in a model (bounds 3D octree builds).
-const MAX_XML_SDF_GEOMS: u64 = 4;
+const MAX_XML_SDF_GEOMS: u64 = 2;
 /// Maximum vertices on a `<mesh>` when `<geom type="sdf"/>` is present.
-const MAX_XML_SDF_MESH_VERTICES: u64 = 1_024;
-/// Maximum faces on a `<mesh>` when `<geom type="sdf"/>` is present (bounds octree BFS queue).
-const MAX_XML_SDF_MESH_FACES: u64 = 2_048;
+const MAX_XML_SDF_MESH_VERTICES: u64 = 256;
+/// Maximum faces on a `<mesh>` when `<geom type="sdf"/>` is present (bounds octree BFS & SDF eval).
+const MAX_XML_SDF_MESH_FACES: u64 = 256;
+/// Maximum `faces * sdf_geoms * compile_passes` SDF octree compilation budget.
+const MAX_XML_SDF_WORK: u64 = 256;
+/// Maximum estimated per-step `<rangefinder>` raycast work (`rays * geoms * geom_complexity`).
+const MAX_XML_RAYCAST_OPS: u64 = 2_000_000;
+/// Maximum estimated per-step geometric distance / tactile sensor work.
+const MAX_XML_SENSOR_WORK: u64 = 2_000_000;
 /// Maximum `<option *iterations / sdf_initpoints>` count to prevent CPU exhaustion.
 const MAX_XML_OPTION_ITERATIONS: u64 = 1_000;
 /// Maximum `<texture>` elements permitted in an MJCF model.
@@ -166,7 +182,7 @@ fn load_model_from_args(
     xml: Option<&str>,
     path: Option<&str>,
     format: Option<&str>,
-) -> Result<MjModel, ToolError> {
+) -> Result<(MjModel, u64), ToolError> {
     let fmt = format.unwrap_or("mjcf");
     if fmt != "mjcf" && fmt != "urdf" {
         return Err(ToolError::InvalidInput(format!(
@@ -200,16 +216,17 @@ fn load_model_from_args(
     };
 
     let is_urdf = fmt == "urdf";
-    reject_unsafe_xml(&source_xml, is_urdf)?;
+    let sensor_and_ray_work = reject_unsafe_xml(&source_xml, is_urdf)?;
 
-    catch_sim_panic(&format!("failed to compile {fmt} model"), || {
+    let model = catch_sim_panic(&format!("failed to compile {fmt} model"), || {
         if is_urdf {
             bridge::load_urdf(&source_xml)
         } else {
             bridge::load_xml(&source_xml)
         }
         .map_err(|e| ToolError::Execution(format!("failed to compile {fmt} model: {e}")))
-    })
+    })?;
+    Ok((model, sensor_and_ray_work))
 }
 
 fn make_checked_data(model: &MjModel) -> Result<MjData, ToolError> {
@@ -333,6 +350,9 @@ struct XmlSafetyState {
     raw_sensors: u64,
     raw_sensordata: u64,
     raw_history_scalars: u64,
+    raw_site_rangefinders: u64,
+    raw_body_distance_sensors: u64,
+    raw_geom_distance_sensors: u64,
     rangefinder_cam_sensors: Vec<u64>,
     tactile_sensors: Vec<u64>,
     max_camera_pixels: u64,
@@ -358,6 +378,7 @@ struct XmlSafetyState {
     max_default_flex_order: u64,
     saw_interpolated_default_flex: bool,
     total_hfield_cells: u64,
+    max_hfield_span: u64,
     textures: Vec<PendingTexture>,
     default_tex_w: Option<u64>,
     default_tex_h: Option<u64>,
@@ -378,17 +399,24 @@ struct XmlSafetyState {
     total_meshes: u64,
     untyped_mesh_count: u64,
     default_has_builtin_mesh: bool,
+    default_has_mesh_params: bool,
     default_builtin_mesh_verts: u64,
     total_mesh_vertices: u64,
     total_mesh_faces: u64,
     max_mesh_vertices: u64,
+    max_builtin_mesh_verts: u64,
     max_mesh_faces: u64,
+    inline_mesh_hull_work: u64,
+    has_faceless_mesh: bool,
     total_numeric_scalars: u64,
     builtin_mesh_count: u64,
-    max_seen_mesh_p0: f64,
-    max_seen_mesh_p1: f64,
+    max_inherited_mesh_p0: f64,
+    max_inherited_mesh_p1: f64,
     has_supersphere_or_supertorus_mesh: bool,
     has_wedge_or_plate_mesh: bool,
+    has_sphere_mesh: bool,
+    compiler_fusestatic: bool,
+    compiler_discardvisual: bool,
     lengthrange_mode_none: bool,
     lengthrange_mode_all: bool,
     lengthrange_inttotal: f64,
@@ -399,6 +427,9 @@ impl XmlSafetyState {
     fn new(is_urdf: bool) -> Self {
         Self {
             is_urdf,
+            // URDF compilation defaults `fusestatic` and `discardvisual` to true.
+            compiler_fusestatic: is_urdf,
+            compiler_discardvisual: is_urdf,
             total_replicate_product: 1,
             // World body is always present.
             total_bodies: 1,
@@ -519,7 +550,7 @@ fn is_actuator_tag(tag: &str) -> bool {
 /// `<!ENTITY`, `<include>`, `<model>`, `<attach>`, `file*`, `*dir` attributes)
 /// or trigger OOM/CPU resource amplification (`<size>`, `<hfield>`, `<texture>`,
 /// `<replicate>`, `<flexcomp>`, `<sensor>`, `<actuator>`, `<lengthrange>`).
-fn reject_unsafe_xml(raw_xml: &str, is_urdf: bool) -> Result<(), ToolError> {
+fn reject_unsafe_xml(raw_xml: &str, is_urdf: bool) -> Result<u64, ToolError> {
     let xml = raw_xml.strip_prefix('\u{feff}').unwrap_or(raw_xml);
     let bytes = xml.as_bytes();
     let mut i = 0usize;
@@ -1171,6 +1202,7 @@ fn check_sensor_child(
     let mut explicit_dim: Option<u64> = None;
     let mut explicit_num: Option<u64> = None;
     let mut has_camera = false;
+    let mut has_body_ref = false;
     for (k, v) in attrs {
         match k.as_str() {
             "nsample" => {
@@ -1201,7 +1233,16 @@ fn check_sensor_child(
                 explicit_num = Some(explicit_num.unwrap_or(0).max(n));
             }
             "camera" => has_camera = true,
+            "body1" | "body2" => has_body_ref = true,
             _ => {}
+        }
+    }
+
+    if matches!(tag, "distance" | "normal" | "fromto") {
+        if has_body_ref {
+            state.raw_body_distance_sensors = state.raw_body_distance_sensors.saturating_add(1);
+        } else {
+            state.raw_geom_distance_sensors = state.raw_geom_distance_sensors.saturating_add(1);
         }
     }
 
@@ -1214,7 +1255,10 @@ fn check_sensor_child(
             return Ok(());
         }
         // `MJ_RAYDATA_SIZE` sums to 14 scalars per ray.
-        "rangefinder" => 14,
+        "rangefinder" => {
+            state.raw_site_rangefinders = state.raw_site_rangefinders.saturating_add(1);
+            14
+        }
         "tactile" => {
             state.tactile_sensors.push(nsample);
             return Ok(());
@@ -1245,6 +1289,7 @@ fn check_world_or_asset_tag(
     match tag {
         "size" => check_size_tag(attrs, self_closing, state),
         "option" => check_option_tag(attrs),
+        "compiler" => check_compiler_tag(attrs, self_closing, state),
         "lengthrange" => check_lengthrange_tag(attrs, self_closing, state),
         "body" | "link" => check_body_or_link_tag(tag, attrs, self_closing, mult, state),
         "frame" => {
@@ -1576,6 +1621,29 @@ fn check_joint_tag(
     Ok(())
 }
 
+fn check_compiler_tag(
+    attrs: &[(String, &str)],
+    self_closing: bool,
+    state: &mut XmlSafetyState,
+) -> Result<(), ToolError> {
+    if !state.is_valid_mujoco_child(self_closing) {
+        return Ok(());
+    }
+    for (k, v) in attrs {
+        if matches!(k.as_str(), "fusestatic" | "discardvisual") {
+            reject_xml_entity(k, v)?;
+            let trimmed = v.trim();
+            let enabled = !trimmed.eq_ignore_ascii_case("false") && trimmed != "0";
+            if k == "fusestatic" {
+                state.compiler_fusestatic = enabled;
+            } else {
+                state.compiler_discardvisual = enabled;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_option_tag(attrs: &[(String, &str)]) -> Result<(), ToolError> {
     for (k, v) in attrs {
         if matches!(
@@ -1672,6 +1740,7 @@ fn check_hfield_tag(attrs: &[(String, &str)], state: &mut XmlSafetyState) -> Res
     }
     let cells = max_nrow.saturating_mul(max_ncol);
     state.total_hfield_cells = state.total_hfield_cells.saturating_add(cells);
+    state.max_hfield_span = state.max_hfield_span.max(max_nrow.saturating_add(max_ncol));
     if max_nrow > MAX_XML_HFIELD_DIM
         || max_ncol > MAX_XML_HFIELD_DIM
         || cells > MAX_XML_HFIELD_CELLS
@@ -2062,15 +2131,20 @@ fn parse_mesh_builtin_params(
         let p1 = vals.get(1).copied().unwrap_or(0.0);
         local_max_p0 = local_max_p0.max(p0);
         local_max_p1 = local_max_p1.max(p1);
-        state.max_seen_mesh_p0 = state.max_seen_mesh_p0.max(p0);
-        state.max_seen_mesh_p1 = state.max_seen_mesh_p1.max(p1);
+        if state.in_default() || builtins.is_empty() {
+            state.default_has_mesh_params = true;
+            state.max_inherited_mesh_p0 = state.max_inherited_mesh_p0.max(p0);
+            state.max_inherited_mesh_p1 = state.max_inherited_mesh_p1.max(p1);
+        }
         if p0 > 256.0 || p1 > 256.0 || p0 * p1 > 16_384.0 {
             return Err(ToolError::InvalidInput(
                 "`<mesh>` resolution `params` exceed safety limit".to_owned(),
             ));
         }
         for kind in builtins {
-            if matches!(kind.as_str(), "wedge" | "plate") && (p0 > 128.0 || p1 > 128.0) {
+            if matches!(kind.as_str(), "wedge" | "plate")
+                && (p0 > 128.0 || p1 > 128.0 || (p0 + 1.0) * (p1 + 1.0) > 2_048.0)
+            {
                 return Err(ToolError::InvalidInput(format!(
                     "`<mesh builtin=\"{kind}\">` resolution params exceed safety limit"
                 )));
@@ -2090,7 +2164,7 @@ fn estimate_builtin_mesh_verts(
     match kind {
         "supersphere" | "supertorus" => {
             state.has_supersphere_or_supertorus_mesh = true;
-            if eff_p0 > 64.0 {
+            if eff_p0 > 44.0 {
                 return Err(ToolError::InvalidInput(format!(
                     "`<mesh builtin=\"{kind}\">` resolution params exceed safety limit"
                 )));
@@ -2102,10 +2176,32 @@ fn estimate_builtin_mesh_verts(
             state.has_wedge_or_plate_mesh = true;
             let rx = (eff_p0.ceil() as u64).saturating_add(1);
             let ry = (eff_p1.ceil() as u64).saturating_add(1);
-            Ok(rx.saturating_mul(ry))
+            let verts = rx.saturating_mul(ry);
+            if verts > MAX_XML_MESH_VERTICES_SINGLE {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<mesh builtin=\"{kind}\">` vertex count ({verts}) exceeds safety limit ({MAX_XML_MESH_VERTICES_SINGLE})"
+                )));
+            }
+            Ok(verts)
         }
-        "sphere" => Ok(2_600),
-        "hemisphere" => Ok(300),
+        "sphere" => {
+            state.has_sphere_mesh = true;
+            let subdiv = eff_p0.ceil() as u64;
+            let verts = match subdiv {
+                0 => 12,
+                1 => 42,
+                2 => 162,
+                3 => 642,
+                _ => 2_562,
+            };
+            if verts > MAX_XML_MESH_VERTICES_SINGLE {
+                return Err(ToolError::InvalidInput(format!(
+                    "`<mesh builtin=\"sphere\">` vertex count ({verts}) exceeds safety limit ({MAX_XML_MESH_VERTICES_SINGLE})"
+                )));
+            }
+            Ok(verts)
+        }
+        "hemisphere" => Ok(266),
         "cone" => Ok((eff_p0.ceil() as u64).saturating_mul(2).saturating_add(2)),
         _ => Ok(0),
     }
@@ -2130,6 +2226,7 @@ fn check_mesh_builtin_tag(
         builtins.push(v.trim().to_ascii_lowercase());
     }
     if !builtins.is_empty() {
+        state.has_faceless_mesh = true;
         if in_default {
             state.default_has_builtin_mesh = true;
         } else {
@@ -2144,16 +2241,30 @@ fn check_mesh_builtin_tag(
         state.untyped_mesh_count = state.untyped_mesh_count.saturating_add(1);
     }
 
+    let has_explicit_face = attrs.iter().any(|(k, _)| k == "face");
     for (_, raw_vert) in attrs.iter().filter(|(k, _)| k == "vertex") {
         reject_xml_entity("mesh.vertex", raw_vert)?;
         let verts = (raw_vert.split_whitespace().count() as u64).div_ceil(3);
-        state.max_mesh_vertices = state.max_mesh_vertices.max(verts);
-        state.total_mesh_vertices = state.total_mesh_vertices.saturating_add(verts);
-        if state.total_mesh_vertices > MAX_XML_TOTAL_MESH_VERTICES {
+        if verts > MAX_XML_MESH_VERTICES_SINGLE {
             return Err(ToolError::InvalidInput(format!(
-                "cumulative `<mesh>` vertices ({}) exceed safety limit ({MAX_XML_TOTAL_MESH_VERTICES})",
-                state.total_mesh_vertices
+                "`<mesh>` vertex count ({verts}) exceeds safety limit ({MAX_XML_MESH_VERTICES_SINGLE})"
             )));
+        }
+        if !has_explicit_face {
+            state.has_faceless_mesh = true;
+        }
+        state.max_mesh_vertices = state.max_mesh_vertices.max(verts);
+        if !in_default {
+            state.inline_mesh_hull_work = state
+                .inline_mesh_hull_work
+                .saturating_add(verts.saturating_mul(verts));
+            state.total_mesh_vertices = state.total_mesh_vertices.saturating_add(verts);
+            if state.total_mesh_vertices > MAX_XML_TOTAL_MESH_VERTICES {
+                return Err(ToolError::InvalidInput(format!(
+                    "cumulative `<mesh>` vertices ({}) exceed safety limit ({MAX_XML_TOTAL_MESH_VERTICES})",
+                    state.total_mesh_vertices
+                )));
+            }
         }
     }
     for (_, raw_face) in attrs.iter().filter(|(k, _)| k == "face") {
@@ -2173,17 +2284,18 @@ fn check_mesh_builtin_tag(
     let eff_p0 = if local_max_p0 > 0.0 {
         local_max_p0
     } else {
-        state.max_seen_mesh_p0
+        state.max_inherited_mesh_p0
     };
     let eff_p1 = if local_max_p1 > 0.0 {
         local_max_p1
     } else {
-        state.max_seen_mesh_p1
+        state.max_inherited_mesh_p1
     };
     for kind in &builtins {
         let est_verts = estimate_builtin_mesh_verts(kind, eff_p0, eff_p1, state)?;
         let est_faces = est_verts.saturating_mul(2);
         state.max_mesh_vertices = state.max_mesh_vertices.max(est_verts);
+        state.max_builtin_mesh_verts = state.max_builtin_mesh_verts.max(est_verts);
         state.max_mesh_faces = state.max_mesh_faces.max(est_faces);
         if in_default {
             state.default_builtin_mesh_verts = state.default_builtin_mesh_verts.max(est_verts);
@@ -2323,10 +2435,63 @@ fn record_nuser_attr(attr: &str, n: u64, state: &mut XmlSafetyState) {
     }
 }
 
+fn check_sdf_and_hull_budget(
+    state: &XmlSafetyState,
+    deferred_mesh_verts: u64,
+    deferred_mesh_faces: u64,
+    deferred_builtin_verts: u64,
+    total_builtin_meshes: u64,
+    compile_passes: u64,
+) -> Result<(), ToolError> {
+    let builtin_hull_v = deferred_builtin_verts.max(state.max_builtin_mesh_verts);
+    let total_hull_work = state.inline_mesh_hull_work.saturating_add(
+        total_builtin_meshes.saturating_mul(builtin_hull_v.saturating_mul(builtin_hull_v)),
+    );
+    if total_hull_work.saturating_mul(compile_passes) > MAX_XML_MESH_HULL_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated `<mesh>` convex-hull work ({}) exceeds safety limit ({MAX_XML_MESH_HULL_WORK})",
+            total_hull_work.saturating_mul(compile_passes)
+        )));
+    }
+    let eff_sdf_geoms = if state.default_geom_is_sdf {
+        state.total_geoms
+    } else {
+        state.total_sdf_geoms
+    };
+    if eff_sdf_geoms > MAX_XML_SDF_GEOMS {
+        return Err(ToolError::InvalidInput(format!(
+            "`<geom type=\"sdf\">` count ({eff_sdf_geoms}) exceeds safety limit ({MAX_XML_SDF_GEOMS})"
+        )));
+    }
+    if eff_sdf_geoms > 0 {
+        let sdf_work = deferred_mesh_faces
+            .max(1)
+            .saturating_mul(eff_sdf_geoms)
+            .saturating_mul(compile_passes);
+        if deferred_mesh_verts > MAX_XML_SDF_MESH_VERTICES
+            || deferred_mesh_faces > MAX_XML_SDF_MESH_FACES
+            || sdf_work > MAX_XML_SDF_WORK
+        {
+            return Err(ToolError::InvalidInput(format!(
+                "`<geom type=\"sdf\">` mesh octree budget (verts={deferred_mesh_verts}, faces={deferred_mesh_faces}, work={sdf_work}) exceeds safety limit ({MAX_XML_SDF_WORK})"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn finalize_mesh_and_sdf_budget(state: &XmlSafetyState) -> Result<(u64, u64), ToolError> {
-    if (state.has_supersphere_or_supertorus_mesh && state.max_seen_mesh_p0 > 64.0)
-        || (state.has_wedge_or_plate_mesh
-            && (state.max_seen_mesh_p0 > 128.0 || state.max_seen_mesh_p1 > 128.0))
+    let compile_passes = 1_u64
+        .saturating_add(u64::from(state.compiler_fusestatic))
+        .saturating_add(u64::from(state.compiler_discardvisual));
+    if state.default_has_mesh_params
+        && ((state.has_supersphere_or_supertorus_mesh && state.max_inherited_mesh_p0 > 44.0)
+            || (state.has_wedge_or_plate_mesh
+                && (state.max_inherited_mesh_p0 > 128.0
+                    || state.max_inherited_mesh_p1 > 128.0
+                    || (state.max_inherited_mesh_p0 + 1.0) * (state.max_inherited_mesh_p1 + 1.0)
+                        > 2_048.0))
+            || (state.has_sphere_mesh && state.max_inherited_mesh_p0 >= 4.0))
     {
         return Err(ToolError::InvalidInput(
             "procedural `<mesh builtin>` resolution params exceed safety limit".to_owned(),
@@ -2336,30 +2501,57 @@ fn finalize_mesh_and_sdf_budget(state: &XmlSafetyState) -> Result<(u64, u64), To
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (deferred_mesh_verts, deferred_builtin_verts) = {
         let mut builtin_v = state.default_builtin_mesh_verts;
-        if state.has_supersphere_or_supertorus_mesh && state.max_seen_mesh_p0 > 0.0 {
-            let r = (state.max_seen_mesh_p0.ceil() as u64).saturating_add(1);
-            builtin_v = builtin_v.max(r.saturating_mul(r));
-        }
-        if state.has_wedge_or_plate_mesh
-            && (state.max_seen_mesh_p0 > 0.0 || state.max_seen_mesh_p1 > 0.0)
-        {
-            let rx = (state.max_seen_mesh_p0.ceil() as u64).saturating_add(1);
-            let ry = (state.max_seen_mesh_p1.ceil() as u64).saturating_add(1);
-            builtin_v = builtin_v.max(rx.saturating_mul(ry));
+        if state.default_has_mesh_params {
+            if state.has_supersphere_or_supertorus_mesh && state.max_inherited_mesh_p0 > 0.0 {
+                let r = (state.max_inherited_mesh_p0.ceil() as u64).saturating_add(1);
+                builtin_v = builtin_v.max(r.saturating_mul(r));
+            }
+            if state.has_wedge_or_plate_mesh
+                && (state.max_inherited_mesh_p0 > 0.0 || state.max_inherited_mesh_p1 > 0.0)
+            {
+                let rx = (state.max_inherited_mesh_p0.ceil() as u64).saturating_add(1);
+                let ry = (state.max_inherited_mesh_p1.ceil() as u64).saturating_add(1);
+                builtin_v = builtin_v.max(rx.saturating_mul(ry));
+            }
+            if state.has_sphere_mesh {
+                let sv = match state.max_inherited_mesh_p0.ceil() as u64 {
+                    0 => 12,
+                    1 => 42,
+                    2 => 162,
+                    3 => 642,
+                    _ => 2_562,
+                };
+                builtin_v = builtin_v.max(sv);
+            }
         }
         (state.max_mesh_vertices.max(builtin_v), builtin_v)
     };
+    if deferred_mesh_verts > MAX_XML_MESH_VERTICES_SINGLE {
+        return Err(ToolError::InvalidInput(format!(
+            "`<mesh>` vertex count ({deferred_mesh_verts}) exceeds safety limit ({MAX_XML_MESH_VERTICES_SINGLE})"
+        )));
+    }
     let deferred_mesh_faces = state
         .max_mesh_faces
-        .max(deferred_builtin_verts.saturating_mul(2));
+        .max(deferred_builtin_verts.saturating_mul(2))
+        .max(if state.has_faceless_mesh {
+            deferred_mesh_verts.saturating_mul(2)
+        } else {
+            0
+        });
 
-    if state.default_has_builtin_mesh && state.untyped_mesh_count > 0 {
-        let total_builtins = state
+    let total_builtin_meshes =
+        state
             .builtin_mesh_count
-            .saturating_add(state.untyped_mesh_count);
-        if total_builtins > MAX_XML_BUILTIN_MESHES {
+            .saturating_add(if state.default_has_builtin_mesh {
+                state.untyped_mesh_count
+            } else {
+                0
+            });
+    if state.default_has_builtin_mesh && state.untyped_mesh_count > 0 {
+        if total_builtin_meshes > MAX_XML_BUILTIN_MESHES {
             return Err(ToolError::InvalidInput(format!(
-                "inherited procedural `<mesh builtin>` count ({total_builtins}) exceeds safety limit ({MAX_XML_BUILTIN_MESHES})"
+                "inherited procedural `<mesh builtin>` count ({total_builtin_meshes}) exceeds safety limit ({MAX_XML_BUILTIN_MESHES})"
             )));
         }
         let extra_verts = state
@@ -2375,38 +2567,89 @@ fn finalize_mesh_and_sdf_budget(state: &XmlSafetyState) -> Result<(u64, u64), To
         }
     }
 
-    let eff_sdf_geoms = if state.default_geom_is_sdf {
-        state.total_geoms
-    } else {
-        state.total_sdf_geoms
-    };
-    if eff_sdf_geoms > MAX_XML_SDF_GEOMS {
-        return Err(ToolError::InvalidInput(format!(
-            "`<geom type=\"sdf\">` count ({eff_sdf_geoms}) exceeds safety limit ({MAX_XML_SDF_GEOMS})"
-        )));
-    }
-    if eff_sdf_geoms > 0 && deferred_mesh_verts > MAX_XML_SDF_MESH_VERTICES {
-        return Err(ToolError::InvalidInput(format!(
-            "`<geom type=\"sdf\">` mesh vertex count ({deferred_mesh_verts}) exceeds safety limit ({MAX_XML_SDF_MESH_VERTICES})"
-        )));
-    }
-    if eff_sdf_geoms > 0 && deferred_mesh_faces > MAX_XML_SDF_MESH_FACES {
-        return Err(ToolError::InvalidInput(format!(
-            "`<geom type=\"sdf\">` mesh face count ({deferred_mesh_faces}) exceeds safety limit ({MAX_XML_SDF_MESH_FACES})"
-        )));
-    }
+    check_sdf_and_hull_budget(
+        state,
+        deferred_mesh_verts,
+        deferred_mesh_faces,
+        deferred_builtin_verts,
+        total_builtin_meshes,
+        compile_passes,
+    )?;
     Ok((deferred_mesh_verts, deferred_mesh_faces))
 }
 
 /// Enforce cumulative entity, deferred `<default>`, texture, sensor, actuator,
 /// `nuser_*`, keyframe, lengthrange, and quadratic arena allocation budgets
 /// *before* handing XML to `cortenforge-mj-compile`.
-fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
+fn finalize_xml_safety(state: &XmlSafetyState) -> Result<u64, ToolError> {
     let (deferred_mesh_verts, deferred_mesh_faces) = finalize_mesh_and_sdf_budget(state)?;
     finalize_texture_budget(state)?;
     let (total_bodies, total_joints, total_dofs, est_flex_elems) =
         finalize_flex_budget(state, deferred_mesh_verts, deferred_mesh_faces)?;
+    if state.compiler_fusestatic && total_bodies > MAX_XML_FUSESTATIC_BODIES {
+        return Err(ToolError::InvalidInput(format!(
+            "`<compiler fusestatic=\"true\">` body count ({total_bodies}) exceeds safety limit ({MAX_XML_FUSESTATIC_BODIES})"
+        )));
+    }
 
+    let (eff_tendons, eff_wraps, eff_actuators, eff_sensors, eff_equalities) =
+        check_global_object_counts(state)?;
+
+    let (total_na, total_lr_steps, sensor_and_ray_work) = finalize_sensor_and_actuator_budget(
+        state,
+        eff_actuators,
+        deferred_mesh_verts,
+        deferred_mesh_faces,
+        est_flex_elems,
+    )?;
+
+    check_aux_buffer_budgets(
+        state,
+        total_bodies,
+        total_joints,
+        total_dofs,
+        total_na,
+        eff_tendons,
+        eff_actuators,
+        eff_sensors,
+        est_flex_elems,
+    )?;
+
+    let est_nd = check_sparse_jacobian_budget(
+        state,
+        total_bodies,
+        total_dofs,
+        eff_actuators,
+        eff_tendons,
+        est_flex_elems,
+    )?;
+
+    check_step_and_lr_work_budget(
+        total_bodies,
+        state.total_geoms,
+        total_dofs,
+        est_nd,
+        sensor_and_ray_work,
+        total_lr_steps,
+    )?;
+
+    check_arena_budget(
+        state,
+        total_bodies,
+        total_joints,
+        total_dofs,
+        total_na,
+        eff_actuators,
+        eff_tendons,
+        eff_wraps,
+        eff_equalities,
+    )?;
+    Ok(sensor_and_ray_work)
+}
+
+fn check_global_object_counts(
+    state: &XmlSafetyState,
+) -> Result<(u64, u64, u64, u64, u64), ToolError> {
     let rep = state.total_replicate_product;
     if state.total_replicates > 0 {
         let expanded_attr_bytes = state
@@ -2462,41 +2705,44 @@ fn finalize_xml_safety(state: &XmlSafetyState) -> Result<(), ToolError> {
             "expanded `<skin>` geometry/weight tokens ({eff_skin_tokens}) exceed safety limit ({MAX_XML_SKIN_TOKENS_TOTAL})"
         )));
     }
-
-    let total_na = finalize_sensor_and_actuator_budget(state, eff_actuators, deferred_mesh_verts)?;
-
-    check_aux_buffer_budgets(
-        state,
-        total_bodies,
-        total_joints,
-        total_dofs,
-        total_na,
-        eff_tendons,
-        eff_actuators,
-        eff_sensors,
-        est_flex_elems,
-    )?;
-
-    check_sparse_jacobian_budget(
-        state,
-        total_bodies,
-        total_dofs,
-        eff_actuators,
-        eff_tendons,
-        est_flex_elems,
-    )?;
-
-    check_arena_budget(
-        state,
-        total_bodies,
-        total_joints,
-        total_dofs,
-        total_na,
-        eff_actuators,
+    Ok((
         eff_tendons,
         eff_wraps,
+        eff_actuators,
+        eff_sensors,
         eff_equalities,
-    )
+    ))
+}
+
+fn check_step_and_lr_work_budget(
+    total_bodies: u64,
+    total_geoms: u64,
+    total_dofs: u64,
+    est_nd: u64,
+    sensor_and_ray_work: u64,
+    total_lr_steps: u64,
+) -> Result<(), ToolError> {
+    let collision_work = total_bodies
+        .saturating_mul(total_bodies)
+        .saturating_div(2)
+        .max(total_geoms.saturating_mul(total_geoms).saturating_div(4));
+    let per_step_work = 1_u64.max(
+        collision_work
+            .saturating_add(est_nd.max(total_dofs))
+            .saturating_add(sensor_and_ray_work),
+    );
+    if per_step_work > MAX_SIM_STEP_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated per-step simulation work ({per_step_work}) exceeds safety limit ({MAX_SIM_STEP_WORK})"
+        )));
+    }
+    let lr_work = total_lr_steps.saturating_mul(per_step_work);
+    if lr_work > MAX_SIM_ROLLOUT_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated `<lengthrange>` simulation work ({lr_work}) exceeds safety limit ({MAX_SIM_ROLLOUT_WORK})"
+        )));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2561,7 +2807,7 @@ fn check_sparse_jacobian_budget(
     eff_actuators: u64,
     eff_tendons: u64,
     est_flex_elems: u64,
-) -> Result<(), ToolError> {
+) -> Result<u64, ToolError> {
     let eff_wide_actuators = if state.default_actuator_is_wide {
         eff_actuators
     } else {
@@ -2609,7 +2855,7 @@ fn check_sparse_jacobian_budget(
             "estimated sparse Jacobian/mass-matrix non-zeros ({total_sparse_nnz}) exceed safety limit ({MAX_SIM_SPARSE_NNZ})"
         )));
     }
-    Ok(())
+    Ok(est_nd)
 }
 
 fn finalize_texture_budget(state: &XmlSafetyState) -> Result<(), ToolError> {
@@ -2732,11 +2978,58 @@ fn finalize_flex_budget(
     Ok((total_bodies, total_joints, total_dofs, est_flex_elems))
 }
 
+fn check_sensor_work_budget(
+    state: &XmlSafetyState,
+    total_cam_rf_rays: u64,
+    eff_max_mesh_vertices: u64,
+    eff_max_mesh_faces: u64,
+    est_flex_elems: u64,
+) -> Result<u64, ToolError> {
+    let rep = state.total_replicate_product;
+    let total_rays =
+        total_cam_rf_rays.saturating_add(state.raw_site_rangefinders.saturating_mul(rep));
+    let per_geom_ray_cost = 1_u64
+        .max(eff_max_mesh_faces)
+        .max(state.max_hfield_span)
+        .max(est_flex_elems);
+    let raycast_ops = total_rays
+        .saturating_mul(state.total_geoms.max(1))
+        .saturating_mul(per_geom_ray_cost);
+    if raycast_ops > MAX_XML_RAYCAST_OPS {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated `<rangefinder>` raycast work ({raycast_ops}) exceeds safety limit ({MAX_XML_RAYCAST_OPS})"
+        )));
+    }
+
+    let eff_body_dist = state.raw_body_distance_sensors.saturating_mul(rep);
+    let eff_geom_dist = state.raw_geom_distance_sensors.saturating_mul(rep);
+    let body_dist_work = eff_body_dist
+        .saturating_mul(state.total_geoms.max(1))
+        .saturating_mul(state.total_geoms.max(1));
+    let geom_dist_work =
+        eff_geom_dist.saturating_mul(1_u64.max(eff_max_mesh_vertices).max(state.max_hfield_span));
+    let tactile_work = (state.tactile_sensors.len() as u64)
+        .saturating_mul(rep)
+        .saturating_mul(eff_max_mesh_vertices.max(1))
+        .saturating_mul(state.total_geoms.max(1));
+    let sensor_work = body_dist_work
+        .saturating_add(geom_dist_work)
+        .saturating_add(tactile_work);
+    if sensor_work > MAX_XML_SENSOR_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated geometric/tactile sensor work ({sensor_work}) exceeds safety limit ({MAX_XML_SENSOR_WORK})"
+        )));
+    }
+    Ok(raycast_ops.saturating_add(sensor_work))
+}
+
 fn finalize_sensor_and_actuator_budget(
     state: &XmlSafetyState,
     eff_actuators: u64,
     eff_max_mesh_vertices: u64,
-) -> Result<u64, ToolError> {
+    eff_max_mesh_faces: u64,
+    est_flex_elems: u64,
+) -> Result<(u64, u64, u64), ToolError> {
     let rep = state.total_replicate_product;
     let raw_na = state.explicit_raw_na.saturating_add(
         state
@@ -2806,6 +3099,15 @@ fn finalize_sensor_and_actuator_budget(
         )));
     }
 
+    let sensor_and_ray_work = check_sensor_work_budget(
+        state,
+        total_rf_rays,
+        eff_max_mesh_vertices,
+        eff_max_mesh_faces,
+        est_flex_elems,
+    )?;
+
+    let mut total_lr_steps: u64 = 0;
     if !state.lengthrange_mode_none {
         // `set_length_range` integrates both directions (`for side in 0..2`).
         let ratio = (state.lengthrange_inttotal / state.lengthrange_timestep).ceil() * 2.0;
@@ -2822,7 +3124,7 @@ fn finalize_sensor_and_actuator_budget(
         } else {
             state.raw_lr_actuators.saturating_mul(rep)
         };
-        let total_lr_steps = targeted.saturating_mul(lr_steps);
+        total_lr_steps = targeted.saturating_mul(lr_steps);
         if total_lr_steps > MAX_XML_LENGTHRANGE_TOTAL_STEPS {
             return Err(ToolError::InvalidInput(format!(
                 "estimated `<lengthrange>` integration steps ({total_lr_steps}) exceed safety limit ({MAX_XML_LENGTHRANGE_TOTAL_STEPS})"
@@ -2830,7 +3132,7 @@ fn finalize_sensor_and_actuator_budget(
         }
     }
 
-    Ok(total_na)
+    Ok((total_na, total_lr_steps, sensor_and_ray_work))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2986,7 +3288,7 @@ impl McpTool for SimInspectModelTool {
 
     fn call(&self, ctx: &ToolContext<'_>, args: Value) -> Result<Value, ToolError> {
         let req: SimInspectArgs = parse_args(args)?;
-        let model = load_model_from_args(
+        let (model, _) = load_model_from_args(
             ctx,
             req.xml.as_deref(),
             req.path.as_deref(),
@@ -3127,13 +3429,14 @@ impl McpTool for SimStepRolloutTool {
             ));
         }
 
-        let model = load_model_from_args(
+        let (model, sensor_and_ray_work) = load_model_from_args(
             ctx,
             req.xml.as_deref(),
             req.path.as_deref(),
             req.format.as_deref(),
         )?;
         let mut data = make_checked_data(&model)?;
+        check_rollout_work_budget(&model, req.n_steps, sensor_and_ray_work)?;
 
         apply_checked_slice("qpos", req.qpos.as_deref(), &mut data.qpos)?;
         apply_checked_slice("qvel", req.qvel.as_deref(), &mut data.qvel)?;
@@ -3206,6 +3509,33 @@ impl McpTool for SimStepRolloutTool {
             "samples": samples,
         }))
     }
+}
+
+fn check_rollout_work_budget(
+    model: &MjModel,
+    n_steps: usize,
+    sensor_and_ray_work: u64,
+) -> Result<(), ToolError> {
+    let nbody = u64::try_from(model.nbody).unwrap_or(0);
+    let ngeom = u64::try_from(model.ngeom).unwrap_or(0);
+    let nv = u64::try_from(model.nv).unwrap_or(0);
+    let nd = u64::try_from(model.nD).unwrap_or(0);
+    let collision_work = nbody
+        .saturating_mul(nbody)
+        .saturating_div(2)
+        .max(ngeom.saturating_mul(ngeom).saturating_div(4));
+    let per_step_work = 1_u64.max(
+        collision_work
+            .saturating_add(nd.max(nv))
+            .saturating_add(sensor_and_ray_work),
+    );
+    let rollout_work = (n_steps as u64).saturating_mul(per_step_work);
+    if rollout_work > MAX_SIM_ROLLOUT_WORK {
+        return Err(ToolError::InvalidInput(format!(
+            "estimated rollout work ({rollout_work}) exceeds safety limit ({MAX_SIM_ROLLOUT_WORK}); reduce `n_steps` or model complexity"
+        )));
+    }
+    Ok(())
 }
 
 fn apply_checked_slice(name: &str, src: Option<&[f64]>, dst: &mut [f64]) -> Result<(), ToolError> {
