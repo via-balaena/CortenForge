@@ -473,7 +473,7 @@ pub fn intersect_plane_with_mesh(
         ];
         let any_pos = signs.iter().any(|&s| s > 0.0);
         let any_neg = signs.iter().any(|&s| s < 0.0);
-        if !(any_pos && any_neg) {
+        if !(any_pos && any_neg && signs.into_iter().all(f64::is_finite)) {
             continue;
         }
 
@@ -486,7 +486,7 @@ pub fn intersect_plane_with_mesh(
         for e in 0..3 {
             let i = face[e];
             let j = face[(e + 1) % 3];
-            if (signs[e] > 0.0) != (signs[(e + 1) % 3] > 0.0) {
+            if signs[e] * signs[(e + 1) % 3] < 0.0 {
                 let key = MeshEdgeKey::new(i, j);
                 crossing.push(key);
 
