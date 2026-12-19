@@ -2520,6 +2520,14 @@ fn min_gauss_det_ratio_is_one_at_rest_and_cubes_a_uniform_dilation() {
         got < 0.0,
         "a mirrored configuration must report an inverted element (negative ratio), got {got}"
     );
+
+    // A single NaN vertex coordinate must propagate NaN rather than being dropped by f64::min.
+    let mut with_nan = rest;
+    with_nan[0] = f64::NAN;
+    assert!(
+        solver.min_gauss_det_ratio(&with_nan).is_nan(),
+        "a NaN coordinate must produce NaN min_gauss_det_ratio"
+    );
 }
 
 /// The unpin: a Tet10 solve must FREE the midside DOFs (rung 3a auto-pinned

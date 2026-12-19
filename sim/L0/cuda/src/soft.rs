@@ -137,6 +137,16 @@ const BOUNDARY_WORDS: u32 = 10;
 #[allow(clippy::cast_possible_truncation)]
 const HELD_WORDS: u32 = HeldMass::TERMS as u32;
 
+/// The larger of `a` and `b`, or `NaN` when either operand is `NaN`.
+#[inline]
+const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
 /// Why a [`CudaExecutor`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum SoftError {
@@ -2338,8 +2348,12 @@ impl Executor for CudaExecutor {
             gravity_work: gravity_work.iter().sum(),
             obstacle_work,
             damping_loss: damping_losses.iter().sum(),
-            max_penetration: maxima.iter().fold(0.0, |m: f64, p| m.max(f64::from(p[0]))),
-            deepest_prediction: maxima.iter().fold(0.0, |m: f64, p| m.max(f64::from(p[1]))),
+            max_penetration: maxima
+                .iter()
+                .fold(0.0, |m: f64, p| max_or_nan(m, f64::from(p[0]))),
+            deepest_prediction: maxima
+                .iter()
+                .fold(0.0, |m: f64, p| max_or_nan(m, f64::from(p[1]))),
             coarse_corrections: coarse,
         }
     }
@@ -2633,6 +2647,28 @@ mod tests {
         assert_eq!(
             [STEP_WORDS, CONTACT_WORDS, ADVANCE_WORDS, BOUNDARY_WORDS],
             [14, 10, 6, 10]
+        );
+    }
+
+    #[test]
+    fn max_or_nan_propagates_nan() {
+        assert_eq!(
+            max_or_nan(0.0, 2.5).to_bits(),
+            2.5_f64.to_bits(),
+            "max_or_nan should return larger finite operand"
+        );
+        assert_eq!(
+            max_or_nan(3.0, 1.0).to_bits(),
+            3.0_f64.to_bits(),
+            "max_or_nan should return larger finite operand"
+        );
+        assert!(
+            max_or_nan(0.0, f64::NAN).is_nan(),
+            "max_or_nan must propagate NaN in second operand"
+        );
+        assert!(
+            max_or_nan(f64::NAN, 1.0).is_nan(),
+            "max_or_nan must propagate NaN in first operand"
         );
     }
 }

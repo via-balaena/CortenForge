@@ -186,3 +186,14 @@ pub type IpcRigidContactSolver<Msh> = solver::CpuNewtonSolver<
     4,
     1,
 >;
+
+/// The smaller of `a` and `b`, or `NaN` when either operand is `NaN`.
+#[inline]
+#[must_use]
+pub(crate) const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}

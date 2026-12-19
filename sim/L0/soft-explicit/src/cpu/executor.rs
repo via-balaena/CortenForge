@@ -1136,11 +1136,11 @@ impl Executor for CpuExecutor {
             max_penetration: self
                 .maxima
                 .iter()
-                .fold(0.0, |m: f64, p| m.max(widen(p[0]))),
+                .fold(0.0, |m: f64, p| max_or_nan(m, widen(p[0]))),
             deepest_prediction: self
                 .maxima
                 .iter()
-                .fold(0.0, |m: f64, p| m.max(widen(p[1]))),
+                .fold(0.0, |m: f64, p| max_or_nan(m, widen(p[1]))),
             coarse_corrections: self.coarse_corrections,
         };
         self.since_read = SinceRead::default();

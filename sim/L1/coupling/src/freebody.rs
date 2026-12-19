@@ -660,7 +660,10 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
                 }),
             );
 
-            if force_on_soft.z.abs() > peak_abs {
+            // Latch the first NaN step rather than letting `NaN > peak_abs == false`
+            // silently keep an earlier finite peak.
+            if !peak_abs.is_nan() && (force_on_soft.z.is_nan() || force_on_soft.z.abs() > peak_abs)
+            {
                 peak_abs = force_on_soft.z.abs();
                 peak_signed = force_on_soft.z;
                 peak_step = k;

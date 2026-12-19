@@ -3,7 +3,9 @@
 
 use crate::{SpatialVector, write_xfrc_from_torque_force};
 use sim_autograd::Tensor;
-use sim_bridge::{body_xipos, body_xpos, forward_checked, geom_xpos, qvel_vec, step_checked};
+use sim_bridge::{
+    body_xipos, body_xpos, forward_checked, geom_xpos, max_or_nan, qvel_vec, step_checked,
+};
 use sim_soft::{BoundaryConditions, CpuNewtonSolver, Solver, Tet4, Vec3, peak_contact_pressure};
 
 use crate::StaggeredCoupling;
@@ -234,7 +236,7 @@ impl<C: PlaneContact> StaggeredCoupling<C> {
         let mut peak_step: Option<usize> = None;
         for k in 0..n_steps {
             let s = self.step();
-            peak_total_force = peak_total_force.max(s.force_on_soft.norm());
+            peak_total_force = max_or_nan(peak_total_force, s.force_on_soft.norm());
             if s.peak_pressure.is_finite() && s.peak_pressure > peak_pressure {
                 peak_pressure = s.peak_pressure;
                 peak_step = Some(k);
