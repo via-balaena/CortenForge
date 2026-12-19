@@ -180,11 +180,36 @@ pub fn elastic_energy(model: &ExplicitModel, positions: &[[f64; 3]]) -> f64 {
     element_terms + lambda_term
 }
 
+/// IEEE-NaN-propagating maximum (unlike `f64::max`, which drops `NaN`).
+pub const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// IEEE-NaN-propagating minimum (unlike `f64::min`, which drops `NaN`).
+pub const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
 /// The largest deviation of `forces` from `−∂E/∂x` by central differences
 /// with step `h`, and the largest force.
 pub fn gradient_error(model: &ExplicitModel, positions: &[[f64; 3]], h: f64) -> (f64, f64) {
     let forces = elastic_forces(model, positions);
-    let largest = forces.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = forces
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, v| max_or_nan(m, v.abs()));
     let mut worst: f64 = 0.0;
     for node in 0..model.node_count() {
         for d in 0..3 {
@@ -194,7 +219,7 @@ pub fn gradient_error(model: &ExplicitModel, positions: &[[f64; 3]], h: f64) -> 
             minus[node][d] -= h;
             let gradient =
                 (elastic_energy(model, &plus) - elastic_energy(model, &minus)) / (2.0 * h);
-            worst = worst.max((forces[node][d] + gradient).abs());
+            worst = max_or_nan(worst, (forces[node][d] + gradient).abs());
         }
     }
     (worst, largest)

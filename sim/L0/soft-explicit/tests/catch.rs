@@ -10,6 +10,9 @@
     clippy::float_cmp
 )]
 
+mod common;
+
+use common::max_or_nan;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::Executor;
 use sim_soft_explicit::fixtures::catch::{
@@ -106,10 +109,14 @@ fn the_boosters_baked_field_is_exact_at_its_grid_points_and_within_a_millimetre_
         let length = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
         let angle = (dot / length).clamp(-1.0, 1.0).acos().to_degrees();
         let entry = &mut worst[band];
+        assert!(
+            error.is_finite(),
+            "booster lookup error is non-finite at {p:?}"
+        );
         if error > entry.0 {
             (entry.0, entry.1) = (error, p);
         }
-        entry.2 = entry.2.max(angle);
+        entry.2 = max_or_nan(entry.2, angle);
     }
     for (label, (error, at, angle)) in ["outside", "to half a cell in", "deeper"].iter().zip(worst)
     {
@@ -399,7 +406,7 @@ fn the_10k_pocket_settles_under_its_weight_to_the_same_shape_at_two_dampings() {
     let mut shapes = Vec::new();
     for damping in [critical, 0.5 * critical] {
         let (u, dt, time, calm, inverted) = settled_pocket(damping);
-        let sag = u.iter().map(|d| -d[2]).fold(0.0, f64::max);
+        let sag = u.iter().map(|d| -d[2]).fold(0.0, max_or_nan);
         println!(
             "settled at {damping:.1} s⁻¹: {calm} after {time:.3} s, step {dt:.3e} s; \
              the largest sag {sag:.4} m"
@@ -411,12 +418,12 @@ fn the_10k_pocket_settles_under_its_weight_to_the_same_shape_at_two_dampings() {
     let largest = shapes[0]
         .iter()
         .map(|d| d.iter().map(|c| c * c).sum::<f64>().sqrt())
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     let apart = shapes[0]
         .iter()
         .zip(&shapes[1])
         .map(|(a, b)| (0..3).map(|c| (a[c] - b[c]).powi(2)).sum::<f64>().sqrt())
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     // The band's face, against a long liner's sag under its own weight,
     // `(ρ g / μ) ((b² − a²) / 4 − (a² / 2) ln (b / a))` for a bore `a` and a
     // wall `b`.

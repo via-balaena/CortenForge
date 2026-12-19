@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::{SILICONE, block_model, deform, displacements, gather};
+use common::{SILICONE, block_model, deform, displacements, gather, max_or_nan};
 use nalgebra::{DMatrix, Matrix3, SymmetricEigen};
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{Executor, Obstacle};
@@ -35,7 +35,7 @@ fn matrix(m: [f64; 9]) -> Matrix3<f64> {
 }
 
 fn largest_entry(m: [f64; 9]) -> f64 {
-    m.iter().fold(0.0, |a: f64, x| a.max(x.abs()))
+    m.iter().fold(0.0, |a, x| max_or_nan(a, x.abs()))
 }
 
 #[test]
@@ -48,7 +48,11 @@ fn the_viscous_stress_is_twice_eta_times_the_deviatoric_stretching() {
     let deviator = d - Matrix3::identity() * (d.trace() / 3.0);
     let expected = deviator * (2.0 * eta) * f.determinant() * f.try_inverse().unwrap().transpose();
     let p = shared::first_piola_viscous(H, RATE, eta);
-    let difference = (matrix(p) - expected).abs().max() / expected.abs().max();
+    let diff_max = (matrix(p) - expected)
+        .iter()
+        .fold(0.0, |m, v| max_or_nan(m, v.abs()));
+    let expected_max = expected.iter().fold(0.0, |m, v| max_or_nan(m, v.abs()));
+    let difference = diff_max / expected_max;
     eprintln!("MARGIN viscous stress against nalgebra: {difference:e}");
     assert!(difference <= 1e-13, "{difference:e}");
 }
@@ -160,8 +164,8 @@ fn f32_viscous_forces_follow_f64() {
             material,
         );
         for (a, b) in wide.iter().zip(&thin) {
-            largest = largest.max(a.abs());
-            difference = difference.max((a - f64::from(*b)).abs());
+            largest = max_or_nan(largest, a.abs());
+            difference = max_or_nan(difference, (a - f64::from(*b)).abs());
         }
     }
     let relative = difference / largest;
@@ -248,7 +252,7 @@ fn the_energy_balance_holds_with_viscosity() {
     let peak = samples
         .iter()
         .map(|s| s.monitors.internal_energy)
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     eprintln!(
         "MARGIN viscous loss {:e} of peak internal energy",
         last.damping_loss / peak
@@ -469,7 +473,11 @@ fn dense_critical_step(model: &ExplicitModel) -> f64 {
         let a = DMatrix::from_fn(n, n, |i, j| {
             (dt * dt * k[(i, j)] + 2.0 * dt * c[(i, j)]) / (root[i] * root[j])
         });
-        SymmetricEigen::new(a).eigenvalues.max()
+        SymmetricEigen::new(a)
+            .eigenvalues
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, max_or_nan)
     };
     let (mut stable, mut unstable) = (0.0, 1.0);
     for _ in 0..64 {

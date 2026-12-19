@@ -2,6 +2,9 @@
 
 #![allow(clippy::unwrap_used, clippy::float_cmp)]
 
+mod common;
+
+use common::max_or_nan;
 use sim_soft_explicit::f64 as shared;
 use sim_soft_explicit::f64::{Pose, SdfSample};
 
@@ -113,7 +116,7 @@ fn step_work_and_damping_loss_balance_the_kinetic_energy_exactly() {
     let balance = shared::step_work(force, previous, velocity, dt)
         - shared::damping_loss(mass, alpha, previous, velocity, dt);
     assert!(
-        (after - before - balance).abs() <= 1e-13 * before.max(after),
+        (after - before - balance).abs() <= 1e-13 * max_or_nan(before, after),
         "{} against {balance}",
         after - before
     );
@@ -121,7 +124,7 @@ fn step_work_and_damping_loss_balance_the_kinetic_energy_exactly() {
     let free = shared::advance_velocity(previous, force, 1.0 / mass, 0.0, dt);
     let change = shared::kinetic_energy(mass, free) - before;
     let work = shared::step_work(force, previous, free, dt);
-    assert!((change - work).abs() <= 1e-13 * before.max(change.abs()));
+    assert!((change - work).abs() <= 1e-13 * max_or_nan(before, change.abs()));
 }
 
 // ---- pose ----
@@ -224,7 +227,7 @@ fn interpolation_gap(step: f64) -> f64 {
             let angle = 2.0 * q.qx.hypot(q.qy).hypot(q.qz).atan2(q.qw);
             (angle - s * step).abs()
         })
-        .fold(0.0, f64::max)
+        .fold(0.0, max_or_nan)
 }
 
 #[test]

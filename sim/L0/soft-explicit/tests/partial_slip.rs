@@ -4,6 +4,9 @@
 
 #![allow(clippy::unwrap_used, clippy::float_cmp, clippy::cast_precision_loss)]
 
+mod common;
+
+use common::max_or_nan;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::Obstacle;
 use sim_soft_explicit::f64::{Material, pose_to_body};
@@ -68,14 +71,14 @@ fn resolution(
             let fraction = 0.2 + 0.6 * f64::from(k) / 24.0;
             let (x, normal, tangential) = sampled(h, offset, fraction, false);
             let zone = contact_zone(&x, &normal).unwrap();
-            contact = contact.max((zone.half_width() - A).abs() / A);
+            contact = max_or_nan(contact, (zone.half_width() - A).abs() / A);
             let c = A * stick_while_loading(fraction);
             let read = rule(&x, &normal, &tangential).map_or(0.0, |z| z.half_width());
-            loading = loading.max((read - c).abs() / A);
+            loading = max_or_nan(loading, (read - c).abs() / A);
             let (x, normal, tangential) = sampled(h, offset, fraction, true);
             let m = A * stick_while_unloading(fraction);
             let read = rule(&x, &normal, &tangential).map_or(0.0, |z| z.half_width());
-            unloading = unloading.max((read - m).abs() / A);
+            unloading = max_or_nan(unloading, (read - m).abs() / A);
         }
     }
     (contact, loading, unloading)
@@ -126,7 +129,10 @@ fn the_readout_resolves_the_closed_forms_within_the_plans_bar() {
         "MARGIN the ratio rule at a/h 50: loading {ratio_loading:.5}a, unloading \
          {ratio_unloading:.5}a"
     );
-    assert!(ratio_loading.max(ratio_unloading) > RESOLUTION);
+    assert!(
+        max_or_nan(ratio_loading, ratio_unloading) > RESOLUTION,
+        "ratio rule must stay finite and exceed the bar: loading {ratio_loading}, unloading {ratio_unloading}"
+    );
 }
 
 #[test]
@@ -139,7 +145,10 @@ fn the_readout_at_the_coarser_meshes_is_recorded() {
              {loading:.5}a, unloading {unloading:.5}a"
         );
         // CI's coarse K6 has a tolerance of 0.1 (plan §16b).
-        assert!(contact.max(loading).max(unloading) < 0.1 / 4.0);
+        assert!(
+            max_or_nan(max_or_nan(contact, loading), unloading) < 0.1 / 4.0,
+            "coarser readout exceeded bar: contact {contact}, loading {loading}, unloading {unloading}"
+        );
     }
 }
 
@@ -333,6 +342,10 @@ fn the_baked_cylinder_is_exact_at_the_contact_and_outside_everywhere_else() {
             for p in model.rest_positions() {
                 let exact = cylinder.distance(pose_to_body(cylinder.pose(x, z), *p));
                 let read = reading(&obstacle, &cylinder, x, z, *p);
+                assert!(
+                    read.is_finite(),
+                    "a/h {divisions}, R {radius}a, turn {turn}°: non-finite read {read} at {p:?}"
+                );
                 assert_eq!(
                     read <= 0.0,
                     exact <= 0.0,
@@ -341,7 +354,7 @@ fn the_baked_cylinder_is_exact_at_the_contact_and_outside_everywhere_else() {
                 );
                 // Where a node can touch within a step or so.
                 if exact < 0.01 * A {
-                    worst = worst.max((read - exact).abs());
+                    worst = max_or_nan(worst, (read - exact).abs());
                 }
             }
         }

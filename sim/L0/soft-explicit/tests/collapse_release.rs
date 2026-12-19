@@ -19,7 +19,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
-use common::block;
+use common::{block, min_or_nan};
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{Executor, Obstacle};
@@ -160,7 +160,7 @@ fn press(model: &ExplicitModel, every: u64) -> Press {
                 .into_iter()
                 .enumerate()
             {
-                least = least.min(ratio);
+                least = min_or_nan(least, ratio);
                 if ratio < 0.5 {
                     collapsed.insert(e);
                 }
