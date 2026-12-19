@@ -282,10 +282,9 @@ cortenforge = { git = "https://github.com/via-balaena/CortenForge" }</code></pre
       <pre tabindex="0" role="region" aria-label="Facade imports"><code>// Two umbrellas plus the design and fabrication crates, all through one dependency:
 use cortenforge::sim;          // rigid + soft physics, soft&harr;rigid coupling, RL/opt
 use cortenforge::mesh;         // load / repair / measure / print meshes
-use cortenforge::cf_design;    // implicit-surface design kernel
-use cortenforge::cf_scan_prep_core; // headless scan cleanup</code></pre>
+use cortenforge::cf_design;    // implicit-surface design kernel</code></pre>
 
-      <p>Simulation lives under <code>sim</code>, mesh work under <code>mesh</code>, and the design and fabrication crates are re-exported individually. The facade is headless by construction, so anything built against it runs without a window or a graphics driver &mdash; on a build server, or inside a training loop. Left out: the Bevy, GUI, and GPU crates, and most of the research and application code under <code>tools/</code>, of which it re-exports only the headless scan-prep crate. Mold generation (<code>cf-cast</code>) is left out for now too, until it is published. Everything excluded is still in the repository; you can depend on it directly.</p>
+      <p>Simulation lives under <code>sim</code>, mesh work under <code>mesh</code>, and the design kernel is re-exported as <code>cf_design</code>. The facade is headless by construction, so anything built against it runs without a window or a graphics driver &mdash; on a build server, or inside a training loop. Left out: the Bevy, GUI, and GPU crates, and the research and application code under <code>tools/</code>. Mold generation (<code>cf-cast</code>) is left out for now too, until it is published. Everything excluded is still in the repository; you can depend on it directly.</p>
 
       <p>To work on the SDK itself rather than depend on it:</p>
 
@@ -325,7 +324,7 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
 
         <div class="stack-row">
           <h3>Scan &rarr; fabrication</h3>
-          <p class="crates">cf-scan-prep-core &middot; cf-cast &middot; mesh-printability</p>
+          <p class="crates">cf-cast &middot; mesh-printability</p>
           <p>Scan cleanup, multi-material mold generation, printability gating, and generated fabrication procedures.</p>
         </div>
       </div>

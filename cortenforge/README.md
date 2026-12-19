@@ -13,9 +13,7 @@ All three are on by default.
 
 - `sim`: simulation, as `cortenforge::sim`.
 - `mesh`: mesh processing, as `cortenforge::mesh`.
-- `fabrication`: design and scan preparation, as `cortenforge::cf_design`,
-  `cortenforge::cf_cap_planes`, `cortenforge::cf_device_types` and
-  `cortenforge::cf_scan_prep_core`.
+- `fabrication`: implicit-surface design, as `cortenforge::cf_design`.
 
 `sim` and `fabrication` also bring in `cortenforge::cf_geometry` and
 `cortenforge::cf_spatial`. To build only part of the SDK:
@@ -27,8 +25,7 @@ cargo add cortenforge --no-default-features --features mesh
 With the default features, every path above is there:
 
 ```rust
-use cortenforge::{cf_cap_planes, cf_design, cf_device_types, cf_scan_prep_core};
-use cortenforge::{cf_geometry, cf_spatial, mesh, sim};
+use cortenforge::{cf_design, cf_geometry, cf_spatial, mesh, sim};
 ```
 
 ## Disclaimer

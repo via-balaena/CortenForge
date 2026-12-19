@@ -16,8 +16,6 @@ members = [
 
     # Workspace-wide visual-review viewer (replaces f3d + MeshLab for static artifacts)
     "cf-viewer",
-    # Headless, Bevy-free mesh-editing core for scan cleanup and capping.
-    "tools/cf-scan-prep-core",
     # Native Bevy Design↔Simulate studio for the L4–L5 Functional Spinal
     # Unit: paint the two endplate patches, loft + solve the coupled FSU
     # (disc bushing + ligaments + facet contact), and replay the
@@ -170,24 +168,12 @@ members = [
     # Cast tooling (active development)
     "design/cf-cast",
 
-    # Shared cap-plane abstraction (parser + dome_wall_only_mesh +
-    # DomeWallSignedSdf adapter). Consumed by cf-scan-prep emit /
-    # cf-device-design preview + insertion sim / cf-cast-cli mold gen
-    # to keep the cap-plane schema in lockstep across the workshop
-    # iter-1 pipeline. See `design/cf-cap-planes/src/lib.rs` for the
-    # full public surface + the pinned-floor scope-C spec for the
-    # architectural arc that introduced it.
-    "design/cf-cap-planes",
     # Vehicle-scale parametric specs. The wheel/frame/axle arcs size parts
     # against numbers; this is where those numbers are derived rather than
     # chosen. Geometry + a lumped mass budget -> axle split, cornering
     # loads, rollover threshold, steering trail.
     "design/cf-vehicle",
     "design/cf-trike",
-
-    # Shared device-design domain types (cavity + layer-stack state,
-    # scan resources, sim-design projection, slacker recipe data).
-    "design/cf-device-types",
 
     # Simulation domain - Layer 0 (Bevy-free)
     "sim/L0/autograd",
@@ -508,15 +494,6 @@ cf-cast = { path = "design/cf-cast" }
 # `features = [...]`. A direct `cargo add cortenforge` still gets all domains
 # via the facade's own `default`.
 cortenforge = { path = "cortenforge", version = "=0.9.0", default-features = false }
-
-# Headless mesh-editing core for scan cleanup and capping.
-cf-scan-prep-core = { path = "tools/cf-scan-prep-core", version = "=0.9.0", package = "cortenforge-scan-prep-core" }
-
-# Shared cap-plane abstraction
-cf-cap-planes = { path = "design/cf-cap-planes", version = "=0.9.0", package = "cortenforge-cap-planes" }
-
-# Shared device-design domain types.
-cf-device-types = { path = "design/cf-device-types", version = "=0.9.0", package = "cortenforge-device-types" }
 
 # Sim domain - Layer 0 (Bevy-free)
 mujoco = { version = "0.1.0", package = "cortenforge-mj", features = ["extensions"] }

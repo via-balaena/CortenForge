@@ -37,9 +37,6 @@
 //!
 //! ### Design & fabrication (`feature = "fabrication"`, on by default)
 //! - `cf_design` — implicit-surface design kernel.
-//! - `cf_cap_planes` — cap-plane parsing.
-//! - `cf_device_types` — shared device-design domain types.
-//! - `cf_scan_prep_core` — headless scan-prep (repair / cap / centerline / trim).
 //!
 //! Mold generation (`cf-cast`) is not re-exported for now: it is not published
 //! yet. Depend on it from the repository until it rejoins the `fabrication`
@@ -90,18 +87,6 @@ pub use cf_spatial;
 /// Implicit-surface design kernel.
 #[cfg(feature = "fabrication")]
 pub use cf_design;
-
-/// Cap-plane parsing.
-#[cfg(feature = "fabrication")]
-pub use cf_cap_planes;
-
-/// Shared device-design domain types.
-#[cfg(feature = "fabrication")]
-pub use cf_device_types;
-
-/// Headless scan-prep (repair / cap / centerline / trim).
-#[cfg(feature = "fabrication")]
-pub use cf_scan_prep_core;
 
 // The README's Rust block runs as a doctest when all default domains are enabled,
 // so the paths it shows stay real while `--no-default-features --doc` still passes.
