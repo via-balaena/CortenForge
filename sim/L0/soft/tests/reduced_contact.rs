@@ -197,6 +197,9 @@ mod refbox;
 
 use std::time::Instant;
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::profile::{self, Phase};
 use sim_soft::solver::backward_euler::reduced::{
@@ -1031,7 +1034,7 @@ fn run_oracle(scene: Scene, x_rest: &[f64], measure_from: MeasureFrom) -> Oracle
                 x = s.x_final;
                 iters += s.iter_count;
                 last_full_r = s.final_residual_norm;
-                min_sd = min_sd.min(min_signed_distance(&x, scene.centre_at(k)));
+                min_sd = min_or_nan(min_sd, min_signed_distance(&x, scene.centre_at(k)));
                 out.push(x.clone());
             }
             Err(e) => {
@@ -1113,7 +1116,7 @@ fn run_reduced(
                 }
                 let x = reduced.expand_to_full(&s.q);
                 let centre = scene.centre_at(k);
-                min_sd = min_sd.min(min_signed_distance(&x, centre));
+                min_sd = min_or_nan(min_sd, min_signed_distance(&x, centre));
                 if let (Some(p), Some(acc)) = (probe, signals.as_mut()) {
                     let (reading, active) = p.read(&s, &x, centre);
                     acc.record(reading, active);
@@ -1127,7 +1130,7 @@ fn run_reduced(
                     // can produce before the indenter reaches the band — so skip
                     // those deliberately rather than folding them in blind.
                     if e.is_finite() {
-                        max_rel_err = max_rel_err.max(e);
+                        max_rel_err = max_or_nan(max_rel_err, e);
                     }
                 }
                 iters += s.iter_count;
@@ -3174,8 +3177,8 @@ fn an_online_signal_separates_out_of_domain() {
     let (mut self_novelty, mut far_novelty) = (0.0_f64, 0.0_f64);
     for (k, x) in in_sample_oracle.x.iter().enumerate() {
         let a = active_vertices(x, base.centre_at(k), base.d_hat);
-        self_novelty = self_novelty.max(active_novelty(&a, &train_active));
-        far_novelty = far_novelty.max(active_novelty(&a, &far_only));
+        self_novelty = max_or_nan(self_novelty, active_novelty(&a, &train_active));
+        far_novelty = max_or_nan(far_novelty, active_novelty(&a, &far_only));
     }
     assert!(
         self_novelty.abs() < f64::EPSILON,

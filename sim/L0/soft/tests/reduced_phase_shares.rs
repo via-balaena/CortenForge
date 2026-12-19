@@ -79,10 +79,13 @@
     clippy::many_single_char_names
 )]
 
+mod common;
 mod reduced_report;
 mod refbox;
 
 use std::time::Instant;
+
+use common::max_or_nan;
 
 use sim_autograd::Tensor;
 use sim_soft::profile::{self, Phase};
@@ -299,7 +302,7 @@ fn reduced_phase_shares() {
         let rp = red.millis(ph) / rc as f64;
         let fp = full.millis(ph) / fc as f64;
         let ratio = rp / fp;
-        worst = worst.max(if ratio > 1.0 { ratio } else { 1.0 / ratio });
+        worst = max_or_nan(worst, max_or_nan(ratio, 1.0 / ratio));
         println!(
             "  {:<16} reduced {:.4} ms/call   full {:.4} ms/call   ratio {ratio:.2}×",
             ph.label(),

@@ -162,6 +162,10 @@ fn compressive_block_non_interpenetration() {
     for v in 0..n_vertices {
         let pz = step.x_final[3 * v + 2];
         let sd = -pz - plane_offset;
+        assert!(
+            sd.is_finite(),
+            "compressive-block vertex {v} has non-finite signed distance: {sd}"
+        );
         if sd < min_sd {
             min_sd = sd;
             min_sd_vertex = v;
@@ -268,6 +272,10 @@ fn hertz_sphere_plane_non_interpenetration() {
     for &v in &referenced {
         let pz = step.x_final[3 * (v as usize) + 2];
         let sd = pz - plane_offset;
+        assert!(
+            sd.is_finite(),
+            "Hertzian vertex {v} has non-finite signed distance: {sd}"
+        );
         if sd < min_sd {
             min_sd = sd;
             min_sd_vertex = v;
@@ -376,6 +384,10 @@ fn dropping_sphere_non_interpenetration() {
     for &v in &referenced {
         let pz = x_state[3 * (v as usize) + 2];
         let sd = pz;
+        assert!(
+            sd.is_finite(),
+            "drop-and-rest vertex {v} has non-finite signed distance: {sd}"
+        );
         if sd < min_sd {
             min_sd = sd;
             min_sd_vertex = v;

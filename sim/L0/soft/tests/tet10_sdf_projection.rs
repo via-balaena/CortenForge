@@ -58,6 +58,9 @@
     clippy::expect_used
 )]
 
+mod common;
+
+use common::max_or_nan;
 use sim_soft::{
     DifferenceSdf, LAYERED_SPHERE_CONFORM_QUALITY_FLOOR, LAYERED_SPHERE_R_CAVITY,
     LAYERED_SPHERE_R_OUTER, MaterialField, Mesh, Sdf, SoftScene, SphereSdf, Tet10Mesh, Vec3,
@@ -161,8 +164,8 @@ fn reproduces_the_closed_form_radial_projection() {
         let s = straight.positions()[m as usize];
         // The projector's target, before any validity back-off touches it.
         let target = project_point_onto_sdf(&sdf, s, 1e-12, 32);
-        max_err = max_err.max((target - closed_form_radial(s)).norm());
-        max_move = max_move.max((target - s).norm());
+        max_err = max_or_nan(max_err, (target - closed_form_radial(s)).norm());
+        max_move = max_or_nan(max_move, (target - s).norm());
     }
     // The general Newton projector on the DifferenceSdf lands on the same
     // radial point as the closed-form snap (both move along the ray through the
@@ -207,6 +210,10 @@ fn boundary_midsides_land_on_the_sdf_surface_or_are_held_short_along_their_ray()
         let s = straight.positions()[m as usize];
         let p = curved.positions()[m as usize];
         let eval = sdf.eval(p.into()).abs();
+        assert!(
+            eval.is_finite(),
+            "midside {m} SDF evaluation is non-finite at {p:?}",
+        );
 
         if eval <= 1e-9 {
             on_surface += 1;
@@ -222,7 +229,7 @@ fn boundary_midsides_land_on_the_sdf_surface_or_are_held_short_along_their_ray()
         }
 
         held_short += 1;
-        max_shortfall = max_shortfall.max(eval);
+        max_shortfall = max_or_nan(max_shortfall, eval);
         // A held-short node is still on the straight→target segment, which for
         // this body is the ray through the origin: the back-off shortens the
         // move, it never redirects it.

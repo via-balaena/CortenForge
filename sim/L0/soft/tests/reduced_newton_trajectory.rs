@@ -59,6 +59,9 @@
     clippy::too_many_lines
 )]
 
+mod common;
+
+use common::max_or_nan;
 use sim_autograd::Tensor;
 use sim_soft::solver::backward_euler::reduced::{
     Inner, PodBasis, ReducedNewtonSolver, SnapshotSet,
@@ -287,8 +290,8 @@ fn reduced_newton_tracks_the_basis_projection_floor() {
                 / den;
             let floor = basis.projection_error(&u_oracle);
             assert!(floor > 0.0, "projection floor vanished at step {s}");
-            worst_total = worst_total.max(total);
-            worst_ratio = worst_ratio.max(total / floor);
+            worst_total = max_or_nan(worst_total, total);
+            worst_ratio = max_or_nan(worst_ratio, total / floor);
         }
 
         // Convergence must not degrade. A subspace that filters high-frequency content
@@ -420,11 +423,11 @@ fn a_converged_step_hands_back_the_residual_it_converged_on() {
     let per_mode_max = basis
         .project_covector(&step.full_residual)
         .iter()
-        .fold(0.0_f64, |m, v| m.max(v.abs()));
+        .fold(0.0_f64, |m, v| max_or_nan(m, v.abs()));
     let per_dof_max = step
         .full_residual
         .iter()
-        .fold(0.0_f64, |m, v| m.max(v.abs()));
+        .fold(0.0_f64, |m, v| max_or_nan(m, v.abs()));
     let mut mag: Vec<f64> = step.full_residual.iter().map(|v| v.abs()).collect();
     mag.sort_unstable_by(|a, b| b.total_cmp(a));
     let decile = mag.iter().take(mag.len() / 10).sum::<f64>() / mag.iter().sum::<f64>();

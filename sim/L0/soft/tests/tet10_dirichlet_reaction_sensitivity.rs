@@ -19,6 +19,9 @@
     clippy::cast_precision_loss
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::element::Tet10;
 use sim_soft::{
@@ -145,9 +148,12 @@ fn tet10_dirichlet_reaction_jvp_matches_resolve_fd() {
             .zip(&rm)
             .map(|(a, b)| (a - b) / (2.0 * eps))
             .collect();
-        best = best.min(rel_on(&pinned_dofs, &an, &fd));
+        best = min_or_nan(best, rel_on(&pinned_dofs, &an, &fd));
     }
-    let mag = pinned_dofs.iter().map(|&i| an[i].abs()).fold(0.0, f64::max);
+    let mag = pinned_dofs
+        .iter()
+        .map(|&i| an[i].abs())
+        .fold(0.0, max_or_nan);
     eprintln!(
         "Tet10 reaction JVP: n_pinned_dof={} ‖·‖_∞={mag:.3e} best_rel={best:.3e}",
         pinned_dofs.len()

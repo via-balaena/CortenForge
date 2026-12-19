@@ -30,6 +30,9 @@
     clippy::expect_used
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use nalgebra::SMatrix;
 use sim_soft::element::{RestValidity, ValidityBar, certify_rest, rest_det_j_coefficients};
 use sim_soft::{
@@ -129,10 +132,10 @@ fn conform_and_report(floor: f64) -> ConformReport {
             RestValidity::Undetermined => undetermined += 1,
         }
         let coeffs = rest_det_j_coefficients(&x_ref);
-        let lo = coeffs.iter().copied().fold(f64::INFINITY, f64::min);
-        let scale = coeffs.iter().fold(0.0f64, |m, c| m.max(c.abs()));
-        if scale > 0.0 {
-            worst_bound = worst_bound.min(lo / scale);
+        let lo = coeffs.iter().copied().fold(f64::INFINITY, min_or_nan);
+        let scale = coeffs.iter().fold(0.0f64, |m, c| max_or_nan(m, c.abs()));
+        if scale.is_nan() || scale > 0.0 {
+            worst_bound = min_or_nan(worst_bound, lo / scale);
         }
     }
 
@@ -143,7 +146,7 @@ fn conform_and_report(floor: f64) -> ConformReport {
         // a node the back-off held short of the surface.
         if err > 1e-9 {
             backed_off += 1;
-            max_surface_error = max_surface_error.max(err);
+            max_surface_error = max_or_nan(max_surface_error, err);
             sum_error += err;
         }
     }
@@ -241,7 +244,7 @@ fn every_element_of_the_conformed_sphere_clears_the_floor_not_merely_zero() {
                 floor: BAR,
             },
         ) {
-            RestValidity::Certified { margin } => worst_margin = worst_margin.min(margin),
+            RestValidity::Certified { margin } => worst_margin = min_or_nan(worst_margin, margin),
             other => short.push((t, other)),
         }
     }

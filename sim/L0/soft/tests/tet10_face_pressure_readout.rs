@@ -43,6 +43,9 @@
     clippy::cast_possible_truncation
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_soft::{
     ActivePairsFor, ContactModel, ContactPair, HandBuiltTetMesh, IpcRigidContact, MaterialField,
     Mesh, RigidPlane, SphereSdf, Tet10Mesh, TranslatedSdf, Vec3, VertexId, peak_contact_pressure,
@@ -79,7 +82,10 @@ fn tet10_cube() -> Tet10Mesh {
 
 /// Minimum z over the mesh positions (the flat cube base).
 fn min_z(positions: &[Vec3]) -> f64 {
-    positions.iter().map(|p| p.z).fold(f64::INFINITY, f64::min)
+    positions
+        .iter()
+        .map(|p| p.z)
+        .fold(f64::INFINITY, min_or_nan)
 }
 
 /// Independently assemble the solver's net contact residual per node by walking
@@ -161,9 +167,9 @@ fn flat_plane_face_readout_is_faithful_and_matches_solver() {
         sum_readout += r.force_on_soft;
         sum_solver += solver_force;
         if (vertex_id as usize) < mesh.n_corners() {
-            max_corner_force = max_corner_force.max(r.force_on_soft.norm());
+            max_corner_force = max_or_nan(max_corner_force, r.force_on_soft.norm());
         } else {
-            min_midside_force = min_midside_force.min(r.force_on_soft.norm());
+            min_midside_force = min_or_nan(min_midside_force, r.force_on_soft.norm());
         }
     }
     assert!(
@@ -264,13 +270,18 @@ fn curved_sphere_face_readout_uses_force_direction_normal() {
     // by the primitive normal.
     let mut max_normal_gap = 0.0f64;
     for r in &readouts {
+        assert!(
+            r.force_on_soft.iter().all(|c| c.is_finite()),
+            "readout force must be finite: {:?}",
+            r.force_on_soft,
+        );
         if r.force_on_soft.norm() > 1e-3 {
             let ContactPair::Vertex { vertex_id, .. } = r.pair else {
                 unreachable!()
             };
             let node = positions[vertex_id as usize];
             let sdf_normal = (node - centre).normalize();
-            max_normal_gap = max_normal_gap.max((r.normal - sdf_normal).norm());
+            max_normal_gap = max_or_nan(max_normal_gap, (r.normal - sdf_normal).norm());
         }
     }
     eprintln!("MEASURED max_normal_gap = {max_normal_gap:e}");

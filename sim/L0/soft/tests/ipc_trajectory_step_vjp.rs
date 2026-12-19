@@ -27,6 +27,9 @@
     clippy::too_many_lines
 )]
 
+mod common;
+
+use common::min_or_nan;
 use sim_autograd::VjpOp;
 use sim_autograd::{Tape, Tensor};
 use sim_soft::readout::scene::pick_vertices_by_predicate;
@@ -143,7 +146,7 @@ fn min_sd(height: f64, x: &[f64]) -> f64 {
     top_face()
         .iter()
         .map(|&v| height - x[3 * v as usize + 2])
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, min_or_nan)
 }
 
 /// Validates that `TrajectoryStepVjp` routes the correct cotangent to each of its

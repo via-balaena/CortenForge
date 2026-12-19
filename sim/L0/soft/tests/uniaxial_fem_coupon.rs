@@ -43,6 +43,9 @@
     clippy::expect_used
 )]
 
+mod common;
+
+use common::max_or_nan;
 use nalgebra::Matrix3;
 use sim_autograd::Tensor;
 use sim_soft::{
@@ -156,7 +159,7 @@ fn fem_coupon_reproduces_analytical_homogeneous_uniaxial() {
             }
             let want = affine(p);
             let got = Vec3::new(xf[3 * v], xf[3 * v + 1], xf[3 * v + 2]);
-            max_dev = max_dev.max((got - want).norm());
+            max_dev = max_or_nan(max_dev, (got - want).norm());
         }
         assert!(
             max_dev < 1.0e-6,
@@ -175,10 +178,12 @@ fn fem_coupon_reproduces_analytical_homogeneous_uniaxial() {
             .expect("an element touching an interior node");
         let f = deformation_gradient(&rest, &xf, tet);
         let f_expected = Matrix3::from_diagonal(&Vec3::new(lam, lat, lat));
+        let f_diff = (f - f_expected)
+            .iter()
+            .fold(0.0_f64, |m, v| max_or_nan(m, v.abs()));
         assert!(
-            (f - f_expected).abs().max() < 1.0e-6,
-            "λ={lam}: recovered F off homogeneous by {:.2e}",
-            (f - f_expected).abs().max()
+            f_diff < 1.0e-6,
+            "λ={lam}: recovered F off homogeneous by {f_diff:.2e}",
         );
         let p = mat.first_piola(&f);
         let j = f.determinant();
@@ -188,7 +193,7 @@ fn fem_coupon_reproduces_analytical_homogeneous_uniaxial() {
             (axial_cauchy - analytic).abs() / analytic < 1.0e-6,
             "λ={lam}: FEM axial Cauchy {axial_cauchy} vs analytical {analytic}"
         );
-        let axial = p[(0, 0)].abs().max(1.0);
+        let axial = max_or_nan(p[(0, 0)].abs(), 1.0);
         assert!(
             p[(1, 1)].abs() / axial < 1.0e-6,
             "λ={lam}: lateral traction not free"

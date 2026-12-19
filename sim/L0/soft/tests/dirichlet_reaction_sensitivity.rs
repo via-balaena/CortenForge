@@ -17,6 +17,9 @@
     clippy::similar_names
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, MaterialField, Mesh, NullContact,
@@ -141,7 +144,7 @@ fn dirichlet_reaction_jvp_matches_resolve_fd() {
 
     // Liveness: the sensitivity must be substantial (a stiff endplate reaction), so the
     // FD-match below is not a vacuous 0 ≈ 0. Compression stiffness is O(μ·EDGE) ≫ 1.
-    let live = an.iter().map(|x| x.abs()).fold(0.0, f64::max);
+    let live = an.iter().map(|x| x.abs()).fold(0.0, max_or_nan);
     eprintln!("  max |dR| = {live:.3e}");
     assert!(
         live > 1.0,
@@ -161,7 +164,7 @@ fn dirichlet_reaction_jvp_matches_resolve_fd() {
             .collect();
         let rel = rel_pinned(&an, &fd);
         eprintln!("  eps={e:.1e}·EDGE  rel(analytic, FD) = {rel:.3e}");
-        best = best.min(rel);
+        best = min_or_nan(best, rel);
     }
     assert!(
         best < 1e-6,

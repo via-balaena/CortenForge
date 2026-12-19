@@ -55,6 +55,9 @@
     clippy::many_single_char_names
 )]
 
+mod common;
+
+use common::max_or_nan;
 use sim_autograd::Tensor;
 use sim_soft::solver::backward_euler::reduced::{Inner, PodBasis, SnapshotSet};
 use sim_soft::{
@@ -229,7 +232,7 @@ fn linear_subspace_represents_indentation_within_one_percent() {
         e[i] = 1.0;
         for (j, qj) in basis.project(&basis.reconstruct(&e)).iter().enumerate() {
             let target = if i == j { 1.0 } else { 0.0 };
-            worst_orth = worst_orth.max((qj - target).abs());
+            worst_orth = max_or_nan(worst_orth, (qj - target).abs());
         }
     }
     assert!(
@@ -242,7 +245,7 @@ fn linear_subspace_represents_indentation_within_one_percent() {
     let mut worst = 0.0_f64;
     for k in 900..903_u64 {
         for u in &run(&r, sample(k), STEPS) {
-            worst = worst.max(basis.projection_error(u));
+            worst = max_or_nan(worst, basis.projection_error(u));
         }
     }
 
@@ -256,7 +259,7 @@ fn linear_subspace_represents_indentation_within_one_percent() {
     let extrap = run(&r, outside, STEPS)
         .iter()
         .map(|u| basis.projection_error(u))
-        .fold(0.0_f64, f64::max);
+        .fold(0.0_f64, max_or_nan);
 
     println!(
         "R1.0: n_free={n_free} r={R_MODES} train_traj={N_TRAIN} snaps={} \

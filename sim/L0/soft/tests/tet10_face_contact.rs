@@ -30,6 +30,9 @@
     clippy::cast_precision_loss
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::element::Tet10;
 use sim_soft::{
@@ -171,7 +174,7 @@ fn tet10_face_contact_solve_pushes_off_plane() {
         let z = x[3 * v + 2];
         let sd = z + STANDOFF; // plane at z = -STANDOFF, normal +z
         let _ = pl;
-        min_sd = min_sd.min(sd);
+        min_sd = min_or_nan(min_sd, sd);
     }
     assert!(
         min_sd > 0.0,
@@ -282,9 +285,12 @@ fn tet10_face_contact_reaction_jvp_matches_resolve_fd() {
             .zip(&rm)
             .map(|(a, b)| (a - b) / (2.0 * eps))
             .collect();
-        best = best.min(rel_on(&pinned_dofs, &an, &fd));
+        best = min_or_nan(best, rel_on(&pinned_dofs, &an, &fd));
     }
-    let mag = pinned_dofs.iter().map(|&i| an[i].abs()).fold(0.0, f64::max);
+    let mag = pinned_dofs
+        .iter()
+        .map(|&i| an[i].abs())
+        .fold(0.0, max_or_nan);
     eprintln!("Tet10 face-contact reaction JVP: ‖·‖_∞={mag:.3e} best_rel={best:.3e}");
     assert!(
         mag > 1.0,
@@ -376,9 +382,12 @@ fn tet10_face_contact_curved_sphere_reaction_jvp_matches_resolve_fd() {
             .zip(&rm)
             .map(|(a, b)| (a - b) / (2.0 * eps))
             .collect();
-        best = best.min(rel_on(&pinned_dofs, &an, &fd));
+        best = min_or_nan(best, rel_on(&pinned_dofs, &an, &fd));
     }
-    let mag = pinned_dofs.iter().map(|&i| an[i].abs()).fold(0.0, f64::max);
+    let mag = pinned_dofs
+        .iter()
+        .map(|&i| an[i].abs())
+        .fold(0.0, max_or_nan);
     eprintln!("Tet10 curved-sphere face-contact reaction JVP: ‖·‖_∞={mag:.3e} best_rel={best:.3e}");
     assert!(
         mag > 1.0,

@@ -19,6 +19,9 @@
 
 #![allow(clippy::expect_used)]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::readout::scene::pick_vertices_by_predicate;
 use sim_soft::{
@@ -134,7 +137,7 @@ fn min_gap(height: f64, x: &[f64]) -> f64 {
             let z = x[3 * v as usize + 2];
             height - z
         })
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, min_or_nan)
 }
 
 #[test]
@@ -198,7 +201,7 @@ fn ipc_settle_converges_and_never_penetrates() {
             *vi = (xf_i - xo) / DT;
         }
         x = xf;
-        worst_gap = worst_gap.min(min_gap(height, &x));
+        worst_gap = min_or_nan(worst_gap, min_gap(height, &x));
         assert!(
             x.iter().all(|c| c.is_finite()),
             "solve produced non-finite positions"
@@ -260,7 +263,9 @@ fn ipc_pose_sensitivity_matches_resolve_fd() {
     let num: f64 = free.iter().map(|&i| (analytic[i] - fd[i]).powi(2)).sum();
     let den: f64 = free.iter().map(|&i| fd[i] * fd[i]).sum();
     let rel = (num / den.max(1e-300)).sqrt();
-    let mag = analytic.iter().fold(0.0_f64, |m, &a| m.max(a.abs()));
+    let mag = analytic
+        .iter()
+        .fold(0.0_f64, |m, &a| max_or_nan(m, a.abs()));
     eprintln!("IPC pose sensitivity: ‖∂x*/∂δ‖_∞={mag:.3e} rel-to-FD={rel:.3e}");
     assert!(mag > 1e-6, "pose sensitivity implausibly small");
     assert!(rel < 1e-4, "IPC ∂x*/∂δ disagrees with re-solve FD: {rel:e}");
@@ -308,7 +313,9 @@ fn ipc_rotation_sensitivity_matches_resolve_fd() {
     let num: f64 = (0..n_dof).map(|i| (analytic[i] - fd[i]).powi(2)).sum();
     let den: f64 = (0..n_dof).map(|i| fd[i] * fd[i]).sum();
     let rel = (num / den.max(1e-300)).sqrt();
-    let mag = analytic.iter().fold(0.0_f64, |m, &a| m.max(a.abs()));
+    let mag = analytic
+        .iter()
+        .fold(0.0_f64, |m, &a| max_or_nan(m, a.abs()));
     eprintln!("IPC rotation sensitivity: ‖∂x*/∂θ‖_∞={mag:.3e} rel-to-FD={rel:.3e}");
     assert!(
         mag > 1e-4,

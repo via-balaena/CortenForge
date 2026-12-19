@@ -91,7 +91,11 @@
     clippy::expect_used
 )]
 
+mod common;
+
 use std::time::Instant;
+
+use common::max_or_nan;
 
 /// Timing repetitions per method per round, and timed rounds after one warm-up.
 const REPS: usize = 200;
@@ -535,7 +539,10 @@ fn a_real_bending_solve_censused_at_every_step_boundary() {
         let x = &step.x_final;
         let mut tip = 0.0f64;
         for &v in &loaded {
-            tip = tip.max((x[3 * v as usize + 2] - x_flat[3 * v as usize + 2]).abs());
+            tip = max_or_nan(
+                tip,
+                (x[3 * v as usize + 2] - x_flat[3 * v as usize + 2]).abs(),
+            );
         }
 
         let (mut certified, mut folded, mut undetermined, mut missed) = (0, 0, 0, 0usize);
@@ -564,7 +571,7 @@ fn a_real_bending_solve_censused_at_every_step_boundary() {
         println!(
             "{load:>10.1} {tip:>10.4} {certified:>10} {folded:>9} {undetermined:>13} {missed:>14}"
         );
-        max_tip = max_tip.max(tip);
+        max_tip = max_or_nan(max_tip, tip);
         x_prev = Tensor::from_slice(x, &[n_dof]);
     }
 
@@ -685,7 +692,7 @@ fn what_one_step_costs_at_two_resolutions() {
             .expect("the timed increment must converge");
         let mut tip = 0.0f64;
         for (v, p) in positions.iter().enumerate() {
-            tip = tip.max((warm.x_final[3 * v + 2] - p.z).abs());
+            tip = max_or_nan(tip, (warm.x_final[3 * v + 2] - p.z).abs());
         }
 
         let mut best = f64::INFINITY;

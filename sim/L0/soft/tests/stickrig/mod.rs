@@ -266,7 +266,13 @@ pub fn tip_of(x_final: &[f64], loaded: &[(VertexId, LoadAxis)], rest_z: &[f64]) 
         .iter()
         .zip(rest_z)
         .map(|(&(v, _), &z0)| (x_final[3 * v as usize + 2] - z0).abs())
-        .fold(0.0f64, f64::max)
+        .fold(0.0f64, |m, v| {
+            if m.is_nan() || v.is_nan() {
+                f64::NAN
+            } else {
+                m.max(v)
+            }
+        })
 }
 
 /// Relative Newton tolerance, as a multiple of `load/√n_loaded`. Piloted — see

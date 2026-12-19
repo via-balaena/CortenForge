@@ -21,6 +21,9 @@
     clippy::similar_names
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_autograd::{Tape, VjpOp};
 use sim_soft::{
@@ -276,7 +279,7 @@ fn friction_sphere_pose_sensitivity_matches_fd() {
         DT,
         RigidTwist::translation(Vec3::new(0.0, 0.0, 1.0)),
     );
-    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, max_or_nan);
     let mut best = f64::INFINITY;
     for k in 3..=9 {
         let dz = 10f64.powi(-k);
@@ -287,7 +290,7 @@ fn friction_sphere_pose_sensitivity_matches_fd() {
             .collect();
         let r = rel(&an, &fd);
         eprintln!("  dz=1e-{k}: rel={r:.3e}");
-        best = best.min(r);
+        best = min_or_nan(best, r);
     }
     eprintln!("sphere ∂x*/∂height: ‖·‖∞={max:.3e}  best-rel-vs-FD={best:.3e}");
     assert!(max > 1e-9, "∂x*/∂height implausibly small");
@@ -339,7 +342,7 @@ fn friction_sphere_drift_sensitivity_matches_fd() {
             .x_final
     };
     // Non-degeneracy: a real lever (else the rel below is vacuously satisfied by 0 ≈ 0).
-    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, max_or_nan);
     assert!(
         max > 1e-9,
         "∂x*/∂drift implausibly small — no friction lever"
@@ -352,7 +355,7 @@ fn friction_sphere_drift_sensitivity_matches_fd() {
             .zip(&solve_drift(-de))
             .map(|(a, b)| (a - b) / (2.0 * de))
             .collect();
-        best = best.min(rel(&an, &fd));
+        best = min_or_nan(best, rel(&an, &fd));
     }
     eprintln!("sphere ∂x*/∂drift: best-rel-vs-FD={best:.3e}");
     assert!(best < 1e-5, "∂x*/∂drift disagrees with FD: {best:e}");
@@ -531,7 +534,7 @@ fn friction_sphere_pose_sensitivity_lateral_matches_fd() {
         DT,
         RigidTwist::translation(lateral_dir()),
     );
-    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, max_or_nan);
     let mut best = f64::INFINITY;
     for k in 3..=9 {
         let dx = 10f64.powi(-k);
@@ -556,7 +559,7 @@ fn friction_sphere_pose_sensitivity_lateral_matches_fd() {
             .collect();
         let r = rel(&an, &fd);
         eprintln!("  dx=1e-{k}: rel={r:.3e}");
-        best = best.min(r);
+        best = min_or_nan(best, r);
     }
     eprintln!("sphere ∂x*/∂(centre·x̂): ‖·‖∞={max:.3e}  best-rel-vs-FD={best:.3e}");
     assert!(
@@ -736,7 +739,7 @@ fn friction_sphere_coeff_sensitivity_matches_fd() {
     let x_prev = x_rest(mu, lambda);
     let x_final = solve(mu, lambda, FRIC_MU);
     let an = solver.equilibrium_friction_coeff_sensitivity(&x_final, &x_prev, DT);
-    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, max_or_nan);
     let mut best = f64::INFINITY;
     for k in 2..=9 {
         let de = FRIC_MU * 10f64.powi(-k);
@@ -747,7 +750,7 @@ fn friction_sphere_coeff_sensitivity_matches_fd() {
             .collect();
         let r = rel(&an, &fd);
         eprintln!("  de=μ_c·1e-{k}: rel={r:.3e}");
-        best = best.min(r);
+        best = min_or_nan(best, r);
     }
     eprintln!("sphere ∂x*/∂μ_c: ‖·‖∞={max:.3e}  best-rel-vs-FD={best:.3e}");
     assert!(

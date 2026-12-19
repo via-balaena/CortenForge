@@ -9,6 +9,9 @@
 // A meshing failure surfaces as the test's panic.
 #![allow(clippy::expect_used)]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use nalgebra::{Point3, Vector3};
 use sim_soft::sdf_bridge::{
     Aabb3, CutPoints, MeshingError, MeshingHints, Sdf, SdfMeshedTetMesh, SphereSdf,
@@ -64,7 +67,7 @@ fn off_the_zero_set(mesh: &SdfMeshedTetMesh, sdf: &dyn Sdf) -> f64 {
         .iter()
         .flatten()
         .map(|&v| sdf.eval(Point3::from(mesh.positions()[v as usize])).abs())
-        .fold(0.0, f64::max)
+        .fold(0.0, max_or_nan)
 }
 
 #[test]
@@ -133,12 +136,12 @@ fn root_cuts_keep_the_angle_bounds() {
         let smallest = quality
             .dihedral_min
             .iter()
-            .fold(f64::INFINITY, |a, &b| a.min(b))
+            .fold(f64::INFINITY, |a, &b| min_or_nan(a, b))
             .to_degrees();
         let largest = quality
             .dihedral_max
             .iter()
-            .fold(0.0, |a: f64, &b| a.max(b))
+            .fold(0.0, |a, &b| max_or_nan(a, b))
             .to_degrees();
         assert!(
             smallest >= low - 1e-4 && largest <= high + 1e-4,

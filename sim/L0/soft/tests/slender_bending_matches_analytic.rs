@@ -143,6 +143,9 @@
     clippy::cast_precision_loss
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::element::{Tet4, Tet10};
 use sim_soft::mesh::HandBuiltTetMesh;
@@ -234,7 +237,7 @@ fn tip_of(x_final: &[f64], loaded: &[(VertexId, LoadAxis)], rest_z: &[f64]) -> f
         .iter()
         .zip(rest_z)
         .map(|(&(v, _), &z0)| (x_final[3 * v as usize + 2] - z0).abs())
-        .fold(0.0f64, f64::max)
+        .fold(0.0f64, max_or_nan)
 }
 
 /// `(fem/analytic, tip_deflection_m, converged)` for a Tet10 cantilever.
@@ -327,7 +330,7 @@ fn a_slender_tet10_cantilever_recovers_the_analytic_deflection() {
             );
             if aspect >= 20.0 {
                 slender_rows += 1;
-                worst = worst.min(ratio);
+                worst = min_or_nan(worst, ratio);
             }
         }
     }
