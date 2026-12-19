@@ -6,7 +6,6 @@
 
 pub mod context;
 pub mod pipeline;
-pub mod soft;
 pub mod submit;
 mod wgpu_helpers;
 

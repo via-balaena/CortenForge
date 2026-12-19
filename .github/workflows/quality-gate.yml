@@ -48,10 +48,8 @@
 #   Other crates' cross-OS coverage was admission-of-status-quo;
 #   ubuntu coverage is sufficient.
 # - `feature-combos` (ubuntu): explicit non-default-feature paths, plus
-#   the workspace-union `--all-features` gate. Currently sim-soft
-#   `gpu-probe` (the only feature that flips a tier per
-#   `tier_up_features`) and the `cortenforge` facade subsets. Add new combos
-#   here as features land.
+#   the workspace-union `--all-features` gate. Currently the `cortenforge`
+#   facade subsets; add new combos here as features land.
 #
 # Relocated (NOT dropped):
 # - `--all-features` from the test matrix (plan §6.1). The union is a
@@ -1062,15 +1060,11 @@ jobs:
   # features land.
   #
   # Currently, in step order:
-  # - sim-soft `gpu-probe`: tier-up feature pulling wgpu/bytemuck/pollster.
-  #   `tests/invariant_6_gpu_probe.rs` is `#![cfg(feature = "gpu-probe")]`-
-  #   gated and gracefully skips when no wgpu adapter is available
-  #   (headless CI), so this gate exercises the build graph + skip path.
   # - the `cortenforge` facade's per-domain feature subsets.
   # - the WORKSPACE UNION (`--all-features` over every member at once) — see
   #   that step for why it is not covered by the grader, and why it runs last.
   #
-  # ⚠ The two named combos are PR-scoped by `affected`; the union step is NOT,
+  # ⚠ The facade subset check is PR-scoped by `affected`; the union step is NOT,
   # and must not be. Feature unification is a whole-graph property: a manifest
   # edit in one crate can change what a shared dependency exposes to an
   # unrelated crate the affected-set never names.
@@ -1113,15 +1107,9 @@ jobs:
           AFFECTED_CRATES: ${{ needs.affected.outputs.crates }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          SOFT_PKGS=$(bash .github/scripts/affected-packages.sh "cortenforge-sim-soft")
-          echo "SOFT_PKGS=$SOFT_PKGS" >> "$GITHUB_ENV"
           FACADE_PKGS=$(bash .github/scripts/affected-packages.sh "cortenforge")
           echo "FACADE_PKGS=$FACADE_PKGS" >> "$GITHUB_ENV"
         shell: bash
-
-      - name: Test sim-soft with gpu-probe
-        if: env.SOFT_PKGS != ''
-        run: cargo test --features gpu-probe -p cortenforge-sim-soft
 
       # The default-feature build (tests-debug) only exercises the facade with
       # ALL domains on. These subset builds guard the per-domain feature gating
@@ -1181,7 +1169,7 @@ jobs:
       # Ordered LAST deliberately. Steps stop at the first failure, so whichever
       # runs first can mask the others. The union is the most expensive step and
       # the only unconditional one, so putting it last means (a) a
-      # union break never hides a `gpu-probe` or facade break, and (b) an
+      # union break never hides a facade break, and (b) an
       # obviously-broken PR fails on a narrow, fast check without first paying
       # ~7 min of union compile.
       #

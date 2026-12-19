@@ -3,9 +3,8 @@
 //! This umbrella crate re-exports the headless CortenForge simulation spine
 //! under one dependency, providing a unified entry point for physics
 //! simulation, differentiable rollouts, and gradient-based co-design. Every
-//! re-exported crate is Bevy-free and GPU-free (`sim-soft` is pulled without
-//! its `gpu-probe` feature), so this toolkit runs in CLI tools, WASM, servers,
-//! or headless training loops.
+//! re-exported crate is Bevy-free and GPU-free, so this toolkit runs in CLI
+//! tools, WASM, servers, or headless training loops.
 //!
 //! # Module Organization
 //!

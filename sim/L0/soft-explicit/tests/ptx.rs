@@ -8,7 +8,7 @@
 use sim_wgsl_gen::Source;
 use sim_wgsl_gen::ptx::{Entry, Options, Shared, Value};
 
-/// The shared sources, in translation order (`tests/freshness.rs`).
+/// The shared sources, in translation order (`src/lib.rs`).
 const SOURCES: [&str; 8] = [
     "src/shared/linalg.rs",
     "src/shared/material.rs",

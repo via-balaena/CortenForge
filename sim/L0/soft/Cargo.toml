@@ -51,7 +51,6 @@ tier = "L0"
 # than pinning to today's 110; `xtask grade` reports the override on every
 # run, including passes, so the slack cannot be spent invisibly.
 dependency_budget = 200
-tier_up_features = { gpu-probe = "L0-io" }
 
 # Binaries the COVERAGE pass skips. They still run, and still gate: `grade`'s
 # pass 2 is an uninstrumented `cargo test --release -p cortenforge-sim-soft` over the whole
@@ -93,11 +92,6 @@ name = "sim_soft"
 
 [features]
 default = []
-# I-6b probe: opt-in wgpu build-graph tractability + buffer round-trip test.
-# NOT a Phase-E GPU feature flag — real chassis-GPU work (B.5) will land
-# under a separate `gpu` feature. Locked to the round-trip test in
-# `tests/invariant_6_gpu_probe.rs`. See scope §1 I-6 clarification.
-gpu-probe = ["dep:wgpu", "dep:bytemuck", "dep:pollster"]
 # Per-phase wall-clock timers in the solver hot path (`src/profile.rs`), for
 # re-measuring recon §2d's phase-share table. OFF by default and zero-cost when
 # off: the no-op `Timer` has no `Drop` and an `#[inline(always)]` constructor, so
@@ -175,11 +169,6 @@ nalgebra = { workspace = true }
 # and every L0 crate must. See the two [target.'cfg(...)'] blocks below.
 faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg"] }
 
-# GPU probe deps — feature-gated via `gpu-probe`. Skeleton default build
-# resolves with zero wgpu / bytemuck / pollster in the graph (scope §1 I-6a).
-wgpu = { workspace = true, optional = true }
-bytemuck = { workspace = true, optional = true }
-pollster = { workspace = true, optional = true }
 # Nested-dissection fill-reducing ordering for the sparse Cholesky symbolic
 # factorization. faer ships AMD and COLAMD only, and minimum-degree loses badly
 # on 3D meshes: measured on this crate's own Tet10 free-DOF tangent patterns,

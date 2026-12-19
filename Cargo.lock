@@ -2894,7 +2894,6 @@ name = "cortenforge-sim-soft"
 version = "0.9.0"
 dependencies = [
  "approx 0.5.1",
- "bytemuck",
  "cortenforge-geometry",
  "cortenforge-mesh-offset",
  "cortenforge-mesh-sdf",
@@ -2905,10 +2904,8 @@ dependencies = [
  "feral-metis",
  "getrandom 0.3.4",
  "nalgebra 0.34.2",
- "pollster",
  "rayon",
  "serde_json",
- "wgpu 27.0.1",
 ]
 
 [[package]]
@@ -7896,7 +7893,6 @@ dependencies = [
  "cortenforge-geometry",
  "cortenforge-mj",
  "cortenforge-sim-bridge",
- "cortenforge-sim-soft-explicit",
  "log",
  "nalgebra 0.34.2",
  "pollster",
