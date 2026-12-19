@@ -1,8 +1,8 @@
 //! Shared wgpu boilerplate for this crate's compute pipelines.
 //!
 //! Every rigid physics stage (`fk`, `crba`, `rne`, `smooth`, `integrate`,
-//! `velocity_fk`, `eulerdamp`, `collision`, `constraint`) and the soft
-//! executor build the same handful of wgpu descriptors: a compute pipeline
+//! `velocity_fk`, `eulerdamp`, `collision`, `constraint`) builds the same
+//! handful of wgpu descriptors: a compute pipeline
 //! from a shared layout + shader module, storage/uniform bind-group-layout
 //! entries, and whole-buffer bind-group entries. This module holds the single
 //! copy of each.

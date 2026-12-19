@@ -982,12 +982,20 @@ where
             .collect();
         // Under friction, `x_start = x_prev + Δ_surf` makes the friction residual
         // depend on `x_prev` (`∂(∇D_v)/∂x_prev = −∇²D_v`), so `−∂r/∂x_prev·dx_prev`
-        // gains `+∇²D_v·dx_prev_v` at each active contact vertex's free axes.
+        // gains `+∇²D_v·dx_prev_v` over free axes (masking constrained/roller axes
+        // to zero so this matches `TrajectoryStepVjp::vjp`'s `P_free·∇²D_v·P_free`).
         if self.config.friction_mu != 0.0
             && let Some(xp) = x_prev
         {
             for (v, _grad, hess) in self.friction_blocks(x_final, xp, dt) {
-                let dx_v = Vec3::new(dx_prev[3 * v], dx_prev[3 * v + 1], dx_prev[3 * v + 2]);
+                let dx_at = |axis: usize| {
+                    if self.full_to_free_idx[3 * v + axis].is_some() {
+                        dx_prev[3 * v + axis]
+                    } else {
+                        0.0
+                    }
+                };
+                let dx_v = Vec3::new(dx_at(0), dx_at(1), dx_at(2));
                 let f_term = hess * dx_v;
                 for axis in 0..3 {
                     if let Some(fi) = self.full_to_free_idx[3 * v + axis] {

@@ -285,14 +285,15 @@ pub struct SolverConfig {
     /// Newton solve (residual + its Hessian).
     ///
     /// **Gradients with a nonzero `friction_mu`.** The friction adjoint needs the step-start
-    /// position `x_prev`, so a `CpuNewtonSolver` gradient method that factors the adjoint
-    /// tangent without it panics. On Tet4:
+    /// position `x_prev`, so a gradient method that factors the adjoint tangent without it
+    /// panics. On Tet4:
     /// - **Panic:** [`Solver::step`](crate::solver::Solver::step) and
     ///   [`Solver::try_step`](crate::solver::Solver::try_step) (a panic, not an `Err`); the
     ///   VJP builders `material_step_vjp`, `state_step_vjp`, `trajectory_step_vjp`,
     ///   `trajectory_step_vjp_twist` and `trajectory_step_vjp_combined`;
     ///   `equilibrium_dirichlet_reaction_sensitivity` and `equilibrium_dirichlet_reaction_vjp`;
-    ///   and `equilibrium_{pose,material,state}_sensitivity` called with `x_prev = None`.
+    ///   `equilibrium_{pose,material,state}_sensitivity` called with `x_prev = None`; and
+    ///   [`ReducedNewtonSolver::adjoint`] called with `x_prev = None`.
     /// - **Run:** those three called with `Some(x_prev)` (the pose one for translation twists
     ///   only; see its `# Panics`), `equilibrium_drift_sensitivity`,
     ///   `equilibrium_friction_coeff_sensitivity`, the six `trajectory_step_vjp_grip*`

@@ -3354,13 +3354,12 @@ fn tet10_hrz_mass_distribution() {
     // would instead drive the corner masses NEGATIVE.
 }
 
-/// Rung 7 fail-loud guard: a Tet10 FRICTION adjoint must PANIC (not silently run
-/// an unverified gradient). The frictionless Tet10 adjoint is validated (rung 7),
-/// but the friction Woodbury path has no Tet10 FD coverage yet (rung 8) — the
-/// lifted `N == 4` guard used to block it, so `factor_at_position` now carries a
-/// dedicated `mu == 0 || N == 4` assert. Any adjoint call routes through it.
+/// Fail-loud guard: a Tet10 FRICTION adjoint must PANIC (not silently run an
+/// unverified gradient). The frictionless Tet10 adjoint is validated, but the
+/// friction Woodbury path has no Tet10 FD coverage yet, so `assert_adjoint_supported`
+/// carries a dedicated `mu == 0 || N == 4` assert that every adjoint call routes through.
 #[test]
-#[should_panic(expected = "Tet10 friction-exact gradients arrive with rung 8")]
+#[should_panic(expected = "Tet10 friction-exact gradients are not yet supported")]
 fn tet10_friction_adjoint_is_fail_loud() {
     let mut cfg = SolverConfig::skeleton();
     cfg.dt = 1.0e-2;

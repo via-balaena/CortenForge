@@ -57,7 +57,8 @@ where
     M: Material,
     C: ContactModel + ActivePairsFor<M>,
 {
-    /// Solve the reduced adjoint system `A_r λ_r = Φᵀ g_free` at configuration `x`.
+    /// Solve the reduced adjoint system `A_rᵀ λ_r = Φᵀ g_free` at configuration `x`
+    /// (`A_r = Φᵀ A Φ`; symmetric without friction, asymmetric with friction).
     ///
     /// `cotangent` is the objective's derivative `∂J/∂x` over **full** DOFs (length
     /// `n_dof`), matching the cotangent the crate's full-order VJPs take; its free-DOF
@@ -105,9 +106,9 @@ where
     /// (both Cholesky and LU on the symmetric path, or LU on the asymmetric friction path).
     ///
     /// # Panics
-    /// Panics if `cotangent` is not `n_dof` long, or if the solver configuration fails
-    /// the adjoint guards (`fbar`, Tet10 + friction, or nonzero `friction_mu` with
-    /// `x_prev == None`).
+    /// Panics if `x`, `cotangent`, or `Some(x_prev)` is not `n_dof` long, or if the
+    /// solver configuration fails the adjoint guards (`fbar`, Tet10 + friction, or
+    /// nonzero `friction_mu` with `x_prev == None`).
     pub fn adjoint(
         &self,
         x: &[f64],

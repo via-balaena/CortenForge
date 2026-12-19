@@ -13,7 +13,7 @@
     clippy::cast_precision_loss
 )]
 
-use sim_autograd::Tensor;
+use sim_autograd::{Tape, Tensor};
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, LoadAxis, MaterialField, Mesh,
     PenaltyRigidContact, RigidPlane, Solver, SolverConfig, Tet4, Vec3, pick_vertices_by_predicate,
@@ -343,5 +343,120 @@ fn reduced_adjoint_with_friction_matches_resolve_fd() {
     assert!(
         rel_load < 1e-5,
         "reduced friction dJ/dθ must match FD: analytic={an_load:e}, fd={fd_load:e}, rel={rel_load:e}"
+    );
+}
+
+/// On a partially-pinned (roller) contacting vertex with oblique friction (so `∇²D`
+/// couples the constrained x-axis and free y-axis), `equilibrium_state_sensitivity`
+/// masks constrained axes of `dx_prev` to zero, matching `TrajectoryStepVjp::vjp`
+/// (`P_free · ∇²D · P_free`) to machine precision.
+#[test]
+fn state_sensitivity_friction_roller_vertex_matches_reverse_vjp() {
+    let mesh = block(MU0, LAMBDA0);
+    let pinned = pick_vertices_by_predicate(&mesh, |p| p.z.abs() < 1e-9);
+    let top = top_vertices();
+    let v_roll = top[0];
+    let loaded_top: Vec<usize> = top.iter().copied().filter(|&v| v != v_roll).collect();
+    let plane = RigidPlane::new(Vec3::new(0.0, 0.0, -1.0), -EDGE);
+    let contact = PenaltyRigidContact::with_params([plane], KAPPA, 5.0e-3);
+    let loaded: Vec<(u32, LoadAxis)> = loaded_top
+        .iter()
+        .map(|&i| (i as u32, LoadAxis::FullVector))
+        .collect();
+    let bc = BoundaryConditions {
+        pinned_vertices: pinned,
+        roller_vertices: vec![(v_roll as u32, [true, false, false])],
+        loaded_vertices: loaded,
+    };
+    let mut cfg = SolverConfig::skeleton();
+    cfg.dt = DT;
+    cfg.gravity_z = GRAV_UP;
+    cfg.friction_mu = FRIC_MU;
+    cfg.friction_eps_v = 0.1;
+    cfg.max_newton_iter = 80;
+    cfg.max_line_search_backtracks = 60;
+    // Oblique collider drift ensures active oblique slip at `v_roll` so `∇²D[(1, 0)] != 0`.
+    let solver = CpuNewtonSolver::new(Tet4, mesh, contact, cfg, bc)
+        .with_friction_surface_drift(Vec3::new(1.5e-4, 1.1e-4, 0.0));
+
+    let nd = 3 * n();
+    let x_prev = x_rest();
+    let zeros = vec![0.0_f64; nd];
+    let mut th = vec![0.0_f64; 3 * loaded_top.len()];
+    for k in 0..loaded_top.len() {
+        th[3 * k] = 15.0 / loaded_top.len() as f64;
+        th[3 * k + 1] = 10.0 / loaded_top.len() as f64;
+    }
+    let x_final = solver
+        .replay_step(
+            &Tensor::from_slice(&x_prev, &[nd]),
+            &Tensor::from_slice(&zeros, &[nd]),
+            &Tensor::from_slice(&th, &[th.len()]),
+            DT,
+        )
+        .x_final;
+
+    // Confirm oblique friction force is active on `v_roll` itself (non-vacuity).
+    let fric = solver.friction_forces_on_soft(&x_final, &x_prev, DT);
+    let f_roll = fric
+        .iter()
+        .find(|(vid, _)| *vid as usize == v_roll)
+        .map(|(_, f)| *f)
+        .expect("roller top vertex must be in active friction contact");
+    assert!(
+        f_roll.x.abs() > 1e-6 && f_roll.y.abs() > 1e-6,
+        "roller vertex must experience oblique friction (coupling x and y): {f_roll:?}"
+    );
+
+    // Pure constrained-axis perturbation on `v_roll` must yield exact zero JVP.
+    let mut dx_constrained = vec![0.0_f64; nd];
+    dx_constrained[3 * v_roll] = 1.0;
+    let jvp_constrained =
+        solver.equilibrium_state_sensitivity(&x_final, Some(&x_prev), DT, &dx_constrained, &zeros);
+    assert!(
+        jvp_constrained.iter().all(|&v| v == 0.0),
+        "perturbing only a constrained roller axis must yield zero state sensitivity"
+    );
+
+    // Mixed free + constrained `dx_prev`: forward JVP and reverse grip VJP must be exact duals.
+    let mut dx_mixed = dx_constrained;
+    for (k, &v) in top.iter().enumerate() {
+        dx_mixed[3 * v + 1] = 0.7 - 0.1 * ((k % 3) as f64);
+        dx_mixed[3 * v + 2] = -0.2;
+    }
+    let jvp = solver.equilibrium_state_sensitivity(&x_final, Some(&x_prev), DT, &dx_mixed, &zeros);
+    let fwd_sum: f64 = jvp.iter().sum();
+
+    let vjp = solver.trajectory_step_vjp_grip(
+        &x_final,
+        &x_prev,
+        DT,
+        0,
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    );
+    let mut tape = Tape::new();
+    let xp_v = tape.param_tensor(Tensor::from_slice(&x_prev, &[nd]));
+    let vp_v = tape.param_tensor(Tensor::from_slice(&zeros, &[nd]));
+    let mu_v = tape.param_tensor(Tensor::from_slice(&[MU0], &[1]));
+    let pose_v = tape.param_tensor(Tensor::from_slice(&[0.0], &[1]));
+    let drift_v = tape.param_tensor(Tensor::from_slice(&[0.0], &[1]));
+    let x_var = tape.push_custom(
+        &[xp_v, vp_v, mu_v, pose_v, drift_v],
+        Tensor::from_slice(&x_final, &[nd]),
+        Box::new(vjp),
+    );
+    tape.backward(x_var);
+    let g_xp = tape.grad_tensor(xp_v).as_slice();
+    let rev_dot: f64 = g_xp.iter().zip(&dx_mixed).map(|(a, b)| a * b).sum();
+    assert!(
+        fwd_sum.is_finite() && rev_dot.is_finite(),
+        "roller JVP/VJP scalars must be finite"
+    );
+    let rel_err = (fwd_sum - rev_dot).abs() / rev_dot.abs().max(1e-30);
+    assert!(rev_dot.abs() > 1e-6, "roller JVP/VJP signal too small");
+    assert!(
+        rel_err < 1e-12,
+        "roller forward JVP must match reverse grip VJP: fwd={fwd_sum:e}, rev={rev_dot:e}, rel={rel_err:e}"
     );
 }

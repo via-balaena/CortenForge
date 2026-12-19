@@ -357,8 +357,8 @@ where
             // loud rather than silently apply a wrong per-node friction.
             assert!(
                 !matches!(pair, crate::contact::ContactPair::Face { .. }),
-                "Tet10 face contact with friction (μ = {mu}) is not reconciled — rung 8b ships \
-                 face contact frictionless (set friction_mu = 0); face-friction is a deferred rung",
+                "Tet10 face contact with friction (μ = {mu}) is not supported \
+                 (set friction_mu = 0)",
             );
             for (vid, force) in self.contact.gradient(pair, &positions).contributions {
                 let lambda = force.norm(); // |∇E_contact| = the normal-force magnitude λⁿ

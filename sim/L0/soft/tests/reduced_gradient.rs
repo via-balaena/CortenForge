@@ -1070,18 +1070,19 @@ fn adjoint_gap_across_basis_sizes() {
     //
     // Why the lower bound is `1.0` rather than the Apple-Silicon-piloted `1.25`:
     // `growth = (T_fixed + T_proj(104)) / (T_fixed + T_proj(40))` where `T_fixed` is
-    // rank-independent sparse FEM assembly (`BTreeMap` scatter) and `T_proj(r)` is
-    // dense contiguous `ΦᵀAΦ`. On Apple Silicon `T_fixed ≈ 140 ms` and
-    // `T_proj(104) ≈ 95 ms` (`~1.42x`), whereas on x86-64 CI VMs `T_fixed ≈ 440–490 ms`
-    // (~3.2× slower relative to AVX2 `ΦᵀAΦ`), legitimately diluting the same ~3×
-    // projection growth into `1.06–1.24x` (and `1.02x` under `llvm-cov` instrumentation).
-    // Still asserted as a SHAPE, not as a speedup-vs-oracle threshold, because the
-    // upper bound `< 2.0` catches a layout regression without runner-speed coupling.
+    // rank-independent sparse FEM assembly (CSR `FreeTangentAccumulator` scatter and
+    // residual evaluation) and `T_proj(r)` is dense contiguous `ΦᵀAΦ`. On Apple
+    // Silicon `T_fixed ≈ 140 ms` and `T_proj(104) ≈ 95 ms` (`~1.42x`), whereas on
+    // x86-64 CI VMs `T_fixed ≈ 440–490 ms` (~3.2× slower relative to AVX2 `ΦᵀAΦ`),
+    // legitimately diluting the same ~3× projection growth into `1.06–1.24x` (and
+    // `1.02x` under `llvm-cov` instrumentation). Still asserted as a SHAPE, not as a
+    // speedup-vs-oracle threshold, because the upper bound `< 2.0` catches a layout
+    // regression without runner-speed coupling.
     let growth = ms[R_SWEEP.len() - 1] / ms[2];
     assert!(
-        growth.is_finite() && (1.0..2.0).contains(&growth),
+        growth.is_finite() && growth > 1.0 && growth < 2.0,
         "the reduced trajectory grew {growth:.2}x from r=40 to the rank ceiling, outside \
-         the (1.0..2.0) band (measured on one thread 1.40–1.43x on Apple Silicon and \
+         the (1.0, 2.0) open band (measured on one thread 1.40–1.43x on Apple Silicon and \
          1.06–1.24x on x86-64 CI after recon §2j's layout change; 2.61–2.87x before it). \
          At or above 2.0, `ΦᵀAΦ` dominates again and the layout has regressed; at or below \
          1.0, rank stopped costing positive work and the measurement is suspect. Either way \

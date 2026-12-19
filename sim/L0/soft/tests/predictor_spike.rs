@@ -101,8 +101,8 @@
 //! ## Running it
 //!
 //! Every case is `#[ignore]`d: this is an instrument, not a gate, and it must
-//! cost CI nothing while still being compiled (the `gpu-probe` job builds every
-//! sim-soft test target, so it cannot bit-rot silently).
+//! cost CI nothing while still being compiled (CI clippy and `tests-debug`
+//! compile every sim-soft test target, so it cannot bit-rot silently).
 //!
 //! ```text
 //! cargo test --release -p cortenforge-sim-soft --test predictor_spike -- --ignored --nocapture --test-threads=1
