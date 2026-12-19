@@ -10,7 +10,7 @@
   <meta property="og:site_name" content="CortenForge">
   <meta property="og:url" content="https://cortenforge.com/">
   <meta property="og:title" content="CortenForge — an SDK for the mechatronics and simulation space">
-  <meta property="og:description" content="A software development kit for the mechatronics and simulation space. Composable Rust components for geometry, design, meshing, fabrication, rigid- and soft-body physics, control, and reinforcement learning.">
+  <meta property="og:description" content="A software development kit for the mechatronics and simulation space. Composable Rust components for geometry, design, meshing, fabrication, rigid- and soft-body physics, differentiable co-design, and control.">
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23080f0e'/%3E%3Crect x='4' y='4' width='8' height='8' fill='%23d9603a'/%3E%3C/svg%3E">
 </head>
@@ -301,7 +301,7 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
         <div class="stack-row">
           <h3>Rigid-body physics</h3>
           <p class="crates">cortenforge-mj (mujoco) &middot; sim-bridge</p>
-          <p>Pure-Rust MuJoCo 4.1+ dynamics, MJCF and URDF compiler, analytic and finite-difference derivatives, CSG SDF and OpenSim/Millard muscle plugins. Not affiliated with or endorsed by Google DeepMind.</p>
+          <p>Pure-Rust MuJoCo 4.1+ dynamics, MJCF and URDF compiler, analytic and finite-difference derivatives, CSG SDF and OpenSim/Millard muscle plugins. Not affiliated with or endorsed by Google DeepMind, Stanford University, or the OpenSim project.</p>
         </div>
 
         <div class="stack-row">
@@ -355,7 +355,7 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
 
         <div class="stack-row">
           <h3>Platforms</h3>
-          <p>Sharded tests run on Linux, with a cross-OS job covering four platform-sensitive crates on macOS and Windows.</p>
+          <p>Sharded tests run on Linux, with a cross-OS job covering three platform-sensitive crates on macOS and Windows.</p>
         </div>
       </div>
     </section>

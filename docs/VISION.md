@@ -80,7 +80,7 @@ Published SDK (`cortenforge` facade) — 23 crates (zero C/C++ compiler builds)
 │                            pluggable GeometrySource / MeshSink / FieldModel seams
 └── sim/                     7 published crates (+ external `cortenforge-mj*` 0.1.0)
     ├── sim (umbrella)       Headless sim spine (`sim::mujoco`, `bridge`, `soft`, `coupling`, `autograd`, `codesign`)
-    ├── sim-types            Pose, Twist, MassProperties, JointState
+    ├── sim-types            BodyId, Pose, and nalgebra math re-exports
     ├── sim-autograd         Reverse-mode Tape, Tensor, Adam, pluggable `DesignOptimizer` seam
     ├── sim-bridge           Layer-0 adapter over `cortenforge-mj` (nalgebra views, CSG SDF &
     │                        OpenSim/Millard muscle plugins, parameter Jacobians; Apache-2.0)
@@ -141,7 +141,7 @@ CortenForge ships first-party implementations for every layer, while exposing cl
 | **Mesh Processing** | Build | 12 crates (`mesh` umbrella + 11 leaves), A-grade |
 | **Design** | Build (`cf-design`) | Implicit surfaces, smooth booleans, mechanism assembly, MJCF/STL export, pluggable seams |
 | **Geometry** | Build (`cf-geometry`) | Shared kernel — shapes, queries, BVH acceleration structures |
-| **Spatial** | Build (`cf-spatial`) + `kiddo` | Voxels ourselves, KD-trees from crate |
+| **Spatial** | Build (`cf-spatial`) | Voxel grids and spatial indexing |
 | **Rigid Physics** | Build (`cortenforge-mj` + `sim-bridge`) | Pure-Rust MuJoCo 4.1+: `MjModel`/`MjData`/`MjSpec`, CRBA, RNE, Newton/PGS/CG solvers, implicit integration, sleeping, plugins |
 | **Soft Physics** | Build (`sim-soft`, `sim-soft-explicit`, `sim-cuda`) | Backward-Euler & explicit hyperelastic FEM (Neo-Hookean/Yeoh), SDF→tet, IPC contact, IFT gradients, CUDA PTX explicit backend |
 | **Soft↔Rigid Coupling** | Build (`sim-coupling`) | Differentiable staggered coupling — one reverse-mode tape across both engines |
@@ -202,14 +202,14 @@ What they have: Full parametric CAD, B-Rep kernel (Parasolid), assembly constrai
 
 What we have: Shared geometric kernel (`cf-geometry`), implicit-surface design kernel (`cf-design`) with smooth booleans, mechanism assembly, and pluggable CAD/mesh/field seams, pure-Rust MuJoCo 4.1+ rigid physics (`cortenforge-mj` + `sim-bridge`), differentiable soft-body FEM (`sim-soft`, `sim-coupling`), and industrial mesh processing (12 crates).
 
-What we're building differently: Not B-Rep-first. Implicit surfaces for AI-native design of mechatronic systems. The design geometry IS the simulation collider IS the 3D-printable artifact. No export/import gap. See `CF_DESIGN_SPEC.md`.
+What we're building differently: Not B-Rep-first. Implicit surfaces for AI-native design of mechatronic systems. The design geometry IS the simulation collider IS the 3D-printable artifact. No export/import gap.
 
 External CAD / B-Rep upgradability is preserved via `cf-design`'s opaque `Solid` and pluggable `GeometrySource` / `MeshSink` / `FieldModel` traits.
 
 ### MuJoCo
 What they have: 15+ years of physics research, C/C++ engine, soft contacts, implicit integration, GPU acceleration, massive adoption in RL research.
 
-What we have: A standalone, 100% pure-Rust MuJoCo 4.1+ engine (`cortenforge-mj`, Apache-2.0) continuously validated against the C reference engine, paired with `sim-bridge` (CSG SDF & OpenSim/Millard muscle plugins, `nalgebra` views, parameter Jacobians) and native differentiable soft-body FEM (`sim-soft`, `sim-coupling`) running in the same memory space.
+What we have: A standalone, 100% pure-Rust MuJoCo 4.1+ engine (`cortenforge-mj`, Apache-2.0) continuously validated against the C reference engine, paired with `sim-bridge` (CSG SDF & OpenSim/Millard muscle plugins, `nalgebra` views, parameter Jacobians) and native differentiable soft-body FEM (`sim-soft`, `sim-coupling`) running in the same memory space. CortenForge is not affiliated with or endorsed by Google DeepMind, Stanford University, or the OpenSim project.
 
 The honest assessment: Core rigid dynamics, MJCF/URDF compilation, solvers, sensors, tendons, sleeping, and plugins are in place and tested against C MuJoCo; broadening GPU-batched simulation and hardware sim-to-real calibration is ongoing work. See `sim/docs/ARCHITECTURE.md` and `sim/docs/MUJOCO_CONFORMANCE.md`.
 
