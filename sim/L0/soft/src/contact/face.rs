@@ -516,8 +516,10 @@ mod tests {
                 "node {i} tangential force {tang:e} must vanish"
             );
         }
-        let corner_max = g[0].norm().max(g[1].norm()).max(g[2].norm());
-        let midside_min = g[3].norm().min(g[4].norm()).min(g[5].norm());
+        let corner_max =
+            crate::max_or_nan(crate::max_or_nan(g[0].norm(), g[1].norm()), g[2].norm());
+        let midside_min =
+            crate::min_or_nan(crate::min_or_nan(g[3].norm(), g[4].norm()), g[5].norm());
         assert!(
             corner_max < 1e-14,
             "corner gradients must vanish by integration, got {corner_max:e}",
@@ -580,7 +582,10 @@ mod tests {
             b_d: b_d(x.z),
             b_dd: 0.0,
         });
-        let rest_tang = g_rest.iter().map(|g| g.x.hypot(g.y)).fold(0.0, f64::max);
+        let rest_tang = g_rest
+            .iter()
+            .map(|g| g.x.hypot(g.y))
+            .fold(0.0, crate::max_or_nan);
         assert!(
             rest_tang < 1e-14,
             "rest-area gradient must be normal-only, tangential = {rest_tang:e}",
@@ -616,8 +621,8 @@ mod tests {
                 nm[i][d] -= eps;
                 g[d] = (energy_def(&np) - energy_def(&nm)) / (2.0 * eps);
             }
-            def_tang = def_tang.max(g.x.hypot(g.y));
-            def_norm = def_norm.max(g.z.abs());
+            def_tang = crate::max_or_nan(def_tang, g.x.hypot(g.y));
+            def_norm = crate::max_or_nan(def_norm, g.z.abs());
         }
         let frac = def_tang / def_norm;
         eprintln!("deformed-area spurious tangential fraction = {frac:.4}");
@@ -687,8 +692,8 @@ mod tests {
                             a.is_finite() && fd.is_finite(),
                             "H[{i}][{j}]({d},{e}) non-finite: analytic {a}, fd {fd}",
                         );
-                        max_diff = max_diff.max((a - fd).abs());
-                        max_mag = max_mag.max(a.abs());
+                        max_diff = crate::max_or_nan(max_diff, (a - fd).abs());
+                        max_mag = crate::max_or_nan(max_mag, a.abs());
                     }
                 }
             }
@@ -707,8 +712,10 @@ mod tests {
         let mut max_asym = 0.0f64;
         for (i, row) in h.iter().enumerate() {
             for (j, h_ij) in row.iter().enumerate() {
-                let asym = (h_ij - h[j][i]).abs().max();
-                max_asym = max_asym.max(asym);
+                let asym = (h_ij - h[j][i])
+                    .iter()
+                    .fold(0.0, |m, &v| crate::max_or_nan(m, v.abs()));
+                max_asym = crate::max_or_nan(max_asym, asym);
             }
         }
         assert!(max_asym < 1e-12, "asymmetry {max_asym:e}");
@@ -819,8 +826,8 @@ mod tests {
                             a.is_finite() && fd.is_finite(),
                             "H[{i}][{j}]({d},{e}) non-finite: analytic {a}, fd {fd}",
                         );
-                        max_diff = max_diff.max((a - fd).abs());
-                        max_mag = max_mag.max(a.abs());
+                        max_diff = crate::max_or_nan(max_diff, (a - fd).abs());
+                        max_mag = crate::max_or_nan(max_mag, a.abs());
                     }
                 }
             }
@@ -856,7 +863,7 @@ mod tests {
                 for i in 0..6 {
                     for d in 0..3 {
                         let fd = (gp[i][d] - gm[i][d]) / (2.0 * eps);
-                        flat_diff = flat_diff.max((flat[i][j][(d, e)] - fd).abs());
+                        flat_diff = crate::max_or_nan(flat_diff, (flat[i][j][(d, e)] - fd).abs());
                     }
                 }
             }
@@ -881,8 +888,8 @@ mod tests {
         let material = be.b_dd * (be.normal * be.normal.transpose()) + be.b_d * be.curvature;
         let eigs = material.symmetric_eigenvalues();
         assert!(
-            eigs.min() < 0.0 && eigs.max() > 0.0,
-            "engaged curved barrier material must be indefinite, eigs = {eigs:?}",
+            eigs.iter().all(|e| e.is_finite()) && eigs.min() < 0.0 && eigs.max() > 0.0,
+            "engaged curved barrier material must be finite and indefinite, eigs = {eigs:?}",
         );
     }
 }

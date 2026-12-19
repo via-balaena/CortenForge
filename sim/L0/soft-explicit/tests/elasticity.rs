@@ -14,7 +14,7 @@
 
 mod common;
 
-use common::{SILICONE, block_model, deform, elastic_energy, elastic_forces};
+use common::{SILICONE, block_model, deform, elastic_energy, elastic_forces, max_or_nan};
 use sim_soft_explicit::f64 as shared;
 use sim_soft_explicit::f64::Material;
 
@@ -34,7 +34,7 @@ const fn h_of(f: [f64; 9]) -> [f64; 9] {
 }
 
 fn max_abs(values: impl IntoIterator<Item = f64>) -> f64 {
-    values.into_iter().fold(0.0, |m, v| m.max(v.abs()))
+    values.into_iter().fold(0.0, |m, v| max_or_nan(m, v.abs()))
 }
 
 /// A rotation by `angle` about the unit axis `(1, 2, 2) / 3`.
@@ -106,10 +106,13 @@ fn ln_1p_matches_the_standard_library() {
                 assert_eq!(shared::ln_1p(x), 0.0);
                 continue;
             }
-            worst64 = worst64.max(((shared::ln_1p(x) - exact) / exact).abs());
+            worst64 = max_or_nan(worst64, ((shared::ln_1p(x) - exact) / exact).abs());
             let x32 = x as f32;
             let exact32 = f64::from(x32).ln_1p();
-            worst32 = worst32.max(((f64::from(single::ln_1p(x32)) - exact32) / exact32).abs());
+            worst32 = max_or_nan(
+                worst32,
+                ((f64::from(single::ln_1p(x32)) - exact32) / exact32).abs(),
+            );
         }
     }
     eprintln!("MARGIN ln_1p relative error: f64 {worst64:e}, f32 {worst32:e}");
@@ -140,14 +143,16 @@ fn ln_matches_the_standard_library() {
     for bits in (lowest..=highest).step_by(997).chain([highest]) {
         let x = f32::from_bits(bits);
         let exact = f64::from(x).ln() as f32;
-        worst32 = worst32.max(ulps(single::ln(x), exact));
+        let got = single::ln(x);
+        assert!(got.is_finite(), "ln({x}) was non-finite: {got}");
+        worst32 = worst32.max(ulps(got, exact));
     }
     let mut worst64 = 0.0_f64;
     for i in 0..=200_000 {
         let x = 2.0_f64.powf(-126.0 + 253.0 * f64::from(i) / 200_000.0);
         let exact = x.ln();
         if exact != 0.0 {
-            worst64 = worst64.max(((shared::ln(x) - exact) / exact).abs());
+            worst64 = max_or_nan(worst64, ((shared::ln(x) - exact) / exact).abs());
         }
     }
     eprintln!("MARGIN ln error: f32 {worst32} ulps, f64 relative {worst64:e}");
@@ -355,12 +360,15 @@ fn the_sampled_part_of_the_lambda_term_adds_energy_only_where_volumes_differ() {
         elastic_forces(&plain, &uniform),
         elastic_forces(&stabilized, &uniform),
     );
-    let scale = a.iter().flatten().fold(0.0_f64, |m, f| m.max(f.abs()));
+    let scale = a
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, f| max_or_nan(m, f.abs()));
     let difference = a
         .iter()
         .flatten()
         .zip(b.iter().flatten())
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        .fold(0.0_f64, |m, (x, y)| max_or_nan(m, (x - y).abs()));
     eprintln!(
         "MARGIN uniform: forces differ by {:e} of the largest",
         difference / scale
@@ -594,7 +602,7 @@ fn f32_nodal_pressure_holds_far_from_the_origin_at_high_nu() {
             .iter()
             .zip(&reference)
             .map(|(&a, &b)| (f64::from(a) - b).abs() / band)
-            .fold(0.0, f64::max);
+            .fold(0.0, max_or_nan);
         eprintln!("MARGIN f32 nodal pressure at nu {nu}, 0.12 m out: {worst:e} of 0.12 mu");
         assert!(worst <= 1e-4, "nu {nu}: {worst:e}");
     }

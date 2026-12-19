@@ -1218,7 +1218,7 @@ fn nodal_reaction_matches_analytic_uniaxial_traction() {
     );
     // Free-transverse: the driven face carries no shear/transverse reaction.
     assert!(
-        f_face.y.abs().max(f_face.z.abs()) / f_analytic < 1e-6,
+        crate::max_or_nan(f_face.y.abs(), f_face.z.abs()) / f_analytic < 1e-6,
         "transverse reaction not free: ({:.3e}, {:.3e}) N",
         f_face.y,
         f_face.z
@@ -1329,7 +1329,7 @@ fn dirichlet_reaction_matvec_and_sensitivity_lib_smoke() {
     }
     let dr = solver.equilibrium_dirichlet_reaction_sensitivity(&x_final, cfg.dt, &dir);
     assert!(dr.iter().all(|x| x.is_finite()), "dR must be finite");
-    let live = dr.iter().map(|x| x.abs()).fold(0.0, f64::max);
+    let live = dr.iter().map(|x| x.abs()).fold(0.0, crate::max_or_nan);
     assert!(live > 1.0, "dR must be live (max |dR| = {live:.3e})");
 }
 
@@ -1590,7 +1590,7 @@ fn the_gate_runs_on_a_curved_tet10() {
         .map(|(_, w)| *w)
         .collect();
     assert!(
-        weights.windows(2).any(|w| w[0] != w[1]),
+        weights.iter().all(|w| w.is_finite()) && weights.windows(2).any(|w| w[0] != w[1]),
         "fixture is not on the curved path: all four Gauss weights are {weights:?}, \
          which is the affine fast path — increase the midside displacement"
     );
@@ -2520,6 +2520,14 @@ fn min_gauss_det_ratio_is_one_at_rest_and_cubes_a_uniform_dilation() {
         got < 0.0,
         "a mirrored configuration must report an inverted element (negative ratio), got {got}"
     );
+
+    // A single NaN vertex coordinate must propagate NaN rather than being dropped by f64::min.
+    let mut with_nan = rest;
+    with_nan[0] = f64::NAN;
+    assert!(
+        solver.min_gauss_det_ratio(&with_nan).is_nan(),
+        "a NaN coordinate must produce NaN min_gauss_det_ratio"
+    );
 }
 
 /// The unpin: a Tet10 solve must FREE the midside DOFs (rung 3a auto-pinned
@@ -3101,7 +3109,9 @@ fn tet10_curved_midsides_change_the_forward_solve() {
     let n = rest.len() / 3;
     let mut f_rest = vec![0.0_f64; rest.len()];
     curved_solver.assemble_global_int_force(&rest, &rest, 1.0, &mut f_rest);
-    let f_rest_max = f_rest.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
+    let f_rest_max = f_rest
+        .iter()
+        .fold(0.0_f64, |m, &v| crate::max_or_nan(m, v.abs()));
     // Physical scale: internal force under a real 2% x-stretch of the curved mesh.
     let mut x_stretch = rest.clone();
     for v in 0..n {
@@ -3109,7 +3119,9 @@ fn tet10_curved_midsides_change_the_forward_solve() {
     }
     let mut f_stretch = vec![0.0_f64; rest.len()];
     curved_solver.assemble_global_int_force(&x_stretch, &x_stretch, 1.0, &mut f_stretch);
-    let f_stretch_max = f_stretch.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
+    let f_stretch_max = f_stretch
+        .iter()
+        .fold(0.0_f64, |m, &v| crate::max_or_nan(m, v.abs()));
     assert!(
         f_rest.iter().chain(&f_stretch).all(|v| v.is_finite()),
         "curved internal force has a non-finite entry",
@@ -3150,8 +3162,10 @@ fn tet10_curved_midsides_change_the_forward_solve() {
     let max_delta = straight
         .iter()
         .zip(&curved)
-        .fold(0.0_f64, |m, (&s, &c)| m.max((s - c).abs()));
-    let scale = straight.iter().fold(0.0_f64, |m, &s| m.max(s.abs()));
+        .fold(0.0_f64, |m, (&s, &c)| crate::max_or_nan(m, (s - c).abs()));
+    let scale = straight
+        .iter()
+        .fold(0.0_f64, |m, &s| crate::max_or_nan(m, s.abs()));
     assert!(
         max_delta > 1e-6 * scale,
         "curving the midsides must change the converged state (forward-changing \

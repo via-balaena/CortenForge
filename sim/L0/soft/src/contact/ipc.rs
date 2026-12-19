@@ -759,9 +759,12 @@ mod tests {
             vm[e] -= eps;
             let fd = (grad_force(vp) - grad_force(vm)) / (2.0 * eps);
             for d in 0..3 {
-                assert!(h[(d, e)].is_finite() && fd[d].is_finite());
-                max_diff = max_diff.max((h[(d, e)] - fd[d]).abs());
-                max_mag = max_mag.max(h[(d, e)].abs());
+                assert!(
+                    h[(d, e)].is_finite() && fd[d].is_finite(),
+                    "IPC vertex Hessian non-finite at ({d},{e})"
+                );
+                max_diff = crate::max_or_nan(max_diff, (h[(d, e)] - fd[d]).abs());
+                max_mag = crate::max_or_nan(max_mag, h[(d, e)].abs());
             }
         }
         assert!(
@@ -774,8 +777,8 @@ mod tests {
         // present and non-negligible.
         let eigs = h.symmetric_eigenvalues();
         assert!(
-            eigs.min() < 0.0,
-            "curved vertex Hessian must be indefinite (flat n̂n̂ᵀ is PSD), eigs = {eigs:?}",
+            eigs.iter().all(|e| e.is_finite()) && eigs.min() < 0.0,
+            "curved vertex Hessian must be finite and indefinite (flat n̂n̂ᵀ is PSD), eigs = {eigs:?}",
         );
     }
 
@@ -810,9 +813,9 @@ mod tests {
         };
         let fd = (residual(centre + eps * dir) - residual(centre - eps * dir)) / (2.0 * eps);
         let diff = (an - fd).norm();
-        let mag = an.norm().max(fd.norm());
+        let mag = crate::max_or_nan(an.norm(), fd.norm());
         assert!(
-            diff < 1e-5 * mag.max(1e-6),
+            diff < 1e-5 * crate::max_or_nan(mag, 1e-6),
             "IPC vertex pose derivative on a sphere must match FD: {diff:e} vs mag {mag:e}",
         );
     }
@@ -849,12 +852,12 @@ mod tests {
                     c[(d, e)],
                     fd[d],
                 );
-                max_diff = max_diff.max((c[(d, e)] - fd[d]).abs());
-                max_mag = max_mag.max(c[(d, e)].abs());
+                max_diff = crate::max_or_nan(max_diff, (c[(d, e)] - fd[d]).abs());
+                max_mag = crate::max_or_nan(max_mag, c[(d, e)].abs());
             }
         }
         assert!(
-            max_diff < 1e-5 * max_mag.max(1e-6),
+            max_diff < 1e-5 * crate::max_or_nan(max_mag, 1e-6),
             "IPC normal_curvature on a sphere must match FD: {max_diff:e} vs {max_mag:e}",
         );
         // And it is non-zero (was the default zeros before 8c).
@@ -958,8 +961,8 @@ mod tests {
                     an_lin[i].1[d].is_finite() && fd[d].is_finite(),
                     "face translation pose deriv non-finite at node {i} axis {d}"
                 );
-                max_diff = max_diff.max((an_lin[i].1[d] - fd[d]).abs());
-                max_mag = max_mag.max(fd[d].abs());
+                max_diff = crate::max_or_nan(max_diff, (an_lin[i].1[d] - fd[d]).abs());
+                max_mag = crate::max_or_nan(max_mag, fd[d].abs());
             }
         }
         assert!(
@@ -995,8 +998,8 @@ mod tests {
                     an_tw[i].1[d].is_finite() && fd[d].is_finite(),
                     "face twist pose deriv non-finite at node {i} axis {d}"
                 );
-                max_diff_tw = max_diff_tw.max((an_tw[i].1[d] - fd[d]).abs());
-                max_mag_tw = max_mag_tw.max(fd[d].abs());
+                max_diff_tw = crate::max_or_nan(max_diff_tw, (an_tw[i].1[d] - fd[d]).abs());
+                max_mag_tw = crate::max_or_nan(max_mag_tw, fd[d].abs());
             }
         }
         assert!(
@@ -1073,8 +1076,8 @@ mod tests {
                     an[i].1[d].is_finite() && fd[d].is_finite(),
                     "plane face pose deriv non-finite at node {i} axis {d}"
                 );
-                max_diff = max_diff.max((an[i].1[d] - fd[d]).abs());
-                max_mag = max_mag.max(fd[d].abs());
+                max_diff = crate::max_or_nan(max_diff, (an[i].1[d] - fd[d]).abs());
+                max_mag = crate::max_or_nan(max_mag, fd[d].abs());
             }
         }
         assert!(max_mag > 1.0, "plane face pose deriv must be non-trivial");

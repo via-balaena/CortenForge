@@ -62,8 +62,12 @@
     clippy::too_many_lines
 )]
 
+mod common;
+
 use std::fmt::Write as _;
 use std::time::Instant;
+
+use common::{max_or_nan, min_or_nan};
 
 use sim_autograd::{Tape, Tensor, Var};
 use sim_soft::solver::backward_euler::reduced::{
@@ -507,7 +511,7 @@ fn reduced_gradient_matches_finite_difference_on_the_reduced_model() {
                 "[{name}] θ component {j} has no measurable effect on J — the check \
                  would pass vacuously"
             );
-            worst_comp = worst_comp.max((g_theta[j] - fd).abs() / fd.abs());
+            worst_comp = max_or_nan(worst_comp, (g_theta[j] - fd).abs() / fd.abs());
         }
 
         // (c) The material parameter — a genuinely assembled `∂r/∂p`, where the load
@@ -834,13 +838,13 @@ impl Stat {
         }
     }
     const fn observe(&mut self, err: f64, lambda: f64, cos: f64, ratio: f64, amp: f64) {
-        self.max_err = self.max_err.max(err);
-        self.max_lambda = self.max_lambda.max(lambda);
-        self.min_cos = self.min_cos.min(cos);
-        self.min_ratio = self.min_ratio.min(ratio);
-        self.max_ratio = self.max_ratio.max(ratio);
-        self.min_amp = self.min_amp.min(amp);
-        self.max_amp = self.max_amp.max(amp);
+        self.max_err = max_or_nan(self.max_err, err);
+        self.max_lambda = max_or_nan(self.max_lambda, lambda);
+        self.min_cos = min_or_nan(self.min_cos, cos);
+        self.min_ratio = min_or_nan(self.min_ratio, ratio);
+        self.max_ratio = max_or_nan(self.max_ratio, ratio);
+        self.min_amp = min_or_nan(self.min_amp, amp);
+        self.max_amp = max_or_nan(self.max_amp, amp);
     }
 }
 

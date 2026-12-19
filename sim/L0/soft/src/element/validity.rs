@@ -559,7 +559,9 @@ mod tests {
         for _ in 0..200 {
             let x = curved_element(&mut rng, 0.25);
             let coeffs = rest_det_j_coefficients(&x);
-            let scale = coeffs.iter().fold(0.0f64, |m, c| m.max(c.abs()));
+            let scale = coeffs
+                .iter()
+                .fold(0.0f64, |m, c| crate::max_or_nan(m, c.abs()));
 
             for _ in 0..25 {
                 let (mut a, mut b, mut c) = (rng.unit(), rng.unit(), rng.unit());
@@ -588,7 +590,10 @@ mod tests {
                         }
                     }
                 }
-                worst = worst.max((acc - det_at(&x, Vec3::new(a, b, c))).abs() / scale.max(1e-300));
+                worst = crate::max_or_nan(
+                    worst,
+                    (acc - det_at(&x, Vec3::new(a, b, c))).abs() / crate::max_or_nan(scale, 1e-300),
+                );
             }
         }
         assert!(
@@ -608,7 +613,7 @@ mod tests {
             let constant = Tet10.rest_jacobian_dets(&x)[0];
             let spread = coeffs
                 .iter()
-                .fold(0.0f64, |m, c| m.max((c - constant).abs()));
+                .fold(0.0f64, |m, c| crate::max_or_nan(m, (c - constant).abs()));
             assert!(
                 spread <= 1e-12 * constant.abs(),
                 "straight element coefficient spread = {spread:e}"
@@ -625,9 +630,15 @@ mod tests {
         for _ in 0..150 {
             let x = curved_element(&mut rng, 0.3);
             let coeffs = rest_det_j_coefficients(&x);
-            let lo = coeffs.iter().copied().fold(f64::INFINITY, f64::min);
-            let hi = coeffs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let scale = hi.abs().max(lo.abs()).max(1e-300);
+            let lo = coeffs
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, crate::min_or_nan);
+            let hi = coeffs
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, crate::max_or_nan);
+            let scale = crate::max_or_nan(crate::max_or_nan(hi.abs(), lo.abs()), 1e-300);
             for &xi in &points {
                 let d = det_at(&x, xi);
                 assert!(
@@ -754,8 +765,12 @@ mod tests {
             let b_o = coefficients_over(&xt_o, &REFERENCE_SIMPLEX);
             let bound = (0..DET_J_COEFFS)
                 .map(|i| floor.mul_add(-b_o[i], b_c[i]))
-                .fold(f64::INFINITY, f64::min);
-            let scale = b_c.iter().fold(0.0f64, |m, c| m.max(c.abs())).max(1e-300);
+                .fold(f64::INFINITY, crate::min_or_nan);
+            let scale = crate::max_or_nan(
+                b_c.iter()
+                    .fold(0.0f64, |m, c| crate::max_or_nan(m, c.abs())),
+                1e-300,
+            );
 
             for &xi in &points {
                 let q = floor.mul_add(-det_at(&original, xi), det_at(&curved, xi));
@@ -916,7 +931,7 @@ mod tests {
                 let lattice_min = points
                     .iter()
                     .map(|&xi| det_at(&x, xi))
-                    .fold(f64::INFINITY, f64::min);
+                    .fold(f64::INFINITY, crate::min_or_nan);
 
                 match verdict {
                     RestValidity::Certified { .. } => {

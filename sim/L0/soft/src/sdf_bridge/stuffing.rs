@@ -1465,6 +1465,10 @@ mod tests {
             positions.iter().zip(lattice.positions.iter()).enumerate()
         {
             if sdf[i] == 0.0 && initial_sdf[i] != 0.0 {
+                assert!(
+                    new_pos.iter().all(|c| c.is_finite()),
+                    "vertex {i} warped to non-finite position: {new_pos:?}",
+                );
                 let moved = new_pos != original_pos;
                 assert!(moved, "vertex {i} sdf set to 0.0 but position unchanged");
             }
@@ -1489,6 +1493,7 @@ mod tests {
         for (i, (&pos, &v)) in lattice.positions.iter().zip(sdf.iter()).enumerate() {
             let original_already_zero = pos.x == 0.5;
             if !original_already_zero {
+                assert!(v.is_finite(), "vertex {i} sdf is non-finite: {v}");
                 assert_ne!(v, 0.0, "vertex {i} unexpectedly warped under mid-cell SDF");
             }
         }

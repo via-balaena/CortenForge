@@ -312,6 +312,10 @@ fn tet4_outcomes(friction_mu: f64) -> Vec<Outcome> {
             .solver
             .friction_forces_on_soft(&x_final, &scene.x_rest, DT);
         assert!(
+            forces.iter().all(|(_, f)| f.iter().all(|c| c.is_finite())),
+            "friction forces must be finite"
+        );
+        assert!(
             forces.iter().any(|(_, f)| f.norm() > 0.0),
             "the fixture must have friction acting at its converged step"
         );

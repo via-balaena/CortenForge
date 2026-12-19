@@ -258,6 +258,10 @@ fn reaction_at(kappa: f64) -> ReactionReport {
     for &v in &top_face_vertices {
         let z_v = step.x_final[3 * v as usize + 2];
         let sd = EDGE_LEN - DISPLACEMENT - z_v;
+        assert!(
+            sd.is_finite(),
+            "top-face vertex {v} has non-finite signed distance: {sd}"
+        );
         if sd < D_HAT_OVERRIDE {
             let band_margin = D_HAT_OVERRIDE - sd;
             f_r += kappa * band_margin;

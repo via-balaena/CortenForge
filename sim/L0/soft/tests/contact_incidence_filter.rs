@@ -52,7 +52,11 @@
     clippy::panic
 )]
 
+mod common;
+
 use std::collections::BTreeSet;
+
+use common::min_or_nan;
 
 use sim_soft::{
     ActivePairsFor, ContactPair, CpuNewtonSolver, IpcRigidContact, MaterialField, Mesh,
@@ -184,13 +188,13 @@ fn fixture_is_orphan_dominated() {
         .enumerate()
         .filter(|(i, _)| mask[*i])
         .map(|(_, p)| p.z)
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, min_or_nan);
     let orphan_min_z = positions
         .iter()
         .enumerate()
         .filter(|(i, _)| !mask[*i])
         .map(|(_, p)| p.z)
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, min_or_nan);
     assert!(
         orphan_min_z < body_min_z,
         "orphans reach z = {orphan_min_z} but the body bottoms out at {body_min_z}; \
@@ -535,7 +539,11 @@ fn unreferenced_vertices_do_not_move_under_a_solve() {
         }
     }
 
-    // Non-vacuous: the body did move, so the solve was not a no-op.
+    // Non-vacuous: the body did move (and stayed finite), so the solve was not a no-op.
+    assert!(
+        step.x_final.iter().all(|c| c.is_finite()),
+        "solve produced a non-finite coordinate in x_final",
+    );
     let moved = (0..mask.len())
         .filter(|&v| mask[v])
         .any(|v| (0..3).any(|a| step.x_final[3 * v + a].to_bits() != x_in[3 * v + a].to_bits()));

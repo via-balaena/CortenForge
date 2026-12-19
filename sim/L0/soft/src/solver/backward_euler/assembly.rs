@@ -476,7 +476,7 @@ where
                 self.element.rest_jacobian_dets(&deformed),
                 self.element.rest_jacobian_dets(&reference),
             );
-            (0..G).fold(worst, |w, q| w.min(d[q] / r[q]))
+            (0..G).fold(worst, |w, q| crate::min_or_nan(w, d[q] / r[q]))
         })
     }
 

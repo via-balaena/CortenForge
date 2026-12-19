@@ -270,7 +270,11 @@
     clippy::cast_sign_loss
 )]
 
+mod common;
+
 use std::sync::OnceLock;
+
+use common::{max_or_nan, min_or_nan};
 
 use nalgebra::Point3;
 use sim_autograd::Tensor;
@@ -852,8 +856,8 @@ fn the_meshed_body_reproduces_the_box_extent_and_volume() {
         for &v in f {
             let p = pos[v as usize];
             for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+                lo[k] = min_or_nan(lo[k], p[k]);
+                hi[k] = max_or_nan(hi[k], p[k]);
             }
         }
     }
@@ -871,8 +875,14 @@ fn the_meshed_body_reproduces_the_box_extent_and_volume() {
     // A tenth of a cell: tight enough that a misplaced face fails, loose enough
     // that it is not asserting exact float equality on a meshed surface.
     let tol = 0.1 * CELL;
+    let lo_err = (lo - want_lo)
+        .iter()
+        .fold(0.0_f64, |m, v| max_or_nan(m, v.abs()));
+    let hi_err = (hi - want_hi)
+        .iter()
+        .fold(0.0_f64, |m, v| max_or_nan(m, v.abs()));
     assert!(
-        (lo - want_lo).abs().max() < tol && (hi - want_hi).abs().max() < tol,
+        lo_err < tol && hi_err < tol,
         "boundary bbox [{lo:?}, {hi:?}] does not match the requested box \
          [{want_lo:?}, {want_hi:?}] within {tol:e} m",
     );
@@ -1073,7 +1083,7 @@ fn summarize<M: sim_soft::Material>(
         .iter()
         .zip(x_final.as_chunks::<3>().0.iter())
         .map(|(r, x)| Vec3::new(x[0] - r[0], x[1] - r[1], x[2] - r[2]).norm())
-        .fold(0.0_f64, f64::max);
+        .fold(0.0_f64, max_or_nan);
     let positions: Vec<Vec3> = x_final
         .as_chunks::<3>()
         .0
@@ -1100,7 +1110,10 @@ fn summarize<M: sim_soft::Material>(
             a.get(a.len() / 2).copied().unwrap_or(f64::NAN)
         },
         n_pairs: readouts.len(),
-        min_sd: readouts.iter().map(|r| r.sd).fold(f64::INFINITY, f64::min),
+        min_sd: readouts
+            .iter()
+            .map(|r| r.sd)
+            .fold(f64::INFINITY, min_or_nan),
         mean_sd: {
             // Weighted by the deformed tributary patch each node speaks for.
             // Corner nodes report a non-positive area by design (see
@@ -1815,12 +1828,11 @@ fn the_armijo_wall_against_barrier_stiffness() {
     }
 
     let depths: Vec<f64> = rows.iter().map(|(_, d, _, _)| *d).collect();
-    let spread = depths.iter().copied().fold(f64::MIN, f64::max)
-        / depths
-            .iter()
-            .copied()
-            .fold(f64::MAX, f64::min)
-            .max(f64::MIN_POSITIVE);
+    let spread = depths.iter().copied().fold(f64::MIN, max_or_nan)
+        / max_or_nan(
+            depths.iter().copied().fold(f64::MAX, min_or_nan),
+            f64::MIN_POSITIVE,
+        );
     eprintln!("  deepest/shallowest displacement across 6 orders of kappa: {spread:.2}x");
 
     // The sweep exists to answer whether the wall is kappa. It is: 1e7 and 1e8
@@ -1965,7 +1977,7 @@ fn the_vertex_barrier_contacts_vertices_that_are_in_no_tetrahedron() {
             _ => false,
         })
         .count();
-    let min_sd4 = ro4.iter().map(|r| r.sd).fold(f64::INFINITY, f64::min);
+    let min_sd4 = ro4.iter().map(|r| r.sd).fold(f64::INFINITY, min_or_nan);
 
     let t10 = Tet10Mesh::<Yeoh>::from_tet4(&t4);
     let quadratic_rest: Vec<Vec3> = t10.positions().to_vec();
@@ -1975,7 +1987,7 @@ fn the_vertex_barrier_contacts_vertices_that_are_in_no_tetrahedron() {
     let min_sd10 = face_readout
         .iter()
         .map(|r| r.sd)
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, min_or_nan);
 
     eprintln!(
         "  positions {}, live {}, dead {dead}",
@@ -2372,7 +2384,7 @@ fn is_the_contact_traction_a_property_of_the_scene_or_of_kappa() {
     let common_h = arms
         .iter()
         .map(|(_, s)| s.last().map_or(f64::NEG_INFINITY, |(h, _)| *h))
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, min_or_nan);
     eprintln!("  common plane height: {:+.4} mm", common_h * 1e3);
     eprintln!(
         "  {:>9} {:>10} {:>10} {:>10} {:>11} {:>12} {:>9}",
@@ -2411,10 +2423,10 @@ fn is_the_contact_traction_a_property_of_the_scene_or_of_kappa() {
         rows.push((*kappa, p.min_sd, p.mean_sd, sigma, predicted_sd));
     }
 
-    let sig_lo = rows.iter().map(|r| r.3).fold(f64::INFINITY, f64::min);
-    let sig_hi = rows.iter().map(|r| r.3).fold(f64::NEG_INFINITY, f64::max);
-    let k_lo = rows.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
-    let k_hi = rows.iter().map(|r| r.0).fold(f64::NEG_INFINITY, f64::max);
+    let sig_lo = rows.iter().map(|r| r.3).fold(f64::INFINITY, min_or_nan);
+    let sig_hi = rows.iter().map(|r| r.3).fold(f64::NEG_INFINITY, max_or_nan);
+    let k_lo = rows.iter().map(|r| r.0).fold(f64::INFINITY, min_or_nan);
+    let k_hi = rows.iter().map(|r| r.0).fold(f64::NEG_INFINITY, max_or_nan);
     eprintln!(
         "  at one compression, kappa spans {:.0}x and sigma spans {:.3}x \
          ({:.3} -> {:.3} kPa)",
@@ -2919,8 +2931,8 @@ fn the_meshed_shell_reproduces_the_analytic_hollow_sphere() {
     for f in Mesh::<Yeoh>::boundary_faces(&t4) {
         for &v in f {
             let r = pos[v as usize].norm();
-            r_lo = r_lo.min(r);
-            r_hi = r_hi.max(r);
+            r_lo = min_or_nan(r_lo, r);
+            r_hi = max_or_nan(r_hi, r);
         }
     }
     let mesh_volume: f64 = (0..Mesh::<Yeoh>::n_tets(&t4) as TetId)
@@ -2969,7 +2981,11 @@ fn the_meshed_shell_reproduces_the_analytic_hollow_sphere() {
     for f in Mesh::<Yeoh>::boundary_faces(&t4) {
         for &v in f {
             let r = pos[v as usize].norm();
-            let dev = (r - R_CAVITY).abs().min((r - R_OUTER).abs());
+            let dev = min_or_nan((r - R_CAVITY).abs(), (r - R_OUTER).abs());
+            assert!(
+                dev.is_finite(),
+                "boundary vertex {v} has non-finite radial deviation: r = {r}"
+            );
             if dev > worst {
                 worst = dev;
                 worst_r = r;
@@ -3242,7 +3258,7 @@ fn the_force_free_traction_tracks_force_over_area_on_the_plate() {
     let (lo, hi) = ratios
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &r| {
-            (l.min(r), h.max(r))
+            (min_or_nan(l, r), max_or_nan(h, r))
         });
     eprintln!(
         "  {} of {} rungs fully engaged at {engaged} pairs; ratio in [{lo:.4}, {hi:.4}], \
@@ -3423,7 +3439,7 @@ fn the_flat_patchs_nonuniformity_constant_bounds_the_enveloping_patch() {
     let (lo, hi) = rho
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &r| {
-            (l.min(r), h.max(r))
+            (min_or_nan(l, r), max_or_nan(h, r))
         });
     eprintln!(
         "  enveloping rho in [{lo:.4}, {hi:.4}] over {} rungs; flat-plate \
@@ -3505,8 +3521,8 @@ fn how_deep_does_the_closing_cavity_converge() {
                     p.net_force.norm() / p.sum_force_mag,
                 );
                 deepest = *w;
-                rho_hi = rho_hi.max(rho);
-                rho_lo = rho_lo.min(rho);
+                rho_hi = max_or_nan(rho_hi, rho);
+                rho_lo = min_or_nan(rho_lo, rho);
             }
             Err(e) => {
                 eprintln!("  {:>8.3} FAILED {e}", w * 1e3);
@@ -3631,7 +3647,7 @@ fn the_force_free_traction_agrees_with_an_independent_reading_on_the_cavity() {
     let (lo, hi) = ratios
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &r| {
-            (l.min(r), h.max(r))
+            (min_or_nan(l, r), max_or_nan(h, r))
         });
     assert!(
         (0.97..1.05).contains(&lo) && (0.97..1.05).contains(&hi),
@@ -3708,7 +3724,7 @@ fn the_enveloping_patch_nonuniformity_is_a_property_of_the_mesh() {
     let (lo, hi) = rows
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &(_, r)| {
-            (l.min(r), h.max(r))
+            (min_or_nan(l, r), max_or_nan(h, r))
         });
     assert!(
         lo > 1.0 && hi < PATCH_NONUNIFORMITY,
@@ -3833,8 +3849,8 @@ fn build_graded_bands() -> Vec<(f64, usize, f64, f64)> {
         match bands.iter_mut().find(|b| (b.0 - cap).abs() < 1e-12) {
             Some(band) => {
                 band.1 += 1;
-                band.2 = band.2.min(radius);
-                band.3 = band.3.max(radius);
+                band.2 = min_or_nan(band.2, radius);
+                band.3 = max_or_nan(band.3, radius);
             }
             None => bands.push((cap, 1, radius, radius)),
         }
@@ -4061,8 +4077,8 @@ fn the_graded_walls_stiffness_is_set_by_the_layer_the_load_enters() {
         ratios.push(g.mean_traction / u.mean_traction);
     }
 
-    let lo = ratios.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let lo = ratios.iter().copied().fold(f64::INFINITY, min_or_nan);
+    let hi = ratios.iter().copied().fold(f64::NEG_INFINITY, max_or_nan);
     assert!(
         (1.20..1.35).contains(&lo) && (1.20..1.35).contains(&hi),
         "the graded/uniform traction ratio reads [{lo:.4}, {hi:.4}], outside \
@@ -4300,11 +4316,14 @@ fn grading_keeps_the_enveloping_patchs_invariants() {
          marching into the barrier rather than onto it",
     );
 
-    let rho_lo = ok.iter().map(|&(_, r, _)| r).fold(f64::INFINITY, f64::min);
+    let rho_lo = ok
+        .iter()
+        .map(|&(_, r, _)| r)
+        .fold(f64::INFINITY, min_or_nan);
     let rho_hi = ok
         .iter()
         .map(|&(_, r, _)| r)
-        .fold(f64::NEG_INFINITY, f64::max);
+        .fold(f64::NEG_INFINITY, max_or_nan);
     assert!(
         rho_lo > 1.0 && rho_hi < PATCH_NONUNIFORMITY,
         "graded rho reads [{rho_lo:.4}, {rho_hi:.4}], outside \
@@ -4494,8 +4513,8 @@ fn how_deep_does_the_graded_cavity_converge() {
                     feasible,
                 );
                 deepest = *w;
-                rho_lo = rho_lo.min(rho);
-                rho_hi = rho_hi.max(rho);
+                rho_lo = min_or_nan(rho_lo, rho);
+                rho_hi = max_or_nan(rho_hi, rho);
             }
             Err(e) => {
                 eprintln!("  {:>8.3} FAILED {e}", w * 1e3);
@@ -4802,9 +4821,62 @@ fn the_cached_ramps_equal_a_fresh_solve() {
                 (wc - wf).abs() < 1.0e-15,
                 "{label} rung {i}: cached advance {wc:e} vs fresh {wf:e}",
             );
+            for (which, rung) in [("cached", rc), ("fresh", rf)] {
+                match rung {
+                    Ok(p) => {
+                        for (name, val) in [
+                            ("residual", p.residual),
+                            ("max_disp", p.max_disp),
+                            ("net_force_z", p.net_force_z),
+                            ("net_force.x", p.net_force.x),
+                            ("net_force.y", p.net_force.y),
+                            ("net_force.z", p.net_force.z),
+                            ("peak_pressure", p.peak_pressure),
+                            ("sum_force_mag", p.sum_force_mag),
+                        ] {
+                            assert!(
+                                val.is_finite(),
+                                "{label} rung {i} ({which}): Press::{name} is non-finite ({val})",
+                            );
+                        }
+                        assert!(
+                            !p.min_sd.is_nan(),
+                            "{label} rung {i} ({which}): Press::min_sd is NaN",
+                        );
+                        if p.n_pairs > 0 {
+                            for (name, val) in [
+                                ("peak_area", p.peak_area),
+                                ("median_area", p.median_area),
+                                ("min_sd", p.min_sd),
+                                ("mean_sd", p.mean_sd),
+                                ("mean_traction", p.mean_traction),
+                            ] {
+                                assert!(
+                                    val.is_finite(),
+                                    "{label} rung {i} ({which}): Press::{name} is non-finite ({val})",
+                                );
+                            }
+                        }
+                    }
+                    Err(msg) => {
+                        assert!(
+                            !msg.contains("NaN"),
+                            "{label} rung {i} ({which}): Err message contains NaN: {msg}",
+                        );
+                    }
+                }
+            }
+            let cached_text = format!("{rc:?}");
+            let fresh_text = format!("{rf:?}");
+            if !matches!(rc, Ok(p) if p.n_pairs == 0) {
+                assert!(
+                    !cached_text.contains("NaN"),
+                    "{label} rung {i}: cached Debug output contains NaN: {cached_text}",
+                );
+            }
             assert_eq!(
-                format!("{rc:?}"),
-                format!("{rf:?}"),
+                cached_text,
+                fresh_text,
                 "{label} rung {i} ({:.3} mm): the cached rung differs from a \
                  freshly solved one. Either the cache is not neutral, or the \
                  solve is not deterministic — and if it is the latter, the \

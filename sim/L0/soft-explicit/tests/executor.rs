@@ -15,7 +15,7 @@ mod common;
 
 use common::{
     SILICONE, block_model, deform, displacements, elastic_energy, elastic_forces, gather,
-    nodal_dilations,
+    max_or_nan, nodal_dilations,
 };
 use nalgebra::{DMatrix, SymmetricEigen};
 use sim_soft_explicit::ExplicitModel;
@@ -158,11 +158,11 @@ fn largest_difference(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
     a.iter()
         .flatten()
         .zip(b.iter().flatten())
-        .fold(0.0, |m, (x, y)| m.max((x - y).abs()))
+        .fold(0.0, |m, (x, y)| max_or_nan(m, (x - y).abs()))
 }
 
 fn largest(a: &[[f64; 3]]) -> f64 {
-    a.iter().flatten().fold(0.0, |m: f64, x| m.max(x.abs()))
+    a.iter().flatten().fold(0.0, |m, x| max_or_nan(m, x.abs()))
 }
 
 /// A deformed state of a 3 × 2 × 2 block, with a velocity field.
@@ -356,7 +356,7 @@ fn moving_the_contact_frame_along_its_own_plane_changes_nothing() {
             .contact_forces
             .iter()
             .map(|f| f[0].hypot(f[1]))
-            .fold(0.0, f64::max);
+            .fold(0.0, max_or_nan);
         let normal: f64 = first.normal_forces.iter().sum();
         for step in 1..200 {
             run_phases(&mut e, f64::from(step) * 1e-5, 1e-5, 50.0);
@@ -399,12 +399,14 @@ fn a_snapshot_puts_a_second_executor_in_the_same_state() {
     run_phases(&mut a, time, dt, damping);
     run_phases(&mut b, time, dt, damping);
     let (after_a, after_b) = (a.snapshot(), b.snapshot());
+    let contact_forces = a.phase_outputs().contact_forces;
     assert!(
-        a.phase_outputs()
-            .contact_forces
-            .iter()
-            .flatten()
-            .any(|&f| f != 0.0)
+        contact_forces.iter().flatten().all(|f| f.is_finite()),
+        "contact forces must be finite"
+    );
+    assert!(
+        contact_forces.iter().flatten().any(|&f| f != 0.0),
+        "expected nonzero contact forces"
     );
     assert_eq!(after_a.displacements, after_b.displacements);
     assert_eq!(after_a.velocities, after_b.velocities);
@@ -461,7 +463,7 @@ fn the_energy_balance_holds_with_contact_friction_and_damping() {
     let peak = samples
         .iter()
         .map(|s| s.monitors.internal_energy)
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     eprintln!(
         "MARGIN damping loss {:e} and contact work {:e} of peak internal energy",
         last.damping_loss / peak,
@@ -557,7 +559,7 @@ fn largest_generalized_eigenvalue(model: &ExplicitModel, positions: &[[f64; 3]])
     SymmetricEigen::new(scaled)
         .eigenvalues
         .iter()
-        .fold(f64::NEG_INFINITY, |m, &x| m.max(x))
+        .fold(f64::NEG_INFINITY, |m, &x| max_or_nan(m, x))
 }
 
 #[test]
@@ -1067,7 +1069,7 @@ fn kinematic_contact_does_not_feed_sliding_around_a_curved_obstacle() {
             largest = f64::INFINITY;
             break;
         }
-        largest = largest.max(energy(stepper.executor_mut().monitors()));
+        largest = max_or_nan(largest, energy(stepper.executor_mut().monitors()));
     }
     assert!(largest <= 1.01 * start, "energy {start:e} -> {largest:e}");
 }
@@ -1165,6 +1167,10 @@ fn the_executors_lookup_is_the_obstacles() {
         ..obstacle.clone()
     };
     let fine_depth = depth_in(&fine);
+    assert!(
+        fine_depth.is_finite(),
+        "fine depth must be finite: {fine_depth}"
+    );
     assert_eq!(fine_depth, -fine.sample(inside).distance);
     assert_ne!(fine_depth, depth);
     let holed = Obstacle {
@@ -1253,7 +1259,12 @@ fn the_executors_fine_lookup_is_the_obstacles_on_and_off_its_bricks() {
         assert!(expected > 0.0, "{point:?} must be inside the mandrel");
         if fine {
             // The two grids read differently here, so the executor's answer tells which one it read.
-            assert_ne!(expected, -coarse.sample(point).distance, "{point:?}");
+            let coarse_depth = -coarse.sample(point).distance;
+            assert!(
+                coarse_depth.is_finite(),
+                "{point:?}: coarse depth is non-finite ({coarse_depth})"
+            );
+            assert_ne!(expected, coarse_depth, "{point:?}");
         }
         let (wide, narrow) = depth_in(obstacle, point);
         assert_eq!(wide, expected, "{point:?}");
@@ -1309,8 +1320,9 @@ fn corrections(obstacle: &Obstacle, steps: u32, dt: f64) -> (Monitors, f64, u64)
         run_phases(&mut executor, f64::from(step) * dt, dt, 0.0);
         let outputs = executor.phase_outputs();
         for (force, mass) in outputs.normal_forces.iter().zip(model.node_masses()) {
+            assert!(force.is_finite(), "normal force must be finite: {force}");
             if *force > 0.0 {
-                deepest = deepest.max(force * dt * dt / mass);
+                deepest = max_or_nan(deepest, force * dt * dt / mass);
                 count += 1;
             }
         }
@@ -1462,7 +1474,7 @@ fn the_moment_is_taken_about_the_obstacles_origin_where_each_node_starts_its_ste
     let expected = mean_moment(&obstacle, &steps, 0.0);
     let apart =
         shared::vec3_length(shared::vec3_sub(later, expected)) / shared::vec3_length(expected);
-    assert!(apart > 1e3 * error.max(1e-15), "{apart}");
+    assert!(apart > 1e3 * max_or_nan(error, 1e-15), "{apart}");
 
     let mut narrow = cpu::f32::CpuExecutor::new(&model, &obstacle).unwrap();
     let (_, steps) = turning_steps(&mut narrow, &model, schedule);
@@ -1483,7 +1495,7 @@ fn the_obstacles_work_is_its_rigid_motion_against_the_contact_forces() {
     for (time, loaded) in &steps {
         let (from, to) = (obstacle.pose_at(*time), obstacle.pose_at(time + dt));
         let (moved, turn) = rigid_motion(from, to);
-        largest_turn = largest_turn.max(shared::vec3_length(turn));
+        largest_turn = max_or_nan(largest_turn, shared::vec3_length(turn));
         let turned_back = shared::pose_unrotate(from, turn);
         for &(at, force) in loaded {
             let carried = shared::pose_to_world(to, shared::pose_to_body(from, at));

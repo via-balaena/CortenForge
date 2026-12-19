@@ -163,13 +163,26 @@ fn after_set_state_the_half_step_energy_is_the_states_own() {
     let mut stepper = Stepper::new(executor, StepperConfig::new(0.0), 0.0);
     stepper.run_until(0.01).unwrap();
     let moving = stepper.samples().last().unwrap().monitors;
+    assert!(
+        moving.half_step_internal_energy.is_finite() && moving.internal_energy.is_finite(),
+        "half-step and internal energies must be finite: {}, {}",
+        moving.half_step_internal_energy,
+        moving.internal_energy
+    );
     assert_ne!(
         moving.half_step_internal_energy, moving.internal_energy,
         "after a step of a moving body, the two differ"
     );
     let executor = stepper.executor_mut();
     let state = executor.snapshot();
-    assert!(state.velocities.iter().any(|v| v[2] != 0.0));
+    assert!(
+        state.velocities.iter().flatten().all(|c| c.is_finite()),
+        "velocities must be finite"
+    );
+    assert!(
+        state.velocities.iter().any(|v| v[2] != 0.0),
+        "expected nonzero vertical velocity"
+    );
     executor.set_state(0.01, &state.displacements, &state.velocities, None);
     let set = executor.monitors();
     assert_eq!(

@@ -995,9 +995,9 @@ mod tests {
             xp[i] += h;
             xm[i] -= h;
             let fd = (e(&xp) - e(&xm)) / (2.0 * h);
-            let denom = f_int[i].abs().max(fd.abs()).max(1e-6);
+            let denom = crate::max_or_nan(crate::max_or_nan(f_int[i].abs(), fd.abs()), 1e-6);
             let rel = (f_int[i] - fd).abs() / denom;
-            max_rel = max_rel.max(rel);
+            max_rel = crate::max_or_nan(max_rel, rel);
         }
         assert!(
             max_rel < 1e-5,
@@ -1054,8 +1054,8 @@ mod tests {
             let mut max_rel = 0.0_f64;
             for i in 0..n_dof {
                 let fd = (fp[i] - fm[i]) / (2.0 * h);
-                let denom = kd[i].abs().max(fd.abs()).max(1e-3);
-                max_rel = max_rel.max((kd[i] - fd).abs() / denom);
+                let denom = crate::max_or_nan(crate::max_or_nan(kd[i].abs(), fd.abs()), 1e-3);
+                max_rel = crate::max_or_nan(max_rel, (kd[i] - fd).abs() / denom);
             }
             assert!(
                 max_rel < 1e-5,
@@ -1125,8 +1125,9 @@ mod tests {
 
             let mut max_rel = 0.0_f64;
             for i in 0..n_dof {
-                let denom = kd[i].abs().max(reference[i].abs()).max(1e-3);
-                max_rel = max_rel.max((kd[i] - reference[i]).abs() / denom);
+                let denom =
+                    crate::max_or_nan(crate::max_or_nan(kd[i].abs(), reference[i].abs()), 1e-3);
+                max_rel = crate::max_or_nan(max_rel, (kd[i] - reference[i]).abs() / denom);
             }
             assert!(
                 max_rel < 1e-9,
@@ -1178,8 +1179,8 @@ mod tests {
             xp[i] += h;
             xm[i] -= h;
             let fd = (energy(&xp) - energy(&xm)) / (2.0 * h);
-            max_abs = max_abs.max((f_int[i] - fd).abs());
-            force_scale = force_scale.max(f_int[i].abs());
+            max_abs = crate::max_or_nan(max_abs, (f_int[i] - fd).abs());
+            force_scale = crate::max_or_nan(force_scale, f_int[i].abs());
         }
         assert!(
             max_abs / force_scale < 1e-5,
@@ -1210,8 +1211,8 @@ mod tests {
             let mut kd_scale = 0.0_f64;
             for i in 0..n_dof {
                 let fd = (fp[i] - fm[i]) / (2.0 * hd);
-                max_abs = max_abs.max((kd[i] - fd).abs());
-                kd_scale = kd_scale.max(kd[i].abs());
+                max_abs = crate::max_or_nan(max_abs, (kd[i] - fd).abs());
+                kd_scale = crate::max_or_nan(kd_scale, kd[i].abs());
             }
             assert!(
                 max_abs / kd_scale < 1e-5,

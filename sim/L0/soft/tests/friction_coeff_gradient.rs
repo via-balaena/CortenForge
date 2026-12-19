@@ -15,6 +15,9 @@
     clippy::similar_names
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::{
     BoundaryConditions, CpuNewtonSolver, HandBuiltTetMesh, LoadAxis, MaterialField, Mesh,
@@ -112,7 +115,7 @@ fn check(mu: f64, lambda: f64, label: &str) {
     let x_prev = x_rest(mu, lambda);
     let x_final = solve(mu, lambda, FRIC_MU);
     let an = solver.equilibrium_friction_coeff_sensitivity(&x_final, &x_prev, DT);
-    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let max: f64 = an.iter().map(|v| v.abs()).fold(0.0, max_or_nan);
     // FD-step sweep: analytic-exact ⇒ rel bottoms out (roundoff-vs-truncation V); a missing
     // term ⇒ rel plateaus at a fixed nonzero floor regardless of step.
     //
@@ -133,7 +136,7 @@ fn check(mu: f64, lambda: f64, label: &str) {
             .collect();
         let r = rel(&an, &fd);
         eprintln!("  [{label}] de=μ_c·1e-{k}: rel={r:.3e}");
-        best = best.min(r);
+        best = min_or_nan(best, r);
     }
     eprintln!("∂x*/∂μ_c [{label}] μ_mat={mu:.1e}: ‖·‖∞={max:.3e}  best-rel-vs-FD={best:.3e}");
     assert!(

@@ -16,6 +16,28 @@
 use nalgebra::Matrix3;
 use sim_soft::{Material, NeoHookean};
 
+/// The larger of `a` and `b`, or `NaN` when either operand is `NaN`.
+#[inline]
+#[must_use]
+pub const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
+/// The smaller of `a` and `b`, or `NaN` when either operand is `NaN`.
+#[inline]
+#[must_use]
+pub const fn min_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
 /// Compare two [`NeoHookean`] instances by bit-equal first-Piola at a
 /// fixed deformation gradient that decouples both Lamé parameters.
 ///

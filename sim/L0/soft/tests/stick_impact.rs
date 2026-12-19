@@ -172,6 +172,9 @@
 // `Result` no caller can act on — the convention across this crate's tests.
 #![allow(clippy::expect_used)]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_autograd::Tensor;
 use sim_soft::element::Tet10;
 use sim_soft::mesh::HandBuiltTetMesh;
@@ -428,7 +431,7 @@ fn run_cell_every(
             Ok((it, t)) => {
                 iters.push(it);
                 ms.push(t);
-                peak_ratio = peak_ratio.max(tip_of(&x, &loaded, &rest_z) / SPAN);
+                peak_ratio = max_or_nan(peak_ratio, tip_of(&x, &loaded, &rest_z) / SPAN);
             }
             Err(why) => {
                 ended_early = Some(format!("frame {k}: {why}"));
@@ -698,7 +701,7 @@ fn a_momentum_strike_converges_deeper_than_any_force_strike_that_converged() {
             let run = run_cell(strike, magnitude, GRID);
             report_row(strike, magnitude, &run);
             if run.completed() {
-                deepest_force = deepest_force.max(run.peak_ratio);
+                deepest_force = max_or_nan(deepest_force, run.peak_ratio);
             } else {
                 let why = run.ended_early.as_deref().unwrap_or_default();
                 assert!(
@@ -879,7 +882,7 @@ fn the_cost_per_iteration_is_flat_across_the_spike() {
     let (cheap_mean, costly_mean) = (mean(&cheap), mean(&costly));
     let cheap_rate = percentile(&cheap.iter().map(|&(_, r)| r).collect::<Vec<_>>(), 0.5);
     let costly_rate = percentile(&costly.iter().map(|&(_, r)| r).collect::<Vec<_>>(), 0.5);
-    let drift = (costly_rate / cheap_rate).max(cheap_rate / costly_rate);
+    let drift = max_or_nan(costly_rate / cheap_rate, cheap_rate / costly_rate);
     println!(
         "  {cheap_rate:.3} ms/iter on {} frames averaging {cheap_mean:.1} iterations, \
          {costly_rate:.3} on {} averaging {costly_mean:.1} — {drift:.2}x apart",
@@ -2346,7 +2349,7 @@ fn trajectory_with(start: Start, magnitude: f64) -> Run {
             Ok((it, t)) => {
                 iters.push(it);
                 ms.push(t);
-                peak_ratio = peak_ratio.max(tip_of(&pos, &loaded, &rest_z) / SPAN);
+                peak_ratio = max_or_nan(peak_ratio, tip_of(&pos, &loaded, &rest_z) / SPAN);
             }
             Err(why) => {
                 ended_early = Some(format!("frame {k}: {why}"));
@@ -2616,9 +2619,9 @@ fn gram_error(modes: &[Vec<f64>], mass: &[f64]) -> (f64, f64) {
         for (k, b) in modes.iter().enumerate() {
             let g: f64 = a.iter().zip(b).zip(mass).map(|((x, y), m)| x * y * m).sum();
             if j == k {
-                diag = diag.max((g - 1.0).abs());
+                diag = max_or_nan(diag, (g - 1.0).abs());
             } else {
-                off = off.max(g.abs());
+                off = max_or_nan(off, g.abs());
             }
         }
     }
@@ -3205,11 +3208,11 @@ fn whether_the_band_projector_is_a_projector() {
         .iter()
         .zip(&theirs)
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0f64, f64::max);
-    let scale = mine.iter().fold(0.0f64, |m, a| m.max(a.abs()));
+        .fold(0.0f64, max_or_nan);
+    let scale = mine.iter().fold(0.0f64, |m, a| max_or_nan(m, a.abs()));
     println!("  full band vs PodBasis::reconstruct(project(u)): {gap:.2e} on a {scale:.2e} field");
     assert!(
-        gap <= 1e-12 * scale.max(1e-12),
+        gap <= 1e-12 * max_or_nan(scale, 1e-12),
         "the hand-rolled projector disagrees with the crate's own projection by \
          {gap:.2e} on a {scale:.2e} field — every modal row is computed by code that \
          does not do what PodBasis does"
@@ -3271,8 +3274,8 @@ fn assert_arms_stay_in_their_band(rig: &ModalRig) {
         // with slicing.
         let back = project_onto(&rig.basis.modes()[..rank], &rig.mass, &d);
         let resid: Vec<f64> = d.iter().zip(&back).map(|(a, b)| a - b).collect();
-        let d_n = m_norm(&rig.mass, &d).max(f64::MIN_POSITIVE);
-        worst_leak = worst_leak.max(m_norm(&rig.mass, &resid) / d_n);
+        let d_n = max_or_nan(m_norm(&rig.mass, &d), f64::MIN_POSITIVE);
+        worst_leak = max_or_nan(worst_leak, m_norm(&rig.mass, &resid) / d_n);
     }
     // ⚠ FREE-DOF, not the full-DOF `p`. `project_onto` zips mode against input
     // and would have silently truncated, pairing `φ[k]` with the k-th FULL DOF —
@@ -3283,12 +3286,12 @@ fn assert_arms_stay_in_their_band(rig: &ModalRig) {
     let u: Vec<f64> = rig.free.iter().map(|&i| p[i] - x0[i]).collect();
     let whole = project_onto(&rig.basis.modes()[..rig.sound_rank()], &rig.mass, &u);
     let again = project_onto(&rig.basis.modes()[..rig.sound_rank()], &rig.mass, &whole);
-    let scale = whole.iter().fold(0.0f64, |m, a| m.max(a.abs()));
+    let scale = whole.iter().fold(0.0f64, |m, a| max_or_nan(m, a.abs()));
     let idem = whole
         .iter()
         .zip(&again)
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0f64, f64::max);
+        .fold(0.0f64, max_or_nan);
     println!(
         "  band containment: worst leak {worst_leak:.2e} of ‖d‖_M; idempotence {idem:.2e} \
          on a {scale:.2e} field"
@@ -3320,7 +3323,7 @@ fn assert_arms_stay_in_their_band(rig: &ModalRig) {
     // choices, not consequences.
     let tol = 10.0 * rig.sound_rank() as f64 * MODAL_ORTHONORMALITY_TARGET;
     assert!(
-        idem <= tol * scale.max(1e-12),
+        idem <= tol * max_or_nan(scale, 1e-12),
         "the sliced projector is not idempotent ({idem:.2e} on a {scale:.2e} field, \
          tolerance {tol:.1e}), so it is not a projection"
     );
@@ -3391,6 +3394,10 @@ fn assert_rank_zero_is_previous_state(rig: &ModalRig) {
         band: Band::RampPlusModalXy,
     };
     let (ramped, _) = modal_start(rig, arm, &x0, &p, &rig.axial, &loaded);
+    assert!(
+        ramped.iter().all(|c| c.is_finite()),
+        "Band::RampPlusModalXy produced a non-finite coordinate at rank 0"
+    );
     assert!(
         ramped != x0,
         "Band::RampPlusModalXy substitutes rather than projects, so at rank 0 it must \
@@ -3708,7 +3715,7 @@ fn assert_rig_matches_frame(rig: &ModalRig, probe: &ImpactFrame) {
         .iter()
         .zip(&their_mass)
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0f64, f64::max);
+        .fold(0.0f64, max_or_nan);
     assert!(
         worst == 0.0,
         "the basis's mass metric and the impact frame's differ by {worst:.2e}"
@@ -4072,7 +4079,7 @@ fn whether_a_pod_mode_is_a_function_of_the_axial_coordinate() {
             .iter()
             .skip(2)
             .step_by(3)
-            .fold(0.0f64, |m, a| m.max(a.abs()));
+            .fold(0.0f64, |m, a| max_or_nan(m, a.abs()));
         assert!(
             peak > 0.0,
             "mode {k} has no transverse content at all, so every ratio below \
@@ -4120,8 +4127,8 @@ fn whether_a_pod_mode_is_a_function_of_the_axial_coordinate() {
                 .collect();
             let zs: Vec<f64> = at.iter().map(|&v| full[3 * v + 2]).collect();
             let mean = zs.iter().sum::<f64>() / zs.len() as f64;
-            let lo = zs.iter().fold(f64::INFINITY, |m, a| m.min(*a));
-            let hi = zs.iter().fold(f64::NEG_INFINITY, |m, a| m.max(*a));
+            let lo = zs.iter().fold(f64::INFINITY, |m, a| min_or_nan(m, *a));
+            let hi = zs.iter().fold(f64::NEG_INFINITY, |m, a| max_or_nan(m, *a));
             let inplane = (at
                 .iter()
                 .map(|&v| full[3 * v].powi(2) + full[3 * v + 1].powi(2))
@@ -4157,10 +4164,10 @@ fn whether_a_pod_mode_is_a_function_of_the_axial_coordinate() {
             let unit = shape.at(1.0);
             rows.iter()
                 .map(|&(s, mean, _, _)| (mean / tip_mean - shape.at(s) / unit).abs())
-                .fold(0.0f64, f64::max)
+                .fold(0.0f64, max_or_nan)
         };
-        let worst_spread = rows.iter().fold(0.0f64, |m, r| m.max(r.2));
-        let worst_inplane = rows.iter().fold(0.0f64, |m, r| m.max(r.3));
+        let worst_spread = rows.iter().fold(0.0f64, |m, r| max_or_nan(m, r.2));
+        let worst_inplane = rows.iter().fold(0.0f64, |m, r| max_or_nan(m, r.3));
         println!(
             "\n  mode {k}: in-plane ‖·‖_M share {inplane_share:.3} (energy \
              {inplane_m2:.4}, transverse norm {:.4}), worst spread {worst_spread:.3}, \

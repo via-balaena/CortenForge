@@ -108,6 +108,9 @@
 // through a `Result` no caller can act on.
 #![allow(clippy::expect_used)]
 
+mod common;
+
+use common::max_or_nan;
 use sim_autograd::Tensor;
 use sim_soft::element::{Tet4, Tet10};
 use sim_soft::mesh::HandBuiltTetMesh;
@@ -404,7 +407,7 @@ fn stick_flex_accuracy_against_resolution() {
                 // that. Reviewed in 2026-08-24's pass; the first version
                 // accumulated `Arm::Tet4` only.
                 if arm != Arm::Tet10 {
-                    best_linear = best_linear.max(row.ratio);
+                    best_linear = max_or_nan(best_linear, row.ratio);
                 }
                 if arm == Arm::Tet10 && ny == 1 && nz == 2 {
                     tet10_ratios.push((nx, row.ratio));
@@ -556,7 +559,7 @@ fn the_discretisation_verdict_does_not_depend_on_stiffness() {
             b.ratio,
             drift
         );
-        worst_drift = worst_drift.max(drift);
+        worst_drift = max_or_nan(worst_drift, drift);
         compared += 1;
     }
 
@@ -657,7 +660,7 @@ fn the_verdict_does_not_depend_on_the_tolerance() {
                 row.iters,
                 drift
             );
-            worst = worst.max(drift);
+            worst = max_or_nan(worst, drift);
             compared += 1;
         }
 
@@ -1539,7 +1542,7 @@ fn the_cost_figures_are_not_a_loose_tolerance_artefact() {
             tight.tip_m * 1e3,
             drift,
         );
-        worst_tip_drift = worst_tip_drift.max(drift);
+        worst_tip_drift = max_or_nan(worst_tip_drift, drift);
         iters_rose |= tight.iters_p50() > loose.iters_p50();
         compared += 1;
     }

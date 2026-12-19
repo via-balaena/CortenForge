@@ -22,6 +22,9 @@
     clippy::unwrap_used
 )]
 
+mod common;
+
+use common::max_or_nan;
 use sim_soft::solver::backward_euler::reduced::{Inner, PodBasis, PodError, SnapshotSet};
 
 const N_FREE: usize = 12;
@@ -137,7 +140,7 @@ fn truncation_loses_energy_monotonically() {
             .columns()
             .iter()
             .map(|u| b.projection_error(u))
-            .fold(0.0_f64, f64::max);
+            .fold(0.0_f64, max_or_nan);
         assert!(
             worst <= prev + 1e-12,
             "error rose when adding a mode: r={r} gave {worst:.3e} vs {prev:.3e}"

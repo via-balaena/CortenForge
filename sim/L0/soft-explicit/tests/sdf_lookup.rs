@@ -15,6 +15,9 @@
     clippy::many_single_char_names
 )]
 
+mod common;
+
+use common::max_or_nan;
 use sim_soft_explicit::executor::{Obstacle, ObstacleError, check_obstacle};
 use sim_soft_explicit::f64 as shared;
 use sim_soft_explicit::f64::{Pose, SdfGridLayout};
@@ -101,7 +104,10 @@ fn the_lookup_passes_through_the_grid_values() {
         for j in 0..o.grid.size_y {
             for i in 0..o.grid.size_x {
                 let value = o.values[((k * o.grid.size_y + j) * o.grid.size_x + i) as usize];
-                worst = worst.max((o.sample(sample_point(o.grid, i, j, k)).distance - value).abs());
+                worst = max_or_nan(
+                    worst,
+                    (o.sample(sample_point(o.grid, i, j, k)).distance - value).abs(),
+                );
             }
         }
     }
@@ -130,10 +136,13 @@ fn the_lookup_reproduces_a_field_quadratic_in_each_axis_away_from_the_faces() {
     let (mut worst_value, mut worst_normal) = (0.0_f64, 0.0_f64);
     for p in interior_points(o.grid) {
         let s = o.sample(p);
-        worst_value = worst_value.max((s.distance - field(p)).abs());
+        worst_value = max_or_nan(worst_value, (s.distance - field(p)).abs());
         let g = gradient(p);
         let n = shared::vec3_scale(g, 1.0 / shared::vec3_length(g));
-        worst_normal = worst_normal.max(shared::vec3_length(shared::vec3_sub(s.normal, n)));
+        worst_normal = max_or_nan(
+            worst_normal,
+            shared::vec3_length(shared::vec3_sub(s.normal, n)),
+        );
     }
     eprintln!(
         "MARGIN quadratic field: value {worst_value:e}, normal {worst_normal:e} (bars 1e-13, 1e-12)"
@@ -204,7 +213,7 @@ fn errors(m: Mandrel, o: &Obstacle, points: &[[f64; 3]]) -> (f64, f64) {
     let (mut worst_value, mut worst_normal) = (0.0_f64, 0.0_f64);
     for &p in points {
         let s = o.sample(p);
-        worst_value = worst_value.max((s.distance - m.distance(p)).abs());
+        worst_value = max_or_nan(worst_value, (s.distance - m.distance(p)).abs());
         let h = 1e-7;
         let d = |q: [f64; 3]| m.distance(q);
         let g = [
@@ -213,7 +222,10 @@ fn errors(m: Mandrel, o: &Obstacle, points: &[[f64; 3]]) -> (f64, f64) {
             (d([p[0], p[1], p[2] + h]) - d([p[0], p[1], p[2] - h])) / (2.0 * h),
         ];
         let n = shared::vec3_scale(g, 1.0 / shared::vec3_length(g));
-        worst_normal = worst_normal.max(shared::vec3_length(shared::vec3_sub(s.normal, n)));
+        worst_normal = max_or_nan(
+            worst_normal,
+            shared::vec3_length(shared::vec3_sub(s.normal, n)),
+        );
     }
     (worst_value, worst_normal)
 }
@@ -293,9 +305,15 @@ fn the_f32_lookup_agrees_with_f64() {
         }
         let narrow = single::sdf_tricubic(c, values, layout);
         let wide = o.sample(p);
-        worst_value = worst_value.max((f64::from(narrow.distance) - wide.distance).abs());
+        worst_value = max_or_nan(
+            worst_value,
+            (f64::from(narrow.distance) - wide.distance).abs(),
+        );
         let n = narrow.normal.map(f64::from);
-        worst_normal = worst_normal.max(shared::vec3_length(shared::vec3_sub(n, wide.normal)));
+        worst_normal = max_or_nan(
+            worst_normal,
+            shared::vec3_length(shared::vec3_sub(n, wide.normal)),
+        );
     }
     eprintln!(
         "MARGIN f32 against f64 on the mandrel: distance {:.3} um, normal {worst_normal:.2e} (bars 0.1 um, 1e-3)",
@@ -324,10 +342,11 @@ fn the_lookup_reproduces_a_linear_field_everywhere_including_the_outermost_cells
                 ];
                 let sample = o.sample(p);
                 let normal = [0.6, -0.48, 0.64];
-                worst.0 = worst.0.max((sample.distance - field(p)).abs());
-                worst.1 = worst
-                    .1
-                    .max(shared::vec3_length(shared::vec3_sub(sample.normal, normal)));
+                worst.0 = max_or_nan(worst.0, (sample.distance - field(p)).abs());
+                worst.1 = max_or_nan(
+                    worst.1,
+                    shared::vec3_length(shared::vec3_sub(sample.normal, normal)),
+                );
             }
         }
     }

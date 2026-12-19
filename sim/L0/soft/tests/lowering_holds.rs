@@ -9,6 +9,9 @@
 // displacement is never written.
 #![allow(clippy::expect_used, clippy::float_cmp, clippy::cast_precision_loss)]
 
+mod common;
+
+use common::max_or_nan;
 use nalgebra::{Point3, Vector3};
 use sim_soft::lowering::{Lowered, Lowering, LoweringError, Plane, Skin, lower};
 use sim_soft::{
@@ -309,7 +312,7 @@ fn each_hold_holds_its_vertices_through_a_press() {
         let moved = displacements
             .iter()
             .map(|u| Vector3::from(*u).norm())
-            .fold(0.0, f64::max);
+            .fold(0.0, max_or_nan);
         assert!(moved > 1e-4, "{label}: the press moved nothing ({moved} m)");
         assert!(
             mean_z(&displacements) > 0.2 * carried,

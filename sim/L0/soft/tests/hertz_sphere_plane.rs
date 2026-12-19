@@ -590,11 +590,19 @@ fn run_at_refinement(cell_size: f64) -> StepReport {
         let v_idx = v as usize;
         let z_final = step.x_final[3 * v_idx + 2];
         let sd = z_final - plane_offset;
+        assert!(
+            sd.is_finite(),
+            "referenced vertex {v} has non-finite signed distance: {sd}"
+        );
         if sd < PENALTY_DHAT {
             n_active_pairs += 1;
             let x_final = step.x_final[3 * v_idx];
             let y_final = step.x_final[3 * v_idx + 1];
             let r_horiz = x_final.hypot(y_final);
+            assert!(
+                r_horiz.is_finite(),
+                "active vertex {v} has non-finite horizontal radius: {r_horiz}"
+            );
             if r_horiz > a_fem {
                 a_fem = r_horiz;
             }

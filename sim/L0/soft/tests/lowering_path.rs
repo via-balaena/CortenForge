@@ -9,6 +9,9 @@
     clippy::cast_precision_loss
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use mesh_types::IndexedMesh;
 use nalgebra::{Isometry3, Matrix3, Point3, Vector3};
 use sim_soft::lowering::Plane;
@@ -238,7 +241,7 @@ fn on_a_planar_arc_the_slide_is_rigid() {
         .iter()
         .zip(&to)
         .map(|(p, q)| (fitted * p - q).norm())
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     assert!(worst < 1e-3, "{worst}");
     let rotation = fitted.rotation.angle();
     assert!((rotation - 0.01 * walk).abs() < 1e-4, "{rotation}");
@@ -344,7 +347,7 @@ fn on_a_straight_path_the_join_and_the_start_are_where_the_geometry_puts_them() 
         let pose = path.pose(walk).expect("a pose");
         wall.iter()
             .map(|p| signed.signed(pose.inverse_transform_point(p)))
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, min_or_nan)
     };
     assert!(clearance(start) >= 0.005 && clearance(start - WALK_GRID) < 0.005);
     // A node on the axis 200 mm out, which the tube reaches as it leaves. At a clearance of 35 mm the wall behind
@@ -443,7 +446,7 @@ fn the_sampling_meets_its_bar_where_it_did_not_read() {
             let q = on_path * p;
             if *area > 0.0 && path.inside(q) {
                 let off = Point3::from(pose_to_world(between, [p.x, p.y, p.z]));
-                worst = worst.max((off - q).norm());
+                worst = max_or_nan(worst, (off - q).norm());
             }
         }
     }
@@ -487,9 +490,9 @@ fn the_sampling_meets_its_bar_where_it_did_not_read() {
                 if *area > 0.0 {
                     let q = on_path * p;
                     let off = (Point3::from(pose_to_world(between, [p.x, p.y, p.z])) - q).norm();
-                    every = every.max(off);
+                    every = max_or_nan(every, off);
                     if path.inside(q) {
-                        inside = inside.max(off);
+                        inside = max_or_nan(inside, off);
                     }
                 }
             }

@@ -574,8 +574,14 @@ fn bonded_layer_indentation_matches_analytic_correction() {
     // collapses it to a narrow band — the finite-thickness correction is what
     // the FEM is tracking, not a coincidental constant offset.
     let fh_spread = fh_ratio.last().expect("sweep non-empty") / fh_ratio[0];
-    let ratio_max = oracle_ratio.iter().copied().fold(f64::MIN, f64::max);
-    let ratio_min = oracle_ratio.iter().copied().fold(f64::MAX, f64::min);
+    let ratio_max = oracle_ratio
+        .iter()
+        .copied()
+        .fold(f64::MIN, common::max_or_nan);
+    let ratio_min = oracle_ratio
+        .iter()
+        .copied()
+        .fold(f64::MAX, common::min_or_nan);
     let ratio_spread = ratio_max / ratio_min;
     eprintln!(
         "F/Hertz spread = {fh_spread:.4} (assert > {FHERTZ_SPREAD_MIN}); \

@@ -23,6 +23,9 @@
     clippy::float_cmp
 )]
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use sim_soft_explicit::cpu;
 use sim_soft_explicit::executor::{Executor, ObstacleError};
 use sim_soft_explicit::f64::{
@@ -76,9 +79,12 @@ fn free_flight_lies_on_the_exact_parabola_at_every_step() {
         state = body.step(&state, [0.0; 3], [0.0; 3], dt);
         let t = f64::from(n) * dt;
         let exact = vec3_add(vec3_add(x0, vec3_scale(v0, t)), vec3_scale(g, 0.5 * t * t));
-        worst_position = worst_position.max(vec3_length(vec3_sub(position(&state), exact)));
-        worst_energy = worst_energy.max((energy(&state) - start_energy).abs());
-        travel = travel.max(vec3_length(vec3_sub(exact, x0)));
+        worst_position = max_or_nan(
+            worst_position,
+            vec3_length(vec3_sub(position(&state), exact)),
+        );
+        worst_energy = max_or_nan(worst_energy, (energy(&state) - start_energy).abs());
+        travel = max_or_nan(travel, vec3_length(vec3_sub(exact, x0)));
     }
     println!(
         "over 2000 steps of {dt} s and {travel:.1} m: off the parabola by {worst_position:.2e} m, \
@@ -139,9 +145,11 @@ fn a_free_axisymmetric_body_turns_as_eulers_equations_say() {
                 state.pose,
                 body.angular_velocity(state.pose, state.angular_momentum),
             );
-            worst = worst.max(vec3_length(vec3_sub(found, expected)));
-            worst_cone = worst_cone
-                .max((vec3_dot(axis(state.pose), momentum) / vec3_length(momentum) - cone).abs());
+            worst = max_or_nan(worst, vec3_length(vec3_sub(found, expected)));
+            worst_cone = max_or_nan(
+                worst_cone,
+                (vec3_dot(axis(state.pose), momentum) / vec3_length(momentum) - cone).abs(),
+            );
         }
         let scale = vec3_length(omega_body);
         println!(
@@ -183,10 +191,10 @@ fn a_free_body_precesses_about_its_angular_momentum_at_l_over_i_t() {
             vec3_add(along, vec3_scale(across, angle.cos())),
             vec3_scale(vec3_cross(unit, across), angle.sin()),
         );
-        worst = worst.max(vec3_length(vec3_sub(
-            pose_rotate(state.pose, [0.0, 0.0, 1.0]),
-            expected,
-        )));
+        worst = max_or_nan(
+            worst,
+            vec3_length(vec3_sub(pose_rotate(state.pose, [0.0, 0.0, 1.0]), expected)),
+        );
     }
     println!("{steps} steps of {dt} s: the axis is off its precession by {worst:.2e}");
     assert!(worst < 1e-11, "the axis is off its precession by {worst:e}");
@@ -208,7 +216,10 @@ fn a_constant_moment_turns_a_body_by_half_its_angular_acceleration_times_t_squar
         state = body.step(&state, [0.0; 3], [moment, 0.0, 0.0], dt);
         let t = f64::from(n) * dt;
         let angle = 2.0 * state.pose.qx.atan2(state.pose.qw);
-        worst = worst.max((angle - 0.5 * moment / body.transverse_inertia() * t * t).abs());
+        worst = max_or_nan(
+            worst,
+            (angle - 0.5 * moment / body.transverse_inertia() * t * t).abs(),
+        );
         assert_eq!(
             [state.pose.qy, state.pose.qz],
             [0.0, 0.0],
@@ -326,7 +337,14 @@ fn set_poses_returns_to_the_track_and_set_state_anchors_to_now() {
     posed.set_step_poses(now, next).unwrap();
     posed.set_state(55.0, &displacements, &velocities, None);
     let anchors = on_track.snapshot().anchors;
-    assert!(anchors.iter().any(|a| a[2] != 0.0));
+    assert!(
+        anchors.iter().flatten().all(|c| c.is_finite()),
+        "anchors must be finite"
+    );
+    assert!(
+        anchors.iter().any(|a| a[2] != 0.0),
+        "expected nonzero anchor z"
+    );
     assert_eq!(anchors, posed.snapshot().anchors);
 }
 
@@ -455,8 +473,11 @@ fn strike_drift<E: Executor>(executor: E) -> (f64, f64, f64) {
             stepper.step().unwrap();
         }
         let (l, a) = totals(&mut stepper, &masses, &rest);
-        worst = worst.max(vec3_length(vec3_sub(l, linear)) / scale);
-        worst_angular = worst_angular.max(vec3_length(vec3_sub(a, angular)) / angular_scale);
+        worst = max_or_nan(worst, vec3_length(vec3_sub(l, linear)) / scale);
+        worst_angular = max_or_nan(
+            worst_angular,
+            vec3_length(vec3_sub(a, angular)) / angular_scale,
+        );
     }
     let (body, state) = stepper.body().unwrap();
     let share = 1.0 - vec3_dot(body.momentum(state), linear) / vec3_dot(linear, linear);
@@ -523,13 +544,25 @@ fn a_run_from_a_set_state_is_the_same_on_a_fresh_executor_as_on_one_that_ran_bef
     // Nodes stuck on the step before the reused run's: their friction under
     // its limit.
     let outputs = first.executor_mut().phase_outputs();
+    assert!(
+        outputs
+            .contact_forces
+            .iter()
+            .flatten()
+            .all(|c| c.is_finite()),
+        "non-finite contact force on the step before",
+    );
+    assert!(
+        outputs.normal_forces.iter().all(|n| n.is_finite()),
+        "non-finite normal force on the step before",
+    );
     let friction = fixture.obstacle.friction;
     let stuck = outputs
         .contact_forces
         .iter()
         .zip(&outputs.normal_forces)
         .filter(|&(f, &n)| {
-            n > 0.0 && (vec3_dot(*f, *f) - n * n).max(0.0).sqrt() < 0.99 * friction * n
+            n > 0.0 && max_or_nan(vec3_dot(*f, *f) - n * n, 0.0).sqrt() < 0.99 * friction * n
         })
         .count();
     assert!(stuck > 0, "no node stuck on the step before");
@@ -706,7 +739,7 @@ fn bounce_readings<E: Executor>(fixture: &Coupled, stepper: &Stepper<E>) -> Boun
     let lowest = samples
         .iter()
         .map(|s| s.state.pose.tz)
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, min_or_nan);
     let strain = (first.state.pose.tz - lowest) / PAD_HEIGHT;
     let impact = 0.5 * body.mass() * BOUNCE_SPEED * BOUNCE_SPEED;
     // The kinetic energy over the first step: none of the pad's force yet.
@@ -717,8 +750,11 @@ fn bounce_readings<E: Executor>(fixture: &Coupled, stepper: &Stepper<E>) -> Boun
         offset += 0.5 * body.mass() * s.dt * s.dt * vec3_dot(s.acceleration, s.acceleration);
         running.insert(s.step, offset);
         let predicted = [s.predicted.tx, s.predicted.ty, s.predicted.tz];
-        gap = gap.max(vec3_length(vec3_sub(predicted, position(&s.state))));
-        unpredicted = unpredicted.max(s.dt * s.dt * vec3_length(s.force) / body.mass());
+        gap = max_or_nan(gap, vec3_length(vec3_sub(predicted, position(&s.state))));
+        unpredicted = max_or_nan(
+            unpredicted,
+            s.dt * s.dt * vec3_length(s.force) / body.mass(),
+        );
     }
     let (mut books, mut system, mut closed) = (0.0_f64, 0.0_f64, 0.0_f64);
     for read in stepper.samples() {
@@ -728,10 +764,12 @@ fn bounce_readings<E: Executor>(fixture: &Coupled, stepper: &Stepper<E>) -> Boun
             body.kinetic_energy(&at.state) - kinetic_start,
         );
         let book = kinetic + m.obstacle_work;
-        books = books.max(book.abs());
-        closed = closed.max((book + running[&read.step]).abs());
-        system = system
-            .max((kinetic + m.half_step_internal_energy + m.kinetic_energy + m.damping_loss).abs());
+        books = max_or_nan(books, book.abs());
+        closed = max_or_nan(closed, (book + running[&read.step]).abs());
+        system = max_or_nan(
+            system,
+            (kinetic + m.half_step_internal_energy + m.kinetic_energy + m.damping_loss).abs(),
+        );
     }
     println!(
         "  books + offset at worst {:.2e} of the impact energy; the pad met the body {gap:.2e} m from where it went, \

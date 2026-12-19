@@ -4,7 +4,11 @@
 
 #![allow(clippy::unwrap_used, clippy::float_cmp, clippy::cast_precision_loss)]
 
+mod common;
+
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
+
+use common::max_or_nan;
 
 use sim_soft_explicit::ExplicitModel;
 use sim_soft_explicit::executor::{Obstacle, Snapshot};
@@ -72,7 +76,7 @@ fn a_ripple_as_long_as_the_node_spacing_averages_out() {
             (x, 1.0 + (TAU * mid / spacing).sin())
         })
         .collect();
-    let raw = samples.iter().map(|&(_, f)| f).fold(0.0, f64::max);
+    let raw = samples.iter().map(|&(_, f)| f).fold(0.0, max_or_nan);
     assert!(raw > 1.99, "{raw}");
     // Three whole periods hold no net ripple.
     let peak = travel_peak(0.0, &samples, 3.0 * spacing).unwrap();
@@ -364,7 +368,11 @@ fn a_uniform_pressure_reads_its_pressure_on_an_irregular_mesh() {
     );
     // Its centre is at least a patch radius from the slab's edge.
     let radius = (PROBE_AREA / PI).sqrt();
-    assert!(patch.centre[0].abs().max(patch.centre[1].abs()) < 0.03 - radius);
+    assert!(
+        max_or_nan(patch.centre[0].abs(), patch.centre[1].abs()) < 0.03 - radius,
+        "patch centre {:?} must stay finite and away from the edge",
+        patch.centre
+    );
     // A patch at the corner holds a quarter of one.
     let corner = contact.patch_at(PROBE_AREA, [-0.03, -0.03, 0.0]);
     assert!((corner / 250.0 - 1.0).abs() < 1e-3, "{corner}");
@@ -437,7 +445,7 @@ fn on_a_coarse_mesh_the_peak_can_centre_on_a_triangle() {
     let on_nodes = pressed
         .iter()
         .map(|&v| contact.patch_at(PROBE_AREA, contact.positions()[v as usize]))
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     assert!(
         peak.pressure > 1.01 * on_nodes,
         "{} vs {on_nodes}",
@@ -460,7 +468,7 @@ fn on_a_coarse_mesh_the_peak_can_centre_on_a_triangle() {
     let on_nodes = pressed[..2]
         .iter()
         .map(|&v| contact.patch_at(PROBE_AREA, contact.positions()[v as usize]))
-        .fold(0.0, f64::max);
+        .fold(0.0, max_or_nan);
     assert!(
         peak.pressure > 1.01 * on_nodes,
         "{} vs {on_nodes}",

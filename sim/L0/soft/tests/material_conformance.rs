@@ -11,6 +11,9 @@
 //! forms `F − F⁻ᵀ`, `ln det F` and `I₁ − 3` directly, so near rest its rounding is that of the moduli, not of the
 //! small stress. A dropped term reads far past it (`a_dropped_yeoh_term_is_seen`).
 
+mod common;
+
+use common::{max_or_nan, min_or_nan};
 use nalgebra::Matrix3;
 use sim_soft::{InversionHandling, Material, NeoHookean, Yeoh};
 use sim_soft_explicit::f64 as shared;
@@ -123,11 +126,14 @@ fn worst_excess(law: &dyn Material, moduli: (f64, f64, f64), gradients: &[Matrix
         let expected = law.first_piola(f);
         let off = |stress: [f64; 9]| {
             (0..9).fold(0.0_f64, |most, k| {
-                most.max((expected[(k / 3, k % 3)] - stress[k]).abs())
+                max_or_nan(most, (expected[(k / 3, k % 3)] - stress[k]).abs())
             })
         };
-        let stress = off(shared::first_piola(h, material)).max(off(split_stress(h, material)));
-        worst = worst.max(energy.max(stress) / bar(f, moduli));
+        let stress = max_or_nan(
+            off(shared::first_piola(h, material)),
+            off(split_stress(h, material)),
+        );
+        worst = max_or_nan(worst, max_or_nan(energy, stress) / bar(f, moduli));
     }
     worst
 }
@@ -141,7 +147,9 @@ fn yeohs_energy_and_stress_are_the_shared_maths() {
         .iter()
         .fold((f64::INFINITY, 0.0_f64), |(low, high), f| {
             let stretches = f.singular_values();
-            (low.min(stretches.min()), high.max(stretches.max()))
+            let s_min = stretches.iter().copied().fold(f64::INFINITY, min_or_nan);
+            let s_max = stretches.iter().copied().fold(0.0_f64, max_or_nan);
+            (min_or_nan(low, s_min), max_or_nan(high, s_max))
         });
     eprintln!("MARGIN principal stretches drawn from {least:.3} to {most:.3}");
     assert!(
