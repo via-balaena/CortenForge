@@ -4605,11 +4605,8 @@ fn applies_to_crate(crate_name: &str) -> bool {
     // workspace-internal Bevy helper consumed by cf-viewer + sim-bevy +
     // sim-bevy-soft; same exemption shape.
     //
-    // NOT exempt — classified as SDK library tiers so Layer Integrity governs
-    // them: cf-device-types → L0 (the `bevy` feature tiers up to L1) and
-    // cf-scan-prep-core → L0-io. They carry tier metadata and are intentionally
-    // absent from this list. `cortenforge-lab` (`tier = "App"`) is likewise
-    // governed by the App sink rule.
+    // NOT exempt — `cortenforge-lab` (`tier = "App"`) is governed by the App
+    // sink rule.
     // cf-osim + cf-anthro + cf-msk-fit + cf-msk-lib
     // + cf-mjcf-emit (the musculoskeletal-builder arc; Mission deliverable #4 —
     // OpenSim→IR bridge, scan landmark detection, place/scale/articulate, the
@@ -7039,11 +7036,8 @@ serde = \"1\"
         assert!(applies_to_crate("cf-spatial"));
         assert!(applies_to_crate("cf-design"));
         assert!(applies_to_crate("cortenforge-cli"));
-        // App-tier interactive showcase and dual-use SDK library crates are
-        // in-scope so Layer Integrity governs them.
+        // App-tier interactive showcase is in-scope so Layer Integrity governs it.
         assert!(applies_to_crate("cortenforge-lab"));
-        assert!(applies_to_crate("cf-device-types"));
-        assert!(applies_to_crate("cf-scan-prep-core"));
     }
 
     #[test]
@@ -7069,8 +7063,7 @@ serde = \"1\"
         // cf-viewer is a workspace tool with the cf- prefix; explicit
         // exemption per docs/VIEWER_DESIGN.md Q1 + Q8 locks. cf-bevy-common
         // is the C2b factor-out: workspace-internal Bevy helper, same
-        // exemption shape. (cf-scan-prep-core and cf-device-types are
-        // classified SDK library tiers — see the in-scope test.)
+        // exemption shape.
         assert!(!applies_to_crate("cf-viewer"));
         assert!(!applies_to_crate("cf-bevy-common"));
         // cf-mesh-paint: repo-root Bevy paint plugin, sibling of cf-bevy-common.

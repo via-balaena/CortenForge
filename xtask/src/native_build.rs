@@ -186,16 +186,6 @@ const ALLOWED: &[Allowed] = &[
             "links the system C++ runtime on macOS to call its atomic wait; it has no build script",
     },
     Allowed {
-        name: "blake3",
-        signals: &[Tool("cc")],
-        why: "C and assembly SIMD code, built with cc",
-    },
-    Allowed {
-        name: "objc-sys",
-        signals: &[Links],
-        why: "links the system Objective-C runtime on macOS",
-    },
-    Allowed {
         name: "rayon-core",
         signals: &[Links],
         why: "its `links` key only keeps a second copy out of a build; it builds no native code",
@@ -214,11 +204,6 @@ const ALLOWED: &[Allowed] = &[
         name: "windows_x86_64_msvc",
         signals: &[Prebuilt],
         why: "an import library for Windows system DLLs",
-    },
-    Allowed {
-        name: "x11-dl",
-        signals: &[Tool("pkg-config")],
-        why: "asks pkg-config where X11 is, and loads it at run time",
     },
 ];
 

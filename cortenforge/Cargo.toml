@@ -13,10 +13,9 @@ rust-version.workspace = true
 # The SDK public surface. Aggregates the whole headless spine — including the
 # L1 `sim-coupling` keystone (via the `sim` umbrella) — so the facade is itself
 # L1. It stays deliberately Bevy-free and GPU-free: it re-exports only headless
-# crates (the `sim`/`mesh` umbrellas exclude every Bevy/wgpu crate, and
-# cf-device-types is pulled WITHOUT its optional `bevy` feature), so the facade
-# and every app compiling against it stay headless. Bevy-freedom is enforced at
-# the leaf crates' own tiers (sim-core, mesh-*, … ban bevy/winit).
+# crates (the `sim`/`mesh` umbrellas exclude every Bevy/wgpu crate), so the
+# facade and every app compiling against it stay headless. Bevy-freedom is
+# enforced at the leaf crates' own tiers (sim-bridge, mesh-*, … ban bevy/winit).
 [package.metadata.cortenforge]
 tier = "L1"
 
@@ -34,7 +33,7 @@ default = ["sim", "mesh", "fabrication"]
 sim = ["dep:sim", "dep:cf-geometry", "dep:cf-spatial"]
 # The mesh-processing toolkit — `cortenforge::mesh`.
 mesh = ["dep:mesh"]
-# The design → fabrication path (`cf_design` / scan-prep / device types / …).
+# The design → fabrication path (`cf_design`).
 # Also activates the shared geometry kernels the design kernel builds on.
 # ⚠ `cf-cast` is NOT here for now. It was held out because cf-cast used to
 # build a C++ kernel; that kernel is now pure Rust (`manifold-rust`, see
@@ -42,9 +41,6 @@ mesh = ["dep:mesh"]
 # an app depends on it directly.
 fabrication = [
     "dep:cf-design",
-    "dep:cf-cap-planes",
-    "dep:cf-device-types",
-    "dep:cf-scan-prep-core",
     "dep:cf-geometry",
     "dep:cf-spatial",
 ]
@@ -77,10 +73,3 @@ cf-spatial = { workspace = true, optional = true }
 # --- Design & fabrication ---
 # Re-exported as `cortenforge::cf_design` — implicit-surface design kernel.
 cf-design = { workspace = true, optional = true }
-# Re-exported as `cortenforge::cf_cap_planes` — cap-plane parsing.
-cf-cap-planes = { workspace = true, optional = true }
-# Re-exported as `cortenforge::cf_device_types` — device-design domain types.
-# Its `bevy` feature is intentionally NOT enabled — the facade stays headless.
-cf-device-types = { workspace = true, optional = true }
-# Re-exported as `cortenforge::cf_scan_prep_core` — headless scan-prep.
-cf-scan-prep-core = { workspace = true, optional = true }

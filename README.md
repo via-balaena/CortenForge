@@ -26,7 +26,7 @@ CortenForge is general-purpose research and engineering software, provided **AS 
 | **Soft-body physics** | sim-soft, sim-coupling, sim-autograd | Hyperelastic FEM (Neo-Hookean / Yeoh), SDF→tet meshing, contact, soft↔rigid coupling, tape autograd |
 | **Design** | cf-design, cf-geometry, cf-spatial | SDF primitives, smooth booleans, mechanism assembly, MJCF + STL export |
 | **Mesh** | mesh-io, mesh-repair, mesh-sdf + 8 more | STL/OBJ/PLY/3MF I/O, repair, offset, shell, lattice, print validation |
-| **Scan → fabrication** | cf-scan-prep-core, cf-cast, mesh-printability | Scan cleanup, multi-material mold generation, printability gating |
+| **Fabrication** | cf-cast, mesh-printability | Multi-material mold generation, printability gating |
 
 Pure Rust with no framework dependencies in the physics and mesh cores. The mold-CSG stage in `cf-cast` runs Manifold through `manifold-rust`, a pure-Rust port, so building it compiles no C or C++; the facade still leaves `cf-cast` out until it is published. Layer-0 crates are checked against `wasm32-unknown-unknown` by the quality gate.
 
@@ -43,7 +43,7 @@ cortenforge = { git = "https://github.com/via-balaena/CortenForge" }
 ```rust
 use cortenforge::sim;   // rigid + soft physics, soft↔rigid coupling, RL/opt
 use cortenforge::mesh;  // load / repair / measure / print meshes
-use cortenforge::{cf_design, cf_scan_prep_core};
+use cortenforge::cf_design;
 ```
 
 ```bash
