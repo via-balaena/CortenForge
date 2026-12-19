@@ -949,11 +949,10 @@ where
     ///
     /// **With friction** (a nonzero `friction_mu`), pass `Some(x_prev)`: `None`
     /// panics (see [`SolverConfig::friction_mu`](crate::solver::SolverConfig::friction_mu)).
-    /// The tangent `A` then includes
-    /// friction, but the right-hand side is still only the two inertia terms
-    /// above. Under friction `x_prev` also enters the friction residual; the
-    /// reverse grip methods ([`Self::trajectory_step_vjp_grip`] and its
-    /// siblings) include that term, and this method leaves it out.
+    /// Both the tangent `A` (including the Woodbury `∂λⁿ/∂x` correction) and the
+    /// right-hand side (`(M/Δt²)·dx_prev + ∇²D·dx_prev + (M/Δt)·dv_prev`) then
+    /// include friction's dependence on `x_prev`, matching the reverse-mode grip
+    /// VJPs ([`Self::trajectory_step_vjp_grip`] and its siblings).
     // `dx_prev`/`dv_prev` are the perturbations of `x_prev`/`v_prev`; the
     // parallel naming is the clearest scheme (renaming would obscure the pair).
     #[allow(clippy::similar_names)]
@@ -973,16 +972,38 @@ where
         );
         let dt2 = dt * dt;
         // RHS_free = −(∂r/∂x_prev·dx_prev + ∂r/∂v_prev·dv_prev)_free
-        //          = ((M/Δt²)·dx_prev + (M/Δt)·dv_prev)_free.
-        // NOTE: under friction xᵗ = x_prev also enters ∂r/∂x_prev (a friction RHS term not
-        // yet included here — PR2 gates material + pose; `x_prev` threads the adjoint A).
-        let rhs: Vec<f64> = self
+        //          = ((M/Δt²)·dx_prev + (M/Δt)·dv_prev)_free + friction_xprev_term.
+        let mut rhs: Vec<f64> = self
             .free_dof_indices
             .iter()
             .map(|&i| {
                 self.mass_per_dof[i] / dt2 * dx_prev[i] + self.mass_per_dof[i] / dt * dv_prev[i]
             })
             .collect();
+        // Under friction, `x_start = x_prev + Δ_surf` makes the friction residual
+        // depend on `x_prev` (`∂(∇D_v)/∂x_prev = −∇²D_v`), so `−∂r/∂x_prev·dx_prev`
+        // gains `+∇²D_v·dx_prev_v` over free axes (masking constrained/roller axes
+        // to zero so this matches `TrajectoryStepVjp::vjp`'s `P_free·∇²D_v·P_free`).
+        if self.config.friction_mu != 0.0
+            && let Some(xp) = x_prev
+        {
+            for (v, _grad, hess) in self.friction_blocks(x_final, xp, dt) {
+                let dx_at = |axis: usize| {
+                    if self.full_to_free_idx[3 * v + axis].is_some() {
+                        dx_prev[3 * v + axis]
+                    } else {
+                        0.0
+                    }
+                };
+                let dx_v = Vec3::new(dx_at(0), dx_at(1), dx_at(2));
+                let f_term = hess * dx_v;
+                for axis in 0..3 {
+                    if let Some(fi) = self.full_to_free_idx[3 * v + axis] {
+                        rhs[fi] += f_term[axis];
+                    }
+                }
+            }
+        }
         self.solve_free_and_scatter(x_final, x_prev, dt, rhs)
     }
 

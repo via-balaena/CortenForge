@@ -11,11 +11,10 @@
 //! alias `R`. Each file is compiled twice here:
 //!
 //! - [`f32`](mod@f32), what the GPU runs and the CPU executor's working precision;
-//! - [`f64`](mod@f64), the reference that says whether `f32` is enough;
+//! - [`f64`](mod@f64), the reference that says whether `f32` is enough.
 //!
-//! and translated once into [`SHARED_WGSL`] for the GPU executor. A freshness
-//! test regenerates that WGSL and fails, naming the command, if the committed
-//! file is stale.
+//! `sim-wgsl-gen`'s PTX backend translates these sources and `src/kernels/explicit.rs`
+//! into CUDA PTX consumed by `sim-cuda`.
 //!
 //! What the shared math holds:
 //!
@@ -112,7 +111,3 @@ pub mod f64 {
     include!("shared/contact.rs");
     include!("kernels/explicit.rs");
 }
-
-/// The shared math as WGSL, generated from `src/shared/` by `sim-wgsl-gen`
-/// with `R` as `f32`. The GPU executor prepends it to its entry points.
-pub const SHARED_WGSL: &str = include_str!("shared.wgsl");

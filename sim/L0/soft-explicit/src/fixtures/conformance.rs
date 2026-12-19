@@ -4,8 +4,8 @@
 //! given, deformed 1–10 % unless named; and the margins each asserts from the
 //! CPU's state, clear of where an output jumps.
 //!
-//! Every executor's conformance suite runs these: `sim-gpu`'s against the CPU
-//! executor at f32 within a bar, `sim-cuda`'s bit for bit.
+//! Every executor's conformance suite runs these (`sim-cuda` bit for bit
+//! against the CPU executor at f32).
 
 use crate::executor::{Obstacle, PhaseOutputs, Snapshot};
 use crate::f64::{Material, Pose, SdfGridLayout};

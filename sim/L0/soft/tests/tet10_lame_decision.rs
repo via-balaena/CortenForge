@@ -1604,8 +1604,8 @@ fn classify(rel_err: f64) -> Verdict {
 ///   incompressibility, that question is still open.
 /// - **Static, therefore mass-blind** (`STATIC_DT`): says nothing about the
 ///   Tet10 HRZ lumped mass, which is rung 7's dynamics gate.
-/// - **Forward path only.** The differentiable path stays `N == 4`-guarded
-///   until rung 7; no adjoint channel is exercised here.
+/// - **Forward path only.** No adjoint channel is exercised by this static
+///   convergence gate (Tet10 frictionless adjoint channels are tested separately).
 /// - **ν = 0.49, not 0.499.** Untested under this harness.
 /// - **Demand #1 is untouched** — the ~9 % Tet4 curved-contact-patch floor
 ///   (#676) is rung 6d, deferred, and no reading here bears on it.

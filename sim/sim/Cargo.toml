@@ -21,8 +21,8 @@ categories = ["science", "simulation"]
 
 # Aggregates the L0/L0-io/L0-integration sim libraries plus the L1 coupling
 # keystone, so the umbrella itself is L1. It is deliberately Bevy-free and
-# GPU-free: sim-soft is pulled WITHOUT its `gpu-probe` feature, and sim-gpu
-# (hard wgpu dep) plus every `sim/L1/bevy*` crate are excluded.
+# GPU-free: sim-gpu (hard wgpu dep), sim-cuda, and every `sim/L1/bevy*`
+# crate are excluded.
 [package.metadata.cortenforge]
 tier = "L1"
 

@@ -9,8 +9,8 @@
 //! solve (with the collider drift) → gripped contact wrench (force + off-COM moment) → rigid
 //! step.
 //!
-//! Forward-only (`PR3a`): the friction-coupled GRADIENT is `PR3b`. See
-//! `docs/keystone/friction_recon.md`.
+//! Forward-only gate; friction-coupled gradients are tested in `friction_gradient_paths.rs`
+//! and `friction_coupled_trajectory_gradient.rs`. See `docs/keystone/friction_recon.md`.
 
 // A missing/malformed fixture (MJCF load, body index) surfaces as a test panic — the
 // canonical fixture idiom in this workspace's integration tests.

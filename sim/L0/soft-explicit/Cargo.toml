@@ -40,8 +40,7 @@ thiserror = { workspace = true }
 rayon = { workspace = true }
 
 [dev-dependencies]
-# Regenerates the shared math's WGSL in the freshness test, and emits it as PTX
-# in the PTX test.
+# Emits the shared math and kernels as PTX in the PTX translation test.
 sim-wgsl-gen = { workspace = true }
 # The dense eigensolve the power iteration is checked against.
 nalgebra = { workspace = true }

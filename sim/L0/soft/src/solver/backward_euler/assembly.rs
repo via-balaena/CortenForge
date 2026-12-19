@@ -357,8 +357,8 @@ where
             // loud rather than silently apply a wrong per-node friction.
             assert!(
                 !matches!(pair, crate::contact::ContactPair::Face { .. }),
-                "Tet10 face contact with friction (μ = {mu}) is not reconciled — rung 8b ships \
-                 face contact frictionless (set friction_mu = 0); face-friction is a deferred rung",
+                "Tet10 face contact with friction (μ = {mu}) is not supported \
+                 (set friction_mu = 0)",
             );
             for (vid, force) in self.contact.gradient(pair, &positions).contributions {
                 let lambda = force.norm(); // |∇E_contact| = the normal-force magnitude λⁿ
@@ -667,9 +667,9 @@ where
     /// matvec has no `fbar_cache` branch — it always contracts the plain per-element
     /// tangent. This is currently sound because its only consumer (the Dirichlet-reaction
     /// sensitivity) also routes through [`factor_at_position`](Self::factor_at_position),
-    /// which asserts `!config.fbar` (forward-only, PR1) — so no F-bar gradient escapes.
-    /// **PR2 (the differentiability leaf) must make this F-bar-aware** (contract the
-    /// F-bar tangent, e.g. via `FbarCache::tangent_matvec`) before lifting that guard,
+    /// which asserts `!config.fbar` — so no F-bar gradient escapes. Any future F-bar
+    /// differentiability work must make this matvec F-bar-aware (contract the F-bar
+    /// tangent, e.g. via `FbarCache::tangent_matvec`) before lifting that guard,
     /// or the reaction sensitivity would be silently plain-tangent under F-bar.
     //
     // Lint allows mirror `assemble_free_hessian_triplets` (the loop this contracts):

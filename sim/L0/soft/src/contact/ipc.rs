@@ -496,50 +496,60 @@ impl ContactModel for IpcRigidContact {
         positions: &[Vec3],
         twist: RigidTwist,
     ) -> ContactGradient {
-        let ContactPair::Vertex {
-            vertex_id,
-            primitive_id,
-        } = pair
-        else {
-            // Unreachable in the current wiring: the rigid-pose (keystone)
-            // derivative is called only by the coupling pose-sensitivity, which
-            // runs on Tet4 meshes → `active_pairs` emits only `Vertex` pairs, so
-            // a `Face` pair never reaches here. Face rigid-pose is a separate
-            // adjoint channel deferred to a later rung (rung 8b ships the
-            // frictionless soft-side face barrier + its soft adjoint only); fail
-            // loud rather than return a silently-zero pose gradient.
-            unreachable!(
-                "ContactPair::Face rigid-pose derivative is unreachable (coupling pose path is \
-                 Tet4-only); face-pose reconciliation is a deferred rung"
-            )
-        };
-        let (vertex_id, primitive_id) = (*vertex_id, *primitive_id);
-        let p = Point3::from(positions[vertex_id as usize]);
-        let prim = &self.primitives[primitive_id as usize];
-        let sd = prim.eval(p);
-        self.barrier(sd).map_or_else(ContactGradient::default, |c| {
-            // Under an infinitesimal rigid motion (spatial twist `(ω, v)`; the
-            // primitive's velocity at the fixed world point `p` is `u = v + ω×p`)
-            // the per-vertex residual derivative is
-            // `d²E/dsd²·(∂sd/∂s)·n̂ + (dE/dsd)·δn̂` (`d²E/dsd² = κ·b''`), with
-            //   `∂sd/∂s = p·(ω×n̂) − v·n̂`   (= `−u·n̂`)
-            //   `δn̂     = ω×n̂ − H·u`        (`H = ∇²sd`, the [`Sdf::hessian`])
-            // The normal both ROTATES with the primitive (`ω×n̂`) and CONVECTS as
-            // the contact point slides over a CURVED primitive (`−H·u`, rung 8c —
-            // reconciled with `PenaltyRigidContact`). For a PLANE `H = 0` and a
-            // pure translation `ω = 0`, recovering `κ·b''·(−n̂·dir)·n̂` exactly.
-            let n = prim.grad(p);
-            let omega_x_n = twist.angular.cross(&n);
-            let dsd = p.coords.dot(&omega_x_n) - twist.linear.dot(&n);
-            let u = twist.linear + twist.angular.cross(&p.coords);
-            let dn = omega_x_n - prim.hessian(p) * u;
-            ContactGradient {
-                contributions: vec![(
-                    vertex_id,
-                    c.d2_energy_d_sd2 * dsd * n + c.d_energy_d_sd * dn,
-                )],
+        match pair {
+            ContactPair::Vertex {
+                vertex_id,
+                primitive_id,
+            } => {
+                let (vertex_id, primitive_id) = (*vertex_id, *primitive_id);
+                let p = Point3::from(positions[vertex_id as usize]);
+                let prim = &self.primitives[primitive_id as usize];
+                let sd = prim.eval(p);
+                self.barrier(sd).map_or_else(ContactGradient::default, |c| {
+                    // Under an infinitesimal rigid motion (spatial twist `(ω, v)`; the
+                    // primitive's velocity at the fixed world point `p` is `u = v + ω×p`)
+                    // the per-vertex residual derivative is
+                    // `d²E/dsd²·(∂sd/∂s)·n̂ + (dE/dsd)·δn̂` (`d²E/dsd² = κ·b''`), with
+                    //   `∂sd/∂s = p·(ω×n̂) − v·n̂`   (= `−u·n̂`)
+                    //   `δn̂     = ω×n̂ − H·u`        (`H = ∇²sd`, the [`Sdf::hessian`])
+                    // The normal both ROTATES with the primitive (`ω×n̂`) and CONVECTS as
+                    // the contact point slides over a CURVED primitive (`−H·u`, rung 8c —
+                    // reconciled with `PenaltyRigidContact`). For a PLANE `H = 0` and a
+                    // pure translation `ω = 0`, recovering `κ·b''·(−n̂·dir)·n̂` exactly.
+                    let n = prim.grad(p);
+                    let omega_x_n = twist.angular.cross(&n);
+                    let dsd = p.coords.dot(&omega_x_n) - twist.linear.dot(&n);
+                    let u = twist.linear + twist.angular.cross(&p.coords);
+                    let dn = omega_x_n - prim.hessian(p) * u;
+                    ContactGradient {
+                        contributions: vec![(
+                            vertex_id,
+                            c.d2_energy_d_sd2 * dsd * n + c.d_energy_d_sd * dn,
+                        )],
+                    }
+                })
             }
-        })
+            ContactPair::Face {
+                nodes,
+                primitive_id,
+                rest_area,
+            } => {
+                // Surface-integrated rigid-pose derivative over all six P2 face nodes:
+                // same per-Gauss-point traction derivative as the vertex path, weighted
+                // by `A_rest · ŵ_q · N_i(ξ_q)`.
+                let nodes6 = Self::gather_face(nodes, positions);
+                let d = face::face_pose_residual_derivative(
+                    &nodes6,
+                    *rest_area,
+                    twist.angular,
+                    twist.linear,
+                    self.face_eval(*primitive_id),
+                );
+                ContactGradient {
+                    contributions: (0..6).map(|i| (nodes[i], d[i])).collect(),
+                }
+            }
+        }
     }
 
     fn normal_curvature(&self, pair: &ContactPair, positions: &[Vec3]) -> Matrix3<f64> {
@@ -889,6 +899,209 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Face pose derivative on a sphere matches central FD of `gradient` under
+    /// both a linear translation and an angular twist (rigid rotation of the
+    /// off-origin sphere), gating both `b''·(∂sd/∂s)·n̂` and `b'·(ω×n̂ − H·u)`
+    /// across all six P2 face nodes.
+    #[test]
+    fn face_pose_derivative_matches_fd_on_sphere_translation_and_rotation() {
+        let centre = Vec3::new(0.02, -0.015, 0.0);
+        // Six-node flat P2 triangle hovering inside the barrier band above the sphere.
+        let z = SPHERE_R + 0.018;
+        let c0 = Vec3::new(0.005, -0.010, z);
+        let c1 = Vec3::new(0.038, -0.006, z + 0.002);
+        let c2 = Vec3::new(0.014, 0.022, z - 0.001);
+        let nodes = [
+            c0,
+            c1,
+            c2,
+            0.5 * (c0 + c1),
+            0.5 * (c1 + c2),
+            0.5 * (c0 + c2),
+        ];
+        let face = [0_u32, 1, 2, 3, 4, 5];
+        let rest_area = IpcRigidContact::face_rest_area(&face, &nodes);
+        let pair = ContactPair::Face {
+            nodes: face,
+            primitive_id: 0,
+            rest_area,
+        };
+        let sphere = |offset: Vec3| TranslatedSdf {
+            inner: SphereSdf { radius: SPHERE_R },
+            offset,
+        };
+        let contact = IpcRigidContact::with_params(vec![sphere(centre)], SP_KAPPA, SP_DHAT);
+        let eps = 1e-7;
+
+        // (1) Pure translation along an oblique axis.
+        let dir = Vec3::new(0.4, -0.6, 0.7).normalize();
+        let an_lin = contact
+            .pose_residual_derivative(&pair, &nodes, RigidTwist::translation(dir))
+            .contributions;
+        let grad_at = |offset: Vec3| -> Vec<(VertexId, Vec3)> {
+            IpcRigidContact::with_params(vec![sphere(offset)], SP_KAPPA, SP_DHAT)
+                .gradient(&pair, &nodes)
+                .contributions
+        };
+        let gp = grad_at(centre + eps * dir);
+        let gm = grad_at(centre - eps * dir);
+        let mut max_diff = 0.0_f64;
+        let mut max_mag = 0.0_f64;
+        for i in 0..6 {
+            assert_eq!(an_lin[i].0, face[i], "node id ordering must match face");
+            let fd = (gp[i].1 - gm[i].1) / (2.0 * eps);
+            for d in 0..3 {
+                assert!(
+                    an_lin[i].1[d].is_finite() && fd[d].is_finite(),
+                    "face translation pose deriv non-finite at node {i} axis {d}"
+                );
+                max_diff = max_diff.max((an_lin[i].1[d] - fd[d]).abs());
+                max_mag = max_mag.max(fd[d].abs());
+            }
+        }
+        assert!(
+            max_mag > 1.0,
+            "face translation pose deriv must be non-trivial"
+        );
+        assert!(
+            max_diff < 1e-5 * max_mag,
+            "face translation pose deriv must match FD: {max_diff:e} vs {max_mag:e}"
+        );
+
+        // (2) General spatial twist (rotation around origin + translation): rotating
+        // a sphere around the world origin moves its centre by `R(ε·ω)·c`, and
+        // spherical symmetry means the rotated sphere equals `TranslatedSdf` at `R(ε·ω)·c`.
+        let omega = Vec3::new(0.7, -0.5, 0.3);
+        let linear = Vec3::new(-0.2, 0.3, 0.5);
+        let twist = RigidTwist {
+            angular: omega,
+            linear,
+        };
+        let an_tw = contact
+            .pose_residual_derivative(&pair, &nodes, twist)
+            .contributions;
+        let rot = |angle: f64| nalgebra::Rotation3::from_scaled_axis(angle * omega);
+        let plus_tw = grad_at(rot(eps) * centre + eps * linear);
+        let minus_tw = grad_at(rot(-eps) * centre - eps * linear);
+        let mut max_diff_tw = 0.0_f64;
+        let mut max_mag_tw = 0.0_f64;
+        for i in 0..6 {
+            let fd = (plus_tw[i].1 - minus_tw[i].1) / (2.0 * eps);
+            for d in 0..3 {
+                assert!(
+                    an_tw[i].1[d].is_finite() && fd[d].is_finite(),
+                    "face twist pose deriv non-finite at node {i} axis {d}"
+                );
+                max_diff_tw = max_diff_tw.max((an_tw[i].1[d] - fd[d]).abs());
+                max_mag_tw = max_mag_tw.max(fd[d].abs());
+            }
+        }
+        assert!(
+            max_mag_tw > 1.0,
+            "face twist pose deriv must be non-trivial"
+        );
+        assert!(
+            max_diff_tw < 1e-5 * max_mag_tw,
+            "face twist pose deriv must match FD: {max_diff_tw:e} vs {max_mag_tw:e}"
+        );
+    }
+
+    /// Rotating a rigid plane around an off-face axis checks the `ω × n̂` term on
+    /// `ContactPair::Face` where `∇²sd = 0` (pure normal rotation + lever-arm gap change).
+    #[test]
+    fn face_pose_derivative_matches_fd_on_rotating_plane() {
+        let normal0 = Vec3::new(0.0, 0.0, 1.0);
+        let offset0 = 0.0;
+        let z = 0.35 * SP_DHAT;
+        let c0 = Vec3::new(0.04, -0.02, z);
+        let c1 = Vec3::new(0.08, -0.01, z + 0.002);
+        let c2 = Vec3::new(0.05, 0.03, z - 0.001);
+        let nodes = [
+            c0,
+            c1,
+            c2,
+            0.5 * (c0 + c1),
+            0.5 * (c1 + c2),
+            0.5 * (c0 + c2),
+        ];
+        let face = [0_u32, 1, 2, 3, 4, 5];
+        let rest_area = IpcRigidContact::face_rest_area(&face, &nodes);
+        let pair = ContactPair::Face {
+            nodes: face,
+            primitive_id: 0,
+            rest_area,
+        };
+        let plane_at = |angle: f64, omega: Vec3, linear: Vec3| {
+            let r = nalgebra::Rotation3::from_scaled_axis(angle * omega);
+            let n = r * normal0;
+            // Origin of plane moves by `angle * linear`; `sd(p) = n·(p - angle·linear) - offset0`.
+            let offset = offset0 + n.dot(&(angle * linear));
+            super::super::rigid::RigidPlane::new(n, offset)
+        };
+        let omega = Vec3::new(0.6, -0.8, 0.2);
+        let linear = Vec3::new(0.1, -0.2, 0.4);
+        let contact =
+            IpcRigidContact::with_params(vec![plane_at(0.0, omega, linear)], SP_KAPPA, SP_DHAT);
+        let an = contact
+            .pose_residual_derivative(
+                &pair,
+                &nodes,
+                RigidTwist {
+                    angular: omega,
+                    linear,
+                },
+            )
+            .contributions;
+        let eps = 1e-7;
+        let gp =
+            IpcRigidContact::with_params(vec![plane_at(eps, omega, linear)], SP_KAPPA, SP_DHAT)
+                .gradient(&pair, &nodes)
+                .contributions;
+        let gm =
+            IpcRigidContact::with_params(vec![plane_at(-eps, omega, linear)], SP_KAPPA, SP_DHAT)
+                .gradient(&pair, &nodes)
+                .contributions;
+        let mut max_diff = 0.0_f64;
+        let mut max_mag = 0.0_f64;
+        for i in 0..6 {
+            let fd = (gp[i].1 - gm[i].1) / (2.0 * eps);
+            for d in 0..3 {
+                assert!(
+                    an[i].1[d].is_finite() && fd[d].is_finite(),
+                    "plane face pose deriv non-finite at node {i} axis {d}"
+                );
+                max_diff = max_diff.max((an[i].1[d] - fd[d]).abs());
+                max_mag = max_mag.max(fd[d].abs());
+            }
+        }
+        assert!(max_mag > 1.0, "plane face pose deriv must be non-trivial");
+        assert!(
+            max_diff < 1e-5 * max_mag,
+            "plane face pose deriv must match FD: {max_diff:e} vs {max_mag:e}"
+        );
+
+        // Inactive face (all Gauss points outside d̂) returns exact finite zeros.
+        let far_nodes = nodes.map(|p| p + Vec3::new(0.0, 0.0, 10.0 * SP_DHAT));
+        let inactive = contact
+            .pose_residual_derivative(
+                &pair,
+                &far_nodes,
+                RigidTwist {
+                    angular: omega,
+                    linear,
+                },
+            )
+            .contributions;
+        assert_eq!(inactive.len(), 6, "face pose deriv emits all 6 face nodes");
+        for (_, v) in &inactive {
+            assert_eq!(
+                *v,
+                Vec3::zeros(),
+                "inactive face must contribute exact zero"
+            );
         }
     }
 }

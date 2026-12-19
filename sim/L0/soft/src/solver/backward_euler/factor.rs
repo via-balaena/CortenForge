@@ -442,6 +442,35 @@ where
         FactoredFreeTangent::symmetric(FactorInner::Lu(Box::new(lu)))
     }
 
+    /// Enforce the shared adjoint-differentiability guards before factoring an IFT
+    /// tangent (used by [`Self::factor_at_position`], [`Self::try_factor_at_position`],
+    /// and [`super::reduced::ReducedNewtonSolver::adjoint`]).
+    pub(super) fn assert_adjoint_supported(&self, x_prev: Option<&[f64]>) {
+        assert!(
+            !self.config.fbar,
+            "F-bar differentiable gradients are not yet supported: the adjoint tangent \
+             is F-bar-consistent, but the adjoint RHS assembly (material-parameter and \
+             reaction channels) still evaluates at unmodified F rather than F*, so a \
+             gradient here would be silently wrong. Use `replay_step` or `try_replay_step` \
+             for forward-only F-bar solves."
+        );
+        let mu = self.config.friction_mu;
+        assert!(
+            mu == 0.0 || N == 4,
+            "Tet10 friction-exact gradients are not yet supported: the frictionless Tet10 \
+             adjoint is validated, but the friction Woodbury path has no Tet10 FD coverage \
+             yet, so a gradient here would be unverified. Use a frictionless Tet10 solve, \
+             or Tet4; got N={N}, mu={mu}."
+        );
+        assert!(
+            mu == 0.0 || x_prev.is_some(),
+            "friction-exact gradient requested without x_prev: the friction adjoint needs the \
+             step-start position xᵗ (= x_prev) to assemble the asymmetric ∂λⁿ/∂x correction. \
+             Pass `Some(x_prev)` on forward sensitivities or `ReducedNewtonSolver::adjoint`, \
+             or use the `trajectory_step_vjp_grip*` builders for reverse-mode friction VJPs."
+        );
+    }
+
     /// Re-factor the free-DOF condensed tangent at a specific position
     /// (post-Newton-convergence for the IFT adjoint). Re-uses the
     /// cached symbolic factors — no rebuild. Returns either the
@@ -464,47 +493,12 @@ where
         dt: f64,
         lm_seed_lambda: f64,
     ) -> FactoredFreeTangent {
-        assert!(
-            !self.config.fbar,
-            "F-bar differentiable gradients are not yet supported (forward-only, PR1): the \
-             adjoint tangent IS F-bar-consistent, but the VJP RHS assembly (material-parameter \
-             and load channels) still evaluates at the unmodified F, not F*, so a gradient here \
-             would be silently wrong. Use `replay_step` for forward-only F-bar; the \
-             differentiability leaf (PR2) carries F* into the adjoint RHS."
-        );
-        // Rung 7: the `N == 4` diff-guard is lifted for the FRICTIONLESS adjoint. The
-        // adjoint tangent `A` this factors is `assemble_free_hessian_triplets`, which
-        // has been per-Gauss-point over all `N` nodes since rung 4, so it IS the exact
-        // Tet10 `∂r/∂x`; the one adjoint RHS that was single-point,
-        // `assemble_material_residual_grad`, is widened to per-GP in the same rung.
-        // Both are FD-gated against a re-solve (`tests/tet10_{material,state,
-        // dirichlet_reaction}_sensitivity.rs`; enforced bars 1e-5/1e-6, observed
-        // residuals ~1e-9). The `!config.fbar` guard above stays (F-bar on Tet10 =
-        // rung 8+).
+        self.assert_adjoint_supported(x_prev);
         let mu = self.config.friction_mu;
-        // Tet10 + friction adjoint is NOT yet validated: the friction Woodbury path is
-        // per-contacted-vertex (structurally element-order-independent), but it has no
-        // Tet10 FD gate — friction FD is deferred to rung 8. Keep it fail-loud rather
-        // than silently unlocked (the N==4 assert lifted above used to block it).
-        assert!(
-            mu == 0.0 || N == 4,
-            "Tet10 friction-exact gradients arrive with rung 8 (consistent contact + \
-             friction FD gates): the frictionless Tet10 adjoint is validated (rung 7), but \
-             the friction Woodbury path has no Tet10 FD coverage yet, so a gradient here \
-             would be unverified. Use a frictionless Tet10 solve, or Tet4; got N={N}, mu={mu}."
-        );
-        assert!(
-            mu == 0.0 || x_prev.is_some(),
-            "friction-exact gradient requested without x_prev: the friction adjoint needs the \
-             step-start position xᵗ (= x_prev) to build the ∂λⁿ/∂x Woodbury correction. \
-             Forward-mode sensitivities pass `Some(x_prev)`; reverse-mode tape VJPs stay \
-             friction-free until the coupling leaf (PR3) threads x_prev through."
-        );
         // A_sym includes the frozen-lag ∇²D when friction is active (the SAME symmetric
         // tangent the forward Newton step converged with); the asymmetric ∂λⁿ/∂x term is
-        // added on top as a Woodbury correction below — now built at the drift-consistent
-        // reference, so the adjoint A is exact under a moving collider (the drift guard PR3a
-        // installed is retired; the coupling's drift-feedback edge is the remaining PR3b piece).
+        // added on top as a Woodbury correction below — built at the drift-consistent
+        // reference so the adjoint A is exact under a moving collider.
         let x_prev_for_hessian = if mu == 0.0 { None } else { x_prev };
         let triplets = self.assemble_free_hessian_triplets(x_curr, x_prev_for_hessian, dt);
         let mut lm_state = self
@@ -526,23 +520,17 @@ where
         factor
     }
 
-    /// The asymmetric friction adjoint as a [`WoodburyCorrection`] around the symmetric
-    /// factor — the `∂λⁿ/∂x` normal-force coupling the frozen lag drops. Per active pair
-    /// at contact vertex `v`: `aₚ = ∇D/λⁿ` (the friction force direction, at `v`'s DOFs)
-    /// and `bₚ = ∂λⁿ/∂x = n̂ᵀ·(∇²E_contact)` (the row `Σ_cv blockᵀ·n̂` over the contact
-    /// Hessian's `(v, cv)` blocks — for a plane only `(v, v)` is non-zero, but the sum
-    /// stays correct for vertex–vertex contact). `Z = A_sym⁻¹ U` and `M = I + VᵀZ` are
-    /// precomputed via the symmetric factor. Returns `None` when no pair is active.
-    // similar_names: `zu_cols`/`zv_cols` (`A_sym⁻¹U` / `A_sym⁻¹V`) mirror `u_cols`/`v_cols`
-    // by design — the Woodbury `U`/`V` factors and their symmetric back-solves.
-    #[allow(clippy::similar_names)]
-    fn assemble_friction_woodbury(
+    /// Assemble the rank-1 `(U, V)` columns of the asymmetric friction tangent
+    /// `A = A_sym + U Vᵀ` over free DOFs (the `∂λⁿ/∂x` normal-force coupling plus,
+    /// on curved colliders, the `DN·C` tangent-rotation columns). Shared by
+    /// [`Self::assemble_friction_woodbury`] and
+    /// [`super::reduced::ReducedNewtonSolver::adjoint`].
+    pub(super) fn assemble_friction_asymmetric_uv(
         &self,
         x_final: &[f64],
         x_prev: &[f64],
         dt: f64,
-        factor: &FactoredFreeTangent,
-    ) -> Option<WoodburyCorrection> {
+    ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
         let mu = self.config.friction_mu;
         let w = dt * self.config.friction_eps_v;
         let positions = slice_to_vec3s(x_final);
@@ -551,16 +539,15 @@ where
         let mut v_cols: Vec<Vec<f64>> = Vec::new();
         for pair in &pairs {
             // Local fail-loud guard (defense-in-depth, not ordering-dependent):
-            // this Woodbury path reads a per-vertex `λ = |force|` from each
-            // gradient contribution, which a face pair's six distributed forces
-            // do not satisfy. `friction_blocks` (assembly.rs) also guards, and
-            // runs first via `assemble_free_hessian_triplets`, but that safety
-            // must not rest on call order — rung 8b ships face contact
-            // frictionless (face-friction reconciliation is a deferred rung).
+            // this path reads a per-vertex `λ = |force|` from each gradient
+            // contribution, which a face pair's six distributed forces do not
+            // satisfy. `friction_blocks` (assembly.rs) also guards, and runs first
+            // via `assemble_free_hessian_triplets`, but that safety must not rest
+            // on call order — face contact is frictionless only.
             assert!(
                 !matches!(pair, crate::contact::ContactPair::Face { .. }),
-                "Tet10 face contact with friction (μ = {mu}) is not reconciled — rung 8b ships \
-                 face contact frictionless (set friction_mu = 0); face-friction is a deferred rung",
+                "Tet10 face contact with friction (μ = {mu}) is not supported \
+                 (set friction_mu = 0)",
             );
             let grad = self.contact.gradient(pair, &positions);
             let hess = self.contact.hessian(pair, &positions);
@@ -575,9 +562,8 @@ where
                 let v = *vid as usize;
                 let x_v = positions[v];
                 // Drift-consistent reference `xᵗ_eff = xᵗ + Δ_surf` — the SAME shift the forward
-                // `friction_blocks` applies, so the Woodbury `aₚ = ∇D/λⁿ` is evaluated at the
-                // config the forward solve converged with (the adjoint A stays exact under a
-                // moving collider). `Δ_surf = 0` recovers the PR2 static-collider Woodbury.
+                // `friction_blocks` applies, so `aₚ = ∇D/λⁿ` is evaluated at the config the
+                // forward solve converged with (the adjoint A stays exact under a moving collider).
                 let x_start = crate::Vec3::new(x_prev[3 * v], x_prev[3 * v + 1], x_prev[3 * v + 2])
                     + self.friction_surface_drift;
                 let (grad_d, _) =
@@ -639,7 +625,27 @@ where
                 v_cols.push(vv);
             }
         }
+        (u_cols, v_cols)
+    }
 
+    /// The asymmetric friction adjoint as a [`WoodburyCorrection`] around the symmetric
+    /// factor — the `∂λⁿ/∂x` normal-force coupling the frozen lag drops. Per active pair
+    /// at contact vertex `v`: `aₚ = ∇D/λⁿ` (the friction force direction, at `v`'s DOFs)
+    /// and `bₚ = ∂λⁿ/∂x = n̂ᵀ·(∇²E_contact)` (the row `Σ_cv blockᵀ·n̂` over the contact
+    /// Hessian's `(v, cv)` blocks — for a plane only `(v, v)` is non-zero, but the sum
+    /// stays correct for vertex–vertex contact). `Z = A_sym⁻¹ U` and `M = I + VᵀZ` are
+    /// precomputed via the symmetric factor. Returns `None` when no pair is active.
+    // similar_names: `zu_cols`/`zv_cols` (`A_sym⁻¹U` / `A_sym⁻¹V`) mirror `u_cols`/`v_cols`
+    // by design — the Woodbury `U`/`V` factors and their symmetric back-solves.
+    #[allow(clippy::similar_names)]
+    fn assemble_friction_woodbury(
+        &self,
+        x_final: &[f64],
+        x_prev: &[f64],
+        dt: f64,
+        factor: &FactoredFreeTangent,
+    ) -> Option<WoodburyCorrection> {
+        let (u_cols, v_cols) = self.assemble_friction_asymmetric_uv(x_final, x_prev, dt);
         let k = u_cols.len();
         if k == 0 {
             return None;
@@ -896,34 +902,8 @@ where
         dt: f64,
         lm_seed_lambda: f64,
     ) -> Result<FactoredFreeTangent, SolverFailure> {
-        assert!(
-            !self.config.fbar,
-            "F-bar differentiable gradients are not yet supported (forward-only, PR1): the \
-             adjoint tangent IS F-bar-consistent, but the VJP RHS assembly (material-parameter \
-             and load channels) still evaluates at the unmodified F, not F*, so a gradient here \
-             would be silently wrong. Use `replay_step` for forward-only F-bar; the \
-             differentiability leaf (PR2) carries F* into the adjoint RHS."
-        );
-        // Rung 7: `N == 4` diff-guard lifted for the FRICTIONLESS adjoint — see
-        // `factor_at_position` for why the Tet10 tangent + RHS are correct
-        // (`!config.fbar` guard stays). Tet10 + friction stays fail-loud until rung 8.
+        self.assert_adjoint_supported(x_prev);
         let mu = self.config.friction_mu;
-        assert!(
-            mu == 0.0 || N == 4,
-            "Tet10 friction-exact gradients arrive with rung 8 (friction FD gates): the \
-             frictionless Tet10 adjoint is validated (rung 7), but the friction Woodbury \
-             path has no Tet10 FD coverage yet. Use a frictionless Tet10 solve, or Tet4; \
-             got N={N}, mu={mu}."
-        );
-        assert!(
-            mu == 0.0 || x_prev.is_some(),
-            "friction-exact gradient requested without x_prev: the friction adjoint needs the \
-             step-start position xᵗ (= x_prev) to build the ∂λⁿ/∂x Woodbury correction. \
-             Forward-mode sensitivities pass `Some(x_prev)`; reverse-mode tape VJPs stay \
-             friction-free until the coupling leaf (PR3) threads x_prev through."
-        );
-        // Drift-consistent Woodbury ⇒ the adjoint is exact under a moving collider; the PR3a
-        // drift guard is retired (see `factor_at_position`).
         let x_prev_for_hessian = if mu == 0.0 { None } else { x_prev };
         let triplets = self.assemble_free_hessian_triplets(x_curr, x_prev_for_hessian, dt);
         let mut lm_state = self

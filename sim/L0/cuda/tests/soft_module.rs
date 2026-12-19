@@ -12,7 +12,7 @@ use sim_wgsl_gen::Source;
 use sim_wgsl_gen::ptx::{self, Options, Shared};
 
 /// `sim-soft-explicit`'s shared sources, in translation order (its
-/// `tests/freshness.rs`), then its kernel file.
+/// `src/lib.rs`), then its kernel file.
 const SHARED: [&str; 8] = [
     "src/shared/linalg.rs",
     "src/shared/material.rs",
