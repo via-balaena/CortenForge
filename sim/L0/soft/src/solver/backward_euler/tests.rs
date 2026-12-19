@@ -482,8 +482,8 @@ fn try_step_returns_err_on_newton_iter_cap() {
 
 /// F-bar forward-only contract: the differentiable `step` (which factors the
 /// adjoint tangent via `factor_at_position`) fails loudly under `config.fbar`
-/// rather than return a silently-wrong gradient — the adjoint RHS does not yet
-/// carry `F*` (PR2). The forward-only `replay_step` stays usable with F-bar.
+/// rather than return a silently-wrong gradient — the adjoint RHS still evaluates
+/// at unmodified `F` rather than `F*`. The forward-only `replay_step` stays usable.
 #[test]
 #[should_panic(expected = "F-bar differentiable gradients are not yet supported")]
 fn fbar_differentiable_step_panics() {

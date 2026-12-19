@@ -1,10 +1,11 @@
-//! Keystone friction leaf PR2 — friction DIFFERENTIABILITY. The forward sensitivities now
-//! carry the friction adjoint exactly: `factor_at_position` factors the frozen-lag symmetric
-//! tangent `A_sym` and wraps it in a Woodbury correction for the asymmetric `∂λⁿ/∂x` term the
-//! lag drops (friction is non-conservative, so that part is non-symmetric). This gates
-//! `∂x*/∂μ` (material) against a friction re-solve FD — MACHINE-EXACT, and decisively better
-//! than the frozen-lag-only adjoint (which S0 pinned at a systematic ~2e-3). The reverse-mode
-//! tape VJPs stay friction-guarded until the coupling leaf (PR3). See `friction_recon.md`.
+//! Friction differentiability gates:
+//! - `equilibrium_material_sensitivity` (`∂x*/∂μ`) under active friction matches a
+//!   re-solve central FD (Woodbury `∂λⁿ/∂x` correction).
+//! - `equilibrium_state_sensitivity` (`∂x*/∂x_prev`, `∂x*/∂v_prev`) under active
+//!   friction matches a re-solve central FD (Woodbury tangent + `+∇²D·dx_prev` RHS).
+//! - `ReducedNewtonSolver::adjoint` (`load_gradient`, `material_gradient`) under active
+//!   friction matches a re-solve central FD of `ReducedNewtonSolver::step` (projected
+//!   asymmetric tangent `(ΦᵀAΦ)ᵀ` solved via LU).
 
 #![allow(
     clippy::expect_used,
@@ -141,11 +142,206 @@ fn material_sensitivity_with_friction_matches_resolve_fd() {
     );
 }
 
-// SCOPE NOTE (why there is no pose-friction gate yet): the adjoint tangent `A` is the SAME for
-// the material and pose sensitivities (`factor_at_position`), and the material gate above proves
-// it is friction-exact (the Woodbury `∂λⁿ/∂x` correction). The POSE sensitivity additionally
-// needs `∂r/∂pose` to carry the friction force's explicit pose dependence (a moving plane
-// changes `λⁿ` ⇒ changes the friction force) — a term `assemble_pose_residual_grad` does not yet
-// include (under friction the pose sensitivity lands ~4e-3, the missing term, vs machine-exact
-// for material). That pose-residual friction derivative belongs with the coupling leaf (PR3),
-// where `equilibrium_pose_sensitivity` is consumed. Tracked in `docs/keystone/friction_recon.md`.
+/// `equilibrium_state_sensitivity(Some(x_prev))` under active friction includes
+/// friction's `x_prev` RHS term (`+∇²D·dx_prev`) and matches a re-solve central FD
+/// for both `dx_prev` and `dv_prev`.
+#[test]
+fn state_sensitivity_with_friction_matches_resolve_fd() {
+    let solver = build(MU0, LAMBDA0);
+    let nd = 3 * n();
+    let top = top_vertices();
+    let th = theta();
+    let x_prev = x_rest();
+    let v_prev = vec![0.0_f64; nd];
+    let solve_state = |xp: &[f64], vp: &[f64]| -> Vec<f64> {
+        solver
+            .replay_step(
+                &Tensor::from_slice(xp, &[nd]),
+                &Tensor::from_slice(vp, &[nd]),
+                &Tensor::from_slice(&th, &[3 * top.len()]),
+                DT,
+            )
+            .x_final
+    };
+    let x_final = solve_state(&x_prev, &v_prev);
+
+    // Perturb the top (contacting) vertices tangentially in `x_prev` so friction's
+    // `∂(∇D)/∂x_prev = −∇²D` term is exercised strongly.
+    let mut dx_prev = vec![0.0_f64; nd];
+    for (k, &v) in top.iter().enumerate() {
+        dx_prev[3 * v] = 1.0 + 0.1 * ((k % 3) as f64);
+        dx_prev[3 * v + 1] = -0.3 + 0.05 * ((k % 4) as f64);
+    }
+    let zeros = vec![0.0_f64; nd];
+
+    let an_x = solver.equilibrium_state_sensitivity(&x_final, Some(&x_prev), DT, &dx_prev, &zeros);
+    let eps_x = 1.0e-7;
+    let xp_plus: Vec<f64> = x_prev
+        .iter()
+        .zip(&dx_prev)
+        .map(|(a, d)| a + eps_x * d)
+        .collect();
+    let xp_minus: Vec<f64> = x_prev
+        .iter()
+        .zip(&dx_prev)
+        .map(|(a, d)| a - eps_x * d)
+        .collect();
+    let fd_x: Vec<f64> = solve_state(&xp_plus, &v_prev)
+        .iter()
+        .zip(&solve_state(&xp_minus, &v_prev))
+        .map(|(a, b)| (a - b) / (2.0 * eps_x))
+        .collect();
+    assert!(
+        an_x.iter().all(|v| v.is_finite()) && fd_x.iter().all(|v| v.is_finite()),
+        "state sensitivity dx_prev must be finite"
+    );
+    let mag_x = fd_x.iter().map(|y| y * y).sum::<f64>().sqrt();
+    let rel_x = rel(&an_x, &fd_x);
+    assert!(mag_x > 1e-6, "dx_prev sensitivity implausibly small");
+    assert!(
+        rel_x < 1e-5,
+        "friction-exact ∂x*/∂x_prev must match re-solve FD: {rel_x:e}"
+    );
+
+    // Non-vacuity: compare against `dv_prev` scaled by `1/dt` — without friction,
+    // `∂r/∂x_prev = (1/dt)·∂r/∂v_prev` so `an_x == an_v / dt`; under active friction,
+    // `∇²D` breaks that equality, proving the friction RHS term is load-bearing.
+    let an_v = solver.equilibrium_state_sensitivity(&x_final, Some(&x_prev), DT, &zeros, &dx_prev);
+    let eps_v = 1.0e-5;
+    let vp_plus: Vec<f64> = dx_prev.iter().map(|d| eps_v * d).collect();
+    let vp_minus: Vec<f64> = dx_prev.iter().map(|d| -eps_v * d).collect();
+    let fd_v: Vec<f64> = solve_state(&x_prev, &vp_plus)
+        .iter()
+        .zip(&solve_state(&x_prev, &vp_minus))
+        .map(|(a, b)| (a - b) / (2.0 * eps_v))
+        .collect();
+    assert!(
+        an_v.iter().all(|v| v.is_finite()) && fd_v.iter().all(|v| v.is_finite()),
+        "state sensitivity dv_prev must be finite"
+    );
+    let rel_v = rel(&an_v, &fd_v);
+    assert!(
+        rel_v < 1e-5,
+        "friction-exact ∂x*/∂v_prev must match re-solve FD: {rel_v:e}"
+    );
+    let inertia_only: Vec<f64> = an_v.iter().map(|v| v / DT).collect();
+    let omitted_err = rel(&inertia_only, &fd_x);
+    assert!(
+        omitted_err > 1e-3,
+        "non-vacuity: inertia-only RHS should miss friction FD by >1e-3, got {omitted_err:e}"
+    );
+}
+
+/// `ReducedNewtonSolver::adjoint` under active friction includes the projected
+/// asymmetric `(ΦᵀV)(ΦᵀU)ᵀ` tangent terms and solves via LU, matching central FD
+/// of `ReducedNewtonSolver::step` for both `load_gradient` and `material_gradient`.
+#[test]
+fn reduced_adjoint_with_friction_matches_resolve_fd() {
+    use sim_soft::solver::backward_euler::reduced::{
+        Inner, PodBasis, ReducedNewtonSolver, SnapshotSet,
+    };
+
+    let solver = build(MU0, LAMBDA0);
+    let x_prev = x_rest();
+    let nd = x_prev.len();
+    let top = top_vertices();
+    let th = theta();
+    let free = solver.free_dof_indices().to_vec();
+    let mass = solver.mass_per_free_dof();
+
+    // Build a small 4-mode POD basis from full-order solves under varied loads
+    // so the reduced subspace genuinely moves through active friction contact.
+    let mut snaps = SnapshotSet::new(free.len());
+    for scale in [0.5_f64, 1.0, 1.5, 2.0] {
+        let th_s: Vec<f64> = th.iter().map(|v| v * scale).collect();
+        let x_s = solver
+            .replay_step(
+                &Tensor::from_slice(&x_prev, &[nd]),
+                &Tensor::from_slice(&vec![0.0_f64; nd], &[nd]),
+                &Tensor::from_slice(&th_s, &[th_s.len()]),
+                DT,
+            )
+            .x_final;
+        let u = SnapshotSet::free_displacement(&x_s, &x_prev, &free);
+        snaps.push(&u);
+    }
+    let basis = PodBasis::fit(&snaps, Inner::Euclidean, &mass, 1.0, 4).expect("basis fits");
+    let r = basis.n_modes();
+    assert!(r >= 2, "basis must retain at least 2 modes, got {r}");
+    let reduced = ReducedNewtonSolver::new(&solver, &basis, &x_prev);
+    let q0 = vec![0.0_f64; r];
+    let step = reduced
+        .step(&q0, &q0, &Tensor::from_slice(&th, &[th.len()]), DT)
+        .expect("reduced friction step converges");
+    let x_red = reduced.expand_to_full(&step.q);
+    // Confirm active friction at the reduced equilibrium (non-vacuity).
+    let fric_forces = solver.friction_forces_on_soft(&x_red, &x_prev, DT);
+    assert!(
+        fric_forces.iter().any(|(_, f)| f.norm() > 0.0),
+        "reduced friction fixture must have active friction forces"
+    );
+
+    // Objective `J(x) = wᵀ x` weighting both tangential (x) and normal (z) top DOFs.
+    let mut w = vec![0.0_f64; nd];
+    for (k, &v) in top.iter().enumerate() {
+        w[3 * v] = 1.0 + 0.1 * ((k % 3) as f64);
+        w[3 * v + 2] = -0.5;
+    }
+    let dot_w = |x: &[f64]| -> f64 { x.iter().zip(&w).map(|(a, b)| a * b).sum() };
+
+    let adj = reduced
+        .adjoint(&x_red, Some(&x_prev), DT, &w)
+        .expect("reduced friction adjoint factors");
+
+    // (1) Material gradient `dJ/dμ` vs central FD of `ReducedNewtonSolver::step`.
+    let an_mu = reduced.material_gradient(&adj, 0);
+    let de = MU0 * 1.0e-5;
+    let solve_red_mu = |mu: f64| -> f64 {
+        let s = build(mu, LAMBDA0);
+        let red = ReducedNewtonSolver::new(&s, &basis, &x_prev);
+        let st = red
+            .step(&q0, &q0, &Tensor::from_slice(&th, &[th.len()]), DT)
+            .expect("perturbed reduced friction step converges");
+        dot_w(&red.expand_to_full(&st.q))
+    };
+    let fd_mu = (solve_red_mu(MU0 + de) - solve_red_mu(MU0 - de)) / (2.0 * de);
+    assert!(
+        an_mu.is_finite() && fd_mu.is_finite(),
+        "reduced friction material gradient must be finite"
+    );
+    let rel_mu = (an_mu - fd_mu).abs() / fd_mu.abs().max(1e-30);
+    eprintln!("reduced friction dJ/dμ: an={an_mu:.6e} fd={fd_mu:.6e} rel={rel_mu:.3e}");
+    assert!(fd_mu.abs() > 1e-12, "dJ/dμ implausibly small");
+    assert!(
+        rel_mu < 1e-5,
+        "reduced friction dJ/dμ must match FD: analytic={an_mu:e}, fd={fd_mu:e}, rel={rel_mu:e}"
+    );
+
+    // (2) Load gradient `dJ/dθ` along a direction `dθ` vs central FD of `ReducedNewtonSolver::step`.
+    let g_load = reduced.load_gradient(&adj);
+    let dth: Vec<f64> = (0..th.len())
+        .map(|i| if i % 3 == 0 { 1.0 } else { 0.25 })
+        .collect();
+    let an_load: f64 = g_load.iter().zip(&dth).map(|(a, b)| a * b).sum();
+    let eps_th = 1.0e-5;
+    let th_plus: Vec<f64> = th.iter().zip(&dth).map(|(a, d)| a + eps_th * d).collect();
+    let th_minus: Vec<f64> = th.iter().zip(&dth).map(|(a, d)| a - eps_th * d).collect();
+    let solve_red_th = |t: &[f64]| -> f64 {
+        let st = reduced
+            .step(&q0, &q0, &Tensor::from_slice(t, &[t.len()]), DT)
+            .expect("perturbed reduced load step converges");
+        dot_w(&reduced.expand_to_full(&st.q))
+    };
+    let fd_load = (solve_red_th(&th_plus) - solve_red_th(&th_minus)) / (2.0 * eps_th);
+    assert!(
+        an_load.is_finite() && fd_load.is_finite(),
+        "reduced friction load gradient must be finite"
+    );
+    let rel_load = (an_load - fd_load).abs() / fd_load.abs().max(1e-30);
+    eprintln!("reduced friction dJ/dθ: an={an_load:.6e} fd={fd_load:.6e} rel={rel_load:.3e}");
+    assert!(fd_load.abs() > 1e-12, "dJ/dθ implausibly small");
+    assert!(
+        rel_load < 1e-5,
+        "reduced friction dJ/dθ must match FD: analytic={an_load:e}, fd={fd_load:e}, rel={rel_load:e}"
+    );
+}

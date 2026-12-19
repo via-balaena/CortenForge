@@ -1,14 +1,13 @@
-//! Which public gradient methods of `CpuNewtonSolver` run and which panic, with friction or
-//! F-bar on.
+//! Which public gradient methods of `CpuNewtonSolver` and `ReducedNewtonSolver` run and which
+//! panic, with friction or F-bar on.
 //!
 //! The rules, stated on `SolverConfig::friction_mu` and `SolverConfig::fbar`: with a nonzero
 //! `friction_mu` the adjoint tangent needs the step-start position `x_prev`, so a method that
 //! factors it without `x_prev` panics, and on Tet10 every method that factors it panics. With
 //! `fbar` set, every method that factors it panics. This file calls every public
-//! `CpuNewtonSolver` method that factors the adjoint tangent, with each setting on and off,
-//! and checks each outcome against those rules. It checks only whether a call panics, not the
-//! gradient's value. (`ReducedNewtonSolver::adjoint` factors its own tangent and has no such
-//! checks; it is not called here.)
+//! `CpuNewtonSolver` and `ReducedNewtonSolver` method that factors the adjoint tangent, with
+//! each setting on and off, and checks each outcome against those rules. It checks only whether
+//! a call panics, not the gradient's value.
 
 // let_underscore_must_use: each call is made only to see whether it panics, so its result
 // is discarded on purpose.
@@ -24,6 +23,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use sim_autograd::{Tape, Tensor};
 use sim_soft::element::Tet10;
+use sim_soft::solver::backward_euler::reduced::{
+    Inner, PodBasis, ReducedNewtonSolver, SnapshotSet,
+};
 use sim_soft::{
     ActivePairsFor, BoundaryConditions, ContactModel, CpuNewtonSolver, Element, HandBuiltTetMesh,
     LoadAxis, Material, MaterialField, Mesh, NullContact, PenaltyRigidContact, RigidPlane,
@@ -225,6 +227,27 @@ where
             let _ = s.trajectory_step_vjp_grip_combined_centre(x, x_prev, DT, &weights, &[up], dir);
         },
     );
+
+    // ReducedNewtonSolver::adjoint enforces the exact same adjoint guards.
+    let n_free = s.free_dof_indices().len();
+    let mass = s.mass_per_free_dof();
+    let mut snaps = SnapshotSet::new(n_free);
+    let mut unit = vec![0.0_f64; n_free];
+    unit[0] = 1.0;
+    snaps.push(&unit);
+    let basis = PodBasis::fit(&snaps, Inner::Euclidean, &mass, 1.0, 1).expect("1-mode basis fits");
+    let reduced = ReducedNewtonSolver::new(s, &basis, x_prev);
+    record(
+        &mut out,
+        "ReducedNewtonSolver::adjoint(None)",
+        false,
+        || {
+            let _ = reduced.adjoint(x, None, DT, &zeros);
+        },
+    );
+    record(&mut out, "ReducedNewtonSolver::adjoint(Some)", true, || {
+        let _ = reduced.adjoint(x, Some(x_prev), DT, &zeros);
+    });
     out
 }
 

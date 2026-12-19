@@ -270,6 +270,48 @@ pub(crate) fn face_hessian<F: Fn(Vec3) -> FaceBarrierEval>(
     h
 }
 
+/// Per-node rigid-pose derivative `∂(∂E/∂x_i)/∂s` of the surface-integrated
+/// face barrier under an infinitesimal rigid-primitive motion `(ω, v)`
+/// (spatial twist `angular`, `linear`), holding the soft node positions fixed.
+///
+/// Because `A_rest` and the parametric shape functions `N_i(ξ_q)` do not depend
+/// on the rigid pose, differentiating [`face_gradient`] moves directly inside
+/// the quadrature sum onto the per-Gauss-point traction `b'(sd)·n̂`:
+///
+/// ```text
+///     u        = v + ω × x_q
+///     ∂sd/∂s   = x_q · (ω × n̂) − v · n̂      (= −u · n̂)
+///     δn̂       = ω × n̂ − (∇²sd) · u
+///     ∂g_i/∂s  = A_rest · Σ_q ŵ_q N_i ( b''(sd) (∂sd/∂s) n̂ + b'(sd) δn̂ )
+/// ```
+pub(crate) fn face_pose_residual_derivative<F: Fn(Vec3) -> FaceBarrierEval>(
+    nodes: &[Vec3; 6],
+    rest_area: f64,
+    angular: Vec3,
+    linear: Vec3,
+    eval: F,
+) -> [Vec3; 6] {
+    let mut deriv = [Vec3::zeros(); 6];
+    for &(u, v, w) in &FACE_GP {
+        let n = face_shape(u, v);
+        let p = face_point(nodes, &n);
+        let be = eval(p);
+        if be.b_d == 0.0 && be.b_dd == 0.0 {
+            continue;
+        }
+        let omega_x_n = angular.cross(&be.normal);
+        let dsd = p.dot(&omega_x_n) - linear.dot(&be.normal);
+        let vel = linear + angular.cross(&p);
+        let dn = omega_x_n - be.curvature * vel;
+        let d_traction = be.b_dd * dsd * be.normal + be.b_d * dn;
+        let s = rest_area * w;
+        for i in 0..6 {
+            deriv[i] += (s * n[i]) * d_traction;
+        }
+    }
+    deriv
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

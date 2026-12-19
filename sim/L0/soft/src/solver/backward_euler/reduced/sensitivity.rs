@@ -76,15 +76,21 @@ where
     /// this hazard (displacement, residual, adjoint) and the only one with no forward
     /// symptom.
     ///
-    /// ## `x_prev`
+    /// ## `x_prev`, friction, and F-bar
     ///
-    /// Threaded through to the tangent exactly as the forward solve threads it. With
-    /// friction active the forward residual depends on `x` through `∇D`, so `∂r/∂x`
-    /// includes `∇²D`, which only the `Some` arm assembles. Neither arm adds
-    /// the `∂λⁿ/∂x` term that `CpuNewtonSolver`'s friction gradients add as a Woodbury
-    /// correction, and this method checks neither `friction_mu` nor `fbar` (see
-    /// [`SolverConfig::friction_mu`](crate::solver::SolverConfig::friction_mu)). Under
-    /// [`NullContact`](crate::contact::NullContact) the two arms agree exactly.
+    /// Enforces the same adjoint guards as `CpuNewtonSolver`: panics when
+    /// `fbar` is enabled, when Tet10 is paired with nonzero `friction_mu`, or
+    /// when `friction_mu != 0.0` with `x_prev == None` (see
+    /// [`SolverConfig::friction_mu`](crate::solver::SolverConfig::friction_mu)
+    /// and [`SolverConfig::fbar`](crate::solver::SolverConfig::fbar)).
+    ///
+    /// With friction active (`friction_mu != 0.0` and `Some(x_prev)`), the
+    /// reduced tangent includes both the frozen-lag `∇²D` and the projected
+    /// asymmetric `∂λⁿ/∂x` (and curved-normal `DN·C`) terms transposed for the
+    /// adjoint, `(ΦᵀAΦ)ᵀ = ΦᵀA_symΦ + (ΦᵀV)(ΦᵀU)ᵀ`, and solves with LU directly
+    /// (never symmetric Cholesky) when asymmetric terms are present. Under
+    /// [`NullContact`](crate::contact::NullContact) the `None` and `Some` arms
+    /// agree exactly.
     ///
     /// ## Cost
     ///
@@ -95,11 +101,13 @@ where
     /// [`ReducedAdjoint`] rather than call this per parameter.
     ///
     /// # Errors
-    /// [`SolverFailure::DoublyFailedFactor`] if the reduced tangent fails both Cholesky
-    /// and LU — the same cold fallback the forward reduced step keeps.
+    /// [`SolverFailure::DoublyFailedFactor`] if the reduced tangent fails factorization
+    /// (both Cholesky and LU on the symmetric path, or LU on the asymmetric friction path).
     ///
     /// # Panics
-    /// Panics if `cotangent` is not `n_dof` long.
+    /// Panics if `cotangent` is not `n_dof` long, or if the solver configuration fails
+    /// the adjoint guards (`fbar`, Tet10 + friction, or nonzero `friction_mu` with
+    /// `x_prev == None`).
     pub fn adjoint(
         &self,
         x: &[f64],
@@ -108,26 +116,72 @@ where
         cotangent: &[f64],
     ) -> Result<ReducedAdjoint, SolverFailure> {
         assert!(
+            x.len() == self.full.n_dof,
+            "x has {} entries, expected n_dof = {}",
+            x.len(),
+            self.full.n_dof,
+        );
+        assert!(
             cotangent.len() == self.full.n_dof,
             "cotangent has {} entries, expected n_dof = {}",
             cotangent.len(),
             self.full.n_dof,
         );
+        if let Some(xp) = x_prev {
+            assert!(
+                xp.len() == self.full.n_dof,
+                "x_prev has {} entries, expected n_dof = {}",
+                xp.len(),
+                self.full.n_dof,
+            );
+        }
+        self.full.assert_adjoint_supported(x_prev);
+        let mu = self.full.config.friction_mu;
+        let x_prev_for_hessian = if mu == 0.0 { None } else { x_prev };
         let g_free = self.gather_free(cotangent);
         let g_r = self.basis.project_covector(&g_free);
-        let a_r = self.project_tangent(x, x_prev, dt);
+        let mut a_r = self.project_tangent(x, x_prev_for_hessian, dt);
         let rhs = DVector::from_vec(g_r);
 
-        let solved = a_r
-            .clone()
-            .cholesky()
-            .map_or_else(|| a_r.clone().lu().solve(&rhs), |ch| Some(ch.solve(&rhs)));
+        // With friction active, the true tangent is `A = A_sym + U Vᵀ` (asymmetric),
+        // so the reduced adjoint solves `(Φᵀ A Φ)ᵀ λ_r = Φᵀ g_free`, i.e.
+        // `(Φᵀ A_sym Φ + (Φᵀ V)(Φᵀ U)ᵀ) λ_r = Φᵀ g_free`. When any asymmetric
+        // column is present we MUST solve via LU (never Cholesky, which silently
+        // ignores the upper triangle).
+        let mut asymmetric = false;
+        if mu != 0.0
+            && let Some(xp) = x_prev
+        {
+            let (u_cols, v_cols) = self.full.assemble_friction_asymmetric_uv(x, xp, dt);
+            if !u_cols.is_empty() {
+                asymmetric = true;
+                let r = self.basis.n_modes();
+                for (u, v) in u_cols.iter().zip(&v_cols) {
+                    let pu = self.basis.project_covector(u);
+                    let pv = self.basis.project_covector(v);
+                    for i in 0..r {
+                        let pvi = pv[i];
+                        for (j, &puj) in pu.iter().enumerate() {
+                            a_r[(i, j)] += pvi * puj;
+                        }
+                    }
+                }
+            }
+        }
+
+        let solved = if asymmetric {
+            a_r.lu().solve(&rhs)
+        } else {
+            a_r.clone()
+                .cholesky()
+                .map_or_else(|| a_r.clone().lu().solve(&rhs), |ch| Some(ch.solve(&rhs)))
+        };
         let Some(lambda) = solved else {
             return Err(SolverFailure::DoublyFailedFactor {
                 x_partial: x.to_vec(),
                 last_iter: 0,
                 context: format!(
-                    "reduced adjoint tangent (r = {}) failed both Cholesky and LU",
+                    "reduced adjoint tangent (r = {}) failed factorization",
                     self.basis.n_modes()
                 ),
             });

@@ -151,11 +151,10 @@ fn slide_decreases_monotonically_with_friction() {
     );
 }
 
-/// PR1 is forward-only: the differentiable `step` (which re-factors the IFT adjoint tangent —
-/// friction-free until the coupling leaf PR3) must PANIC with friction enabled rather than
-/// silently return a gradient inconsistent with the forward solve: the reverse `step` passes
-/// `x_prev = None` to the adjoint, which the conditional guard rejects under friction.
-/// `replay_step` (forward-only) and the forward sensitivities (which pass `Some`) stay allowed.
+/// The single-step differentiable `step` (which passes `x_prev = None` to the adjoint
+/// tangent) must PANIC with friction enabled rather than silently return a gradient
+/// inconsistent with the forward solve. Forward-only `replay_step`, the forward
+/// sensitivities (`Some(x_prev)`), and the `trajectory_step_vjp_grip*` builders stay allowed.
 #[test]
 #[should_panic(expected = "friction-exact gradient requested without x_prev")]
 fn differentiable_step_rejects_friction() {
