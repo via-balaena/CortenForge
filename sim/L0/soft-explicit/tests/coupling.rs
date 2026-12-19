@@ -544,13 +544,25 @@ fn a_run_from_a_set_state_is_the_same_on_a_fresh_executor_as_on_one_that_ran_bef
     // Nodes stuck on the step before the reused run's: their friction under
     // its limit.
     let outputs = first.executor_mut().phase_outputs();
+    assert!(
+        outputs
+            .contact_forces
+            .iter()
+            .flatten()
+            .all(|c| c.is_finite()),
+        "non-finite contact force on the step before",
+    );
+    assert!(
+        outputs.normal_forces.iter().all(|n| n.is_finite()),
+        "non-finite normal force on the step before",
+    );
     let friction = fixture.obstacle.friction;
     let stuck = outputs
         .contact_forces
         .iter()
         .zip(&outputs.normal_forces)
         .filter(|&(f, &n)| {
-            n > 0.0 && (vec3_dot(*f, *f) - n * n).max(0.0).sqrt() < 0.99 * friction * n
+            n > 0.0 && max_or_nan(vec3_dot(*f, *f) - n * n, 0.0).sqrt() < 0.99 * friction * n
         })
         .count();
     assert!(stuck > 0, "no node stuck on the step before");

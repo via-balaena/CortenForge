@@ -559,7 +559,9 @@ mod tests {
         for _ in 0..200 {
             let x = curved_element(&mut rng, 0.25);
             let coeffs = rest_det_j_coefficients(&x);
-            let scale = coeffs.iter().fold(0.0f64, |m, c| m.max(c.abs()));
+            let scale = coeffs
+                .iter()
+                .fold(0.0f64, |m, c| crate::max_or_nan(m, c.abs()));
 
             for _ in 0..25 {
                 let (mut a, mut b, mut c) = (rng.unit(), rng.unit(), rng.unit());
