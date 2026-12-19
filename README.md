@@ -36,12 +36,11 @@ Applications depend on one crate — the **`cortenforge` facade** — so the int
 
 ```toml
 [dependencies]
-# The crates.io listings lag this workspace — depend on the repository:
-cortenforge = { git = "https://github.com/via-balaena/CortenForge" }
+cortenforge = "0.10"
 ```
 
 ```rust
-use cortenforge::sim;   // rigid + soft physics, soft↔rigid coupling, RL/opt
+use cortenforge::sim;   // pure-Rust MuJoCo 4.1+, soft FEM, soft↔rigid coupling, autograd & co-design
 use cortenforge::mesh;  // load / repair / measure / print meshes
 use cortenforge::cf_design;
 ```

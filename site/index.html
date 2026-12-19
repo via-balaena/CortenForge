@@ -233,7 +233,7 @@
 
       <p class="kicker">The kit is the product.</p>
 
-      <p>Most tools cover one leg of that path and hand off through file exchange. CortenForge&rsquo;s components share one geometric kernel instead: an <code>Sdf</code> trait implemented across design, meshing, and the soft-body engine, with the rigid engine consuming the same kernel&rsquo;s sampled grids. A design therefore reaches a simulation in memory, with no export step in between &mdash; the <a class="inline" href="https://github.com/via-balaena/CortenForge/tree/main/examples/integration/design-to-sim">design-to-sim</a> example is that path, start to finish, in a single source file.</p>
+      <p>Most tools cover one leg of that path and hand off through file exchange. CortenForge&rsquo;s components share one geometric kernel instead: an <code>Sdf</code> trait implemented across design, meshing, and the soft-body engine, with the rigid engine consuming the same kernel&rsquo;s sampled grids. A design therefore reaches a simulation in memory, with no export step in between &mdash; explore the pipeline interactively in <a class="inline" href="https://github.com/via-balaena/CortenForge/tree/main/examples/cortenforge-lab">cortenforge-lab</a>.</p>
 
       <p>The soft-body FEM and the soft&harr;rigid contact coupling are differentiable, running a single reverse-mode tape across both engines. The rigid engine supplies analytic and finite-difference derivatives. <a class="inline" href="https://github.com/via-balaena/CortenForge/blob/main/MISSION.md">MISSION.md</a> sets out where that leads.</p>
     </section>
@@ -244,27 +244,27 @@
       <div class="stack">
         <div class="stack-row">
           <h3>Robotics, control &amp; RL</h3>
-          <p>Import an existing MJCF or URDF model, take analytic or finite-difference derivatives through the dynamics, or train a policy against batched environments.</p>
+          <p>Import an existing MJCF or URDF model into pure-Rust MuJoCo 4.1+, take analytic or finite-difference derivatives through the dynamics, or drive batched rollouts and custom optimizers.</p>
         </div>
 
         <div class="stack-row">
           <h3>Soft robotics</h3>
-          <p>Simulate compliant bodies with hyperelastic FEM under rigid contact, and generate multi-material molds from the same implicit geometry.</p>
+          <p>Simulate compliant bodies with hyperelastic FEM under rigid contact, backpropagate across soft&harr;rigid coupling, and generate multi-material molds from the same implicit geometry.</p>
         </div>
 
         <div class="stack-row">
           <h3>Biomechanics</h3>
-          <p>Convert a gait2392 leg chain from OpenSim, simulate soft tissue with contact, and fit rigid-body parameters to measured trajectories &mdash; separate components today, not one pipeline.</p>
+          <p>Convert a gait2392 leg chain from OpenSim, run Millard muscle plugins and soft-tissue contact, and fit rigid-body parameters to measured trajectories.</p>
         </div>
 
         <div class="stack-row">
-          <h3>Scan &rarr; design &rarr; fabrication</h3>
-          <p>Repair a scan into a watertight body, convert it to an SDF, build implicit geometry against it, and check that the result is printable.</p>
+          <h3>Design &rarr; fabrication</h3>
+          <p>Repair a scan into a watertight body, convert it to an SDF, build implicit geometry or plug in external CAD/field models, generate molds, and gate printability.</p>
         </div>
 
         <div class="stack-row">
-          <h3>Embodied-AI research</h3>
-          <p>Reach batched environments, differentiable physics, and the learning stack through one dependency, alongside a corpus of <a class="inline" href="https://github.com/via-balaena/CortenForge/tree/main/examples">worked examples</a>.</p>
+          <h3>Interactive visualization &amp; AI tools</h3>
+          <p>Drive simulations in real time with Bevy (<code>cortenforge-lab</code>, <code>sim-bevy</code>, <code>sim-bevy-soft</code>) or expose the headless SDK to agents via <code>cf-mcp</code>, alongside <a class="inline" href="https://github.com/via-balaena/CortenForge/tree/main/examples">worked examples</a>.</p>
         </div>
       </div>
     </section>
@@ -275,22 +275,22 @@
       <p>Applications depend on a single crate &mdash; the <code>cortenforge</code> facade &mdash; and reach the headless core of the SDK through it, so the internal crate structure can evolve behind one import surface.</p>
 
       <pre tabindex="0" role="region" aria-label="Cargo.toml dependency"><code>[dependencies]
-cortenforge = { git = "https://github.com/via-balaena/CortenForge" }</code></pre>
+cortenforge = "0.10"</code></pre>
 
-      <p class="note">Depend on the repository, not crates.io &mdash; the published listings lag this workspace by months, so <code>cargo add</code> will silently give you a stale version.</p>
+      <p class="note">For unreleased commits on <code>main</code>, depend on the git repository directly.</p>
 
-      <pre tabindex="0" role="region" aria-label="Facade imports"><code>// Two umbrellas plus the design and fabrication crates, all through one dependency:
-use cortenforge::sim;          // rigid + soft physics, soft&harr;rigid coupling, RL/opt
+      <pre tabindex="0" role="region" aria-label="Facade imports"><code>// Two umbrellas plus the design kernel, all through one dependency:
+use cortenforge::sim;          // pure-Rust MuJoCo 4.1+, soft FEM, coupling, autograd &amp; co-design
 use cortenforge::mesh;         // load / repair / measure / print meshes
 use cortenforge::cf_design;    // implicit-surface design kernel</code></pre>
 
-      <p>Simulation lives under <code>sim</code>, mesh work under <code>mesh</code>, and the design kernel is re-exported as <code>cf_design</code>. The facade is headless by construction, so anything built against it runs without a window or a graphics driver &mdash; on a build server, or inside a training loop. Left out: the Bevy, GUI, and GPU crates, and the research and application code under <code>tools/</code>. Mold generation (<code>cf-cast</code>) is left out for now too, until it is published. Everything excluded is still in the repository; you can depend on it directly.</p>
+      <p>Simulation lives under <code>sim</code>, mesh work under <code>mesh</code>, and the design kernel is re-exported as <code>cf_design</code>. The facade is headless by construction, so anything built against it runs without a window or a graphics driver &mdash; on a build server, or inside an optimization loop. Left out: the Bevy, GUI, and GPU crates (<code>sim-bevy</code>, <code>sim-gpu</code>, <code>sim-cuda</code>), and the research/application tools under <code>tools/</code>. Mold generation (<code>cf-cast</code>) is left out for now too, until it is published. Everything excluded is still in the repository; you can depend on it directly.</p>
 
       <p>To work on the SDK itself rather than depend on it:</p>
 
       <pre tabindex="0" role="region" aria-label="Build from source"><code>git clone https://github.com/via-balaena/CortenForge.git
 cd CortenForge
-cargo build -p cortenforge          # the facade; --workspace builds all 300 members
+cargo build -p cortenforge          # the 23-crate published SDK facade
 cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single crate</code></pre>
     </section>
 
@@ -300,20 +300,20 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
       <div class="stack">
         <div class="stack-row">
           <h3>Rigid-body physics</h3>
-          <p class="crates">sim-core &middot; sim-mjcf &middot; sim-urdf</p>
-          <p>MuJoCo-aligned dynamics, 79/79 on our MuJoCo 3.4.0 conformance suite. MJCF and URDF import, analytic and finite-difference derivatives.</p>
+          <p class="crates">cortenforge-mj (mujoco) &middot; sim-bridge</p>
+          <p>Pure-Rust MuJoCo 4.1+ dynamics, MJCF and URDF compiler, analytic and finite-difference derivatives, CSG SDF and OpenSim/Millard muscle plugins. Not affiliated with or endorsed by Google DeepMind.</p>
         </div>
 
         <div class="stack-row">
           <h3>Soft-body physics &amp; coupling</h3>
-          <p class="crates">sim-soft &middot; sim-coupling &middot; sim-autograd</p>
-          <p>Hyperelastic FEM (Neo-Hookean / Yeoh), SDF&rarr;tet meshing, IPC contact, two-way soft&harr;rigid coupling, tape autograd.</p>
+          <p class="crates">sim-soft &middot; sim-soft-explicit &middot; sim-coupling &middot; sim-autograd</p>
+          <p>Hyperelastic FEM (Neo-Hookean / Yeoh), SDF&rarr;tet meshing, IPC contact, two-way differentiable soft&harr;rigid coupling, tape autograd &amp; pluggable <code>DesignOptimizer</code> seam, plus optional CUDA PTX explicit backend (<code>sim-cuda</code>).</p>
         </div>
 
         <div class="stack-row">
           <h3>Design</h3>
           <p class="crates">cf-design &middot; cf-geometry &middot; cf-spatial</p>
-          <p>SDF primitives, smooth booleans, mechanism assembly, MJCF and STL export.</p>
+          <p>Implicit surfaces, smooth booleans, mechanism assembly, MJCF and STL export, and pluggable CAD/mesh/field seams.</p>
         </div>
 
         <div class="stack-row">
@@ -323,13 +323,13 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
         </div>
 
         <div class="stack-row">
-          <h3>Scan &rarr; fabrication</h3>
+          <h3>Fabrication</h3>
           <p class="crates">cf-cast &middot; mesh-printability</p>
-          <p>Scan cleanup, multi-material mold generation, printability gating, and generated fabrication procedures.</p>
+          <p>Multi-material mold generation (pure-Rust <code>manifold-rust</code>), printability gating, and generated fabrication procedures.</p>
         </div>
       </div>
 
-      <p class="stack-note">70 crates outside <code>examples/</code>. Pure Rust with no framework dependencies in the physics and mesh cores; the mold-CSG stage in <code>cf-cast</code> runs Manifold through <code>manifold-rust</code>, a pure-Rust port, so building it compiles no C or C++; the facade still leaves <code>cf-cast</code> out until it is published. Layer-0 core crates are checked against the <code>wasm32-unknown-unknown</code> target as part of the quality gate.</p>
+      <p class="stack-note">23 published crates behind the <code>cortenforge</code> facade (zero C/C++ compilers required in the published SDK). Pure Rust with no framework dependencies in the physics and mesh cores; the mold-CSG stage in <code>cf-cast</code> runs Manifold through <code>manifold-rust</code>, a pure-Rust port; the facade leaves <code>cf-cast</code> out until it is published. Layer-0 core crates are checked against the <code>wasm32-unknown-unknown</code> target as part of the quality gate.</p>
     </section>
 
     <section>
@@ -339,18 +339,18 @@ cargo xtask grade &lt;crate-name&gt;      # run the quality gate on a single cra
 
       <div class="stack">
         <div class="stack-row">
-          <h3>Revisions</h3>
-          <p>Install from git and pin a <code>rev</code> for reproducible builds. Breaking changes land when they improve the architecture.</p>
+          <h3>Releases</h3>
+          <p>Install <code>0.10.0</code> from crates.io, or pin a git <code>rev</code> for unreleased commits on <code>main</code>. Breaking changes land between minor releases when they improve the architecture.</p>
         </div>
 
         <div class="stack-row">
           <h3>Rust toolchain</h3>
-          <p>Pinned to 1.96.0 for reproducible builds and lints, in CI and locally alike. Toolchain bumps are deliberate, paired with a workspace-wide lint sweep.</p>
+          <p>Pinned to 1.98.1 for reproducible builds and lints, in CI and locally alike. Toolchain bumps are deliberate, paired with a workspace-wide lint sweep.</p>
         </div>
 
         <div class="stack-row">
           <h3>Tags</h3>
-          <p>Git tags mark releases of the CortenForge workspace. Tag numbers and the per-crate versions in the manifests are separate sequences and do not currently line up. Track <code>main</code> for the newest work.</p>
+          <p>Git tags (<code>v0.10.0</code>, &hellip;) match the published version across all 23 crates of the release set. Track <code>main</code> for unreleased work.</p>
         </div>
 
         <div class="stack-row">

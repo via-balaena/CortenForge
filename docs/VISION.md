@@ -8,12 +8,12 @@
 
 ## What CortenForge Is
 
-CortenForge is an **open-source, pure-Rust SDK for the mechatronics and simulation space** — spanning the full arc from design and mesh processing to MuJoCo-grade physics simulation and 3D-printable output. It demonstrates that the Rust programming language is not merely adequate but *ideal* for this domain: real-time simulation, geometric computing, implicit surface modeling, and deterministic builds.
+CortenForge is an **open-source, pure-Rust SDK for the mechatronics and simulation space** — spanning the full arc from implicit-surface design and mesh processing to pure-Rust MuJoCo 4.1+ rigid dynamics, differentiable soft-on-rigid FEM, multi-material casting, and 3D-printable output. It demonstrates that Rust is not merely adequate but *ideal* for this domain: real-time simulation, geometric computing, implicit surface modeling, and deterministic builds with zero C/C++ compiler dependencies in the published SDK.
 
 It is not:
 - A game engine (though it runs on one)
-- A CAD program (though it has CAD-grade geometry)
-- A physics simulator (though it simulates physics)
+- A CAD program (though it has CAD-grade geometry and pluggable CAD/mesh/field seams)
+- A standalone physics simulator (though it ships pure-Rust rigid and soft-body physics)
 
 It is all of these composed into a coherent system where **the design geometry IS the simulation collider IS the 3D-printable artifact**.
 
@@ -26,29 +26,29 @@ The gap between design, simulation, and manufacturing is the central tax of mech
 CortenForge eliminates this by design:
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    ZERO EXPORT GAPS                              │
-│                                                                 │
-│    cf-design                sim-core              mesh pipeline  │
-│   ┌──────────┐           ┌──────────┐           ┌──────────┐   │
-│   │ Implicit  │──Solid──▶│ MuJoCo-  │──Mesh───▶│ Repair,  │   │
-│   │ Surfaces  │          │ aligned  │          │ Analyze, │   │
-│   │ + Boolean │          │ Physics  │          │ Export   │   │
-│   │ + Mech.   │          │          │          │          │   │
-│   └──────────┘           └──────────┘           └──────────┘   │
-│        │                                             │          │
-│        │              SAME GEOMETRY                   │          │
-│        └─────────────────────────────────────────────┘          │
-│                              │                                  │
-│                              ▼                                  │
-│                     ┌──────────────┐                            │
-│                     │  STL / 3MF   │                            │
-│                     │  3D Printing │                            │
-│                     └──────────────┘                            │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│                         ZERO EXPORT GAPS                             │
+│                                                                      │
+│    cf-design            cortenforge-mj + sim-soft    mesh pipeline   │
+│   ┌──────────┐            ┌──────────────────┐       ┌──────────┐    │
+│   │ Implicit │───Solid───▶│ Pure-Rust MuJoCo │──Mesh▶│ Repair,  │    │
+│   │ Surfaces │            │ 4.1+ & Soft FEM  │       │ Analyze, │    │
+│   │ + Boolean│            │ + Soft↔Rigid     │       │ Export   │    │
+│   │ + Mech.  │            │   Coupling       │       │          │    │
+│   └──────────┘            └──────────────────┘       └──────────┘    │
+│        │                                                   │         │
+│        │                   SAME GEOMETRY                   │         │
+│        └───────────────────────────────────────────────────┘         │
+│                                  │                                   │
+│                                  ▼                                   │
+│                          ┌──────────────┐                            │
+│                          │  STL / 3MF   │                            │
+│                          │  3D Printing │                            │
+│                          └──────────────┘                            │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-A `cf_design::Solid` created from implicit surfaces and smooth booleans is directly usable as a simulation collider in `sim-core` and directly meshable to STL for 3D printing. No format conversion. No geometry approximation loss. One representation flows through the entire pipeline.
+A `cf_design::Solid` created from implicit surfaces and smooth booleans is directly usable as a simulation collider in `cortenforge-mj` / `sim-bridge` and `sim-soft`, directly differentiable through `sim-coupling` and `sim-autograd`, and directly meshable to STL/3MF for 3D printing or casting. No format conversion. No geometry approximation loss. One representation flows through the entire pipeline.
 
 ---
 
@@ -58,71 +58,77 @@ A `cf_design::Solid` created from implicit surfaces and smooth booleans is direc
 
 **Zero Bevy dependencies. Zero framework lock-in.**
 
-Every Layer 0 crate is pure Rust with zero framework dependencies. Today it
-compiles to:
-- Native binaries
-- WASM for browsers
+Every Layer 0 crate is pure Rust with zero framework dependencies and compiles to:
+- Native binaries (Linux, macOS, Windows)
+- WASM for browsers (`wasm32-unknown-unknown`, verified in CI)
 
-That same purity keeps the door open — no core changes required — to Python
-bindings (PyO3), embedded targets, and other game engines.
+That same purity keeps the door open — no core changes required — to Python bindings (PyO3), embedded targets, headless MCP tooling (`cf-mcp`), and other engines or VR runtimes.
 
 This is non-negotiable. Layer 0 is the **permanent foundation**. Bevy could be replaced tomorrow and Layer 0 would remain intact.
 
 ```
-Layer 0 (Pure Rust) — ~29 library crates
-├── mesh/           10 crates — Industrial mesh processing
-├── design/         7 crates — Geometry, design & fabrication
-│   ├── cf-geometry         Shared geometric kernel (shapes, queries, acceleration)
-│   ├── cf-spatial          Voxel grids, spatial indexing
-│   ├── cf-design           Implicit-surface design kernel (AI-native design)
-│   ├── cf-cap-planes       Open-boundary cap detection for scans
-│   ├── cf-device-types     Layered-device domain types
-│   ├── cf-device-geometry  Cached scan SDF + per-layer extraction
-│   └── cf-cast             Multi-material mold + plug generation for casting
-└── sim/            11 crates — MuJoCo-aligned physics + soft FEM + RL
-    ├── sim-types           Pose, Twist, MassProperties, JointState
-    ├── sim-core            Model/Data, FK, CRBA, RNE, Newton/PGS/CG solvers,
-    │                       implicit integration, muscles, deformables, constraints
-    ├── sim-soft            Hyperelastic FEM (NeoHookean/Yeoh), SDF→tet, contact
-    ├── sim-mjcf            MuJoCo XML parser
-    ├── sim-urdf            URDF parser, kinematic tree validation
-    ├── sim-gpu             GPU simulation backend
-    ├── sim-ml-chassis      VecEnv / RL environment chassis
-    ├── sim-rl              RL algorithms (PPO, TD3, SAC, REINFORCE)
-    ├── sim-opt             Optimization (CEM, SA, parallel tempering)
-    ├── sim-therm-env       Thermodynamic environments
-    └── sim-thermostat      Langevin thermostats
-    (+ sim-conformance-tests — 79/79 MuJoCo conformance)
+Published SDK (`cortenforge` facade) — 23 crates (zero C/C++ compiler builds)
+├── cortenforge              Single-dependency headless facade (`sim`, `mesh`, `fabrication`)
+├── mesh/                    12 crates — Industrial mesh processing
+│   └── mesh (umbrella) + mesh-types, mesh-io, mesh-repair, mesh-loft,
+│       mesh-select, mesh-sdf, mesh-offset, mesh-shell, mesh-measure,
+│       mesh-printability, mesh-lattice
+├── design/                  3 published crates — Geometry, spatial & implicit design
+│   ├── cf-geometry          Shared geometric kernel (shapes, queries, BVH; Apache-2.0)
+│   ├── cf-spatial           Voxel grids, spatial indexing
+│   └── cf-design            Implicit-surface design kernel, mechanism assembly,
+│                            pluggable GeometrySource / MeshSink / FieldModel seams
+└── sim/                     7 published crates (+ external `cortenforge-mj*` 0.1.0)
+    ├── sim (umbrella)       Headless sim spine (`sim::mujoco`, `bridge`, `soft`, `coupling`, `autograd`, `codesign`)
+    ├── sim-types            Pose, Twist, MassProperties, JointState
+    ├── sim-autograd         Reverse-mode Tape, Tensor, Adam, pluggable `DesignOptimizer` seam
+    ├── sim-bridge           Layer-0 adapter over `cortenforge-mj` (nalgebra views, CSG SDF &
+    │                        OpenSim/Millard muscle plugins, parameter Jacobians; Apache-2.0)
+    ├── sim-soft             Backward-Euler hyperelastic FEM (Neo-Hookean/Yeoh), SDF→tet, IPC contact, IFT gradients
+    ├── sim-soft-explicit    Explicit tetrahedral FEM + rigid-obstacle coupling
+    └── sim-coupling         Differentiable staggered soft↔rigid coupling (L1 headless keystone)
+
+Additional Workspace Crates (non-published / GPU / tooling / Layer 1 Bevy)
+├── design/                  cf-cast (pure-Rust `manifold-rust` mold/plug casting),
+│                            cf-vehicle, cf-trike, cf-assembly-checks, cf-routing, cf-fsu-geometry
+├── sim/L0/                  sim-gpu (rigid wgpu pipeline), sim-cuda (CUDA PTX explicit soft backend),
+│                            sim-wgsl-gen, sim-truss, sim-conformance-tests
+├── sim/L1/                  sim-bevy, sim-bevy-soft, cf-fsu-model
+├── Bevy support & apps      cf-bevy-common, cf-mesh-paint, cf-viewer, examples/cortenforge-lab
+└── Tools                    cf-mcp (headless MCP server), cf-codesign, cf-spine-studio,
+                             cf-osim, cf-anthro, cf-msk-fit, cf-msk-lib, cf-mjcf-emit
+
+Sibling Repositories (built on the same SDK)
+├── via-balaena/mujoco       Standalone 100% pure-Rust MuJoCo 4.1+ (`cortenforge-mj*`, Apache-2.0)
+└── Standalone app / research repos for domain-specific workflows (farm, RL/learning,
+    silicone-workshop studio, thermodynamic computing)
 ```
 
 ### Layer 1: Bevy Integration
 
 **ECS-native, not wrapped legacy code.**
 
-Layer 1 is plugins that wire Layer 0 into Bevy's ECS. Components hold data. Systems process it. Resources manage state.
+Layer 1 wires Layer 0 into Bevy `0.20.1`'s ECS. Components hold data. Systems process it. Resources manage state.
 
 ```
-Layer 1 (Bevy) — 4 crates
-├── sim-bevy             Model/Data sync, debug gizmos, coordinate conversion
-├── sim-bevy-soft        Soft-body simulation visualization
-├── sim-ml-chassis-bevy  ML chassis ↔ Bevy integration
-└── cf-bevy-common       Shared Bevy helpers (orbit camera, up-axis)
-
-Tools & apps (binaries) — cf-scan-prep, cf-cast-cli, cf-device-design,
-cf-sim-research, cf-viewer.
+Layer 1 (Bevy)
+├── sim-bevy                 Model/Data sync, debug gizmos, coordinate conversion
+├── sim-bevy-soft            Soft-body simulation visualization
+├── cf-bevy-common           Shared Bevy helpers (orbit camera, up-axis)
+├── cf-mesh-paint            Interactive mesh face-selection painting plugin
+├── cf-viewer                Workspace artifact viewer
+└── examples/cortenforge-lab Curated interactive Bevy tutorial & physics/design sandbox
 ```
 
 When Bevy breaks (and it will), Layer 1 adapts. Layer 0 is untouched.
 
-### The Simulation Question
+### Pluggable Seams
 
-**Simulation lives in BOTH layers.**
-
-Why? Because simulation math is pure. `F = ma` doesn't need a game engine. But *visualizing* simulation, *interacting* with it, *recording* it — that's where Bevy excels.
-
-A headless training run uses `sim-core` directly. A visualization demo uses `sim-bevy`. Same physics. Different interfaces.
-
-`sim-core` is the densest crate in the workspace. It inlines the full MuJoCo-aligned pipeline: rigid body dynamics, contact solvers (Newton, PGS, CG), implicit integration (Euler, RK4, implicit fast), joint types with motors and limits, Hill-type muscles, XPBD deformables, sleeping with sparse LDL factorization, and equality constraints. This is deliberate — these subsystems are tightly coupled in MuJoCo's architecture, and separating them created artificial boundaries.
+CortenForge ships first-party implementations for every layer, while exposing clean trait seams so users can plug in external or proprietary backends:
+- **Geometry & CAD (`cf-design`)**: `GeometrySource`, `MeshSink`, and `FieldModel` traits let external sculpting, B-Rep, or neural-field crates compose with `cf-design` solids and mechanisms.
+- **Optimization (`sim-autograd` / `cortenforge::sim::codesign`)**: ask–tell `DesignOptimizer` seam (`CoDesignProblem`, `ScalarObjective`, `InfeasibleDesign`) lets custom or private optimizers drive differentiable co-design loops alongside built-in Adam and finite-difference descent.
+- **Physics plugins (`cortenforge-mj` / `sim-bridge`)**: `ActuatorPlugin`, `SdfPlugin`, and `ModelCallbacks` allow external muscle, thermostat, and analytic SDF plugins without modifying the rigid engine.
+- **Agent & tool access (`cf-mcp`)**: headless MCP server exposing the `cortenforge` SDK facade directly to external tools and agents.
 
 ---
 
@@ -132,49 +138,41 @@ A headless training run uses `sim-core` directly. A visualization demo uses `sim
 
 | Domain | Strategy | Status |
 |--------|----------|--------|
-| **Mesh Processing** | Build | 10 crates, A-grade |
-| **Design** | Build (cf-design) | Implicit surfaces, smooth booleans, mechanism assembly, MJCF/STL export |
-| **Geometry** | Build (cf-geometry) | Shared kernel — shapes, queries, acceleration structures |
-| **Spatial** | Build (cf-spatial) + kiddo | Voxels ourselves, KD-trees from crate |
-| **Rigid Physics** | Build (sim-core) | MuJoCo-aligned: Model/Data, CRBA, RNE, Newton/PGS/CG solvers, implicit integration, sleeping |
-| **Soft Physics** | Build (sim-soft, sim-core) | Hyperelastic FEM (NeoHookean/Yeoh), SDF→tet, contact (sim-soft); XPBD deformables + Hill-type muscles (sim-core) |
-| **Collision** | Build (sim-core) | MuJoCo-aligned: analytical pairs, MuJoCo's native convex collision (GJK/EPA; meshes as convex hulls), BVH midphase |
-| **Scan ingest** | Build (cf-scan-prep) | Scan cleanup, repair, cap detection, centerline |
-| **Fabrication** | Build (cf-cast, mesh-printability) | Multi-material mold/plug generation, pour/vent, printability gating, procedure generation |
-| **RL / Optimization** | Build (sim-ml-chassis, sim-rl, sim-opt) | VecEnv, PPO/TD3/SAC/REINFORCE, CEM, parallel tempering |
-| **Rendering** | Use Bevy | Not our domain |
-| **UI** | Use bevy_egui | Not our domain |
+| **Mesh Processing** | Build | 12 crates (`mesh` umbrella + 11 leaves), A-grade |
+| **Design** | Build (`cf-design`) | Implicit surfaces, smooth booleans, mechanism assembly, MJCF/STL export, pluggable seams |
+| **Geometry** | Build (`cf-geometry`) | Shared kernel — shapes, queries, BVH acceleration structures |
+| **Spatial** | Build (`cf-spatial`) + `kiddo` | Voxels ourselves, KD-trees from crate |
+| **Rigid Physics** | Build (`cortenforge-mj` + `sim-bridge`) | Pure-Rust MuJoCo 4.1+: `MjModel`/`MjData`/`MjSpec`, CRBA, RNE, Newton/PGS/CG solvers, implicit integration, sleeping, plugins |
+| **Soft Physics** | Build (`sim-soft`, `sim-soft-explicit`, `sim-cuda`) | Backward-Euler & explicit hyperelastic FEM (Neo-Hookean/Yeoh), SDF→tet, IPC contact, IFT gradients, CUDA PTX explicit backend |
+| **Soft↔Rigid Coupling** | Build (`sim-coupling`) | Differentiable staggered coupling — one reverse-mode tape across both engines |
+| **Collision** | Build (`cortenforge-mj` + `cf-geometry`) | Analytical pairs, native GJK/EPA convex collision, BVH midphase, analytic CSG SDF collision |
+| **Fabrication** | Build (`cf-cast`, `mesh-printability`) | Multi-material mold/plug generation (pure-Rust `manifold-rust`), printability gating, procedure generation |
+| **Autograd & Co-Design** | Build (`sim-autograd`, `cf-codesign`) | Reverse-mode tape, Adam, pluggable `DesignOptimizer` seam |
+| **Rendering / VR** | Use Bevy (`0.20.1`) | Not our domain |
+| **UI** | Use `bevy_egui` | Not our domain |
 
 ### Domain Roadmap
 
 ```
-COMPLETE (60+ crates):
-├── Mesh Domain (10 crates)
-│   mesh, mesh-types, mesh-io, mesh-repair, mesh-measure,
-│   mesh-offset, mesh-shell, mesh-lattice, mesh-sdf, mesh-printability
-├── Design & Fabrication Domain (7 crates)
-│   cf-geometry, cf-spatial, cf-design, cf-cap-planes,
-│   cf-device-types, cf-device-geometry, cf-cast
-├── Simulation Domain (11 L0 + 5 L1)
-│   sim-types, sim-core, sim-soft, sim-mjcf, sim-urdf,
-│   sim-gpu, sim-ml-chassis, sim-rl, sim-opt, sim-therm-env, sim-thermostat,
-│   sim-coupling (keystone — differentiable soft↔rigid coupling),
-│   sim-bevy, sim-bevy-soft, sim-ml-chassis-bevy, cf-bevy-common
-├── Tools & apps (16)
-│   cf-studio (guided cast wizard), cf-codesign (co-design optimizer),
-│   cf-cast-cli, cf-scan-prep, cf-device-design, cf-msk-fit, cf-msk-lib,
-│   cf-osim, cf-sim-research, cf-viewer, …
-└── Dev & test
-    xtask, cf-design-tests, sim-conformance-tests, sim-rl-baselines, *-benches
+SHIPPED (0.10.0):
+├── Pure-Rust MuJoCo 4.1+ (`cortenforge-mj*` 0.1.0 + `sim-bridge`)
+├── Mesh Domain (12 published crates)
+├── Design & Geometry Domain (`cf-geometry`, `cf-spatial`, `cf-design` + pluggable seams)
+├── Soft & Coupled Simulation (`sim-soft`, `sim-soft-explicit`, `sim-coupling`, `sim-autograd`, `sim-cuda` PTX)
+├── Casting & Fabrication (`cf-cast` on pure-Rust `manifold-rust`, `mesh-printability`)
+├── Interactive Bevy Sandbox & Tooling (`cortenforge-lab`, `sim-bevy`, `sim-bevy-soft`, `cf-mcp`, `cf-viewer`)
+└── Continuous Verification (`xtask` grading, publish-set, native-build, conformance, cross-OS CI)
 
 IN PROGRESS / NEXT (see MISSION.md):
-├── System-ID / sim-to-real calibration  Rigid-param recovery + real-pendulum fit landed; soft/contact fidelity open
+├── System-ID / sim-to-real calibration  Rigid-param recovery landed; soft/contact fidelity & hardware validation open
+├── Multi-backend soft GPU               Metal/AMD/Intel backends rebuilt from the verified `sim-cuda` PTX architecture
+├── Real-time Bevy / VR workflows        Interactive mechanism & soft-on-rigid visualization on Bevy 0.20+
 └── PyO3 bindings                        Python access to Layer 0 (not yet built)
 
 FUTURE:
-├── B-Rep upgrade         Ship of Theseus swap of cf-design internals (if Fornjot matures)
-├── Hardware bridges      ROS2, custom drivers, sim/real parity
-└── surface-types         NURBS surfaces, patches (if needed beyond implicit)
+├── B-Rep & external CAD plugins         Plugged into `cf-design` via `GeometrySource` / `MeshSink` / `FieldModel`
+├── Hardware bridges                     ROS2, custom drivers, sim/real parity
+└── Surface types                        NURBS surfaces and patches where needed beyond implicit fields
 ```
 
 ---
@@ -183,16 +181,15 @@ FUTURE:
 
 **A-grade or it doesn't ship.**
 
-This is not marketing. This is policy, and every line of it is measured —
-by `cargo xtask grade`, and by CI for all of it but coverage:
+This is policy, measured continuously by `cargo xtask grade` and CI:
 
-1. **Zero `unwrap()`/`expect()` in library code** - Errors are values
-2. **≥75% test coverage (target: 90%)** - Measured by `cargo xtask grade`; ⚠ checked locally only — CI runs `--skip-coverage` (verified 2026-08-16)
-3. **Zero Clippy warnings** - pedantic + nursery enabled
-4. **Doc examples for all public APIs** - Tested in CI
-5. **Conventional commits** - Machine-readable history
-6. **Semver compliance** - cargo-semver-checks on every PR
-7. **Supply chain verified** - cargo-vet, cargo-audit, cargo-deny
+1. **Zero `unwrap()`/`expect()` in library code** — Errors are values.
+2. **≥75% test coverage (target: 90%)** — Measured locally by `cargo xtask grade` (CI runs `--skip-coverage` on PRs and weekly scheduled coverage sweeps).
+3. **Zero Clippy warnings** — `pedantic` + `nursery` + `string_add` + `missing_assert_message` enabled across the published SDK.
+4. **Doc examples for all public APIs** — Tested in CI.
+5. **Conventional commits** — Machine-readable history enforced by pre-commit hooks.
+6. **Semver compliance** — `cargo-semver-checks` in CI.
+7. **Supply chain & native-build verified** — `cargo-audit`, `cargo-deny`, `xtask publish-set`, `xtask native-build` (zero C/C++ compiler builds in the 23-crate published SDK).
 
 Why this strict? Because CortenForge targets domains where correctness is non-negotiable. The standards exist so the code earns that trust.
 
@@ -203,43 +200,41 @@ Why this strict? Because CortenForge targets domains where correctness is non-ne
 ### Siemens NX / Solid Edge (+ Parasolid)
 What they have: Full parametric CAD, B-Rep kernel (Parasolid), assembly constraints, simulation integration, 40 years of development.
 
-What we have: Shared geometric kernel (cf-geometry), implicit surface design kernel (cf-design) with smooth booleans and mechanism assembly, MuJoCo-aligned physics (sim-core, 79/79 conformance tests), industrial mesh processing (10 crates).
+What we have: Shared geometric kernel (`cf-geometry`), implicit-surface design kernel (`cf-design`) with smooth booleans, mechanism assembly, and pluggable CAD/mesh/field seams, pure-Rust MuJoCo 4.1+ rigid physics (`cortenforge-mj` + `sim-bridge`), differentiable soft-body FEM (`sim-soft`, `sim-coupling`), and industrial mesh processing (12 crates).
 
 What we're building differently: Not B-Rep-first. Implicit surfaces for AI-native design of mechatronic systems. The design geometry IS the simulation collider IS the 3D-printable artifact. No export/import gap. See `CF_DESIGN_SPEC.md`.
 
-B-Rep upgradability preserved via Ship of Theseus architecture — cf-design's `Solid` type is opaque, internals can be swapped to Fornjot B-Rep if/when needed.
+External CAD / B-Rep upgradability is preserved via `cf-design`'s opaque `Solid` and pluggable `GeometrySource` / `MeshSink` / `FieldModel` traits.
 
 ### MuJoCo
-What they have: 15 years of physics research, soft contacts, implicit integration, GPU acceleration, massive adoption in RL research.
+What they have: 15+ years of physics research, C/C++ engine, soft contacts, implicit integration, GPU acceleration, massive adoption in RL research.
 
-What we have: A MuJoCo-aligned pipeline (7 crates) implementing Model/Data, FK, CRBA, RNE, Newton/PGS/CG contact solvers, implicit integration (Euler, RK4, implicit fast), MJCF/URDF loading, Hill-type muscles, XPBD deformables, sleeping with sparse LDL factorization, and 79/79 conformance tests passing.
+What we have: A standalone, 100% pure-Rust MuJoCo 4.1+ engine (`cortenforge-mj`, Apache-2.0) continuously validated against the C reference engine, paired with `sim-bridge` (CSG SDF & OpenSim/Millard muscle plugins, `nalgebra` views, parameter Jacobians) and native differentiable soft-body FEM (`sim-soft`, `sim-coupling`) running in the same memory space.
 
-What we need: Broader actuator coverage, full tendon/site transmissions, full MuJoCo XML parity across all edge cases, GPU-batched simulation.
-
-The honest assessment: We can get useful CAD interop in a year. Full MuJoCo parity (all actuators, all constraint types) is ongoing work. See `sim/docs/ARCHITECTURE.md` and `sim/docs/MUJOCO_REFERENCE.md`.
+The honest assessment: Core rigid dynamics, MJCF/URDF compilation, solvers, sensors, tendons, sleeping, and plugins are in place and tested against C MuJoCo; broadening GPU-batched simulation and hardware sim-to-real calibration is ongoing work. See `sim/docs/ARCHITECTURE.md` and `sim/docs/MUJOCO_CONFORMANCE.md`.
 
 ---
 
 ## Target Applications
 
-The flagship — the capstone we are building toward (see [MISSION.md](../MISSION.md)) — is **person-specific assistive robotics**: a differentiable body-to-device co-design loop culminating in a powered, RL-controlled exoskeleton, which exercises the entire SDK at once. The applications below are among the near-limitless adjacent uses the same components serve.
+See [MISSION.md](../MISSION.md) for the canonical mission and priority order. The same SDK components serve all of these:
 
-### Person-Specific Assistive Robotics (Flagship)
-- **Design:** Custom-fit sockets, shells, and wearables via scan-driven implicit surfaces + graded multi-material
-- **Simulation:** Biomechanics, soft-tissue contact, RL-trained control
-- **Mesh:** Scan repair, multi-material mold generation, printability validation
+### Hydrogen Farm Machines & Field Robotics
+- **Design:** Parametric frames, wheels, actuators, and mechanisms via `cf-design` + `cf-vehicle`
+- **Simulation:** Whole-vehicle rigid dynamics, terrain contact, and control loops via `cortenforge-mj` + `sim-bridge`
+- **Fabrication:** Mesh validation, lattice infill, and STL/3MF export
 
-### Bio-Inspired & Compliant Robotics
-- **Design:** Compliant mechanisms, actuator housings, body shells via implicit surfaces
-- **Simulation:** Locomotion, manipulation, contact-rich tasks with muscles and tendons
-- **Mesh:** Geometry repair, printability analysis, lattice infill for lightweight structures
+### Soft Robotics & Differentiable Co-Design
+- **Design:** Compliant bodies, cavities, and multi-material molds (`cf-design`, `cf-cast`)
+- **Simulation:** Hyperelastic FEM under rigid contact (`sim-soft`, `sim-coupling`, `sim-cuda`), end-to-end tape gradients (`sim-autograd`), and pluggable optimization (`DesignOptimizer`)
+- **Mesh:** Repair, offsetting, shelling, and printability gating
 
-### Humanoid and Legged Robots
-- **Design:** Link geometry, gripper designs, mechanism assemblies
-- **Simulation:** Walking, reaching, whole-body dynamics with MuJoCo-grade contact
-- **Mesh:** Export to STL/3MF for rapid prototyping
+### Person-Specific Assistive Robotics & Biomechanics
+- **Design:** Custom-fit sockets, shells, and wearables via scan-driven implicit surfaces + graded multi-material stacks
+- **Simulation:** OpenSim/Millard muscle kinematics (`sim-bridge`), soft-tissue contact (`sim-soft`), and rigid-body system ID
+- **Visualization:** Real-time Bevy / VR inspection (`sim-bevy`, `sim-bevy-soft`, `cortenforge-lab`)
 
-They share the same foundation: design in cf-design, simulate in sim-core, manufacture through the mesh pipeline. CortenForge is the shared substrate.
+They share the same foundation: design in `cf-design`, simulate in `cortenforge-mj` + `sim-soft`, manufacture through the `mesh` pipeline. CortenForge is the shared substrate.
 
 ---
 
@@ -247,17 +242,12 @@ They share the same foundation: design in cf-design, simulate in sim-core, manuf
 
 ### Architecture That Welcomes Change
 
-The crate structure is designed for AI-assisted development:
+The crate structure is designed for both human engineers and AI-assisted development:
 
-1. **Small, focused crates** - Each crate fits in context
-2. **Clear boundaries** - Dependencies are explicit in Cargo.toml
-3. **Comprehensive tests** - AI can verify changes work
-4. **Documentation in code** - Doc comments are the source of truth
-
-When AI capabilities improve:
-- Larger context = more crates considered together
-- Better reasoning = more complex algorithms implemented correctly
-- Faster iteration = more experiments, faster convergence
+1. **Small, focused crates** — Each crate fits cleanly in context.
+2. **Clear boundaries** — Dependencies are explicit in `Cargo.toml` and enforced by `xtask grade`.
+3. **Comprehensive tests** — Conformance suites and NaN-strict unit/integration tests verify changes work.
+4. **Documentation in code** — Doc comments and tested examples are the source of truth.
 
 The CI/CD pipeline is the immune system. It catches regressions regardless of who (or what) wrote the code.
 
@@ -267,26 +257,22 @@ Bevy will break things. This is fine.
 
 Layer 0 is untouched. Layer 1 adapts. The architecture absorbs change because the boundaries are clean.
 
-When we need to rebuild Layer 1 from scratch? The AI does it in a day. The tests verify it works. Ship it.
-
 ### The Rebuild Scenario
 
-"My AI literally just rebuilt everything ever written on my local home lab."
-
-This is coming. The question is: what survives a rebuild?
+What survives a rebuild?
 
 **What survives:**
-- Type definitions (they encode domain knowledge)
-- Test cases (they encode expected behavior)
+- Type definitions and trait seams (they encode domain knowledge)
+- Test cases and conformance suites (they encode expected behavior)
 - Documentation (it encodes intent)
-- Architecture decisions (INFRASTRUCTURE.md, this document)
+- Architecture decisions (`INFRASTRUCTURE.md`, this document)
 
 **What gets rebuilt:**
 - Implementation details
 - Boilerplate
 - Anything that can be derived from types + tests
 
-CortenForge is structured so the *permanent* artifacts (types, tests, docs) are maximally information-dense, and the *transient* artifacts (implementations) can be regenerated.
+CortenForge is structured so the *permanent* artifacts (types, tests, docs) are maximally information-dense, and the *transient* artifacts (implementations) can be regenerated or swapped cleanly.
 
 ---
 
@@ -296,22 +282,20 @@ There is no "done." Cathedrals are never finished; they're maintained and extend
 
 But there are milestones:
 
-### Milestone 1: Foundation ✅
-- 60+ crates across mesh, design & fabrication, simulation, and tooling
-- MuJoCo-aligned rigid-body physics with 79/79 conformance tests
-- Hyperelastic soft-body FEM (sim-soft: NeoHookean/Yeoh, SDF→tet, contact)
-- Implicit-surface design kernel with mechanism assembly (cf-design)
-- Scan → multi-material mold/cast pipeline (cf-scan-prep, cf-cast)
-- RL chassis + algorithms (sim-ml-chassis, sim-rl, sim-opt) and GPU backend (sim-gpu)
-- Industrial mesh processing pipeline (10 crates)
-- sim-bevy provides Bevy visualization with debug gizmos
+### Milestone 1: Foundation ✅ (`0.10.0`)
+- 23-crate published SDK behind the headless `cortenforge` facade (zero C/C++ compiler builds)
+- Pure-Rust MuJoCo 4.1+ rigid-body engine (`cortenforge-mj`) + `sim-bridge` plugins & derivatives
+- Hyperelastic soft-body FEM (`sim-soft`, `sim-soft-explicit`, `sim-cuda` PTX) + differentiable soft↔rigid coupling (`sim-coupling`) + `sim-autograd` / `DesignOptimizer`
+- Implicit-surface design kernel (`cf-design`) with mechanism assembly and pluggable CAD/mesh/field seams
+- Pure-Rust multi-material mold/cast pipeline (`cf-cast` on `manifold-rust`) and 12-crate mesh processing suite
+- Headless MCP server (`cf-mcp`) and Bevy `0.20.1` visualization & interactive sandbox (`sim-bevy`, `sim-bevy-soft`, `cortenforge-lab`)
 
 ### Milestone 2: Full Pipeline
-- Design in cf-design — AI or human writes mechanism code
+- Design in `cf-design` — AI or human writes mechanism code (or plugs in external CAD/fields)
 - Design geometry IS the simulation collider (zero export step)
-- Simulate in sim-core
-- Train policies in simulation
-- Export to STL/3MF for 3D printing / manufacturing
+- Simulate rigid and soft-on-rigid physics in memory
+- Optimize geometry and policies through differentiable simulation
+- Export to STL/3MF for 3D printing and casting
 - Iterate
 
 ### Milestone 3: Hardware Bridge
@@ -321,7 +305,7 @@ But there are milestones:
 
 ### Milestone 4: Community
 - Documentation complete enough for external contributors
-- Examples for each major use case
+- Interactive tutorials and examples for each major use case
 - Python bindings stable
 - First external production use
 
@@ -330,32 +314,24 @@ But there are milestones:
 ## Principles
 
 1. **Layer 0 purity is sacred.** No exceptions. Ever.
-
 2. **Tests are documentation.** If behavior isn't tested, it's not guaranteed.
-
 3. **Types are contracts.** Get them right first. Implementation follows.
-
 4. **Simple > Clever.** The next person reading this code might be an AI that needs to modify it.
-
-5. **Fail fast, fail loud.** No silent corruption. Errors are values. Handle them.
-
+5. **Fail fast, fail loud.** No silent corruption or swallowed `NaN`s. Errors are values. Handle them.
 6. **Own the core, use the rest.** We build what defines us. We use what doesn't.
-
 7. **Quality over velocity.** A-grade takes longer. It's worth it.
 
 ---
 
 ## For Contributors
 
-(Future section - when we're ready for external contributions)
-
 The bar is high. This is intentional.
 
 Before contributing:
-1. Read STANDARDS.md
-2. Read CONTRIBUTING.md
-3. Read INFRASTRUCTURE.md
-4. Run `cargo xtask check`
+1. Read `docs/STANDARDS.md`
+2. Read `CONTRIBUTING.md`
+3. Read `docs/INFRASTRUCTURE.md`
+4. Run per-crate tests and grading (`cargo test -p <crate>` and `cargo xtask grade <crate>`)
 5. Understand why the rules exist
 
 We're building something that will run on robots, in vehicles, in safety-critical systems. The stakes justify the standards.
@@ -364,4 +340,4 @@ We're building something that will run on robots, in vehicles, in safety-critica
 
 *[MISSION.md](../MISSION.md) is the north star for what we are building and why. This document is the technical and architectural vision — when in doubt about identity or mission, check MISSION.md; about architecture, check here.*
 
-*Last updated: 2026-06-03*
+*Last updated: 2026-12-18*
