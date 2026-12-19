@@ -442,21 +442,6 @@ where
         FactoredFreeTangent::symmetric(FactorInner::Lu(Box::new(lu)))
     }
 
-    /// Re-factor the free-DOF condensed tangent at a specific position
-    /// (post-Newton-convergence for the IFT adjoint). Re-uses the
-    /// cached symbolic factors — no rebuild. Returns either the
-    /// happy-path Cholesky or the A2 LU fallback per
-    /// [`Self::factor_free_tangent`].
-    ///
-    /// `lm_seed_lambda` carries the Newton-final λ from `solve_impl`
-    /// per spec §2.1 — a fresh `LmState` is constructed from
-    /// `self.config.lm_regularization` (disabled if `None`) seeded
-    /// with this value, so late-iter LM activity that hadn't fully
-    /// decayed warm-starts the adjoint factor. The adjoint runs at
-    /// converged `x_final` which is typically SPD, so the expected λ
-    /// is small-or-zero and LM typically does not fire here. On the
-    /// disabled path, `lm_seed_lambda` is ignored (the sentinel
-    /// state's λ stays permanently 0).
     /// Enforce the shared adjoint-differentiability guards before factoring an IFT
     /// tangent (used by [`Self::factor_at_position`], [`Self::try_factor_at_position`],
     /// and [`super::reduced::ReducedNewtonSolver::adjoint`]).
@@ -486,6 +471,21 @@ where
         );
     }
 
+    /// Re-factor the free-DOF condensed tangent at a specific position
+    /// (post-Newton-convergence for the IFT adjoint). Re-uses the
+    /// cached symbolic factors — no rebuild. Returns either the
+    /// happy-path Cholesky or the A2 LU fallback per
+    /// [`Self::factor_free_tangent`].
+    ///
+    /// `lm_seed_lambda` carries the Newton-final λ from `solve_impl`
+    /// per spec §2.1 — a fresh `LmState` is constructed from
+    /// `self.config.lm_regularization` (disabled if `None`) seeded
+    /// with this value, so late-iter LM activity that hadn't fully
+    /// decayed warm-starts the adjoint factor. The adjoint runs at
+    /// converged `x_final` which is typically SPD, so the expected λ
+    /// is small-or-zero and LM typically does not fire here. On the
+    /// disabled path, `lm_seed_lambda` is ignored (the sentinel
+    /// state's λ stays permanently 0).
     pub(super) fn factor_at_position(
         &self,
         x_curr: &[f64],
