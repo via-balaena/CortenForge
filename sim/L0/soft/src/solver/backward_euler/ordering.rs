@@ -582,7 +582,7 @@ mod tests {
         amd.solve_in_place_with_conj(Conj::No, amd_x.as_mut());
 
         let worst = (0..n).fold(0.0_f64, |acc, i| {
-            acc.max((ours_x[(i, 0)] - amd_x[(i, 0)]).abs())
+            crate::max_or_nan(acc, (ours_x[(i, 0)] - amd_x[(i, 0)]).abs())
         });
         assert!(
             worst < 1.0e-12,

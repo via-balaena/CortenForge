@@ -958,6 +958,11 @@ mod tests {
         );
         let mut moved = 0usize;
         for v in n_corners..straight.n_vertices() {
+            assert!(
+                curved.positions()[v].iter().all(|c| c.is_finite()),
+                "curved midside {v} position is non-finite: {:?}",
+                curved.positions()[v],
+            );
             if boundary.contains(&(v as VertexId)) {
                 if curved.positions()[v] != straight.positions()[v] {
                     moved += 1;
@@ -1083,6 +1088,10 @@ mod tests {
             let target = project_point_onto_sdf(&sdf, s, 1e-12, 32);
             let seg = target - s;
             let moved = curved.positions()[v] - s;
+            assert!(
+                moved.iter().all(|c| c.is_finite()),
+                "node {v} displacement is non-finite: {moved:?}",
+            );
             if seg.norm() < 1e-6 {
                 continue; // no meaningful projection for this node
             }

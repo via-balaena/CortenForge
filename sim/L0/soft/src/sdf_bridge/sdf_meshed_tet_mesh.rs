@@ -869,7 +869,7 @@ mod projected_nodes_tests {
                 let d1 = tet_det(moved.positions(), tet);
                 d1 / d0
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, crate::min_or_nan)
     }
 
     fn sphere_mesh() -> SdfMeshedTetMesh {

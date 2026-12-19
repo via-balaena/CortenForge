@@ -552,7 +552,7 @@ mod tests {
         let f_analytic = nalgebra::Matrix3::identity() + grad_u(x_phys);
         let max_diff = (f_recon - f_analytic)
             .iter()
-            .fold(0.0_f64, |m, &v| m.max(v.abs()));
+            .fold(0.0_f64, |m, &v| crate::max_or_nan(m, v.abs()));
         assert!(
             max_diff < 1e-12,
             "reconstructed F deviates from I + ∇u(X(ξ)): max |Δ| = {max_diff:e}",
@@ -586,7 +586,7 @@ mod tests {
         let f_recon = x_def.transpose() * grad_x;
         let max_diff = (f_recon - a_map)
             .iter()
-            .fold(0.0_f64, |m, &v| m.max(v.abs()));
+            .fold(0.0_f64, |m, &v| crate::max_or_nan(m, v.abs()));
         assert!(
             max_diff < 1e-13,
             "linear field must reproduce F = I + G exactly; max |Δ| = {max_diff:e}",
@@ -650,7 +650,7 @@ mod tests {
                 em[k] -= h;
                 let col = (map(ep) - map(em)) / (2.0 * h);
                 for i in 0..3 {
-                    max_err = max_err.max((j_analytic[(i, k)] - col[i]).abs());
+                    max_err = crate::max_or_nan(max_err, (j_analytic[(i, k)] - col[i]).abs());
                 }
             }
         }
@@ -703,7 +703,7 @@ mod tests {
         let f_recon = x_def.transpose() * grad_x;
         let max_diff = (f_recon - a_map)
             .iter()
-            .fold(0.0_f64, |m, &v| m.max(v.abs()));
+            .fold(0.0_f64, |m, &v| crate::max_or_nan(m, v.abs()));
         assert!(
             max_diff < 1e-12,
             "curved element must still reproduce F = A exactly; max |Δ| = {max_diff:e}",
@@ -741,7 +741,7 @@ mod tests {
             let f_analytic = nalgebra::Matrix3::identity() + grad_u(x_phys);
             (f_recon - f_analytic)
                 .iter()
-                .fold(0.0_f64, |m, &v| m.max(v.abs()))
+                .fold(0.0_f64, |m, &v| crate::max_or_nan(m, v.abs()))
         };
         let (e0, e_mid, e_hi) = (err_at(0.0), err_at(0.05), err_at(0.10));
         assert!(

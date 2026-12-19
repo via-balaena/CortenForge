@@ -4802,9 +4802,50 @@ fn the_cached_ramps_equal_a_fresh_solve() {
                 (wc - wf).abs() < 1.0e-15,
                 "{label} rung {i}: cached advance {wc:e} vs fresh {wf:e}",
             );
+            for (which, rung) in [("cached", rc), ("fresh", rf)] {
+                if let Ok(p) = rung {
+                    for (name, val) in [
+                        ("residual", p.residual),
+                        ("max_disp", p.max_disp),
+                        ("net_force_z", p.net_force_z),
+                        ("net_force.x", p.net_force.x),
+                        ("net_force.y", p.net_force.y),
+                        ("net_force.z", p.net_force.z),
+                        ("peak_pressure", p.peak_pressure),
+                        ("sum_force_mag", p.sum_force_mag),
+                    ] {
+                        assert!(
+                            val.is_finite(),
+                            "{label} rung {i} ({which}): Press::{name} is non-finite ({val})",
+                        );
+                    }
+                    if p.n_pairs > 0 {
+                        for (name, val) in [
+                            ("peak_area", p.peak_area),
+                            ("median_area", p.median_area),
+                            ("min_sd", p.min_sd),
+                            ("mean_sd", p.mean_sd),
+                            ("mean_traction", p.mean_traction),
+                        ] {
+                            assert!(
+                                val.is_finite(),
+                                "{label} rung {i} ({which}): Press::{name} is non-finite ({val})",
+                            );
+                        }
+                    }
+                }
+            }
+            let cached_text = format!("{rc:?}");
+            let fresh_text = format!("{rf:?}");
+            if matches!(rc, Ok(p) if p.n_pairs > 0) {
+                assert!(
+                    !cached_text.contains("NaN"),
+                    "{label} rung {i}: cached Debug output contains NaN: {cached_text}",
+                );
+            }
             assert_eq!(
-                format!("{rc:?}"),
-                format!("{rf:?}"),
+                cached_text,
+                fresh_text,
                 "{label} rung {i} ({:.3} mm): the cached rung differs from a \
                  freshly solved one. Either the cache is not neutral, or the \
                  solve is not deterministic — and if it is the latter, the \

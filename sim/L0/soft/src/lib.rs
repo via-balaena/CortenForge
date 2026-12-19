@@ -197,3 +197,15 @@ pub(crate) const fn min_or_nan(a: f64, b: f64) -> f64 {
         a.min(b)
     }
 }
+
+/// The larger of `a` and `b`, or `NaN` when either operand is `NaN`.
+#[cfg(test)]
+#[inline]
+#[must_use]
+pub(crate) const fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
