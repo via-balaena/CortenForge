@@ -213,7 +213,7 @@ exclude = [
 # the public API makes no stability promise yet.
 # ⚠ A bump also moves the `version` on each published crate's entry under
 # "Internal Workspace Crates" below; `cargo xtask publish-set` checks them.
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/via-balaena/CortenForge"
@@ -445,25 +445,25 @@ tempfile = "3.27"
 # unchanged; `cargo -p` takes the package name.
 
 # Mesh domain
-mesh-types = { path = "mesh/mesh-types", version = "=0.9.0", package = "cortenforge-mesh-types" }
-mesh-io = { path = "mesh/mesh-io", version = "=0.9.0", package = "cortenforge-mesh-io" }
-mesh-repair = { path = "mesh/mesh-repair", version = "=0.9.0", package = "cortenforge-mesh-repair" }
+mesh-types = { path = "mesh/mesh-types", version = "=0.10.0", package = "cortenforge-mesh-types" }
+mesh-io = { path = "mesh/mesh-io", version = "=0.10.0", package = "cortenforge-mesh-io" }
+mesh-repair = { path = "mesh/mesh-repair", version = "=0.10.0", package = "cortenforge-mesh-repair" }
 mesh-repair-benches = { path = "mesh/mesh-repair-benches" }
-mesh-loft = { path = "mesh/mesh-loft", version = "=0.9.0", package = "cortenforge-mesh-loft" }
-mesh-select = { path = "mesh/mesh-select", version = "=0.9.0", package = "cortenforge-mesh-select" }
-mesh-sdf = { path = "mesh/mesh-sdf", version = "=0.9.0", package = "cortenforge-mesh-sdf" }
-mesh-offset = { path = "mesh/mesh-offset", version = "=0.9.0", package = "cortenforge-mesh-offset" }
-mesh-shell = { path = "mesh/mesh-shell", version = "=0.9.0", package = "cortenforge-mesh-shell" }
+mesh-loft = { path = "mesh/mesh-loft", version = "=0.10.0", package = "cortenforge-mesh-loft" }
+mesh-select = { path = "mesh/mesh-select", version = "=0.10.0", package = "cortenforge-mesh-select" }
+mesh-sdf = { path = "mesh/mesh-sdf", version = "=0.10.0", package = "cortenforge-mesh-sdf" }
+mesh-offset = { path = "mesh/mesh-offset", version = "=0.10.0", package = "cortenforge-mesh-offset" }
+mesh-shell = { path = "mesh/mesh-shell", version = "=0.10.0", package = "cortenforge-mesh-shell" }
 mesh-shell-benches = { path = "mesh/mesh-shell-benches" }
-mesh-measure = { path = "mesh/mesh-measure", version = "=0.9.0", package = "cortenforge-mesh-measure" }
-mesh-printability = { path = "mesh/mesh-printability", version = "=0.9.0", package = "cortenforge-mesh-printability" }
-mesh-lattice = { path = "mesh/mesh-lattice", version = "=0.9.0", package = "cortenforge-mesh-lattice" }
+mesh-measure = { path = "mesh/mesh-measure", version = "=0.10.0", package = "cortenforge-mesh-measure" }
+mesh-printability = { path = "mesh/mesh-printability", version = "=0.10.0", package = "cortenforge-mesh-printability" }
+mesh-lattice = { path = "mesh/mesh-lattice", version = "=0.10.0", package = "cortenforge-mesh-lattice" }
 
 # Umbrella crate
-mesh = { path = "mesh/mesh", version = "=0.9.0", package = "cortenforge-mesh" }
+mesh = { path = "mesh/mesh", version = "=0.10.0", package = "cortenforge-mesh" }
 
 # Geometric kernel
-cf-geometry = { path = "design/cf-geometry", version = "=0.9.0", package = "cortenforge-geometry" }
+cf-geometry = { path = "design/cf-geometry", version = "=0.10.0", package = "cortenforge-geometry" }
 cf-vehicle = { path = "design/cf-vehicle" }
 cf-assembly-checks = { path = "design/cf-assembly-checks" }
 cf-trike = { path = "design/cf-trike" }
@@ -472,7 +472,7 @@ cf-routing = { path = "design/cf-routing" }
 cf-routing-tests = { path = "design/cf-routing-tests" }
 
 # Spatial foundation
-cf-spatial = { path = "design/cf-spatial", version = "=0.9.0", package = "cortenforge-spatial" }
+cf-spatial = { path = "design/cf-spatial", version = "=0.10.0", package = "cortenforge-spatial" }
 
 # Design kernel.
 # `default-features = false` at the workspace level drops the
@@ -482,7 +482,7 @@ cf-spatial = { path = "design/cf-spatial", version = "=0.9.0", package = "corten
 # via `features = ["parallel-meshing"]`. cf-design's own `default =
 # ["parallel-meshing"]` keeps `cargo test -p cortenforge-design` exercising the
 # par_* tests by default.
-cf-design = { path = "design/cf-design", version = "=0.9.0", default-features = false, package = "cortenforge-design" }
+cf-design = { path = "design/cf-design", version = "=0.10.0", default-features = false, package = "cortenforge-design" }
 cf-design-tests = { path = "design/cf-design-tests" }
 
 # Cast tooling
@@ -493,26 +493,26 @@ cf-cast = { path = "design/cf-cast" }
 # only the SDK domains it uses (see the facade's `[features]`); members add
 # `features = [...]`. A direct `cargo add cortenforge` still gets all domains
 # via the facade's own `default`.
-cortenforge = { path = "cortenforge", version = "=0.9.0", default-features = false }
+cortenforge = { path = "cortenforge", version = "=0.10.0", default-features = false }
 
 # Sim domain - Layer 0 (Bevy-free)
 mujoco = { version = "0.1.0", package = "cortenforge-mj", features = ["extensions"] }
-sim-autograd = { path = "sim/L0/autograd", version = "=0.9.0", package = "cortenforge-sim-autograd" }
-sim-types = { path = "sim/L0/types", version = "=0.9.0", package = "cortenforge-sim-types" }
-sim-bridge = { path = "sim/L0/bridge", version = "=0.9.0", package = "cortenforge-sim-bridge" }
+sim-autograd = { path = "sim/L0/autograd", version = "=0.10.0", package = "cortenforge-sim-autograd" }
+sim-types = { path = "sim/L0/types", version = "=0.10.0", package = "cortenforge-sim-types" }
+sim-bridge = { path = "sim/L0/bridge", version = "=0.10.0", package = "cortenforge-sim-bridge" }
 sim-core-benches = { path = "sim/L0/core-benches" }
 sim-gpu = { path = "sim/L0/gpu" }
 sim-gpu-benches = { path = "sim/L0/gpu-benches" }
 sim-cuda = { path = "sim/L0/cuda" }
-sim-soft = { path = "sim/L0/soft", version = "=0.9.0", package = "cortenforge-sim-soft" }
-sim-soft-explicit = { path = "sim/L0/soft-explicit", version = "=0.9.0", package = "cortenforge-sim-soft-explicit" }
+sim-soft = { path = "sim/L0/soft", version = "=0.10.0", package = "cortenforge-sim-soft" }
+sim-soft-explicit = { path = "sim/L0/soft-explicit", version = "=0.10.0", package = "cortenforge-sim-soft-explicit" }
 sim-wgsl-gen = { path = "sim/L0/wgsl-gen" }
 sim-truss = { path = "sim/L0/truss" }
 # Sim domain - Layer 1 (Bevy integration)
-sim-coupling = { path = "sim/L1/coupling", version = "=0.9.0", package = "cortenforge-sim-coupling" }
+sim-coupling = { path = "sim/L1/coupling", version = "=0.10.0", package = "cortenforge-sim-coupling" }
 cf-fsu-model = { path = "sim/L1/fsu-model" }
 # Headless sim umbrella (re-exports the spine above) — see sim/sim.
-sim = { path = "sim/sim", version = "=0.9.0", package = "cortenforge-sim" }
+sim = { path = "sim/sim", version = "=0.10.0", package = "cortenforge-sim" }
 sim-bevy = { path = "sim/L1/bevy" }
 sim-bevy-soft = { path = "sim/L1/sim-bevy-soft" }
 

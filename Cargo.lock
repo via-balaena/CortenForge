@@ -1956,7 +1956,7 @@ dependencies = [
 
 [[package]]
 name = "cf-anthro"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-mesh-io",
@@ -1967,7 +1967,7 @@ dependencies = [
 
 [[package]]
 name = "cf-assembly-checks"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-design",
  "nalgebra 0.34.2",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "cf-bevy-common"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "cortenforge-mesh-types",
@@ -1983,7 +1983,7 @@ dependencies = [
 
 [[package]]
 name = "cf-cast"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-design",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "cf-codesign"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cf-fsu-geometry",
  "cf-routing",
@@ -2020,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "cf-design-tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cf-fsu-geometry",
  "cortenforge-design",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "cf-fsu-geometry"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-design",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "cf-fsu-model"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cf-fsu-geometry",
@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "cf-mcp"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge",
  "serde",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "cf-mesh-paint"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "bevy_egui",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "cf-mjcf-emit"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cf-msk-lib",
  "cf-osim",
@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "cf-msk-fit"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cf-anthro",
  "cf-mjcf-emit",
@@ -2121,14 +2121,14 @@ dependencies = [
 
 [[package]]
 name = "cf-msk-lib"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "nalgebra 0.34.2",
 ]
 
 [[package]]
 name = "cf-osim"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cf-msk-lib",
@@ -2141,7 +2141,7 @@ dependencies = [
 
 [[package]]
 name = "cf-routing"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-design",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "cf-routing-tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cf-fsu-geometry",
@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "cf-spine-studio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bevy",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "cf-trike"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-design",
@@ -2195,14 +2195,14 @@ dependencies = [
 
 [[package]]
 name = "cf-vehicle"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
 ]
 
 [[package]]
 name = "cf-viewer"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bevy",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-design",
  "cortenforge-geometry",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-design"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-geometry"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "nalgebra 0.34.2",
@@ -2550,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-lab"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "bevy_egui",
@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mesh-io",
  "cortenforge-mesh-lattice",
@@ -2593,7 +2593,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-io"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mesh-types",
  "criterion",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-lattice"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-mesh-offset",
@@ -2625,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-loft"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-geometry",
  "cortenforge-mesh-repair",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-measure"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-mesh-types",
@@ -2645,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-offset"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-mesh-sdf",
@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-printability"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-mesh-repair",
@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-repair"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-sdf"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -2697,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-select"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-geometry",
  "nalgebra 0.34.2",
@@ -2705,7 +2705,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-shell"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-mesh-offset",
@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-mesh-types"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -2787,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-autograd",
@@ -2799,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim-autograd"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "num-traits",
  "serde",
@@ -2808,7 +2808,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim-bridge"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -2821,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim-coupling"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cf-fsu-geometry",
  "cf-fsu-model",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim-soft"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -2854,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim-soft-explicit"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "nalgebra 0.34.2",
  "rayon",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-sim-types"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "nalgebra 0.34.2",
@@ -2873,7 +2873,7 @@ dependencies = [
 
 [[package]]
 name = "cortenforge-spatial"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "example-batch-sim-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3495,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "example-bonded-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "example-cast-wheel"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cf-cast",
@@ -3517,7 +3517,7 @@ dependencies = [
 
 [[package]]
 name = "example-composite-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3525,7 +3525,7 @@ dependencies = [
 
 [[package]]
 name = "example-contact-filtering-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "example-contact-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "example-derivatives-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3552,7 +3552,7 @@ dependencies = [
 
 [[package]]
 name = "example-energy-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3560,7 +3560,7 @@ dependencies = [
 
 [[package]]
 name = "example-equality-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3569,7 +3569,7 @@ dependencies = [
 
 [[package]]
 name = "example-free-joint-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "example-integrator-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3586,7 +3586,7 @@ dependencies = [
 
 [[package]]
 name = "example-inverse-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3594,7 +3594,7 @@ dependencies = [
 
 [[package]]
 name = "example-joint-limits-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3602,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "example-keyframes-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3610,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "example-lattice-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3621,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "example-material-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-sim-soft",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "example-measure-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3643,7 +3643,7 @@ dependencies = [
 
 [[package]]
 name = "example-mesh-attributed-mesh-basics"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-types",
@@ -3651,7 +3651,7 @@ dependencies = [
 
 [[package]]
 name = "example-mesh-collision-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3659,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "example-mesh-format-conversion"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-io",
@@ -3668,7 +3668,7 @@ dependencies = [
 
 [[package]]
 name = "example-mesh-mesh-repair-walkthrough"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-io",
@@ -3678,7 +3678,7 @@ dependencies = [
 
 [[package]]
 name = "example-mesh-mesh-sdf-distance-query"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-geometry",
@@ -3689,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "example-mesh-ply-with-custom-attributes"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-io",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "example-mocap-bodies-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3707,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "example-muscle-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3715,7 +3715,7 @@ dependencies = [
 
 [[package]]
 name = "example-offset-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-io",
@@ -3726,7 +3726,7 @@ dependencies = [
 
 [[package]]
 name = "example-passive-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3735,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "example-printability-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "example-raycasting-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-geometry",
  "cortenforge-mj",
@@ -3758,7 +3758,7 @@ dependencies = [
 
 [[package]]
 name = "example-scalar-field-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-io",
@@ -3768,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "example-sdf-bridge-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3783,11 +3783,11 @@ dependencies = [
 
 [[package]]
 name = "example-sdf-gpu-01-hockey"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "example-sdf-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3798,7 +3798,7 @@ dependencies = [
 
 [[package]]
 name = "example-sensor-adv-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "example-shell-generation-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cortenforge-mesh-io",
@@ -3820,7 +3820,7 @@ dependencies = [
 
 [[package]]
 name = "example-sim-soft-compressive-block"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3833,7 +3833,7 @@ dependencies = [
 
 [[package]]
 name = "example-sim-soft-contact-force-readout"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3846,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "example-sim-soft-explicit-tube-live"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
@@ -3856,7 +3856,7 @@ dependencies = [
 
 [[package]]
 name = "example-sim-soft-hertz-sphere-plane"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3869,7 +3869,7 @@ dependencies = [
 
 [[package]]
 name = "example-sim-soft-soft-drop-on-plane"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3881,7 +3881,7 @@ dependencies = [
 
 [[package]]
 name = "example-sleep-wake-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3889,7 +3889,7 @@ dependencies = [
 
 [[package]]
 name = "example-solver-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "example-stretch-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "approx 0.5.1",
@@ -3909,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "example-tendon-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -3918,7 +3918,7 @@ dependencies = [
 
 [[package]]
 name = "example-trike-mass-budget"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "cf-assembly-checks",
@@ -3933,7 +3933,7 @@ dependencies = [
 
 [[package]]
 name = "example-urdf-stress-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mj",
  "cortenforge-sim-bridge",
@@ -5457,7 +5457,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-repair-benches"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mesh-repair",
  "cortenforge-mesh-types",
@@ -5466,7 +5466,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-shell-benches"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-mesh-shell",
  "cortenforge-mesh-types",
@@ -7398,7 +7398,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "sim-bevy"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
@@ -7412,7 +7412,7 @@ dependencies = [
 
 [[package]]
 name = "sim-bevy-soft"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "cf-bevy-common",
@@ -7435,7 +7435,7 @@ dependencies = [
 
 [[package]]
 name = "sim-conformance-tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "cortenforge-geometry",
@@ -7448,7 +7448,7 @@ dependencies = [
 
 [[package]]
 name = "sim-core-benches"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-geometry",
  "cortenforge-mj",
@@ -7460,7 +7460,7 @@ dependencies = [
 
 [[package]]
 name = "sim-cuda"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "cortenforge-sim-soft-explicit",
@@ -7471,7 +7471,7 @@ dependencies = [
 
 [[package]]
 name = "sim-gpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "cortenforge-geometry",
@@ -7485,7 +7485,7 @@ dependencies = [
 
 [[package]]
 name = "sim-gpu-benches"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cortenforge-geometry",
  "cortenforge-mj",
@@ -7497,7 +7497,7 @@ dependencies = [
 
 [[package]]
 name = "sim-truss"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "approx 0.5.1",
  "nalgebra 0.34.2",
@@ -7506,7 +7506,7 @@ dependencies = [
 
 [[package]]
 name = "sim-wgsl-gen"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "naga 27.0.3",
  "proc-macro2",

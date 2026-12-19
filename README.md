@@ -8,7 +8,7 @@
 
 ## What it is
 
-Composable Rust components for the full path **physical → digital → physical**: geometry, parametric design, meshing and fabrication, rigid- and soft-body physics, control and reinforcement learning, sim-to-real. **The kit is the product.**
+Composable Rust components for the full path **physical → digital → physical**: geometry, parametric design, meshing and fabrication, rigid- and soft-body physics, differentiable co-design and control, sim-to-real. **The kit is the product.**
 
 To prove the components compose end to end, we build a family of **hydrogen farm vehicles for the Great Plains and country like it** — tractor, truck, trike — and the wind-to-hydrogen fuel chain that powers them, and answer one question: *how many acres per season can one farm run on its own wind?* **Not yet built.** See **[MISSION.md](./MISSION.md)**.
 
@@ -36,12 +36,11 @@ Applications depend on one crate — the **`cortenforge` facade** — so the int
 
 ```toml
 [dependencies]
-# The crates.io listings lag this workspace — depend on the repository:
-cortenforge = { git = "https://github.com/via-balaena/CortenForge" }
+cortenforge = "0.10"
 ```
 
 ```rust
-use cortenforge::sim;   // rigid + soft physics, soft↔rigid coupling, RL/opt
+use cortenforge::sim;   // pure-Rust MuJoCo 4.1+, soft FEM, soft↔rigid coupling, autograd & co-design
 use cortenforge::mesh;  // load / repair / measure / print meshes
 use cortenforge::cf_design;
 ```

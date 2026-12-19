@@ -1,7 +1,7 @@
 # cortenforge
 
 A Rust SDK for mechatronics and simulation: geometry, parametric design, mesh
-processing, rigid- and soft-body physics, and reinforcement learning.
+processing, rigid- and soft-body physics, and differentiable co-design.
 
 This crate is a facade. It re-exports the crates listed below and adds no code
 of its own, so an application depends on this one crate and reaches the SDK
