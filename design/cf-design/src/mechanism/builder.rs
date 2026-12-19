@@ -38,7 +38,7 @@ use std::fmt;
 
 use nalgebra::Vector3;
 
-use super::actuator::ActuatorDef;
+use super::actuator::{ActuatorDef, ActuatorTarget};
 use super::joint::JointDef;
 use super::linkage::LinkageDef;
 use super::part::Part;
@@ -142,6 +142,29 @@ pub enum MechanismError {
         /// The unknown tendon name.
         tendon: String,
     },
+    /// An actuator references a joint that does not exist.
+    ActuatorRefersToUnknownJoint {
+        /// Actuator name.
+        actuator: String,
+        /// The unknown joint name.
+        joint: String,
+    },
+    /// An actuator targets a [`JointKind::Fixed`](super::JointKind::Fixed) weld joint.
+    ///
+    /// A weld emits no degree of freedom in physics, so it cannot be actuated.
+    ActuatorTargetsFixedJoint {
+        /// Actuator name.
+        actuator: String,
+        /// The fixed joint name.
+        joint: String,
+    },
+    /// A collision exclusion pair references a part that does not exist.
+    CollisionExcludeRefersToUnknownPart {
+        /// The declared `(part_a, part_b)` exclusion pair.
+        pair: (String, String),
+        /// The unknown part name.
+        part: String,
+    },
     /// A part is not referenced by any joint (neither as parent nor child).
     OrphanPart(String),
     /// A part's solid has no finite bounding box (e.g. a bare infinite
@@ -222,6 +245,26 @@ impl fmt::Display for MechanismError {
                     "actuator \"{actuator}\" references unknown tendon \"{tendon}\""
                 )
             }
+            Self::ActuatorRefersToUnknownJoint { actuator, joint } => {
+                write!(
+                    f,
+                    "actuator \"{actuator}\" references unknown joint \"{joint}\""
+                )
+            }
+            Self::ActuatorTargetsFixedJoint { actuator, joint } => {
+                write!(
+                    f,
+                    "actuator \"{actuator}\" targets fixed (weld) joint \"{joint}\": \
+                     a weld has 0 DOF and cannot be actuated"
+                )
+            }
+            Self::CollisionExcludeRefersToUnknownPart { pair, part } => {
+                write!(
+                    f,
+                    "collision exclude (\"{}\", \"{}\") references unknown part \"{part}\"",
+                    pair.0, pair.1
+                )
+            }
             Self::PartMeshesTooCoarse {
                 part,
                 requested_mm,
@@ -278,6 +321,9 @@ pub struct MechanismBuilder {
     linkages: Vec<LinkageDef>,
     tendons: Vec<TendonDef>,
     actuators: Vec<ActuatorDef>,
+    collision_excludes: Vec<(String, String)>,
+    mass_cell_mm: f64,
+    timestep_s: f64,
     print_profile: Option<PrintProfile>,
 }
 
@@ -310,10 +356,81 @@ impl MechanismBuilder {
         self
     }
 
-    /// Add an actuator driving a tendon.
+    /// Add an actuator driving a tendon or joint.
     #[must_use]
     pub fn actuator(mut self, actuator: ActuatorDef) -> Self {
         self.actuators.push(actuator);
+        self
+    }
+
+    /// Exclude collision detection between two parts (or a part and `"world"`).
+    ///
+    /// Order is symmetric: `(a, b)` and `(b, a)` exclude the same body pair,
+    /// and duplicate pairs are deduplicated on [`build`](Self::build). Emitted
+    /// in both [`Mechanism::to_model`] and [`Mechanism::to_mjcf`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if either name is empty or if `part_a == part_b`.
+    #[must_use]
+    pub fn exclude_collision(
+        mut self,
+        part_a: impl Into<String>,
+        part_b: impl Into<String>,
+    ) -> Self {
+        let a = part_a.into();
+        let b = part_b.into();
+        assert!(
+            !a.is_empty() && !b.is_empty(),
+            "collision exclude part names must not be empty"
+        );
+        assert!(a != b, "collision exclude cannot pair \"{a}\" with itself");
+        self.collision_excludes.push((a, b));
+        self
+    }
+
+    /// Override the voxel cell size (in mm) used to integrate mass, center of
+    /// mass, and inertia tensors in [`Mechanism::to_model`] and
+    /// [`Mechanism::to_mjcf`].
+    ///
+    /// Defaults to `1.0` mm. Because voxel integration evaluates
+    /// `O(volume / cell_mm³)` SDF samples per part, coarsening this on large
+    /// parts (e.g. `4.0`–`10.0` mm) speeds up model construction substantially
+    /// while keeping `to_model` and `to_mjcf` identical.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `cell_mm` is not positive and finite.
+    #[must_use]
+    pub fn mass_cell_size(mut self, cell_mm: f64) -> Self {
+        assert!(
+            cell_mm > 0.0 && cell_mm.is_finite(),
+            "mass_cell_size must be positive and finite, got {cell_mm}"
+        );
+        self.mass_cell_mm = cell_mm;
+        self
+    }
+
+    /// Override the simulation integration timestep (in seconds) emitted by
+    /// [`Mechanism::to_model`] and [`Mechanism::to_mjcf`].
+    ///
+    /// Defaults to `0.0005` s (2 kHz) for mm-kg-s mechanisms (gravity
+    /// `-9810 mm/s²`, contact `solref = [0.005, 1.0]`). Keep
+    /// `solref[0] >= 2 * timestep` for contact stability (so at the default
+    /// `solref[0] = 0.005` s, timesteps up to `0.0025` s stay inside the
+    /// stability bound; larger steps require raising each colliding geom's
+    /// `solref[0]` (`geom_solref[2 * g]`) on the compiled model).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dt_s` is not positive and finite.
+    #[must_use]
+    pub fn timestep(mut self, dt_s: f64) -> Self {
+        assert!(
+            dt_s > 0.0 && dt_s.is_finite(),
+            "timestep must be positive and finite, got {dt_s}"
+        );
+        self.timestep_s = dt_s;
         self
     }
 
@@ -381,13 +498,18 @@ impl MechanismBuilder {
             }
         }
 
-        // Actuator tendon must reference existing tendons.
-        for actuator in &self.actuators {
-            if !tendon_names.contains(actuator.tendon()) {
-                errors.push(MechanismError::ActuatorRefersToUnknownTendon {
-                    actuator: actuator.name().to_owned(),
-                    tendon: actuator.tendon().to_owned(),
-                });
+        // Actuator target must reference an existing tendon or non-fixed joint.
+        self.validate_actuators(&tendon_names, &mut errors);
+
+        // ── Collision excludes ──────────────────────────────────────
+        for (a, b) in &self.collision_excludes {
+            for part in [a, b] {
+                if part != "world" && !part_names.contains(part.as_str()) {
+                    errors.push(MechanismError::CollisionExcludeRefersToUnknownPart {
+                        pair: (a.clone(), b.clone()),
+                        part: part.clone(),
+                    });
+                }
             }
         }
 
@@ -447,6 +569,38 @@ impl MechanismBuilder {
         errors
     }
 
+    fn validate_actuators(&self, tendon_names: &HashSet<&str>, errors: &mut Vec<MechanismError>) {
+        let joint_kinds: HashMap<&str, super::joint::JointKind> =
+            self.joints.iter().map(|j| (j.name(), j.kind())).collect();
+        for actuator in &self.actuators {
+            match actuator.target() {
+                ActuatorTarget::Tendon(tendon) => {
+                    if !tendon_names.contains(tendon.as_str()) {
+                        errors.push(MechanismError::ActuatorRefersToUnknownTendon {
+                            actuator: actuator.name().to_owned(),
+                            tendon: tendon.clone(),
+                        });
+                    }
+                }
+                ActuatorTarget::Joint(joint) => match joint_kinds.get(joint.as_str()) {
+                    None => {
+                        errors.push(MechanismError::ActuatorRefersToUnknownJoint {
+                            actuator: actuator.name().to_owned(),
+                            joint: joint.clone(),
+                        });
+                    }
+                    Some(kind) if kind.is_weld() => {
+                        errors.push(MechanismError::ActuatorTargetsFixedJoint {
+                            actuator: actuator.name().to_owned(),
+                            joint: joint.clone(),
+                        });
+                    }
+                    Some(_) => {}
+                },
+            }
+        }
+    }
+
     /// Validate and build the mechanism.
     ///
     /// Runs [`validate`](Self::validate) and asserts no errors. Then applies
@@ -474,6 +628,20 @@ impl MechanismBuilder {
             .map(|part| part.with_tendon_channels(&self.tendons))
             .collect();
 
+        // Deduplicate unordered collision exclusion pairs, preserving first-seen order.
+        let mut seen_excludes: HashSet<(String, String)> = HashSet::new();
+        let mut collision_excludes = Vec::with_capacity(self.collision_excludes.len());
+        for (a, b) in self.collision_excludes {
+            let key = if a <= b {
+                (a.clone(), b.clone())
+            } else {
+                (b.clone(), a.clone())
+            };
+            if seen_excludes.insert(key) {
+                collision_excludes.push((a, b));
+            }
+        }
+
         Mechanism {
             name: self.name,
             parts,
@@ -481,6 +649,9 @@ impl MechanismBuilder {
             linkages: self.linkages,
             tendons: self.tendons,
             actuators: self.actuators,
+            collision_excludes,
+            mass_cell_mm: self.mass_cell_mm,
+            timestep_s: self.timestep_s,
             print_profile: self.print_profile,
         }
     }
@@ -552,7 +723,8 @@ fn check_duplicates<'a>(names: impl Iterator<Item = &'a str>, mut report: impl F
 ///
 /// - All joint parent/child names reference parts that exist.
 /// - All tendon waypoint part names reference parts that exist.
-/// - All actuator tendon names reference tendons that exist.
+/// - All actuator targets reference existing tendons or non-fixed joints.
+/// - All collision-exclusion pairs reference existing parts (or `"world"`).
 /// - No orphan parts (every part reachable via joints, or single-part mechanism).
 /// - Part solids have tendon channels already subtracted.
 #[derive(Debug)]
@@ -563,6 +735,9 @@ pub struct Mechanism {
     linkages: Vec<LinkageDef>,
     tendons: Vec<TendonDef>,
     actuators: Vec<ActuatorDef>,
+    collision_excludes: Vec<(String, String)>,
+    mass_cell_mm: f64,
+    timestep_s: f64,
     print_profile: Option<PrintProfile>,
 }
 
@@ -583,6 +758,9 @@ impl Mechanism {
             linkages: Vec::new(),
             tendons: Vec::new(),
             actuators: Vec::new(),
+            collision_excludes: Vec::new(),
+            mass_cell_mm: super::model_builder::MASS_CELL_MM,
+            timestep_s: super::model_builder::TIMESTEP_S,
             print_profile: None,
         }
     }
@@ -623,6 +801,24 @@ impl Mechanism {
         &self.actuators
     }
 
+    /// Excluded collision body pairs `(part_a, part_b)`.
+    #[must_use]
+    pub fn collision_excludes(&self) -> &[(String, String)] {
+        &self.collision_excludes
+    }
+
+    /// Mass-integration voxel cell size in mm (default `1.0`).
+    #[must_use]
+    pub const fn mass_cell_size(&self) -> f64 {
+        self.mass_cell_mm
+    }
+
+    /// Simulation integration timestep in seconds (default `0.0005`).
+    #[must_use]
+    pub const fn timestep(&self) -> f64 {
+        self.timestep_s
+    }
+
     /// Manufacturing print profile, if set.
     #[must_use]
     pub const fn print_profile(&self) -> Option<&PrintProfile> {
@@ -651,7 +847,11 @@ impl Mechanism {
     ///
     /// Each part is meshed at the given `resolution` (passed to
     /// [`Solid::mesh`](crate::Solid::mesh)). The generated XML embeds
-    /// vertex/face data inline in `<mesh>` asset elements.
+    /// vertex/face data inline in `<mesh>` asset elements, integrates body
+    /// mass/inertia at [`mass_cell_size`](Self::mass_cell_size) (default `1.0`
+    /// mm), and emits `<option>` with [`timestep`](Self::timestep) (default
+    /// `0.0005` s) and mm-scale gravity (`-9810 mm/s²`), matching
+    /// [`to_model`](Self::to_model).
     ///
     /// # Panics
     ///
@@ -1312,5 +1512,134 @@ mod tests {
                 Vector3::z(),
             ))
             .build();
+    }
+
+    // ── Collision excludes, mass_cell_size, timestep, joint actuators ──
+
+    #[test]
+    fn builder_defaults_and_knobs() {
+        let default_m = simple_two_part_builder().build();
+        assert!(default_m.collision_excludes().is_empty());
+        assert_eq!(
+            default_m.mass_cell_size().to_bits(),
+            super::super::model_builder::MASS_CELL_MM.to_bits()
+        );
+        assert_eq!(
+            default_m.timestep().to_bits(),
+            super::super::model_builder::TIMESTEP_S.to_bits()
+        );
+
+        let tuned = simple_two_part_builder()
+            .exclude_collision("palm", "finger_1")
+            .exclude_collision("finger_1", "palm") // symmetric duplicate -> deduplicated
+            .exclude_collision("world", "finger_1")
+            .mass_cell_size(4.0)
+            .timestep(0.002)
+            .build();
+        assert_eq!(
+            tuned.collision_excludes(),
+            &[
+                ("palm".to_owned(), "finger_1".to_owned()),
+                ("world".to_owned(), "finger_1".to_owned()),
+            ]
+        );
+        assert_eq!(tuned.mass_cell_size().to_bits(), 4.0_f64.to_bits());
+        assert_eq!(tuned.timestep().to_bits(), 0.002_f64.to_bits());
+    }
+
+    #[test]
+    fn validate_collision_exclude_unknown_part() {
+        let errors = simple_two_part_builder()
+            .exclude_collision("palm", "ghost")
+            .validate();
+        assert!(
+            errors.contains(&MechanismError::CollisionExcludeRefersToUnknownPart {
+                pair: ("palm".to_owned(), "ghost".to_owned()),
+                part: "ghost".to_owned(),
+            }),
+            "expected CollisionExcludeRefersToUnknownPart, got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn validate_joint_actuator_unknown_and_fixed() {
+        let unknown_errors = simple_two_part_builder()
+            .actuator(ActuatorDef::joint_velocity(
+                "drive",
+                "no_such_joint",
+                10.0,
+                (-100.0, 100.0),
+            ))
+            .validate();
+        assert!(
+            unknown_errors.contains(&MechanismError::ActuatorRefersToUnknownJoint {
+                actuator: "drive".to_owned(),
+                joint: "no_such_joint".to_owned(),
+            }),
+            "expected ActuatorRefersToUnknownJoint, got {unknown_errors:?}"
+        );
+
+        let fixed_errors = Mechanism::builder("welded")
+            .part(Part::new("a", Solid::sphere(5.0), pla()))
+            .part(Part::new("b", Solid::sphere(5.0), pla()))
+            .joint(JointDef::new(
+                "weld_ab",
+                "a",
+                "b",
+                JointKind::Fixed,
+                Point3::origin(),
+                Vector3::z(),
+            ))
+            .actuator(ActuatorDef::on_joint(
+                "bad_drive",
+                "weld_ab",
+                ActuatorKind::Motor,
+                (-10.0, 10.0),
+            ))
+            .validate();
+        assert!(
+            fixed_errors.contains(&MechanismError::ActuatorTargetsFixedJoint {
+                actuator: "bad_drive".to_owned(),
+                joint: "weld_ab".to_owned(),
+            }),
+            "expected ActuatorTargetsFixedJoint, got {fixed_errors:?}"
+        );
+
+        let valid_errors = simple_two_part_builder()
+            .actuator(ActuatorDef::joint_velocity(
+                "knuckle_speed",
+                "knuckle_1",
+                15.0,
+                (-100.0, 100.0),
+            ))
+            .validate();
+        assert!(
+            valid_errors.is_empty(),
+            "unexpected errors: {valid_errors:?}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "collision exclude part names must not be empty")]
+    fn exclude_collision_rejects_empty() {
+        let _b = simple_two_part_builder().exclude_collision("", "palm");
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot pair \"palm\" with itself")]
+    fn exclude_collision_rejects_self_pair() {
+        let _b = simple_two_part_builder().exclude_collision("palm", "palm");
+    }
+
+    #[test]
+    #[should_panic(expected = "mass_cell_size must be positive and finite")]
+    fn mass_cell_size_rejects_invalid() {
+        let _b = simple_two_part_builder().mass_cell_size(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "timestep must be positive and finite")]
+    fn timestep_rejects_invalid() {
+        let _b = simple_two_part_builder().timestep(f64::NAN);
     }
 }

@@ -9,7 +9,7 @@
 //! - [`Material`] / [`ManufacturingProcess`] — physical properties
 //! - [`JointDef`] / [`JointKind`] — joint connections between parts
 //! - [`TendonDef`] / [`TendonWaypoint`] — tendon routing and channel subtraction
-//! - [`ActuatorDef`] / [`ActuatorKind`] — tendon actuation
+//! - [`ActuatorDef`] / [`ActuatorKind`] / [`ActuatorTarget`] — tendon and joint actuation
 //! - [`PrintProfile`] — manufacturing clearance constraints
 //! - [`MechanismError`] — structural validation error
 //! - [`DesignWarning`] — manufacturing validation diagnostic
@@ -35,7 +35,7 @@ pub mod tendon;
 pub mod units;
 pub mod validate;
 
-pub use actuator::{ActuatorDef, ActuatorKind};
+pub use actuator::{ActuatorDef, ActuatorKind, ActuatorTarget};
 pub use analytical_shape::AnalyticalShape;
 pub use builder::{Mechanism, MechanismBuilder, MechanismError};
 pub use bushing::{Bushing, shear_modulus_from_shore_a};

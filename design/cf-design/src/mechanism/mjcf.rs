@@ -23,9 +23,11 @@
 //! | [`JointDef`](super::JointDef) (Free) | `<freejoint>` |
 //! | [`JointDef`](super::JointDef) (Fixed) | **nothing** — a jointless body is welded to its parent |
 //! | [`LinkageDef`](super::LinkageDef) (Ball) | `<equality><connect>` — a loop the tree cannot hold |
+//! | Collision excludes | `<contact><exclude body1="..." body2="..."/>` |
 //! | [`TendonDef`](super::TendonDef) | `<spatial>` tendon with `<site>` waypoints |
-//! | [`ActuatorDef`](super::ActuatorDef) (Motor) | `<general>` actuator |
-//! | [`ActuatorDef`](super::ActuatorDef) (Muscle) | `<muscle>` actuator |
+//! | [`ActuatorDef`](super::ActuatorDef) (Motor) | `<general>` actuator (`tendon` or `joint`) |
+//! | [`ActuatorDef`](super::ActuatorDef) (Muscle) | `<muscle>` actuator (`tendon` or `joint`) |
+//! | [`ActuatorDef`](super::ActuatorDef) (Velocity) | `<velocity>` actuator (`tendon` or `joint`) |
 
 // `String::write_fmt` is infallible — `let _ = write!(string, ...)` is correct.
 #![allow(clippy::let_underscore_must_use)]
@@ -33,7 +35,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use super::actuator::ActuatorKind;
+use super::actuator::{ActuatorKind, ActuatorTarget};
 use super::builder::{Mechanism, MechanismError};
 use super::joint::{JointDef, JointKind};
 use super::linkage::LinkageKind;
@@ -73,12 +75,13 @@ pub(super) fn generate(mechanism: &Mechanism, resolution: f64) -> Result<String,
     let _ = writeln!(
         xml,
         "  <option timestep=\"{}\" gravity=\"0 0 {}\"/>",
-        super::model_builder::TIMESTEP_S,
+        mechanism.timestep(),
         super::model_builder::GRAVITY_MM_PER_S2
     );
 
     write_assets(&mut xml, mechanism, resolution)?;
     write_worldbody(&mut xml, mechanism);
+    write_contact(&mut xml, mechanism);
     write_equality(&mut xml, mechanism);
     write_tendons(&mut xml, mechanism);
     write_actuators(&mut xml, mechanism);
@@ -243,6 +246,7 @@ fn write_worldbody(xml: &mut String, mechanism: &Mechanism) {
     // Site map: part_name → [(site_name, [x, y, z])].
     let sites = build_site_map(mechanism.tendons());
 
+    let mass_cell_mm = mechanism.mass_cell_size();
     for root in &roots {
         if let Some(part) = part_by_name.get(root) {
             write_body(
@@ -252,6 +256,7 @@ fn write_worldbody(xml: &mut String, mechanism: &Mechanism) {
                 &joints_on,
                 &children_of,
                 &sites,
+                mass_cell_mm,
                 2,
             );
         }
@@ -283,6 +288,7 @@ fn write_body(
     joints_on: &HashMap<&str, Vec<&JointDef>>,
     children_of: &HashMap<&str, Vec<&str>>,
     sites: &HashMap<&str, Vec<(String, [f64; 3])>>,
+    mass_cell_mm: f64,
     indent: usize,
 ) {
     let pad = " ".repeat(indent);
@@ -330,19 +336,17 @@ fn write_body(
     // mass an artefact of a rendering parameter.
     //
     // These are the same numbers `to_model` uses — one `mass_properties` call,
-    // integrated on a 1 mm grid, which agrees with cf-trike's closed-form
-    // volumes to ~0.1% at every cell size tried. `fullinertia` is MuJoCo's
+    // integrated at `mechanism.mass_cell_size()` (default 1 mm), which agrees
+    // with cf-trike's closed-form volumes to ~0.1% at every cell size tried. `fullinertia` is MuJoCo's
     // `[Ixx, Iyy, Izz, Ixy, Ixz, Iyz]` about the centre of mass, which is the
     // order and the sign convention `MassProperties` already uses.
     //
     // ★ With these present the mesh is collision and visual geometry only, so
     // `resolution` stops being a claim about the vehicle's mass.
     let geom_offset_for_inertia = compute_geom_offset(part, joints_on);
-    if let Some(mp) = super::mass::mass_properties(
-        part.solid(),
-        part.material().density,
-        super::model_builder::MASS_CELL_MM,
-    ) {
+    if let Some(mp) =
+        super::mass::mass_properties(part.solid(), part.material().density, mass_cell_mm)
+    {
         let com = geom_offset_for_inertia + mp.center_of_mass.coords;
         let _ = writeln!(
             xml,
@@ -411,6 +415,7 @@ fn write_body(
                     joints_on,
                     children_of,
                     sites,
+                    mass_cell_mm,
                     indent + 2,
                 );
             }
@@ -477,6 +482,25 @@ fn write_joint(
     }
 
     let _ = writeln!(xml, "/>");
+}
+
+// ── Contact exclusions ──────────────────────────────────────────────────
+
+/// Write `<contact><exclude .../></contact>` for declared collision-excluded pairs.
+fn write_contact(xml: &mut String, mechanism: &Mechanism) {
+    if mechanism.collision_excludes().is_empty() {
+        return;
+    }
+    let _ = writeln!(xml, "  <contact>");
+    for (body1, body2) in mechanism.collision_excludes() {
+        let _ = writeln!(
+            xml,
+            "    <exclude body1=\"{}\" body2=\"{}\"/>",
+            esc(body1),
+            esc(body2)
+        );
+    }
+    let _ = writeln!(xml, "  </contact>");
 }
 
 // ── Tendons ─────────────────────────────────────────────────────────────
@@ -554,14 +578,25 @@ fn write_actuators(xml: &mut String, mechanism: &Mechanism) {
         let tag = match act.kind() {
             ActuatorKind::Motor => "general",
             ActuatorKind::Muscle => "muscle",
+            ActuatorKind::Velocity => "velocity",
+        };
+
+        let (target_attr, target_name) = match act.target() {
+            ActuatorTarget::Tendon(name) => ("tendon", name.as_str()),
+            ActuatorTarget::Joint(name) => ("joint", name.as_str()),
         };
 
         let _ = write!(
             xml,
-            "    <{tag} name=\"{}\" tendon=\"{}\"",
+            "    <{tag} name=\"{}\" {target_attr}=\"{}\"",
             esc(act.name()),
-            esc(act.tendon())
+            esc(target_name)
         );
+
+        if act.kind() == ActuatorKind::Velocity {
+            let kv = act.velocity_gain().unwrap_or(1.0);
+            let _ = write!(xml, " kv=\"{kv}\"");
+        }
 
         let (flo, fhi) = act.force_range();
         let _ = write!(xml, " forcerange=\"{flo} {fhi}\"");
@@ -569,14 +604,16 @@ fn write_actuators(xml: &mut String, mechanism: &Mechanism) {
         if let Some((clo, chi)) = act.ctrl_range() {
             let _ = write!(xml, " ctrlrange=\"{clo} {chi}\"");
 
-            // Compute gear so that ctrl maps to the full force range.
-            // Without gear, default gain=1 means force=ctrl (tiny).
-            let max_ctrl = chi.abs().max(clo.abs());
-            if max_ctrl > 1e-10 {
-                let max_force = fhi.abs().max(flo.abs());
-                let gear = max_force / max_ctrl;
-                if (gear - 1.0).abs() > 1e-10 {
-                    let _ = write!(xml, " gear=\"{gear}\"");
+            // For Motor and Muscle, compute gear so ctrl spans the full force range.
+            // For Velocity, keep gear = 1 so ctrl stays directly in velocity units.
+            if act.kind() != ActuatorKind::Velocity {
+                let max_ctrl = chi.abs().max(clo.abs());
+                if max_ctrl > 1e-10 {
+                    let max_force = fhi.abs().max(flo.abs());
+                    let gear = max_force / max_ctrl;
+                    if (gear - 1.0).abs() > 1e-10 {
+                        let _ = write!(xml, " gear=\"{gear}\"");
+                    }
                 }
             }
         }
@@ -1713,5 +1750,87 @@ mod tests {
             xml.matches('>').count(),
             "mismatched < and > counts"
         );
+    }
+
+    // ── 12. Collision excludes, timestep, mass_cell_size, joint velocity ─
+
+    #[test]
+    fn mjcf_emits_excludes_timestep_and_joint_velocity() {
+        let m = Mechanism::builder("knobs_mjcf")
+            .part(Part::new(
+                "base",
+                Solid::cuboid(Vector3::new(8.0, 8.0, 8.0)),
+                pla(),
+            ))
+            .part(Part::new("rotor", Solid::cylinder(6.0, 4.0), pla()))
+            .joint(JointDef::new(
+                "axle",
+                "base",
+                "rotor",
+                JointKind::Revolute,
+                Point3::origin(),
+                Vector3::z(),
+            ))
+            .actuator(
+                ActuatorDef::joint_velocity("spin", "axle", 25.0, (-500.0, 500.0))
+                    .with_ctrl_range(-10.0, 10.0),
+            )
+            .actuator(
+                ActuatorDef::on_joint("torque", "axle", ActuatorKind::Motor, (-200.0, 200.0))
+                    .with_ctrl_range(-1.0, 1.0),
+            )
+            .exclude_collision("base", "rotor")
+            .timestep(0.002)
+            .mass_cell_size(2.0)
+            .build();
+
+        let xml = m.to_mjcf(RES).unwrap();
+
+        assert!(
+            xml.contains("<option timestep=\"0.002\" gravity=\"0 0 -9810\"/>"),
+            "missing custom timestep in:\n{xml}"
+        );
+        assert!(
+            xml.contains("<contact>\n    <exclude body1=\"base\" body2=\"rotor\"/>\n  </contact>"),
+            "missing <contact><exclude> in:\n{xml}"
+        );
+
+        let vel_line = xml
+            .lines()
+            .find(|l| l.contains("<velocity name=\"spin\""))
+            .unwrap();
+        assert!(vel_line.contains("joint=\"axle\""), "vel line: {vel_line}");
+        assert!(vel_line.contains("kv=\"25\""), "vel line: {vel_line}");
+        assert!(
+            vel_line.contains("forcerange=\"-500 500\""),
+            "vel line: {vel_line}"
+        );
+        assert!(
+            vel_line.contains("ctrlrange=\"-10 10\""),
+            "vel line: {vel_line}"
+        );
+        assert!(
+            !vel_line.contains("gear="),
+            "velocity actuator must not rescale gear: {vel_line}"
+        );
+
+        let motor_line = xml
+            .lines()
+            .find(|l| l.contains("<general name=\"torque\""))
+            .unwrap();
+        assert!(
+            motor_line.contains("joint=\"axle\""),
+            "motor line: {motor_line}"
+        );
+        assert!(
+            motor_line.contains("gear=\"200\""),
+            "motor line: {motor_line}"
+        );
+
+        // Must parse cleanly into a valid MjModel via pure-Rust MuJoCo compiler.
+        let model = mujoco::load_model_xml_str(&xml, None).unwrap();
+        assert_eq!(model.nexclude, 1);
+        assert_eq!(model.nactuator, 2);
+        assert!((model.opt.timestep - 0.002).abs() < 1e-12);
     }
 }
